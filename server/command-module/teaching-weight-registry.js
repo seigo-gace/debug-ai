@@ -113,4 +113,40 @@ function validateTrainingReceipt(stage,r,training){
   return {status,receipt:r};
 }
 
-module.exports={SCHEMA,RECEIPT_STAGES,readWeightManifest,writeRuntimeStatus,resolveManifestPath,validateTrainingReceipt};
+// Readbacks originate from the existing authenticated AI Core gate, not
+// filesystem guesses, environment flags or user-supplied receipt objects.
+function interpretCoreWeightStatus(value,model,modelId,{now=Math.floor(Date.now()/1000),maxAge=60}={}){
+  req(record(value)&&value.schema==="gace.ai-core.adapter-status/v1"&&value.gate_model===model&&value.model_id===modelId&&
+      Number.isSafeInteger(value.observed_at)&&value.observed_at<=now&&now-value.observed_at<=maxAge,
+      "CORE_WEIGHT_READBACK_INVALID");
+  const stages=["TRAINED","HOLDOUT_PASSED","LOADED","ACTIVE","PROMOTED"];
+  const owners=["training-owner","independent-evaluator","model-loader","runtime-owner","promotion-owner"];
+  const empty=Object.fromEntries(stages.map(stage=>[stage,"NOT_VERIFIED"]));
+  if(value.binding===null){
+    req(Array.isArray(value.receipts)&&value.receipts.length===0&&value.weight_identity===null&&value.live_status==="NOT_VERIFIED","CORE_WEIGHT_READBACK_INVALID");
+    return {schema:SCHEMA,weight_update:false,weight_status:"NO_PROMOTED_ROUTE",stages:empty,weight_identity:null};
+  }
+  const binding=value.binding;
+  req(record(binding)&&hash(binding.manifest_sha256)&&hash(binding.artifact_sha256)&&id(binding.run_id)&&id(binding.model)&&id(binding.checkpoint_revision)&&id(binding.dataset_version),"CORE_WEIGHT_BINDING_INVALID");
+  req(binding.model===(model==="qwen35"?"Qwen/Qwen3.5-4B":"Qwen/Qwen2.5-Coder-7B-Instruct"),"CORE_WEIGHT_MODEL_MISMATCH");
+  const digest=contentHash(binding);
+  req(Array.isArray(value.receipts)&&value.receipts.length===stages.length,"CORE_WEIGHT_CHAIN_INVALID");
+  let previous="",observed=0,runtimeId=null;
+  for(let i=0;i<stages.length;i++){
+    const entry=value.receipts[i],r=entry?.receipt;
+    req(record(r)&&hash(entry.receipt_digest)&&contentHash(r)===entry.receipt_digest&&r.stage===stages[i]&&r.owner===owners[i]&&
+        r.binding_digest===digest&&r.previous_digest===previous&&r.result==="PASS"&&hash(r.evidence_digest)&&
+        Number.isSafeInteger(r.observed_at)&&r.observed_at>=observed&&r.observed_at<=value.observed_at,"CORE_WEIGHT_CHAIN_INVALID");
+    if(i>=2){req(hash(r.runtime_id)&&r.runtime_artifact_sha256===binding.artifact_sha256&&(!runtimeId||runtimeId===r.runtime_id),"CORE_WEIGHT_RUNTIME_MISMATCH");runtimeId=r.runtime_id;}
+    if(i===4)req(hash(r.authorization_digest)&&hash(r.rollback_digest),"CORE_WEIGHT_PROMOTION_INVALID");
+    previous=entry.receipt_digest;observed=r.observed_at;
+  }
+  const live=value.live_status==="LOADED_READBACK_PASS",identity=value.weight_identity;
+  req(live?(record(identity)&&identity.binding_digest===digest&&hash(identity.gguf_sha256)&&hash(identity.base_gguf_sha256)&&identity.promotion_receipt_digest===previous):
+    (value.live_status==="NOT_RESIDENT"&&identity===null),"CORE_WEIGHT_LIVE_IDENTITY_INVALID");
+  return {schema:SCHEMA,weight_update:false,weight_status:live?"PROMOTED_LIVE_READBACK":"PROMOTED_NOT_RESIDENT",
+    stages:Object.fromEntries(stages.map(stage=>[stage,"PASS"])),observed_at:value.observed_at,
+    weight_identity:live?identity:null,training_run_id:binding.run_id};
+}
+
+module.exports={SCHEMA,RECEIPT_STAGES,readWeightManifest,writeRuntimeStatus,resolveManifestPath,validateTrainingReceipt,interpretCoreWeightStatus};
