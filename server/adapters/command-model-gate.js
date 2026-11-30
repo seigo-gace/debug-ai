@@ -78,12 +78,18 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     // Qwen candidate template is known from the current GGUF qualification
     // design. Do not assume the external provider accepts llama.cpp settings.
     if(model==="qwen35"||model==="qwen35_teaching")body.chat_template_kwargs={enable_thinking:false};
-    dispatched=true;
     const requestHeaders={...headers,"X-AI-Core-Client":"debug-ai"};
-    if(model==="deepseek")requestHeaders["X-AI-Core-Data-Class"]=options.dataClass;
+    if(model==="deepseek"){
+      requestHeaders["X-AI-Core-Data-Class"]=options.dataClass;
+      if(options.effectId!=null){
+        if(typeof options.effectId!=="string"||! /^[A-Za-z0-9][A-Za-z0-9._:-]{0,191}$/.test(options.effectId))reject("COMMAND_EFFECT_ID_INVALID",{dispatch_started:false});
+        requestHeaders["X-AI-Core-Effect-Id"]=options.effectId;
+      }
+    }
     let expectedBinding=null;
     if(model==="qwen35"){try{expectedBinding=bindExpectedWeight(requestHeaders,options.expectedWeightBinding);}catch(error){reject(error.code||"INFERENCE_WEIGHT_BINDING_INVALID");}}
     else if(options.expectedWeightBinding!=null)reject("INFERENCE_WEIGHT_BINDING_INVALID");
+    dispatched=true;
     const response=await fetchImpl(spec.origin+"/v1/chat/completions",{method:"POST",headers:requestHeaders,body:JSON.stringify(body),dispatcher:transport,signal:abort,redirect:"error"});
     if(!response?.ok||response.status!==200){await response?.body?.cancel?.();reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null});}
     let weightIdentity=null;
@@ -96,7 +102,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     const elapsed=Math.max(0,Math.floor(performance.now()-started));
     const telemetry={queue_wait_ms:queueWaitMs,upstream_request_wall_ms:elapsed,role_wall_ms:queueWaitMs+elapsed,prompt_tokens:number(usage?.prompt_tokens),completion_tokens:number(usage?.completion_tokens),total_tokens:number(usage?.total_tokens),cost:number(usage?.cost)};
     if(choice?.finish_reason!=="stop"||typeof content!=="string"||!content.trim()||choice?.message?.tool_calls?.length)reject("COMMAND_GATE_INCOMPLETE_RESPONSE",{telemetry});
-    return {content,model_id:spec.model_id,telemetry,...(weightIdentity?{weight_identity:weightIdentity}:{})};
+    return {content,model_id:spec.model_id,telemetry,...(model==="deepseek"&&options.effectId?{effect_id:options.effectId,provider_generation:typeof envelope.id==="string"?envelope.id:null}:{}),...(weightIdentity?{weight_identity:weightIdentity}:{})};
   }catch(error){
     // No automatic retry after a paid/ambiguous request, and no upstream
     // response body, credentials or raw reasoning exposed to the caller.

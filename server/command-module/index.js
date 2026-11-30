@@ -204,7 +204,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
       try{
         response=await aiCore.callCommandModel(model,{
           system,user,
-          maxTokens:maxTokensByModel[model],deadlineAt,signal,dataClass:input.data_class
+          maxTokens:maxTokensByModel[model],deadlineAt,signal,dataClass:input.data_class,...(model==="deepseek"?{effectId:"command:"+contentHash({case_id:input.case_id,input_digest:contentHash(input),system,user})}:{})
         });
         if(signal?.aborted)fail("COMMAND_CANCELLED");
         if(Date.now()>=deadlineAt)fail("COMMAND_DEADLINE_EXPIRED");

@@ -434,7 +434,7 @@ class TeachingCoordinator{
         summarizeLedger(l);
       }
       item.checkpoint.inflight={phase:stage.phase,model:stage.model,stage_state:"running",reservation_id:reservationId,paid_dispatch_ambiguous:stage.model===PAID_MODEL,started_at:new Date(this.now()).toISOString()};
-      item.checkpoint.updated_at=new Date(this.now()).toISOString();this.save();return;
+      item.checkpoint.updated_at=new Date(this.now()).toISOString();this.save();return {effect_id:reservationId};
     }
     if(prior?.stage_state!=="running"||prior.phase!==stage.phase||prior.model!==stage.model)fail("TEACHING_COORDINATOR_STAGE_RECEIPT_MISMATCH");
     let ambiguity=false,costKnown=finiteCost(stage.cost);
@@ -535,7 +535,7 @@ class TeachingCoordinator{
     item.status="RUNNING";item.attempts++;item.last_error=null;item.result=null;this.state.active_work_item=item.topic;this.state.status="RUNNING";this.save();
     this.stepActive=true;
     try{
-      const result=await this.runTopic({topic:item.topic,attempt:item.attempts,deadlineAt:this.now()+this.perTopicDeadlineMs,signal,resume:resumePacket(item),priorFeedback:priorFeedback(item),onStage:stage=>{this.recordStage(item,stage);onStage(stage);}});
+      const result=await this.runTopic({topic:item.topic,attempt:item.attempts,deadlineAt:this.now()+this.perTopicDeadlineMs,signal,resume:resumePacket(item),priorFeedback:priorFeedback(item),onStage:stage=>{const admission=this.recordStage(item,stage);onStage(stage);return admission;}});
       if(item.checkpoint.inflight?.stage_state==="running")fail("TEACHING_COORDINATOR_STAGE_RECEIPT_MISSING");
       item.result=result;item.checkpoint.inflight=null;this.updatePipeline(item,result);
       if(result.verdict==="TEACHER_PASS")item.status="TEACHING_COMPLETE";
