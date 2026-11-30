@@ -259,7 +259,7 @@ const READ_ONLY_RESEARCH_ROLES=Object.freeze(["code_scout","causal_scout","resea
 const DIAGNOSIS_ROLES=Object.freeze([...READ_ONLY_RESEARCH_ROLES,"diagnoser","local_reviewer"]);
 function admitsDiagnosis(decision){
   const roles=decision?.model_selection?.roles;
-  return decision?.disposition==="PLAN"&&Array.isArray(decision.unknowns)&&decision.unknowns.length===0&&Array.isArray(roles)&&DIAGNOSIS_ROLES.every(role=>roles.includes(role))&&roles.every(role=>DIAGNOSIS_ROLES.includes(role)||role==="patch_engineer");
+  return decision?.disposition==="PLAN"&&Array.isArray(decision.unknowns)&&decision.unknowns.length===0&&Array.isArray(roles)&&new Set(roles).size===roles.length&&roles.includes("diagnoser")&&roles.includes("local_reviewer")&&READ_ONLY_RESEARCH_ROLES.some(role=>roles.includes(role))&&roles.every(role=>DIAGNOSIS_ROLES.includes(role)||role==="patch_engineer");
 }
 function selectResearchRoles(decision){
   if(decision?.disposition==="PLAN"&&Array.isArray(decision.unknowns)&&decision.unknowns.length===0&&decision.model_selection?.roles?.length===1&&decision.model_selection.roles[0]==="local_reviewer")return ["local_reviewer"];

@@ -548,9 +548,9 @@ test("independent mutation recovers one explicitly named, diagnosed source witho
     checked.push(candidate.id);
     return {status:"FINAL_VALID",checks:[],patch_candidate_id:candidate.id,patch_candidate_hash:candidate.candidate_hash};
    }}});
- const roles=["code_scout","causal_scout","researcher","diagnoser","local_reviewer","patch_engineer"];
- for(const [scenario,rawRequest] of [["supported","Correct a.js to export 43"],["ambiguous","Correct a.js or b.js to export 43"],["unsupported","Correct a.js to export 43"],["excluded","Correct a.js to export 43"]]){
-  mode=scenario;
+ const fullRoles=["code_scout","causal_scout","researcher","diagnoser","local_reviewer","patch_engineer"];
+ for(const [scenario,rawRequest,roles=fullRoles] of [["supported","Correct a.js to export 43"],["supported","Correct a.js to export 43",["code_scout","diagnoser","local_reviewer","patch_engineer"]],["ambiguous","Correct a.js or b.js to export 43"],["unsupported","Correct a.js to export 43"],["excluded","Correct a.js to export 43"]]){
+  mode=scenario;const callStart=calls.length,checkStart=checked.length;
   const origin={chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()};
   const candidate={disposition:"PLAN",expected_decision:"repair",action_plan:["inspect","repair","verify"],model_selection:{roles,policy:"necessary"},tool_selection:"existing",correction:"candidate only",verification:"Sandbox",completion_criteria:"verified and approved",evidence_refs:[],unknowns:[]};
   const internal={chatOrigin:origin,commandMode:"QWEN_ONLY",commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:Date.now()+60000,candidate}};
@@ -570,11 +570,15 @@ test("independent mutation recovers one explicitly named, diagnosed source witho
    assert.equal(result.patch_applied,false);
    assert.deepEqual(patchService.load(result.candidate_id).files,["a.js"]);
    assert.equal(w.chatPatchPreview({runId:accepted.run_id,chatOrigin:origin}).candidate_hash,result.candidate_hash);
-   assert.equal(checked.length,1);
+   assert.equal(checked.length,checkStart+1);
+   assert.ok(calls.slice(callStart).includes("diagnoser"));
+   assert.ok(calls.slice(callStart).includes("patch_engineer"));
+   assert.ok(calls.slice(callStart).every(role=>roles.includes(role)));
+   if(!roles.includes("researcher"))assert.ok(!calls.slice(callStart).includes("researcher"));
   }else assert.equal(result.status,"CHAT_PATCH_SOURCE_SCOPE_UNRESOLVED");
   assert.equal(fs.readFileSync(path.join(repo,"a.js"),"utf8"),"module.exports=42;\n");
   assert.equal(fs.readFileSync(path.join(repo,"b.js"),"utf8"),"module.exports=0;\n");
  }
- assert.equal(calls.filter(x=>x==="patch_engineer").length,1);
- assert.equal(checked.length,1);
+ assert.equal(calls.filter(x=>x==="patch_engineer").length,2);
+ assert.equal(checked.length,2);
 });

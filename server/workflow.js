@@ -509,6 +509,11 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   async function executeAnalysis(prepared){
     const {runId,resuming,targetRepo,input,inputRecord,inputManifestRef}=prepared,{rawRequest,failure,localEvidence}=input;
     const researchRoles=normalizeResearchRoles(inputRecord?.payload?.research_roles),readOnly=researchRoles!==null;
+    // The immutable command plan pins diagnosis roles; legacy runs keep their full workflow.
+    const diagnosisRoles=readOnly?null:inputRecord?.payload?.command_plan?.candidate?.model_selection?.roles??null;
+    const investigationRoles=readOnly?researchRoles:diagnosisRoles;
+    const needsInvestigation=role=>investigationRoles===null||investigationRoles.includes(role);
+    const partialDiagnosis=diagnosisRoles!==null&&["code_scout","causal_scout","researcher"].some(role=>!needsInvestigation(role));
     if(researchRoles?.includes("local_reviewer")){
       const revision=snapshotRepo(targetRepo),inputDigest=inputRecord.payload_digest;
       let stage=loadStageRef(runId,"read_only_verification_result");
@@ -587,7 +592,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       // local evidence, and only an independent review may accept that route.
       // No model output is fabricated for deferred investigation roles.
       let adaptive=null;
-      if(!readOnly&&adaptiveLocalDiagnosis&&durable&&binding&&toolRuntime&&runtimeEvidence){
+      if(!readOnly&&!partialDiagnosis&&adaptiveLocalDiagnosis&&durable&&binding&&toolRuntime&&runtimeEvidence){
         const admission=localDiagnosisAdmission({scope:initialScope,failure,records:localRecords,checks:deterministicChecks,repositoryRevision:initialScope.repository_revision,inputDigest:binding,runId});
         const prior=loadStageRef(runId,"adaptive_local_outcome")?.payload;
         if(prior&&prior.binding!==binding)throw new Error("ADAPTIVE_LOCAL_BINDING_MISMATCH");
@@ -690,7 +695,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       // Scouts before recording failure so successful work is not lost and no
       // late callback can restore RUNNING after a terminal retry decision.
       const localFirst=initialScope.mode==="LOCAL_REPRODUCTION";
-      const settled=await Promise.allSettled([!readOnly||researchRoles.includes("code_scout")?scout("code_scout","Code Scout. Return one compact JSON object under 400 tokens. Use at most 3 items per array and concise strings. No prose outside JSON."):null,!readOnly||researchRoles.includes("causal_scout")?scout("causal_scout",CAUSAL_SCOUT_OUTPUT_POLICY):null,localFirst||readOnly&&!researchRoles.includes("researcher")?Promise.resolve([]):tgserver?tgserver.search(query):Promise.resolve([]),readOnly&&!researchRoles.includes("researcher")?Promise.resolve({official:[],evidenceGap:false,evidenceStatus:"NOT_REQUESTED_SOURCE_ONLY"}):localFirst?Promise.resolve({official:[],evidenceGap:false,evidenceStatus:"NOT_REQUESTED_LOCAL_REPRODUCTION"}):getOfficialEvidence(query)]);
+      const settled=await Promise.allSettled([needsInvestigation("code_scout")?scout("code_scout","Code Scout. Return one compact JSON object under 400 tokens. Use at most 3 items per array and concise strings. No prose outside JSON."):null,needsInvestigation("causal_scout")?scout("causal_scout",CAUSAL_SCOUT_OUTPUT_POLICY):null,localFirst||!needsInvestigation("researcher")?Promise.resolve([]):tgserver?tgserver.search(query):Promise.resolve([]),!needsInvestigation("researcher")?Promise.resolve({official:[],evidenceGap:false,evidenceStatus:readOnly?"NOT_REQUESTED_SOURCE_ONLY":"NOT_REQUESTED_SELECTED_ROLES"}):localFirst?Promise.resolve({official:[],evidenceGap:false,evidenceStatus:"NOT_REQUESTED_LOCAL_REPRODUCTION"}):getOfficialEvidence(query)]);
       const rejected=settled.find(item=>item.status==="rejected");if(rejected)throw rejected.reason;
       const combined=[[settled[0].value,settled[1].value],settled[2].value,settled[3].value];
       scouts=combined[0];await logProgress(runId,"SCOUTS",StepPhase.DONE);const knownKnowledge=combined[1],evidenceResult=combined[2];
@@ -701,7 +706,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     }
     const deterministicVerification=context.deterministic_verification,deterministicChecks=context.deterministic_checks||[],dapHint=context.dap_hint||null,hintProtocol=dapHintProtocol(dapHint),localRecords=context.local_records||[],localIds=context.local_ids||[],scoutJson=context.scout_json||[],scoutToolEvidence=context.scout_tool_evidence||[],knownKnowledge=context.known_knowledge||[],knowledgeRecords=context.knowledge_records||[],official=context.official||[],evidenceGap=Boolean(context.evidence_gap),evidenceStatus=context.evidence_status,officialRecords=context.official_records||[],researchBase=context.research_base||[];
     let research=null,researchJson=null,researchToolEvidence=[],researchContinuation=null;
-    if(context.adaptive_local||readOnly&&!researchRoles.includes("researcher")){researchJson=null;}
+    if(context.adaptive_local||!needsInvestigation("researcher")){researchJson=null;}
     else if(durable){
       const inputBindingDigest=contentHash({run_id:runId,input_manifest_digest:inputRecord.payload_digest,research_context_digest:contextStage.record.payload_digest,repo_snapshot_id:context.repo_snapshot_id,...(aiCore.runtime_route_binding?{core_route_binding:aiCore.runtime_route_binding}:{})});
       await setCursor(runId,WorkflowStepId.RESEARCHER,StepPhase.RUNNING,{stepInputRef:contextStage.path});await logProgress(runId,WorkflowStepId.RESEARCHER,StepPhase.RUNNING);

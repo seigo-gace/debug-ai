@@ -39,7 +39,9 @@ test("development chat links one admitted diagnosis run",async t=>{
   plannedRoles=["local_reviewer"];const verification=await(await post({...payload,turn_id:crypto.randomUUID()})).json();assert.equal(verification.turns[0].develop_meta.execution_stage,"READ_ONLY_VERIFICATION");assert.equal(calls,3);
   plannedRoles=["causal_scout"];const causal=await(await post({...payload,turn_id:crypto.randomUUID()})).json();assert.equal(causal.turns[0].develop_meta.execution_stage,"READ_ONLY_RESEARCH");assert.equal(calls,4);
   plannedRoles=["causal_scout","researcher"];const mixed=await(await post({...payload,turn_id:crypto.randomUUID()})).json();assert.equal(mixed.turns[0].develop_meta.execution_stage,"READ_ONLY_RESEARCH");assert.equal(calls,5);
-  plannedRoles=["patch_engineer"];const unsafe=await(await post({...payload,turn_id:crypto.randomUUID()})).json();assert.equal(unsafe.turns[0].develop_meta.run_id,undefined);assert.equal(calls,5);assert.equal(coderReads,1);
+  plannedRoles=["causal_scout","diagnoser","local_reviewer"];const selectedDiagnosis=await(await post({...payload,turn_id:crypto.randomUUID()})).json();assert.equal(selectedDiagnosis.turns[0].develop_meta.execution_stage,"DIAGNOSIS");assert.equal(calls,6);
+  for(const invalid of [["patch_engineer"],["code_scout","diagnoser","patch_engineer"],["causal_scout","local_reviewer","patch_engineer"],["diagnoser","local_reviewer","patch_engineer"]]){plannedRoles=invalid;const unsafe=await(await post({...payload,turn_id:crypto.randomUUID()})).json();assert.equal(unsafe.turns[0].develop_meta.run_id,undefined);assert.equal(calls,6);}
+  assert.equal(coderReads,1);
 });
 
 test("durable chat origin is included in immutable analysis input",()=>{
