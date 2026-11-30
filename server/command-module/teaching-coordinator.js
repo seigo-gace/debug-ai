@@ -404,7 +404,7 @@ class TeachingCoordinator{
   }
   bindInteractiveTurn({chatId,turnId,topic}){
     this.assertWriter();
-    if(!CHAT_ID.test(chatId||"")||!CHAT_ID.test(turnId||"")||!Object.hasOwn(this.state.work_items,topic))fail("TEACHING_INTERACTIVE_BINDING_INVALID");
+    if(AUTO_KEY.test(topic)||!CHAT_ID.test(chatId||"")||!CHAT_ID.test(turnId||"")||!Object.hasOwn(this.state.work_items,topic))fail("TEACHING_INTERACTIVE_BINDING_INVALID");
     if(this.state.interactive_turns.some(t=>t.turn_id===turnId))fail("TEACHING_INTERACTIVE_REPLAY");
     const item=this.nextItem(topic);
     if(!item)fail("TEACHING_TOPIC_NOT_ELIGIBLE");
@@ -635,7 +635,29 @@ function createAutoTeachingProcessor({aiCore,runtimeRoot,teachingBudgets,tgserve
     // The teacher receives a pre-existing synthetic topic, never repository data.
     const coverage=validateAutoCoverage(need,await aiCore.readTeacherCoverage(need.need_digest));
     const projection={decision:coverage.decision,topic:coverage.topic,evidence_sha256:coverage.evidence_sha256,owner_id:coverage.owner_id,asset_refs:coverage.asset_refs};
-    if(coverage.decision==="COVERED")return {status:"KB_COVERED_LOCAL_REUSE_REQUIRED",coverage:projection,external_dispatch:"NOT_REQUESTED"};
+    if(coverage.decision==="COVERED"){
+      // Existing KB read-only search only. Search ranking/absence is not a
+      // teacher admission or a verification grant.
+      if(typeof tgserver?.search!=="function")return {status:"KB_COVERED_LOCAL_REUSE_REQUIRED",coverage:projection,external_dispatch:"NOT_REQUESTED"};
+      const guidance=[];
+      for(const id of coverage.asset_refs){
+        const hits=await tgserver.search(id);
+        let matched=null;
+        for(const hit of Array.isArray(hits)?hits:[]){
+          let value=hit?.message??hit;
+          if(typeof value==="string"){try{value=JSON.parse(value);}catch{continue;}}
+          if(value&&typeof value==="object"&&[value.knowledge_id,value.learning_asset_id,value.teaching_record_id,value.id].includes(id)){
+            const safe=require("../runtime-evidence.js").scrub(value);
+            const material=JSON.stringify(safe);
+            if(material.length>0&&material.length<=16000){matched={asset_ref:id,payload:safe};break;}
+          }
+        }
+        if(!matched)return {status:"KB_COVERED_LOCAL_REUSE_REQUIRED",coverage:projection,external_dispatch:"NOT_REQUESTED"};
+        guidance.push(matched);
+      }
+      if(JSON.stringify(guidance).length>64000)fail("TEACHING_AUTO_GUIDANCE_TOO_LARGE");
+      return {status:"KB_GUIDANCE_AVAILABLE",coverage:projection,guidance,external_dispatch:"NOT_REQUESTED"};
+    }
     const {runTeaching,testSyntheticCode}=require("./teaching.js");
     const {persistTeachingCandidate}=require("./teaching-kb-store.js");
     const coordinator=new TeachingCoordinator({root:path.join(runtimeRoot,"teaching-coordinator"),legacyRoot:runtimeRoot,...authorization,
@@ -649,7 +671,9 @@ function createAutoTeachingProcessor({aiCore,runtimeRoot,teachingBudgets,tgserve
       const item=coordinator.admitAutoNeed(need,coverage);
       if(coordinator.nextItem(item.topic))await coordinator.step({topic:item.topic,autoCoverage:coverage});
       const live=coordinator.state.work_items[item.topic];
-      return {status:live.status==="TEACHING_COMPLETE"?"TEACHER_RESULT_AVAILABLE":live.status,coordinator_status:coordinator.state.status,coverage:projection,work_item_id:live.id,attempts:live.attempts,
+      const guidance=live.status==="TEACHING_COMPLETE"?(live.result?.stages||[]).filter(stage=>stage.state==="complete"&&stage.model==="deepseek"&&(/^teacher_lesson/.test(stage.phase)||/^teacher_review_/.test(stage.phase))).map(stage=>({phase:stage.phase,output:stage.output})):null;
+      if(guidance&&JSON.stringify(guidance).length>64000)fail("TEACHING_AUTO_GUIDANCE_TOO_LARGE");
+      return {status:live.status==="TEACHING_COMPLETE"?"TEACHER_RESULT_AVAILABLE":live.status,guidance,coordinator_status:coordinator.state.status,coverage:projection,work_item_id:live.id,attempts:live.attempts,
         result_digest:live.result?require("../../orchestrator/durable-contracts.js").contentHash(live.result):null,
         kb_record_id:live.result?.kb_record_id??null,verification:live.result?.verification??null,
         external_dispatch:live.attempts?"COORDINATOR_EVIDENCE_REQUIRED":"NOT_REQUESTED"};

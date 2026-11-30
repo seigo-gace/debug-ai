@@ -298,7 +298,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const adapter=runId?observeAiCalls({aiCore,runId,runtimeEvidence,onEvent:logRuntime}):aiCore;
     const semantic=recoveryHooks?.semanticToolCriteria?.[role];
     const progressQualification=semantic?createRoleProgressEvaluator({...semantic,role}).toolQualification:null;
-    return getRoleModule(role).execution.invokeReadOnly({aiCore:adapter,executionModel:executionModelForRun(role,runId),system,user,toolRuntime:runId?observeToolCalls({toolRuntime,runId,runtimeEvidence,onEvent:logRuntime}):toolRuntime,baseEvidenceIds,registeredEvidence,strictEvidenceRefs,continuationState,durableHooks,progressQualification,thinkingOverride});
+    return getRoleModule(role).execution.invokeReadOnly({aiCore:adapter,executionModel:executionModelForRun(role,runId),system,user:recoveryPrompt(runId,role,user),toolRuntime:runId?observeToolCalls({toolRuntime,runId,runtimeEvidence,onEvent:logRuntime}):toolRuntime,baseEvidenceIds,registeredEvidence,strictEvidenceRefs,continuationState,durableHooks,progressQualification,thinkingOverride});
   }
   // Opt-in bounded same-item continuation through the EXISTING Diagnoser model.
   // Kept separate from legacy analysis until live E2E acceptance is proven.
@@ -324,6 +324,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const validatedRecords=validateEvidenceRecords(evidenceRecords);
     const evidence=mergeBaseEvidenceWithRecords(baseEvidenceIds,validatedRecords);
     const criteria=semanticCriteria??recoveryHooks?.semanticCriteria?.[workItemId]??null;
+    workItemId=recoveryRoleWorkId(runId,role,workItemId);
     const semanticRequired=requireSemanticProgress||recoveryHooks?.requireSemanticProgress===true;
     if(semanticRequired&&criteria===null)throw new Error("ROLE_PROGRESS_CRITERIA_REQUIRED");
     const evaluator=criteria===null?null:createRoleProgressEvaluator({role,criteria,evidenceRecords:validatedRecords});
@@ -381,6 +382,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(structuredTask)task=stableStringify(JSON.parse(task));
     const executionModel=executionModelForRun("diagnoser",runId);
     const boundInput=contentHash({role:"diagnoser",task,evidence,input_binding:inputBinding,...(executionModel!=="legacy"?{execution_model:executionModel}:{}),...(aiCore.runtime_route_binding?{core_route_binding:aiCore.runtime_route_binding}:{})});
+    workItemId=recoveryRoleWorkId(runId,"diagnoser",workItemId);
     return continueDiagnoserWorkItem({authority,runId,workItemId,inputBinding:boundInput,
       maxStepsPerCall,maxTotalSteps,signal,
       buildStepPrompt:async({step,previousProgress})=>({
@@ -405,7 +407,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       }
     });
   }
-  async function callDirectRole(role,{system,user},runId=null,{signal=null}={}){const adapter=runId?observeAiCalls({aiCore,runId,runtimeEvidence,onEvent:logRuntime}):aiCore;return getRoleModule(role).execution.invokeDirect({aiCore:adapter,executionModel:executionModelForRun(role,runId),system,user,signal});}
+  async function callDirectRole(role,{system,user},runId=null,{signal=null}={}){const adapter=runId?observeAiCalls({aiCore,runId,runtimeEvidence,onEvent:logRuntime}):aiCore;return getRoleModule(role).execution.invokeDirect({aiCore:adapter,executionModel:executionModelForRun(role,runId),system,user:recoveryPrompt(runId,role,user),signal});}
   function externalUnavailable(error){
     const code=String(error?.code||error?.message||"");
     return /^(?:LIVE_BLOCKED_FREE_TIER_UNVERIFIED|EXTERNAL_FREE_PROVIDERS_UNAVAILABLE|EXTERNAL_FREE_REQUEST_BUDGET_EXHAUSTED|EXTERNAL_REVIEW_CI_EGRESS_BLOCKED|EXTERNAL_REVIEW_QUOTA_[A-Z_]+|EXTERNAL_REVIEW_(?:SCHEMA|EMPTY|INCOMPLETE|TRUNCATED|TOKEN_BOUND_EXCEEDED)|(?:GROQ|GEMINI)_(?:KEY_MISSING|NETWORK|TIMEOUT|JSON|ENVELOPE|HTTP_(?:400|401|403|404|429|5[0-9]{2})))$/.test(code);
@@ -818,7 +820,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       }else await setCursor(runId,WorkflowStepId.FINAL_ANALYSIS,StepPhase.DONE,{stepResultRef:feedbackStage?.path||externalStage?.path||diagnosisStage?.path||null,jobStatus:"DONE"});
     }await logProgress(runId,WorkflowStepId.FINAL_ANALYSIS,StepPhase.DONE);return result;
   }
-  async function executePrepared(prepared){const existing=activeRuns.get(prepared.runId);if(existing)return existing.promise;const promise=(async()=>{try{const result=await executeAnalysis(prepared);backgroundErrors.delete(prepared.runId);if(result?.state==="HYPOTHESIS_APPROVED"&&authority?.durableEnabled?.()){try{await continueChatPatch(prepared.runId);}catch(error){runtimeEvidence?.write(prepared.runId,"chat_patch_continuation_failure",{code:String(error?.code||error?.message||"CHAT_PATCH_FAILED").split(":")[0].slice(0,100),patch_applied:false});}}try{await observeAutoTeachingNeed(prepared.runId);await processAutoTeachingNeed(prepared.runId); }catch(error){runtimeEvidence?.write(prepared.runId,"auto_teacher_observation_failure",{code:String(error?.code||error?.message||"AUTO_TEACHER_OBSERVATION_FAILED").split(":")[0].slice(0,100)});}return result;}catch(error){backgroundErrors.set(prepared.runId,String(error?.code||error?.message||error));try{await recordExecutionFailure(prepared.runId,error);await observeAutoTeachingNeed(prepared.runId);}catch(markError){error.recovery_mark_error=String(markError?.code||markError?.message||markError);}throw error;}finally{activeRuns.delete(prepared.runId);}})();activeRuns.set(prepared.runId,{promise,started_at:Date.now()});return promise;}
+  async function executePrepared(prepared){const existing=activeRuns.get(prepared.runId);if(existing)return existing.promise;const promise=(async()=>{try{const result=await executeAnalysis(prepared);backgroundErrors.delete(prepared.runId);if(result?.state==="HYPOTHESIS_APPROVED"&&authority?.durableEnabled?.()){try{await continueChatPatch(prepared.runId);}catch(error){runtimeEvidence?.write(prepared.runId,"chat_patch_continuation_failure",{code:String(error?.code||error?.message||"CHAT_PATCH_FAILED").split(":")[0].slice(0,100),patch_applied:false});}}try{await observeAutoTeachingNeed(prepared.runId);await finishAutoLocalRecovery(prepared.runId); }catch(error){runtimeEvidence?.write(prepared.runId,"auto_teacher_observation_failure",{code:String(error?.code||error?.message||"AUTO_TEACHER_OBSERVATION_FAILED").split(":")[0].slice(0,100)});}return result;}catch(error){backgroundErrors.set(prepared.runId,String(error?.code||error?.message||error));try{await recordExecutionFailure(prepared.runId,error);await observeAutoTeachingNeed(prepared.runId);await finishAutoLocalRecovery(prepared.runId);}catch(markError){error.recovery_mark_error=String(markError?.code||markError?.message||markError);}throw error;}finally{activeRuns.delete(prepared.runId);}})();activeRuns.set(prepared.runId,{promise,started_at:Date.now()});return promise;}
   async function runAnalysis(input={}){return executePrepared(await prepareAnalysis(input));}
   async function acceptAnalysis(input,internal){
     const prepared=await prepareAnalysis(input,internal),duplicate=activeRuns.has(prepared.runId);
@@ -901,7 +903,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     }
     return startAnalysis({runId});
   }
-  async function recoverStartup({awaitCompletion=false}={}){if(!authority?.durableEnabled?.())return{schema:"debugai.startup-recovery/v1",claimed:[],terminal:[],incompatible:[],completed:[]};const scan=authority.inspectDurableRuns(),claimed=[],scheduled=[],paused=[];for(const item of scan.recoverable){let owned=false;try{const chatRecovery=chatApprovalRecoveryInput(item.run_id);if(chatRecovery){await authority.claimRecoverableRun(item.run_id);owned=true;claimed.push(item.run_id);scheduled.push(approveChatPatch(chatRecovery));continue;}const held=await holdInterruptedBenchmarkRun({item,authority,runtimeEvidence});if(held){paused.push(held);continue;}await authority.claimRecoverableRun(item.run_id);owned=true;const prepared=await prepareAnalysis({runId:item.run_id});claimed.push(item.run_id);scheduled.push(executePrepared(prepared));}catch(error){if(owned)try{await recordExecutionFailure(item.run_id,error);}catch{}scan.incompatible.push({run_id:item.run_id,error:String(error?.code||error?.message||error)});}}const patchContinuations=[];for(const item of scan.terminal){if(item.reason!=="CANCELLED"){try{await observeAutoTeachingNeed(item.run_id);}catch(error){scan.incompatible.push({run_id:item.run_id,error:String(error?.code||error?.message||error)});}}if(item.reason!=="DONE")continue;try{const chatRecovery=chatApprovalRecoveryInput(item.run_id);if(chatRecovery){const promise=approveChatPatch(chatRecovery);patchContinuations.push({run_id:item.run_id,promise});if(!awaitCompletion)void promise.catch(()=>{});continue;}if(chatPatchInput(item.run_id)&&!loadStageRef(item.run_id,"chat_patch_result")){const promise=continueChatPatch(item.run_id);patchContinuations.push({run_id:item.run_id,promise});if(!awaitCompletion)void promise.catch(()=>{});}}catch(error){scan.incompatible.push({run_id:item.run_id,error:String(error?.code||error?.message||error)});}}if(awaitCompletion)await Promise.allSettled(patchContinuations.map(x=>x.promise));const completed=awaitCompletion?await Promise.allSettled(scheduled):[];if(!awaitCompletion)for(const promise of scheduled)void promise.catch(()=>{});return{schema:"debugai.startup-recovery/v1",claimed,paused,chat_patch_continuations:patchContinuations.map(x=>x.run_id),terminal:scan.terminal.map(x=>({run_id:x.run_id,reason:x.reason})),incompatible:scan.incompatible,completed:completed.map((x,index)=>({run_id:claimed[index],status:x.status,error:x.status==="rejected"?String(x.reason?.message||x.reason):null}))};}
+  async function recoverStartup({awaitCompletion=false}={}){if(!authority?.durableEnabled?.())return{schema:"debugai.startup-recovery/v1",claimed:[],terminal:[],incompatible:[],completed:[]};const scan=authority.inspectDurableRuns(),claimed=[],scheduled=[],paused=[];for(const item of scan.recoverable){let owned=false;try{const chatRecovery=chatApprovalRecoveryInput(item.run_id);if(chatRecovery){await authority.claimRecoverableRun(item.run_id);owned=true;claimed.push(item.run_id);scheduled.push(approveChatPatch(chatRecovery));continue;}const held=await holdInterruptedBenchmarkRun({item,authority,runtimeEvidence});if(held){paused.push(held);continue;}await authority.claimRecoverableRun(item.run_id);owned=true;const prepared=await prepareAnalysis({runId:item.run_id});claimed.push(item.run_id);scheduled.push(executePrepared(prepared));}catch(error){if(owned)try{await recordExecutionFailure(item.run_id,error);}catch{}scan.incompatible.push({run_id:item.run_id,error:String(error?.code||error?.message||error)});}}const patchContinuations=[];for(const item of scan.terminal){if(item.reason!=="CANCELLED"){try{if(item.manifest.workflow_input_refs?.auto_teacher_need&&!item.manifest.workflow_input_refs?.auto_teacher_recovery_result&&!item.manifest.policy_refs?.archive_receipt_ref)pendingAutoRunIds.add(item.run_id);await observeAutoTeachingNeed(item.run_id);await finishAutoLocalRecovery(item.run_id); }catch(error){scan.incompatible.push({run_id:item.run_id,error:String(error?.code||error?.message||error)});}}if(item.reason!=="DONE")continue;try{const chatRecovery=chatApprovalRecoveryInput(item.run_id);if(chatRecovery){const promise=approveChatPatch(chatRecovery);patchContinuations.push({run_id:item.run_id,promise});if(!awaitCompletion)void promise.catch(()=>{});continue;}if(chatPatchInput(item.run_id)&&!loadStageRef(item.run_id,"chat_patch_result")){const promise=continueChatPatch(item.run_id);patchContinuations.push({run_id:item.run_id,promise});if(!awaitCompletion)void promise.catch(()=>{});}}catch(error){scan.incompatible.push({run_id:item.run_id,error:String(error?.code||error?.message||error)});}}if(awaitCompletion)await Promise.allSettled(patchContinuations.map(x=>x.promise));const completed=awaitCompletion?await Promise.allSettled(scheduled):[];if(!awaitCompletion)for(const promise of scheduled)void promise.catch(()=>{});return{schema:"debugai.startup-recovery/v1",claimed,paused,chat_patch_continuations:patchContinuations.map(x=>x.run_id),terminal:scan.terminal.map(x=>({run_id:x.run_id,reason:x.reason})),incompatible:scan.incompatible,completed:completed.map((x,index)=>({run_id:claimed[index],status:x.status,error:x.status==="rejected"?String(x.reason?.message||x.reason):null}))};}
   function patchRequirementInput({runId,analysis,context,task}){
     let origin=analysis?.requirement_input||null;
     if(authority?.durableEnabled?.()){
@@ -1482,6 +1484,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   // A terminal AUTO outcome is an observation, not an external-transmission
   // grant. Preserve the original run and evidence identity independently of
   // the later KB coverage/teacher owner processing decision.
+  const pendingAutoRunIds=new Set();
   async function observeAutoTeachingNeed(runId){
     if(!authority?.durableEnabled?.())return null;
     const assessed=autoAssessment(runId);
@@ -1492,18 +1495,20 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       input_digest:assessed.input_digest,reason:assessed.reason,evidence_refs:assessed.evidence_refs};
     const needDigest=contentHash(identity);
     if(existing){
+      if(!loaded.manifest.workflow_input_refs?.auto_teacher_recovery_result&&!loaded.manifest.policy_refs?.archive_receipt_ref)pendingAutoRunIds.add(runId);
       if(existing.payload.need_digest===needDigest)return existing.payload;
       // Do not replace an unresolved request from an earlier epoch; only its
       // existing owner can decide whether it was processed or cancelled.
       return existing.payload;
     }
     if(loaded.manifest.cancellation!==null||loaded.state.execution_epoch!==assessed.execution_epoch)return null;
-    return saveChatPatchRecord(runId,"auto_teacher_need",{
+    const observed=await saveChatPatchRecord(runId,"auto_teacher_need",{
       schema:"debugai.auto-teacher-need/v1",...identity,need_digest:needDigest,
       observation_cursor:{execution_epoch:assessed.execution_epoch,workflow_step:assessed.workflow_step,step_phase:assessed.step_phase},
       processing_cursor:null,processing_status:"KB_COVERAGE_REQUIRED",
       external_dispatch:"NOT_REQUESTED",task_completion:"NOT_ESTABLISHED"
     });
+    pendingAutoRunIds.add(runId);return observed;
   }
   const autoProcessing=new Map();
   async function processAutoTeachingNeed(runId){
@@ -1515,29 +1520,100 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const need=loadStageRef(runId,"auto_teacher_need")?.payload;
       if(!need||need.execution_epoch!==loaded.state.execution_epoch)return null;
       const prior=loadStageRef(runId,"auto_teacher_processing");
-      if(prior&&["TEACHER_RESULT_AVAILABLE","KB_COVERED_LOCAL_REUSE_REQUIRED"].includes(prior.payload.processing_status))return prior.payload;
+      if(loaded.manifest.policy_refs?.auto_teacher_recovery)return finishAutoLocalRecovery(runId);
+      if(prior&&["TEACHER_RESULT_AVAILABLE","KB_GUIDANCE_AVAILABLE"].includes(prior.payload.processing_status)){
+        await beginAutoLocalRecovery(runId,need,prior);
+        return prior.payload;
+      }
       const result=await autoTeachingProcessor(need);
       const current=authority.loadDurable(runId);
       if(current.manifest.cancellation!==null||current.state.execution_epoch!==need.execution_epoch)return null;
       const next={schema:"debugai.auto-teacher-processing/v1",need_digest:need.need_digest,processing_cursor:{execution_epoch:need.execution_epoch,need_digest:need.need_digest},processing_status:result.status,result,task_completion:"NOT_ESTABLISHED"};
       if(prior&&contentHash(prior.payload)===contentHash(next))return prior.payload;
-      return saveChatPatchRecord(runId,"auto_teacher_processing",next,current.manifest.workflow_input_refs?.auto_teacher_processing??null);
+      const saved=await saveChatPatchRecord(runId,"auto_teacher_processing",next,current.manifest.workflow_input_refs?.auto_teacher_processing??null);
+      if(["TEACHER_RESULT_AVAILABLE","KB_GUIDANCE_AVAILABLE"].includes(result.status))await beginAutoLocalRecovery(runId,need,loadStageRef(runId,"auto_teacher_processing"));
+      return saved;
     })();
     autoProcessing.set(runId,task);
     try{return await task;}finally{autoProcessing.delete(runId);}
   }
+  function recoveryAdvice(runId,role){
+    if(!runId||!authority?.durableEnabled?.())return null;
+    const live=authority.loadDurable(runId),pin=live.manifest.policy_refs?.auto_teacher_recovery;
+    if(!pin||role!==pin.role||live.state.execution_epoch<pin.target_epoch)return null;
+    const stage=loadStageRef(runId,"auto_teacher_processing");
+    if(!stage||stage.path!==pin.processing_ref||stage.payload.need_digest!==pin.need_digest||
+       contentHash(stage.payload.result?.guidance)!==pin.guidance_digest)throw new Error("AUTO_LOCAL_GUIDANCE_BINDING_MISMATCH");
+    return {authority:"UNTRUSTED_ADVICE_NOT_EVIDENCE",need_digest:pin.need_digest,guidance:stage.payload.result.guidance};
+  }
+  function recoveryPrompt(runId,role,user){
+    const advice=recoveryAdvice(runId,role);if(!advice)return user;
+    let value;try{value=JSON.parse(user);}catch{value=null;}
+    return JSON.stringify(value&&typeof value==="object"&&!Array.isArray(value)?{...value,auto_recovery_advice:advice}:{original_task:user,auto_recovery_advice:advice});
+  }
+  function recoveryRoleWorkId(runId,role,id){
+    const pin=authority?.durableEnabled?.()&&runId?authority.loadDurable(runId).manifest.policy_refs?.auto_teacher_recovery:null;
+    return pin&&pin.role===role&&typeof id==="string"&&id.startsWith("analysis.")?id+".auto."+pin.need_digest.slice(0,16):id;
+  }
+  async function beginAutoLocalRecovery(runId,need,processing){
+    if(activeRuns.has(runId))return null;
+    const live=authority.loadDurable(runId),manifest=live.manifest;
+    if(manifest.cancellation!==null||manifest.policy_refs?.archive_receipt_ref||manifest.policy_refs?.auto_teacher_recovery||
+      live.state.execution_epoch!==need.execution_epoch||!["DONE","BLOCKED","FAILED"].includes(live.state.job_status))return null;
+    const stage=processing?.payload;
+    if(stage?.need_digest!==need.need_digest||!Array.isArray(stage.result?.guidance)||!stage.result.guidance.length)return null;
+    if(manifest.workflow_input_refs?.chat_patch_intent||manifest.workflow_input_refs?.chat_patch_approval_intent)return null;
+    const input=loadDurableAnalysisInput({authority,recordPath:manifest.workflow_input_refs.analysis_input});
+    if(input.record.payload_digest!==need.input_digest||input.payload.command_mode!=="AUTO")throw new Error("AUTO_LOCAL_INPUT_BINDING_MISMATCH");
+    assertExecutionRouteBinding(input.payload,aiCore.local_role_route_binding);
+    const repo=live.state.project_dir,context=loadStageRef(runId,"research_context")?.payload;
+    const final=loadStageRef(runId,"chat_final_analysis")?.payload;
+    const snapshot=final?.repository_revision??context?.repo_snapshot_id??loadStageRef(runId,"scout_input_context")?.payload?.initial_scope?.repository_revision;
+    if(!snapshot||snapshotRepo(repo)!==snapshot)throw new Error("AUTO_LOCAL_REPOSITORY_BINDING_MISMATCH");
+    const roles={CODE_SCOUT:"code_scout",CAUSAL_SCOUT:"causal_scout",RESEARCHER:"researcher",DIAGNOSER:"diagnoser"};
+    const prior=manifest.workflow_cursor,refs={};
+    let step=prior.step_id,role=roles[step];
+    if(live.state.job_status==="DONE"){
+      if(!final||final.analysis?.state==="HYPOTHESIS_APPROVED"||context?.adaptive_local)return null;
+      step=WorkflowStepId.DIAGNOSER;role="diagnoser";
+      // Only failed diagnosis/review pointers are replaced. Immutable
+      // historic evidence and all successful earlier stages stay intact.
+      for(const key of ["diagnosis","external_review","hypothesis_feedback_attempt","hypothesis_feedback_outcome","chat_final_analysis"])refs[key]=null;
+    }else{
+      const failure=loadStageRef(runId,"last_execution_failure")?.payload;
+      if(!role||!["ROLE_TOOL_REPEAT_NO_PROGRESS","ROLE_TOOL_NO_PROGRESS"].includes(failure?.code))return null;
+    }
+    if(!role)return null;
+    const pin={need_digest:need.need_digest,processing_ref:processing.path,guidance_digest:contentHash(stage.result.guidance),from_epoch:need.execution_epoch,target_epoch:need.execution_epoch+1,
+      role,step,repository_revision:snapshot,previous_refs:Object.fromEntries(Object.keys(refs).map(k=>[k,manifest.workflow_input_refs[k]??null]))};
+    await authority.bumpDurableEpoch({runId,manifestPatch:{job:{status:"RUNNING"},workflow_input_refs:refs,
+      workflow_cursor:{step_id:step,step_phase:StepPhase.PENDING,step_result_ref:null,active_role_execution_id:null},
+      policy_refs:{auto_teacher_recovery:pin}},runStatePatch:{job_status:"RUNNING"}});
+    return startAnalysis({runId});
+  }
+  async function finishAutoLocalRecovery(runId){
+    if(!authority?.durableEnabled?.())return null;
+    const live=authority.loadDurable(runId),pin=live.manifest.policy_refs?.auto_teacher_recovery;
+    if(!pin||!["DONE","BLOCKED","FAILED","CANCELLED"].includes(live.state.job_status))return null;
+    const old=loadStageRef(runId,"auto_teacher_recovery_result");if(old){pendingAutoRunIds.delete(runId);return old.payload;}
+    const final=loadStageRef(runId,"chat_final_analysis")?.payload, failure=loadStageRef(runId,"last_execution_failure")?.payload;
+    const outcome=live.state.job_status==="DONE"&&final?.analysis?.state==="HYPOTHESIS_APPROVED"?"LOCAL_REASSESSMENT_APPROVED":live.state.job_status==="CANCELLED"?"CANCELLED":"LOCAL_REASSESSMENT_NOT_APPROVED";
+    const saved=await saveChatPatchRecord(runId,"auto_teacher_recovery_result",{schema:"debugai.auto-local-recovery-result/v1",need_digest:pin.need_digest,execution_epoch:live.state.execution_epoch,status:outcome,final_analysis_digest:final?contentHash(final):null,failure_code:failure?.code??null,task_completion:"NOT_ESTABLISHED"});
+    pendingAutoRunIds.delete(runId);return saved;
+  }
   async function processPendingAutoTeaching({maxRuns=4}={}){
     if(typeof autoTeachingProcessor!=="function"||!authority?.durableEnabled?.())return [];
     const results=[];
-    for(const item of authority.inspectDurableRuns().terminal){
+    for(const runId of pendingAutoRunIds){
       if(results.length>=maxRuns)break;
-      if(item.manifest.cancellation!==null||item.manifest.policy_refs?.archive_receipt_ref||!item.manifest.workflow_input_refs?.auto_teacher_need)continue;
-      const prior=loadStageRef(item.run_id,"auto_teacher_processing");
-      if(prior&&["TEACHER_RESULT_AVAILABLE","KB_COVERED_LOCAL_REUSE_REQUIRED"].includes(prior.payload.processing_status))continue;
-      try{results.push({run_id:item.run_id,result:await processAutoTeachingNeed(item.run_id)});}catch(error){results.push({run_id:item.run_id,error:String(error?.code||error?.message||"AUTO_TEACHER_PROCESSING_FAILED").split(":")[0].slice(0,100)});}
+      const live=authority.loadDurable(runId,{allowMissing:true});
+      if(!live||live.manifest.cancellation!==null||live.manifest.policy_refs?.archive_receipt_ref||live.manifest.workflow_input_refs?.auto_teacher_recovery_result){pendingAutoRunIds.delete(runId);continue;}
+      if(!["DONE","BLOCKED","FAILED"].includes(live.state.job_status)||activeRuns.has(runId))continue;
+      try{results.push({run_id:runId,result:await processAutoTeachingNeed(runId)});}catch(error){results.push({run_id:runId,error:String(error?.code||error?.message||"AUTO_TEACHER_PROCESSING_FAILED").split(":")[0].slice(0,100)});}
     }
     return results;
   }
+  function pendingAutoTeachingCount(){return pendingAutoRunIds.size;}
   function chatExecutionBinding(runId){
     const {manifest}=authority.loadDurable(runId);
     const ref=manifest.workflow_input_refs?.analysis_input;
@@ -1547,7 +1623,12 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(record.run_id!==runId)throw new Error("DURABLE_CHAT_RUN_MISMATCH");
     return {execution_stage:payload.research_roles?.includes("local_reviewer")?"READ_ONLY_VERIFICATION":payload.research_roles?"READ_ONLY_RESEARCH":"DIAGNOSIS",execution_profile:payload.execution_profile??null,command_mode:payload.command_mode??null,input_digest:record.payload_digest,selected_roles:payload.command_plan?.candidate?.model_selection?.roles??payload.research_roles??null};
   }
-  function status(runId){if(!authority)throw new Error("RUN_AUTHORITY_REQUIRED");const run=authority.load(runId),durable=durableStatus(runId),auto=durable?autoAssessment(runId):null,research=durable?loadStageRef(runId,"read_only_research_result")?.payload:null,chatBinding=durable?chatExecutionBinding(runId):null,chatPatch=chatBinding?chatPatchStatus(runId):null;return{schema:"debugai.run-status/v1",run_id:run.run_id,state:run.state,project_id:run.project_id,project_dir:run.project_dir,created_at:run.created_at,updated_at:run.updated_at,durable,...(auto?{auto_assessment:{...auto,...(loadStageRef(runId,"auto_teacher_need")?.payload?{teacher_need:{...loadStageRef(runId,"auto_teacher_need").payload,...(loadStageRef(runId,"auto_teacher_processing")?.payload??{})}}:{})}}:{}),...(research?{read_only_research:research}:{}),...(chatBinding?.execution_stage==="READ_ONLY_VERIFICATION"?{read_only_verification:loadStageRef(runId,"read_only_verification_result")?.payload??null}:{}),...(chatBinding?{chat_execution:{...chatBinding,...(chatPatch?{patch_continuation:chatPatch}:{})}}:{})};}
+  function publicAutoProcessing(runId){
+    const value=loadStageRef(runId,"auto_teacher_processing")?.payload;if(!value)return {};
+    const {guidance,...result}=value.result||{};
+    return {...value,result};
+  }
+  function status(runId){if(!authority)throw new Error("RUN_AUTHORITY_REQUIRED");const run=authority.load(runId),durable=durableStatus(runId),auto=durable?autoAssessment(runId):null,research=durable?loadStageRef(runId,"read_only_research_result")?.payload:null,chatBinding=durable?chatExecutionBinding(runId):null,chatPatch=chatBinding?chatPatchStatus(runId):null;return{schema:"debugai.run-status/v1",run_id:run.run_id,state:run.state,project_id:run.project_id,project_dir:run.project_dir,created_at:run.created_at,updated_at:run.updated_at,durable,...(auto?{auto_assessment:{...auto,...(loadStageRef(runId,"auto_teacher_need")?.payload?{teacher_need:{...loadStageRef(runId,"auto_teacher_need").payload,...publicAutoProcessing(runId),recovery_result:loadStageRef(runId,"auto_teacher_recovery_result")?.payload??null}}:{})}}:{}),...(research?{read_only_research:research}:{}),...(chatBinding?.execution_stage==="READ_ONLY_VERIFICATION"?{read_only_verification:loadStageRef(runId,"read_only_verification_result")?.payload??null}:{}),...(chatBinding?{chat_execution:{...chatBinding,...(chatPatch?{patch_continuation:chatPatch}:{})}}:{})};}
   function inspect(runId){const run=status(runId),durable=run.durable;if(!runtimeEvidence)return{schema:"debugai.run-inspection/v1",run,durable,artifacts:{}};const records=runtimeEvidence.list(runId,{types:["analysis","workflow_progress","ai_invocation","tool_invocation","execution_failure","stage_reuse","patch_packet","patch_candidate","candidate_verification","verification","server_command","refix_attempt","refix_analysis","refix_failure","refix_escalation","review_packet","completion_gate","codegen_benchmark"],limit:16}),artifacts={};for(const record of records)if(!artifacts[record.type])artifacts[record.type]=record;if([WorkflowStepId.CODE_SCOUT,WorkflowStepId.CAUSAL_SCOUT].includes(durable?.workflow_cursor?.step_id)){const cursor=durable.workflow_cursor,progress=runtimeEvidence.list(runId,{types:["workflow_progress"],limit:16}).find(record=>record.payload?.step===cursor.step_id&&record.payload?.phase===cursor.step_phase);if(progress)artifacts.workflow_progress=progress;}return{schema:"debugai.run-inspection/v1",run,durable,artifacts};}
   function normalizeCodegenBenchmarkInput(input={}){
     if(!authority)throw new Error("RUN_AUTHORITY_REQUIRED");
@@ -1662,6 +1743,6 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   }
   async function promote(asset){assertPromotable(asset);if(!tgserver)throw new Error("TGSERVER_ADAPTER_REQUIRED");return tgserver.promote(asset);}
   async function searchKnowledge(query,opts={}){if(!tgserver)throw new Error("TGSERVER_ADAPTER_REQUIRED");return tgserver.search(query,opts);}
-  return{commandModuleStatus:commandModule.status,evaluateCommandModule:commandModule.evaluate,continueRoleTask,continueDiagnoserTask,runAnalysis,startAnalysis,findChatAnalysis,resumeAnalysis,recoverStartup,processPendingAutoTeaching,patchCandidate,continueChatPatch,chatPatchPreview,approveChatPatch,startCodegenBenchmark,codegenBenchmarkStatus,startInvestigationBenchmark,investigationBenchmarkStatus,startModelAbBenchmark,modelAbBenchmarkStatus,approveAndVerify,verifyReadOnly,status,inspect,promote,searchKnowledge};
+  return{commandModuleStatus:commandModule.status,evaluateCommandModule:commandModule.evaluate,continueRoleTask,continueDiagnoserTask,runAnalysis,startAnalysis,findChatAnalysis,resumeAnalysis,recoverStartup,processPendingAutoTeaching,pendingAutoTeachingCount,patchCandidate,continueChatPatch,chatPatchPreview,approveChatPatch,startCodegenBenchmark,codegenBenchmarkStatus,startInvestigationBenchmark,investigationBenchmarkStatus,startModelAbBenchmark,modelAbBenchmarkStatus,approveAndVerify,verifyReadOnly,status,inspect,promote,searchKnowledge};
 }
 module.exports={observedAssertionFields,hypothesisFeedback,activeHypothesisMaterial,boundedHypothesisFeedback,createWorkflow,parseJson,roleOutput,toolEvidenceRecords,toolAudit,pickDiagnosisStatement,publicLocalEvidence,publicHypothesisReviewEvidence,makePublicHypothesisReviewPayload,addBoundedTestDependencyEvidence,dapFailureChecks,activeDapHint,dapHintProtocol,reviewStreamEvidence,reviewableVerificationCheck,evidencePromptView,canonicalToolEvidence,downstreamToolEvidenceView,causalEvidencePromptView,localEvidenceProjectionShadow,repositorySnapshotId};
