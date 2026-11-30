@@ -64,6 +64,9 @@ function gcArchivedTerminalRuns({authority,maxRuns=4,now=Date.now()}={}){
     try{
       const gate=gcEligibility(authority,item,now);if(!gate.eligible){report.skipped.push({run_id:item.run_id,reason:gate.reason});continue;}
       const current=authority.loadDurable(item.run_id);if(current.state.job_status!==item.state.job_status||current.state.generation!==gate.receipt.expected_post_archive_generation||current.state.execution_epoch!==gate.receipt.source_execution_epoch||current.manifest.manifest_id!==item.manifest.manifest_id)throw new Error(`DURABLE_GC_FENCE_CHANGED:${item.run_id}`);
+      // Preserve a small immutable admission receipt before collecting an archived
+      // chat run. This is an index in the existing authority, not a second run owner.
+      if(typeof authority.retainChatOrigin==="function")authority.retainChatOrigin(item.run_id);
       const records=authority.listDurableRunRecords(item.run_id);if(!records.length)throw new Error(`DURABLE_GC_BUNDLE_EMPTY:${item.run_id}`);const byPath=new Map(records.map(entry=>[entry.path,entry]));
       for(const path of gate.archivedPaths)if(!byPath.has(path))throw new Error(`DURABLE_GC_ARCHIVED_RECORD_MISSING:${item.run_id}:${path}`);
       if(!byPath.has(gate.ref)||byPath.get(gate.ref).record?.schema!==ARCHIVE_RECEIPT_SCHEMA)throw new Error(`DURABLE_GC_RECEIPT_RECORD_MISSING:${item.run_id}`);

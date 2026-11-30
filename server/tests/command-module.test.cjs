@@ -66,13 +66,13 @@ test("explicit cooperative mode does not secretly downgrade to one model",async(
   const out=await createCommandModule({aiCore:ai,allowExternalQualification:true}).evaluate(request("COOPERATIVE"));
   assert.equal(out.state,"BLOCKED");assert.equal(ai.calls.length,0);
 });
-test("AUTO stays local for a complete candidate; escalates only unresolved decision",async()=>{
+test("AUTO planning remains local until actual execution evidence exists",async()=>{
   const a=mock({qwen35:plan(),deepseek:peer()});
   const out=await createCommandModule({aiCore:a,allowExternalQualification:true}).evaluate(request("AUTO"));
-  assert.equal(out.reason,"LOCAL_FIRST_NO_ESCALATION");assert.equal(a.calls.length,1);
+  assert.equal(out.reason,"AUTO_LOCAL_EXECUTION_REQUIRED");assert.equal(a.calls.length,1);
   const b=mock({qwen35:plan({disposition:"NEEDS_EVIDENCE",unknowns:["missing value"]}),deepseek:peer("REVISE")});
   const unresolved=await createCommandModule({aiCore:b,allowExternalQualification:true}).evaluate(request("AUTO"));
-  assert.equal(unresolved.state,"REVIEW_REQUIRED");assert.deepEqual(b.calls.map(c=>c.model),["qwen35","deepseek"]);
+  assert.equal(unresolved.state,"CANDIDATE_ONLY");assert.equal(unresolved.reason,"AUTO_LOCAL_EVIDENCE_REQUIRED");assert.deepEqual(b.calls.map(c=>c.model),["qwen35"]);
 });
 test("bad JSON, fabricated evidence, unregistered roles and execution fields are invalid",()=>{
   assert.throws(()=>validateCandidate("not json",packet),/JSON_INVALID/);

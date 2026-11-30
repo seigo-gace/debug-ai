@@ -109,3 +109,30 @@ test("Run observation refuses arbitrary upstream error text and invalid HTTP sta
   assert.equal(terminal.dispatch_mode,null);
   assert.doesNotMatch(JSON.stringify(written),/do-not-record|SECRET_LONG_FIELD/);
 });
+
+test("explicit role model invocation uses existing observation and preserves actual model identity",async()=>{
+  const {getRoleModule}=require("../role-modules/index.js"),written=[],seen=[];
+  const actual="Qwen/Qwen3.5-4B";
+  const core={call:async()=>{throw Error("LEGACY_ROUTE_NOT_EXPECTED");},callRoleModel:async(role,model,options)=>{
+    seen.push({role,model});
+    options.onProgress({phase:"UPSTREAM_WAIT",model:actual});
+    return {model:actual,content:"{}",attempts:1,telemetry:{}};
+  }};
+  const observed=observeAiCalls({aiCore:core,runId:"run_switched",runtimeEvidence:{write:(id,type,payload)=>written.push({id,type,payload})}});
+  await getRoleModule("researcher").execution.invokeDirect({aiCore:observed,executionModel:"qwen35",system:"test",user:"test"});
+  assert.deepEqual(seen,[{role:"researcher",model:"qwen35"}]);
+  assert.equal(written[0].payload.model,null);
+  assert.equal(written.at(-1).payload.model,actual);
+  assert.equal(written.at(-1).payload.phase,"SUCCEEDED");
+  assert.ok(written.every(x=>x.id==="run_switched"&&x.payload.role==="researcher"));
+});
+test("switched invocation failure remains on the same run without inventing model identity",async()=>{
+  const written=[],error=Object.assign(Error("gate denied"),{code:"ROLE_MODEL_NOT_ADMITTED"});
+  const core={callRoleModel:async()=>{throw error;}};
+  const observed=observeAiCalls({aiCore:core,runId:"run_switch_denied",runtimeEvidence:{write:(_id,_type,payload)=>written.push(payload)}});
+  await assert.rejects(observed.callRoleModel("researcher","qwen35",{}),x=>x===error);
+  assert.equal(written.at(-1).phase,"FAILED");
+  assert.equal(written.at(-1).model,null);
+  assert.equal(error.meta.model,null);
+  assert.equal(typeof observeAiCalls({aiCore:{call:async()=>{}},runId:"run_old"}).callRoleModel,"undefined");
+});

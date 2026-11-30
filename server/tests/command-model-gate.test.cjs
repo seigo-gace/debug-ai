@@ -109,3 +109,80 @@ test("standalone teaching lanes overlap different models and serialize the same 
 test("parallel teaching cannot alter specialist dispatch defaults",()=>{
   assert.throws(()=>adapter(()=>{},{parallelTeaching:true}),e=>e.code==="TEACHING_PARALLEL_MODE_INVALID");
 });
+
+test("all six canonical role prompts reach selected local model while retaining role identity",async()=>{
+  const {ROLES}=require("../roles.js");
+  const calls=[],ai=adapter(async(url,o)=>{
+    calls.push({url,o});
+    if(o.method==="GET")return identity(QWEN_MODEL);
+    return url.startsWith(existing.coder)?json({choices:[{finish_reason:"stop",message:{content:'{"ok":true}'}}]}):answer(QWEN_MODEL);
+  });
+  for(const role of Object.keys(ROLES)){
+    for(const model of ["qwen35","coder"]){
+      const start=calls.length;
+      const out=await ai.callRoleModel(role,model,{system:"role test",user:"synthetic task",maxTokens:512,deadlineAt:Date.now()+10000});
+      assert.equal(out.role,role);
+      const sent=calls.slice(start),post=sent.at(-1);
+      assert.equal(post.url,(model==="coder"?existing.coder:candidate.qwen35.origin)+"/v1/chat/completions");
+      assert.match(JSON.stringify(JSON.parse(post.o.body).messages),new RegExp("ROLE="+role));
+      assert.equal(sent.length,model==="coder"?1:2);
+    }
+  }
+});
+test("explicit role switching does not admit remote or unknown model",async()=>{
+  let calls=0;const ai=adapter(async()=>{calls++;});
+  for(const model of ["deepseek","unknown"]){
+    await assert.rejects(()=>ai.callRoleModel("code_scout",model,opts()));
+  }
+  assert.equal(calls,0);
+});
+
+test("switched Qwen roles retain their own effective deadline",async()=>{
+  for(const role of ["researcher","diagnoser"]){
+    const calls=[];
+    const ai=adapter(async(url,o)=>{
+      calls.push(o.method);
+      if(o.method==="GET")return identity(QWEN_MODEL);
+      await new Promise((resolve,reject)=>{
+        const timer=setTimeout(resolve,100);
+        const abort=()=>{clearTimeout(timer);reject(o.signal.reason);};
+        o.signal.addEventListener("abort",abort,{once:true});
+        if(o.signal.aborted)abort();
+      });
+      return answer(QWEN_MODEL);
+    },{timeoutMs:20});
+    const result=await ai.callRoleModel(role,"qwen35",{system:"role deadline regression",user:"synthetic deadline fixture",maxTokens:128,timeoutMsOverride:2000,deadlineAt:Date.now()+3000});
+    assert.equal(result.role,role);
+    assert.equal(result.model,QWEN_MODEL);
+    assert.deepEqual(calls,["GET","POST"]);
+  }
+});
+test("switched Qwen role never exceeds explicit role deadline",async()=>{
+  const ai=adapter(async(url,o)=>{
+    if(o.method==="GET")return identity(QWEN_MODEL);
+    await new Promise((resolve,reject)=>{
+      const timer=setTimeout(resolve,200);
+      const abort=()=>{clearTimeout(timer);reject(o.signal.reason);};
+      o.signal.addEventListener("abort",abort,{once:true});
+      if(o.signal.aborted)abort();
+    });
+    return answer(QWEN_MODEL);
+  },{timeoutMs:600000});
+  await assert.rejects(()=>ai.callRoleModel("researcher","qwen35",{system:"deadline",user:"synthetic deadline fixture",maxTokens:128,timeoutMsOverride:30,deadlineAt:Date.now()+3000}),e=>e.code==="COMMAND_DEADLINE_EXPIRED");
+});
+
+test("configured Qwen/Coder role route has a stable independent binding",()=>{
+  const fetchImpl=()=>{throw Error("binding must not dispatch");};
+  const base=adapter(fetchImpl), binding=base.local_role_route_binding;
+  assert.match(binding,/^[a-f0-9]{64}$/);
+  const spec=candidate.qwen35;
+  const reordered={qwen35:{max_output_tokens:spec.max_output_tokens,runtime_context_tokens:spec.runtime_context_tokens,model_id:spec.model_id,origin:spec.origin}};
+  assert.equal(adapter(fetchImpl,{commandModelGates:reordered}).local_role_route_binding,binding);
+  for(const changed of [{origin:"http://127.0.0.1:19185"},{max_output_tokens:1024},{runtime_context_tokens:4096}]){
+    const next=adapter(fetchImpl,{commandModelGates:{qwen35:{...spec,...changed}}});
+    assert.notEqual(next.local_role_route_binding,binding);
+    assert.equal(next.runtime_route_binding,base.runtime_route_binding);
+  }
+  assert.notEqual(adapter(fetchImpl,{modelGateBaseUrls:{...existing,coder:"http://127.0.0.1:19184"}}).local_role_route_binding,binding);
+  assert.equal(adapter(fetchImpl,{commandModelGates:{}}).local_role_route_binding,null);
+});

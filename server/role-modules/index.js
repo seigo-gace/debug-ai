@@ -9,17 +9,25 @@ const {getRoleRuntimeBudget}=require("../control/role-runtime-budgets.js");
 const {runRoleWithReadOnlyTools}=require("../control/tool-loop.js");
 const {WORK_ITEM_ENVELOPE}=require("../control/invocation-compiler.js");
 
+function bindModel(aiCore,role,model="legacy"){
+  if(model==="legacy")return aiCore;
+  if(!["coder","qwen35","qwen35_teaching"].includes(model)||typeof aiCore?.callRoleModel!=="function")throw new Error("ROLE_MODEL_NOT_ADMITTED");
+  return Object.freeze({...aiCore,call:(id,options)=>{
+    if(id!==role)throw new Error("ROLE_MODEL_BINDING_MISMATCH");
+    return aiCore.callRoleModel(id,model,options);
+  }});
+}
 function roleModule(role){
   const profile=ROLES[role],contract=ROLE_CONTRACTS[role],semantic=ROLE_SEMANTIC_RULES[role];
   if(!profile||!contract||!semantic||contract.role_id!==role)throw new Error(`ROLE_MODULE_CONTRACT_MISMATCH:${role}`);
   const budget=getRoleRuntimeBudget(role);
   const execution=Object.freeze({
     // Keep the current verified Tool, Evidence, Skill, progress and budget owner.
-    invokeReadOnly:options=>runRoleWithReadOnlyTools({...options,role}),
+    invokeReadOnly:options=>runRoleWithReadOnlyTools({...options,aiCore:bindModel(options.aiCore,role,options.executionModel),role}),
     // Existing adapter owns the single slot. Queue time must not consume the
     // separately qualified turn allowance; their sum is bounded by the existing
     // role wall budget. No additional dispatch slot or output allowance.
-    invokeDirect:({aiCore,system,user,signal=null})=>aiCore.call(role,{
+    invokeDirect:({aiCore,system,user,signal=null,executionModel="legacy"})=>bindModel(aiCore,role,executionModel).call(role,{
       system,user,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,
       outputEnvelope:WORK_ITEM_ENVELOPE,
       queueTimeoutMs:Math.max(1,budget.tool_loop_wall_ms-budget.turn_timeout_ms),

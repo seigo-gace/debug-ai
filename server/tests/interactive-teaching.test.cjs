@@ -1,6 +1,6 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),http=require("node:http"),crypto=require("node:crypto");
-const {runTeaching,teachingTopics,testSyntheticCode}=require("../command-module/teaching.js");
+const {runTeaching,teachingTopics,testSyntheticCode,teachingSandboxContract}=require("../command-module/teaching.js");
 const {createChatHandler}=require("../chat/index.js");
 const {TEACHER_MODEL_ID}=require("../command-module/index.js"),{QWEN_MODEL}=require("../adapters/command-model-gate.js");
 const teacher={lesson:"境界値",exercise:"実装",criteria:"テスト"};
@@ -29,13 +29,13 @@ test("private arbitrary topics, missing teacher and malformed provider response 
 });
 test("synthetic sandbox submits only a candidate replacement against fixed tests",async t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"teaching-fixture-"));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));let submitted;
- const result=await testSyntheticCode(student.code,{runtimeRoot:root,jobRoot:path.join(root,"jobs"),prepare:args=>{submitted=args;assert.equal(args.candidate.operations[0].path,"clamp.js");assert.match(fs.readFileSync(path.join(args.sourceRepo,"test.cjs"),"utf8"),/assert.equal/);return{job_id:"j",request:{candidate_snapshot:{digest:"bound"}}};},wait:async()=>({schema:"debugai.sandbox-result/v1",job_id:"j",action:"package.test",candidate_construction:"MATERIALIZED_VERIFIED",candidate_snapshot:{digest:"bound"},pass:true,code:0,timed_out:false})});
+ const result=await testSyntheticCode(student.code,{runtimeRoot:root,jobRoot:path.join(root,"jobs"),prepare:args=>{submitted=args;assert.equal(args.candidate.operations[0].path,"clamp.js");assert.match(fs.readFileSync(path.join(args.sourceRepo,"test.cjs"),"utf8"),/assert.equal/);return{job_id:"j",request:{candidate_snapshot:{digest:"bound"}}};},wait:async()=>({schema:"debugai.sandbox-result/v1",job_id:"j",action:"package.test",candidate_construction:"MATERIALIZED_VERIFIED",candidate_snapshot:{digest:"bound"},pass:true,code:0,timed_out:false,stdout:"DEBUGAI_TEACHING_ASSERTIONS_V1="+JSON.stringify(teachingSandboxContract().cases)})});
  assert.equal(result.pass,true);assert.equal(submitted.action,"package.test");assert.equal(fs.existsSync(submitted.sourceRepo),false);
 });
 test("chat teaching route persists actual stages and never submits arbitrary chat text",async t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"teaching-chat-")),token=crypto.randomBytes(24).toString("hex");
  const aiCore=core([teacher,{answer:"設計",verification:"確認"},review("PASS")]);aiCore.callChatModel=async({messages})=>{assert.equal(messages.length,1);return{content:"ordinary",finish_reason:"stop",model_id:"fixture"};};
- const handler=createChatHandler({runtimeRoot:root,token,aiCore,teachingBudgets:{qwen35:512,deepseek:1024}}),server=http.createServer(async(req,res)=>{if(!await handler(req,res,new URL(req.url,"http://localhost")))res.writeHead(404).end();});
+ const handler=createChatHandler({runtimeRoot:root,token,aiCore,teachingAuthorization:{authorizedBudgetUsd:0.2,paidCallReserveUsd:0.01},teachingBudgets:{qwen35:512,deepseek:1024}}),server=http.createServer(async(req,res)=>{if(!await handler(req,res,new URL(req.url,"http://localhost")))res.writeHead(404).end();});
  await new Promise(r=>server.listen(0,"127.0.0.1",r));t.after(async()=>{await new Promise(r=>server.close(r));fs.rmSync(root,{recursive:true,force:true});});
  const base="http://127.0.0.1:"+server.address().port,headers={authorization:"Bearer "+token,"content-type":"application/json"};
  const post=payload=>fetch(base+"/chat/api",{method:"POST",headers,body:JSON.stringify(payload)});
@@ -44,6 +44,9 @@ test("chat teaching route persists actual stages and never submits arbitrary cha
  const bad=await post({mode:"teaching",topic,text:"private",turn_id});assert.equal(bad.status,400);assert.equal(aiCore.calls.length,0);
  const payload={mode:"teaching",topic,text,turn_id};const response=await post(payload);assert.equal(response.status,200);const item=await response.json();assert.equal(item.turns[0].teaching.verdict,"TEACHER_PASS");assert.equal(item.turns[0].teaching.stages.length,3);
  assert.equal((await post(payload)).status,200);assert.equal(aiCore.calls.length,3);
+ const ledger=JSON.parse(fs.readFileSync(path.join(root,"teaching-coordinator","coordinator.json"),"utf8"));
+ assert.equal(ledger.ledger.spent_usd,0.002);assert.equal(ledger.ledger.reservations.length,2);assert.equal(ledger.interactive_turns.length,1);
+ assert.equal((await post({...payload,turn_id:crypto.randomUUID()})).status,409);assert.equal(aiCore.calls.length,3);
  const read=await(await fetch(base+"/chat/api/"+item.id,{headers})).json();assert.equal(read.turns[0].teaching.stages[0].output.lesson,teacher.lesson);
  const normal=await(await post({id:item.id,turn_id:crypto.randomUUID(),text:"normal"})).json();assert.equal(normal.turns[1].answer,"ordinary");
 });
@@ -109,4 +112,49 @@ test("evidence-bound code rejects fabricated verification and mismatched sandbox
  await assert.rejects(runTeaching(opts(a,"javascript",{evidenceBound:true,sandbox:async()=>{throw Error("must not run");}})),/TEACHING_VERIFICATION_CONTRACT_INVALID/);
  const b=core([teacher,{...student,verification:"SANDBOX_PENDING"}]);
  await assert.rejects(runTeaching(opts(b,"javascript",{evidenceBound:true,sandbox:async()=>({pass:true})})),/TEACHING_EVIDENCE_BINDING_INVALID/);
+});
+
+test("legacy direct teaching is included once, batch history is not counted twice, and missing cost blocks paid work",async t=>{
+ const {TeachingCoordinator}=require("../command-module/teaching-coordinator.js");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"teaching-shared-"));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));fs.mkdirSync(path.join(root,"chat"));
+ const directId=crypto.randomUUID(),batchId=crypto.randomUUID(),legacy=path.join(root,"teaching-old");fs.mkdirSync(legacy);
+ const stages=[{phase:"teacher_lesson",state:"complete",model:"deepseek",cost:0.003,model_id:TEACHER_MODEL_ID,output:teacher}];
+ const make=id=>({id,turns:[{id,mode:"teaching",topic:"architecture",state:"complete",teaching:{cost_usd:0.003,stages}}]});
+ fs.writeFileSync(path.join(root,"chat",directId+".json"),JSON.stringify(make(directId)));
+ fs.writeFileSync(path.join(legacy,batchId+".json"),JSON.stringify(make(batchId)));
+ fs.writeFileSync(path.join(root,"chat",batchId+".json"),JSON.stringify(make(batchId)));
+ fs.writeFileSync(path.join(legacy,"status.json"),JSON.stringify({schema:"debugai.interactive-teaching-batch/v2",id:"teaching-old",status:"FINISHED",cost_usd:0.003,lessons:[{id:batchId,topic:"architecture",status:"COMPLETE",verdict:"TEACHER_PASS"}]}));
+ let calls=0;const options={root:path.join(root,"teaching-coordinator"),legacyRoot:root,authorizedBudgetUsd:0.2,runTopic:async()=>{calls++;throw new Error("must not run");}};
+ const first=new TeachingCoordinator(options);first.initialize();assert.equal(first.state.ledger.spent_usd,0.006);assert.equal(first.state.legacy_import.chat_sources.length,1);first.release();
+ fs.unlinkSync(path.join(root,"chat",directId+".json"));
+ const second=new TeachingCoordinator(options);second.initialize();assert.equal(second.state.ledger.spent_usd,0.006);assert.equal(second.state.ledger.cost_status,"KNOWN");second.release();
+ const uncertain=make(crypto.randomUUID());uncertain.turns[0].state="interrupted";fs.writeFileSync(path.join(root,"chat",uncertain.id+".json"),JSON.stringify(uncertain));
+ const third=new TeachingCoordinator(options);third.initialize();assert.equal(third.state.ledger.cost_status,"UNKNOWN");await third.step();assert.equal(calls,0);third.release();
+});
+test("interactive teaching uses the same writer and never dispatches while autonomous owner holds it",async t=>{
+ const {TeachingCoordinator}=require("../command-module/teaching-coordinator.js");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"teaching-owner-")),token=crypto.randomBytes(24).toString("hex"),aiCore=core([]);
+ const owner=new TeachingCoordinator({root:path.join(root,"teaching-coordinator"),legacyRoot:root,authorizedBudgetUsd:0.2,runTopic:async()=>{throw new Error("unused");}});owner.initialize();
+ const handler=createChatHandler({runtimeRoot:root,token,aiCore,teachingAuthorization:{authorizedBudgetUsd:0.2,paidCallReserveUsd:0.01},teachingBudgets:{qwen35:512,deepseek:1024}});
+ const server=http.createServer(async(req,res)=>{if(!await handler(req,res,new URL(req.url,"http://localhost")))res.end();});await new Promise(r=>server.listen(0,"127.0.0.1",r));
+ t.after(async()=>{owner.release();await new Promise(r=>server.close(r));fs.rmSync(root,{recursive:true,force:true});});
+ const topic="requirements",r=await fetch("http://127.0.0.1:"+server.address().port+"/chat/api",{method:"POST",headers:{authorization:"Bearer "+token,"content-type":"application/json"},body:JSON.stringify({mode:"teaching",topic,text:teachingTopics().find(t=>t.id===topic).label,turn_id:crypto.randomUUID()})});
+ assert.equal(r.status,409);assert.equal(aiCore.calls.length,0);
+});
+
+test("zero exit without independently reported assertions is not Sandbox PASS",async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"teaching-no-assertion-"));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const prepare=()=>({job_id:"j",request:{candidate_snapshot:{digest:"bound"}}});
+ const receipt={schema:"debugai.sandbox-result/v1",job_id:"j",action:"package.test",candidate_construction:"MATERIALIZED_VERIFIED",candidate_snapshot:{digest:"bound"},pass:true,code:0,timed_out:false};
+ await assert.rejects(testSyntheticCode(student.code,{runtimeRoot:root,prepare,wait:async()=>({...receipt,stdout:""})}),/TEACHING_SANDBOX_ASSERTION_RECEIPT_INVALID/);
+ await assert.rejects(testSyntheticCode(student.code,{runtimeRoot:root,prepare,wait:async()=>({...receipt,stdout:"DEBUGAI_TEACHING_ASSERTIONS_V1=[]"})}),/TEACHING_SANDBOX_ASSERTION_RECEIPT_INVALID/);
+});
+
+test("resume refuses a saved answer from a different student model",async()=>{
+ const a=core([{answer:"新しい回答",verification:"確認"},review("PASS")]);
+ const resume={source:{batch:"fixture",id:"fixture"},teaching:{phase:"teacher_lesson",state:"complete",model:"deepseek",model_id:TEACHER_MODEL_ID,output:teacher},answer:{phase:"student_attempt",state:"complete",model:"qwen35_teaching",model_id:"Qwen/Qwen3.5-4B-teaching-interactive",output:{answer:"未採用モデル",verification:"確認"}}};
+ const out=await runTeaching(opts(a,"architecture",{resume}));
+ assert.equal(out.verdict,"TEACHER_PASS");
+ assert.deepEqual(a.calls.map(x=>x.model),["qwen35","deepseek"]);
+ assert.equal(out.reused_stages.length,1);
 });

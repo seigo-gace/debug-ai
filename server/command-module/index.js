@@ -232,8 +232,14 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
     }
     const student=await invoke("qwen35");
     if(mode==="QWEN_ONLY")return student?result("CANDIDATE_ONLY",student):result("BLOCKED",null,calls.at(-1)?.error_code);
-    if(mode==="AUTO"&&student?.disposition==="PLAN"&&student.unknowns.length===0)
-      return result("CANDIDATE_ONLY",student,"LOCAL_FIRST_NO_ESCALATION");
+    // A candidate PLAN (or lack of one) is not evidence that the local task
+    // succeeded or failed. AUTO's first phase is always local. Actual workflow
+    // evidence is assessed by its owner; explicit teacher modes remain separate.
+    if(mode==="AUTO"){
+      if(!student)return result("BLOCKED",null,"AUTO_LOCAL_CANDIDATE_UNAVAILABLE");
+      return result("CANDIDATE_ONLY",student,student.disposition==="PLAN"&&student.unknowns.length===0?
+        "AUTO_LOCAL_EXECUTION_REQUIRED":"AUTO_LOCAL_EVIDENCE_REQUIRED");
+    }
     if(mode==="COOPERATIVE"&&!student)return result("BLOCKED",null,"COMMAND_STUDENT_CANDIDATE_UNAVAILABLE");
     const remoteBlock=admission("deepseek");
     if(remoteBlock)return result(student?"REVIEW_REQUIRED":"BLOCKED",null,remoteBlock);
@@ -249,4 +255,15 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
   }
   return Object.freeze({status,evaluate});
 }
-module.exports={VERSION,MODES,MODELS,TEACHER_MODEL_ID,teacherTrainingCandidate,SYSTEM,PEER_SYSTEM,STANDALONE_SYSTEM,STANDALONE_PEER_SYSTEM,makePacket,localTaskPacket,qualificationPacket,trainingPacket,validateCandidate,createCommandModule};
+const DIAGNOSIS_ROLES=Object.freeze(["code_scout","causal_scout","researcher","diagnoser","local_reviewer"]);
+function admitsDiagnosis(decision){
+  const roles=decision?.model_selection?.roles;
+  return decision?.disposition==="PLAN"&&Array.isArray(decision.unknowns)&&decision.unknowns.length===0&&Array.isArray(roles)&&DIAGNOSIS_ROLES.every(role=>roles.includes(role))&&roles.every(role=>DIAGNOSIS_ROLES.includes(role)||role==="patch_engineer");
+}
+function selectResearchRoles(decision){
+  if(decision?.disposition==="PLAN"&&Array.isArray(decision.unknowns)&&decision.unknowns.length===0&&decision.model_selection?.roles?.length===1&&decision.model_selection.roles[0]==="local_reviewer")return ["local_reviewer"];
+
+  const roles=decision?.model_selection?.roles;
+  return decision?.disposition==="PLAN"&&Array.isArray(decision.unknowns)&&decision.unknowns.length===0&&Array.isArray(roles)&&roles.length>0&&roles.length<=2&&new Set(roles).size===roles.length&&roles.every(role=>["code_scout","researcher"].includes(role))?roles:null;
+}
+module.exports={VERSION,MODES,MODELS,TEACHER_MODEL_ID,teacherTrainingCandidate,SYSTEM,PEER_SYSTEM,STANDALONE_SYSTEM,STANDALONE_PEER_SYSTEM,makePacket,localTaskPacket,qualificationPacket,trainingPacket,validateCandidate,admitsDiagnosis,selectResearchRoles,createCommandModule};

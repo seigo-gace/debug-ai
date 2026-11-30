@@ -242,6 +242,15 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
   }
 
   const qualifiedRuntimeContext=normalizeRuntimeContextTokens(runtimeContextTokens);
+  // Independent configured-route pin: do not change legacy transport identities.
+  // This binds configuration, not a claim of a live model weight digest.
+  const qwenRoleGate=candidateGates.qwen35;
+  const localRoleRouteBinding=dispatchMode==="model_gates"&&qwenRoleGate?crypto.createHash("sha256").update(JSON.stringify({
+    schema:"debugai.local-role-route/v1",
+    profile:require("../roles.js").ROLE_EXECUTION_PROFILES.QWEN_CODER,
+    coder:{origin:qualifiedGateUrls.coder,model_id:ROLES.code_scout.backend_model,runtime_context_tokens:qualifiedRuntimeContext},
+    qwen35:{origin:qwenRoleGate.origin,model_id:qwenRoleGate.model_id,runtime_context_tokens:qwenRoleGate.runtime_context_tokens,max_output_tokens:qwenRoleGate.max_output_tokens}
+  })).digest("hex"):null;
   if(requireRuntimeContextQualification&&qualifiedRuntimeContext===null)throw new AiCoreError("AI_CORE_RUNTIME_CONTEXT_UNQUALIFIED","DEBUG_AI_CORE_CONTEXT_TOKENS is required for qualified production execution");
   if(maxTimeoutRetries!==undefined)maxTransportTimeoutAttempts=maxTimeoutRetries;
   if(!Number.isInteger(maxTransportTimeoutAttempts)||maxTransportTimeoutAttempts<1||maxTransportTimeoutAttempts>2)throw new AiCoreError("AI_CORE_RETRY_INVALID","transport timeout attempts must be an integer between 1 and 2");
@@ -279,9 +288,12 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
   async function execute(role,{system="",user="",maxTokens=1024,responseFormat="json_object",temperature=0,topP=null,topK=null,selectedSkillIds=null,timeoutMsOverride=null,deadlineAt=null,toolBudgetFinalRound=null,signal=null,outputEnvelope=null,thinkingOverride=null}={},runtimeMeta={}){
     const roleStartedAt=Date.now(),prepareStartedAt=Date.now();
     if(signal?.aborted)throw new AiCoreError("AI_CORE_ABORTED","DebugAI role invocation cancelled before dispatch",{role,timeout_class:TIMEOUT_CLASS.EXTERNAL_ABORT,attempts:0});
-    const cfg=ROLES[role];if(!cfg)throw new AiCoreError("ROLE_INVALID",`Unknown DebugAI role: ${role}`);
+    const original=ROLES[role];if(!original)throw new AiCoreError("ROLE_INVALID",`Unknown DebugAI role: ${role}`);
+    const cfg=runtimeMeta.roleBackend==="coder"?{...original,backend_model:ROLES.code_scout.backend_model,thinking:ROLES.code_scout.thinking}:original;
     runtimeMeta.observe?.({phase:"PREPARE",queue_wait_ms:runtimeMeta.queueWaitMs??0});
-    const tokenBudget=resolveEffectiveMaxTokens(role,maxTokens,{runtimeContextTokens:qualifiedRuntimeContext,requireRuntimeContextQualification});
+    const originalBudget=resolveEffectiveMaxTokens(role,maxTokens,{runtimeContextTokens:qualifiedRuntimeContext,requireRuntimeContextQualification});
+    const coderCeiling=getModelOutputHardCeilingForRole("code_scout");
+    const tokenBudget=runtimeMeta.roleBackend==="coder"?{...originalBudget,effective_max_tokens:Math.min(originalBudget.effective_max_tokens,coderCeiling),model_output_hard_ceiling_tokens:Math.min(originalBudget.model_output_hard_ceiling_tokens,coderCeiling),context_limited:originalBudget.context_limited||maxTokens>coderCeiling}:originalBudget;
     const effectiveMaxTokens=tokenBudget.effective_max_tokens;
     let effectiveTimeoutMs=resolveEffectiveTimeoutMs(role,timeoutMs,{timeoutMsOverride,deadlineAt,now:Date.now()});
     const preparedSystem=typeof runtimeMeta.preparedSystem==="string"&&runtimeMeta.preparedSystem?runtimeMeta.preparedSystem:null;
@@ -344,7 +356,7 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
         requestDispatched=true;
         runtimeMeta.observe?.({phase:"UPSTREAM_WAIT",dispatch_attempt:attempt,prepare_ms:prepareMs});
         const upstreamStartedAt=Date.now();let r,text;
-        try{r=await fetchImpl(endpointForRole(role),{method:"POST",headers:{authorization:`Bearer ${apiKey}`,"content-type":"application/json",...(admissionWaitRequestedMs>0?{"X-AI-Core-Wait-Ms":String(admissionWaitRequestedMs),"X-AI-Core-Client":"debug-ai"}:{})},body:requestBody,signal:ctl.signal,dispatcher:transport,...(dispatchMode==="model_gates"?{redirect:"error"}:{})});text=await r.text();}finally{upstreamMs+=Date.now()-upstreamStartedAt;}
+        try{r=await fetchImpl(endpointForRole(runtimeMeta.roleBackend==="coder"?"code_scout":role),{method:"POST",headers:{authorization:`Bearer ${apiKey}`,"content-type":"application/json",...(admissionWaitRequestedMs>0?{"X-AI-Core-Wait-Ms":String(admissionWaitRequestedMs),"X-AI-Core-Client":"debug-ai"}:{})},body:requestBody,signal:ctl.signal,dispatcher:transport,...(dispatchMode==="model_gates"?{redirect:"error"}:{})});text=await r.text();}finally{upstreamMs+=Date.now()-upstreamStartedAt;}
         if(typeof text==="string")responseBytes+=Buffer.byteLength(text,"utf8");
         if(signal?.aborted)throw new AiCoreError("AI_CORE_ABORTED","DebugAI role invocation cancelled during inference",{role,timeout_class:TIMEOUT_CLASS.EXTERNAL_ABORT,attempts:attempt});
         runtimeMeta.observe?.({phase:"RESPONSE",dispatch_attempt:attempt});
@@ -387,7 +399,7 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
       if(change.phase&&change.phase!==progress.phase)lastProgressAt=Date.now();
       progress={...progress,...change};
       const now=Date.now();
-      if(typeof options.onProgress==="function")options.onProgress({schema:"debugai.ai-invocation/v1",invocation_id:invocationId,role,model:ROLES[role]?.backend_model||null,...progress,queue_wait_ms:progress.phase==="QUEUE"?now-invocationStartedAt:progress.queue_wait_ms??null,event_kind:change.event_kind||"PROGRESS",started_at:invocationStartedAt,last_progress_at:lastProgressAt,last_observed_at:now,elapsed_ms:now-invocationStartedAt,phase_elapsed_ms:now-lastProgressAt,upstream_wait_ms:progress.phase==="UPSTREAM_WAIT"?now-lastProgressAt:null,backend_phase:null,continuation_assessment:["SUCCEEDED","FAILED"].includes(progress.phase)?"TERMINAL":now-lastProgressAt>=120000?"REVIEW_CONTINUATION":now-lastProgressAt>=60000?"OBSERVE_WAIT":"CONTINUE",backend_progress:"UNKNOWN"});
+      if(typeof options.onProgress==="function")options.onProgress({schema:"debugai.ai-invocation/v1",invocation_id:invocationId,role,model:internalMeta.selectedModel||ROLES[role]?.backend_model||null,...progress,queue_wait_ms:progress.phase==="QUEUE"?now-invocationStartedAt:progress.queue_wait_ms??null,event_kind:change.event_kind||"PROGRESS",started_at:invocationStartedAt,last_progress_at:lastProgressAt,last_observed_at:now,elapsed_ms:now-invocationStartedAt,phase_elapsed_ms:now-lastProgressAt,upstream_wait_ms:progress.phase==="UPSTREAM_WAIT"?now-lastProgressAt:null,backend_phase:null,continuation_assessment:["SUCCEEDED","FAILED"].includes(progress.phase)?"TERMINAL":now-lastProgressAt>=120000?"REVIEW_CONTINUATION":now-lastProgressAt>=60000?"OBSERVE_WAIT":"CONTINUE",backend_progress:"UNKNOWN"});
     };
     // Observation is not a new deadline or proof that generation made progress.
     // Keep the existing queue/model deadlines and dispatch serialization intact.
@@ -500,7 +512,33 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
     return queuedExecution("chat:qwen35",{...options,queueTimeoutMs:options.deadlineAt-Date.now(),excludeQueueFromDeadline:false,scoutBatchId:null},{executeCandidate:(_role,opts,meta)=>executeChat({spec,options:opts,fetchImpl,apiKey,transport,timeoutMs,queueWaitMs:meta.queueWaitMs,chatMode:opts.chatMode})});
   }
   async function call(role,options={}){if(commandOnly)throw new AiCoreError("COMMAND_ONLY_ROLE_NOT_ADMITTED","Standalone command mode does not call specialist models");return queuedCall(role,options);}
+  // Opt-in role routing: same role compiler, shared queue and evidence contracts.
+  async function callRoleModel(role,model,options={}){
+    if(!Object.hasOwn(ROLES,role))throw new AiCoreError("ROLE_INVALID","Unknown role");
+    if(model==="legacy")return call(role,options);
+    if(dispatchMode!=="model_gates")throw new AiCoreError("ROLE_MODEL_ROUTE_NOT_ADMITTED","Role switching requires existing model Gates");
+    if(model==="coder"){
+      return queuedCall(role,{...options,scoutBatchId:null},{roleBackend:"coder",selectedModel:ROLES.code_scout.backend_model});
+    }
+    if(!["qwen35","qwen35_teaching"].includes(model)||!candidateGates[model])
+      throw new AiCoreError("ROLE_MODEL_NOT_ADMITTED","Only configured local role models are admitted");
+    const spec=candidateGates[model];
+    return queuedCall(role,{...options,scoutBatchId:null},{
+      selectedModel:spec.model_id,
+      executeCandidate:async(id,opts,meta)=>{
+        const budget=resolveEffectiveMaxTokens(id,opts.maxTokens??1024,{runtimeContextTokens:spec.runtime_context_tokens,requireRuntimeContextQualification:true});
+        if((opts.responseFormat!==undefined&&opts.responseFormat!=="json_object")||(opts.temperature!==undefined&&opts.temperature!==0)||opts.topP!=null||opts.topK!=null||opts.thinkingOverride===true)throw new AiCoreError("ROLE_MODEL_OPTIONS_NOT_QUALIFIED","Candidate Gate does not support requested role options");
+        const invocation=compileInvocation(id,{task:opts.user??"",extraSystem:opts.system??"",selectedSkillIds:opts.selectedSkillIds??null,outputEnvelope:opts.outputEnvelope??null});
+        const maxTokens=Math.min(budget.effective_max_tokens,spec.max_output_tokens);
+        const now=Date.now(),roleTimeoutMs=resolveEffectiveTimeoutMs(id,timeoutMs,{...opts,now});
+        const deadlineAt=now+roleTimeoutMs;
+        meta.observe?.({phase:"UPSTREAM_WAIT",dispatch_attempt:1});
+        const out=await executeCommandModel({model,spec,options:{system:invocation.system,user:runtimeControlWireUser(opts.user??"",opts.toolBudgetFinalRound),maxTokens,deadlineAt,signal:opts.signal,dataClass:"LOCAL_ONLY"},fetchImpl,apiKey,transport,timeoutMs:roleTimeoutMs,externalQualification:false,queueWaitMs:meta.queueWaitMs});
+        return {...out,role:id,alias:ROLES[id].alias,model:spec.model_id,thinking:false,provider:"ai-core-command-gate",attempts:1,control_plane:{selected_skill_ids:[...invocation.selected_skill_ids],skill_selection_mode:invocation.skill_selection_mode,role_contract_version:invocation.role_contract_version,output_schema:invocation.output_schema,guardrail_profile:invocation.guardrail_profile,max_tokens:maxTokens,requested_max_tokens:budget.requested_max_tokens,context_limited:maxTokens<budget.requested_max_tokens,tool_budget_final_round:opts.toolBudgetFinalRound===true}};
+      }
+    });
+  }
   async function callPrepared(role,{system,user="",...options}={}){if(commandOnly)throw new AiCoreError("COMMAND_ONLY_ROLE_NOT_ADMITTED","Standalone command mode does not call specialist models");if(typeof system!=="string"||!system.trim())throw new AiCoreError("AI_CORE_PREPARED_SYSTEM_REQUIRED","Prepared benchmark system prompt is required",{role});return queuedCall(role,{...options,user},{preparedSystem:system});}
-  return{endpoint,dispatch_mode:dispatchMode,scout_pair_dispatch:scoutPairDispatch,runtime_route_binding:runtimeRouteBinding,endpointForRole,runtime_context_tokens:qualifiedRuntimeContext,runtime_context_qualified:qualifiedRuntimeContext!==null,prompt_cache_requested:promptCache,preflightRoleGate,preflightConfiguredGates,call,callPrepared,commandModelStatus,callCommandModel,callChatModel};
+  return{endpoint,dispatch_mode:dispatchMode,scout_pair_dispatch:scoutPairDispatch,runtime_route_binding:runtimeRouteBinding,local_role_route_binding:localRoleRouteBinding,endpointForRole,runtime_context_tokens:qualifiedRuntimeContext,runtime_context_qualified:qualifiedRuntimeContext!==null,prompt_cache_requested:promptCache,preflightRoleGate,preflightConfiguredGates,call,callRoleModel,callPrepared,commandModelStatus,callCommandModel,callChatModel};
 }
 module.exports={ROLE_ALIASES,TIMEOUT_CLASS,AiCoreError,classifyTimeoutError,isTimeoutError,resolveRoleTimeoutMs,resolveEffectiveTimeoutMs,normalizeRuntimeContextTokens,resolveEffectiveMaxTokens,finiteUsage,usageTelemetry,providerTimingTelemetry,prefixHash,truncationError,runtimeControlWireUser,sampleNodeProcessResources,nodeProcessResourceObservation,expectedGateForRole,normalizeGateUrls,resolveSkillBenchmarkEndpoint,createAiCoreAdapter};

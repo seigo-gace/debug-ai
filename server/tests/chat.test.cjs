@@ -11,3 +11,83 @@ const {createChatHandler}=require("../chat/index.js");
 test("authenticated chat persists actual turns, rejects duplicate mutation and permits history readback",async t=>{const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-chat-"));const token=crypto.randomBytes(24).toString("hex");let calls=0;const handler=createChatHandler({runtimeRoot:root,token,aiCore:{commandModelStatus:()=>({configured_models:["qwen35"]}),callChatModel:async({messages})=>{calls++;assert.equal(messages.at(-1).role,"user");return {content:"answer",model_id:"test",finish_reason:"stop"};}}});const server=http.createServer(async(req,res)=>{if(!await handler(req,res,new URL(req.url,"http://localhost")))res.end();});await new Promise(r=>server.listen(0,"127.0.0.1",r));t.after(async()=>{await new Promise(r=>server.close(r));fs.rmSync(root,{recursive:true,force:true});});const base="http://127.0.0.1:"+server.address().port;const headers={authorization:"Bearer "+token,"content-type":"application/json"};assert.equal((await fetch(base+"/chat/api")).status,401);assert.equal((await fetch(base+"/chat")).status,200);const turn_id=crypto.randomUUID(),payload={turn_id,text:"question"};const post=()=>fetch(base+"/chat/api",{method:"POST",headers,body:JSON.stringify(payload)});const first=await(await post()).json();assert.equal(first.turns[0].answer,"answer");assert.equal((await(await post()).json()).id,first.id);assert.equal(calls,1);assert.equal((await(await fetch(base+"/chat/api/"+first.id,{headers})).json()).turns.length,1);});
 
 test("stream is incremental and requires a verified terminal marker",async()=>{const chunks=[{model:"test-model",choices:[{delta:{content:"日"},finish_reason:null}]},{model:"test-model",choices:[{delta:{content:"本"},finish_reason:null}]},{model:"test-model",choices:[{delta:{},finish_reason:"stop"}]}];const data=chunks.map(x=>"data: "+JSON.stringify(x)+"\n\n").join("")+"data: [DONE]\n\n";let n=0,seen=[];const fetchImpl=async()=>++n===1?Response.json({object:"list",data:[{id:"test-model"}]}):new Response(data,{headers:{"content-type":"text/event-stream"}});const r=await executeChat({spec,options:{...opts(),onDelta:x=>seen.push(x)},fetchImpl,apiKey:"test",timeoutMs:10000});assert.deepEqual(seen,["日","本"]);assert.equal(r.content,"日本");n=0;await assert.rejects(executeChat({spec,options:{...opts(),onDelta:()=>{}},fetchImpl:async()=>++n===1?Response.json({object:"list",data:[{id:"test-model"}]}):new Response(data.replace("data: [DONE]\n\n",""),{headers:{"content-type":"text/event-stream"}}),apiKey:"test",timeoutMs:10000}),/CHAT_STREAM_INCOMPLETE/);});
+
+test("development chat links one admitted diagnosis run",async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-chat-link-"));const token=crypto.randomBytes(24).toString("hex");
+  const repo=path.join(root,"allowed");fs.mkdirSync(repo);
+  const {RepoPolicy}=require("../repo-policy.js");
+  const repoPolicy=new RepoPolicy({workspaceRoot:root,allowlist:"allowed"});
+  const roles=["code_scout","causal_scout","researcher","diagnoser","local_reviewer"];let calls=0,plannedRoles=roles;
+  const workflow={
+    evaluateCommandModule:async({packet})=>{assert.equal(packet.data_class,"LOCAL_ONLY");return {state:"CANDIDATE_ONLY",selected_candidate:{disposition:"PLAN",expected_decision:"diagnosis",action_plan:["inspect"],model_selection:{roles:plannedRoles,policy:"necessary"},tool_selection:"existing",correction:"none",verification:"tests",completion_criteria:"verified",evidence_refs:packet.evidence.map(item=>item.evidence_id),unknowns:[]}};},
+    startAnalysis:async(input,internal)=>{calls++;assert.equal(internal.chatOrigin.chat_id,internal.chatOrigin.turn_id);assert.match(internal.chatOrigin.turn_id,/^[a-f0-9-]{36}$/);assert.equal(input.repo,repo);assert.equal(input.rawRequest,"inspect failure");assert.equal(input.executionProfile,"QWEN_CODER");assert.deepEqual(input.localEvidence.map(item=>item.value.evidence_id),["host_health","host_runtime","host_pwd","host_inventory"]);assert.deepEqual(internal.commandPlan.candidate.model_selection.roles,plannedRoles);assert.equal(internal.commandPlan.candidate.completion_criteria,"verified");assert.ok(Number.isSafeInteger(internal.commandPlan.planning_deadline_at));assert.deepEqual(internal.researchRoles,plannedRoles.length===1?plannedRoles:undefined);return{schema:"debugai.run-accepted/v1",run_id:"run-test-only",state:"RUNNING"};},
+    status:async id=>{assert.equal(id,"run-test-only");return{state:"RESOLVING",durable:{job_status:"RUNNING"}};}
+  };
+  const handler=createChatHandler({runtimeRoot:root,token,repoPolicy,workflow,serverCommand:{execute:async()=>({status:"PASS"})},aiCore:{commandModelStatus:()=>({configured_models:["qwen35"]})}});
+  const server=http.createServer(async(req,res)=>{if(!await handler(req,res,new URL(req.url,"http://localhost")))res.writeHead(404).end();});
+  await new Promise(r=>server.listen(0,"127.0.0.1",r));t.after(async()=>{await new Promise(r=>server.close(r));fs.rmSync(root,{recursive:true,force:true});});
+  const base="http://127.0.0.1:"+server.address().port,headers={authorization:"Bearer "+token,"content-type":"application/json"};
+  const post=payload=>fetch(base+"/chat/api",{method:"POST",headers,body:JSON.stringify(payload)});
+  const list=await(await fetch(base+"/chat/api",{headers})).json();assert.deepEqual(list.development.targets,["allowed"]);
+  const payload={text:"inspect failure",turn_id:crypto.randomUUID(),mode:"develop",development_target:"allowed"};
+  assert.equal((await post({...payload,development_target:"../outside"})).status,403);
+  const first=await(await post(payload)).json();assert.equal(first.turns[0].develop_meta.run_id,"run-test-only");assert.equal(first.turns[0].develop_meta.workflow_state,"RUNNING");
+  assert.equal((await post({...payload,development_target:null})).status,409);
+  assert.equal((await(await post(payload)).json()).id,first.id);assert.equal(calls,1);
+  const linked=await(await fetch(base+"/chat/api/"+first.id,{headers})).json();assert.equal(linked.turns[0].develop_meta.job_status,"RUNNING");
+  plannedRoles=["researcher"];const partial=await(await post({...payload,turn_id:crypto.randomUUID()})).json();assert.equal(partial.turns[0].develop_meta.run_id,"run-test-only");assert.equal(partial.turns[0].develop_meta.execution_stage,"READ_ONLY_RESEARCH");assert.equal(calls,2);
+  plannedRoles=["local_reviewer"];const verification=await(await post({...payload,turn_id:crypto.randomUUID()})).json();assert.equal(verification.turns[0].develop_meta.execution_stage,"READ_ONLY_VERIFICATION");assert.equal(calls,3);
+  plannedRoles=["patch_engineer"];const unsafe=await(await post({...payload,turn_id:crypto.randomUUID()})).json();assert.equal(unsafe.turns[0].develop_meta.run_id,undefined);assert.equal(calls,3);
+});
+
+test("durable chat origin is included in immutable analysis input",()=>{
+ const {makeDurableAnalysisInput,loadDurableAnalysisInput}=require("../control/durable-workflow-input.js");
+ const origin={chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()};
+ const made=makeDurableAnalysisInput({runId:"run-test",rawRequest:"inspect",executionProfile:"QWEN_CODER",chatOrigin:origin});
+ assert.deepEqual(made.payload.chat_origin,origin);
+ const loaded=loadDurableAnalysisInput({authority:{readDurableRecord:()=>made.record},recordPath:made.path});
+ assert.deepEqual(loaded.payload.chat_origin,origin);
+ assert.throws(()=>makeDurableAnalysisInput({runId:"run-test",chatOrigin:{chat_id:"bad",turn_id:origin.turn_id}}),/DURABLE_CHAT_ORIGIN_INVALID/);
+});
+
+test("durable command plan binds actual evidence, roles and acceptance without overriding legacy inputs",()=>{
+ const {makeDurableAnalysisInput,loadDurableAnalysisInput}=require("../control/durable-workflow-input.js");
+ const origin={chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()};
+ const candidate={disposition:"PLAN",expected_decision:"inspect",action_plan:["inspect"],model_selection:{roles:["researcher"],policy:"necessary"},tool_selection:"existing",correction:"none",verification:"tests",completion_criteria:"verified",evidence_refs:["host_health"],unknowns:[]};
+ const commandPlan={case_id:"chat_dev_0123456789abcdef",planning_deadline_at:Date.now()+60000,candidate};
+ const input={runId:"run-plan",rawRequest:"inspect",executionProfile:"QWEN_CODER",executionRouteBinding:"a".repeat(64),chatOrigin:origin,commandMode:"QWEN_ONLY",researchRoles:["researcher"],localEvidence:[{kind:"chat_host_observation",value:{evidence_id:"host_health",observation:"PASS"}}],commandPlan};
+ const made=makeDurableAnalysisInput(input);
+ assert.deepEqual(made.payload.command_plan,commandPlan);
+ const loaded=loadDurableAnalysisInput({authority:{readDurableRecord:()=>made.record},recordPath:made.path});
+ assert.deepEqual(loaded.payload,made.payload);
+ assert.throws(()=>makeDurableAnalysisInput({...input,researchRoles:["code_scout"]}),/DURABLE_COMMAND_ROLE_PLAN_MISMATCH/);
+ assert.throws(()=>makeDurableAnalysisInput({...input,researchRoles:null}),/DURABLE_COMMAND_ROLE_PLAN_MISMATCH/);
+ assert.throws(()=>makeDurableAnalysisInput({...input,chatOrigin:null}),/NOT_ADMITTED|DURABLE_COMMAND_PLAN_INVALID/);
+ assert.throws(()=>makeDurableAnalysisInput({...input,commandPlan:{...commandPlan,candidate:{...candidate,evidence_refs:["fabricated"]}}}));
+ assert.equal(makeDurableAnalysisInput({runId:"legacy",rawRequest:"inspect"}).payload.command_plan,undefined);
+});
+
+test("interrupted chat recovers exact research stage without starting or fetching another run",async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"dq-chat-recovery-")),token=crypto.randomBytes(24).toString("hex"),id=crypto.randomUUID(),turn=crypto.randomUUID();
+  const dir=path.join(root,"chat");fs.mkdirSync(dir,{mode:0o700});
+  fs.writeFileSync(path.join(dir,id+".json"),JSON.stringify({id,title:"inspect",updated_at:new Date().toISOString(),turns:[{id:turn,user:"inspect",state:"interrupted",interaction_mode:"develop",development_target:"allowed"}]}));
+  let starts=0,reads=0,lookups=0,available=true;
+  const workflow={startAnalysis:async()=>{starts++;throw Error("duplicate");},status:async()=>{reads++;throw Error("duplicate status");},findChatAnalysis:async origin=>{lookups++;assert.deepEqual(origin,{chat_id:id,turn_id:turn});return available?{run_id:"read-run",state:"DONE",durable:{job_status:"DONE"},chat_execution:{execution_stage:"READ_ONLY_RESEARCH",execution_profile:"QWEN_CODER",command_mode:"AUTO",selected_roles:["researcher"]},read_only_research:{mission_complete:false}}:{run_id:"read-run",state:"ACCEPTED_STATUS_UNAVAILABLE",durable:null};}};
+  const handler=createChatHandler({runtimeRoot:root,token,workflow,aiCore:{commandModelStatus:()=>({configured_models:["qwen35"]})}});
+  const server=http.createServer(async(req,res)=>{if(!await handler(req,res,new URL(req.url,"http://localhost")))res.writeHead(404).end();});
+  await new Promise(r=>server.listen(0,"127.0.0.1",r));t.after(async()=>{await new Promise(r=>server.close(r));fs.rmSync(root,{recursive:true,force:true});});
+  const fetchMeta=async()=>{const res=await fetch("http://127.0.0.1:"+server.address().port+"/chat/api/"+id,{headers:{authorization:"Bearer "+token}});assert.equal(res.status,200);return (await res.json()).turns[0].develop_meta;};
+  const recovered=await fetchMeta();assert.equal(recovered.execution_stage,"READ_ONLY_RESEARCH");assert.deepEqual(recovered.selected_roles,["researcher"]);assert.equal(recovered.read_only_research.mission_complete,false);
+  available=false;const unknown=await fetchMeta();assert.equal(unknown.execution_stage,null);assert.equal(unknown.execution_profile,null);assert.equal(unknown.workflow_state,"ACCEPTED_STATUS_UNAVAILABLE");
+  assert.equal(starts,0);assert.equal(reads,0);assert.equal(lookups,2);
+});
+
+test("review-only plan is immutable and cannot be mixed with research or mutation",()=>{
+ const {makeDurableAnalysisInput}=require("../control/durable-workflow-input.js");
+ const candidate={disposition:"PLAN",expected_decision:"verify",action_plan:["test","review"],model_selection:{roles:["local_reviewer"],policy:"necessary"},tool_selection:"existing",correction:"none",verification:"tests",completion_criteria:"verified",evidence_refs:[],unknowns:[]};
+ const input={runId:"run-review",rawRequest:"verify",executionProfile:"QWEN_CODER",executionRouteBinding:"a".repeat(64),chatOrigin:{chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["local_reviewer"],commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:Date.now()+60000,candidate}};
+ assert.deepEqual(makeDurableAnalysisInput(input).payload.research_roles,["local_reviewer"]);
+ assert.throws(()=>makeDurableAnalysisInput({...input,commandPlan:null}),/READ_ONLY_VERIFICATION_PLAN_REQUIRED/);
+ assert.throws(()=>makeDurableAnalysisInput({...input,researchRoles:["local_reviewer","code_scout"]}),/READ_ONLY_ROLE_SELECTION_INVALID/);
+ assert.throws(()=>makeDurableAnalysisInput({...input,commandPlan:{...input.commandPlan,candidate:{...candidate,model_selection:{roles:["patch_engineer"],policy:"necessary"}}}}),/DURABLE_COMMAND_ROLE_PLAN_MISMATCH/);
+});

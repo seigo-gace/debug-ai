@@ -2,11 +2,16 @@
 const test=require("node:test"),assert=require("node:assert/strict");
 const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
 const {buildTeacherRow,classifyRecord}=require("../command-module/teaching-distill-adapter.js");
-const passRecord={schema:"debugai.interactive-teaching-kb-candidate/v1",id:"test-pass-1",batch_id:"b",topic:"javascript",verdict:"TEACHER_PASS",verification:"SANDBOX_PASS",training_eligible:true,
-  teacher_lesson:{lesson:"l",exercise:"clamp を実装する",criteria:"境界値と負数で正しく制限する"},
-  student_answer:{answer:"n<minならminを返し、n>maxならmaxを返し、それ以外はnを返す。",verification:"SANDBOX_PENDING",code:"module.exports=(n,a,b)=>Math.max(a,Math.min(n,b));"},
-  teacher_review:{verdict:"PASS",feedback:"境界で閉区間を満たす。",correction:""},
-  sandbox_evidence:{pass:true,code:0,assertion_count:9,candidate_sha256:"a".repeat(64),test_sha256:"b".repeat(64)}};
+const {buildRecord}=require("../command-module/teaching-kb-store.js");
+const {QWEN_MODEL}=require("../adapters/command-model-gate.js");
+const {TEACHER_MODEL_ID}=require("../command-module/index.js");
+const {good,run}=require("./teaching-sandbox-fixture.cjs");
+let passRecord,secondRecord;
+test.before(async t=>{
+ passRecord=buildRecord({topic:"javascript",batchId:"b",result:await run(t,[good],["PASS"])});
+ secondRecord=buildRecord({topic:"javascript",batchId:"b2",result:await run(t,[good],["PASS"])});
+ assert.notEqual(passRecord.id,secondRecord.id);
+});
 const reviseRecord={schema:"debugai.interactive-teaching-kb-candidate/v1",id:"test-revise-1",batch_id:"b",topic:"debugging",verdict:"REVISE_REQUIRED",verification:"TEACHER_ONLY_NOT_INDEPENDENTLY_VERIFIED",
   teacher_lesson:{lesson:"l",exercise:"境界失敗を分析",criteria:"事実と仮説を分離"},
   student_answer:{answer:"a",verification:"v"},
@@ -15,19 +20,25 @@ test("SANDBOX_PASS maps to teacher-batch sft row with command-module validation"
   assert.equal(classifyRecord(passRecord).eligible,true);
   const row=buildTeacherRow(passRecord,{split:"sft"});
   assert.equal(row.schema,"debugai.teacher-training-candidate/v1");
-  assert.equal(row.case_id,row.scenario_group);
+  assert.equal(row.scenario_group,row.case_id);
+  assert.equal(row.scenario_family,"interactive:javascript");
+  assert.equal(row.training_execution_allowed,false);
+  assert.equal(JSON.parse(row.messages[2].content).correction,passRecord.student_answer.code);
+  assert.match(row.evidence_digest,/^[a-f0-9]{64}$/);
   assert.equal(row.dataset_split,"sft");
   assert.equal(row.provenance,"interactive_teaching_kb");
   const task=JSON.parse(row.messages[1].content);
   assert.equal(task.task.data_class,"SYNTHETIC_QUALIFICATION");
   assert.ok(task.task.evidence[0].observation.includes("assertion_count=9"));
 });
-test("REVISE_REQUIRED maps to recovery row using teacher correction only",()=>{
-  assert.equal(classifyRecord(reviseRecord).eligible,true);
-  const row=buildTeacherRow(reviseRecord,{split:"recovery"});
-  assert.equal(row.dataset_split,"recovery");
-  const answer=JSON.parse(row.messages[2].content);
-  assert.equal(answer.expected_decision,reviseRecord.teacher_review.correction);
+test("unverified teacher correction is kept out of training",()=>{
+  assert.equal(classifyRecord(reviseRecord).eligible,false);
+  assert.equal(classifyRecord(reviseRecord).reason,"TEACHING_DISTILL_RECOVERY_UNVERIFIED");
+  assert.throws(()=>buildTeacherRow(reviseRecord,{split:"recovery"}),/TEACHING_DISTILL_RECOVERY_UNVERIFIED/);
+});
+test("legacy unbound and altered receipts cannot enter SFT",()=>{
+  assert.equal(classifyRecord({...passRecord,evidence_binding:null}).eligible,false);
+  assert.equal(classifyRecord({...passRecord,sandbox_evidence:{...passRecord.sandbox_evidence,test_sha256:"c".repeat(64)}}).eligible,false);
 });
 test("export CLI adopts rows without losing rejected manifest",async t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),"distill-"));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
@@ -38,5 +49,16 @@ test("export CLI adopts rows without losing rejected manifest",async t=>{
   require("node:child_process").execFileSync("node",[path.join(__dirname,"../command-module/teaching-kb-export-distill.cjs"),root,accepted],{stdio:"pipe"});
   const lines=fs.readFileSync(accepted,"utf8").trim().split("\n");
   assert.equal(lines.length,1);
+  assert.equal(JSON.parse(lines[0]).source_id,passRecord.id);
   assert.ok(fs.existsSync(path.join(root,"teaching-kb","export","distill-manifest.json")));
+});
+test("export snapshot is requalified, semantic duplicates do not multiply training examples, and corrupt history is preserved",t=>{
+ const {exportRows}=require("../command-module/teaching-kb-export-distill.cjs"),root=fs.mkdtempSync(path.join(os.tmpdir(),"distill-snapshot-"));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const dir=path.join(root,"teaching-kb","candidates");fs.mkdirSync(dir,{recursive:true});const accepted=path.join(root,"accepted.jsonl");
+ fs.writeFileSync(path.join(dir,"a.json"),JSON.stringify(passRecord));fs.writeFileSync(path.join(dir,"b.json"),JSON.stringify(secondRecord));
+ const first=exportRows(root,accepted),second=exportRows(root,accepted);
+ assert.equal(first.candidate_snapshot.rows,1);assert.equal(second.candidate_snapshot.sha256,first.candidate_snapshot.sha256);assert.equal(second.adopted.sft.length,0);
+ assert.equal(fs.readFileSync(accepted,"utf8").trim().split("\n").length,1);
+ assert.equal(first.training_execution_authorized,false);
+ fs.writeFileSync(accepted,"not-json\n");assert.throws(()=>exportRows(root,accepted),/TEACHING_DISTILL_ACCEPTED_CORRUPT/);assert.equal(fs.readFileSync(accepted,"utf8"),"not-json\n");
 });

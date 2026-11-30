@@ -6,8 +6,23 @@ const {compileInstruction}=require("../orchestrator/block-core.js");
 const {Store}=require("../orchestrator/store.js");
 const {StateMachine}=require("../orchestrator/state-machine.js");
 const {CommitProtocol,makeCommitId}=require("../orchestrator/commit-protocol.js");
-const {makeRunStateV2,validateRunStateV2,validateExecutionManifest}=require("../orchestrator/durable-contracts.js");
-const {makeInitialManifest,evolveManifest}=require("../orchestrator/execution-manifest.js");
+const {makeRunStateV2,validateRunStateV2,validateExecutionManifest,contentHash}=require("../orchestrator/durable-contracts.js");
+const {makeInitialManifest,evolveManifest,digestManifest}=require("../orchestrator/execution-manifest.js");
+const {normalizeChatOrigin,workflowInputPath,loadDurableAnalysisInput}=require("./control/durable-workflow-input.js");
+const CHAT_ORIGIN_RECEIPT_SCHEMA="debugai.chat-origin-receipt/v1";
+function chatOriginDigest(origin){const value=normalizeChatOrigin(origin);if(!value)throw new Error("CHAT_ORIGIN_REQUIRED");return contentHash(value);}
+function chatOriginReceiptPath(origin){return `durable/chat-origin-receipt/${chatOriginDigest(origin)}.json`;}
+function chatOriginError(code){return Object.assign(new Error(code),{code});}
+function validateChatReceipt(record,origin){
+  if(!record||record.schema!==CHAT_ORIGIN_RECEIPT_SCHEMA||record.origin_digest!==chatOriginDigest(origin)||
+     !/^[A-Za-z0-9_-]{1,200}$/.test(record.accepted_run_id||"")||
+     !/^[a-f0-9]{64}$/.test(record.request_digest||"")||!/^[a-f0-9]{64}$/.test(record.input_digest||"")||
+     typeof record.project_dir!=="string"||!path.isAbsolute(record.project_dir)||
+     typeof record.project_id!=="string"||!record.project_id||
+     typeof record.input_ref!=="string"||!record.input_ref.startsWith(`durable/workflow-data/${record.accepted_run_id}/`))
+    throw chatOriginError("CHAT_ORIGIN_RECEIPT_INVALID");
+  return record;
+}
 const {assertRepositoryRevisionGate}=require("./control/repository-revision-gate.js");
 const {repositorySnapshotId}=require("./control/repository-snapshot.js");
 
@@ -21,7 +36,7 @@ function tryRepositorySnapshotId(projectDir,options={}){
 }
 
 class RunAuthority{
-  constructor({runtimeRoot,repoPolicy=null,durableIo=null}={}){if(!runtimeRoot)throw new Error("RUNTIME_ROOT_REQUIRED");this.store=new Store(path.join(runtimeRoot,"authority"));this.machine=new StateMachine({store:this.store});this.repoPolicy=repoPolicy;this.durableCommitTails=new Map();this.commitProtocol=durableIo?new CommitProtocol({io:durableIo}):null;}
+  constructor({runtimeRoot,repoPolicy=null,durableIo=null}={}){if(!runtimeRoot)throw new Error("RUNTIME_ROOT_REQUIRED");this.store=new Store(path.join(runtimeRoot,"authority"));this.machine=new StateMachine({store:this.store});this.repoPolicy=repoPolicy;this.durableCommitTails=new Map();this.chatOriginIndex=null;this.pendingChatOrigins=new Set();this.commitProtocol=durableIo?new CommitProtocol({io:durableIo}):null;}
   start({rawRequest,repo,projectId}={}){
     const projectDir=this.repoPolicy?this.repoPolicy.assertRepo(repo):path.resolve(String(repo||process.cwd()));
     const plan=compileInstruction(String(rawRequest||"")),request=plan.request;
@@ -43,11 +58,12 @@ class RunAuthority{
   listGcPlans({maxEntries=10000}={}){const io=this._requireDurable().io;return io.listFiles("gc-plan",{allowMissing:true,maxEntries}).map(file=>io.readRecord(file.relative,{expectedSchema:GC_PLAN_SCHEMA})).sort((a,b)=>a.run_id.localeCompare(b.run_id));}
   removeGcPlan(runId){return this._requireDurable().io.removeFile(gcPlanPath(runId));}
   removeLegacyRunIndex(runId){const id=String(runId||"");if(!/^[A-Za-z0-9_-]{1,200}$/.test(id))throw new Error("RUN_ID_INVALID");const file=path.join(this.store.dirs.run,`${id}.json`);let stat;try{stat=fs.lstatSync(file);}catch(error){if(error?.code==="ENOENT")return false;throw error;}if(!stat.isFile()||stat.isSymbolicLink())throw new Error("LEGACY_RUN_INDEX_UNSAFE");fs.unlinkSync(file);return true;}
-  async initializeDurable(runOrId,{repositorySnapshotId=null,requireRepositoryBinding=false}={}){
+  async initializeDurable(runOrId,{repositorySnapshotId=null,requireRepositoryBinding=false,initialAnalysisInput=null}={}){
     const protocol=this._requireDurable();const run=typeof runOrId==="string"?this.load(runOrId):runOrId;if(!run||typeof run!=="object"||typeof run.run_id!=="string")throw new Error("RUN_REQUIRED");
     const approvedProjectDir=this.repoPolicy?this.repoPolicy.assertRepo(run.project_dir):run.project_dir;const explicitSnapshot=normalizeRepositorySnapshotId(repositorySnapshotId),currentSnapshot=explicitSnapshot||tryRepositorySnapshotId(approvedProjectDir,{allowMissingGitMarker:Boolean(this.repoPolicy)});if(requireRepositoryBinding&&!currentSnapshot)throw new Error("DURABLE_REPOSITORY_SNAPSHOT_CURRENT_REQUIRED");
     const existing=protocol.loadRunState(run.run_id,{allowMissing:true});
     if(existing!==null){
+      if(initialAnalysisInput)throw chatOriginError("CHAT_ORIGIN_INITIAL_STATE_EXISTS");
       validateRunStateV2(existing);const manifest=protocol.loadManifest(existing.execution_ref.manifest_id);validateExecutionManifest(manifest);
       const expectedSnapshot=normalizeRepositorySnapshotId(manifest.snapshot_refs?.repository_snapshot_id||null);
       if(expectedSnapshot!==null&&currentSnapshot!==null)assertRepositoryRevisionGate({expected_snapshot_id:expectedSnapshot,current_snapshot_id:currentSnapshot});
@@ -55,10 +71,84 @@ class RunAuthority{
       return{created:false,state:existing,manifest};
     }
     const initial=makeRunStateV2({request_hash:run.request_hash,project_dir:run.project_dir,project_id:run.project_id,generation:0,execution_epoch:0});initial.run_id=run.run_id;validateRunStateV2(initial);
-    const manifest=makeInitialManifest({run_id:run.run_id,request_digest:run.request_hash,snapshot_refs:currentSnapshot?{repository_snapshot_id:currentSnapshot}:{},policy_refs:{legacy_state_machine:"orchestrator/state-machine.js"}});
-    const committed=await protocol.commit({runId:run.run_id,expected:{generation:0,execution_epoch:0},manifest,createIfMissing:true,initialState:initial});return{created:true,state:committed.state,manifest};
+    let manifest=makeInitialManifest({run_id:run.run_id,request_digest:run.request_hash,snapshot_refs:currentSnapshot?{repository_snapshot_id:currentSnapshot}:{},policy_refs:{legacy_state_machine:"orchestrator/state-machine.js"}});
+    let immutableRecords=[],runStatePatch={};
+    if(initialAnalysisInput){
+      const {record,path:ref,payload}=initialAnalysisInput;
+      if(!record||record.run_id!==run.run_id||record.kind!=="INPUT_MANIFEST"||
+         ref!==workflowInputPath(run.run_id,record.workflow_data_id)||
+         contentHash(record.payload)!==record.payload_digest||contentHash(payload)!==record.payload_digest||
+         !normalizeChatOrigin(payload.chat_origin))throw chatOriginError("CHAT_ORIGIN_INITIAL_INPUT_INVALID");
+      manifest=evolveManifest(manifest,{job:{status:"RUNNING"},workflow_input_refs:{analysis_input:ref},
+        workflow_cursor:{step_input_ref:ref},policy_refs:{chat_origin_digest:chatOriginDigest(payload.chat_origin)}});
+      immutableRecords=[{path:ref,record}];runStatePatch={job_status:"RUNNING"};
+    }
+    if(initialAnalysisInput)this.pendingChatOrigins.add(run.run_id);
+    const committed=await protocol.commit({runId:run.run_id,expected:{generation:0,execution_epoch:0},manifest,createIfMissing:true,initialState:initial,immutableRecords,runStatePatch});return{created:true,state:committed.state,manifest};
   }
-  loadDurable(runId){const protocol=this._requireDurable();const state=protocol.loadRunState(String(runId||""));validateRunStateV2(state);const manifest=protocol.loadManifest(state.execution_ref.manifest_id);validateExecutionManifest(manifest);return{state,manifest};}
+  loadDurable(runId,{allowMissing=false}={}){const protocol=this._requireDurable();const state=protocol.loadRunState(String(runId||""),{allowMissing});if(state===null&&allowMissing)return null;validateRunStateV2(state);const manifest=protocol.loadManifest(state.execution_ref.manifest_id);validateExecutionManifest(manifest);return{state,manifest};}
+  _chatOriginRecord(runId,durable){
+    if(!durable)return null;
+    const {state,manifest}=durable,ref=manifest.workflow_input_refs?.analysis_input;
+    if(!ref){if(manifest.policy_refs?.chat_origin_digest)throw chatOriginError("CHAT_ORIGIN_INPUT_MISSING");return null;}
+    const {record,payload}=loadDurableAnalysisInput({authority:this,recordPath:ref});
+    if(record.run_id!==runId||ref!==workflowInputPath(runId,record.workflow_data_id)||state.run_id!==runId||manifest.run_id!==runId||state.execution_ref.digest!==manifest.digest||digestManifest(manifest)!==manifest.digest||manifest.request_digest!==state.request_hash)
+      throw chatOriginError("CHAT_ORIGIN_RUN_BINDING_MISMATCH");
+    const origin=normalizeChatOrigin(payload.chat_origin);
+    if(!origin){if(manifest.policy_refs?.chat_origin_digest)throw chatOriginError("CHAT_ORIGIN_INPUT_MISSING");return null;}
+    const digest=chatOriginDigest(origin);
+    if(manifest.policy_refs?.chat_origin_digest&&manifest.policy_refs.chat_origin_digest!==digest)throw chatOriginError("CHAT_ORIGIN_DIGEST_MISMATCH");
+    return {origin,receipt:validateChatReceipt({schema:CHAT_ORIGIN_RECEIPT_SCHEMA,origin_digest:digest,
+      accepted_run_id:runId,request_digest:state.request_hash,input_digest:record.payload_digest,input_ref:ref,
+      project_dir:state.project_dir,project_id:state.project_id},origin)};
+  }
+  retainChatOrigin(runId){
+    const found=this._chatOriginRecord(runId,this.loadDurable(runId));if(!found)return null;
+    this._requireDurable().io.writeImmutableRecord(chatOriginReceiptPath(found.origin),found.receipt);
+    if(this.chatOriginIndex)this._rememberChatOrigin(this.chatOriginIndex,found);
+    this.pendingChatOrigins.delete(runId);
+    return found.receipt;
+  }
+  _rememberChatOrigin(index,found){
+    const digest=found.receipt.origin_digest,id=found.receipt.accepted_run_id;
+    if(index.has(digest)&&index.get(digest)!==id)throw chatOriginError("CHAT_ORIGIN_AMBIGUOUS");
+    index.set(digest,id);
+  }
+  findChatOrigin(origin){
+    const wanted=normalizeChatOrigin(origin);if(!wanted)return null;
+    const digest=chatOriginDigest(wanted),ref=chatOriginReceiptPath(wanted),stored=this.readDurableRecord(ref,{expectedSchema:CHAT_ORIGIN_RECEIPT_SCHEMA,allowMissing:true});
+    if(stored){
+      const receipt=validateChatReceipt(stored,wanted),live=this.loadDurable(receipt.accepted_run_id,{allowMissing:true});
+      if(live){const actual=this._chatOriginRecord(receipt.accepted_run_id,live);if(!actual||contentHash(actual.receipt)!==contentHash(receipt))throw chatOriginError("CHAT_ORIGIN_RECEIPT_MISMATCH");}
+      return {receipt,live};
+    }
+    // One writer owns this authority. Rebuild legacy bindings once per process;
+    // reconcile only unresolved initial commits after that. The durable receipt
+    // and immutable input remain authoritative, including after archive/GC.
+    if(this.chatOriginIndex===null){
+      const index=new Map();
+      for(const runId of this.listRunIds()){
+        const live=this.loadDurable(runId,{allowMissing:true});if(!live)continue;
+        const known=live.manifest.policy_refs?.chat_origin_digest;
+        if(known!==undefined&&!/^[a-f0-9]{64}$/.test(known))throw chatOriginError("CHAT_ORIGIN_DIGEST_INVALID");
+        const actual=this._chatOriginRecord(runId,live);
+        if(actual)this._rememberChatOrigin(index,actual);
+      }
+      this.chatOriginIndex=index;
+    }
+    for(const runId of this.pendingChatOrigins){
+      const live=this.loadDurable(runId,{allowMissing:true});if(!live)continue;
+      const actual=this._chatOriginRecord(runId,live);
+      if(!actual)throw chatOriginError("CHAT_ORIGIN_INPUT_MISSING");
+      this._rememberChatOrigin(this.chatOriginIndex,actual);
+      this.pendingChatOrigins.delete(runId);
+    }
+    const runId=this.chatOriginIndex.get(digest);if(!runId)return null;
+    const live=this.loadDurable(runId,{allowMissing:true});
+    const actual=this._chatOriginRecord(runId,live);
+    if(!actual||actual.receipt.origin_digest!==digest)throw chatOriginError("CHAT_ORIGIN_RECEIPT_MISMATCH");
+    return {receipt:actual.receipt,live};
+  }
   async commitDurable({runId,manifestPatch={},runStatePatch={},immutableRecords=[],commitId=null,expectedInputRef=null}={}){
     const protocol=this._requireDurable(),epoch=this.loadDurable(runId).state.execution_epoch;
     const prior=this.durableCommitTails.get(runId)||Promise.resolve();
@@ -79,4 +169,4 @@ class RunAuthority{
   async bumpDurableEpoch({runId,manifestPatch={},runStatePatch={}}={}){const protocol=this._requireDurable();const {state,manifest}=this.loadDurable(runId);const nextManifest=evolveManifest(manifest,manifestPatch);const committed=await protocol.bumpEpoch({runId:state.run_id,expectedGeneration:state.generation,expectedEpoch:state.execution_epoch,manifest:nextManifest,runStatePatch});return{state:committed.state,manifest:nextManifest,commit:committed};}
   async claimRecoverableRun(runId,{claimedAt=Date.now()}={}){const {state,manifest}=this.loadDurable(runId);if(manifest.cancellation!==null||state.job_status==="CANCELLED")throw new Error("RUN_CANCELLED");if(!RECOVERABLE_JOB_STATUSES.has(state.job_status))throw new Error(`RUN_NOT_RECOVERABLE:${state.job_status}`);return this.bumpDurableEpoch({runId,manifestPatch:{job:{status:"RUNNING"},policy_refs:{startup_recovery_claimed_at:claimedAt,startup_recovery_from_epoch:state.execution_epoch}},runStatePatch:{job_status:"RUNNING"}});}
 }
-module.exports={RunAuthority,RECOVERABLE_JOB_STATUSES,TERMINAL_JOB_STATUSES,GC_PLAN_SCHEMA,gcPlanPath,normalizeRepositorySnapshotId,tryRepositorySnapshotId};
+module.exports={RunAuthority,CHAT_ORIGIN_RECEIPT_SCHEMA,chatOriginReceiptPath,RECOVERABLE_JOB_STATUSES,TERMINAL_JOB_STATUSES,GC_PLAN_SCHEMA,gcPlanPath,normalizeRepositorySnapshotId,tryRepositorySnapshotId};

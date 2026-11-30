@@ -1,0 +1,41 @@
+"use strict";
+const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),crypto=require("node:crypto"),cp=require("node:child_process");
+const {runTeaching,testSyntheticCode,studentModelId}=require("../command-module/teaching.js");
+const {buildRecord,hasBoundTrainingEvidence,studentMessages}=require("../command-module/teaching-kb-store.js");
+const {buildTeacherRow,classifyRecord,assistantRecovery}=require("../command-module/teaching-distill-adapter.js");
+const {TEACHER_MODEL_ID}=require("../command-module/index.js");
+const {contentHash}=require("../../orchestrator/durable-contracts.js");
+const {good,bad,lesson,core,sandbox,run}=require("./teaching-sandbox-fixture.cjs");
+const record=result=>buildRecord({topic:"javascript",result});
+test("FAIL then corrected PASS: exact last execution unit and code target, not teacher instructions",async t=>{
+ const result=await run(t,[bad,good],["REVISE","PASS"]);
+ const rec=record(result);assert.equal(rec.training_eligible,true);assert.equal(rec.evidence_binding.execution_unit.revision,2);
+ assert.equal(rec.student_answer.code,good);assert.ok(hasBoundTrainingEvidence(rec));assert.equal(rec.sandbox_evidence.execution_unit_digest,rec.evidence_binding.execution_unit_digest);
+ const row=buildTeacherRow(rec,{split:"sft"});assert.equal(JSON.parse(row.messages[2].content).correction,good);assert.equal(row.training_execution_allowed,false);
+ assert.notEqual(JSON.parse(row.messages[1].content).task.instruction,lesson.exercise);assert.equal(studentMessages(rec)[2].content,good);
+});
+test("PASS then teacher-directed regression FAIL cannot borrow initial PASS",async t=>{
+ const result=await run(t,[good,bad],["REVISE","PASS"]);assert.equal(result.verification,"SANDBOX_FAIL");assert.equal(record(result).training_eligible,false);
+});
+test("same code from a different execution and candidate SHA mixing are rejected",async t=>{
+ const a=await run(t,[good],["PASS"]),b=await run(t,[good],["PASS"]);
+ const mixed=structuredClone(b);mixed.stages.find(s=>s.model==="sandbox").output=a.stages.find(s=>s.model==="sandbox").output;
+ assert.equal(record(mixed).training_eligible,false);
+ const altered=structuredClone(b);altered.stages.find(s=>s.model==="sandbox").output.candidate_sha256="a".repeat(64);
+ assert.equal(record(altered).training_eligible,false);
+ const noUnit=structuredClone(b);delete noUnit.stages.find(s=>s.phase==="student_attempt").execution_unit;
+ assert.equal(record(noUnit).training_eligible,false);
+});
+test("PeFT-only configuration cannot authorize teaching dispatch",async()=>{
+ const aiCore=core([],"qwen35_teaching");
+ let calls=0;
+ aiCore.callCommandModel=async()=>{calls++;throw Error("unexpected dispatch");};
+ await assert.rejects(runTeaching({aiCore,topic:"javascript",evidenceBound:true,deadlineAt:Date.now()+10000,maxTokensByModel:{qwen35_teaching:512,deepseek:1024},sandbox:async()=>{throw Error("unexpected sandbox");}}),{code:"TEACHING_DEEPSEEK_NOT_CONFIGURED"});
+ assert.equal(calls,0);
+});
+test("unexecuted teacher correction and post-revision failure cannot become SFT or recovery",async t=>{
+ const result=await run(t,[bad],["REVISE"]);const rec=record(result);
+ assert.equal(classifyRecord(rec).eligible,false);assert.throws(()=>buildTeacherRow(rec,{split:"recovery"}),/TEACHING_DISTILL_RECOVERY_UNVERIFIED/);
+ assert.throws(()=>assistantRecovery(rec),/TEACHING_DISTILL_RECOVERY_UNVERIFIED/);
+ const failed=record(await run(t,[bad,bad],["REVISE","PASS"]));assert.equal(failed.training_eligible,false);
+});

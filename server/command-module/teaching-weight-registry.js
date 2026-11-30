@@ -1,6 +1,7 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path");
-const SCHEMA="debugai.teaching-weight-status/v1";
+const {contentHash}=require("../../orchestrator/durable-contracts.js");
+const SCHEMA="debugai.teaching-weight-status/v2";
 function fail(code){const e=new Error(code);e.code=code;throw e;}
 function resolveManifestPath(){
   const env=process.env.DEBUG_AI_QWEN_TEACHING_WEIGHT_MANIFEST;
@@ -11,36 +12,105 @@ function resolveManifestPath(){
 }
 function readWeightManifest(){
   const manifestPath=resolveManifestPath();
-  if(!manifestPath)return {schema:SCHEMA,connected:false,weight_update:false,weight_status:"NOT_CONNECTED",manifest_path:null};
+  const requestedGate=process.env.DEBUG_AI_QWEN35_TEACHING_PEFT==="true"?"qwen35_teaching":"qwen35";
+  const unverified={schema:SCHEMA,weight_update:false,training_status:"NOT_VERIFIED",holdout_status:"NOT_VERIFIED",load_status:"NOT_VERIFIED",active_status:"NOT_VERIFIED",promotion_status:"NOT_VERIFIED",requested_student_model_gate:requestedGate,student_model_gate:"qwen35"};
+  if(!manifestPath)return {...unverified,connected:false,weight_status:requestedGate==="qwen35_teaching"?"PEFT_CONFIGURED_UNVERIFIED":"NOT_CONNECTED",manifest_path:null};
   let manifest;
-  try{manifest=JSON.parse(fs.readFileSync(manifestPath,"utf8"));}catch{return {schema:SCHEMA,connected:false,weight_update:false,weight_status:"MANIFEST_INVALID",manifest_path:manifestPath}};
+  try{manifest=JSON.parse(fs.readFileSync(manifestPath,"utf8"));}catch{return {...unverified,connected:false,weight_status:"MANIFEST_INVALID",manifest_path:manifestPath}};
   const adapterDir=path.dirname(manifestPath);
   const adapterOk=fs.existsSync(path.join(adapterDir,"adapter_model.safetensors"))&&fs.existsSync(path.join(adapterDir,"adapter_config.json"));
   const gateLora=process.env.DEBUG_AI_QWEN35_GATE_LORA_GGUF;
   const gateGguf=gateLora&&fs.existsSync(gateLora)?gateLora:gateLora&&fs.existsSync(path.join("/home/admin1/projects/ai-core/models",path.basename(gateLora)))?path.join("/home/admin1/projects/ai-core/models",path.basename(gateLora)):null;
   const peftOrigin=process.env.DEBUG_AI_QWEN35_TEACHING_ORIGIN||"http://127.0.0.1:18187";
-  const trained=adapterOk&&manifest.adapter_after_sha256&&manifest.adapter_before_sha256!==manifest.adapter_after_sha256;
-  const quality=manifest.independent_quality_status==="HOLDOUT_LOSS_REDUCED";
-  const weight_update=trained&&quality;
-  let weight_status="ADAPTER_NOT_QUALIFIED";
-  if(weight_update){
-    if(gateGguf)weight_status="ADAPTER_IN_GATE";
-    else if(process.env.DEBUG_AI_QWEN35_TEACHING_PEFT==="true")weight_status="ADAPTER_PEFT_SERVER";
-    else weight_status="ADAPTER_TRAINED_NOT_IN_GATE";
-  }
-  return {schema:SCHEMA,connected:true,weight_update,weight_status,
+  const reportedTraining=!!(adapterOk&&manifest.adapter_after_sha256&&manifest.adapter_before_sha256!==manifest.adapter_after_sha256);
+  const weight_status=requestedGate==="qwen35_teaching"?"PEFT_CONFIGURED_UNVERIFIED":gateGguf?"GGUF_LORA_CONFIGURED_UNVERIFIED":reportedTraining?"TRAINING_MANIFEST_REPORTED_UNVERIFIED":"ADAPTER_NOT_QUALIFIED";
+  // A filesystem manifest and a configuration flag are observations, not
+  // a receipt for this cycle, a live model load, or independent promotion.
+  return {...unverified,connected:true,weight_status,training_status:reportedTraining?"REPORTED_UNVERIFIED":"NOT_VERIFIED",holdout_status:manifest.independent_quality_status==="HOLDOUT_LOSS_REDUCED"?"LOSS_REDUCTION_REPORTED_UNVERIFIED":"NOT_VERIFIED",
     manifest_path:manifestPath,adapter_dir:adapterDir,adapter_after_sha256:manifest.adapter_after_sha256||null,
     optimizer_steps:manifest.optimizer_steps||null,mean_training_loss:manifest.mean_training_loss||null,
     holdout_loss_before:manifest.holdout_loss_before??null,holdout_loss_after:manifest.holdout_loss_after??null,
     interactive_examples:manifest.interactive_examples??null,gate_lora_gguf:gateGguf,peft_origin:peftOrigin,
-    student_model_gate:weight_status==="ADAPTER_PEFT_SERVER"?"qwen35_teaching":weight_status==="ADAPTER_IN_GATE"?"qwen35":"qwen35"};
+    student_model_gate:"qwen35"};
 }
 function writeRuntimeStatus(runtimeRoot,status){
   if(!runtimeRoot||!path.isAbsolute(runtimeRoot))fail("TEACHING_WEIGHT_RUNTIME_INVALID");
   const root=path.join(runtimeRoot,"teaching-kb");
   fs.mkdirSync(root,{recursive:true,mode:0o700});
   const file=path.join(root,"weight-status.json");
-  fs.writeFileSync(file,JSON.stringify({...status,updated_at:new Date().toISOString()})+"\n",{mode:0o600});
+  const tmp=file+"."+require("node:crypto").randomUUID()+".tmp";let fd;
+  try{fd=fs.openSync(tmp,"wx",0o600);fs.writeFileSync(fd,JSON.stringify({...status,updated_at:new Date().toISOString()})+"\n");fs.fsyncSync(fd);fs.closeSync(fd);fd=undefined;fs.renameSync(tmp,file);const d=fs.openSync(root,fs.constants.O_RDONLY|fs.constants.O_DIRECTORY|fs.constants.O_NOFOLLOW);try{fs.fsyncSync(d);}finally{fs.closeSync(d);}}
+  finally{if(fd!==undefined)fs.closeSync(fd);if(fs.existsSync(tmp))fs.unlinkSync(tmp);}
   return file;
 }
-module.exports={SCHEMA,readWeightManifest,writeRuntimeStatus,resolveManifestPath};
+
+const RECEIPT_STAGES=Object.freeze(["dataset_export","sft_request","sft_receipt","holdout","load","active","promotion","rollback"]);
+const SHA=/^[a-f0-9]{64}$/;
+const id=v=>typeof v==="string"&&v.length>0&&v.length<=256;
+const hash=v=>typeof v==="string"&&SHA.test(v);
+const record=v=>v&&typeof v==="object"&&!Array.isArray(v);
+const req=(condition,code="TEACHING_TRAINING_RECEIPT_INVALID")=>{if(!condition)fail(code);};
+function validateDatasetSnapshot(r){
+  req(hash(r.dataset_sha256)&&hash(r.holdout_sha256)&&hash(r.criteria_sha256)&&Array.isArray(r.training)&&r.training.length>0&&Array.isArray(r.holdout)&&r.holdout.length>0);
+  const ids=new Set(),examples=new Set(),sources=new Set(),trainGroups=new Set(),holdoutGroups=new Set();
+  for(const [split,rows] of [["training",r.training],["holdout",r.holdout]]){
+    for(const row of rows){
+      req(record(row)&&id(row.case_id)&&id(row.scenario_group)&&hash(row.example_digest)&&hash(row.source_digest)&&
+        row.data_class==="SYNTHETIC_QUALIFICATION"&&!ids.has(row.case_id)&&!examples.has(row.example_digest)&&!sources.has(row.source_digest),"TEACHING_DATASET_PROVENANCE_INVALID");
+      ids.add(row.case_id);examples.add(row.example_digest);sources.add(row.source_digest);
+      if(split==="training"){
+        req(["SANDBOX_BOUND","INDEPENDENTLY_VERIFIED_RECOVERY"].includes(row.independent_check)&&hash(row.evidence_digest),"TEACHING_DATASET_UNVERIFIED_TRAINING_ROW");
+        trainGroups.add(row.scenario_group);
+      }else{req(hash(row.oracle_digest)&&typeof row.critical==="boolean","TEACHING_HOLDOUT_ORACLE_INVALID");holdoutGroups.add(row.scenario_group);}
+    }
+  }
+  req(r.holdout.some(row=>row.critical)&&![...trainGroups].some(group=>holdoutGroups.has(group)),"TEACHING_HOLDOUT_LEAKAGE");
+  req(r.manifest_digest===contentHash({training:r.training,holdout:r.holdout,dataset_sha256:r.dataset_sha256,holdout_sha256:r.holdout_sha256,criteria_sha256:r.criteria_sha256}),"TEACHING_DATASET_MANIFEST_MISMATCH");
+}
+function validateTrainingReceipt(stage,r,training){
+  req(RECEIPT_STAGES.includes(stage)&&record(r)&&r.schema==="debugai.teaching-"+stage.replaceAll("_","-")+"-receipt/v1"&&id(r.receipt_id)&&id(r.evidence_ref));
+  req(!Object.values(training).some(s=>s?.receipt?.receipt_id===r.receipt_id),"TEACHING_TRAINING_RECEIPT_REPLAY");
+  const before=(key,status)=>{const s=training[key];req(s?.status===status&&record(s.receipt),"TEACHING_TRAINING_PREREQUISITE_MISSING");return s.receipt;};
+  const match=(a,b,fields)=>req(fields.every(k=>a[k]===b[k]),"TEACHING_TRAINING_RECEIPT_BINDING_MISMATCH");
+  let status;
+  if(stage==="dataset_export"){validateDatasetSnapshot(r);status="DATASET_VERIFIED";}
+  else if(stage==="sft_request"){
+    const dataset=before("dataset_export","DATASET_VERIFIED");match(r,dataset,["dataset_sha256","holdout_sha256","criteria_sha256"]);
+    req(id(r.request_id)&&hash(r.base_model_sha256)&&hash(r.tokenizer_sha256)&&hash(r.trainer_config_sha256)&&hash(r.trainer_code_sha256)&&id(r.resource_admission_ref));status="REQUESTED";
+  }else if(stage==="sft_receipt"){
+    const request=before("sft_request","REQUESTED");
+    match(r,request,["request_id","dataset_sha256","holdout_sha256","criteria_sha256","base_model_sha256","tokenizer_sha256","trainer_config_sha256","trainer_code_sha256"]);
+    req(Number.isSafeInteger(r.optimizer_steps)&&r.optimizer_steps>0&&hash(r.adapter_before_sha256)&&hash(r.adapter_after_sha256)&&r.adapter_before_sha256!==r.adapter_after_sha256&&hash(r.artifact_sha256));status="TRAINED";
+  }else if(stage==="holdout"){
+    const dataset=before("dataset_export","DATASET_VERIFIED"),trained=before("sft_receipt","TRAINED");
+    match(r,trained,["request_id","holdout_sha256","criteria_sha256","base_model_sha256","adapter_after_sha256"]);
+    req(hash(r.evaluator_sha256)&&Array.isArray(r.cases)&&r.cases.length===dataset.holdout.length);
+    const actual=new Map(r.cases.map(c=>[c?.case_id,c]));req(actual.size===r.cases.length);
+    let improved=false;
+    for(const row of dataset.holdout){
+      const c=actual.get(row.case_id);
+      req(record(c)&&c.oracle_digest===row.oracle_digest&&hash(c.baseline_evidence_digest)&&hash(c.candidate_evidence_digest)&&typeof c.baseline_pass==="boolean"&&typeof c.candidate_pass==="boolean","TEACHING_HOLDOUT_EVIDENCE_INVALID");
+      req(!(c.baseline_pass&&!c.candidate_pass)&&(!row.critical||c.candidate_pass),"TEACHING_HOLDOUT_REGRESSION");
+      if(!c.baseline_pass&&c.candidate_pass)improved=true;
+    }
+    status="HOLDOUT_PASSED";return {status,receipt:r,improvement_observed:improved};
+  }else if(stage==="load"){
+    const holdout=before("holdout","HOLDOUT_PASSED"),trained=before("sft_receipt","TRAINED");
+    match(r,trained,["request_id","base_model_sha256","adapter_after_sha256","artifact_sha256"]);
+    req(r.holdout_receipt_id===holdout.receipt_id&&id(r.gate_id)&&id(r.process_instance_id)&&id(r.model_id));status="LOADED";
+  }else if(stage==="active"){
+    const loaded=before("load","LOADED");
+    match(r,loaded,["request_id","base_model_sha256","adapter_after_sha256","artifact_sha256","gate_id","process_instance_id","model_id"]);
+    req(r.load_receipt_id===loaded.receipt_id&&hash(r.prompt_digest)&&hash(r.output_digest)&&r.inference_status==="PASS");status="ACTIVE";
+  }else if(stage==="promotion"){
+    const active=before("active","ACTIVE"),holdout=before("holdout","HOLDOUT_PASSED");
+    match(r,active,["request_id","base_model_sha256","adapter_after_sha256","artifact_sha256","gate_id","process_instance_id","model_id"]);
+    req(training.holdout.improvement_observed===true&&r.active_receipt_id===active.receipt_id&&r.holdout_receipt_id===holdout.receipt_id&&id(r.authorization_ref)&&hash(r.previous_model_sha256)&&id(r.rollback_target_ref),"TEACHING_PROMOTION_NOT_QUALIFIED");status="PROMOTED";
+  }else{
+    const promotion=before("promotion","PROMOTED");
+    req(r.promotion_receipt_id===promotion.receipt_id&&r.restored_model_sha256===promotion.previous_model_sha256&&r.rollback_target_ref===promotion.rollback_target_ref&&id(r.authorization_ref)&&hash(r.inference_evidence_digest)&&r.inference_status==="PASS","TEACHING_ROLLBACK_NOT_VERIFIED");status="ROLLED_BACK";
+  }
+  return {status,receipt:r};
+}
+
+module.exports={SCHEMA,RECEIPT_STAGES,readWeightManifest,writeRuntimeStatus,resolveManifestPath,validateTrainingReceipt};

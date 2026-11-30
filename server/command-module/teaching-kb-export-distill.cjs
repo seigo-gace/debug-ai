@@ -1,32 +1,72 @@
 "use strict";
-const fs=require("node:fs"),path=require("node:path");
+const fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypto");
+const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js");
 const {buildTeacherRow,classifyRecord,OUT_SCHEMA}=require("./teaching-distill-adapter.js");
 const fail=code=>{throw Object.assign(new Error(code),{code});};
-const runtimeRoot=process.argv[2],acceptedPath=process.argv[3];
-if(!runtimeRoot||!path.isAbsolute(runtimeRoot)||!acceptedPath||!path.isAbsolute(acceptedPath))fail("TEACHING_DISTILL_EXPORT_PATH_INVALID");
-const candidatesDir=path.join(runtimeRoot,"teaching-kb","candidates");
-if(!fs.existsSync(candidatesDir))fail("TEACHING_DISTILL_CANDIDATES_MISSING");
-const seen=new Set();
-if(fs.existsSync(acceptedPath)){
-  for(const line of fs.readFileSync(acceptedPath,"utf8").split("\n").filter(Boolean)){
-    try{const row=JSON.parse(line);if(row.case_id)seen.add(row.case_id);if(row.source_id)seen.add("src:"+row.source_id);}catch{}
-  }
+const sha=v=>crypto.createHash("sha256").update(v).digest("hex");
+function safeRead(file){
+  const st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink())fail("TEACHING_DISTILL_EXPORT_FILE_INVALID");
+  return fs.readFileSync(file,"utf8");
 }
-const manifest={schema:"debugai.teaching-distill-export/v1",runtime_root:runtimeRoot,accepted_path:acceptedPath,examined:0,adopted:{sft:[],recovery:[]},rejected:[],skipped_duplicate:[]};
-for(const name of fs.readdirSync(candidatesDir).filter(n=>n.endsWith(".json")).sort()){
-  manifest.examined++;
-  const record=JSON.parse(fs.readFileSync(path.join(candidatesDir,name),"utf8"));
-  if(seen.has("src:"+record.id)){manifest.skipped_duplicate.push({source_id:record.id,reason:"SOURCE_ALREADY_ACCEPTED"});continue;}
-  const gate=classifyRecord(record);
-  if(!gate.eligible){manifest.rejected.push({source_id:record.id,topic:record.topic,verdict:record.verdict,verification:record.verification,split:gate.split,reason:gate.reason});continue;}
-  let row;
-  try{row=buildTeacherRow(record,{split:gate.split});}catch(e){manifest.rejected.push({source_id:record.id,topic:record.topic,reason:e.code||String(e.message).slice(0,120)});continue;}
-  if(seen.has(row.case_id)){manifest.skipped_duplicate.push({source_id:record.id,case_id:row.case_id,reason:"CASE_ALREADY_ACCEPTED"});continue;}
-  fs.appendFileSync(acceptedPath,JSON.stringify(row)+"\n",{mode:0o600});
-  seen.add(row.case_id);seen.add("src:"+record.id);
-  manifest.adopted[gate.split].push({case_id:row.case_id,source_id:record.id,topic:record.topic});
+function writeAtomic(file,raw){
+  if(fs.existsSync(file))safeRead(file);
+  const temp=file+"."+crypto.randomUUID()+".tmp";let fd;
+  try{
+    fd=fs.openSync(temp,"wx",0o600);fs.writeFileSync(fd,raw);fs.fsyncSync(fd);fs.closeSync(fd);fd=undefined;
+    fs.renameSync(temp,file);const d=fs.openSync(path.dirname(file),fs.constants.O_RDONLY|fs.constants.O_DIRECTORY|fs.constants.O_NOFOLLOW);
+    try{fs.fsyncSync(d);}finally{fs.closeSync(d);}
+  }finally{if(fd!==undefined)fs.closeSync(fd);if(fs.existsSync(temp))fs.unlinkSync(temp);}
 }
-const exportDir=path.join(runtimeRoot,"teaching-kb","export");
-fs.mkdirSync(exportDir,{recursive:true,mode:0o700});
-fs.writeFileSync(path.join(exportDir,"distill-manifest.json"),JSON.stringify(manifest,null,2)+"\n",{mode:0o600});
-console.log(JSON.stringify({schema:OUT_SCHEMA,adopted_sft:manifest.adopted.sft.length,adopted_recovery:manifest.adopted.recovery.length,rejected:manifest.rejected.length,manifest:path.join(exportDir,"distill-manifest.json")}));
+function exportRows(runtimeRoot,acceptedPath){
+  if(!runtimeRoot||!path.isAbsolute(runtimeRoot)||!acceptedPath||!path.isAbsolute(acceptedPath))fail("TEACHING_DISTILL_EXPORT_PATH_INVALID");
+  const root=path.join(runtimeRoot,"teaching-kb"),candidatesDir=path.join(root,"candidates"),exportDir=path.join(root,"export");
+  if(!fs.existsSync(candidatesDir))fail("TEACHING_DISTILL_CANDIDATES_MISSING");
+  for(const p of [root,candidatesDir])if(!fs.lstatSync(p).isDirectory()||fs.lstatSync(p).isSymbolicLink())fail("TEACHING_DISTILL_EXPORT_PATH_INVALID");
+  fs.mkdirSync(exportDir,{recursive:true,mode:0o700});
+  if(fs.lstatSync(exportDir).isSymbolicLink())fail("TEACHING_DISTILL_EXPORT_PATH_INVALID");
+  const lock=DurableWriterLock.acquire({root:path.join(root,".writer")});
+  try{
+    const existed=fs.existsSync(acceptedPath),original=existed?safeRead(acceptedPath):"";
+    const seen=new Set(),legacyRows=[];
+    for(const line of original.split("\n").filter(Boolean)){
+      let row;try{row=JSON.parse(line);}catch{fail("TEACHING_DISTILL_ACCEPTED_CORRUPT");}
+      if(!row||row.schema!==OUT_SCHEMA||typeof row.case_id!=="string"||!row.case_id)fail("TEACHING_DISTILL_ACCEPTED_CORRUPT");
+      const keys=[row.case_id,row.source_id&&"src:"+row.source_id,row.example_digest&&"example:"+row.example_digest,row.semantic_digest&&"semantic:"+row.semantic_digest].filter(Boolean);
+      if(keys.some(key=>seen.has(key)))fail("TEACHING_DISTILL_ACCEPTED_DUPLICATE");
+      keys.forEach(key=>seen.add(key));
+      if(!row.evidence_digest||!row.scenario_family||row.training_execution_allowed!==false)legacyRows.push(row.case_id);
+    }
+    const manifest={schema:"debugai.teaching-distill-export/v2",runtime_root:runtimeRoot,accepted_path:acceptedPath,examined:0,adopted:{sft:[],recovery:[]},rejected:[],skipped_duplicate:[],historical_rows_requiring_requalification:legacyRows,training_execution_authorized:false};
+    const append=[],qualified=[],qualifiedSemantic=new Set(),qualifiedSource=new Set();
+    for(const name of fs.readdirSync(candidatesDir).filter(n=>n.endsWith(".json")).sort()){
+      manifest.examined++;
+      let record;try{record=JSON.parse(safeRead(path.join(candidatesDir,name)));}catch{manifest.rejected.push({file:name,reason:"TEACHING_DISTILL_RECORD_INVALID"});continue;}
+      const gate=classifyRecord(record);
+      if(!gate.eligible){manifest.rejected.push({source_id:record.id,topic:record.topic,verdict:record.verdict,verification:record.verification,split:gate.split,reason:gate.reason});continue;}
+      let row;try{row=buildTeacherRow(record,{split:gate.split});}catch(e){manifest.rejected.push({source_id:record.id,topic:record.topic,reason:e.code||"TEACHING_DISTILL_RECORD_INVALID"});continue;}
+      if(qualifiedSource.has(row.source_id)||qualifiedSemantic.has(row.semantic_digest)){manifest.skipped_duplicate.push({source_id:record.id,reason:"QUALIFIED_SEMANTIC_DUPLICATE"});continue;}
+      qualifiedSource.add(row.source_id);qualifiedSemantic.add(row.semantic_digest);qualified.push(row);
+      const keys=[row.case_id,"src:"+row.source_id,"example:"+row.example_digest,"semantic:"+row.semantic_digest];
+      if(keys.some(k=>seen.has(k))){manifest.skipped_duplicate.push({source_id:record.id,case_id:row.case_id,reason:"ALREADY_ACCEPTED"});continue;}
+      keys.forEach(k=>seen.add(k));append.push(row);
+      manifest.adopted[gate.split].push({case_id:row.case_id,source_id:record.id,topic:record.topic});
+    }
+    lock.assertWritable();
+    if(fs.existsSync(acceptedPath)!==existed||(existed&&safeRead(acceptedPath)!==original))fail("TEACHING_DISTILL_ACCEPTED_CHANGED");
+    if(append.length)writeAtomic(acceptedPath,(original&&!original.endsWith("\n")?original+"\n":original)+append.map(r=>JSON.stringify(r)+"\n").join(""));
+    // An immutable, requalified candidate snapshot is separate from historical
+    // accepted data. It is not the owner's authenticated SFT dataset receipt.
+    const snapshot=qualified.map(r=>JSON.stringify(r)+"\n").join(""),digest=sha(snapshot);
+    const snapshotPath=path.join(exportDir,"candidate-set-"+digest+".jsonl");
+    if(fs.existsSync(snapshotPath)){if(safeRead(snapshotPath)!==snapshot)fail("TEACHING_DISTILL_SNAPSHOT_CONFLICT");}
+    else writeAtomic(snapshotPath,snapshot);
+    manifest.candidate_snapshot={path:snapshotPath,sha256:digest,rows:qualified.length,scenario_families:[...new Set(qualified.map(r=>r.scenario_family))].sort(),status:"CANDIDATE_ONLY"};
+    writeAtomic(path.join(exportDir,"distill-manifest.json"),JSON.stringify(manifest,null,2)+"\n");
+    return manifest;
+  }finally{lock.close();}
+}
+if(require.main===module){
+ const m=exportRows(process.argv[2],process.argv[3]);
+ console.log(JSON.stringify({schema:OUT_SCHEMA,adopted_sft:m.adopted.sft.length,adopted_recovery:m.adopted.recovery.length,rejected:m.rejected.length,manifest:path.join(m.runtime_root,"teaching-kb","export","distill-manifest.json")}));
+}
+module.exports={exportRows};

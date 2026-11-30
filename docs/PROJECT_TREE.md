@@ -53,11 +53,15 @@ server/
 server/control/
   RunAuthority, evidence/role/tool/skill policies, completion gates, Sandbox/DAP control and qualification logic
 
+server/command-module/
+  DeepSeek/Qwen command candidates and synthetic teaching; TeachingCoordinator is the sole durable owner of topic Work Items, cumulative authorized cost, checkpoints and explicit training-pipeline status without replacing RunAuthority or AI Core training ownership
+
 server/adapters/
   external/internal service adapters including AI Core, TGserver and Evidence Search boundaries
 
 server/tests/
   server/control/adapter/security/regression tests, including guarded GitOps host-executor policy contract and bounded automatic re-fix regression
+  teaching-coordinator*.test.cjs covers legacy import, single writer, serial topics, safe retry, paid ambiguity, restart, cumulative budget, busy admission, distinct learning gates and malformed state
   role-contract-correctness.test.cjs covers malformed role fields, diagnosis Evidence binding,
   unsupported confirmation, UNKNOWN, shadow compatibility and held-out false-pass cases
   source-search-coverage.test.cjs covers bounded search negatives, receipt integrity and evidence rehydration

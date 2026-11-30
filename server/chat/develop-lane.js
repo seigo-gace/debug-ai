@@ -1,7 +1,7 @@
 "use strict";
 
 const crypto=require("node:crypto");
-const {createCommandModule,localTaskPacket,MODES}=require("../command-module/index.js");
+const {createCommandModule,localTaskPacket,MODES,admitsDiagnosis,selectResearchRoles}=require("../command-module/index.js");
 
 const BASELINE_COMMANDS=Object.freeze([
   {evidence_id:"host_health",command_id:"service.debug_ai_health",arguments:[]},
@@ -33,7 +33,7 @@ async function collectBaselineEvidence(serverCommand,signal){
 }
 
 function formatDevelopAnswer({instruction,evidence,decision,mode,state,reason}){
-  const lines=["## 開発作業モード（Contabo / DebugAI）","","**依頼:** "+instruction.trim(),"","### サーバー観測（読み取り専用・実行済み）"];
+  const lines=["## 開発作業モード（DQ-Orchestrator）","","**依頼:** "+instruction.trim(),"","### サーバー観測（読み取り専用・実行済み）"];
   for(const item of evidence)lines.push("- **"+item.evidence_id+"**", "```",item.observation,"```","");
   lines.push("### 計画候補（mode="+mode+", state="+state+(reason?(", "+reason):"")+")");
   if(!decision){
@@ -44,20 +44,21 @@ function formatDevelopAnswer({instruction,evidence,decision,mode,state,reason}){
   for(const step of decision.action_plan)lines.push("- "+step);
   lines.push("","**ツール方針:** "+decision.tool_selection,"","**検証:** "+decision.verification,"","**完了条件:** "+decision.completion_criteria);
   if(decision.unknowns?.length)lines.push("","**未確定:**",...decision.unknowns.map(x=>"- "+x));
-  lines.push("","---","書き込み・デプロイ・破壊的操作は承認なしでは実行しません。次のメッセージで実行したいコマンドや対象ファイルを指定してください。");
+  lines.push("","---","計画候補と実行結果は区別します。変更は既存の承認経路で扱います。");
   return lines.join("\n");
 }
 
-async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWEN_ONLY",deadlineAt,signal}){
+async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWEN_ONLY",deadlineAt,signal,workflow=null,targetRepo=null,onAccepted=null,chatOrigin=null}){
   if(!serverCommand||typeof serverCommand.execute!=="function")fail("CHAT_DEVELOP_SERVER_UNAVAILABLE");
   if(typeof instruction!=="string"||!instruction.trim())fail("CHAT_INPUT_INVALID");
   if(!MODES.includes(commandMode))fail("CHAT_COMMAND_MODE_INVALID");
   const evidence=await collectBaselineEvidence(serverCommand,signal);
-  const commandModule=createCommandModule({aiCore,standalone:true});
+  const commandModule=targetRepo?{evaluate:workflow?.evaluateCommandModule}:createCommandModule({aiCore,standalone:true});
+  if(typeof commandModule.evaluate!=="function"||(targetRepo&&typeof workflow?.startAnalysis!=="function"))fail("CHAT_DEVELOP_WORKFLOW_UNAVAILABLE");
   const packet=localTaskPacket({
     case_id:"chat_dev_"+crypto.randomBytes(8).toString("hex"),
     instruction:instruction.trim(),
-    context:"Masterは https://ai-chat.asterav8.jp からContabo上のDebugAIへ開発作業を依頼している。既存Workflowの6役割パイプラインではなく独立Qwen判断を優先する。",
+    context:targetRepo?"Masterが対象Repoを明示した。既存Workflowの役割契約と必要な役割を選定する。診断実行と変更承認は区別する。":"Masterは Contabo上のDebugAIへ開発作業を依頼している。対象Repo未指定のため計画候補のみ。",
     evidence,
     data_class:"LOCAL_ONLY"
   });
@@ -68,8 +69,20 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
   });
   const decision=evaluated.selected_candidate||evaluated.calls?.find(c=>c.status==="CANDIDATE_VALID")?.output||null;
   if(decision&&["CANDIDATE_ONLY","AGREEMENT_CANDIDATE"].includes(evaluated.state)){
-    const answer=formatDevelopAnswer({instruction,evidence,decision,mode:commandMode,state:evaluated.state,reason:evaluated.reason});
-    return {content:answer,model_id:"debugai-develop-lane",finish_reason:"stop",develop:{command_mode:commandMode,state:evaluated.state,reason:evaluated.reason||null,evidence_ids:evidence.map(e=>e.evidence_id)}};
+    let answer=formatDevelopAnswer({instruction,evidence,decision,mode:commandMode,state:evaluated.state,reason:evaluated.reason});
+    let accepted=null;
+    const researchRoles=selectResearchRoles(evaluated.selected_candidate),executionStage=researchRoles?.includes("local_reviewer")?"READ_ONLY_VERIFICATION":researchRoles?"READ_ONLY_RESEARCH":"DIAGNOSIS";
+    if(targetRepo&&evaluated.selected_candidate&&(admitsDiagnosis(evaluated.selected_candidate)||researchRoles)){
+      if(signal?.aborted)fail("CHAT_CANCELLED");
+      accepted=await workflow.startAnalysis({repo:targetRepo,rawRequest:instruction,executionProfile:"QWEN_CODER",localEvidence:evidence.map(value=>({kind:"chat_host_observation",value}))},{chatOrigin,commandMode,commandPlan:{case_id:packet.case_id,planning_deadline_at:deadlineAt??null,candidate:evaluated.selected_candidate},...(researchRoles?{researchRoles}:{})});
+      if(accepted?.schema!=="debugai.run-accepted/v1"||typeof accepted.run_id!=="string"||!accepted.run_id||!["RUNNING","ALREADY_RUNNING","ALREADY_ACCEPTED"].includes(accepted.state))fail("CHAT_DEVELOP_RUN_RECEIPT_INVALID");
+      const meta={command_mode:commandMode,run_id:accepted.run_id,workflow_state:accepted.state,execution_profile:"QWEN_CODER",execution_stage:executionStage};
+      if(onAccepted)await onAccepted(meta);
+      answer+="\n\n既存Workflowの"+(executionStage==="READ_ONLY_VERIFICATION"?"読み取り検証受付: ":researchRoles?"読み取り調査受付: ":"診断受付: ")+accepted.run_id+" / "+accepted.state+"。元の依頼の完了ではありません。変更は既存承認経路で扱います。";
+    }else if(targetRepo){
+      answer+="\n\n選択された役割構成に対応する実行入口は未接続です。今回は計画候補のみで、代替の全役割実行はしていません。";
+    }
+    return {content:answer,model_id:"debugai-develop-lane",finish_reason:"stop",develop:{command_mode:commandMode,state:evaluated.state,reason:evaluated.reason||null,evidence_ids:evidence.map(e=>e.evidence_id),...(accepted?{run_id:accepted.run_id,workflow_state:accepted.state,execution_profile:"QWEN_CODER",execution_stage:executionStage}:{})}};
   }
   const observation=evidence.map(item=>"["+item.evidence_id+"]\n"+item.observation).join("\n\n");
   const messages=[{role:"user",content:"以下はContaboホストから取得した読み取り専用観測です。\n\n"+observation+"\n\nMasterの依頼:\n"+instruction.trim()+"\n\n観測を根拠に、次に実行すべき具体的な調査・変更手順を日本語で提案してください。未実行の作業を完了扱いにしないでください。"}];

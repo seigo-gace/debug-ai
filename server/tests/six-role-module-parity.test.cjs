@@ -58,3 +58,21 @@ test("read-only module pins role and reuses shared canonical tool and output val
   assert.equal(result.validated_output.unknowns[0],"source not available");
   assert.equal(result.tool_loop.total_calls,0);
 });
+
+test("all six original modules bind explicit local model without replacing execution contracts",async()=>{
+  for(const role of Object.keys(ROLES)){
+    const calls=[],aiCore={callRoleModel:async(...args)=>{calls.push(args);return {success:true};}};
+    const unit=getRoleModule(role);
+    for(const model of ["coder","qwen35"]){
+      await unit.execution.invokeDirect({aiCore,executionModel:model,system:"role test",user:"synthetic task"});
+      const [id,selected,request]=calls.at(-1);
+      assert.equal(id,role);assert.equal(selected,model);
+      assert.equal(request.maxTokens,unit.budget.max_tokens);
+    }
+  }
+});
+test("read-only module still validates the original role output under model switch",async()=>{
+  const calls=[],aiCore={callRoleModel:async(...args)=>{calls.push(args);return {content:JSON.stringify({relevant_files:[],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:["source not available"]})};}};
+  const out=await getRoleModule("code_scout").execution.invokeReadOnly({aiCore,executionModel:"qwen35",role:"patch_engineer",system:"role test",user:"synthetic task",baseEvidenceIds:[],registeredEvidence:[]});
+  assert.equal(calls[0][0],"code_scout");assert.equal(calls[0][1],"qwen35");assert.equal(out.validated_output.unknowns[0],"source not available");
+});
