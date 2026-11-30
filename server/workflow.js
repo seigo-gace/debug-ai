@@ -817,7 +817,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       }else await setCursor(runId,WorkflowStepId.FINAL_ANALYSIS,StepPhase.DONE,{stepResultRef:feedbackStage?.path||externalStage?.path||diagnosisStage?.path||null,jobStatus:"DONE"});
     }await logProgress(runId,WorkflowStepId.FINAL_ANALYSIS,StepPhase.DONE);return result;
   }
-  async function executePrepared(prepared){const existing=activeRuns.get(prepared.runId);if(existing)return existing.promise;const promise=(async()=>{try{const result=await executeAnalysis(prepared);backgroundErrors.delete(prepared.runId);return result;}catch(error){backgroundErrors.set(prepared.runId,String(error?.code||error?.message||error));try{await recordExecutionFailure(prepared.runId,error);}catch(markError){error.recovery_mark_error=String(markError?.code||markError?.message||markError);}throw error;}finally{activeRuns.delete(prepared.runId);}})();activeRuns.set(prepared.runId,{promise,started_at:Date.now()});return promise;}
+  async function executePrepared(prepared){const existing=activeRuns.get(prepared.runId);if(existing)return existing.promise;const promise=(async()=>{try{const result=await executeAnalysis(prepared);backgroundErrors.delete(prepared.runId);if(result?.state==="HYPOTHESIS_APPROVED"&&authority?.durableEnabled?.()){try{await continueChatPatch(prepared.runId);}catch(error){runtimeEvidence?.write(prepared.runId,"chat_patch_continuation_failure",{code:String(error?.code||error?.message||"CHAT_PATCH_FAILED").split(":")[0].slice(0,100),patch_applied:false});}}return result;}catch(error){backgroundErrors.set(prepared.runId,String(error?.code||error?.message||error));try{await recordExecutionFailure(prepared.runId,error);}catch(markError){error.recovery_mark_error=String(markError?.code||markError?.message||markError);}throw error;}finally{activeRuns.delete(prepared.runId);}})();activeRuns.set(prepared.runId,{promise,started_at:Date.now()});return promise;}
   async function runAnalysis(input={}){return executePrepared(await prepareAnalysis(input));}
   async function acceptAnalysis(input,internal){
     const prepared=await prepareAnalysis(input,internal),duplicate=activeRuns.has(prepared.runId);
@@ -900,7 +900,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     }
     return startAnalysis({runId});
   }
-  async function recoverStartup({awaitCompletion=false}={}){if(!authority?.durableEnabled?.())return{schema:"debugai.startup-recovery/v1",claimed:[],terminal:[],incompatible:[],completed:[]};const scan=authority.inspectDurableRuns(),claimed=[],scheduled=[],paused=[];for(const item of scan.recoverable){let owned=false;try{const held=await holdInterruptedBenchmarkRun({item,authority,runtimeEvidence});if(held){paused.push(held);continue;}await authority.claimRecoverableRun(item.run_id);owned=true;const prepared=await prepareAnalysis({runId:item.run_id});claimed.push(item.run_id);scheduled.push(executePrepared(prepared));}catch(error){if(owned)try{await recordExecutionFailure(item.run_id,error);}catch{}scan.incompatible.push({run_id:item.run_id,error:String(error?.code||error?.message||error)});}}const completed=awaitCompletion?await Promise.allSettled(scheduled):[];if(!awaitCompletion)for(const promise of scheduled)void promise.catch(()=>{});return{schema:"debugai.startup-recovery/v1",claimed,paused,terminal:scan.terminal.map(x=>({run_id:x.run_id,reason:x.reason})),incompatible:scan.incompatible,completed:completed.map((x,index)=>({run_id:claimed[index],status:x.status,error:x.status==="rejected"?String(x.reason?.message||x.reason):null}))};}
+  async function recoverStartup({awaitCompletion=false}={}){if(!authority?.durableEnabled?.())return{schema:"debugai.startup-recovery/v1",claimed:[],terminal:[],incompatible:[],completed:[]};const scan=authority.inspectDurableRuns(),claimed=[],scheduled=[],paused=[];for(const item of scan.recoverable){let owned=false;try{const held=await holdInterruptedBenchmarkRun({item,authority,runtimeEvidence});if(held){paused.push(held);continue;}await authority.claimRecoverableRun(item.run_id);owned=true;const prepared=await prepareAnalysis({runId:item.run_id});claimed.push(item.run_id);scheduled.push(executePrepared(prepared));}catch(error){if(owned)try{await recordExecutionFailure(item.run_id,error);}catch{}scan.incompatible.push({run_id:item.run_id,error:String(error?.code||error?.message||error)});}}for(const item of scan.terminal){if(item.reason!=="DONE")continue;try{if(chatPatchInput(item.run_id)&&!loadStageRef(item.run_id,"chat_patch_result"))scheduled.push(continueChatPatch(item.run_id));else continue;claimed.push(item.run_id);}catch(error){scan.incompatible.push({run_id:item.run_id,error:String(error?.code||error?.message||error)});}}const completed=awaitCompletion?await Promise.allSettled(scheduled):[];if(!awaitCompletion)for(const promise of scheduled)void promise.catch(()=>{});return{schema:"debugai.startup-recovery/v1",claimed,paused,terminal:scan.terminal.map(x=>({run_id:x.run_id,reason:x.reason})),incompatible:scan.incompatible,completed:completed.map((x,index)=>({run_id:claimed[index],status:x.status,error:x.status==="rejected"?String(x.reason?.message||x.reason):null}))};}
   function patchRequirementInput({runId,analysis,context,task}){
     let origin=analysis?.requirement_input||null;
     if(authority?.durableEnabled?.()){
@@ -989,6 +989,111 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(approved?.run_id!==runId||approved.state!=="HYPOTHESIS_APPROVED")throw new Error("CHAT_PATCH_HYPOTHESIS_NOT_APPROVED");
     if(analysis!=null&&contentHash(scrub(analysis))!==contentHash(approved))throw new Error("CHAT_PATCH_ANALYSIS_MISMATCH");
     return approved;
+  }
+  // Independent chat only: a reviewed diagnosis is not the end of a
+  // mutation request. Reuse the admitted Patch Engineer and sandbox, without
+  // granting apply authority or replaying an uncertain candidate effect.
+  const chatPatchTails=new Map();
+  async function saveChatPatchRecord(runId,key,payload,expectedRef=null){
+    const made=makeDurableWorkflowStage({runId,key,payload});
+    await authority.commitDurable({runId,manifestPatch:{workflow_input_refs:{[key]:made.path}},
+      expectedInputRef:{index:key,ref:expectedRef},immutableRecords:[{path:made.path,record:made.record}]});
+    return made.payload;
+  }
+  function chatPatchInput(runId){
+    if(!authority?.durableEnabled?.())return null;
+    const {state,manifest}=authority.loadDurable(runId),ref=manifest.workflow_input_refs?.analysis_input;
+    if(!ref||manifest.cancellation!==null||state.job_status!=="DONE")return null;
+    const input=loadDurableAnalysisInput({authority,recordPath:ref});
+    if(!input.payload.chat_origin||!input.payload.command_plan?.candidate?.model_selection?.roles?.includes("patch_engineer"))return null;
+    const final=loadStageRef(runId,"chat_final_analysis");
+    if(final?.payload?.analysis?.state!=="HYPOTHESIS_APPROVED")return null;
+    return {state,manifest,input,final};
+  }
+  function chatPatchScope(runId,analysis,repo){
+    const context=loadStageRef(runId,"research_context")?.payload||{};
+    const diagnosis=loadStageRef(runId,"diagnosis")?.payload||{};
+    const source=new Map();
+    const remember=(data)=>{
+      if(data&&typeof data.path==="string"&&/^[a-f0-9]{64}$/.test(data.sha256||"")){
+        if(source.has(data.path)&&source.get(data.path)!==data.sha256)throw new Error("CHAT_PATCH_SOURCE_EVIDENCE_CONFLICT");
+        source.set(data.path,data.sha256);
+      }
+    };
+    for(const record of context.local_records||[]){
+      if(record.source_type==="LOCAL_RUNTIME"&&["initial_source","initial_dependency_candidate"].includes(record.payload?.kind))remember(record.payload.value);
+    }
+    for(const entry of [...(context.scout_tool_evidence||[]),...(diagnosis.tool_evidence||[])]){
+      if(entry.tool==="source.read"){assertToolResultIntegrity({schema:"debugai.tool-result/v1",status:"OK",...entry});remember(entry.data);}
+    }
+    const proposed=[...new Set((analysis.scouts||[]).flatMap(s=>Array.isArray(s?.relevant_files)?s.relevant_files:[]))];
+    const excluded=new Set((analysis.scouts||[]).flatMap(s=>Array.isArray(s?.excluded_files)?s.excluded_files:[]));
+    if(!proposed.length)throw new Error("CHAT_PATCH_SOURCE_SCOPE_UNRESOLVED");
+    for(const rel of proposed){
+      if(typeof rel!=="string"||excluded.has(rel)||blockedReadPath(rel)||!source.has(rel))throw new Error("CHAT_PATCH_SOURCE_SCOPE_UNRESOLVED");
+      const item=readText(repo,rel,{maxChars:1});
+      if(item.path!==rel||item.sha256!==source.get(rel))throw new Error("CHAT_PATCH_SOURCE_EVIDENCE_MISMATCH");
+    }
+    return proposed;
+  }
+  async function continueChatPatch(runId){
+    const prior=chatPatchTails.get(runId);
+    if(prior)return prior;
+    const operation=(async()=>{
+      const work=chatPatchInput(runId);
+      if(!work)return null;
+      const existing=loadStageRef(runId,"chat_patch_result");
+      if(existing)return existing.payload;
+      const {state,input,final}=work,repo=state.project_dir;
+      const analysis=boundChatPatchAnalysis(runId,null,repo);
+      const pending=loadStageRef(runId,"chat_patch_intent");
+      if(pending){
+        // A crash may have happened after candidate persistence. Recover only
+        // the exact existing candidate/verification evidence; never rerun it.
+        const intent=pending.payload;
+        const records=runtimeEvidence?.list?.(runId,{types:["patch_candidate","candidate_verification"],limit:128})||[];
+        const patch=records.find(r=>r.type==="patch_candidate")?.payload;
+        const proof=records.find(r=>r.type==="candidate_verification"&&r.payload?.patch_candidate_id===patch?.id)?.payload;
+        if(patch&&proof&&typeof patchService?.load==="function"){
+          const candidate=patchService.load(patch.id);
+          if(candidate.repo!==repo||candidate.candidate_hash!==proof.patch_candidate_hash||
+            candidate.requirement_binding?.payload?.run_id!==runId||
+            candidate.requirement_binding?.payload?.repository_revision!==intent.repository_revision||
+            contentHash([...candidate.requirement_binding.payload.paths].sort())!==contentHash([...intent.selected_paths].sort()))
+            throw new Error("CHAT_PATCH_RECOVERY_BINDING_MISMATCH");
+          return saveChatPatchRecord(runId,"chat_patch_result",{intent_digest:pending.record.payload_digest,
+            status:proof.status==="FINAL_VALID"?"WAITING_APPROVAL":"CANDIDATE_NOT_QUALIFIED",
+            candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,verification_status:proof.status,
+            recovered:true,patch_applied:false});
+        }
+        return {status:"OUTCOME_UNCERTAIN",patch_applied:false};
+      }
+      if(authority.load(runId).state!=="RESOLVING")return {status:"PATCH_STATE_NOT_ADMITTED",patch_applied:false};
+      let paths;
+      try{paths=chatPatchScope(runId,analysis,repo);}catch(error){
+        return {status:String(error?.message||"CHAT_PATCH_SOURCE_SCOPE_UNRESOLVED").split(":")[0],patch_applied:false};
+      }
+      if(!patchService||!sandboxVerification)return {status:"CHAT_PATCH_EXECUTION_NOT_CONNECTED",patch_applied:false};
+      await saveChatPatchRecord(runId,"chat_patch_intent",{input_digest:input.record.payload_digest,
+        final_analysis_digest:final.record.payload_digest,repository_revision:snapshotRepo(repo),selected_paths:paths});
+      const intent=loadStageRef(runId,"chat_patch_intent");
+      const out=await patchCandidate({runId,analysis,repo,selectedPaths:paths,task:input.payload.raw_request});
+      if(!out?.candidate?.id||!out.candidate.candidate_hash)throw new Error("CHAT_PATCH_RECEIPT_INVALID");
+      return saveChatPatchRecord(runId,"chat_patch_result",{intent_digest:intent.record.payload_digest,
+        status:out.candidate_verification?.status==="FINAL_VALID"?"WAITING_APPROVAL":"CANDIDATE_NOT_QUALIFIED",
+        candidate_id:out.candidate.id,candidate_hash:out.candidate.candidate_hash,
+        verification_status:out.candidate_verification?.status||"NOT_VERIFIED",recovered:false,patch_applied:false});
+    })();
+    chatPatchTails.set(runId,operation);
+    try{return await operation;}finally{if(chatPatchTails.get(runId)===operation)chatPatchTails.delete(runId);}
+  }
+  function chatPatchStatus(runId){
+    if(!authority?.durableEnabled?.())return null;
+    const result=loadStageRef(runId,"chat_patch_result");
+    if(result)return result.payload;
+    if(chatPatchTails.has(runId))return {status:"CANDIDATE_GENERATING",patch_applied:false};
+    if(loadStageRef(runId,"chat_patch_intent"))return {status:"OUTCOME_UNCERTAIN",patch_applied:false};
+    return null;
   }
   async function patchCandidate({runId,analysis,repo,selectedPaths,context,task}){
     assertNotReadOnlyResearch(runId);
@@ -1148,6 +1253,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   async function approveAndVerify({runId,candidateId,candidateHash,decision,repo}){
     assertNotReadOnlyResearch(runId);
     if(!patchService)throw new Error("PATCH_SERVICE_REQUIRED");
+    if(authority?.durableEnabled?.()&&loadStageRef(runId,"chat_patch_intent")){const proof=loadStageRef(runId,"chat_patch_result")?.payload;if(decision==="approve"&&(!proof||proof.status!=="WAITING_APPROVAL"||proof.candidate_id!==candidateId||proof.candidate_hash!==candidateHash||proof.verification_status!=="FINAL_VALID"))throw new Error("CHAT_PATCH_PREAPPROVAL_PROOF_REQUIRED");}
     let run=null;if(authority)run=authority.load(runId);
     if(decision!=="approve"){if(authority)authority.transition(run,"BLOCKED");throw new Error("PATCH_APPROVAL_REQUIRED");}
     const horizontalFinal=authority?.durableEnabled?.()&&recoveryHooks?.enableHorizontalLocalReviewer===true;
@@ -1281,7 +1387,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(record.run_id!==runId)throw new Error("DURABLE_CHAT_RUN_MISMATCH");
     return {execution_stage:payload.research_roles?.includes("local_reviewer")?"READ_ONLY_VERIFICATION":payload.research_roles?"READ_ONLY_RESEARCH":"DIAGNOSIS",execution_profile:payload.execution_profile??null,command_mode:payload.command_mode??null,input_digest:record.payload_digest,selected_roles:payload.command_plan?.candidate?.model_selection?.roles??payload.research_roles??null};
   }
-  function status(runId){if(!authority)throw new Error("RUN_AUTHORITY_REQUIRED");const run=authority.load(runId),durable=durableStatus(runId),auto=durable?autoAssessment(runId):null,research=durable?loadStageRef(runId,"read_only_research_result")?.payload:null,chatBinding=durable?chatExecutionBinding(runId):null;return{schema:"debugai.run-status/v1",run_id:run.run_id,state:run.state,project_id:run.project_id,project_dir:run.project_dir,created_at:run.created_at,updated_at:run.updated_at,durable,...(auto?{auto_assessment:auto}:{}),...(research?{read_only_research:research}:{}),...(chatBinding?.execution_stage==="READ_ONLY_VERIFICATION"?{read_only_verification:loadStageRef(runId,"read_only_verification_result")?.payload??null}:{}),...(chatBinding?{chat_execution:chatBinding}:{})};}
+  function status(runId){if(!authority)throw new Error("RUN_AUTHORITY_REQUIRED");const run=authority.load(runId),durable=durableStatus(runId),auto=durable?autoAssessment(runId):null,research=durable?loadStageRef(runId,"read_only_research_result")?.payload:null,chatBinding=durable?chatExecutionBinding(runId):null;return{schema:"debugai.run-status/v1",run_id:run.run_id,state:run.state,project_id:run.project_id,project_dir:run.project_dir,created_at:run.created_at,updated_at:run.updated_at,durable,...(auto?{auto_assessment:auto}:{}),...(research?{read_only_research:research}:{}),...(chatBinding?.execution_stage==="READ_ONLY_VERIFICATION"?{read_only_verification:loadStageRef(runId,"read_only_verification_result")?.payload??null}:{}),...(chatBinding?{chat_execution:{...chatBinding,...(chatPatchStatus(runId)?{patch_continuation:chatPatchStatus(runId)}:{})}}:{})};}
   function inspect(runId){const run=status(runId),durable=run.durable;if(!runtimeEvidence)return{schema:"debugai.run-inspection/v1",run,durable,artifacts:{}};const records=runtimeEvidence.list(runId,{types:["analysis","workflow_progress","ai_invocation","tool_invocation","execution_failure","stage_reuse","patch_packet","patch_candidate","candidate_verification","verification","server_command","refix_attempt","refix_analysis","refix_failure","refix_escalation","review_packet","completion_gate","codegen_benchmark"],limit:16}),artifacts={};for(const record of records)if(!artifacts[record.type])artifacts[record.type]=record;if([WorkflowStepId.CODE_SCOUT,WorkflowStepId.CAUSAL_SCOUT].includes(durable?.workflow_cursor?.step_id)){const cursor=durable.workflow_cursor,progress=runtimeEvidence.list(runId,{types:["workflow_progress"],limit:16}).find(record=>record.payload?.step===cursor.step_id&&record.payload?.phase===cursor.step_phase);if(progress)artifacts.workflow_progress=progress;}return{schema:"debugai.run-inspection/v1",run,durable,artifacts};}
   function normalizeCodegenBenchmarkInput(input={}){
     if(!authority)throw new Error("RUN_AUTHORITY_REQUIRED");
@@ -1396,6 +1502,6 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   }
   async function promote(asset){assertPromotable(asset);if(!tgserver)throw new Error("TGSERVER_ADAPTER_REQUIRED");return tgserver.promote(asset);}
   async function searchKnowledge(query,opts={}){if(!tgserver)throw new Error("TGSERVER_ADAPTER_REQUIRED");return tgserver.search(query,opts);}
-  return{commandModuleStatus:commandModule.status,evaluateCommandModule:commandModule.evaluate,continueRoleTask,continueDiagnoserTask,runAnalysis,startAnalysis,findChatAnalysis,resumeAnalysis,recoverStartup,patchCandidate,startCodegenBenchmark,codegenBenchmarkStatus,startInvestigationBenchmark,investigationBenchmarkStatus,startModelAbBenchmark,modelAbBenchmarkStatus,approveAndVerify,verifyReadOnly,status,inspect,promote,searchKnowledge};
+  return{commandModuleStatus:commandModule.status,evaluateCommandModule:commandModule.evaluate,continueRoleTask,continueDiagnoserTask,runAnalysis,startAnalysis,findChatAnalysis,resumeAnalysis,recoverStartup,patchCandidate,continueChatPatch,startCodegenBenchmark,codegenBenchmarkStatus,startInvestigationBenchmark,investigationBenchmarkStatus,startModelAbBenchmark,modelAbBenchmarkStatus,approveAndVerify,verifyReadOnly,status,inspect,promote,searchKnowledge};
 }
 module.exports={observedAssertionFields,hypothesisFeedback,activeHypothesisMaterial,boundedHypothesisFeedback,createWorkflow,parseJson,roleOutput,toolEvidenceRecords,toolAudit,pickDiagnosisStatement,publicLocalEvidence,publicHypothesisReviewEvidence,makePublicHypothesisReviewPayload,addBoundedTestDependencyEvidence,dapFailureChecks,activeDapHint,dapHintProtocol,reviewStreamEvidence,reviewableVerificationCheck,evidencePromptView,canonicalToolEvidence,downstreamToolEvidenceView,causalEvidencePromptView,localEvidenceProjectionShadow,repositorySnapshotId};
