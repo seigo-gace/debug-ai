@@ -21,7 +21,10 @@ function readInferenceWeightIdentity(response,model,modelId,expectedBinding=null
   if(!raw){if(expectedBinding!==null)fail("INFERENCE_WEIGHT_BINDING_UNVERIFIED");return null;}
   if(raw.length>2048)fail("INFERENCE_WEIGHT_IDENTITY_INVALID");
   let v;try{v=JSON.parse(raw);}catch{fail("INFERENCE_WEIGHT_IDENTITY_INVALID");}
-  if(!v||typeof v!=="object"||Array.isArray(v)||v.schema!=="gace.ai-core.inference-weight/v1"||v.gate_model!==model||v.model_id!==modelId)fail("INFERENCE_WEIGHT_IDENTITY_INVALID");
+  return validateInferenceWeightIdentity(v,model,modelId,expectedBinding);
+}
+function validateInferenceWeightIdentity(v,model,modelId,expectedBinding=null){
+  if(!v||typeof v!=="object"||Array.isArray(v)||v.schema!=="gace.ai-core.inference-weight/v1"||v.gate_model!==model||v.model_id!==modelId||typeof modelId!=="string"||!modelId.trim()||modelId.length>256)fail("INFERENCE_WEIGHT_IDENTITY_INVALID");
   const fields=["binding_digest","gguf_sha256","base_gguf_sha256","promotion_receipt_digest","backend_instance_sha256"];
   const base=["schema","gate_model","model_id","status"];
   const promoted=v.status==="PROMOTED_VERIFIED";
@@ -109,4 +112,4 @@ async function executeChat({spec,options,fetchImpl,apiKey,transport,timeoutMs,qu
   if(signal.aborted)fail("CHAT_CANCELLED");
   return {content:choice.message.content,model_id:result.model,...(weightIdentity?{weight_identity:weightIdentity}:{}),finish_reason:choice.finish_reason,queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
 }
-module.exports={validateChat,executeChat,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,bindExpectedWeight};
+module.exports={validateChat,executeChat,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight};

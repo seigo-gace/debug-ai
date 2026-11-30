@@ -75,7 +75,7 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
     const researchRoles=selectResearchRoles(evaluated.selected_candidate),executionStage=researchRoles?.includes("local_reviewer")?"READ_ONLY_VERIFICATION":researchRoles?"READ_ONLY_RESEARCH":"DIAGNOSIS";
     if(targetRepo&&evaluated.selected_candidate&&(admitsDiagnosis(evaluated.selected_candidate)||researchRoles)){
       if(signal?.aborted)fail("CHAT_CANCELLED");
-      accepted=await workflow.startAnalysis({repo:targetRepo,rawRequest:instruction,executionProfile:"QWEN_CODER",localEvidence:evidence.map(value=>({kind:"chat_host_observation",value}))},{chatOrigin,commandMode,commandPlan:{case_id:packet.case_id,planning_deadline_at:deadlineAt??null,candidate:evaluated.selected_candidate},...(researchRoles?{researchRoles}:{})});
+      accepted=await workflow.startAnalysis({repo:targetRepo,rawRequest:instruction,executionProfile:"QWEN_CODER",localEvidence:evidence.map(value=>({kind:"chat_host_observation",value}))},{chatOrigin,commandMode,commandPlan:{case_id:packet.case_id,planning_deadline_at:deadlineAt??null,candidate:evaluated.selected_candidate,planning_weight_identity:planningWeight},...(researchRoles?{researchRoles}:{})});
       if(accepted?.schema!=="debugai.run-accepted/v1"||typeof accepted.run_id!=="string"||!accepted.run_id||!["RUNNING","ALREADY_RUNNING","ALREADY_ACCEPTED"].includes(accepted.state))fail("CHAT_DEVELOP_RUN_RECEIPT_INVALID");
       const meta={command_mode:commandMode,run_id:accepted.run_id,workflow_state:accepted.state,execution_profile:"QWEN_CODER",execution_stage:executionStage,planning_weight_identity:planningWeight};
       if(onAccepted)await onAccepted(meta);

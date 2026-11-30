@@ -3,6 +3,7 @@
 const {contentHash,makeWorkflowData}=require("../../orchestrator/durable-contracts.js");
 const {scrub}=require("../runtime-evidence.js");
 const {normalizeExecutionProfile}=require("../roles.js");
+const {validateInferenceWeightIdentity}=require("../adapters/chat-model-gate.js");
 const {validateCandidate,admitsDiagnosis,selectResearchRoles}=require("../command-module/index.js");
 
 function safeId(value,label){const v=String(value||"");if(!/^[A-Za-z0-9_-]{1,200}$/.test(v))throw new Error(`${label}_INVALID`);return v;}
@@ -21,13 +22,23 @@ function normalizeResearchRoles(value=null){
 }
 function normalizeCommandPlan(value,{localEvidence,selected,profile,origin,routeBinding,commandMode}){
   if(value===null)return null;
-  if(!profile||!origin||!routeBinding||!commandMode||!value||typeof value!=="object"||Array.isArray(value)||Object.keys(value).sort().join("|")!=="candidate|case_id|planning_deadline_at"||typeof value.case_id!=="string"||!/^chat_dev_[a-f0-9]{16}$/.test(value.case_id)||!(value.planning_deadline_at===null||Number.isSafeInteger(value.planning_deadline_at)&&value.planning_deadline_at>0))throw new Error("DURABLE_COMMAND_PLAN_INVALID");
+  if(!profile||!origin||!routeBinding||!commandMode||!value||typeof value!=="object"||Array.isArray(value)||!["candidate|case_id|planning_deadline_at","candidate|case_id|planning_deadline_at|planning_weight_identity"].includes(Object.keys(value).sort().join("|"))||typeof value.case_id!=="string"||!/^chat_dev_[a-f0-9]{16}$/.test(value.case_id)||!(value.planning_deadline_at===null||Number.isSafeInteger(value.planning_deadline_at)&&value.planning_deadline_at>0))throw new Error("DURABLE_COMMAND_PLAN_INVALID");
   const evidence=localEvidence.filter(item=>item?.kind==="chat_host_observation").map(item=>item.value);
   if(evidence.some(item=>!item||typeof item.evidence_id!=="string"||typeof item.observation!=="string")||new Set(evidence.map(item=>item.evidence_id)).size!==evidence.length)throw new Error("DURABLE_COMMAND_EVIDENCE_INVALID");
   const candidate=validateCandidate(JSON.stringify(value.candidate),{evidence});
   const research=selectResearchRoles(candidate);
   if(selected?(!research||JSON.stringify(normalizeResearchRoles(research))!==JSON.stringify(selected)):!admitsDiagnosis(candidate))throw new Error("DURABLE_COMMAND_ROLE_PLAN_MISMATCH");
-  return {case_id:value.case_id,planning_deadline_at:value.planning_deadline_at,candidate};
+  // Legacy plans retain their original bytes. New plans explicitly bind the
+  // authenticated Qwen inference observation, including an unverified null.
+  const bound={case_id:value.case_id,planning_deadline_at:value.planning_deadline_at,candidate};
+  if(Object.hasOwn(value,"planning_weight_identity")){
+    const weight=value.planning_weight_identity;
+    if(weight!==null){
+      try{bound.planning_weight_identity=validateInferenceWeightIdentity(weight,"qwen35",weight?.model_id);}
+      catch{throw new Error("DURABLE_COMMAND_WEIGHT_IDENTITY_INVALID");}
+    }else bound.planning_weight_identity=null;
+  }
+  return bound;
 }
 function normalizeAnalysisInput({rawRequest="",failure=null,localEvidence=[],executionProfile=null,executionRouteBinding=null,researchRoles=null,chatOrigin=null,commandMode=null,commandPlan=null}={}){
   const profile=normalizeExecutionProfile(executionProfile),origin=normalizeChatOrigin(chatOrigin),selected=normalizeResearchRoles(researchRoles);

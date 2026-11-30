@@ -20,7 +20,7 @@ test("development chat links one admitted diagnosis run",async t=>{
   const roles=["code_scout","causal_scout","researcher","diagnoser","local_reviewer"];let calls=0,plannedRoles=roles;
   const workflow={
     evaluateCommandModule:async({packet})=>{assert.equal(packet.data_class,"LOCAL_ONLY");return {state:"CANDIDATE_ONLY",selected_candidate:{disposition:"PLAN",expected_decision:"diagnosis",action_plan:["inspect"],model_selection:{roles:plannedRoles,policy:"necessary"},tool_selection:"existing",correction:"none",verification:"tests",completion_criteria:"verified",evidence_refs:packet.evidence.map(item=>item.evidence_id),unknowns:[]}};},
-    startAnalysis:async(input,internal)=>{calls++;assert.equal(internal.chatOrigin.chat_id,internal.chatOrigin.turn_id);assert.match(internal.chatOrigin.turn_id,/^[a-f0-9-]{36}$/);assert.equal(input.repo,repo);assert.equal(input.rawRequest,"inspect failure");assert.equal(input.executionProfile,"QWEN_CODER");assert.deepEqual(input.localEvidence.map(item=>item.value.evidence_id),["host_health","host_runtime","host_pwd","host_inventory"]);assert.deepEqual(internal.commandPlan.candidate.model_selection.roles,plannedRoles);assert.equal(internal.commandPlan.candidate.completion_criteria,"verified");assert.ok(Number.isSafeInteger(internal.commandPlan.planning_deadline_at));assert.deepEqual(internal.researchRoles,plannedRoles.length===1?plannedRoles:undefined);return{schema:"debugai.run-accepted/v1",run_id:"run-test-only",state:"RUNNING"};},
+    startAnalysis:async(input,internal)=>{calls++;assert.equal(internal.chatOrigin.chat_id,internal.chatOrigin.turn_id);assert.match(internal.chatOrigin.turn_id,/^[a-f0-9-]{36}$/);assert.equal(input.repo,repo);assert.equal(input.rawRequest,"inspect failure");assert.equal(input.executionProfile,"QWEN_CODER");assert.deepEqual(input.localEvidence.map(item=>item.value.evidence_id),["host_health","host_runtime","host_pwd","host_inventory"]);assert.deepEqual(internal.commandPlan.candidate.model_selection.roles,plannedRoles);assert.equal(internal.commandPlan.candidate.completion_criteria,"verified");assert.ok(Number.isSafeInteger(internal.commandPlan.planning_deadline_at));assert.equal(internal.commandPlan.planning_weight_identity,null);assert.deepEqual(internal.researchRoles,plannedRoles.length===1?plannedRoles:undefined);return{schema:"debugai.run-accepted/v1",run_id:"run-test-only",state:"RUNNING"};},
     status:async id=>{assert.equal(id,"run-test-only");return{state:"RESOLVING",durable:{job_status:"RUNNING"}};}
   };
   const handler=createChatHandler({runtimeRoot:root,token,repoPolicy,workflow,serverCommand:{execute:async()=>({status:"PASS"})},aiCore:{commandModelStatus:()=>({configured_models:["qwen35"]})}});
@@ -64,6 +64,17 @@ test("durable command plan binds actual evidence, roles and acceptance without o
  assert.throws(()=>makeDurableAnalysisInput({...input,researchRoles:null}),/DURABLE_COMMAND_ROLE_PLAN_MISMATCH/);
  assert.throws(()=>makeDurableAnalysisInput({...input,chatOrigin:null}),/NOT_ADMITTED|DURABLE_COMMAND_PLAN_INVALID/);
  assert.throws(()=>makeDurableAnalysisInput({...input,commandPlan:{...commandPlan,candidate:{...candidate,evidence_refs:["fabricated"]}}}));
+ const identity={schema:"gace.ai-core.inference-weight/v1",gate_model:"qwen35",model_id:"Qwen/Qwen3.5-4B",status:"PROMOTED_VERIFIED",binding_digest:"1".repeat(64),gguf_sha256:"2".repeat(64),base_gguf_sha256:"3".repeat(64),promotion_receipt_digest:"4".repeat(64),backend_instance_sha256:"5".repeat(64)};
+ const bound=makeDurableAnalysisInput({...input,commandPlan:{...commandPlan,planning_weight_identity:identity}});
+ assert.deepEqual(bound.payload.command_plan.planning_weight_identity,identity);
+ assert.notEqual(bound.record.payload_digest,made.record.payload_digest);
+ assert.deepEqual(loadDurableAnalysisInput({authority:{readDurableRecord:()=>bound.record},recordPath:bound.path}).payload.command_plan.planning_weight_identity,identity);
+ for(const bad of [{...identity,gate_model:"coder"},{...identity,binding_digest:"bad"},{...identity,status:"NOT_VERIFIED"},{...identity,model_id:""}]){
+   assert.throws(()=>makeDurableAnalysisInput({...input,commandPlan:{...commandPlan,planning_weight_identity:bad}}),/DURABLE_COMMAND_WEIGHT_IDENTITY_INVALID/);
+ }
+ const unverified=makeDurableAnalysisInput({...input,commandPlan:{...commandPlan,planning_weight_identity:null}});
+ assert.equal(unverified.payload.command_plan.planning_weight_identity,null);
+ assert.equal(Object.hasOwn(made.payload.command_plan,"planning_weight_identity"),false);
  assert.equal(makeDurableAnalysisInput({runId:"legacy",rawRequest:"inspect"}).payload.command_plan,undefined);
 });
 
