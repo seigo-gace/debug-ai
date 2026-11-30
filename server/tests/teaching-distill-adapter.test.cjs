@@ -96,3 +96,55 @@ test("candidate classification returns the exact qualified row without rebuildin
  assert.deepEqual(classifyRecord(passRecord),{eligible:true,split:"sft",reason:null});
  assert.equal(classifyRecord({...passRecord,evidence_binding:null},{includeRow:true}).row,undefined);
 });
+
+test("malformed candidate entries and atomic replacement do not reuse stale qualification",t=>{
+ const {exportRows}=require("../command-module/teaching-kb-export-distill.cjs"),root=fs.mkdtempSync(path.join(os.tmpdir(),"distill-replace-"));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const dir=path.join(root,"teaching-kb","candidates");fs.mkdirSync(dir,{recursive:true});
+ const accepted=path.join(root,"accepted.jsonl"),file=path.join(dir,"a.json");
+ fs.writeFileSync(file,JSON.stringify(passRecord));const first=exportRows(root,accepted);
+ assert.equal(first.candidate_snapshot.rows,1);
+ const replacement=path.join(dir,"replacement.tmp");
+ fs.writeFileSync(replacement,"null");fs.renameSync(replacement,file);
+ const invalid=exportRows(root,accepted);
+ assert.equal(invalid.candidate_snapshot.rows,0);assert.equal(invalid.rejected[0].reason,"TEACHING_DISTILL_RECORD_INVALID");
+ assert.equal(invalid.training_execution_authorized,false);
+ fs.unlinkSync(file);
+ const removed=exportRows(root,accepted);
+ assert.equal(removed.examined,0);assert.equal(removed.candidate_snapshot.rows,0);
+ assert.equal(fs.readFileSync(accepted,"utf8").trim().split("\n").length,1);
+});
+test("export read volume at 10, 100 and 1000 candidates: forced audit versus warm incremental",t=>{
+ const {exportRows}=require("../command-module/teaching-kb-export-distill.cjs");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"distill-scale-"));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const dir=path.join(root,"teaching-kb","candidates");fs.mkdirSync(dir,{recursive:true});
+ const accepted=path.join(root,"accepted.jsonl"),sizes=new Map();
+ const originalOpen=fs.openSync;let reads=0,bytes=0;
+ const measure=fullAudit=>{
+   reads=0;bytes=0;const start=performance.now();const manifest=exportRows(root,accepted,{fullAudit});
+   return {reads,bytes,ms:performance.now()-start,manifest};
+ };
+ const p95=values=>values.sort((a,b)=>a-b)[Math.ceil(values.length*.95)-1];
+ try{
+   fs.openSync=function(file,flags,...rest){
+     if(sizes.has(file)&&flags===(fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW)){reads++;bytes+=sizes.get(file);}
+     return originalOpen.call(this,file,flags,...rest);
+   };
+   for(const count of [10,100,1000]){
+     for(let i=sizes.size;i<count;i++){
+       const file=path.join(dir,String(i).padStart(4,"0")+".json"),raw=JSON.stringify({...reviseRecord,id:"held-"+i});
+       fs.writeFileSync(file,raw);sizes.set(file,Buffer.byteLength(raw));
+     }
+     const expectedBytes=[...sizes.values()].reduce((a,b)=>a+b,0),auditMs=[],warmMs=[];
+     for(let trial=0;trial<5;trial++){
+       const audit=measure(true),warm=measure(false);
+       assert.equal(audit.reads,count);assert.equal(audit.bytes,expectedBytes);
+       assert.equal(warm.reads,0);assert.equal(warm.bytes,0);
+       assert.deepEqual(warm.manifest,audit.manifest);
+       assert.equal(warm.manifest.rejected.length,count);
+       auditMs.push(audit.ms);warmMs.push(warm.ms);
+     }
+     t.diagnostic(JSON.stringify({candidate_count:count,audit_reads:count,warm_reads:0,audit_bytes:expectedBytes,warm_bytes:0,audit_p95_ms:p95(auditMs),warm_p95_ms:p95(warmMs),trials:5}));
+   }
+ }finally{fs.openSync=originalOpen;}
+});

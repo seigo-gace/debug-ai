@@ -78,7 +78,7 @@ function exportRows(runtimeRoot,acceptedPath,{fullAudit=false}={}){
       manifest.examined++;
       let record;try{record=JSON.parse(read(path.join(candidatesDir,name)));}catch{manifest.rejected.push({file:name,reason:"TEACHING_DISTILL_RECORD_INVALID"});continue;}
       const gate=classifyRecord(record,{includeRow:true});
-      if(!gate.eligible){manifest.rejected.push({source_id:record.id,topic:record.topic,verdict:record.verdict,verification:record.verification,split:gate.split,reason:gate.reason});continue;}
+      if(!gate.eligible){manifest.rejected.push({source_id:record?.id,topic:record?.topic,verdict:record?.verdict,verification:record?.verification,split:gate.split,reason:gate.reason});continue;}
       const row=gate.row;
       if(qualifiedSource.has(row.source_id)||qualifiedSemantic.has(row.semantic_digest)){manifest.skipped_duplicate.push({source_id:record.id,reason:"QUALIFIED_SEMANTIC_DUPLICATE"});continue;}
       qualifiedSource.add(row.source_id);qualifiedSemantic.add(row.semantic_digest);qualified.push(row);
