@@ -17,13 +17,13 @@ test("development chat links one admitted diagnosis run",async t=>{
   const repo=path.join(root,"allowed");fs.mkdirSync(repo);
   const {RepoPolicy}=require("../repo-policy.js");
   const repoPolicy=new RepoPolicy({workspaceRoot:root,allowlist:"allowed"});
-  const roles=["code_scout","causal_scout","researcher","diagnoser","local_reviewer"];let calls=0,plannedRoles=roles;
+  const roles=["code_scout","causal_scout","researcher","diagnoser","local_reviewer"];let calls=0,plannedRoles=roles,coderReads=0;
   const workflow={
     evaluateCommandModule:async({packet})=>{assert.equal(packet.data_class,"LOCAL_ONLY");return {state:"CANDIDATE_ONLY",selected_candidate:{disposition:"PLAN",expected_decision:"diagnosis",action_plan:["inspect"],model_selection:{roles:plannedRoles,policy:"necessary"},tool_selection:"existing",correction:"none",verification:"tests",completion_criteria:"verified",evidence_refs:packet.evidence.map(item=>item.evidence_id),unknowns:[]}};},
-    startAnalysis:async(input,internal)=>{calls++;assert.equal(internal.chatOrigin.chat_id,internal.chatOrigin.turn_id);assert.match(internal.chatOrigin.turn_id,/^[a-f0-9-]{36}$/);assert.equal(input.repo,repo);assert.equal(input.rawRequest,"inspect failure");assert.equal(input.executionProfile,"QWEN_CODER");assert.deepEqual(input.localEvidence.map(item=>item.value.evidence_id),["host_health","host_runtime","host_pwd","host_inventory"]);assert.deepEqual(internal.commandPlan.candidate.model_selection.roles,plannedRoles);assert.equal(internal.commandPlan.candidate.completion_criteria,"verified");assert.ok(Number.isSafeInteger(internal.commandPlan.planning_deadline_at));assert.equal(internal.commandPlan.planning_weight_identity,null);assert.deepEqual(internal.researchRoles,plannedRoles.length===1?plannedRoles:undefined);return{schema:"debugai.run-accepted/v1",run_id:"run-test-only",state:"RUNNING"};},
+    startAnalysis:async(input,internal)=>{calls++;assert.equal(internal.chatOrigin.chat_id,internal.chatOrigin.turn_id);assert.match(internal.chatOrigin.turn_id,/^[a-f0-9-]{36}$/);assert.equal(input.repo,repo);assert.equal(input.rawRequest,"inspect failure");assert.equal(input.executionProfile,"QWEN_CODER");assert.deepEqual(input.localEvidence.map(item=>item.value.evidence_id),["host_health","host_runtime","host_pwd","host_inventory"]);assert.deepEqual(internal.commandPlan.candidate.model_selection.roles,plannedRoles);assert.equal(internal.commandPlan.candidate.completion_criteria,"verified");assert.ok(Number.isSafeInteger(internal.commandPlan.planning_deadline_at));assert.equal(internal.commandPlan.planning_weight_identity,null);assert.equal(Object.hasOwn(internal.commandPlan,"coder_weight_binding"),plannedRoles.includes("code_scout"));if(plannedRoles.includes("code_scout"))assert.equal(internal.commandPlan.coder_weight_binding,null);assert.deepEqual(internal.researchRoles,plannedRoles.length===1?plannedRoles:undefined);return{schema:"debugai.run-accepted/v1",run_id:"run-test-only",state:"RUNNING"};},
     status:async id=>{assert.equal(id,"run-test-only");return{state:"RESOLVING",durable:{job_status:"RUNNING"}};}
   };
-  const handler=createChatHandler({runtimeRoot:root,token,repoPolicy,workflow,serverCommand:{execute:async()=>({status:"PASS"})},aiCore:{commandModelStatus:()=>({configured_models:["qwen35"]})}});
+  const handler=createChatHandler({runtimeRoot:root,token,repoPolicy,workflow,serverCommand:{execute:async()=>({status:"PASS"})},aiCore:{commandModelStatus:()=>({configured_models:["qwen35"]}),readWeightStatus:async model=>{assert.equal(model,"coder");coderReads++;return {schema:"debugai.teaching-weight-status/v2",weight_status:"NO_PROMOTED_ROUTE",weight_identity:null,stages:Object.fromEntries(["TRAINED","HOLDOUT_PASSED","LOADED","ACTIVE","PROMOTED"].map(s=>[s,"NOT_VERIFIED"]))};}}});
   const server=http.createServer(async(req,res)=>{if(!await handler(req,res,new URL(req.url,"http://localhost")))res.writeHead(404).end();});
   await new Promise(r=>server.listen(0,"127.0.0.1",r));t.after(async()=>{await new Promise(r=>server.close(r));fs.rmSync(root,{recursive:true,force:true});});
   const base="http://127.0.0.1:"+server.address().port,headers={authorization:"Bearer "+token,"content-type":"application/json"};
@@ -37,7 +37,7 @@ test("development chat links one admitted diagnosis run",async t=>{
   const linked=await(await fetch(base+"/chat/api/"+first.id,{headers})).json();assert.equal(linked.turns[0].develop_meta.job_status,"RUNNING");
   plannedRoles=["researcher"];const partial=await(await post({...payload,turn_id:crypto.randomUUID()})).json();assert.equal(partial.turns[0].develop_meta.run_id,"run-test-only");assert.equal(partial.turns[0].develop_meta.execution_stage,"READ_ONLY_RESEARCH");assert.equal(calls,2);
   plannedRoles=["local_reviewer"];const verification=await(await post({...payload,turn_id:crypto.randomUUID()})).json();assert.equal(verification.turns[0].develop_meta.execution_stage,"READ_ONLY_VERIFICATION");assert.equal(calls,3);
-  plannedRoles=["patch_engineer"];const unsafe=await(await post({...payload,turn_id:crypto.randomUUID()})).json();assert.equal(unsafe.turns[0].develop_meta.run_id,undefined);assert.equal(calls,3);
+  plannedRoles=["patch_engineer"];const unsafe=await(await post({...payload,turn_id:crypto.randomUUID()})).json();assert.equal(unsafe.turns[0].develop_meta.run_id,undefined);assert.equal(calls,3);assert.equal(coderReads,1);
 });
 
 test("durable chat origin is included in immutable analysis input",()=>{
@@ -101,4 +101,16 @@ test("review-only plan is immutable and cannot be mixed with research or mutatio
  assert.throws(()=>makeDurableAnalysisInput({...input,commandPlan:null}),/READ_ONLY_VERIFICATION_PLAN_REQUIRED/);
  assert.throws(()=>makeDurableAnalysisInput({...input,researchRoles:["local_reviewer","code_scout"]}),/READ_ONLY_ROLE_SELECTION_INVALID/);
  assert.throws(()=>makeDurableAnalysisInput({...input,commandPlan:{...input.commandPlan,candidate:{...candidate,model_selection:{roles:["patch_engineer"],policy:"necessary"}}}}),/DURABLE_COMMAND_ROLE_PLAN_MISMATCH/);
+});
+
+test("durable Coder promotion binding is distinct from Qwen and cannot be attached to unused roles",()=>{
+ const {makeDurableAnalysisInput,loadDurableAnalysisInput}=require("../control/durable-workflow-input.js");
+ const candidate={disposition:"PLAN",expected_decision:"inspect",action_plan:["inspect"],model_selection:{roles:["code_scout"],policy:"necessary"},tool_selection:"existing",correction:"none",verification:"tests",completion_criteria:"verified",evidence_refs:[],unknowns:[]};
+ const binding={model_id:"coder-test",binding_digest:"a".repeat(64),promotion_receipt_digest:"b".repeat(64)};
+ const commandPlan={case_id:"chat_dev_0123456789abcdef",planning_deadline_at:Date.now()+60000,candidate,planning_weight_identity:null,coder_weight_binding:binding};
+ const input={runId:"run-coder",rawRequest:"inspect",executionProfile:"QWEN_CODER",executionRouteBinding:"c".repeat(64),chatOrigin:{chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["code_scout"],commandPlan};
+ const made=makeDurableAnalysisInput(input);
+ assert.deepEqual(loadDurableAnalysisInput({authority:{readDurableRecord:()=>made.record},recordPath:made.path}).payload.command_plan.coder_weight_binding,binding);
+ assert.throws(()=>makeDurableAnalysisInput({...input,commandPlan:{...commandPlan,coder_weight_binding:{...binding,binding_digest:"wrong"}}}),/CODER_WEIGHT_BINDING_INVALID/);
+ assert.throws(()=>makeDurableAnalysisInput({...input,researchRoles:["researcher"],commandPlan:{...commandPlan,candidate:{...candidate,model_selection:{roles:["researcher"],policy:"necessary"}}}}),/CODER_WEIGHT_ROLE_NOT_ADMITTED/);
 });

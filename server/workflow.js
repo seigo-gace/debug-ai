@@ -294,7 +294,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     assertExecutionRouteBinding(payload,aiCore.local_role_route_binding);
     const executionModel=executionModelForRole(role,payload.execution_profile);
     const identity=payload.command_plan?.planning_weight_identity;
-    return {executionModel,...(executionModel==="qwen35"&&identity?.status==="PROMOTED_VERIFIED"?{expectedWeightIdentity:identity}:{})};
+    return {executionModel,...(executionModel==="qwen35"&&identity?.status==="PROMOTED_VERIFIED"?{expectedWeightIdentity:identity}:{}),
+      ...(executionModel==="coder"&&Object.hasOwn(payload.command_plan||{},"coder_weight_binding")?{expectedCoderBinding:payload.command_plan.coder_weight_binding}:{})};
   }
   function executionModelForRun(role,runId){return executionBindingForRun(role,runId).executionModel;}
   async function callReadOnlyRole(role,{system,user},toolRuntime,{baseEvidenceIds=[],registeredEvidence=[],strictEvidenceRefs=true,continuationState=null,durableHooks=null,runId=null,thinkingOverride=null}={}){

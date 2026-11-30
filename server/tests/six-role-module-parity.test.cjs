@@ -93,3 +93,25 @@ test("promoted Qwen plan binding is enforced on direct and read-only role calls"
   await assert.rejects(unit.invokeDirect(input),/INFERENCE_WEIGHT_IDENTITY_INVALID/);
   assert.throws(()=>unit.invokeDirect({...input,executionModel:"coder"}),/ROLE_WEIGHT_BINDING_INVALID/);
 });
+
+test("Coder promotion binding works after nonresident readback and rejects changed promotion",async()=>{
+ const {coderWeightBindingFromStatus}=require("../command-module/teaching-weight-registry.js");
+ const binding={model_id:"coder-test",binding_digest:"a".repeat(64),promotion_receipt_digest:"b".repeat(64)};
+ const expectedCoderBinding=coderWeightBindingFromStatus({schema:"debugai.teaching-weight-status/v2",weight_status:"PROMOTED_NOT_RESIDENT",stages:{PROMOTED:"PASS"},promotion_binding:binding,weight_identity:null});
+ const identity={schema:"gace.ai-core.inference-weight/v1",gate_model:"coder",model_id:"coder-test",status:"PROMOTED_VERIFIED",binding_digest:binding.binding_digest,promotion_receipt_digest:binding.promotion_receipt_digest,gguf_sha256:"c".repeat(64),base_gguf_sha256:"d".repeat(64),backend_instance_sha256:"e".repeat(64)};
+ let returned=identity;const calls=[];
+ const aiCore={callRoleModel:async(role,model,options)=>{calls.push({role,model,options});return{weight_identity:returned,content:JSON.stringify({relevant_files:[],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:["source not available"]})};}};
+ const unit=getRoleModule("code_scout").execution;
+ const input={aiCore,executionModel:"coder",expectedCoderBinding,system:"role test",user:"synthetic task",baseEvidenceIds:[],registeredEvidence:[]};
+ await unit.invokeDirect(input);await unit.invokeReadOnly(input);
+ assert.equal(calls.length,2);assert.ok(calls.every(c=>c.options.expectedWeightBinding===binding.binding_digest));
+ returned={...identity,promotion_receipt_digest:"f".repeat(64)};
+ await assert.rejects(unit.invokeDirect(input),/ROLE_CODER_PROMOTION_MISMATCH/);
+ returned={...identity,binding_digest:"f".repeat(64)};
+ await assert.rejects(unit.invokeDirect(input),/INFERENCE_WEIGHT_BINDING_MISMATCH/);
+ returned=undefined;await assert.rejects(unit.invokeDirect(input),/INFERENCE_WEIGHT_IDENTITY_INVALID/);
+ returned=identity;await assert.rejects(unit.invokeDirect({...input,expectedCoderBinding:null}),/ROLE_CODER_PROMOTION_MISMATCH/);
+ returned={schema:identity.schema,gate_model:"coder",model_id:"coder-test",status:"NOT_VERIFIED"};
+ await unit.invokeDirect({...input,expectedCoderBinding:null});
+ assert.throws(()=>coderWeightBindingFromStatus({weight_status:"UNAVAILABLE"}),/CODER_WEIGHT_READBACK_INVALID/);
+});

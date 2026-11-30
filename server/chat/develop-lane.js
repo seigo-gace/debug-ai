@@ -1,6 +1,8 @@
 "use strict";
 
 const crypto=require("node:crypto");
+const {executionModelForRole}=require("../roles.js");
+const {coderWeightBindingFromStatus}=require("../command-module/teaching-weight-registry.js");
 const {createCommandModule,localTaskPacket,MODES,admitsDiagnosis,selectResearchRoles}=require("../command-module/index.js");
 
 const BASELINE_COMMANDS=Object.freeze([
@@ -75,7 +77,17 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
     const researchRoles=selectResearchRoles(evaluated.selected_candidate),executionStage=researchRoles?.includes("local_reviewer")?"READ_ONLY_VERIFICATION":researchRoles?"READ_ONLY_RESEARCH":"DIAGNOSIS";
     if(targetRepo&&evaluated.selected_candidate&&(admitsDiagnosis(evaluated.selected_candidate)||researchRoles)){
       if(signal?.aborted)fail("CHAT_CANCELLED");
-      accepted=await workflow.startAnalysis({repo:targetRepo,rawRequest:instruction,executionProfile:"QWEN_CODER",localEvidence:evidence.map(value=>({kind:"chat_host_observation",value}))},{chatOrigin,commandMode,commandPlan:{case_id:packet.case_id,planning_deadline_at:deadlineAt??null,candidate:evaluated.selected_candidate,planning_weight_identity:planningWeight},...(researchRoles?{researchRoles}:{})});
+      // Query the authenticated owner only when the selected plan needs Coder.
+      // Do not turn unavailable status into a claim of an unpromoted model.
+      const needsCoder=evaluated.selected_candidate.model_selection.roles.some(role=>executionModelForRole(role,"QWEN_CODER")==="coder");
+      let coderBinding;
+      if(needsCoder){
+        if(typeof aiCore.readWeightStatus!=="function")fail("CODER_WEIGHT_READBACK_UNAVAILABLE");
+        coderBinding=coderWeightBindingFromStatus(await aiCore.readWeightStatus("coder",{signal}));
+        if(signal?.aborted)fail("CHAT_CANCELLED");
+        if(deadlineAt!=null&&Date.now()>=deadlineAt)fail("CHAT_DEADLINE_EXPIRED");
+      }
+      accepted=await workflow.startAnalysis({repo:targetRepo,rawRequest:instruction,executionProfile:"QWEN_CODER",localEvidence:evidence.map(value=>({kind:"chat_host_observation",value}))},{chatOrigin,commandMode,commandPlan:{case_id:packet.case_id,planning_deadline_at:deadlineAt??null,candidate:evaluated.selected_candidate,planning_weight_identity:planningWeight,...(needsCoder?{coder_weight_binding:coderBinding}:{})},...(researchRoles?{researchRoles}:{})});
       if(accepted?.schema!=="debugai.run-accepted/v1"||typeof accepted.run_id!=="string"||!accepted.run_id||!["RUNNING","ALREADY_RUNNING","ALREADY_ACCEPTED"].includes(accepted.state))fail("CHAT_DEVELOP_RUN_RECEIPT_INVALID");
       const meta={command_mode:commandMode,run_id:accepted.run_id,workflow_state:accepted.state,execution_profile:"QWEN_CODER",execution_stage:executionStage,planning_weight_identity:planningWeight};
       if(onAccepted)await onAccepted(meta);

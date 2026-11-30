@@ -146,7 +146,24 @@ function interpretCoreWeightStatus(value,model,modelId,{now=Math.floor(Date.now(
     (value.live_status==="NOT_RESIDENT"&&identity===null),"CORE_WEIGHT_LIVE_IDENTITY_INVALID");
   return {schema:SCHEMA,weight_update:false,weight_status:live?"PROMOTED_LIVE_READBACK":"PROMOTED_NOT_RESIDENT",
     stages:Object.fromEntries(stages.map(stage=>[stage,"PASS"])),observed_at:value.observed_at,
-    weight_identity:live?identity:null,training_run_id:binding.run_id};
+    weight_identity:live?identity:null,training_run_id:binding.run_id,
+    promotion_binding:{model_id:modelId,binding_digest:digest,promotion_receipt_digest:previous}};
 }
 
-module.exports={SCHEMA,RECEIPT_STAGES,readWeightManifest,writeRuntimeStatus,resolveManifestPath,validateTrainingReceipt,interpretCoreWeightStatus};
+// Only a validated Core promotion chain can provide this plan binding.
+// A non-resident promoted model has the same promotion identity, not a live inference identity.
+function normalizeCoderWeightBinding(value){
+  if(value===null)return null;
+  req(record(value)&&Object.keys(value).sort().join("|")==="binding_digest|model_id|promotion_receipt_digest"&&id(value.model_id)&&hash(value.binding_digest)&&hash(value.promotion_receipt_digest),"CODER_WEIGHT_BINDING_INVALID");
+  return {model_id:value.model_id,binding_digest:value.binding_digest,promotion_receipt_digest:value.promotion_receipt_digest};
+}
+function coderWeightBindingFromStatus(status){
+  if(status?.schema!==SCHEMA)fail("CODER_WEIGHT_READBACK_INVALID");
+  if(status.weight_status==="NO_PROMOTED_ROUTE"){
+    req(status.weight_identity===null&&Object.values(status.stages||{}).length===5&&Object.values(status.stages).every(s=>s==="NOT_VERIFIED"),"CODER_WEIGHT_READBACK_INVALID");
+    return null;
+  }
+  req(["PROMOTED_LIVE_READBACK","PROMOTED_NOT_RESIDENT"].includes(status.weight_status)&&status.stages?.PROMOTED==="PASS"&&status.promotion_binding!=null,"CODER_WEIGHT_READBACK_INVALID");
+  return normalizeCoderWeightBinding(status.promotion_binding);
+}
+module.exports={SCHEMA,RECEIPT_STAGES,readWeightManifest,writeRuntimeStatus,resolveManifestPath,validateTrainingReceipt,interpretCoreWeightStatus,normalizeCoderWeightBinding,coderWeightBindingFromStatus};
