@@ -900,7 +900,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     }
     return startAnalysis({runId});
   }
-  async function recoverStartup({awaitCompletion=false}={}){if(!authority?.durableEnabled?.())return{schema:"debugai.startup-recovery/v1",claimed:[],terminal:[],incompatible:[],completed:[]};const scan=authority.inspectDurableRuns(),claimed=[],scheduled=[],paused=[];for(const item of scan.recoverable){let owned=false;try{const held=await holdInterruptedBenchmarkRun({item,authority,runtimeEvidence});if(held){paused.push(held);continue;}await authority.claimRecoverableRun(item.run_id);owned=true;const prepared=await prepareAnalysis({runId:item.run_id});claimed.push(item.run_id);scheduled.push(executePrepared(prepared));}catch(error){if(owned)try{await recordExecutionFailure(item.run_id,error);}catch{}scan.incompatible.push({run_id:item.run_id,error:String(error?.code||error?.message||error)});}}for(const item of scan.terminal){if(item.reason!=="DONE")continue;try{if(chatPatchInput(item.run_id)&&!loadStageRef(item.run_id,"chat_patch_result"))scheduled.push(continueChatPatch(item.run_id));else continue;claimed.push(item.run_id);}catch(error){scan.incompatible.push({run_id:item.run_id,error:String(error?.code||error?.message||error)});}}const completed=awaitCompletion?await Promise.allSettled(scheduled):[];if(!awaitCompletion)for(const promise of scheduled)void promise.catch(()=>{});return{schema:"debugai.startup-recovery/v1",claimed,paused,terminal:scan.terminal.map(x=>({run_id:x.run_id,reason:x.reason})),incompatible:scan.incompatible,completed:completed.map((x,index)=>({run_id:claimed[index],status:x.status,error:x.status==="rejected"?String(x.reason?.message||x.reason):null}))};}
+  async function recoverStartup({awaitCompletion=false}={}){if(!authority?.durableEnabled?.())return{schema:"debugai.startup-recovery/v1",claimed:[],terminal:[],incompatible:[],completed:[]};const scan=authority.inspectDurableRuns(),claimed=[],scheduled=[],paused=[];for(const item of scan.recoverable){let owned=false;try{const held=await holdInterruptedBenchmarkRun({item,authority,runtimeEvidence});if(held){paused.push(held);continue;}await authority.claimRecoverableRun(item.run_id);owned=true;const prepared=await prepareAnalysis({runId:item.run_id});claimed.push(item.run_id);scheduled.push(executePrepared(prepared));}catch(error){if(owned)try{await recordExecutionFailure(item.run_id,error);}catch{}scan.incompatible.push({run_id:item.run_id,error:String(error?.code||error?.message||error)});}}const patchContinuations=[];for(const item of scan.terminal){if(item.reason!=="DONE")continue;try{if(chatPatchInput(item.run_id)&&!loadStageRef(item.run_id,"chat_patch_result")){const promise=continueChatPatch(item.run_id);patchContinuations.push({run_id:item.run_id,promise});if(!awaitCompletion)void promise.catch(()=>{});}}catch(error){scan.incompatible.push({run_id:item.run_id,error:String(error?.code||error?.message||error)});}}if(awaitCompletion)await Promise.allSettled(patchContinuations.map(x=>x.promise));const completed=awaitCompletion?await Promise.allSettled(scheduled):[];if(!awaitCompletion)for(const promise of scheduled)void promise.catch(()=>{});return{schema:"debugai.startup-recovery/v1",claimed,paused,chat_patch_continuations:patchContinuations.map(x=>x.run_id),terminal:scan.terminal.map(x=>({run_id:x.run_id,reason:x.reason})),incompatible:scan.incompatible,completed:completed.map((x,index)=>({run_id:claimed[index],status:x.status,error:x.status==="rejected"?String(x.reason?.message||x.reason):null}))};}
   function patchRequirementInput({runId,analysis,context,task}){
     let origin=analysis?.requirement_input||null;
     if(authority?.durableEnabled?.()){
@@ -1030,11 +1030,14 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const excluded=new Set((analysis.scouts||[]).flatMap(s=>Array.isArray(s?.excluded_files)?s.excluded_files:[]));
     if(!proposed.length)throw new Error("CHAT_PATCH_SOURCE_SCOPE_UNRESOLVED");
     for(const rel of proposed){
-      if(typeof rel!=="string"||excluded.has(rel)||blockedReadPath(rel)||!source.has(rel))throw new Error("CHAT_PATCH_SOURCE_SCOPE_UNRESOLVED");
+      if(typeof rel!=="string"||excluded.has(rel)||blockedReadPath(rel))throw new Error("CHAT_PATCH_SOURCE_SCOPE_UNRESOLVED");
+      // A scout path is a proposal, not evidence. Read it through the existing
+      // safe source reader and pin the bytes. A prior observation must match.
       const item=readText(repo,rel,{maxChars:1});
-      if(item.path!==rel||item.sha256!==source.get(rel))throw new Error("CHAT_PATCH_SOURCE_EVIDENCE_MISMATCH");
+      if(item.path!==rel||(source.has(rel)&&item.sha256!==source.get(rel)))throw new Error("CHAT_PATCH_SOURCE_EVIDENCE_MISMATCH");
+      source.set(rel,item.sha256);
     }
-    return proposed;
+    return {paths:proposed,source_hashes:Object.fromEntries(proposed.map(rel=>[rel,source.get(rel)]))};
   }
   async function continueChatPatch(runId){
     const prior=chatPatchTails.get(runId);
@@ -1069,16 +1072,18 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         return {status:"OUTCOME_UNCERTAIN",patch_applied:false};
       }
       if(authority.load(runId).state!=="RESOLVING")return {status:"PATCH_STATE_NOT_ADMITTED",patch_applied:false};
-      let paths;
-      try{paths=chatPatchScope(runId,analysis,repo);}catch(error){
-        return {status:String(error?.message||"CHAT_PATCH_SOURCE_SCOPE_UNRESOLVED").split(":")[0],patch_applied:false};
+      let scope;
+      try{scope=chatPatchScope(runId,analysis,repo);}catch(error){
+        return saveChatPatchRecord(runId,"chat_patch_result",{status:String(error?.message||"CHAT_PATCH_SOURCE_SCOPE_UNRESOLVED").split(":")[0],patch_applied:false});
       }
       if(!patchService||!sandboxVerification)return {status:"CHAT_PATCH_EXECUTION_NOT_CONNECTED",patch_applied:false};
+      if(snapshotRepo(repo)!==final.payload.repository_revision)throw new Error("CHAT_PATCH_REPOSITORY_BINDING_MISMATCH");
       await saveChatPatchRecord(runId,"chat_patch_intent",{input_digest:input.record.payload_digest,
-        final_analysis_digest:final.record.payload_digest,repository_revision:snapshotRepo(repo),selected_paths:paths});
+        final_analysis_digest:final.record.payload_digest,repository_revision:final.payload.repository_revision,selected_paths:scope.paths,source_hashes:scope.source_hashes});
       const intent=loadStageRef(runId,"chat_patch_intent");
-      const out=await patchCandidate({runId,analysis,repo,selectedPaths:paths,task:input.payload.raw_request});
-      if(!out?.candidate?.id||!out.candidate.candidate_hash)throw new Error("CHAT_PATCH_RECEIPT_INVALID");
+      const out=await patchCandidate({runId,analysis,repo,selectedPaths:scope.paths,task:input.payload.raw_request});
+      if(!out?.candidate?.id||!out.candidate.candidate_hash||
+        contentHash(out.candidate.requirement_binding?.payload?.precondition_hashes)!==contentHash(scope.source_hashes))throw new Error("CHAT_PATCH_RECEIPT_INVALID");
       return saveChatPatchRecord(runId,"chat_patch_result",{intent_digest:intent.record.payload_digest,
         status:out.candidate_verification?.status==="FINAL_VALID"?"WAITING_APPROVAL":"CANDIDATE_NOT_QUALIFIED",
         candidate_id:out.candidate.id,candidate_hash:out.candidate.candidate_hash,
@@ -1090,7 +1095,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   function chatPatchStatus(runId){
     if(!authority?.durableEnabled?.())return null;
     const result=loadStageRef(runId,"chat_patch_result");
-    if(result)return result.payload;
+    if(result){const state=authority.load(runId).state;return {...result.payload,workflow_state:state,approval_available:state==="WAITING_APPROVAL"&&result.payload.status==="WAITING_APPROVAL",mission_complete:state==="COMPLETE"};}
     if(chatPatchTails.has(runId))return {status:"CANDIDATE_GENERATING",patch_applied:false};
     if(loadStageRef(runId,"chat_patch_intent"))return {status:"OUTCOME_UNCERTAIN",patch_applied:false};
     return null;
@@ -1237,6 +1242,15 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       assertPatchRequirements(patchPacket,{operations,repositoryRevision:snapshotRepo(targetRepo),sourceHashes:patchPacketSource(targetRepo,selectedPaths).preconditionHashes,availableEvidenceIds:allIds});
       const candidate=patchService.create({repo:targetRepo,selectedPaths,task:"Repair failed deterministic retest within existing selected paths.",result:candidateResult,stage:"debug-refix",patchPacket});
       const candidateVerification=await verifyCandidateBeforeApproval(runId,candidate);
+      const chatPatch=authority?.durableEnabled?.()?loadStageRef(runId,"chat_patch_result"):null;
+      if(chatPatch){
+        if(chatPatch.payload.candidate_id!==currentCandidateId)throw new Error("CHAT_PATCH_REFIX_BINDING_MISMATCH");
+        await saveChatPatchRecord(runId,"chat_patch_result",{intent_digest:chatPatch.payload.intent_digest,
+          previous_candidate_id:currentCandidateId,refix_attempt:attempt,
+          status:candidateVerification.status==="FINAL_VALID"?"WAITING_APPROVAL":"CANDIDATE_NOT_QUALIFIED",
+          candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,verification_status:candidateVerification.status,
+          recovered:false,patch_applied:false},chatPatch.path);
+      }
       if(authority){run=authority.transition(run,"PATCH_READY");run=authority.transition(run,"WAITING_APPROVAL");}
       runtimeEvidence.write(runId,"patch_candidate",{id:candidate.id,diff_hash:candidate.diff_hash,summary:candidate.summary,patch_packet_digest:patchPacket.packet_digest,refix_attempt:attempt,previous_candidate_id:out?.candidate?.id||null});
       await logRuntime({run_id:runId,severity:"info",kind:"automatic_refix",state:"WAITING_APPROVAL",attempt,candidate_id:candidate.id,previous_candidate_id:out?.candidate?.id||null});
