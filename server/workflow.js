@@ -1193,9 +1193,10 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         resolveAccepted({state:"ALREADY_ACCEPTED",run_id:runId,candidate_id:candidateId});
         const done=loadStageRef(runId,"approved_review_result")?.payload;
         if(done?.candidate?.id===candidateId&&done.candidate.candidate_hash===candidateHash){
+          const settled=await approveAndVerify({runId,candidateId,candidateHash,decision:"approve",repo});
           return saveChatPatchRecord(runId,resultKey,{candidate_id:candidateId,candidate_hash:candidateHash,
-            state:done.state,mission_complete:done.state==="COMPLETE"&&done.completion_gate?.complete===true,
-            effect_receipt_observed:Boolean(done.applied?.receipt)});
+            state:settled.state,mission_complete:settled.state==="COMPLETE"&&settled.completion_gate?.complete===true,
+            effect_receipt_observed:Boolean(settled.applied?.receipt)});
         }
         const applied=loadStageRef(runId,"approved_verification")?.payload;
         if(!applied||applied.candidate_id!==candidateId||applied.candidate_hash!==candidateHash||
@@ -1385,11 +1386,13 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   async function approveAndVerify({runId,candidateId,candidateHash,decision,repo}){
     assertNotReadOnlyResearch(runId);
     if(!patchService)throw new Error("PATCH_SERVICE_REQUIRED");
-    if(authority?.durableEnabled?.()&&loadStageRef(runId,"chat_patch_intent")){const proof=loadStageRef(runId,"chat_patch_result")?.payload;if(decision==="approve"&&(!proof||proof.status!=="WAITING_APPROVAL"||proof.candidate_id!==candidateId||proof.candidate_hash!==candidateHash||proof.verification_status!=="FINAL_VALID"))throw new Error("CHAT_PATCH_PREAPPROVAL_PROOF_REQUIRED");}
+    const chatFinal=Boolean(authority?.durableEnabled?.()&&loadStageRef(runId,"chat_patch_intent"));
+    if(chatFinal){const proof=loadStageRef(runId,"chat_patch_result")?.payload;if(decision==="approve"&&(!proof||proof.status!=="WAITING_APPROVAL"||proof.candidate_id!==candidateId||proof.candidate_hash!==candidateHash||proof.verification_status!=="FINAL_VALID"))throw new Error("CHAT_PATCH_PREAPPROVAL_PROOF_REQUIRED");}
     let run=null;if(authority)run=authority.load(runId);
     if(decision!=="approve"){if(authority)authority.transition(run,"BLOCKED");throw new Error("PATCH_APPROVAL_REQUIRED");}
     const horizontalFinal=authority?.durableEnabled?.()&&recoveryHooks?.enableHorizontalLocalReviewer===true;
-    if(horizontalFinal){
+    const durableFinal=horizontalFinal||chatFinal;
+    if(durableFinal){
       const saved=loadStageRef(runId,"approved_verification");
       if(saved){
         const context=saved.payload;
@@ -1398,8 +1401,11 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           snapshotRepo(context.target_repo)!==context.post_apply_repository_revision)
           throw new Error("FINAL_REVIEW_BINDING_MISMATCH");
         const completed=loadStageRef(runId,"approved_review_result");
-        if(completed)return completed.payload;
-        return finishApprovedVerification({runId,candidateId,candidateHash,decision,run,out:context.out,targetRepo:context.target_repo,postApplyRepositoryRevision:context.post_apply_repository_revision,horizontalFinal});
+        if(completed)return settleDurableFinal({runId,candidateId,candidateHash,result:completed.payload});
+        // Direct reviewer calls do not have the horizontal continuation receipt.
+        // A lost result must not trigger a second review or apply.
+        if(!horizontalFinal)throw new Error("FINAL_REVIEW_OUTCOME_UNCERTAIN");
+        return finishApprovedVerification({runId,candidateId,candidateHash,decision,run,out:context.out,targetRepo:context.target_repo,postApplyRepositoryRevision:context.post_apply_repository_revision,horizontalFinal,durableFinal});
       }
     }
     // A human approval does not certify a candidate already proven broken in the isolated sandbox.
@@ -1416,10 +1422,30 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     runtimeEvidence?.write(runId,"verification",{checks:out.checks,invariants:out.invariants,gates:out.gates,pass:out.pass,post_apply_repository_revision:postApplyRepositoryRevision});
     await logRuntime({run_id:runId,severity:out.pass?"info":"error",kind:"verification",pass:out.pass,checks:out.checks,invariants:out.invariants,gates:out.gates,post_apply_repository_revision:postApplyRepositoryRevision});
     if(!out.pass){if(authority)run=authority.transition(run,"FAILED");return automaticRefixCandidate({runId,run,out,targetRepo});}
-    if(horizontalFinal)await saveStage(runId,"approved_verification",{candidate_id:candidateId,candidate_hash:candidateHash,target_repo:targetRepo,post_apply_repository_revision:postApplyRepositoryRevision,out},WorkflowStepId.FINAL_ANALYSIS);
-    return finishApprovedVerification({runId,candidateId,candidateHash,decision,run,out,targetRepo,postApplyRepositoryRevision,horizontalFinal});
+    if(durableFinal)await saveStage(runId,"approved_verification",{candidate_id:candidateId,candidate_hash:candidateHash,target_repo:targetRepo,post_apply_repository_revision:postApplyRepositoryRevision,out},WorkflowStepId.FINAL_ANALYSIS);
+    return finishApprovedVerification({runId,candidateId,candidateHash,decision,run,out,targetRepo,postApplyRepositoryRevision,horizontalFinal,durableFinal});
   }
-  async function finishApprovedVerification({runId,candidateId,candidateHash,decision,run,out,targetRepo,postApplyRepositoryRevision,horizontalFinal}){
+  async function settleDurableFinal({runId,candidateId,candidateHash,result}){
+    // The durable proof precedes the legacy terminal transition. A restart can
+    // finish the projection, not repeat apply or either reviewer.
+    if(result?.run_id!==runId||result.candidate?.id!==candidateId||result.candidate?.candidate_hash!==candidateHash)
+      throw new Error("FINAL_REVIEW_RESULT_BINDING_MISMATCH");
+    const complete=result.state==="COMPLETE",blocked=result.state==="BLOCKED_COMPLETION_GATE";
+    if(![ "COMPLETE","BLOCKED_COMPLETION_GATE","AWAITING_EXTERNAL_FINAL_REVIEW"].includes(result.state)||
+       complete!==(result.completion_gate?.complete===true))
+      throw new Error("FINAL_REVIEW_RESULT_STATE_MISMATCH");
+    const targetState=complete?"COMPLETE":blocked?"BLOCKED":"RETESTING",jobStatus=complete?"DONE":blocked?"BLOCKED":"PAUSED";
+    const run=authority.load(runId);
+    if(run.state!==targetState){
+      if(run.state!=="RETESTING")throw new Error("FINAL_REVIEW_RESULT_STATE_MISMATCH");
+      authority.transition(run,targetState);
+    }
+    const {state,manifest}=authority.loadDurable(runId);
+    if(state.job_status!==jobStatus||manifest.workflow_cursor.step_id!==WorkflowStepId.FINAL_ANALYSIS||manifest.workflow_cursor.step_phase!==StepPhase.DONE)
+      await setCursor(runId,WorkflowStepId.FINAL_ANALYSIS,StepPhase.DONE,{jobStatus});
+    return result;
+  }
+  async function finishApprovedVerification({runId,candidateId,candidateHash,decision,run,out,targetRepo,postApplyRepositoryRevision,horizontalFinal,durableFinal}){
     const verificationRecords=registerEvidenceList("LOCAL_RUNTIME",[...(out.checks||[]),{kind:"invariants",value:out.invariants},{kind:"gates",value:out.gates}]),verificationIds=evidenceIds(verificationRecords),executedTests=(out.checks||[]).filter(check=>check?.executed===true),receipt=out?.applied?.receipt||null;
     const reviewPacket=makeReviewPacket({candidateRef:candidateId,applyReceiptRef:String(receipt?.transaction_id||receipt?.candidate_id||""),repositoryRevision:postApplyRepositoryRevision,changedPaths:out?.candidate?.files||[],diff:out?.candidate?.diff||"",prePostHashes:reviewPacketHashes(out?.candidate,receipt),executedTests,testResults:out.checks||[],invariants:reviewPacketInvariants(out),evidenceRefs:verificationIds});
     runtimeEvidence?.write(runId,"review_packet",reviewPacket);
@@ -1443,14 +1469,16 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const completion_gate=evaluateCompletionGate(buildCompletionGateInput({runId,runState:run?.state||"RETESTING",candidateId,candidateHash,decision,patchResult:out,postApplyRepositoryRevision,currentRepositoryRevision,localReview:local_review,externalFinal:final,localFinalFallback:localFinal,analysisEvidenceRecord}));
     runtimeEvidence?.write(runId,"completion_gate",completion_gate);
     const finalPass=String((final||localFinal)?.json?.verdict||"").toUpperCase()==="PASS",complete=completion_gate.complete;
-    if(authority&&complete)run=authority.transition(run,"COMPLETE");
-    else if(authority&&finalPass&&!complete)run=authority.transition(run,"BLOCKED");
+    if(!durableFinal){
+      if(authority&&complete)run=authority.transition(run,"COMPLETE");
+      else if(authority&&finalPass&&!complete)run=authority.transition(run,"BLOCKED");
+    }
     const state=complete?"COMPLETE":finalPass?"BLOCKED_COMPLETION_GATE":"AWAITING_EXTERNAL_FINAL_REVIEW";
     await logRuntime({run_id:runId,severity:complete?"info":"warn",kind:"final_review",state,local_verdict:local_review.verdict||"UNKNOWN",external_verdict:final?.json?.verdict||"UNAVAILABLE",review_provider:localFinal?.provider||final?.provider||null,unavailable_code:localFinal?.unavailable_code||null,completion_gate});
     const result={run_id:runId,state,...out,local_review,review_packet:{schema:reviewPacket.schema,packet_digest:reviewPacket.packet_digest},external_final_review:final,local_final_review:localFinal,completion_gate,post_apply_repository_revision:postApplyRepositoryRevision,current_repository_revision:currentRepositoryRevision};
-    if(horizontalFinal){
-      await saveStage(runId,"approved_review_result",result,WorkflowStepId.FINAL_ANALYSIS,{stepPhase:StepPhase.DONE});
-      await setCursor(runId,WorkflowStepId.FINAL_ANALYSIS,StepPhase.DONE,{jobStatus:complete?"DONE":finalPass?"BLOCKED":"PAUSED"});
+    if(durableFinal){
+      const saved=await saveStage(runId,"approved_review_result",result,WorkflowStepId.FINAL_ANALYSIS,{stepPhase:StepPhase.DONE});
+      return settleDurableFinal({runId,candidateId,candidateHash,result:saved.payload});
     }
     return result;
   }
