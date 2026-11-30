@@ -17,6 +17,10 @@ function clip(value,max=3500){
   return raw.length>max?raw.slice(0,max)+"\n…(truncated)":raw;
 }
 function fail(code){const e=new Error(code);e.code=code;throw e;}
+function assertDevelopActive(signal,deadlineAt){
+  if(signal?.aborted)fail("CHAT_CANCELLED");
+  if(deadlineAt!=null&&(!Number.isSafeInteger(deadlineAt)||Date.now()>=deadlineAt))fail("CHAT_DEADLINE_EXPIRED");
+}
 
 async function runServerObservation(serverCommand,spec,signal){
   if(signal?.aborted)fail("CHAT_CANCELLED");
@@ -28,9 +32,13 @@ async function runServerObservation(serverCommand,spec,signal){
   }
 }
 
-async function collectBaselineEvidence(serverCommand,signal){
+async function collectBaselineEvidence(serverCommand,signal,deadlineAt){
   const out=[];
-  for(const spec of BASELINE_COMMANDS)out.push(await runServerObservation(serverCommand,spec,signal));
+  for(const spec of BASELINE_COMMANDS){
+    assertDevelopActive(signal,deadlineAt);
+    out.push(await runServerObservation(serverCommand,spec,signal));
+    assertDevelopActive(signal,deadlineAt);
+  }
   return out;
 }
 
@@ -54,7 +62,8 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
   if(!serverCommand||typeof serverCommand.execute!=="function")fail("CHAT_DEVELOP_SERVER_UNAVAILABLE");
   if(typeof instruction!=="string"||!instruction.trim())fail("CHAT_INPUT_INVALID");
   if(!MODES.includes(commandMode))fail("CHAT_COMMAND_MODE_INVALID");
-  const evidence=await collectBaselineEvidence(serverCommand,signal);
+  const evidence=await collectBaselineEvidence(serverCommand,signal,deadlineAt);
+  assertDevelopActive(signal,deadlineAt);
   const commandModule=targetRepo?{evaluate:workflow?.evaluateCommandModule}:createCommandModule({aiCore,standalone:true});
   if(typeof commandModule.evaluate!=="function"||(targetRepo&&typeof workflow?.startAnalysis!=="function"))fail("CHAT_DEVELOP_WORKFLOW_UNAVAILABLE");
   const packet=localTaskPacket({
@@ -69,6 +78,7 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
     maxTokensByModel:{qwen35:1024,deepseek:512},
     deadlineAt,signal
   });
+  assertDevelopActive(signal,deadlineAt);
   const planningWeight=evaluated.calls?.find(c=>c.model==="qwen35"&&c.status==="CANDIDATE_VALID")?.weight_identity??null;
   const decision=evaluated.selected_candidate||evaluated.calls?.find(c=>c.status==="CANDIDATE_VALID")?.output||null;
   if(decision&&["CANDIDATE_ONLY","AGREEMENT_CANDIDATE"].includes(evaluated.state)){
@@ -76,7 +86,7 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
     let accepted=null;
     const researchRoles=selectResearchRoles(evaluated.selected_candidate),executionStage=researchRoles?.includes("local_reviewer")?"READ_ONLY_VERIFICATION":researchRoles?"READ_ONLY_RESEARCH":"DIAGNOSIS";
     if(targetRepo&&evaluated.selected_candidate&&(admitsDiagnosis(evaluated.selected_candidate)||researchRoles)){
-      if(signal?.aborted)fail("CHAT_CANCELLED");
+      assertDevelopActive(signal,deadlineAt);
       // Query the authenticated owner only when the selected plan needs Coder.
       // Do not turn unavailable status into a claim of an unpromoted model.
       const needsCoder=evaluated.selected_candidate.model_selection.roles.some(role=>executionModelForRole(role,"QWEN_CODER")==="coder");
@@ -84,9 +94,8 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
       if(needsCoder){
         if(typeof aiCore.readWeightStatus!=="function")fail("CODER_WEIGHT_READBACK_UNAVAILABLE");
         coderBinding=coderWeightBindingFromStatus(await aiCore.readWeightStatus("coder",{signal}));
-        if(signal?.aborted)fail("CHAT_CANCELLED");
-        if(deadlineAt!=null&&Date.now()>=deadlineAt)fail("CHAT_DEADLINE_EXPIRED");
       }
+      assertDevelopActive(signal,deadlineAt);
       accepted=await workflow.startAnalysis({repo:targetRepo,rawRequest:instruction,executionProfile:"QWEN_CODER",localEvidence:evidence.map(value=>({kind:"chat_host_observation",value}))},{chatOrigin,commandMode,commandPlan:{case_id:packet.case_id,planning_deadline_at:deadlineAt??null,candidate:evaluated.selected_candidate,planning_weight_identity:planningWeight,...(needsCoder?{coder_weight_binding:coderBinding}:{})},...(researchRoles?{researchRoles}:{})});
       if(accepted?.schema!=="debugai.run-accepted/v1"||typeof accepted.run_id!=="string"||!accepted.run_id||!["RUNNING","ALREADY_RUNNING","ALREADY_ACCEPTED"].includes(accepted.state))fail("CHAT_DEVELOP_RUN_RECEIPT_INVALID");
       const meta={command_mode:commandMode,run_id:accepted.run_id,workflow_state:accepted.state,execution_profile:"QWEN_CODER",execution_stage:executionStage,planning_weight_identity:planningWeight};
@@ -99,7 +108,9 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
   }
   const observation=evidence.map(item=>"["+item.evidence_id+"]\n"+item.observation).join("\n\n");
   const messages=[{role:"user",content:"以下はContaboホストから取得した読み取り専用観測です。\n\n"+observation+"\n\nMasterの依頼:\n"+instruction.trim()+"\n\n観測を根拠に、次に実行すべき具体的な調査・変更手順を日本語で提案してください。未実行の作業を完了扱いにしないでください。"}];
+  assertDevelopActive(signal,deadlineAt);
   const chatted=await aiCore.callChatModel({messages,maxTokens:1024,deadlineAt,signal,chatMode:"develop"});
+  assertDevelopActive(signal,deadlineAt);
   const prefix="## 開発作業モード（Contabo・サーバー観測済み）\n\n### 読み取り実行済み\n"+evidence.map(e=>"- "+e.evidence_id).join("\n")+"\n\n";
   return {content:prefix+chatted.content,model_id:chatted.model_id,finish_reason:chatted.finish_reason,weight_identity:chatted.weight_identity??null,develop:{planning_weight_identity:planningWeight,command_mode:commandMode,state:evaluated.state,reason:evaluated.reason||"CHAT_DEVELOP_PLAN_FALLBACK",evidence_ids:evidence.map(e=>e.evidence_id)}};
 }

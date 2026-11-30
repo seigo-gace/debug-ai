@@ -114,3 +114,49 @@ test("durable Coder promotion binding is distinct from Qwen and cannot be attach
  assert.throws(()=>makeDurableAnalysisInput({...input,commandPlan:{...commandPlan,coder_weight_binding:{...binding,binding_digest:"wrong"}}}),/CODER_WEIGHT_BINDING_INVALID/);
  assert.throws(()=>makeDurableAnalysisInput({...input,researchRoles:["researcher"],commandPlan:{...commandPlan,candidate:{...candidate,model_selection:{roles:["researcher"],policy:"necessary"}}}}),/CODER_WEIGHT_ROLE_NOT_ADMITTED/);
 });
+
+// ORCH-03/04/09: expiration and cancellation must not admit a new effect.
+const {runDevelopTurn}=require("../chat/develop-lane.js");
+function developDeadlineFixture(){
+ const controller=new AbortController();
+ const calls={observations:0,plans:0,starts:0,fallback:0,coder:0,accepted:0};
+ const plan={state:"CANDIDATE_ONLY",selected_candidate:{disposition:"PLAN",expected_decision:"inspect",action_plan:["inspect"],model_selection:{roles:["researcher"],policy:"necessary"},tool_selection:"existing",correction:"none",verification:"tests",completion_criteria:"verified",unknowns:[]}};
+ const args={instruction:"inspect",targetRepo:"allowed",signal:controller.signal,deadlineAt:1000,serverCommand:{execute:async()=>{calls.observations++;return {status:"PASS"};}},workflow:{evaluateCommandModule:async()=>{calls.plans++;return plan;},startAnalysis:async()=>{calls.starts++;return {schema:"debugai.run-accepted/v1",run_id:"accepted-run",state:"RUNNING"};}},aiCore:{callChatModel:async()=>{calls.fallback++;return {content:"fallback",model_id:"local",finish_reason:"stop"};},readWeightStatus:async()=>{calls.coder++;return {schema:"debugai.teaching-weight-status/v2",weight_status:"NO_PROMOTED_ROUTE",weight_identity:null,stages:{TRAINED:"NOT_VERIFIED",HOLDOUT_PASSED:"NOT_VERIFIED",LOADED:"NOT_VERIFIED",ACTIVE:"NOT_VERIFIED",PROMOTED:"NOT_VERIFIED"}};}},onAccepted:async()=>{calls.accepted++;}};
+ return {args,calls,plan,controller};
+}
+test("develop deadline stops further observations before planning",async t=>{
+ let now=500;t.mock.method(Date,"now",()=>now);
+ const {args,calls}=developDeadlineFixture();
+ args.serverCommand.execute=async()=>{calls.observations++;now=1000;return {status:"PASS"};};
+ await assert.rejects(runDevelopTurn(args),{code:"CHAT_DEADLINE_EXPIRED"});
+ assert.deepEqual(calls,{observations:1,plans:0,starts:0,fallback:0,coder:0,accepted:0});
+});
+test("develop expired non-Coder plan cannot start Workflow",async t=>{
+ let now=500;t.mock.method(Date,"now",()=>now);
+ const {args,calls,plan}=developDeadlineFixture();
+ args.workflow.evaluateCommandModule=async()=>{calls.plans++;now=1000;return plan;};
+ await assert.rejects(runDevelopTurn(args),{code:"CHAT_DEADLINE_EXPIRED"});
+ assert.equal(calls.starts,0);assert.equal(calls.coder,0);assert.equal(calls.fallback,0);
+});
+test("develop cancelled planning result cannot trigger fallback inference",async t=>{
+ t.mock.method(Date,"now",()=>500);
+ const {args,calls,controller}=developDeadlineFixture();
+ args.workflow.evaluateCommandModule=async()=>{calls.plans++;controller.abort();return {state:"BLOCKED",reason:"COMMAND_CANCELLED"};};
+ await assert.rejects(runDevelopTurn(args),{code:"CHAT_CANCELLED"});
+ assert.equal(calls.fallback,0);assert.equal(calls.starts,0);
+});
+test("develop expired fallback output is not presented as completed",async t=>{
+ let now=500;t.mock.method(Date,"now",()=>now);
+ const {args,calls}=developDeadlineFixture();
+ args.workflow.evaluateCommandModule=async()=>({state:"BLOCKED",reason:"NO_PLAN"});
+ args.aiCore.callChatModel=async()=>{calls.fallback++;now=1000;return {content:"late",model_id:"local",finish_reason:"stop"};};
+ await assert.rejects(runDevelopTurn(args),{code:"CHAT_DEADLINE_EXPIRED"});
+ assert.equal(calls.fallback,1);assert.equal(calls.starts,0);
+});
+test("develop preserves an already admitted run receipt even if planning deadline passes",async t=>{
+ let now=500;t.mock.method(Date,"now",()=>now);
+ const {args,calls}=developDeadlineFixture();
+ args.workflow.startAnalysis=async()=>{calls.starts++;now=1000;return {schema:"debugai.run-accepted/v1",run_id:"accepted-run",state:"RUNNING"};};
+ const result=await runDevelopTurn(args);
+ assert.equal(result.develop.run_id,"accepted-run");assert.equal(calls.accepted,1);assert.equal(calls.starts,1);
+});
