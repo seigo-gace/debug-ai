@@ -72,6 +72,13 @@ function validateTeacherReceipt(value,effectId,{generation=null,requireSettled=f
   if(requireSettled&&(value.state!=="SETTLED"||value.generation!==generation||value.charge_units>value.maximum_units))reject("COMMAND_TEACHER_RECEIPT_INVALID");
   return Object.freeze({...value});
 }
+async function readTeacherCoverage({spec,needDigest,fetchImpl,apiKey,transport,signal,timeoutMs=15000}={}){
+  if(!spec||typeof needDigest!=="string"||!/^[a-f0-9]{64}$/.test(needDigest)||!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000)reject("COMMAND_TEACHER_COVERAGE_REQUEST_INVALID");
+  const deadline=AbortSignal.timeout(timeoutMs),abort=signal?AbortSignal.any([signal,deadline]):deadline;
+  const response=await fetchImpl(spec.origin+"/internal/teacher/coverage",{method:"GET",headers:{authorization:"Bearer "+apiKey,"X-AI-Core-Need-Digest":needDigest},dispatcher:transport,signal:abort,redirect:"error"});
+  if(!response?.ok||response.status!==200){await response?.body?.cancel?.();reject("COMMAND_TEACHER_COVERAGE_UNAVAILABLE",{status:response?.status??null});}
+  return boundedJson(response,32768);
+}
 async function readTeacherReceipt({spec,effectId,fetchImpl,apiKey,transport,signal,timeoutMs=15000}={}){
   if(!spec||typeof effectId!=="string"||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,191}$/.test(effectId)||!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000)reject("COMMAND_TEACHER_RECEIPT_REQUEST_INVALID");
   const deadline=AbortSignal.timeout(timeoutMs),abort=signal?AbortSignal.any([signal,deadline]):deadline;
@@ -132,4 +139,4 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     reject(signal?.aborted?"COMMAND_CANCELLED":deadlineSignal.aborted?"COMMAND_DEADLINE_EXPIRED":"COMMAND_GATE_TRANSPORT_FAILED",{dispatch_started:dispatched});
   }
 }
-module.exports={QWEN_MODEL,normalizeCommandModelGates,validateRequest,executeCommandModel,validateTeacherReceipt,readTeacherReceipt};
+module.exports={QWEN_MODEL,normalizeCommandModelGates,validateRequest,executeCommandModel,validateTeacherReceipt,readTeacherReceipt,readTeacherCoverage};

@@ -262,7 +262,7 @@ function reviewPacketInvariants(result){
   for(const [name,gate] of Object.entries(result?.gates||{}))out.push({name,status:String(gate?.status||"UNKNOWN").toUpperCase()});
   return out;
 }
-function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeEvidence=null,tgserver=null,patchService=null,authority=null,repoPolicy=null,sandboxVerification=null,dapEvidence=null,serverCommand=null,recoveryHooks=null,repositorySnapshot=repositorySnapshotId,adaptiveLocalDiagnosis=false,commandExternalQualification=false}={}){
+function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeEvidence=null,tgserver=null,patchService=null,authority=null,repoPolicy=null,sandboxVerification=null,dapEvidence=null,serverCommand=null,recoveryHooks=null,repositorySnapshot=repositorySnapshotId,adaptiveLocalDiagnosis=false,commandExternalQualification=false,autoTeachingProcessor=null}={}){
   if(!aiCore)throw new Error("AI_CORE_ADAPTER_REQUIRED");
   if(typeof adaptiveLocalDiagnosis!=="boolean")throw new Error("ADAPTIVE_LOCAL_MODE_INVALID");
   // Explicit internal qualification entry. No extra calls in ordinary analysis,
@@ -818,7 +818,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       }else await setCursor(runId,WorkflowStepId.FINAL_ANALYSIS,StepPhase.DONE,{stepResultRef:feedbackStage?.path||externalStage?.path||diagnosisStage?.path||null,jobStatus:"DONE"});
     }await logProgress(runId,WorkflowStepId.FINAL_ANALYSIS,StepPhase.DONE);return result;
   }
-  async function executePrepared(prepared){const existing=activeRuns.get(prepared.runId);if(existing)return existing.promise;const promise=(async()=>{try{const result=await executeAnalysis(prepared);backgroundErrors.delete(prepared.runId);if(result?.state==="HYPOTHESIS_APPROVED"&&authority?.durableEnabled?.()){try{await continueChatPatch(prepared.runId);}catch(error){runtimeEvidence?.write(prepared.runId,"chat_patch_continuation_failure",{code:String(error?.code||error?.message||"CHAT_PATCH_FAILED").split(":")[0].slice(0,100),patch_applied:false});}}try{await observeAutoTeachingNeed(prepared.runId);}catch(error){runtimeEvidence?.write(prepared.runId,"auto_teacher_observation_failure",{code:String(error?.code||error?.message||"AUTO_TEACHER_OBSERVATION_FAILED").split(":")[0].slice(0,100)});}return result;}catch(error){backgroundErrors.set(prepared.runId,String(error?.code||error?.message||error));try{await recordExecutionFailure(prepared.runId,error);await observeAutoTeachingNeed(prepared.runId);}catch(markError){error.recovery_mark_error=String(markError?.code||markError?.message||markError);}throw error;}finally{activeRuns.delete(prepared.runId);}})();activeRuns.set(prepared.runId,{promise,started_at:Date.now()});return promise;}
+  async function executePrepared(prepared){const existing=activeRuns.get(prepared.runId);if(existing)return existing.promise;const promise=(async()=>{try{const result=await executeAnalysis(prepared);backgroundErrors.delete(prepared.runId);if(result?.state==="HYPOTHESIS_APPROVED"&&authority?.durableEnabled?.()){try{await continueChatPatch(prepared.runId);}catch(error){runtimeEvidence?.write(prepared.runId,"chat_patch_continuation_failure",{code:String(error?.code||error?.message||"CHAT_PATCH_FAILED").split(":")[0].slice(0,100),patch_applied:false});}}try{await observeAutoTeachingNeed(prepared.runId);await processAutoTeachingNeed(prepared.runId); }catch(error){runtimeEvidence?.write(prepared.runId,"auto_teacher_observation_failure",{code:String(error?.code||error?.message||"AUTO_TEACHER_OBSERVATION_FAILED").split(":")[0].slice(0,100)});}return result;}catch(error){backgroundErrors.set(prepared.runId,String(error?.code||error?.message||error));try{await recordExecutionFailure(prepared.runId,error);await observeAutoTeachingNeed(prepared.runId);}catch(markError){error.recovery_mark_error=String(markError?.code||markError?.message||markError);}throw error;}finally{activeRuns.delete(prepared.runId);}})();activeRuns.set(prepared.runId,{promise,started_at:Date.now()});return promise;}
   async function runAnalysis(input={}){return executePrepared(await prepareAnalysis(input));}
   async function acceptAnalysis(input,internal){
     const prepared=await prepareAnalysis(input,internal),duplicate=activeRuns.has(prepared.runId);
@@ -1505,6 +1505,39 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       external_dispatch:"NOT_REQUESTED",task_completion:"NOT_ESTABLISHED"
     });
   }
+  const autoProcessing=new Map();
+  async function processAutoTeachingNeed(runId){
+    if(typeof autoTeachingProcessor!=="function"||!authority?.durableEnabled?.())return null;
+    if(autoProcessing.has(runId))return autoProcessing.get(runId);
+    const task=(async()=>{
+      const loaded=authority.loadDurable(runId);
+      if(loaded.manifest.cancellation!==null||loaded.manifest.policy_refs?.archive_receipt_ref)return null;
+      const need=loadStageRef(runId,"auto_teacher_need")?.payload;
+      if(!need||need.execution_epoch!==loaded.state.execution_epoch)return null;
+      const prior=loadStageRef(runId,"auto_teacher_processing");
+      if(prior&&["TEACHER_RESULT_AVAILABLE","KB_COVERED_LOCAL_REUSE_REQUIRED"].includes(prior.payload.processing_status))return prior.payload;
+      const result=await autoTeachingProcessor(need);
+      const current=authority.loadDurable(runId);
+      if(current.manifest.cancellation!==null||current.state.execution_epoch!==need.execution_epoch)return null;
+      const next={schema:"debugai.auto-teacher-processing/v1",need_digest:need.need_digest,processing_cursor:{execution_epoch:need.execution_epoch,need_digest:need.need_digest},processing_status:result.status,result,task_completion:"NOT_ESTABLISHED"};
+      if(prior&&contentHash(prior.payload)===contentHash(next))return prior.payload;
+      return saveChatPatchRecord(runId,"auto_teacher_processing",next,current.manifest.workflow_input_refs?.auto_teacher_processing??null);
+    })();
+    autoProcessing.set(runId,task);
+    try{return await task;}finally{autoProcessing.delete(runId);}
+  }
+  async function processPendingAutoTeaching({maxRuns=4}={}){
+    if(typeof autoTeachingProcessor!=="function"||!authority?.durableEnabled?.())return [];
+    const results=[];
+    for(const item of authority.inspectDurableRuns().terminal){
+      if(results.length>=maxRuns)break;
+      if(item.manifest.cancellation!==null||item.manifest.policy_refs?.archive_receipt_ref||!item.manifest.workflow_input_refs?.auto_teacher_need)continue;
+      const prior=loadStageRef(item.run_id,"auto_teacher_processing");
+      if(prior&&["TEACHER_RESULT_AVAILABLE","KB_COVERED_LOCAL_REUSE_REQUIRED"].includes(prior.payload.processing_status))continue;
+      try{results.push({run_id:item.run_id,result:await processAutoTeachingNeed(item.run_id)});}catch(error){results.push({run_id:item.run_id,error:String(error?.code||error?.message||"AUTO_TEACHER_PROCESSING_FAILED").split(":")[0].slice(0,100)});}
+    }
+    return results;
+  }
   function chatExecutionBinding(runId){
     const {manifest}=authority.loadDurable(runId);
     const ref=manifest.workflow_input_refs?.analysis_input;
@@ -1514,7 +1547,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(record.run_id!==runId)throw new Error("DURABLE_CHAT_RUN_MISMATCH");
     return {execution_stage:payload.research_roles?.includes("local_reviewer")?"READ_ONLY_VERIFICATION":payload.research_roles?"READ_ONLY_RESEARCH":"DIAGNOSIS",execution_profile:payload.execution_profile??null,command_mode:payload.command_mode??null,input_digest:record.payload_digest,selected_roles:payload.command_plan?.candidate?.model_selection?.roles??payload.research_roles??null};
   }
-  function status(runId){if(!authority)throw new Error("RUN_AUTHORITY_REQUIRED");const run=authority.load(runId),durable=durableStatus(runId),auto=durable?autoAssessment(runId):null,research=durable?loadStageRef(runId,"read_only_research_result")?.payload:null,chatBinding=durable?chatExecutionBinding(runId):null,chatPatch=chatBinding?chatPatchStatus(runId):null;return{schema:"debugai.run-status/v1",run_id:run.run_id,state:run.state,project_id:run.project_id,project_dir:run.project_dir,created_at:run.created_at,updated_at:run.updated_at,durable,...(auto?{auto_assessment:{...auto,...(loadStageRef(runId,"auto_teacher_need")?.payload?{teacher_need:loadStageRef(runId,"auto_teacher_need").payload}:{})}}:{}),...(research?{read_only_research:research}:{}),...(chatBinding?.execution_stage==="READ_ONLY_VERIFICATION"?{read_only_verification:loadStageRef(runId,"read_only_verification_result")?.payload??null}:{}),...(chatBinding?{chat_execution:{...chatBinding,...(chatPatch?{patch_continuation:chatPatch}:{})}}:{})};}
+  function status(runId){if(!authority)throw new Error("RUN_AUTHORITY_REQUIRED");const run=authority.load(runId),durable=durableStatus(runId),auto=durable?autoAssessment(runId):null,research=durable?loadStageRef(runId,"read_only_research_result")?.payload:null,chatBinding=durable?chatExecutionBinding(runId):null,chatPatch=chatBinding?chatPatchStatus(runId):null;return{schema:"debugai.run-status/v1",run_id:run.run_id,state:run.state,project_id:run.project_id,project_dir:run.project_dir,created_at:run.created_at,updated_at:run.updated_at,durable,...(auto?{auto_assessment:{...auto,...(loadStageRef(runId,"auto_teacher_need")?.payload?{teacher_need:{...loadStageRef(runId,"auto_teacher_need").payload,...(loadStageRef(runId,"auto_teacher_processing")?.payload??{})}}:{})}}:{}),...(research?{read_only_research:research}:{}),...(chatBinding?.execution_stage==="READ_ONLY_VERIFICATION"?{read_only_verification:loadStageRef(runId,"read_only_verification_result")?.payload??null}:{}),...(chatBinding?{chat_execution:{...chatBinding,...(chatPatch?{patch_continuation:chatPatch}:{})}}:{})};}
   function inspect(runId){const run=status(runId),durable=run.durable;if(!runtimeEvidence)return{schema:"debugai.run-inspection/v1",run,durable,artifacts:{}};const records=runtimeEvidence.list(runId,{types:["analysis","workflow_progress","ai_invocation","tool_invocation","execution_failure","stage_reuse","patch_packet","patch_candidate","candidate_verification","verification","server_command","refix_attempt","refix_analysis","refix_failure","refix_escalation","review_packet","completion_gate","codegen_benchmark"],limit:16}),artifacts={};for(const record of records)if(!artifacts[record.type])artifacts[record.type]=record;if([WorkflowStepId.CODE_SCOUT,WorkflowStepId.CAUSAL_SCOUT].includes(durable?.workflow_cursor?.step_id)){const cursor=durable.workflow_cursor,progress=runtimeEvidence.list(runId,{types:["workflow_progress"],limit:16}).find(record=>record.payload?.step===cursor.step_id&&record.payload?.phase===cursor.step_phase);if(progress)artifacts.workflow_progress=progress;}return{schema:"debugai.run-inspection/v1",run,durable,artifacts};}
   function normalizeCodegenBenchmarkInput(input={}){
     if(!authority)throw new Error("RUN_AUTHORITY_REQUIRED");
@@ -1629,6 +1662,6 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   }
   async function promote(asset){assertPromotable(asset);if(!tgserver)throw new Error("TGSERVER_ADAPTER_REQUIRED");return tgserver.promote(asset);}
   async function searchKnowledge(query,opts={}){if(!tgserver)throw new Error("TGSERVER_ADAPTER_REQUIRED");return tgserver.search(query,opts);}
-  return{commandModuleStatus:commandModule.status,evaluateCommandModule:commandModule.evaluate,continueRoleTask,continueDiagnoserTask,runAnalysis,startAnalysis,findChatAnalysis,resumeAnalysis,recoverStartup,patchCandidate,continueChatPatch,chatPatchPreview,approveChatPatch,startCodegenBenchmark,codegenBenchmarkStatus,startInvestigationBenchmark,investigationBenchmarkStatus,startModelAbBenchmark,modelAbBenchmarkStatus,approveAndVerify,verifyReadOnly,status,inspect,promote,searchKnowledge};
+  return{commandModuleStatus:commandModule.status,evaluateCommandModule:commandModule.evaluate,continueRoleTask,continueDiagnoserTask,runAnalysis,startAnalysis,findChatAnalysis,resumeAnalysis,recoverStartup,processPendingAutoTeaching,patchCandidate,continueChatPatch,chatPatchPreview,approveChatPatch,startCodegenBenchmark,codegenBenchmarkStatus,startInvestigationBenchmark,investigationBenchmarkStatus,startModelAbBenchmark,modelAbBenchmarkStatus,approveAndVerify,verifyReadOnly,status,inspect,promote,searchKnowledge};
 }
 module.exports={observedAssertionFields,hypothesisFeedback,activeHypothesisMaterial,boundedHypothesisFeedback,createWorkflow,parseJson,roleOutput,toolEvidenceRecords,toolAudit,pickDiagnosisStatement,publicLocalEvidence,publicHypothesisReviewEvidence,makePublicHypothesisReviewPayload,addBoundedTestDependencyEvidence,dapFailureChecks,activeDapHint,dapHintProtocol,reviewStreamEvidence,reviewableVerificationCheck,evidencePromptView,canonicalToolEvidence,downstreamToolEvidenceView,causalEvidencePromptView,localEvidenceProjectionShadow,repositorySnapshotId};

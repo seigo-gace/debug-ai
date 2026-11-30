@@ -96,6 +96,20 @@ function defaultPipeline(){
     rollback:{status:"NOT_REQUIRED"}
   };
 }
+const AUTO_KEY=/^auto_[a-f0-9]{64}$/;
+function validateAutoCoverage(need,receipt,now=Date.now()){
+  const hex=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
+  const ident=x=>typeof x==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,191}$/.test(x);
+  if(need?.schema!=="debugai.auto-teacher-need/v1"||!hex(need.need_digest)||
+    !receipt||Object.keys(receipt).sort().join(",")!=="asset_refs,decision,evidence_sha256,expires_at,need_digest,owner_id,schema,topic"||
+    receipt.schema!=="gace.kb.auto-coverage/v1"||receipt.need_digest!==need.need_digest||
+    !["COVERED","TEACHER_REQUIRED"].includes(receipt.decision)||
+    !teachingTopics().some(t=>t.id===receipt.topic)||!hex(receipt.evidence_sha256)||!ident(receipt.owner_id)||
+    !Number.isSafeInteger(receipt.expires_at)||receipt.expires_at<=Math.floor(now/1000)||
+    !Array.isArray(receipt.asset_refs)||receipt.asset_refs.length>128||receipt.asset_refs.some(x=>!ident(x))||
+    (receipt.decision==="COVERED"&&!receipt.asset_refs.length))fail("TEACHING_AUTO_COVERAGE_INVALID");
+  return receipt;
+}
 function createWorkItem(topic,now){
   return {
     id:crypto.randomUUID(),topic,status:"QUEUED",attempts:0,max_attempts:3,available_at:now,
@@ -117,6 +131,7 @@ function validateState(state,{allowLegacy=false}={}){
   const running=Object.values(state.work_items).filter(item=>item?.status==="RUNNING");
   if(running.length>1||(state.active_work_item===null&&running.length)||(state.active_work_item!==null&&(running.length!==1||running[0].topic!==state.active_work_item)))fail("TEACHING_COORDINATOR_STATE_INVALID");
   for(const [topic,item] of Object.entries(state.work_items)){
+    if(AUTO_KEY.test(topic)&&(!item.auto_need||topic!=="auto_"+item.auto_need.need_digest||!teachingTopics().some(t=>t.id===item.lesson_topic)||item.auto_need.coverage?.decision!=="TEACHER_REQUIRED"))fail("TEACHING_AUTO_WORK_BINDING_INVALID");
     if(item?.topic!==topic||typeof item.id!=="string"||!WORK_STATUSES.has(item.status)||!Number.isInteger(item.attempts)||item.attempts<0||
       !Number.isInteger(item.max_attempts)||item.max_attempts<1||item.attempts>item.max_attempts||!Number.isSafeInteger(item.available_at)||
       !item.checkpoint||!Array.isArray(item.checkpoint.stages)||!Array.isArray(item.accounted_cost_events)||new Set(item.accounted_cost_events).size!==item.accounted_cost_events.length||
@@ -329,7 +344,7 @@ class TeachingCoordinator{
           }
         }
         if(this.state.authorization.total_budget_usd!==this.authorizedBudgetUsd||this.state.authorization.paid_call_reserve_usd!==this.paidCallReserveUsd)fail("TEACHING_COORDINATOR_AUTHORIZATION_MISMATCH");
-        if(Object.keys(this.state.work_items).sort().join("\n")!==[...this.topics].sort().join("\n"))fail("TEACHING_COORDINATOR_TOPIC_SET_MISMATCH");
+        if(Object.keys(this.state.work_items).filter(topic=>!AUTO_KEY.test(topic)).sort().join("\n")!==[...this.topics].sort().join("\n"))fail("TEACHING_COORDINATOR_TOPIC_SET_MISMATCH");
       }else{
         const statusPaths=this.legacyStatusPaths||discoverLegacyStatuses(this.legacyRoot,this.root);
         this.state=importLegacy({statusPaths,topics:this.topics,totalBudgetUsd:this.authorizedBudgetUsd,reserveUsd:this.paidCallReserveUsd,now:this.now()});
@@ -372,6 +387,20 @@ class TeachingCoordinator{
       return false;
     }
     return true;
+  }
+  admitAutoNeed(need,coverage){
+    this.assertWriter();
+    validateAutoCoverage(need,coverage,this.now());
+    if(coverage.decision!=="TEACHER_REQUIRED")fail("TEACHING_AUTO_NOT_REQUIRED");
+    const topic="auto_"+need.need_digest;
+    const binding={need_digest:need.need_digest,run_id:need.run_id,execution_epoch:need.execution_epoch,input_digest:need.input_digest,reason:need.reason,coverage:{decision:coverage.decision,topic:coverage.topic,evidence_sha256:coverage.evidence_sha256,owner_id:coverage.owner_id}};
+    const old=this.state.work_items[topic];
+    if(old){
+      if(JSON.stringify(old.auto_need)!==JSON.stringify(binding)||old.lesson_topic!==coverage.topic)fail("TEACHING_AUTO_WORK_BINDING_INVALID");
+      return old;
+    }
+    const item={...createWorkItem(topic,this.now()),max_attempts:this.maxAttempts,auto_need:binding,lesson_topic:coverage.topic};
+    this.state.work_items[topic]=item;this.state.queue.push(topic);this.save();return item;
   }
   bindInteractiveTurn({chatId,turnId,topic}){
     this.assertWriter();
@@ -528,9 +557,9 @@ class TeachingCoordinator{
     if(!this.state.training.dataset_export.receipt)this.state.training.dataset_export={status:ready?"PENDING_DISTILL":"PENDING_CANDIDATES"};
   }
   nextItem(selectedTopic=null){
-    return this.state.queue.map(topic=>this.state.work_items[topic]).find(item=>(selectedTopic===null||item.topic===selectedTopic)&&(item.status==="QUEUED"||item.status==="RETRY_WAIT")&&item.available_at<=this.now()&&item.attempts<item.max_attempts)||null;
+    return this.state.queue.map(topic=>this.state.work_items[topic]).find(item=>(selectedTopic===null?!AUTO_KEY.test(item.topic):item.topic===selectedTopic)&&(item.status==="QUEUED"||item.status==="RETRY_WAIT")&&item.available_at<=this.now()&&item.attempts<item.max_attempts)||null;
   }
-  async step({topic=null,signal,onStage=()=>{}}={}){
+  async step({topic=null,signal,onStage=()=>{},autoCoverage=null}={}){
     if(!this.state)this.initialize();
     this.assertWriter();
     if(this.state.active_work_item!==null||this.stepActive)fail("TEACHING_COORDINATOR_STEP_ALREADY_RUNNING");
@@ -544,12 +573,13 @@ class TeachingCoordinator{
       const blocked=Object.values(this.state.work_items).some(work=>work.status.startsWith("BLOCKED"));
       this.state.status=waiting?"PAUSED_RETRY_COOLDOWN":blocked?"BLOCKED":"TEACHING_FINISHED_TRAINING_PENDING";this.save();return this.state;
     }
+    if(item.auto_need){validateAutoCoverage({schema:"debugai.auto-teacher-need/v1",need_digest:item.auto_need.need_digest},autoCoverage,this.now());if(autoCoverage.decision!=="TEACHER_REQUIRED"||autoCoverage.topic!==item.lesson_topic||autoCoverage.evidence_sha256!==item.auto_need.coverage.evidence_sha256||autoCoverage.owner_id!==item.auto_need.coverage.owner_id)fail("TEACHING_AUTO_WORK_BINDING_INVALID");}
     item.status="RUNNING";item.attempts++;item.last_error=null;item.result=null;this.state.active_work_item=item.topic;this.state.status="RUNNING";this.save();
     this.stepActive=true;
     try{
-      const result=await this.runTopic({topic:item.topic,attempt:item.attempts,deadlineAt:this.now()+this.perTopicDeadlineMs,signal,resume:resumePacket(item),priorFeedback:priorFeedback(item),onStage:stage=>{const admission=this.recordStage(item,stage);onStage(stage);return admission;}});
+      const result=await this.runTopic({topic:item.lesson_topic??item.topic,autoNeed:item.auto_need??null,attempt:item.attempts,deadlineAt:this.now()+this.perTopicDeadlineMs,signal,resume:resumePacket(item),priorFeedback:priorFeedback(item),onStage:stage=>{const admission=this.recordStage(item,stage);onStage(stage);return admission;}});
       if(item.checkpoint.inflight?.stage_state==="running")fail("TEACHING_COORDINATOR_STAGE_RECEIPT_MISSING");
-      item.result=result;item.checkpoint.inflight=null;this.updatePipeline(item,result);
+      item.result=item.auto_need?{...result,auto_need:item.auto_need}:result;item.checkpoint.inflight=null;this.updatePipeline(item,result);
       if(result.verdict==="TEACHER_PASS")item.status="TEACHING_COMPLETE";
       else if(result.verdict==="REVISE_REQUIRED"&&item.attempts<item.max_attempts){item.status="RETRY_WAIT";item.available_at=this.now()+this.cooldownMs;}
       else item.status="BLOCKED_TEACHER_NOT_PASS";
@@ -598,4 +628,32 @@ function createCoreReconciliationAdapter(aiCore){
     return {schema:"debugai.teaching-paid-reconciliation/v1",reservation_id:reservation.id,evidence_ref,receipt_id:receipt.receipt_digest,outcome:"CHARGED",cost_usd:receipt.charge_units/1e12};
   };
 }
-module.exports={SCHEMA,TeachingCoordinator,createCoreReconciliationAdapter,discoverLegacyStatuses,hasActiveUserWork,validateState,resumePacket,readTeachingAuthorization};
+function createAutoTeachingProcessor({aiCore,runtimeRoot,teachingBudgets,tgserver,authorization=readTeachingAuthorization()}={}){
+  if(!authorization||!teachingBudgets||typeof aiCore?.readTeacherCoverage!=="function")return null;
+  return async need=>{
+    // Only the digest is transmitted to the authenticated Core owner.
+    // The teacher receives a pre-existing synthetic topic, never repository data.
+    const coverage=validateAutoCoverage(need,await aiCore.readTeacherCoverage(need.need_digest));
+    const projection={decision:coverage.decision,topic:coverage.topic,evidence_sha256:coverage.evidence_sha256,owner_id:coverage.owner_id,asset_refs:coverage.asset_refs};
+    if(coverage.decision==="COVERED")return {status:"KB_COVERED_LOCAL_REUSE_REQUIRED",coverage:projection,external_dispatch:"NOT_REQUESTED"};
+    const {runTeaching,testSyntheticCode}=require("./teaching.js");
+    const {persistTeachingCandidate}=require("./teaching-kb-store.js");
+    const coordinator=new TeachingCoordinator({root:path.join(runtimeRoot,"teaching-coordinator"),legacyRoot:runtimeRoot,...authorization,
+      reconciliationAdapter:createCoreReconciliationAdapter(aiCore),
+      activeWork:()=>hasActiveUserWork({runtimeRoot}),
+      runTopic:({topic,autoNeed,deadlineAt,signal,resume,priorFeedback,onStage})=>runTeaching({aiCore,topic,deadlineAt,signal,resume,priorFeedback,onStage,maxTokensByModel:teachingBudgets,maxReviews:4,repairFormat:true,evidenceBound:true,
+        sandbox:(code,{executionUnit})=>testSyntheticCode(code,{runtimeRoot,executionUnit}),
+        persistKb:({topic,result})=>persistTeachingCandidate({runtimeRoot,tgserver,batchId:"auto_"+autoNeed.need_digest,chatId:null,topic,result})})});
+    try{
+      coordinator.initialize();await coordinator.reconcileOutstanding();
+      const item=coordinator.admitAutoNeed(need,coverage);
+      if(coordinator.nextItem(item.topic))await coordinator.step({topic:item.topic,autoCoverage:coverage});
+      const live=coordinator.state.work_items[item.topic];
+      return {status:live.status==="TEACHING_COMPLETE"?"TEACHER_RESULT_AVAILABLE":live.status,coordinator_status:coordinator.state.status,coverage:projection,work_item_id:live.id,attempts:live.attempts,
+        result_digest:live.result?require("../../orchestrator/durable-contracts.js").contentHash(live.result):null,
+        kb_record_id:live.result?.kb_record_id??null,verification:live.result?.verification??null,
+        external_dispatch:live.attempts?"COORDINATOR_EVIDENCE_REQUIRED":"NOT_REQUESTED"};
+    }finally{coordinator.release();}
+  };
+}
+module.exports={SCHEMA,TeachingCoordinator,createCoreReconciliationAdapter,createAutoTeachingProcessor,validateAutoCoverage,discoverLegacyStatuses,hasActiveUserWork,validateState,resumePacket,readTeachingAuthorization};
