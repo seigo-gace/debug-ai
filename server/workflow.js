@@ -6,6 +6,7 @@ const {contentHash,stableStringify,WorkflowStepId,StepPhase}=require("../orchest
 const {buildDownstreamInputBundle}=require("../orchestrator/role-result.js");
 const {assertPromotable}=require("./asset-promotion.js");
 const {initialInvestigationEvidence,createReadOnlyToolRuntime,assertToolResultIntegrity,evidenceProjection,readText,testInventory,localDependencyMap,blockedReadPath}=require("./control/read-only-tool-runtime.js");
+const {makeEvidenceProjection}=require("./control/evidence-projection.js");
 const {mergeEvidenceIds}=require("./control/tool-loop.js");
 const {localDiagnosisAdmission,acceptedLocalDiagnosisDispositions}=require("./control/role-disposition.js");
 const {getRoleModule}=require("./role-modules/index.js");
@@ -226,6 +227,28 @@ function smallerEvidencePromptView(record,body){
   return promptJsonBytes(projected)<promptJsonBytes(full)?projected:full;
 }
 function causalEvidencePromptView(records){return records.map(record=>smallerEvidencePromptView(record,record.payload));}
+// Code Scout has source.read, not the Causal Scout's evidence.read authority.
+// Only authenticated, reproducible source records may be shortened; keep every
+// runtime observation and the original canonical records intact.
+function codeScoutEvidencePromptView(records,repo,repositoryRevision){
+  return records.map(record=>{
+    const full=evidencePromptView([record])[0],payload=record.payload,value=payload?.value;
+    const maxChars=payload?.kind==="initial_source"?3000:payload?.kind==="initial_dependency_candidate"?2400:0;
+    if(!maxChars||typeof value?.path!=="string"||typeof value.content!=="string"||JSON.stringify(payload).length<=1400)return full;
+    let actual;try{actual=readText(repo,value.path,{maxChars});}catch{return full;}
+    if(actual.path!==value.path||actual.sha256!==value.sha256||actual.size!==value.size||actual.truncated!==value.truncated||actual.content!==value.content)return full;
+    const {value:source,...metadata}=payload,{content,...sourceMetadata}=source;
+    const prefix=JSON.stringify({...metadata,value:sourceMetadata})+"\n";
+    if(prefix.length>=700)return full;
+    const body=prefix+content;
+    const projection=makeEvidenceProjection({parentEvidenceId:record.evidence_id,parentDigest:record.integrity.content_sha256,
+      repositoryRevision,evidenceKind:"EVIDENCE_RECORD:LOCAL_RUNTIME",source:value.path,version:value.sha256,
+      content:body,maxExcerptChars:700,provenanceStatus:"VERIFIED",applicabilityStatus:"UNKNOWN",
+      executionStatus:"NOT_APPLICABLE",observedOutcome:"UNKNOWN",claimSupportStatus:"UNKNOWN",
+      projectionCompleteness:"PARTIAL",omittedCount:1,omissionReason:"BOUNDED_SOURCE_READ"});
+    return promptJsonBytes(projection)<promptJsonBytes(full)?projection:full;
+  });
+}
 function localEvidenceProjectionShadow(records){
   const full=evidencePromptView(records),candidate=causalEvidencePromptView(records);
   const baseline_bytes=promptJsonBytes(full),candidate_bytes=promptJsonBytes(candidate);
@@ -662,8 +685,12 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         scoutStates.set(role,StepPhase.RUNNING);
         const step=role==="code_scout"?WorkflowStepId.CODE_SCOUT:WorkflowStepId.CAUSAL_SCOUT;
         const compactCausal=role==="causal_scout"&&initialScope.mode==="LOCAL_REPRODUCTION"&&(toolRuntime||recoveryHooks?.enableHorizontalCausalScout!==true);
-        const user=JSON.stringify({task:rawRequest,failure,evidence:compactCausal?causalEvidencePromptView(localRecords):evidencePromptView(localRecords),initial_scope:initialScope,dap_hint:dapHint});
-        const scoutBinding=binding?contentHash({binding,role,system,user:JSON.parse(user)}):null,saved=durable?loadStageRef(runId,role):null;
+        const compactCode=role==="code_scout"&&initialScope.mode==="LOCAL_REPRODUCTION"&&Boolean(toolRuntime)&&executionModelForRun(role,runId)==="coder";
+        const promptEvidence=compactCausal?causalEvidencePromptView(localRecords):compactCode?codeScoutEvidencePromptView(localRecords,targetRepo,initialScope.repository_revision):evidencePromptView(localRecords);
+        const sourceProjected=compactCode&&promptEvidence.some(item=>item?.omission_reason==="BOUNDED_SOURCE_READ");
+        const scoutSystem=sourceProjected?system+" For PARTIAL source projections, source is a repository-relative path and version is its SHA-256. Use the existing source.read tool for omitted bytes when needed; never infer omitted source.":system;
+        const user=JSON.stringify({task:rawRequest,failure,evidence:promptEvidence,initial_scope:initialScope,dap_hint:dapHint});
+        const scoutBinding=binding?contentHash({binding,role,system:scoutSystem,user:JSON.parse(user)}):null,saved=durable?loadStageRef(runId,role):null;
         if(reusableLocalStage(saved,scoutBinding)&&saved.payload.reusable===true){
           const out=saved.payload.result;parseAndValidateRoleOutput(role,JSON.stringify(out.validated_output),{availableEvidenceIds:mergeEvidenceIds(localIds,out.tool_loop?.evidence_ids||[]),strictEvidenceRefs:true});toolEvidenceRecords(out);
           scoutStates.set(role,StepPhase.DONE);runtimeEvidence?.write(runId,"stage_reuse",{stage:role,saved_at:saved.payload.saved_at,new_execution:false});return out;
@@ -686,7 +713,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
             const result=assertHorizontalStageComplete(role,stage);
             out={content:JSON.stringify(result),validated_output:result,tool_loop:{observations:[],evidence_ids:localIds,progress:null}};
           }else{
-            out=await callReadOnlyRole(role,{system:[system,hintProtocol,"Use initial scoped source and reproduction evidence first. Request additional search only to resolve an explicit missing fact or obtain counter-evidence. PARTIAL source scope is not exhaustive coverage; retain UNKNOWNs and falsification checks."].filter(Boolean).join("\n"),user},toolRuntime,{baseEvidenceIds:localIds,registeredEvidence:compactCausal?localRecords:[],runId});
+            out=await callReadOnlyRole(role,{system:[scoutSystem,hintProtocol,"Use initial scoped source and reproduction evidence first. Request additional search only to resolve an explicit missing fact or obtain counter-evidence. PARTIAL source scope is not exhaustive coverage; retain UNKNOWNs and falsification checks."].filter(Boolean).join("\n"),user},toolRuntime,{baseEvidenceIds:localIds,registeredEvidence:compactCausal||sourceProjected?localRecords:[],runId});
           }
           const output=roleOutput(out,role);toolEvidenceRecords(out);
           const reusable=(out.tool_loop?.observations||[]).every(observation=>(observation.results||[]).every(item=>["source.read","source.search","symbol.lookup","dependency.map","test.inventory"].includes(item.request?.tool)&&item.result?.status==="OK"));
@@ -1814,4 +1841,4 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   async function searchKnowledge(query,opts={}){if(!tgserver)throw new Error("TGSERVER_ADAPTER_REQUIRED");return tgserver.search(query,opts);}
   return{commandModuleStatus:commandModule.status,evaluateCommandModule:commandModule.evaluate,continueRoleTask,continueDiagnoserTask,runAnalysis,startAnalysis,findChatAnalysis,resumeAnalysis,recoverStartup,processPendingAutoTeaching,pendingAutoTeachingCount,patchCandidate,continueChatPatch,chatPatchPreview,approveChatPatch,startCodegenBenchmark,codegenBenchmarkStatus,startInvestigationBenchmark,investigationBenchmarkStatus,startModelAbBenchmark,modelAbBenchmarkStatus,approveAndVerify,verifyReadOnly,status,inspect,promote,searchKnowledge};
 }
-module.exports={observedAssertionFields,hypothesisFeedback,activeHypothesisMaterial,boundedHypothesisFeedback,createWorkflow,parseJson,roleOutput,toolEvidenceRecords,toolAudit,pickDiagnosisStatement,publicLocalEvidence,publicHypothesisReviewEvidence,makePublicHypothesisReviewPayload,addBoundedTestDependencyEvidence,dapFailureChecks,activeDapHint,dapHintProtocol,reviewStreamEvidence,reviewableVerificationCheck,evidencePromptView,canonicalToolEvidence,downstreamToolEvidenceView,causalEvidencePromptView,localEvidenceProjectionShadow,repositorySnapshotId};
+module.exports={observedAssertionFields,hypothesisFeedback,activeHypothesisMaterial,boundedHypothesisFeedback,createWorkflow,parseJson,roleOutput,toolEvidenceRecords,toolAudit,pickDiagnosisStatement,publicLocalEvidence,publicHypothesisReviewEvidence,makePublicHypothesisReviewPayload,addBoundedTestDependencyEvidence,dapFailureChecks,activeDapHint,dapHintProtocol,reviewStreamEvidence,reviewableVerificationCheck,evidencePromptView,canonicalToolEvidence,downstreamToolEvidenceView,causalEvidencePromptView,codeScoutEvidencePromptView,localEvidenceProjectionShadow,repositorySnapshotId};
