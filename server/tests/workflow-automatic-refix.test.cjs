@@ -222,7 +222,9 @@ test("durable independent chat replaces only the exact failed candidate and clos
     if(role==="local_reviewer")return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[]})};
     throw new Error("UNEXPECTED_ROLE:"+role);
   }};
-  for(const [key,payload] of [["chat_patch_intent",{repository_revision:"git_fixture"}],["chat_patch_result",{status:"WAITING_APPROVAL",candidate_id:first.id,candidate_hash:first.candidate_hash,verification_status:"FINAL_VALID"}]]){
+  const intentPayload={repository_revision:"git_fixture"};
+  const intentDigest=makeDurableWorkflowStage({runId,key:"chat_patch_intent",payload:intentPayload}).record.payload_digest;
+  for(const [key,payload] of [["chat_patch_intent",intentPayload],["chat_patch_result",{intent_digest:intentDigest,status:"WAITING_APPROVAL",candidate_id:first.id,candidate_hash:first.candidate_hash,verification_status:"FINAL_VALID"}]]){
     const made=makeDurableWorkflowStage({runId,key,payload});
     await authority.commitDurable({runId,manifestPatch:{workflow_input_refs:{[key]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});
   }
