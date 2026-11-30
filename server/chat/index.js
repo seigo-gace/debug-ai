@@ -87,8 +87,12 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
         if(!input||Object.keys(input).sort().join("|")!=="candidate_hash|candidate_id|decision"||input.decision!=="approve"||typeof input.candidate_id!=="string"||! /^[a-f0-9]{64}$/.test(input.candidate_hash||""))error("CHAT_PATCH_APPROVAL_INVALID");
         // Reuse the authenticated owner, origin and exact existing run/candidate.
         // No generic management API or caller-supplied repository is exposed.
-        const result=await workflow.approveChatPatch({runId:linked.run_id,chatOrigin:origin,candidateId:input.candidate_id,candidateHash:input.candidate_hash});
-        json(res,200,result);return true;
+        let acknowledge;
+        const accepted=new Promise(resolve=>{acknowledge=resolve;});
+        const operation=workflow.approveChatPatch({runId:linked.run_id,chatOrigin:origin,candidateId:input.candidate_id,candidateHash:input.candidate_hash,onAccepted:value=>acknowledge({accepted:true,value})});
+        const first=await Promise.race([accepted,operation.then(value=>({accepted:false,value}))]);
+        if(first.accepted)void operation.catch(()=>console.error("CHAT_PATCH_APPROVAL_OUTCOME_UNAVAILABLE"));
+        json(res,first.accepted?202:200,first.value);return true;
       }
       const match=/^\/chat\/api\/([a-f0-9-]{36})$/.exec(p);
       if(req.method==="GET"&&match){
