@@ -177,3 +177,50 @@ test("linked chat never exposes stale completion or approval on unavailable or m
   mode="healthy";const current=await get();assert.equal(current.job_status,"RUNNING");assert.equal(current.patch_continuation.mission_complete,false);assert.equal(current.patch_continuation.status,"CANDIDATE_GENERATING");assert.equal(starts,0);
   assert.deepEqual(JSON.parse(fs.readFileSync(file,"utf8")),stored);
 });
+
+test("automatic linked status projection reads only selected turns; full refresh remains explicit",async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"dq-watch-")),token=crypto.randomBytes(24).toString("hex"),id=crypto.randomUUID();
+ const dir=path.join(root,"chat");fs.mkdirSync(dir,{mode:0o700});
+ const file=path.join(dir,id+".json"),turns=[],reads=[];let starts=0;
+ const workflow={startAnalysis:async()=>{starts++;throw Error("unexpected start");},status:async run=>{reads.push(run);return {run_id:run,state:"RESOLVING",durable:{job_status:"RUNNING"},chat_execution:{execution_stage:"DIAGNOSIS"}};}};
+ const handler=createChatHandler({runtimeRoot:root,token,workflow,aiCore:{commandModelStatus:()=>({configured_models:["qwen35"]})}});
+ const server=http.createServer(async(req,res)=>{if(!await handler(req,res,new URL(req.url,"http://localhost")))res.writeHead(404).end();});
+ await new Promise(r=>server.listen(0,"127.0.0.1",r));t.after(async()=>{await new Promise(r=>server.close(r));fs.rmSync(root,{recursive:true,force:true});});
+ const get=async query=>{const start=performance.now(),res=await fetch("http://127.0.0.1:"+server.address().port+"/chat/api/"+id+query,{headers:{authorization:"Bearer "+token}});const raw=await res.text();return {status:res.status,bytes:Buffer.byteLength(raw),body:JSON.parse(raw),ms:performance.now()-start};};
+ const p95=a=>a.sort((x,y)=>x-y)[Math.ceil(a.length*.95)-1];
+ for(const count of [1,10,100,1000]){
+  while(turns.length<count)turns.push({id:crypto.randomUUID(),user:"inspect",answer:"historical answer",state:"complete",interaction_mode:"develop",development_target:"allowed",develop_meta:{run_id:"run-"+turns.length,workflow_state:"RUNNING"}});
+  const stored={id,title:"history",updated_at:new Date().toISOString(),turns};fs.writeFileSync(file,JSON.stringify(stored));
+  const fullMs=[],watchMs=[];let fullBytes=0,watchBytes=0;
+  for(let trial=0;trial<5;trial++){
+   reads.length=0;const full=await get("");assert.equal(full.status,200);assert.equal(reads.length,count);fullMs.push(full.ms);fullBytes=full.bytes;
+   reads.length=0;const watch=await get("?watch_turn="+turns[0].id);assert.equal(watch.status,200);assert.deepEqual(reads,["run-0"]);watchMs.push(watch.ms);watchBytes=watch.bytes;
+   assert.deepEqual(watch.body,{schema:"debugai.chat-linked-run-status/v1",id,turns:[{id:turns[0].id,develop_meta:full.body.turns[0].develop_meta}]});
+   assert.ok(watchBytes<fullBytes);
+  }
+  assert.deepEqual(JSON.parse(fs.readFileSync(file,"utf8")),stored);
+  t.diagnostic(JSON.stringify({history_turns:count,full_status_reads:count,watch_status_reads:1,full_response_bytes:fullBytes,watch_response_bytes:watchBytes,full_p95_ms:p95(fullMs),watch_p95_ms:p95(watchMs),trials:5}));
+ }
+ reads.length=0;
+ for(const q of ["?watch_turn=bad","?watch_turn="+crypto.randomUUID(),"?watch_turn="+turns[0].id+"&watch_turn="+turns[0].id])assert.equal((await get(q)).status,400);
+ assert.equal(reads.length,0);assert.equal(starts,0);
+});
+
+test("browser watches newly accepted and previously active unavailable runs without replacing historical messages",async()=>{
+ const vm=require("node:vm"),nodes=new Map();let tick;
+ const node=()=>({append(){},replaceChildren(){},addEventListener(){},scrollHeight:0});
+ const sandbox={document:{hidden:false,getElementById(id){if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);},createElement:node},fetch:async()=>{throw Error("offline");},setInterval(fn){tick=fn;},console};
+ vm.createContext(sandbox);
+ vm.runInContext(fs.readFileSync(path.join(__dirname,"../chat/ui.js"),"utf8"),sandbox);
+ await new Promise(resolve=>setImmediate(resolve));
+ const active=crypto.randomUUID(),old=crypto.randomUUID(),chat=crypto.randomUUID(),requests=[];
+ sandbox.fixture={id:chat,turns:[{id:active,answer:"accepted answer",develop_meta:{run_id:"active-run",workflow_state:"RUNNING"}},{id:old,answer:"history",develop_meta:{run_id:"old-run",workflow_state:"DONE",job_status:"DONE"}}]};
+ let phase=0;
+ sandbox.mockApi=async request=>{requests.push(request);return {schema:"debugai.chat-linked-run-status/v1",id:chat,turns:[{id:active,develop_meta:phase===0?null:{run_id:"active-run",workflow_state:"DONE",job_status:"DONE"}}]};};
+ vm.runInContext("current=fixture;connected=true;api=mockApi;render=()=>{};",sandbox);
+ await tick();
+ assert.equal(sandbox.fixture.turns[0].develop_meta.workflow_state,"STATUS_UNAVAILABLE");assert.equal(sandbox.fixture.turns[0].develop_meta.run_id,"active-run");
+ phase=1;await tick();await tick();
+ assert.equal(sandbox.fixture.turns[0].develop_meta.job_status,"DONE");assert.equal(sandbox.fixture.turns[0].answer,"accepted answer");assert.equal(sandbox.fixture.turns[1].answer,"history");
+ assert.deepEqual(requests,["/"+chat+"?watch_turn="+active,"/"+chat+"?watch_turn="+active]);
+});

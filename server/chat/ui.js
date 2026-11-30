@@ -42,18 +42,48 @@ function renderPatch(turn,container){
  approve.disabled=approvalRequests.has(key);
  container.append(approve);
 }
-let linkedPolling=false;
+let linkedPolling=false,linkedWatchChat=null;
+const linkedWatchActive=new Set();
 setInterval(async()=>{
  if(!connected||busy||linkedPolling||!current||document.hidden)return;
- const watching=current.turns.some(t=>{
+ if(linkedWatchChat!==current.id){linkedWatchActive.clear();linkedWatchChat=current.id;}
+ const watching=current.turns.filter(t=>{
   const m=t.develop_meta,p=m?.patch_continuation;
-  return m?.run_id&&(["QUEUED","RUNNING","RETRY_WAIT","PAUSED"].includes(m.job_status)||p?.status==="CANDIDATE_GENERATING"||p?.approval_status==="RUNNING"||
-   (!p&&m.workflow_state==="RESOLVING"&&m.selected_roles?.includes("patch_engineer")));
- });
- if(!watching)return;
- const id=current.id;linkedPolling=true;
- try{const data=await api("/"+id);if(!busy&&current?.id===id&&JSON.stringify(data)!==JSON.stringify(current)){current=data;render();}}
- catch{}finally{linkedPolling=false;}
+  const running=m?.run_id&&(["QUEUED","RUNNING","RETRY_WAIT","PAUSED"].includes(m.job_status)||p?.status==="CANDIDATE_GENERATING"||p?.approval_status==="RUNNING"||
+   (!m.job_status&&["RUNNING","ALREADY_RUNNING","ALREADY_ACCEPTED"].includes(m.workflow_state))||
+   (!p&&m.workflow_state==="RESOLVING"&&m.selected_roles?.includes("patch_engineer"))||
+   (m.workflow_state==="STATUS_UNAVAILABLE"&&linkedWatchActive.has(t.id)));
+  if(running)linkedWatchActive.add(t.id);else linkedWatchActive.delete(t.id);
+  return running;
+ }).map(t=>t.id);
+ if(!watching.length)return;
+ const snapshot=current,id=snapshot.id;linkedPolling=true;
+ try{
+  // Keep full historical messages and other metadata; refresh only linked
+  // turns currently being watched. An unrelated newer UI snapshot wins.
+  const updates=new Map();
+  for(let i=0;i<watching.length;i+=64){
+   const batch=watching.slice(i,i+64);
+   const data=await api("/"+id+"?"+batch.map(t=>"watch_turn="+encodeURIComponent(t)).join("&"));
+   if(busy||current!==snapshot)return;
+   if(data.schema!=="debugai.chat-linked-run-status/v1"||data.id!==id||!Array.isArray(data.turns)||data.turns.length!==batch.length||
+      new Set(data.turns.map(t=>t.id)).size!==batch.length||data.turns.some(t=>!batch.includes(t.id)))throw new Error("CHAT_WATCH_RESPONSE_INVALID");
+   for(const t of data.turns)updates.set(t.id,t.develop_meta);
+  }
+  let changed=false;
+  for(const t of snapshot.turns){
+   if(!updates.has(t.id))continue;
+   const before=t.develop_meta;let next=updates.get(t.id);
+   // A previously recovered origin can temporarily have no current status.
+   // Keep its accepted run identity, not its old approval/completion.
+   if(!next?.run_id||next.run_id!==before?.run_id){
+    next={...before,workflow_state:"STATUS_UNAVAILABLE",job_status:null};
+    for(const key of ["patch_continuation","auto_assessment","read_only_research","read_only_verification"])delete next[key];
+   }
+   if(JSON.stringify(next)!==JSON.stringify(before)){t.develop_meta=next;changed=true;}
+  }
+  if(changed)render();
+ }catch{}finally{linkedPolling=false;}
 },2500);
 function render(){const n=$("messages");n.replaceChildren();if(!current?.turns.length){const empty=el("div",undefined,"native-empty-state");empty.append(el("h1","今日は何を話しますか？"));n.append(empty);}
 for(const t of current?.turns||[]){const row=el("article",undefined,"native-turn"),u=el("div",undefined,"native-user-turn"),bubble=el("div",undefined,"native-user-message");bubble.append(el("p",t.user));u.append(bubble);const a=el("div",undefined,"native-response");a.append(el("strong",t.mode==="teaching"?"DeepSeek → Qwen 学習":"Qwen3.5"));if(t.mode==="teaching"){a.append(button("正式学習・採用状態",async()=>{try{const result=await api("/weights/qwen35");notice("AI Core現況: "+result.weight_status+" / "+Object.entries(result.stages||{}).map(([key,val])=>key+": "+val).join(" / ")+(result.weight_identity?" / "+result.weight_identity.gguf_sha256:""));}catch(e){notice("正式重み状態は未確認: "+e.message);}}));if(t.teaching?.phase&&t.state==="running")a.append(el("p","進行中: "+t.teaching.phase));for(const stage of t.teaching?.stages||[]){const detail=el("section");detail.append(el("strong",stage.phase+" / "+stage.model+" / "+stage.state));if(stage.output)for(const [key,value] of Object.entries(stage.output))detail.append(el("p",key+": "+String(value),"answer"));if(stage.error)detail.append(el("p",stage.error));if(typeof stage.cost==="number")detail.append(el("small","教師利用額 $"+stage.cost));a.append(detail);}if(t.teaching?.verdict)a.append(el("small",t.teaching.verdict+" / "+t.teaching.verification+" / KB: "+t.teaching.kb_status));}if(t.develop_meta?.run_id){a.append(el("p","実行ID: "+t.develop_meta.run_id+" / "+(t.develop_meta.job_status||t.develop_meta.workflow_state||"UNKNOWN")));if(t.develop_meta.auto_assessment){const x=t.develop_meta.auto_assessment;a.append(el("p","AUTO: "+x.decision+" / "+x.reason+(x.teacher_candidate?"（外部送信・費用承認未確定、未実行）":"")));}a.append(button("実行状態更新",async()=>{if(busy)return;try{current=await api("/"+current.id);render();}catch(e){notice(e.message);}}));}if(t.develop_meta?.planning_weight_identity?.status==="PROMOTED_VERIFIED")a.append(el("small","計画候補の採用済み重み: "+t.develop_meta.planning_weight_identity.gguf_sha256));if(t.weight_identity?.status==="PROMOTED_VERIFIED")a.append(el("small","この推論の採用済み重み: "+t.weight_identity.gguf_sha256));else if(t.mode!=="teaching"&&t.answer&&!t.develop_meta?.planning_weight_identity)a.append(el("small","この推論の重み識別: 未確認"));if(t.answer)a.append(el("p",t.answer,"answer"));renderPatch(t,a);const status=t.state==="running"?"応答生成中":t.state==="complete"?(t.develop_meta?.run_id?(t.develop_meta.patch_continuation?.mission_complete?"開発完了":"実行受付・工程状態は上記"):"回答完了"):t.state==="partial"?"出力上限に到達":t.error||t.state;a.append(el("small",status));if(t.answer)a.append(button("コピー",()=>navigator.clipboard.writeText(t.answer).catch(()=>notice("コピーできませんでした"))));if(["complete","partial"].includes(t.state)){for(const [value,label] of [["up","役に立った"],["down","改善が必要"]])a.append(button((t.feedback===value?"✓ ":"")+label,async()=>{if(busy)return;try{current=await api("/"+current.id,"PATCH",{feedback:{turn_id:t.id,value:t.feedback===value?null:value}});render();}catch(e){notice(e.message);}}));}a.append(button("編集して再送",()=>{if(t.mode==="teaching"&&teachingAvailable){$("mode").value="teaching";$("topic").value=t.topic;syncMode();}else{$("mode").value=t.interaction_mode==="develop"?"develop":"converse";syncMode();$("prompt").value=t.user;$("prompt").focus();}}));row.append(u,a);n.append(row);} $("timeline").scrollTop=$("timeline").scrollHeight;}

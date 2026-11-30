@@ -30,8 +30,9 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
     meta.workflow_state="STATUS_UNAVAILABLE";meta.job_status=null;
     clearCurrentRunProjection(meta);
   }
-  async function refreshLinkedRuns(item){
+  async function refreshLinkedRuns(item,selected=null){
     for(const turn of item.turns){
+      if(selected&&!selected.has(turn.id))continue;
       let observed=null;
       if(!turn.develop_meta?.run_id&&turn.development_target&&turn.state!=="running"&&typeof workflow?.findChatAnalysis==="function"){
         try{const linked=await workflow.findChatAnalysis({chat_id:item.id,turn_id:turn.id});
@@ -112,7 +113,18 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
       }
       const match=/^\/chat\/api\/([a-f0-9-]{36})$/.exec(p);
       if(req.method==="GET"&&match){
-        const item=read(match[1]);if(active?.id===item.id){const t=item.turns.find(t=>t.id===active.turnId&&t.state==="running");if(t&&t.mode!=="teaching")t.answer=active.preview;}
+        const item=read(match[1]);
+        // Automatic status polling addresses existing chat turn IDs, never
+        // caller-supplied run IDs. The ordinary GET remains the full refresh.
+        if(url.searchParams.has("watch_turn")){
+          const ids=url.searchParams.getAll("watch_turn"),selected=new Set(ids);
+          if(ids.length>64||ids.length!==selected.size||ids.some(id=>!ID.test(id)))error("CHAT_WATCH_TURNS_INVALID");
+          const turns=item.turns.filter(t=>selected.has(t.id)&&turnMode(t)==="develop"&&t.development_target);
+          if(turns.length!==ids.length)error("CHAT_WATCH_TURNS_INVALID");
+          await refreshLinkedRuns(item,selected);
+          json(res,200,{schema:"debugai.chat-linked-run-status/v1",id:item.id,turns:turns.map(t=>({id:t.id,develop_meta:t.develop_meta??null}))});return true;
+        }
+        if(active?.id===item.id){const t=item.turns.find(t=>t.id===active.turnId&&t.state==="running");if(t&&t.mode!=="teaching")t.answer=active.preview;}
         json(res,200,await refreshLinkedRuns(item));return true;
       }
       if(req.method==="PATCH"&&match){
