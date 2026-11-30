@@ -1095,7 +1095,11 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   function chatPatchStatus(runId){
     if(!authority?.durableEnabled?.())return null;
     const result=loadStageRef(runId,"chat_patch_result");
-    if(result){const state=authority.load(runId).state;return {...result.payload,workflow_state:state,approval_available:state==="WAITING_APPROVAL"&&result.payload.status==="WAITING_APPROVAL",mission_complete:state==="COMPLETE"};}
+    if(result){const state=authority.load(runId).state,key=result.payload.candidate_id&&result.payload.candidate_hash?contentHash({candidateId:result.payload.candidate_id,candidateHash:result.payload.candidate_hash}).slice(0,32):null;
+      const approved=key?loadStageRef(runId,"chat_approved_"+key)?.payload:null,requested=key?loadStageRef(runId,"chat_approval_"+key):null;
+      const running=chatApprovalTails.has(runId),approvalStatus=approved?"RESULT_RECORDED":running?"RUNNING":requested?"OUTCOME_UNCERTAIN":"NOT_REQUESTED";
+      return {...result.payload,workflow_state:state,approval_status:approvalStatus,approval_available:state==="WAITING_APPROVAL"&&result.payload.status==="WAITING_APPROVAL"&&!requested&&!running,
+        mission_complete:state==="COMPLETE"&&(approved?.mission_complete===true||loadStageRef(runId,"approved_review_result")?.payload?.completion_gate?.complete===true),...(approved?{approval_result:approved}:{})};}
     if(chatPatchTails.has(runId))return {status:"CANDIDATE_GENERATING",patch_applied:false};
     if(loadStageRef(runId,"chat_patch_intent"))return {status:"OUTCOME_UNCERTAIN",patch_applied:false};
     return null;
@@ -1118,18 +1122,22 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     return scrub({candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,
       files:candidate.files,summary:candidate.summary,diff:candidate.diff,verification_status:proof.verification_status});
   }
-  async function approveChatPatch({runId,chatOrigin,candidateId,candidateHash}){
+  async function approveChatPatch({runId,chatOrigin,candidateId,candidateHash,onAccepted=null}){
     const repo=assertChatRunOwner(runId,chatOrigin);
     if(typeof candidateId!=="string"||!/^[a-f0-9]{64}$/.test(candidateHash||""))throw new Error("CHAT_PATCH_APPROVAL_INVALID");
     const key=contentHash({candidateId,candidateHash}).slice(0,32),intentKey="chat_approval_"+key,resultKey="chat_approved_"+key;
     const prior=chatApprovalTails.get(runId);
-    if(prior){if(prior.key!==key)throw new Error("CHAT_PATCH_APPROVAL_BUSY");return prior.promise;}
+    if(prior){if(prior.key!==key)throw new Error("CHAT_PATCH_APPROVAL_BUSY");if(onAccepted)void prior.accepted.then(onAccepted,()=>{});return prior.promise;}
+    let resolveAccepted,rejectAccepted;
+    const accepted=new Promise((resolve,reject)=>{resolveAccepted=resolve;rejectAccepted=reject;});
+    void accepted.catch(()=>{});if(onAccepted)void accepted.then(onAccepted,()=>{});
     const operation=(async()=>{
       const priorResult=loadStageRef(runId,resultKey);
-      if(priorResult)return priorResult.payload;
+      if(priorResult){resolveAccepted({state:"ALREADY_RECORDED",run_id:runId,candidate_id:candidateId});return priorResult.payload;}
       const intent=loadStageRef(runId,intentKey);
       if(intent){
         if(intent.payload.candidate_id!==candidateId||intent.payload.candidate_hash!==candidateHash)throw new Error("CHAT_PATCH_APPROVAL_BINDING_MISMATCH");
+        resolveAccepted({state:"ALREADY_ACCEPTED",run_id:runId,candidate_id:candidateId});
         const done=loadStageRef(runId,"approved_review_result")?.payload;
         if(done?.candidate?.id===candidateId&&done.candidate.candidate_hash===candidateHash){
           return saveChatPatchRecord(runId,resultKey,{candidate_id:candidateId,candidate_hash:candidateHash,
@@ -1144,6 +1152,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         if(!preview||preview.candidate_id!==candidateId||preview.candidate_hash!==candidateHash)throw new Error("CHAT_PATCH_APPROVAL_BINDING_MISMATCH");
         await saveChatPatchRecord(runId,intentKey,{candidate_id:candidateId,candidate_hash:candidateHash,
           origin:normalizeChatOrigin(chatOrigin),repository_revision:snapshotRepo(repo)});
+        resolveAccepted({state:"ACCEPTED",run_id:runId,candidate_id:candidateId});
       }
       // Same existing apply and Strict Completion authority. The authenticated
       // chat owner's exact approval is required; no model-generated approval.
@@ -1153,8 +1162,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         effect_receipt_observed:Boolean(out.applied?.receipt),
         ...(out.state==="WAITING_APPROVAL"&&out.candidate?{next_candidate_id:out.candidate.id,next_candidate_hash:out.candidate.candidate_hash}:{})});
     })();
-    chatApprovalTails.set(runId,{key,promise:operation});
-    try{return await operation;}finally{if(chatApprovalTails.get(runId)?.promise===operation)chatApprovalTails.delete(runId);}
+    chatApprovalTails.set(runId,{key,promise:operation,accepted});
+    try{return await operation;}catch(error){rejectAccepted(error);throw error;}finally{if(chatApprovalTails.get(runId)?.promise===operation)chatApprovalTails.delete(runId);}
   }
   async function patchCandidate({runId,analysis,repo,selectedPaths,context,task}){
     assertNotReadOnlyResearch(runId);
