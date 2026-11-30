@@ -70,6 +70,12 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
       }
       if(!access&&!equal(String(req.headers.authorization||""),"Bearer "+token))error("CHAT_AUTH_REQUIRED",401);
       if(!access&&req.headers.origin){const expected=(req.socket.encrypted?"https://":"http://")+req.headers.host;if(req.headers.origin!==expected)error("CHAT_ORIGIN_DENIED",403);}
+      if(req.method==="GET"&&(p==="/chat/api/weights/qwen35"||p==="/chat/api/weights/coder")){
+        if(typeof aiCore.readWeightStatus!=="function")error("CORE_WEIGHT_READBACK_UNAVAILABLE",503);
+        try{json(res,200,await aiCore.readWeightStatus(p.split("/").at(-1)));}
+        catch{error("CORE_WEIGHT_READBACK_UNAVAILABLE",503);}
+        return true;
+      }
       if(req.method==="GET"&&p==="/chat/api"){
         const items=fs.readdirSync(dir).filter(n=>n.endsWith(".json")&&ID.test(n.slice(0,-5))).map(n=>{const {id,title,updated_at,archived}=read(n.slice(0,-5));return {id,title,updated_at,archived:!!archived};}).sort((a,b)=>b.updated_at.localeCompare(a.updated_at));
         json(res,200,{items,active:active?.id||null,teaching:{available:canTeach(aiCore)&&teachingBudgets!==null&&teachingAuthorization!==null,topics:teachingTopics()},development:{targets:targets()}});return true;
