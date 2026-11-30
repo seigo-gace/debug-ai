@@ -69,6 +69,26 @@ function ensureInside(repo, rel) {
   return full;
 }
 
+// Bind a planned create to observed absence, not a failed text read.
+function assertAbsentPatchPath(repo,rel) {
+  if(typeof rel!=="string"||normalizeRel(rel)!==rel||rel.split("/").some(part=>!part||part==="."))throw new Error("PATCH_PATH_INVALID");
+  const root=fs.realpathSync(repo),full=ensureInside(root,rel);
+  let current=root;
+  for(const [i,part] of rel.split("/").entries()){
+    current=path.join(current,part);
+    try{
+      const st=fs.lstatSync(current);
+      if(st.isSymbolicLink())throw new Error("PATCH_CREATE_SYMLINK_PATH");
+      if(current===full)throw new Error("PATCH_CREATE_TARGET_EXISTS");
+      if(!st.isDirectory())throw new Error("PATCH_CREATE_PARENT_NOT_DIRECTORY");
+    }catch(error){
+      if(error?.code==="ENOENT")return true;
+      throw error;
+    }
+  }
+  throw new Error("PATCH_CREATE_TARGET_EXISTS");
+}
+
 function fileSnapshot(full) {
   if (!fs.existsSync(full)) {
     return { exists: false, sha256: null, text: "" };
@@ -492,6 +512,7 @@ function applyPatchCandidateTransactional(candidate, {
 
 module.exports = {
   preparePatchCandidate,
+  assertAbsentPatchPath,
   assertCandidateIntegrity,
   revalidatePatchCandidate,
   candidateExpectedState,

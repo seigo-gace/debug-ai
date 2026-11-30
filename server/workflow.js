@@ -1,6 +1,7 @@
 "use strict";
 const crypto=require("node:crypto");
 const path=require("node:path");
+const {assertAbsentPatchPath}=require("../orchestrator/patch-core.js");
 const {contentHash,stableStringify,WorkflowStepId,StepPhase}=require("../orchestrator/durable-contracts.js");
 const {buildDownstreamInputBundle}=require("../orchestrator/role-result.js");
 const {assertPromotable}=require("./asset-promotion.js");
@@ -245,7 +246,7 @@ function patchPacketSource(repo,selectedPaths){
     let prohibited=false;try{prohibited=blockedReadPath(rel);}catch{prohibited=true;}
     if(prohibited){prohibitedPaths.push(rel);continue;}
     try{const item=readText(repo,rel,{maxChars:8000});sourceExcerpts.push({path:item.path,sha256:item.sha256,size:item.size,excerpt:item.content,truncated:item.truncated});preconditionHashes[item.path]=item.sha256;}
-    catch(error){if(!String(error?.message||error).startsWith("READ_FILE_NOT_FOUND:"))throw error;sourceExcerpts.push({path:rel,exists:false,excerpt:""});}
+    catch(error){if(!String(error?.message||error).startsWith("READ_FILE_NOT_FOUND:"))throw error;assertAbsentPatchPath(repo,rel);sourceExcerpts.push({path:rel,exists:false,excerpt:""});}
   }
   return{sourceExcerpts,preconditionHashes,prohibitedPaths};
 }
@@ -1033,11 +1034,16 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       if(typeof rel!=="string"||excluded.has(rel)||blockedReadPath(rel))throw new Error("CHAT_PATCH_SOURCE_SCOPE_UNRESOLVED");
       // A scout path is a proposal, not evidence. Read it through the existing
       // safe source reader and pin the bytes. A prior observation must match.
-      const item=readText(repo,rel,{maxChars:1});
-      if(item.path!==rel||(source.has(rel)&&item.sha256!==source.get(rel)))throw new Error("CHAT_PATCH_SOURCE_EVIDENCE_MISMATCH");
-      source.set(rel,item.sha256);
+      try{
+        const item=readText(repo,rel,{maxChars:1});
+        if(item.path!==rel||(source.has(rel)&&item.sha256!==source.get(rel)))throw new Error("CHAT_PATCH_SOURCE_EVIDENCE_MISMATCH");
+        source.set(rel,item.sha256);
+      }catch(error){
+        if(!String(error?.message||error).startsWith("READ_FILE_NOT_FOUND:")||source.has(rel))throw error;
+        assertAbsentPatchPath(repo,rel);
+      }
     }
-    return {paths:proposed,source_hashes:Object.fromEntries(proposed.map(rel=>[rel,source.get(rel)]))};
+    return {paths:proposed,source_hashes:Object.fromEntries(proposed.filter(rel=>source.has(rel)).map(rel=>[rel,source.get(rel)])),absent_paths:proposed.filter(rel=>!source.has(rel))};
   }
   async function continueChatPatch(runId){
     const prior=chatPatchTails.get(runId);
@@ -1062,6 +1068,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           if(candidate.repo!==repo||candidate.candidate_hash!==proof.patch_candidate_hash||
             candidate.requirement_binding?.payload?.run_id!==runId||
             candidate.requirement_binding?.payload?.repository_revision!==intent.repository_revision||
+            candidate.preconditions.some(p=>!intent.selected_paths.includes(p.path)||(p.exists?intent.source_hashes[p.path]!==p.sha256:!(intent.absent_paths||[]).includes(p.path)))||
             contentHash([...candidate.requirement_binding.payload.paths].sort())!==contentHash([...intent.selected_paths].sort()))
             throw new Error("CHAT_PATCH_RECOVERY_BINDING_MISMATCH");
           return saveChatPatchRecord(runId,"chat_patch_result",{intent_digest:pending.record.payload_digest,
@@ -1079,11 +1086,12 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       if(!patchService||!sandboxVerification)return {status:"CHAT_PATCH_EXECUTION_NOT_CONNECTED",patch_applied:false};
       if(snapshotRepo(repo)!==final.payload.repository_revision)throw new Error("CHAT_PATCH_REPOSITORY_BINDING_MISMATCH");
       await saveChatPatchRecord(runId,"chat_patch_intent",{input_digest:input.record.payload_digest,
-        final_analysis_digest:final.record.payload_digest,repository_revision:final.payload.repository_revision,selected_paths:scope.paths,source_hashes:scope.source_hashes});
+        final_analysis_digest:final.record.payload_digest,repository_revision:final.payload.repository_revision,selected_paths:scope.paths,source_hashes:scope.source_hashes,absent_paths:scope.absent_paths});
       const intent=loadStageRef(runId,"chat_patch_intent");
       const out=await patchCandidate({runId,analysis,repo,selectedPaths:scope.paths,task:input.payload.raw_request});
       if(!out?.candidate?.id||!out.candidate.candidate_hash||
-        contentHash(out.candidate.requirement_binding?.payload?.precondition_hashes)!==contentHash(scope.source_hashes))throw new Error("CHAT_PATCH_RECEIPT_INVALID");
+        contentHash(out.candidate.requirement_binding?.payload?.precondition_hashes)!==contentHash(scope.source_hashes)||
+        out.candidate.preconditions.some(p=>!scope.paths.includes(p.path)||(p.exists?scope.source_hashes[p.path]!==p.sha256:!scope.absent_paths.includes(p.path))))throw new Error("CHAT_PATCH_RECEIPT_INVALID");
       return saveChatPatchRecord(runId,"chat_patch_result",{intent_digest:intent.record.payload_digest,
         status:out.candidate_verification?.status==="FINAL_VALID"?"WAITING_APPROVAL":"CANDIDATE_NOT_QUALIFIED",
         candidate_id:out.candidate.id,candidate_hash:out.candidate.candidate_hash,
