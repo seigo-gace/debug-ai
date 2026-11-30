@@ -542,7 +542,7 @@ test("independent mutation recovers one explicitly named, diagnosed source witho
   else assert.fail("unexpected role "+role);
   return {content:JSON.stringify(content)};
  }};
- const w=createWorkflow({authority,repoPolicy:policy,aiCore,patchService,runtimeEvidence,repositorySnapshot:()=>"git_scope_fixture",
+ const w=createWorkflow({authority,repoPolicy:policy,aiCore,patchService,runtimeEvidence,
    externalReview:{hypothesis:async()=>({provider:"fixture",json:{verdict:"PASS"}})},
    sandboxVerification:{collect:async()=>({status:"FINAL_INVALID",checks:[]}),collectCandidate:async candidate=>{
     checked.push(candidate.id);
@@ -566,7 +566,7 @@ test("independent mutation recovers one explicitly named, diagnosed source witho
   const result=await w.continueChatPatch(accepted.run_id);
   assert.ok(result,JSON.stringify(status));
   if(scenario==="supported"){
-   assert.equal(result.status,"WAITING_APPROVAL");
+   assert.equal(result.status,"WAITING_APPROVAL",JSON.stringify(runtimeEvidence.list(accepted.run_id,{types:["chat_patch_continuation_failure"],limit:8})));
    assert.equal(result.patch_applied,false);
    assert.deepEqual(patchService.load(result.candidate_id).files,["a.js"]);
    assert.equal(w.chatPatchPreview({runId:accepted.run_id,chatOrigin:origin}).candidate_hash,result.candidate_hash);
