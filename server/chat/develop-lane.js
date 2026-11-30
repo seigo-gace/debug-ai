@@ -96,7 +96,7 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
         coderBinding=coderWeightBindingFromStatus(await aiCore.readWeightStatus("coder",{signal}));
       }
       assertDevelopActive(signal,deadlineAt);
-      accepted=await workflow.startAnalysis({repo:targetRepo,rawRequest:instruction,executionProfile:"QWEN_CODER",localEvidence:evidence.map(value=>({kind:"chat_host_observation",value}))},{chatOrigin,commandMode,commandPlan:{case_id:packet.case_id,planning_deadline_at:deadlineAt??null,candidate:evaluated.selected_candidate,planning_weight_identity:planningWeight,...(needsCoder?{coder_weight_binding:coderBinding}:{})},...(researchRoles?{researchRoles}:{})});
+      accepted=await workflow.startAnalysis({repo:targetRepo,rawRequest:instruction,executionProfile:"QWEN_CODER",localEvidence:evidence.map(value=>({kind:"chat_host_observation",value}))},{chatOrigin,commandMode,admissionSignal:signal,commandPlan:{case_id:packet.case_id,planning_deadline_at:deadlineAt??null,candidate:evaluated.selected_candidate,planning_weight_identity:planningWeight,...(needsCoder?{coder_weight_binding:coderBinding}:{})},...(researchRoles?{researchRoles}:{})});
       if(accepted?.schema!=="debugai.run-accepted/v1"||typeof accepted.run_id!=="string"||!accepted.run_id||!["RUNNING","ALREADY_RUNNING","ALREADY_ACCEPTED"].includes(accepted.state))fail("CHAT_DEVELOP_RUN_RECEIPT_INVALID");
       const meta={command_mode:commandMode,run_id:accepted.run_id,workflow_state:accepted.state,execution_profile:"QWEN_CODER",execution_stage:executionStage,planning_weight_identity:planningWeight};
       if(onAccepted)await onAccepted(meta);

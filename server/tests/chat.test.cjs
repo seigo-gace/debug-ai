@@ -160,3 +160,20 @@ test("develop preserves an already admitted run receipt even if planning deadlin
  const result=await runDevelopTurn(args);
  assert.equal(result.develop.run_id,"accepted-run");assert.equal(calls.accepted,1);assert.equal(calls.starts,1);
 });
+
+test("linked chat never exposes stale completion or approval on unavailable or mismatched run readback",async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"dq-chat-status-")),token=crypto.randomBytes(24).toString("hex"),id=crypto.randomUUID(),turn=crypto.randomUUID();
+  const dir=path.join(root,"chat");fs.mkdirSync(dir,{mode:0o700});
+  const stored={id,title:"inspect",updated_at:new Date().toISOString(),turns:[{id:turn,user:"inspect",state:"complete",interaction_mode:"develop",development_target:"allowed",develop_meta:{run_id:"bound-run",workflow_state:"DONE",job_status:"DONE",execution_profile:"QWEN_CODER",patch_continuation:{mission_complete:true,approval_available:true},auto_assessment:{decision:"OLD"},read_only_research:{mission_complete:true},read_only_verification:{mission_complete:true}}}]};
+  const file=path.join(dir,id+".json");fs.writeFileSync(file,JSON.stringify(stored));
+  let mode="throw",starts=0;
+  const workflow={startAnalysis:async()=>{starts++;throw Error("unexpected admission");},status:async()=>{if(mode==="throw")throw Error("unavailable");if(mode==="wrong")return {run_id:"another-run",state:"DONE",chat_execution:{patch_continuation:{mission_complete:true}}};if(mode==="empty")return {};if(mode==="archived")return {run_id:"bound-run",state:"ACCEPTED_STATUS_UNAVAILABLE",durable:null,chat_execution:{patch_continuation:{mission_complete:true}}};return {run_id:"bound-run",state:"RESOLVING",durable:{job_status:"RUNNING"},chat_execution:{patch_continuation:{status:"CANDIDATE_GENERATING",mission_complete:false}}};}};
+  const handler=createChatHandler({runtimeRoot:root,token,workflow,aiCore:{commandModelStatus:()=>({configured_models:["qwen35"]})}});
+  const server=http.createServer(async(req,res)=>{if(!await handler(req,res,new URL(req.url,"http://localhost")))res.writeHead(404).end();});
+  await new Promise(r=>server.listen(0,"127.0.0.1",r));t.after(async()=>{await new Promise(r=>server.close(r));fs.rmSync(root,{recursive:true,force:true});});
+  const get=async()=>{const res=await fetch("http://127.0.0.1:"+server.address().port+"/chat/api/"+id,{headers:{authorization:"Bearer "+token}});assert.equal(res.status,200);return (await res.json()).turns[0].develop_meta;};
+  for(const value of ["throw","wrong","empty","archived"]){mode=value;const meta=await get();assert.equal(meta.run_id,"bound-run");assert.equal(meta.workflow_state,value==="archived"?"ACCEPTED_STATUS_UNAVAILABLE":"STATUS_UNAVAILABLE");assert.equal(meta.job_status,null);for(const k of ["patch_continuation","auto_assessment","read_only_research","read_only_verification"])assert.equal(Object.hasOwn(meta,k),false);}
+  const original=workflow.status;delete workflow.status;assert.equal((await get()).patch_continuation,undefined);workflow.status=original;
+  mode="healthy";const current=await get();assert.equal(current.job_status,"RUNNING");assert.equal(current.patch_continuation.mission_complete,false);assert.equal(current.patch_continuation.status,"CANDIDATE_GENERATING");assert.equal(starts,0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file,"utf8")),stored);
+});

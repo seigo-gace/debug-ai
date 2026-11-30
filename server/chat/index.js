@@ -23,6 +23,13 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
     if(!workflow||!repoPolicy||typeof workflow.startAnalysis!=="function"||!(repoPolicy.allowlist instanceof Set))return [];
     return [...repoPolicy.allowlist].filter(name=>/^[A-Za-z0-9_.-]+$/.test(name)&&![".",".."].includes(name)).filter(name=>{try{repoPolicy.assertRepo(path.join(repoPolicy.workspaceRoot,name));return true;}catch{return false;}}).sort();
   }
+  function clearCurrentRunProjection(meta){
+    for(const key of ["patch_continuation","auto_assessment","read_only_research","read_only_verification"])delete meta[key];
+  }
+  function markStatusUnavailable(meta){
+    meta.workflow_state="STATUS_UNAVAILABLE";meta.job_status=null;
+    clearCurrentRunProjection(meta);
+  }
   async function refreshLinkedRuns(item){
     for(const turn of item.turns){
       let observed=null;
@@ -32,15 +39,18 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
         }catch{/* read-only recovery; never launch another run */}
       }
       const meta=turn.develop_meta;
-      if(!meta?.run_id||(!observed&&typeof workflow?.status!=="function"))continue;
+      if(!meta?.run_id)continue;
+      if(!observed&&typeof workflow?.status!=="function"){markStatusUnavailable(meta);continue;}
       try{
         const status=observed||await workflow.status(meta.run_id);
-        meta.workflow_state=status.state??meta.workflow_state;meta.job_status=status.durable?.job_status??null;
+        if(!status||typeof status.state!=="string"||!status.state||(status.run_id!=null&&status.run_id!==meta.run_id)){markStatusUnavailable(meta);continue;}
+        meta.workflow_state=status.state;meta.job_status=status.durable?.job_status??null;
+        if(["STATUS_UNAVAILABLE","ACCEPTED_STATUS_UNAVAILABLE"].includes(status.state)){clearCurrentRunProjection(meta);continue;}
         if(status.chat_execution){Object.assign(meta,status.chat_execution);if(!status.chat_execution.patch_continuation)delete meta.patch_continuation;}else delete meta.patch_continuation;
         if(status.auto_assessment)meta.auto_assessment=status.auto_assessment;else delete meta.auto_assessment;
         if(status.read_only_research)meta.read_only_research=status.read_only_research;else delete meta.read_only_research;
         if(status.read_only_verification)meta.read_only_verification=status.read_only_verification;else delete meta.read_only_verification;
-      }catch{meta.workflow_state="STATUS_UNAVAILABLE";meta.job_status=null;delete meta.auto_assessment;delete meta.read_only_research;delete meta.read_only_verification;}
+      }catch{markStatusUnavailable(meta);}
     }
     return item;
   }

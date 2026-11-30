@@ -429,7 +429,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   }
   async function getOfficialEvidence(query){if(!evidenceSearch)return{official:[],evidenceGap:false,evidenceStatus:"NOT_CONFIGURED"};try{return{official:await evidenceSearch.search({query}),evidenceGap:false,evidenceStatus:"FINAL_VALID"};}catch(e){if(e?.code==="EVIDENCE_SEARCH_NOT_FINAL")return{official:[],evidenceGap:true,evidenceStatus:String(e?.meta?.status||"NOT_FINAL")};throw e;}}
   const chatAcceptanceTails=new Map();
-  async function prepareAnalysis({runId=null,rawRequest="",failure=null,localEvidence=[],repo=null,projectId=null,executionProfile=undefined}={}, {chatOrigin=null,commandMode=null,researchRoles=null,commandPlan=null}={}){
+  async function prepareAnalysis({runId=null,rawRequest="",failure=null,localEvidence=[],repo=null,projectId=null,executionProfile=undefined}={}, {chatOrigin=null,commandMode=null,researchRoles=null,commandPlan=null,admissionSignal=null}={}){
     const profile=normalizeExecutionProfile(executionProfile),origin=normalizeChatOrigin(chatOrigin),selected=normalizeResearchRoles(researchRoles);
     if(selected&&(!profile||!origin||runId||failure!==null))throw new Error("READ_ONLY_ROLE_SELECTION_NOT_ADMITTED");
     if(origin&&(runId||!authority?.durableEnabled?.()))throw new Error("CHAT_ORIGIN_NOT_ADMITTED");
@@ -445,6 +445,13 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(!authority)return{runId:runId||crypto.randomUUID(),authRun:null,resuming,targetRepo:repoPolicy&&repo?repoPolicy.assertRepo(repo):null,input:{rawRequest:String(rawRequest||""),failure,localEvidence},inputRecord:null,inputManifestRef:null};
     if(runId)authRun=authority.load(runId);
     else{
+      // Recheck a new chat admission at its actual owner, after the per-origin
+      // queue. Never apply a planning deadline to an already admitted run.
+      if(origin){
+        if(admissionSignal?.aborted)throw Object.assign(new Error("CHAT_CANCELLED"),{code:"CHAT_CANCELLED"});
+        const deadline=commandPlan?.planning_deadline_at;
+        if(deadline!=null&&Date.now()>=deadline)throw Object.assign(new Error("CHAT_DEADLINE_EXPIRED"),{code:"CHAT_DEADLINE_EXPIRED"});
+      }
       const masterRequest=String(rawRequest||failure?.message||failure?.summary||"");
       authRun=authority.start({rawRequest:masterRequest,repo,projectId});runId=authRun.run_id;
       authority.transition(authRun,"PARSED");authority.transition(authRun,"CONTEXT_READY");authority.transition(authRun,"VERIFYING");authority.transition(authRun,"FAILED");authority.transition(authRun,"RESOLVING");

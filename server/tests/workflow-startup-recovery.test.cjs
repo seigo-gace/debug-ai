@@ -423,6 +423,15 @@ test("selected Local Reviewer executes the existing read-only verification on th
  const candidate={disposition:"PLAN",expected_decision:"verify",action_plan:["test","review"],model_selection:{roles:["local_reviewer"],policy:"necessary"},tool_selection:"existing",correction:"none",verification:"tests",completion_criteria:"verified",evidence_refs:[],unknowns:[]};
  const internal={chatOrigin:origin,commandMode:"QWEN_ONLY",researchRoles:["local_reviewer"],commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:Date.now()+60000,candidate}};
  const input={repo,rawRequest:"verify",executionProfile:"QWEN_CODER"};
+ // The authoritative admission checks happen after the asynchronous origin queue.
+ const emptyBefore=authority.listRunIds().length;
+ const cancelled=new AbortController();
+ const pending=w.startAnalysis(input,{...internal,admissionSignal:cancelled.signal});cancelled.abort();
+ await assert.rejects(pending,{code:"CHAT_CANCELLED"});
+ assert.equal(authority.listRunIds().length,emptyBefore);
+ const expired={...internal,commandPlan:{...internal.commandPlan,planning_deadline_at:Date.now()-1}};
+ await assert.rejects(w.startAnalysis(input,expired),{code:"CHAT_DEADLINE_EXPIRED"});
+ assert.equal(authority.listRunIds().length,emptyBefore);assert.equal(checks,0);
  const accepted=await w.startAnalysis(input,internal);
  for(let i=0;i<400;i++){if(authority.loadDurable(accepted.run_id).state.job_status==="DONE")break;await new Promise(r=>setTimeout(r,10));}
  const state=w.status(accepted.run_id);
@@ -434,7 +443,7 @@ test("selected Local Reviewer executes the existing read-only verification on th
  assert.equal(state.read_only_verification.verification.local_review_error,null);
  assert.equal(checks,1);assert.deepEqual(roles,["local_reviewer"]);
  await assert.rejects(w.patchCandidate({runId:accepted.run_id,repo,selectedPaths:["a.js"]}),/READ_ONLY/);
- const replay=await w.startAnalysis(input,internal);assert.equal(replay.run_id,accepted.run_id);assert.equal(checks,1);
+ const replay=await w.startAnalysis(input,{...internal,admissionSignal:cancelled.signal});assert.equal(replay.run_id,accepted.run_id);assert.equal(checks,1);
 });
 
 test("AUTO pending readback failure preserves its run without starving independent entries",async()=>{
