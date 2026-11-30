@@ -5,7 +5,7 @@ const {scrub}=require("../runtime-evidence.js");
 const {normalizeExecutionProfile,executionModelForRole}=require("../roles.js");
 const {normalizeCoderWeightBinding}=require("../command-module/teaching-weight-registry.js");
 const {validateInferenceWeightIdentity}=require("../adapters/chat-model-gate.js");
-const {validateCandidate,admitsDiagnosis,selectResearchRoles}=require("../command-module/index.js");
+const {validateCandidate,admitsDiagnosis,selectResearchRoles,READ_ONLY_RESEARCH_ROLES}=require("../command-module/index.js");
 
 function safeId(value,label){const v=String(value||"");if(!/^[A-Za-z0-9_-]{1,200}$/.test(v))throw new Error(`${label}_INVALID`);return v;}
 function workflowInputPath(runId,workflowDataId){return `durable/workflow-data/${safeId(runId,"RUN_ID")}/${safeId(workflowDataId,"WORKFLOW_DATA_ID")}.json`;}
@@ -18,8 +18,8 @@ function normalizeChatOrigin(value=null){
 function normalizeResearchRoles(value=null){
   if(value===null||value===undefined)return null;
   if(Array.isArray(value)&&value.length===1&&value[0]==="local_reviewer")return ["local_reviewer"];
-  if(!Array.isArray(value)||!value.length||value.length>2||new Set(value).size!==value.length||value.some(x=>!["code_scout","researcher"].includes(x)))throw new Error("READ_ONLY_ROLE_SELECTION_INVALID");
-  return ["code_scout","researcher"].filter(role=>value.includes(role));
+  if(!Array.isArray(value)||!value.length||value.length>READ_ONLY_RESEARCH_ROLES.length||new Set(value).size!==value.length||value.some(x=>!READ_ONLY_RESEARCH_ROLES.includes(x)))throw new Error("READ_ONLY_ROLE_SELECTION_INVALID");
+  return READ_ONLY_RESEARCH_ROLES.filter(role=>value.includes(role));
 }
 function normalizeCommandPlan(value,{localEvidence,selected,profile,origin,routeBinding,commandMode}){
   if(value===null)return null;

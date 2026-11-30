@@ -62,7 +62,9 @@ test("read-only research selection is canonical, durable, and cannot authorize a
   const made=makeDurableAnalysisInput({...opts,runId:"read-only",researchRoles:["researcher","code_scout"]});
   const loaded=loadDurableAnalysisInput({authority:{readDurableRecord:()=>made.record},recordPath:made.path});
   assert.deepEqual(loaded.payload.research_roles,["code_scout","researcher"]);
-  for(const roles of [[],["patch_engineer"],["researcher","researcher"],["diagnoser"]])assert.throws(()=>normalizeAnalysisInput({...opts,researchRoles:roles}),/READ_ONLY_ROLE_SELECTION_INVALID/);
+  const all=makeDurableAnalysisInput({...opts,runId:"read-only-all",researchRoles:["researcher","causal_scout","code_scout"]});
+  assert.deepEqual(loadDurableAnalysisInput({authority:{readDurableRecord:()=>all.record},recordPath:all.path}).payload.research_roles,["code_scout","causal_scout","researcher"]);
+  for(const roles of [[],["patch_engineer"],["researcher","researcher"],["diagnoser"],["causal_scout","local_reviewer"],["causal_scout","patch_engineer"]])assert.throws(()=>normalizeAnalysisInput({...opts,researchRoles:roles}),/READ_ONLY_ROLE_SELECTION_INVALID/);
   assert.throws(()=>normalizeAnalysisInput({...opts,researchRoles:["researcher"],chatOrigin:null}),/READ_ONLY_ROLE_SELECTION_NOT_ADMITTED/);
   assert.throws(()=>normalizeAnalysisInput({...opts,researchRoles:["researcher"],failure:{message:"failure"}}),/READ_ONLY_ROLE_SELECTION_NOT_ADMITTED/);
 });

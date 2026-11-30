@@ -474,3 +474,39 @@ test("AUTO pending readback failure preserves its run without starving independe
   assert.deepEqual(await workflow.processPendingAutoTeaching(),[]);
   assert.equal(workflow.pendingAutoTeachingCount(),0);
 });
+
+
+test("independent research dispatches only the selected Causal Scout combinations",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js");
+ const {DurableFileIO}=require("../../orchestrator/durable-file-io.js");
+ const crypto=require("node:crypto"),root=fs.mkdtempSync(path.join(os.tmpdir(),"dq-causal-research-"));
+ const repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});
+ t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ const calls=[];
+ const aiCore={local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["qwen35","coder"]}),call:async()=>assert.fail("legacy route"),callRoleModel:async(role,opts)=>{
+  calls.push(role);
+  const content=role==="code_scout"?{facts:[]}:role==="causal_scout"?{claims:[{type:"UNKNOWN",statement:"Insufficient causal evidence"}]}:role==="researcher"?{research_status:"INSUFFICIENT_EVIDENCE",answer:"Insufficient evidence",evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:"test/v1"}:assert.fail("unselected role "+role);
+  return {content:JSON.stringify(content)};
+ }};
+ const workflow=createWorkflow({authority,repoPolicy:policy,aiCore,repositorySnapshot:()=>"git_causal_research"});
+ for(const roles of [["causal_scout"],["code_scout","causal_scout"],["causal_scout","researcher"],["code_scout","causal_scout","researcher"]]){
+  calls.length=0;
+  const origin={chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()};
+  const candidate={disposition:"PLAN",expected_decision:"inspect causes",action_plan:["inspect"],model_selection:{roles,policy:"necessary"},tool_selection:"existing",correction:"none",verification:"read-only",completion_criteria:"evidence",evidence_refs:[],unknowns:[]};
+  const internal={chatOrigin:origin,commandMode:"QWEN_ONLY",researchRoles:roles,commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:Date.now()+60000,candidate}};
+  const input={repo,rawRequest:"inspect causes",executionProfile:"QWEN_CODER"};
+  const accepted=await workflow.startAnalysis(input,internal);
+  for(let i=0;i<400;i++){if(authority.loadDurable(accepted.run_id).state.job_status==="DONE")break;await new Promise(r=>setTimeout(r,10));}
+  const result=workflow.status(accepted.run_id);
+  assert.equal(result.durable.job_status,"DONE",JSON.stringify(result.durable));
+  assert.deepEqual(result.read_only_research.selected_roles,roles);
+  assert.deepEqual([...new Set(calls)].sort(),[...roles].sort());
+  assert.equal(result.read_only_research.scouts.length,roles.filter(r=>r.endsWith("_scout")).length);
+  assert.equal(result.read_only_research.mission_complete,false);
+  assert.equal(result.read_only_research.patch_applied,false);
+  await assert.rejects(workflow.patchCandidate({runId:accepted.run_id,repo,selectedPaths:["a.js"]}),/READ_ONLY/);
+  const n=calls.length;assert.equal((await workflow.startAnalysis(input,internal)).run_id,accepted.run_id);assert.equal(calls.length,n);
+ }
+});

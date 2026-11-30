@@ -255,7 +255,8 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
   }
   return Object.freeze({status,evaluate});
 }
-const DIAGNOSIS_ROLES=Object.freeze(["code_scout","causal_scout","researcher","diagnoser","local_reviewer"]);
+const READ_ONLY_RESEARCH_ROLES=Object.freeze(["code_scout","causal_scout","researcher"]);
+const DIAGNOSIS_ROLES=Object.freeze([...READ_ONLY_RESEARCH_ROLES,"diagnoser","local_reviewer"]);
 function admitsDiagnosis(decision){
   const roles=decision?.model_selection?.roles;
   return decision?.disposition==="PLAN"&&Array.isArray(decision.unknowns)&&decision.unknowns.length===0&&Array.isArray(roles)&&DIAGNOSIS_ROLES.every(role=>roles.includes(role))&&roles.every(role=>DIAGNOSIS_ROLES.includes(role)||role==="patch_engineer");
@@ -264,6 +265,6 @@ function selectResearchRoles(decision){
   if(decision?.disposition==="PLAN"&&Array.isArray(decision.unknowns)&&decision.unknowns.length===0&&decision.model_selection?.roles?.length===1&&decision.model_selection.roles[0]==="local_reviewer")return ["local_reviewer"];
 
   const roles=decision?.model_selection?.roles;
-  return decision?.disposition==="PLAN"&&Array.isArray(decision.unknowns)&&decision.unknowns.length===0&&Array.isArray(roles)&&roles.length>0&&roles.length<=2&&new Set(roles).size===roles.length&&roles.every(role=>["code_scout","researcher"].includes(role))?roles:null;
+  return decision?.disposition==="PLAN"&&Array.isArray(decision.unknowns)&&decision.unknowns.length===0&&Array.isArray(roles)&&roles.length>0&&roles.length<=READ_ONLY_RESEARCH_ROLES.length&&new Set(roles).size===roles.length&&roles.every(role=>READ_ONLY_RESEARCH_ROLES.includes(role))?roles:null;
 }
-module.exports={VERSION,MODES,MODELS,TEACHER_MODEL_ID,teacherTrainingCandidate,SYSTEM,PEER_SYSTEM,STANDALONE_SYSTEM,STANDALONE_PEER_SYSTEM,makePacket,localTaskPacket,qualificationPacket,trainingPacket,validateCandidate,admitsDiagnosis,selectResearchRoles,createCommandModule};
+module.exports={VERSION,MODES,MODELS,TEACHER_MODEL_ID,teacherTrainingCandidate,SYSTEM,PEER_SYSTEM,STANDALONE_SYSTEM,STANDALONE_PEER_SYSTEM,makePacket,localTaskPacket,qualificationPacket,trainingPacket,validateCandidate,admitsDiagnosis,selectResearchRoles,READ_ONLY_RESEARCH_ROLES,createCommandModule};
