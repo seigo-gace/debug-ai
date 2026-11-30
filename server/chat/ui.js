@@ -7,9 +7,56 @@ function notice(s){$("notice").textContent=s;}
 function history(){const n=$("history");n.replaceChildren();const q=$("search").value.toLowerCase();for(const item of items.filter(i=>!!i.archived===$("archived").checked&&i.title.toLowerCase().includes(q))){const row=el("div",undefined,"history-row");const open=button(item.title,async()=>{if(busy)return;try{current=await api("/"+item.id);render();}catch(e){notice(e.message);}});row.append(open,button("名前変更",async()=>{if(busy)return;const title=prompt("チャット名",item.title);if(!title)return;try{await api("/"+item.id,"PATCH",{title});await refresh();}catch(e){notice(e.message);}}),button(item.archived?"戻す":"保管",async()=>{if(busy)return;try{await api("/"+item.id,"PATCH",{archived:!item.archived});if(current?.id===item.id)current=null;await refresh();render();}catch(e){notice(e.message);}}),button("削除",async()=>{if(busy||!confirm("この会話を削除しますか？"))return;try{await api("/"+item.id,"DELETE");if(current?.id===item.id)current=null;await refresh();render();}catch(e){notice(e.message);}}));n.append(row);}}
 async function refresh(){const data=await api();items=data.items;teachingAvailable=data.teaching?.available===true;const mode=$("mode"),topic=$("topic"),selected=topic.value;mode.querySelector('option[value="teaching"]').disabled=!teachingAvailable;topic.replaceChildren();for(const t of data.teaching?.topics||[]){const opt=el("option",t.label);opt.value=t.id;topic.append(opt);}if([...topic.options].some(o=>o.value===selected))topic.value=selected;if(!teachingAvailable&&mode.value==="teaching")mode.value="converse";const target=$("development-target"),previous=target.value;target.replaceChildren();const none=el("option","計画のみ");none.value="";target.append(none);for(const name of data.development?.targets||[]){const opt=el("option",name);opt.value=name;target.append(opt);}if([...target.options].some(o=>o.value===previous))target.value=previous;syncMode();history();}
 function syncMode(){const teaching=$("mode").value==="teaching";$("topic-row").hidden=!teaching;$("development-target-row").hidden=$("mode").value!=="develop";$("command-mode-row").hidden=$("mode").value!=="develop";$("prompt").hidden=teaching;$("attachment").disabled=teaching;$("budget").disabled=teaching;}
-$("mode").onchange=()=>{syncMode();notice($("mode").value==="teaching"?"DeepSeekへは選択した合成課題だけを送信。教師評価・生徒再回答・実践結果を記録します。" : $("mode").value==="develop"?"開発作業：Contaboの読み取り調査・計画生成":"通常会話：ローカルQwen");};
+$("mode").onchange=()=>{syncMode();notice($("mode").value==="teaching"?"DeepSeekへは選択した合成課題だけを送信。教師評価・生徒再回答・実践結果を記録します。" : $("mode").value==="develop"?"開発作業：対象リポジトリの既存Workflowへ接続":"通常会話：ローカルQwen");};
+const patchPreviews=new Map(),approvalRequests=new Set();
+function renderPatch(turn,container){
+ const p=turn.develop_meta?.patch_continuation;
+ if(!p)return;
+ const key=turn.id,route="/"+current.id+"/turn/"+key+"/patch";
+ container.append(el("p","修正工程: "+p.status+" / 承認: "+(p.approval_status||"NOT_REQUESTED")));
+ if(p.mission_complete===true){container.append(el("strong","既存完了判定に合格"));return;}
+ if(p.approval_status==="OUTCOME_UNCERTAIN")container.append(el("p","適用結果が未確定です。同じ変更を再送しません。"));
+ if(!p.approval_available){patchPreviews.delete(key);return;}
+ const preview=patchPreviews.get(key);
+ if(preview?.candidate_id!==p.candidate_id||preview?.candidate_hash!==p.candidate_hash){
+  patchPreviews.delete(key);
+  container.append(button("修正候補を表示",async()=>{
+   if(busy)return;
+   try{const data=await api(route);if(!data.candidate)throw new Error("修正候補が利用できません");
+    if(data.candidate.candidate_id!==p.candidate_id||data.candidate.candidate_hash!==p.candidate_hash)throw new Error("修正候補が更新されました");
+    patchPreviews.set(key,data.candidate);render();
+   }catch(e){notice(e.message);}
+  }));
+  return;
+ }
+ container.append(el("p",preview.summary||""),el("p","対象: "+(preview.files||[]).join(", ")),el("pre",preview.diff||"","answer"));
+ const approve=button("この修正候補を承認して適用",async()=>{
+  if(busy||approvalRequests.has(key))return;
+  approvalRequests.add(key);approve.disabled=true;
+  try{
+   const result=await api(route,"POST",{decision:"approve",candidate_id:preview.candidate_id,candidate_hash:preview.candidate_hash});
+   notice(result.mission_complete===true?"既存完了判定に合格しました。":"承認結果を実行IDで追跡します。");
+  }catch(e){notice(e.message+"。既存実行状態を確認します。再送はしません。");}
+  finally{patchPreviews.delete(key);approvalRequests.delete(key);try{if(current)current=await api("/"+current.id);render();}catch{}}
+ });
+ approve.disabled=approvalRequests.has(key);
+ container.append(approve);
+}
+let linkedPolling=false;
+setInterval(async()=>{
+ if(!connected||busy||linkedPolling||!current||document.hidden)return;
+ const watching=current.turns.some(t=>{
+  const m=t.develop_meta,p=m?.patch_continuation;
+  return m?.run_id&&(["QUEUED","RUNNING","RETRY_WAIT","PAUSED"].includes(m.job_status)||p?.status==="CANDIDATE_GENERATING"||p?.approval_status==="RUNNING"||
+   (!p&&m.workflow_state==="RESOLVING"&&m.selected_roles?.includes("patch_engineer")));
+ });
+ if(!watching)return;
+ const id=current.id;linkedPolling=true;
+ try{const data=await api("/"+id);if(!busy&&current?.id===id&&JSON.stringify(data)!==JSON.stringify(current)){current=data;render();}}
+ catch{}finally{linkedPolling=false;}
+},2500);
 function render(){const n=$("messages");n.replaceChildren();if(!current?.turns.length){const empty=el("div",undefined,"native-empty-state");empty.append(el("h1","今日は何を話しますか？"));n.append(empty);}
-for(const t of current?.turns||[]){const row=el("article",undefined,"native-turn"),u=el("div",undefined,"native-user-turn"),bubble=el("div",undefined,"native-user-message");bubble.append(el("p",t.user));u.append(bubble);const a=el("div",undefined,"native-response");a.append(el("strong",t.mode==="teaching"?"DeepSeek → Qwen 学習":"Qwen3.5"));if(t.mode==="teaching"){if(t.teaching?.phase&&t.state==="running")a.append(el("p","進行中: "+t.teaching.phase));for(const stage of t.teaching?.stages||[]){const detail=el("section");detail.append(el("strong",stage.phase+" / "+stage.model+" / "+stage.state));if(stage.output)for(const [key,value] of Object.entries(stage.output))detail.append(el("p",key+": "+String(value),"answer"));if(stage.error)detail.append(el("p",stage.error));if(typeof stage.cost==="number")detail.append(el("small","教師利用額 $"+stage.cost));a.append(detail);}if(t.teaching?.verdict)a.append(el("small",t.teaching.verdict+" / "+t.teaching.verification+" / KB: "+t.teaching.kb_status));}if(t.develop_meta?.run_id){a.append(el("p","実行ID: "+t.develop_meta.run_id+" / "+(t.develop_meta.job_status||t.develop_meta.workflow_state||"UNKNOWN")));if(t.develop_meta.auto_assessment){const x=t.develop_meta.auto_assessment;a.append(el("p","AUTO: "+x.decision+" / "+x.reason+(x.teacher_candidate?"（外部送信・費用承認未確定、未実行）":"")));}a.append(button("実行状態更新",async()=>{if(busy)return;try{current=await api("/"+current.id);render();}catch(e){notice(e.message);}}));}if(t.answer)a.append(el("p",t.answer,"answer"));const status=t.state==="running"?"応答生成中":t.state==="complete"?"回答完了":t.state==="partial"?"出力上限に到達":t.error||t.state;a.append(el("small",status));if(t.answer)a.append(button("コピー",()=>navigator.clipboard.writeText(t.answer).catch(()=>notice("コピーできませんでした"))));if(["complete","partial"].includes(t.state)){for(const [value,label] of [["up","役に立った"],["down","改善が必要"]])a.append(button((t.feedback===value?"✓ ":"")+label,async()=>{if(busy)return;try{current=await api("/"+current.id,"PATCH",{feedback:{turn_id:t.id,value:t.feedback===value?null:value}});render();}catch(e){notice(e.message);}}));}a.append(button("編集して再送",()=>{if(t.mode==="teaching"&&teachingAvailable){$("mode").value="teaching";$("topic").value=t.topic;syncMode();}else{$("mode").value=t.interaction_mode==="develop"?"develop":"converse";syncMode();$("prompt").value=t.user;$("prompt").focus();}}));row.append(u,a);n.append(row);} $("timeline").scrollTop=$("timeline").scrollHeight;}
+for(const t of current?.turns||[]){const row=el("article",undefined,"native-turn"),u=el("div",undefined,"native-user-turn"),bubble=el("div",undefined,"native-user-message");bubble.append(el("p",t.user));u.append(bubble);const a=el("div",undefined,"native-response");a.append(el("strong",t.mode==="teaching"?"DeepSeek → Qwen 学習":"Qwen3.5"));if(t.mode==="teaching"){if(t.teaching?.phase&&t.state==="running")a.append(el("p","進行中: "+t.teaching.phase));for(const stage of t.teaching?.stages||[]){const detail=el("section");detail.append(el("strong",stage.phase+" / "+stage.model+" / "+stage.state));if(stage.output)for(const [key,value] of Object.entries(stage.output))detail.append(el("p",key+": "+String(value),"answer"));if(stage.error)detail.append(el("p",stage.error));if(typeof stage.cost==="number")detail.append(el("small","教師利用額 $"+stage.cost));a.append(detail);}if(t.teaching?.verdict)a.append(el("small",t.teaching.verdict+" / "+t.teaching.verification+" / KB: "+t.teaching.kb_status));}if(t.develop_meta?.run_id){a.append(el("p","実行ID: "+t.develop_meta.run_id+" / "+(t.develop_meta.job_status||t.develop_meta.workflow_state||"UNKNOWN")));if(t.develop_meta.auto_assessment){const x=t.develop_meta.auto_assessment;a.append(el("p","AUTO: "+x.decision+" / "+x.reason+(x.teacher_candidate?"（外部送信・費用承認未確定、未実行）":"")));}a.append(button("実行状態更新",async()=>{if(busy)return;try{current=await api("/"+current.id);render();}catch(e){notice(e.message);}}));}if(t.answer)a.append(el("p",t.answer,"answer"));renderPatch(t,a);const status=t.state==="running"?"応答生成中":t.state==="complete"?(t.develop_meta?.run_id?(t.develop_meta.patch_continuation?.mission_complete?"開発完了":"実行受付・工程状態は上記"):"回答完了"):t.state==="partial"?"出力上限に到達":t.error||t.state;a.append(el("small",status));if(t.answer)a.append(button("コピー",()=>navigator.clipboard.writeText(t.answer).catch(()=>notice("コピーできませんでした"))));if(["complete","partial"].includes(t.state)){for(const [value,label] of [["up","役に立った"],["down","改善が必要"]])a.append(button((t.feedback===value?"✓ ":"")+label,async()=>{if(busy)return;try{current=await api("/"+current.id,"PATCH",{feedback:{turn_id:t.id,value:t.feedback===value?null:value}});render();}catch(e){notice(e.message);}}));}a.append(button("編集して再送",()=>{if(t.mode==="teaching"&&teachingAvailable){$("mode").value="teaching";$("topic").value=t.topic;syncMode();}else{$("mode").value=t.interaction_mode==="develop"?"develop":"converse";syncMode();$("prompt").value=t.user;$("prompt").focus();}}));row.append(u,a);n.append(row);} $("timeline").scrollTop=$("timeline").scrollHeight;}
 async function connect(){try{await refresh();connected=true;accessMode=!token;$("connection").textContent="接続済み";$("login").hidden=accessMode;notice(teachingAvailable?"Qwen・DeepSeek教師モード利用可能。":"ローカルQwen接続。DeepSeek教師モード未構成。");}catch(e){connected=false;$("connection").textContent="未接続";throw e;}}
 $("login").onclick=async()=>{const v=prompt("専用チャットアクセスキー");if(!v)return;token=v;try{await connect();}catch(e){token="";notice(e.message);}};
 void connect().catch(()=>{});
