@@ -161,12 +161,12 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
           if(mode==="develop"){
             active.preview="Contaboサーバー状態を読み取り中...\n";
             const result=await runDevelopTurn({aiCore,serverCommand,instruction:turn.user,commandMode,deadlineAt:Date.now()+600000,signal:controller.signal,workflow,targetRepo,chatOrigin:{chat_id:item.id,turn_id:turn.id},onAccepted:meta=>{turn.develop_meta=meta;item.updated_at=new Date().toISOString();save(item);}});
-            Object.assign(turn,{state:result.finish_reason==="length"?"partial":"complete",answer:result.content,model_id:result.model_id,develop_meta:result.develop,queue_wait_ms:null,elapsed_ms:null});
+            Object.assign(turn,{state:result.finish_reason==="length"?"partial":"complete",answer:result.content,model_id:result.model_id,weight_identity:result.weight_identity??null,develop_meta:result.develop,queue_wait_ms:null,elapsed_ms:null});
             active.preview=result.content;return;
           }
           const messages=item.turns.filter(t=>t.state==="complete"&&turnMode(t)==="converse").flatMap(t=>[{role:"user",content:t.user},{role:"assistant",content:t.answer}]);messages.push({role:"user",content:turn.user});
           const result=await aiCore.callChatModel({messages,maxTokens:input.max_tokens??256,deadlineAt:Date.now()+600000,signal:controller.signal,chatMode:"converse",onDelta:delta=>{active.preview+=delta;}});
-          Object.assign(turn,{state:result.finish_reason==="length"?"partial":"complete",answer:result.content,model_id:result.model_id,queue_wait_ms:result.queue_wait_ms,elapsed_ms:result.elapsed_ms});
+          Object.assign(turn,{state:result.finish_reason==="length"?"partial":"complete",answer:result.content,model_id:result.model_id,weight_identity:result.weight_identity??null,queue_wait_ms:result.queue_wait_ms,elapsed_ms:result.elapsed_ms});
         }catch(e){turn.state=controller.signal.aborted?"cancelled":"failed";if(active.preview)turn.answer=active.preview;turn.error=/^[A-Z0-9_]{1,100}$/.test(e.code||"")?e.code:"CHAT_INFERENCE_FAILED";}
         finally{try{item.updated_at=new Date().toISOString();save(item);}finally{try{coordinator?.release();}finally{active=null;}}}
         };

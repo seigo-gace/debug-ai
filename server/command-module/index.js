@@ -209,7 +209,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
         if(signal?.aborted)fail("COMMAND_CANCELLED");
         if(Date.now()>=deadlineAt)fail("COMMAND_DEADLINE_EXPIRED");
         const output=validateCandidate(response.content,input,{peer:Boolean(peer)});
-        calls.push({model,status:"CANDIDATE_VALID",output,output_digest:contentHash(output),telemetry:telemetry(response.telemetry),...provenance()});
+        calls.push({model,status:"CANDIDATE_VALID",output,output_digest:contentHash(output),telemetry:telemetry(response.telemetry),...provenance(),...(response.weight_identity?{weight_identity:response.weight_identity}:{})});
         return output;
       }catch(error){
         const diagnostic=standalone&&error?.code==="COMMAND_CANDIDATE_FIELD_INVALID"&&

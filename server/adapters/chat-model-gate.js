@@ -15,6 +15,26 @@ function validateChat(spec,options){
   if(!Number.isSafeInteger(deadlineAt)||deadlineAt<=Date.now())fail("CHAT_DEADLINE_EXPIRED");
   if(signal?.aborted)fail("CHAT_CANCELLED");
 }
+// Missing headers from older gates are explicitly unverified.
+function readInferenceWeightIdentity(response,model,modelId,expectedBinding=null){
+  const raw=response?.headers?.get?.("x-ai-core-weight-identity");
+  if(!raw){if(expectedBinding!==null)fail("INFERENCE_WEIGHT_BINDING_UNVERIFIED");return null;}
+  if(raw.length>2048)fail("INFERENCE_WEIGHT_IDENTITY_INVALID");
+  let v;try{v=JSON.parse(raw);}catch{fail("INFERENCE_WEIGHT_IDENTITY_INVALID");}
+  if(!v||typeof v!=="object"||Array.isArray(v)||v.schema!=="gace.ai-core.inference-weight/v1"||v.gate_model!==model||v.model_id!==modelId)fail("INFERENCE_WEIGHT_IDENTITY_INVALID");
+  const fields=["binding_digest","gguf_sha256","base_gguf_sha256","promotion_receipt_digest","backend_instance_sha256"];
+  const base=["schema","gate_model","model_id","status"];
+  const promoted=v.status==="PROMOTED_VERIFIED";
+  if((!promoted&&v.status!=="NOT_VERIFIED")||Object.keys(v).sort().join(",")!==[...base,...(promoted?fields:[])].sort().join(",")||
+      (promoted&&fields.some(k=>typeof v[k]!=="string"||!/^[a-f0-9]{64}$/.test(v[k]))))fail("INFERENCE_WEIGHT_IDENTITY_INVALID");
+  if(expectedBinding!==null&&(!promoted||v.binding_digest!==expectedBinding))fail("INFERENCE_WEIGHT_BINDING_MISMATCH");
+  return Object.freeze(v);
+}
+function bindExpectedWeight(headers,expectedBinding){
+  if(expectedBinding===undefined||expectedBinding===null)return null;
+  if(typeof expectedBinding!=="string"||!/^[a-f0-9]{64}$/.test(expectedBinding))fail("INFERENCE_WEIGHT_BINDING_INVALID");
+  headers["X-AI-Core-Expected-Weight-Binding"]=expectedBinding;return expectedBinding;
+}
 async function readJson(r,limit){
   if(!r?.ok||r.status!==200){await r?.body?.cancel?.();fail("CHAT_GATE_HTTP");}
   const chunks=[];let n=0;
@@ -74,16 +94,19 @@ async function executeChat({spec,options,fetchImpl,apiKey,transport,timeoutMs,qu
   const mode=options.chatMode==="develop"?"develop":"converse";
   const system=CHAT_SYSTEM_PROMPTS[mode];
   const body={model:spec.model_id,messages:[{role:"system",content:system},...options.messages],max_tokens:options.maxTokens,temperature:0.2,stream:typeof options.onDelta==="function",chat_template_kwargs:{enable_thinking:false}};
+  const expectedBinding=bindExpectedWeight(headers,options.expectedWeightBinding);
   const response=await fetchImpl(spec.origin+"/v1/chat/completions",{...req,method:"POST",body:JSON.stringify(body)});
+  let weightIdentity=null;
+  if(response?.ok){try{weightIdentity=readInferenceWeightIdentity(response,"qwen35",spec.model_id,expectedBinding);}catch(e){await response.body?.cancel?.();throw e;}}
   if(body.stream){
     const result=await readStream(response,spec.model_id,options.onDelta);
     if(signal.aborted)fail("CHAT_CANCELLED");
-    return {...result,model_id:spec.model_id,queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
+    return {...result,model_id:spec.model_id,...(weightIdentity?{weight_identity:weightIdentity}:{}),queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
   }
   const result=await readJson(response,2*1024*1024);
   const choice=result.choices?.[0];
   if(result.model!==spec.model_id||result.choices?.length!==1||typeof choice?.message?.content!=="string"||!choice.message.content.trim()||choice.message.tool_calls?.length||!["stop","length"].includes(choice.finish_reason))fail("CHAT_GATE_RESPONSE_INVALID");
   if(signal.aborted)fail("CHAT_CANCELLED");
-  return {content:choice.message.content,model_id:result.model,finish_reason:choice.finish_reason,queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
+  return {content:choice.message.content,model_id:result.model,...(weightIdentity?{weight_identity:weightIdentity}:{}),finish_reason:choice.finish_reason,queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
 }
-module.exports={validateChat,executeChat,CHAT_SYSTEM_PROMPTS};
+module.exports={validateChat,executeChat,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,bindExpectedWeight};
