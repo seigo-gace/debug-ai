@@ -494,6 +494,19 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
       models:Object.freeze(checks.map(({model})=>model)),identity:"MATCH",
       inference_qualified:false,lifecycle_qualified:false});
   }
+  async function readWeightStatus(model="qwen35",{signal,timeout=15000}={}){
+    const spec=model==="qwen35"?candidateGates.qwen35:model==="coder"&&qualifiedGateUrls?.coder?{origin:qualifiedGateUrls.coder,model_id:expectedGateForRole("code_scout").expected_model_id}:null;
+    if(!spec||!["qwen35","coder"].includes(model))throw new AiCoreError("CORE_WEIGHT_GATE_UNCONFIGURED","Existing model Gate is not configured");
+    if(!Number.isSafeInteger(timeout)||timeout<1||timeout>30000)throw new AiCoreError("CORE_WEIGHT_TIMEOUT_INVALID","Invalid weight readback timeout");
+    const deadline=AbortSignal.timeout(timeout),abort=signal?AbortSignal.any([signal,deadline]):deadline;
+    const response=await fetchImpl(spec.origin+"/internal/adapter/status",{method:"GET",headers:{authorization:"Bearer "+apiKey},dispatcher:transport,signal:abort,redirect:"error"});
+    if(!response?.ok||response.status!==200){await response?.body?.cancel?.();throw new AiCoreError("CORE_WEIGHT_READBACK_UNAVAILABLE","AI Core weight receipt readback unavailable",{status:response?.status??null});}
+    const chunks=[];let size=0;
+    if(!response.body)throw new AiCoreError("CORE_WEIGHT_READBACK_INVALID","Missing receipt response");
+    for await(const part of response.body){const b=Buffer.from(part);size+=b.length;if(size>32768)throw new AiCoreError("CORE_WEIGHT_READBACK_INVALID","Receipt response too large");chunks.push(b);}
+    const value=JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return require("../command-module/teaching-weight-registry.js").interpretCoreWeightStatus(value,model,spec.model_id);
+  }
   function commandModelStatus(){return Object.freeze({configured_models:Object.freeze(Object.keys(candidateGates)),inference_qualified:false,external_qualification_enabled:commandExternalQualification});}
   async function callCommandModel(model,options={}){
     const spec=Object.prototype.hasOwnProperty.call(candidateGates,model)?candidateGates[model]:null;
@@ -539,6 +552,6 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
     });
   }
   async function callPrepared(role,{system,user="",...options}={}){if(commandOnly)throw new AiCoreError("COMMAND_ONLY_ROLE_NOT_ADMITTED","Standalone command mode does not call specialist models");if(typeof system!=="string"||!system.trim())throw new AiCoreError("AI_CORE_PREPARED_SYSTEM_REQUIRED","Prepared benchmark system prompt is required",{role});return queuedCall(role,{...options,user},{preparedSystem:system});}
-  return{endpoint,dispatch_mode:dispatchMode,scout_pair_dispatch:scoutPairDispatch,runtime_route_binding:runtimeRouteBinding,local_role_route_binding:localRoleRouteBinding,endpointForRole,runtime_context_tokens:qualifiedRuntimeContext,runtime_context_qualified:qualifiedRuntimeContext!==null,prompt_cache_requested:promptCache,preflightRoleGate,preflightConfiguredGates,call,callRoleModel,callPrepared,commandModelStatus,callCommandModel,callChatModel};
+  return{endpoint,dispatch_mode:dispatchMode,scout_pair_dispatch:scoutPairDispatch,runtime_route_binding:runtimeRouteBinding,local_role_route_binding:localRoleRouteBinding,endpointForRole,runtime_context_tokens:qualifiedRuntimeContext,runtime_context_qualified:qualifiedRuntimeContext!==null,prompt_cache_requested:promptCache,preflightRoleGate,preflightConfiguredGates,call,callRoleModel,callPrepared,commandModelStatus,callCommandModel,callChatModel,readWeightStatus};
 }
 module.exports={ROLE_ALIASES,TIMEOUT_CLASS,AiCoreError,classifyTimeoutError,isTimeoutError,resolveRoleTimeoutMs,resolveEffectiveTimeoutMs,normalizeRuntimeContextTokens,resolveEffectiveMaxTokens,finiteUsage,usageTelemetry,providerTimingTelemetry,prefixHash,truncationError,runtimeControlWireUser,sampleNodeProcessResources,nodeProcessResourceObservation,expectedGateForRole,normalizeGateUrls,resolveSkillBenchmarkEndpoint,createAiCoreAdapter};
