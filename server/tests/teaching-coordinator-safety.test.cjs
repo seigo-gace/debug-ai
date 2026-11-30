@@ -130,3 +130,53 @@ test("configured teaching adapter never becomes operational student without owne
   assert.equal(studentGate(models(["qwen35_teaching"]),adapterOnly),null);
   assert.equal(studentGate(models(["qwen35"]),adapterOnly),"qwen35");
 });
+
+test("inactive history scan retains live authority across rewrite, replacement, exclusion and corruption",t=>{
+ const root=runtime(t),{hasActiveUserWork}=require("../command-module/teaching-coordinator.js");
+ const chatRoot=path.join(root,"chat"),runRoot=path.join(root,"runs");
+ fs.mkdirSync(chatRoot);fs.mkdirSync(runRoot);
+ const run=path.join(runRoot,"one.json"),chat=path.join(chatRoot,"one.json");
+ const scan=excludeChatTurn=>hasActiveUserWork({runtimeRoot:root,chatRoot,runRoot,excludeChatTurn});
+ fs.writeFileSync(run,JSON.stringify({job_status:"DONE"}));
+ fs.writeFileSync(chat,JSON.stringify({id:"chat",turns:[{id:"turn",state:"complete",teaching_coordinator:"work"}]}));
+ assert.equal(scan(),false);assert.equal(scan(),false);
+ const old=fs.statSync(chat);
+ fs.writeFileSync(chat,JSON.stringify({id:"chat",turns:[{id:"turn",state:"running",teaching_coordinator:"work"}]}));
+ fs.utimesSync(chat,old.atime,old.mtime);
+ assert.equal(scan(),true);
+ const exclusion={chat_id:"chat",turn_id:"turn",work_item_id:"work"};
+ assert.equal(scan(exclusion),false);assert.equal(scan(),true);
+ fs.unlinkSync(chat);assert.equal(scan(),false);
+ const temp=run+".tmp";fs.writeFileSync(temp,JSON.stringify({job_status:"RUNNING"}));fs.renameSync(temp,run);
+ assert.equal(scan(),true);
+ fs.writeFileSync(run,"{");assert.equal(scan(),true);
+ fs.writeFileSync(run,JSON.stringify({job_status:"DONE"}));assert.equal(scan(),false);
+ fs.unlinkSync(run);assert.equal(scan(),false);
+ fs.symlinkSync(chat,run);assert.equal(scan(),true);
+});
+test("unchanged inactive history avoids JSON rereads at 1x, 10x and 100x history",t=>{
+ const root=runtime(t),{hasActiveUserWork}=require("../command-module/teaching-coordinator.js"),{performance}=require("node:perf_hooks");
+ const originalRead=fs.readFileSync;
+ let reads=0,bytes=0,measuring=false;
+ t.mock.method(fs,"readFileSync",function(...args){
+   const value=originalRead.apply(this,args);
+   if(measuring){reads++;bytes+=Buffer.byteLength(value);}
+   return value;
+ });
+ const results=[];
+ for(const count of [10,100,1000]){
+   const chatRoot=path.join(root,"chat-"+count),runRoot=path.join(root,"runs-"+count);fs.mkdirSync(chatRoot);fs.mkdirSync(runRoot);
+   for(let i=0;i<count;i++)fs.writeFileSync(path.join(chatRoot,i+".json"),JSON.stringify({id:"c"+i,turns:[{id:"t",state:"complete",answer:"x".repeat(1024)}]}));
+   function measure(fn){
+     reads=0;bytes=0;measuring=true;const begin=performance.now();
+     try{assert.equal(fn(),false);return {reads,bytes,ms:performance.now()-begin};}finally{measuring=false;}
+   }
+   const old=()=>{for(const name of fs.readdirSync(chatRoot))if(JSON.parse(fs.readFileSync(path.join(chatRoot,name),"utf8")).turns.some(t=>t.state==="running"))return true;return false;};
+   const current=()=>hasActiveUserWork({runtimeRoot:root,chatRoot,runRoot});
+   const baseline=measure(old),cold=measure(current),warm=Array.from({length:5},()=>measure(current));
+   assert.equal(baseline.reads,count);assert.equal(cold.reads,count);assert.ok(warm.every(x=>x.reads===0&&x.bytes===0));
+   const p95=values=>values.map(x=>x.ms).sort((a,b)=>a-b)[Math.ceil(values.length*.95)-1];
+   results.push({count,baseline_reads:baseline.reads,baseline_bytes:baseline.bytes,cold_reads:cold.reads,warm_reads:Math.max(...warm.map(x=>x.reads)),warm_bytes:Math.max(...warm.map(x=>x.bytes)),baseline_ms:baseline.ms,warm_p95_ms:p95(warm)});
+ }
+ t.diagnostic("TEACHING_ACTIVE_HISTORY_METRICS "+JSON.stringify(results));
+});

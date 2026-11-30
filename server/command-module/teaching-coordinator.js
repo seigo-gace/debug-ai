@@ -607,13 +607,56 @@ class TeachingCoordinator{
   }
 }
 
+// Process-local negative cache only: neither this cache nor file metadata is
+// execution authority. Existing atomically published chat/run-state JSON is
+// still authoritative, and any changed, missing or unreadable record is checked.
+// Include ctime, inode and device so same-size rewrites, restored mtime and
+// atomic replacements cannot be mistaken for the old generation.
+const inactiveWorkCache=new Map(),MAX_INACTIVE_WORK_CACHE=20000;
+function workFileGeneration(st){
+  if(!st.isFile()||st.nlink!==1n||typeof st.ctimeNs!=="bigint"||typeof st.mtimeNs!=="bigint")return null;
+  return [st.dev,st.ino,st.size,st.mode,st.mtimeNs,st.ctimeNs].join(":");
+}
+function cacheInactiveWork(file,generation){
+  if(generation===null)return;
+  inactiveWorkCache.delete(file);
+  inactiveWorkCache.set(file,generation);
+  if(inactiveWorkCache.size>MAX_INACTIVE_WORK_CACHE)inactiveWorkCache.delete(inactiveWorkCache.keys().next().value);
+}
 function hasActiveUserWork({runtimeRoot="/app/runtime",chatRoot=path.join(runtimeRoot,"chat"),runRoot=path.join(runtimeRoot,"durable",path.dirname(require("../../orchestrator/commit-protocol.js").runStatePath("run_path_probe"))),excludeChatTurn=null}={}){
   for(const directory of [chatRoot,runRoot]){
-    if(!fs.existsSync(directory))continue;
-    let names;try{names=fs.readdirSync(directory).filter(name=>name.endsWith(".json"));}catch{return true;}
+    let names;try{names=fs.readdirSync(directory).filter(name=>name.endsWith(".json"));}catch(e){if(e.code==="ENOENT")continue;return true;}
     for(const name of names){
-      let value;try{value=JSON.parse(fs.readFileSync(path.join(directory,name),"utf8"));}catch{return true;}
-      if(value.turns?.some(turn=>turn.state==="running"&&!(directory===chatRoot&&excludeChatTurn&&value.id===excludeChatTurn.chat_id&&turn.id===excludeChatTurn.turn_id&&turn.teaching_coordinator===excludeChatTurn.work_item_id))||["RUNNING","QUEUED","RETRY_WAIT"].includes(value.job_status))return true;
+      const file=path.resolve(directory,name);
+      let fd;
+      try{
+        const before=fs.lstatSync(file,{bigint:true});
+        if(!before.isFile())return true;
+        const generation=workFileGeneration(before);
+        if(generation!==null&&inactiveWorkCache.get(file)===generation){
+          // Keep the cache bounded without favoring already deleted history.
+          cacheInactiveWork(file,generation);
+          continue;
+        }
+        inactiveWorkCache.delete(file);
+        fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+        const opened=fs.fstatSync(fd,{bigint:true});
+        if(!opened.isFile()||opened.dev!==before.dev||opened.ino!==before.ino)return true;
+        const value=JSON.parse(fs.readFileSync(fd,"utf8"));
+        const after=fs.fstatSync(fd,{bigint:true}),published=fs.lstatSync(file,{bigint:true});
+        const completeGeneration=workFileGeneration(opened);
+        if(!published.isFile()||opened.dev!==published.dev||opened.ino!==published.ino||
+           opened.size!==after.size||opened.mtimeNs!==after.mtimeNs||opened.ctimeNs!==after.ctimeNs||
+           after.size!==published.size||after.mtimeNs!==published.mtimeNs||after.ctimeNs!==published.ctimeNs)return true;
+        if(!value||typeof value!=="object"||Array.isArray(value)||(value.turns!=null&&!Array.isArray(value.turns)))return true;
+        const activeJob=["RUNNING","QUEUED","RETRY_WAIT"].includes(value.job_status);
+        const running=value.turns?.filter(turn=>turn.state==="running")||[];
+        if(activeJob||running.some(turn=>!(directory===chatRoot&&excludeChatTurn&&value.id===excludeChatTurn.chat_id&&turn.id===excludeChatTurn.turn_id&&turn.teaching_coordinator===excludeChatTurn.work_item_id)))return true;
+        // A running turn excluded for its own coordinator must never be cached
+        // as inactive for a different caller. Only known historical records qualify.
+        if(!running.length&&(Array.isArray(value.turns)||["DONE","CANCELLED","BLOCKED","FAILED"].includes(value.job_status))&&completeGeneration===generation)cacheInactiveWork(file,generation);
+      }catch{return true;}
+      finally{if(fd!==undefined)fs.closeSync(fd);}
     }
   }
   return false;
