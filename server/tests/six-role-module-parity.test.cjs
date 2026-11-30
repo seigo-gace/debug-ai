@@ -76,3 +76,20 @@ test("read-only module still validates the original role output under model swit
   const out=await getRoleModule("code_scout").execution.invokeReadOnly({aiCore,executionModel:"qwen35",role:"patch_engineer",system:"role test",user:"synthetic task",baseEvidenceIds:[],registeredEvidence:[]});
   assert.equal(calls[0][0],"code_scout");assert.equal(calls[0][1],"qwen35");assert.equal(out.validated_output.unknowns[0],"source not available");
 });
+
+test("promoted Qwen plan binding is enforced on direct and read-only role calls",async()=>{
+  const identity={schema:"gace.ai-core.inference-weight/v1",gate_model:"qwen35",model_id:"Qwen/Qwen3.5-4B",status:"PROMOTED_VERIFIED",binding_digest:"1".repeat(64),gguf_sha256:"2".repeat(64),base_gguf_sha256:"3".repeat(64),promotion_receipt_digest:"4".repeat(64),backend_instance_sha256:"5".repeat(64)};
+  const calls=[];let returned=identity;
+  const aiCore={callRoleModel:async(role,model,options)=>{calls.push({role,model,options});return {weight_identity:returned,content:JSON.stringify({relevant_files:[],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:["source not available"]})};}};
+  const unit=getRoleModule("code_scout").execution;
+  const input={aiCore,executionModel:"qwen35",expectedWeightIdentity:identity,system:"role test",user:"synthetic task",baseEvidenceIds:[],registeredEvidence:[]};
+  await unit.invokeDirect(input);
+  await unit.invokeReadOnly(input);
+  assert.equal(calls.length,2);
+  for(const call of calls)assert.equal(call.options.expectedWeightBinding,identity.binding_digest);
+  returned={...identity,binding_digest:"6".repeat(64)};
+  await assert.rejects(unit.invokeDirect(input),/INFERENCE_WEIGHT_BINDING_MISMATCH/);
+  returned=undefined;
+  await assert.rejects(unit.invokeDirect(input),/INFERENCE_WEIGHT_IDENTITY_INVALID/);
+  assert.throws(()=>unit.invokeDirect({...input,executionModel:"coder"}),/ROLE_WEIGHT_BINDING_INVALID/);
+});

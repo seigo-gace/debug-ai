@@ -9,12 +9,23 @@ const {getRoleRuntimeBudget}=require("../control/role-runtime-budgets.js");
 const {runRoleWithReadOnlyTools}=require("../control/tool-loop.js");
 const {WORK_ITEM_ENVELOPE}=require("../control/invocation-compiler.js");
 
-function bindModel(aiCore,role,model="legacy"){
+const {validateInferenceWeightIdentity}=require("../adapters/chat-model-gate.js");
+
+function bindModel(aiCore,role,model="legacy",expectedWeightIdentity=null){
+  if(expectedWeightIdentity!==null){
+    if(model!=="qwen35"||expectedWeightIdentity.status!=="PROMOTED_VERIFIED")throw new Error("ROLE_WEIGHT_BINDING_INVALID");
+    validateInferenceWeightIdentity(expectedWeightIdentity,model,expectedWeightIdentity.model_id,expectedWeightIdentity.binding_digest);
+  }
   if(model==="legacy")return aiCore;
   if(!["coder","qwen35","qwen35_teaching"].includes(model)||typeof aiCore?.callRoleModel!=="function")throw new Error("ROLE_MODEL_NOT_ADMITTED");
   return Object.freeze({...aiCore,call:(id,options)=>{
     if(id!==role)throw new Error("ROLE_MODEL_BINDING_MISMATCH");
-    return aiCore.callRoleModel(id,model,options);
+    if(expectedWeightIdentity===null)return aiCore.callRoleModel(id,model,options);
+    if(options?.expectedWeightBinding!=null&&options.expectedWeightBinding!==expectedWeightIdentity.binding_digest)throw new Error("ROLE_WEIGHT_BINDING_MISMATCH");
+    return Promise.resolve(aiCore.callRoleModel(id,model,{...options,expectedWeightBinding:expectedWeightIdentity.binding_digest})).then(result=>{
+      validateInferenceWeightIdentity(result?.weight_identity,model,expectedWeightIdentity.model_id,expectedWeightIdentity.binding_digest);
+      return result;
+    });
   }});
 }
 function roleModule(role){
@@ -23,11 +34,11 @@ function roleModule(role){
   const budget=getRoleRuntimeBudget(role);
   const execution=Object.freeze({
     // Keep the current verified Tool, Evidence, Skill, progress and budget owner.
-    invokeReadOnly:options=>runRoleWithReadOnlyTools({...options,aiCore:bindModel(options.aiCore,role,options.executionModel),role}),
+    invokeReadOnly:options=>runRoleWithReadOnlyTools({...options,aiCore:bindModel(options.aiCore,role,options.executionModel,options.expectedWeightIdentity),role}),
     // Existing adapter owns the single slot. Queue time must not consume the
     // separately qualified turn allowance; their sum is bounded by the existing
     // role wall budget. No additional dispatch slot or output allowance.
-    invokeDirect:({aiCore,system,user,signal=null,executionModel="legacy"})=>bindModel(aiCore,role,executionModel).call(role,{
+    invokeDirect:({aiCore,system,user,signal=null,executionModel="legacy",expectedWeightIdentity=null})=>bindModel(aiCore,role,executionModel,expectedWeightIdentity).call(role,{
       system,user,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,
       outputEnvelope:WORK_ITEM_ENVELOPE,
       queueTimeoutMs:Math.max(1,budget.tool_loop_wall_ms-budget.turn_timeout_ms),
