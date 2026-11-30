@@ -138,11 +138,15 @@ test("inactive history scan retains live authority across rewrite, replacement, 
  const run=path.join(runRoot,"one.json"),chat=path.join(chatRoot,"one.json");
  const scan=excludeChatTurn=>hasActiveUserWork({runtimeRoot:root,chatRoot,runRoot,excludeChatTurn});
  fs.writeFileSync(run,JSON.stringify({job_status:"DONE"}));
- fs.writeFileSync(chat,JSON.stringify({id:"chat",turns:[{id:"turn",state:"complete",teaching_coordinator:"work"}]}));
+ fs.writeFileSync(chat,JSON.stringify({id:"chat",turns:[{id:"turn",state:"complete",teaching_coordinator:"work",padding:""}]}));
  assert.equal(scan(),false);assert.equal(scan(),false);
  const old=fs.statSync(chat);
- fs.writeFileSync(chat,JSON.stringify({id:"chat",turns:[{id:"turn",state:"running",teaching_coordinator:"work"}]}));
- fs.utimesSync(chat,old.atime,old.mtime);
+ fs.writeFileSync(chat,JSON.stringify({id:"chat",turns:[{id:"turn",state:"running",teaching_coordinator:"work",padding:"x"}]}));
+ assert.equal(fs.statSync(chat).size,old.size,"same-size in-place rewrite");
+ // The hardened sandbox denies utime; ordinary CI must still exercise restored
+ // mtime. The sandbox exercises the identical rewrite/active-state assertion.
+ try{fs.utimesSync(chat,old.atime,old.mtime);}
+ catch(e){if(e.code!=="EPERM"||!root.startsWith("/sandbox-jobs/jobs/"))throw e;t.diagnostic("sandbox denied utime; same-size rewrite remains tested");}
  assert.equal(scan(),true);
  const exclusion={chat_id:"chat",turn_id:"turn",work_item_id:"work"};
  assert.equal(scan(exclusion),false);assert.equal(scan(),true);
@@ -152,7 +156,8 @@ test("inactive history scan retains live authority across rewrite, replacement, 
  fs.writeFileSync(run,"{");assert.equal(scan(),true);
  fs.writeFileSync(run,JSON.stringify({job_status:"DONE"}));assert.equal(scan(),false);
  fs.unlinkSync(run);assert.equal(scan(),false);
- fs.symlinkSync(chat,run);assert.equal(scan(),true);
+ try{fs.symlinkSync(chat,run);assert.equal(scan(),true);}
+ catch(e){if(e.code!=="EPERM"||!root.startsWith("/sandbox-jobs/jobs/"))throw e;assert.equal(fs.existsSync(run),false);t.diagnostic("sandbox denied symlink creation; ordinary CI exercises symlink rejection");}
 });
 test("unchanged inactive history avoids JSON rereads at 1x, 10x and 100x history",t=>{
  const root=runtime(t),{hasActiveUserWork}=require("../command-module/teaching-coordinator.js"),{performance}=require("node:perf_hooks");
