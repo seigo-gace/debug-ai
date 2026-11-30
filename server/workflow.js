@@ -1607,11 +1607,15 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const results=[];
     for(const runId of [...pendingAutoRunIds]){
       if(results.length>=maxRuns)break;
-      const live=authority.loadDurable(runId,{allowMissing:true});
-      if(!live||live.manifest.cancellation!==null||live.manifest.policy_refs?.archive_receipt_ref||live.manifest.workflow_input_refs?.auto_teacher_recovery_result){pendingAutoRunIds.delete(runId);continue;}
-      if(!["DONE","BLOCKED","FAILED"].includes(live.state.job_status)||activeRuns.has(runId))continue;
+      // Rotate before readback so an unreadable pending run cannot starve
+      // other runs. Preserve its pending entry until authoritative resolution.
       pendingAutoRunIds.delete(runId);pendingAutoRunIds.add(runId);
-      try{results.push({run_id:runId,result:await processAutoTeachingNeed(runId)});}catch(error){results.push({run_id:runId,error:String(error?.code||error?.message||"AUTO_TEACHER_PROCESSING_FAILED").split(":")[0].slice(0,100)});}
+      try{
+        const live=authority.loadDurable(runId,{allowMissing:true});
+        if(!live||live.manifest.cancellation!==null||live.manifest.policy_refs?.archive_receipt_ref||live.manifest.workflow_input_refs?.auto_teacher_recovery_result){pendingAutoRunIds.delete(runId);continue;}
+        if(!["DONE","BLOCKED","FAILED"].includes(live.state.job_status)||activeRuns.has(runId))continue;
+        results.push({run_id:runId,result:await processAutoTeachingNeed(runId)});
+      }catch(error){results.push({run_id:runId,error:String(error?.code||error?.message||"AUTO_TEACHER_PROCESSING_FAILED").split(":")[0].slice(0,100)});}
     }
     return results;
   }

@@ -436,3 +436,32 @@ test("selected Local Reviewer executes the existing read-only verification on th
  await assert.rejects(w.patchCandidate({runId:accepted.run_id,repo,selectedPaths:["a.js"]}),/READ_ONLY/);
  const replay=await w.startAnalysis(input,internal);assert.equal(replay.run_id,accepted.run_id);assert.equal(checks,1);
 });
+
+test("AUTO pending readback failure preserves its run without starving independent entries",async()=>{
+  const runIds=["run_auto_unreadable","run_auto_cancelled"],readbacks=[];
+  let recoveryPhase=true,unreadable=true;
+  const authority={
+    durableEnabled:()=>true,
+    inspectDurableRuns:()=>({recoverable:[],incompatible:[],terminal:runIds.map(run_id=>({
+      run_id,reason:"BLOCKED",manifest:{workflow_input_refs:{auto_teacher_need:"fixture-ref"},policy_refs:{}}
+    }))}),
+    loadDurable(runId){
+      if(recoveryPhase)throw Object.assign(new Error("fixture startup readback"),{code:"FIXTURE_STARTUP_READBACK"});
+      readbacks.push(runId);
+      if(runId===runIds[0]&&unreadable)throw Object.assign(new Error("fixture damaged record"),{code:"FIXTURE_DURABLE_READBACK"});
+      if(runId===runIds[0])return null;
+      return {manifest:{cancellation:{reason:"fixture"},policy_refs:{},workflow_input_refs:{}},state:{job_status:"CANCELLED"}};
+    }
+  };
+  const workflow=createWorkflow({aiCore:{call:async()=>assert.fail("unexpected model call")},authority,
+    autoTeachingProcessor:async()=>assert.fail("unexpected teacher call")});
+  await workflow.recoverStartup();
+  assert.equal(workflow.pendingAutoTeachingCount(),2);
+  recoveryPhase=false;
+  assert.deepEqual(await workflow.processPendingAutoTeaching(),[{run_id:runIds[0],error:"FIXTURE_DURABLE_READBACK"}]);
+  assert.deepEqual(readbacks,runIds);
+  assert.equal(workflow.pendingAutoTeachingCount(),1);
+  unreadable=false;
+  assert.deepEqual(await workflow.processPendingAutoTeaching(),[]);
+  assert.equal(workflow.pendingAutoTeachingCount(),0);
+});
