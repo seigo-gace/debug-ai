@@ -629,7 +629,7 @@ function createCoreReconciliationAdapter(aiCore){
   };
 }
 function createAutoTeachingProcessor({aiCore,runtimeRoot,teachingBudgets,tgserver,authorization=readTeachingAuthorization()}={}){
-  if(!authorization||!teachingBudgets||typeof aiCore?.readTeacherCoverage!=="function")return null;
+  if(typeof aiCore?.readTeacherCoverage!=="function")return null;
   return async need=>{
     // Only the digest is transmitted to the authenticated Core owner.
     // The teacher receives a pre-existing synthetic topic, never repository data.
@@ -658,6 +658,7 @@ function createAutoTeachingProcessor({aiCore,runtimeRoot,teachingBudgets,tgserve
       if(JSON.stringify(guidance).length>64000)fail("TEACHING_AUTO_GUIDANCE_TOO_LARGE");
       return {status:"KB_GUIDANCE_AVAILABLE",coverage:projection,guidance,external_dispatch:"NOT_REQUESTED"};
     }
+    if(!authorization||!teachingBudgets)return {status:"TEACHER_AUTHORIZATION_REQUIRED",coverage:projection,external_dispatch:"NOT_REQUESTED"};
     const {runTeaching,testSyntheticCode}=require("./teaching.js");
     const {persistTeachingCandidate}=require("./teaching-kb-store.js");
     const coordinator=new TeachingCoordinator({root:path.join(runtimeRoot,"teaching-coordinator"),legacyRoot:runtimeRoot,...authorization,

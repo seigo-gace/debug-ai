@@ -134,3 +134,17 @@ test("v1 state migrates without resetting cumulative spend",t=>{
   v.schema="debugai.teaching-coordinator/v1";delete v.writer_generation;delete v.writer_incarnation;writeJson(p,v);
   const next=create(root);next.initialize();assert.equal(next.state.schema,"debugai.teaching-coordinator/v3");assert.equal(next.state.ledger.spent_usd,0.04);assert.equal(next.state.writer_generation,1);next.release();
 });
+
+
+test("AUTO uses exact KB guidance without paid teacher authorization",async()=>{
+  const {createAutoTeachingProcessor}=require("../command-module/teaching-coordinator.js");
+  const need={schema:"debugai.auto-teacher-need/v1",need_digest:"a".repeat(64),run_id:"fixture-run",execution_epoch:1,input_digest:"b".repeat(64),reason:"OBSERVED_LOCAL_TOOL_NO_PROGRESS"};
+  const coverage={schema:"gace.kb.auto-coverage/v1",need_digest:need.need_digest,decision:"COVERED",topic:"architecture",asset_refs:["asset-1"],evidence_sha256:"c".repeat(64),owner_id:"fixture-owner",expires_at:Math.floor(Date.now()/1000)+3600};
+  const aiCore={readTeacherCoverage:async digest=>{assert.equal(digest,need.need_digest);return coverage;},callCommandModel:async()=>{assert.fail("unexpected paid call");}};
+  const run=createAutoTeachingProcessor({aiCore,authorization:null,tgserver:{search:async()=>[{message:{id:"asset-1",lesson:"fixture"}}]}});
+  const result=await run(need);assert.equal(result.status,"KB_GUIDANCE_AVAILABLE");assert.equal(result.external_dispatch,"NOT_REQUESTED");assert.equal(result.guidance[0].asset_ref,"asset-1");
+  const missing=createAutoTeachingProcessor({aiCore,authorization:null,tgserver:{search:async()=>[{id:"different"}]}});
+  assert.equal((await missing(need)).status,"KB_COVERED_LOCAL_REUSE_REQUIRED");
+  coverage.decision="TEACHER_REQUIRED";coverage.asset_refs=[];
+  assert.equal((await run(need)).status,"TEACHER_AUTHORIZATION_REQUIRED");
+});
