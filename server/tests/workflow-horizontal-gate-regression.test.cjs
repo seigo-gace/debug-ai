@@ -16,7 +16,8 @@ test("Diagnoser full-flow continuation has a strict off-by-default gate",()=>{
   assert.match(source,/makeRoleWorkItemContinuePending/);
   assert.match(source,/isRoleWorkItemPending\(error\?\.code\)/);
   assert.match(source,/isWorkItemPending\?priorRetries:priorRetries\+1/);
-  assert.match(source,/Promise\.allSettled\(\[scout\("code_scout"/);
+  assert.match(source,/Promise\.allSettled\(\[!readOnly\|\|researchRoles\.includes\("code_scout"\)\?scout\("code_scout"/);
+  assert.match(source,/!readOnly\?scout\("causal_scout",CAUSAL_SCOUT_OUTPUT_POLICY\):null/);
   assert.match(source,/enableHorizontalCodeScout/);
   assert.match(source,/enableHorizontalCausalScout/);
   assert.match(source,/enableHorizontalPatchEngineer/);

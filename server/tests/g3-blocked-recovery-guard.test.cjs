@@ -24,15 +24,17 @@ test("generation/step mismatch rejects recovery before durable mutation",async()
 test("qualified timeout proposes one epoch-fenced causal-only rearm while retaining failure evidence",async()=>{
   const {makeDurableWorkflowStage}=require("../control/durable-workflow-stage.js");
   const record=makeDurableWorkflowStage({runId:"run_fixture",key:"last_execution_failure",payload:{code:"AI_CORE_TIMEOUT",role:"causal_scout",failed_at:123}});
+  const {makeDurableAnalysisInput}=require("../control/durable-workflow-input.js");
+  const input=makeDurableAnalysisInput({runId:"run_fixture",rawRequest:"diagnose the recorded timeout"});
   let proposed=null;
   const authority={
     durableEnabled:()=>true,
     loadDurable:()=>({state:{job_status:"BLOCKED",generation:3},manifest:{
       cancellation:null,policy_refs:{},
       workflow_cursor:{step_id:"CAUSAL_SCOUT",step_phase:"BLOCKED"},
-      workflow_input_refs:{last_execution_failure:record.path,analysis_input:"existing-unmodified-input"}
+      workflow_input_refs:{last_execution_failure:record.path,analysis_input:input.path}
     }}),
-    readDurableRecord:()=>record.record,
+    readDurableRecord:(ref)=>{if(ref===record.path)return record.record;if(ref===input.path)return input.record;throw new Error("UNEXPECTED_RECORD_READ");},
     bumpDurableEpoch:async p=>{proposed=p;throw new Error("TEST_STOP_BEFORE_MUTATION");}
   };
   await assert.rejects(workflow(authority).resumeAnalysis({runId:"run_fixture",recovery:{
