@@ -483,7 +483,13 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     await authority.commitDurable({runId,manifestPatch:{job:{status:"RUNNING"},workflow_input_refs:{[key]:made.path},workflow_cursor:{step_id:nextStep,step_phase:stepPhase,step_input_ref:stepInputRef||made.path,step_result_ref:null,active_role_execution_id:activeRoleExecutionId}},runStatePatch:{job_status:"RUNNING"},immutableRecords:[{path:made.path,record:made.record}]});
     return made;
   }
-  function loadStageRef(runId,key){const {manifest}=authority.loadDurable(runId),ref=manifest.workflow_input_refs?.[key];return typeof ref==="string"&&ref?loadDurableWorkflowStage({authority,recordPath:ref,expectedKey:key}):null;}
+  function loadStageRef(runId,key){
+    const {manifest}=authority.loadDurable(runId),ref=manifest.workflow_input_refs?.[key];
+    if(typeof ref!=="string"||!ref)return null;
+    const loaded=loadDurableWorkflowStage({authority,recordPath:ref,expectedKey:key});
+    if(loaded.record.run_id!==runId)throw new Error("DURABLE_STAGE_RUN_BINDING_MISMATCH");
+    return {...loaded,path:ref};
+  }
   function durableResearchEvidence(roleResult){const out=[];for(const effectId of roleResult?.effect_refs||[]){const result=authority.readDurableRecord(toolResultPath(effectId),{expectedSchema:"debugai.tool-result/v1",allowMissing:true});if(!result)throw new Error(`DURABLE_EFFECT_RESULT_MISSING:${effectId}`);assertToolResultIntegrity(result);out.push({evidence_id:result.evidence_id,tool:result.tool,data:result.data,integrity:result.integrity});}return out;}
   function failClosedRecoveryError(error){return /(?:INCOMPATIBLE|MISMATCH|DIGEST|CORRUPT|SECURITY|FORBIDDEN|CANCELLED|EPOCH_FENCED|GENERATION_CONFLICT|INPUT_REF_MISSING)/i.test(String(error?.code||error?.message||error));}
   async function recordExecutionFailure(runId,error){
