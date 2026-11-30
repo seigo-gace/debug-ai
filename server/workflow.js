@@ -1040,8 +1040,21 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     for(const entry of [...(context.scout_tool_evidence||[]),...(diagnosis.tool_evidence||[])]){
       if(entry.tool==="source.read"){assertToolResultIntegrity({schema:"debugai.tool-result/v1",status:"OK",...entry});remember(entry.data);}
     }
-    const proposed=[...new Set((analysis.scouts||[]).flatMap(s=>Array.isArray(s?.relevant_files)?s.relevant_files:[]))];
+    let proposed=[...new Set((analysis.scouts||[]).flatMap(s=>Array.isArray(s?.relevant_files)?s.relevant_files:[]))];
     const excluded=new Set((analysis.scouts||[]).flatMap(s=>Array.isArray(s?.excluded_files)?s.excluded_files:[]));
+    // An empty Scout proposal cannot authorize a checkout-wide change.
+    // Recover only a single explicitly named existing source whose initial
+    // bytes are cited by the reviewed active diagnosis. All existing path,
+    // snapshot, candidate, Sandbox and approval checks still apply.
+    if(!proposed.length){
+      const named=[...new Set(String(analysis.requirement_input?.raw_request||"").match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php)\b/g)||[])];
+      const active=(analysis.diagnosis?.hypotheses||[]).filter(h=>h?.status==="HYPOTHESIS");
+      if(named.length===1&&active.length===1){
+        const rel=named[0],refs=new Set(active[0].evidence_refs||[]);
+        const observed=(context.local_records||[]).some(record=>record.source_type==="LOCAL_RUNTIME"&&record.payload?.kind==="initial_source"&&record.payload.value?.path===rel&&source.get(rel)===record.payload.value.sha256&&refs.has(record.evidence_id));
+        if(observed&&!excluded.has(rel))proposed=[rel];
+      }
+    }
     if(!proposed.length)throw new Error("CHAT_PATCH_SOURCE_SCOPE_UNRESOLVED");
     for(const rel of proposed){
       if(typeof rel!=="string"||excluded.has(rel)||blockedReadPath(rel))throw new Error("CHAT_PATCH_SOURCE_SCOPE_UNRESOLVED");

@@ -510,3 +510,70 @@ test("independent research dispatches only the selected Causal Scout combination
   const n=calls.length;assert.equal((await workflow.startAnalysis(input,internal)).run_id,accepted.run_id);assert.equal(calls.length,n);
  }
 });
+
+
+test("independent mutation recovers one explicitly named, diagnosed source without a Scout path; ambiguous or unsupported scope stays blocked",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js");
+ const {DurableFileIO}=require("../../orchestrator/durable-file-io.js");
+ const {RuntimeEvidenceStore}=require("../runtime-evidence.js");
+ const crypto=require("node:crypto"),root=fs.mkdtempSync(path.join(os.tmpdir(),"dq-explicit-patch-scope-"));
+ const repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ fs.writeFileSync(path.join(repo,"b.js"),"module.exports=0;\n");
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});
+ t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ const patchService=new PatchService({runtimeRoot,repoPolicy:policy}),runtimeEvidence=new RuntimeEvidenceStore(runtimeRoot);
+ const calls=[],checked=[];
+ let mode="supported";
+ const aiCore={local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["qwen35","coder"]}),call:async()=>assert.fail("legacy route"),callRoleModel:async(role,opts)=>{
+  calls.push(role);
+  const p=JSON.parse(opts.user);
+  let content;
+  if(role==="code_scout")content={relevant_files:[],call_path:[],contract_mismatch:null,excluded_files:mode==="excluded"?["a.js"]:[],unknowns:[]};
+  else if(role==="causal_scout")content={claims:[{type:"UNKNOWN",statement:"No extra causal observation"}]};
+  else if(role==="researcher")content={research_status:"INSUFFICIENT_EVIDENCE",answer:"No additional evidence",evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:"test/v1"};
+  else if(role==="diagnoser"){
+   const source=p.localEvidence.find(r=>r.payload?.kind==="initial_source"&&r.payload.value?.path==="a.js");
+   assert.ok(source);
+   const refs=mode==="unsupported"?[p.localEvidence.find(r=>r.payload?.kind==="fixture_observation").evidence_id]:[source.evidence_id];
+   content={diagnosis_status:"HYPOTHESES_RETAINED",hypotheses:[{id:"H1",status:"HYPOTHESIS",statement:"The module exports the wrong value",evidence_refs:refs,counter_evidence_refs:[],falsification_condition:"Observe the requested value in the original source"}],confirmed_root_cause:null,unsupported_claims:[]};
+  }else if(role==="patch_engineer")content={operations:[{type:"replace",path:"a.js",old:"42",new:"43"}],summary:"Correct exported value"};
+  else assert.fail("unexpected role "+role);
+  return {content:JSON.stringify(content)};
+ }};
+ const w=createWorkflow({authority,repoPolicy:policy,aiCore,patchService,runtimeEvidence,repositorySnapshot:()=>"git_scope_fixture",
+   externalReview:{hypothesis:async()=>({provider:"fixture",json:{verdict:"PASS"}})},
+   sandboxVerification:{collect:async()=>({status:"FINAL_INVALID",checks:[]}),collectCandidate:async candidate=>{
+    checked.push(candidate.id);
+    return {status:"FINAL_VALID",checks:[],patch_candidate_id:candidate.id,patch_candidate_hash:candidate.candidate_hash};
+   }}});
+ const roles=["code_scout","causal_scout","researcher","diagnoser","local_reviewer","patch_engineer"];
+ for(const [scenario,rawRequest] of [["supported","Correct a.js to export 43"],["ambiguous","Correct a.js or b.js to export 43"],["unsupported","Correct a.js to export 43"],["excluded","Correct a.js to export 43"]]){
+  mode=scenario;
+  const origin={chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()};
+  const candidate={disposition:"PLAN",expected_decision:"repair",action_plan:["inspect","repair","verify"],model_selection:{roles,policy:"necessary"},tool_selection:"existing",correction:"candidate only",verification:"Sandbox",completion_criteria:"verified and approved",evidence_refs:[],unknowns:[]};
+  const internal={chatOrigin:origin,commandMode:"QWEN_ONLY",commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:Date.now()+60000,candidate}};
+  const input={repo,rawRequest,localEvidence:[{kind:"fixture_observation",value:"A user reports a wrong value"}],executionProfile:"QWEN_CODER"};
+  const accepted=await w.startAnalysis(input,internal);
+  for(let i=0;i<400;i++){
+   const status=w.status(accepted.run_id);
+   if(status.durable.job_status==="DONE"&&!status.durable.active_in_process)break;
+   await new Promise(r=>setTimeout(r,10));
+  }
+  const status=w.status(accepted.run_id);
+  assert.equal(status.durable.job_status,"DONE",JSON.stringify(status.durable));
+  const result=await w.continueChatPatch(accepted.run_id);
+  assert.ok(result,JSON.stringify(status));
+  if(scenario==="supported"){
+   assert.equal(result.status,"WAITING_APPROVAL");
+   assert.equal(result.patch_applied,false);
+   assert.deepEqual(patchService.load(result.candidate_id).files,["a.js"]);
+   assert.equal(w.chatPatchPreview({runId:accepted.run_id,chatOrigin:origin}).candidate_hash,result.candidate_hash);
+   assert.equal(checked.length,1);
+  }else assert.equal(result.status,"CHAT_PATCH_SOURCE_SCOPE_UNRESOLVED");
+  assert.equal(fs.readFileSync(path.join(repo,"a.js"),"utf8"),"module.exports=42;\n");
+  assert.equal(fs.readFileSync(path.join(repo,"b.js"),"utf8"),"module.exports=0;\n");
+ }
+ assert.equal(calls.filter(x=>x==="patch_engineer").length,1);
+ assert.equal(checked.length,1);
+});
