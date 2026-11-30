@@ -70,22 +70,27 @@ function compactHistoricalResult(entry){
   }
   return Object.freeze({round:entry.round,tool:entry.tool,status:"ERROR",error_code:String(result.error_code||"TOOL_ERROR").slice(0,80)});
 }
-function partitionToolHistory(observations,{recentFull=CONTEXT_COMPRESSION_POLICY.recent_tool_results_full,retainedHistoricalRefs=CONTEXT_COMPRESSION_POLICY.retained_historical_refs}={}){
+function assertRecentFull(recentFull){
   if(!Number.isInteger(recentFull)||recentFull<1)throw new Error("CONTEXT_RECENT_TOOL_RESULTS_INVALID");
-  if(!Number.isInteger(retainedHistoricalRefs)||retainedHistoricalRefs<0)throw new Error("CONTEXT_HISTORICAL_REFS_INVALID");
-  const entries=flattenObservations(observations),split=Math.max(0,entries.length-recentFull);
-  const historicalAll=entries.slice(0,split),recent=entries.slice(split);
-  const retained=retainedHistoricalRefs===0?[]:historicalAll.slice(-retainedHistoricalRefs);
+}
+function partitionEntries(entries,recentFull,retainedHistoricalRefs){
+  const split=Math.max(0,entries.length-recentFull);
+  const recent=entries.slice(split);
+  const retained=entries.slice(Math.max(0,split-retainedHistoricalRefs),split);
   return Object.freeze({
-    recent:Object.freeze([...recent]),
+    recent:Object.freeze(recent),
     historical:Object.freeze(retained.map(compactHistoricalResult)),
-    historical_total:historicalAll.length,
-    historical_refs_omitted:Math.max(0,historicalAll.length-retained.length),
+    historical_total:split,
+    historical_refs_omitted:Math.max(0,split-retained.length),
     total_results:entries.length
   });
 }
-function compressedHistorySummary(observations,options={}){
-  const partition=partitionToolHistory(observations,options);
+function partitionToolHistory(observations,{recentFull=CONTEXT_COMPRESSION_POLICY.recent_tool_results_full,retainedHistoricalRefs=CONTEXT_COMPRESSION_POLICY.retained_historical_refs}={}){
+  assertRecentFull(recentFull);
+  if(!Number.isInteger(retainedHistoricalRefs)||retainedHistoricalRefs<0)throw new Error("CONTEXT_HISTORICAL_REFS_INVALID");
+  return partitionEntries(flattenObservations(observations),recentFull,retainedHistoricalRefs);
+}
+function summaryFromPartition(partition){
   return Object.freeze({
     schema:"debugai.compressed-tool-history/v1",
     policy:Object.freeze({...CONTEXT_COMPRESSION_POLICY}),
@@ -96,4 +101,19 @@ function compressedHistorySummary(observations,options={}){
   });
 }
 
-module.exports={CONTEXT_COMPRESSION_POLICY,finiteNumber,shouldCompactFromTelemetry,compactScalar,structuralHints,flattenObservations,compactHistoricalResult,partitionToolHistory,compressedHistorySummary};
+function compressedHistorySummary(observations,options={}){
+  return summaryFromPartition(partitionToolHistory(observations,options));
+}
+// All three prompt views derive from one invocation-local observation snapshot.
+// Required evidence and default compressed history must remain independent of
+// the expanded detail window; the canonical durable observations are unchanged.
+function observationHistoryView(observations,{recentFull=CONTEXT_COMPRESSION_POLICY.recent_tool_results_full}={}){
+  assertRecentFull(recentFull);
+  const entries=flattenObservations(observations);
+  const requiredFull=CONTEXT_COMPRESSION_POLICY.recent_tool_results_full;
+  const required=partitionEntries(entries,requiredFull,CONTEXT_COMPRESSION_POLICY.retained_historical_refs);
+  const recent=recentFull===requiredFull?required.recent:Object.freeze(entries.slice(-recentFull));
+  return Object.freeze({recent,requiredRecent:required.recent,compressedHistory:summaryFromPartition(required)});
+}
+
+module.exports={CONTEXT_COMPRESSION_POLICY,finiteNumber,shouldCompactFromTelemetry,compactScalar,structuralHints,flattenObservations,compactHistoricalResult,partitionToolHistory,compressedHistorySummary,observationHistoryView};

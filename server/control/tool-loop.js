@@ -8,7 +8,7 @@ const {getRoleRuntimeBudget}=require("./role-runtime-budgets.js");
 const {createProgressController}=require("./progress-controller.js");
 const {makeEvidenceProjection}=require("./evidence-projection.js");
 const {buildActiveEvidenceWindow}=require("./active-evidence-window.js");
-const {CONTEXT_COMPRESSION_POLICY,shouldCompactFromTelemetry,partitionToolHistory,compressedHistorySummary}=require("./context-compression.js");
+const {CONTEXT_COMPRESSION_POLICY,shouldCompactFromTelemetry,observationHistoryView}=require("./context-compression.js");
 
 const TOOL_OBSERVATION_MAX_EXCERPT_CHARS=2400;
 const TOOL_OBSERVATION_MAX_ITEMS=12;
@@ -43,10 +43,9 @@ async function callHook(hooks,name,payload){const fn=hooks?.[name];if(typeof fn!
 function observationPromptView(observations,{telemetry=null,contextLimitTokens=null}={}){
   const autoCompact=shouldCompactFromTelemetry(telemetry,{contextLimitTokens});
   const detailLimit=autoCompact?CONTEXT_COMPRESSION_POLICY.recent_tool_results_full:TOOL_OBSERVATION_MAX_ITEMS;
-  const partition=partitionToolHistory(observations,{recentFull:detailLimit});
-  const requiredPartition=partitionToolHistory(observations,{recentFull:CONTEXT_COMPRESSION_POLICY.recent_tool_results_full});
+  const history=observationHistoryView(observations,{recentFull:detailLimit});
   const projections=[],toolErrors=[];
-  for(const entry of partition.recent){
+  for(const entry of history.recent){
     const result=entry?.result,tool=String(entry?.tool||"");
     if(result?.status==="OK"){
       assertToolResultIntegrity(result);
@@ -54,9 +53,9 @@ function observationPromptView(observations,{telemetry=null,contextLimitTokens=n
       projections.push(makeEvidenceProjection({parentEvidenceId:result.evidence_id,parentDigest:result.integrity.result_sha256,evidenceKind:`TOOL_RESULT:${tool||"UNKNOWN"}`,source:tool||null,content,maxExcerptChars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS,provenanceStatus:"VERIFIED",applicabilityStatus:"UNKNOWN",executionStatus:"EXECUTED",observedOutcome:"UNKNOWN",claimSupportStatus:"UNKNOWN",projectionCompleteness:truncated?"PARTIAL":"COMPLETE",omittedCount:truncated?1:0,omissionReason:truncated?"BOUNDED_TOOL_OBSERVATION":null}));
     }else if(result?.status==="ERROR")toolErrors.push({round:Number(entry?.round||0),tool:tool||"UNKNOWN",status:"ERROR",error_code:String(result.error_code||"TOOL_ERROR").slice(0,80)});
   }
-  const requiredEvidenceIds=requiredPartition.recent.map(entry=>entry?.result).filter(result=>result?.status==="OK").map(result=>String(result.evidence_id||"")).filter(Boolean);
+  const requiredEvidenceIds=history.requiredRecent.map(entry=>entry?.result).filter(result=>result?.status==="OK").map(result=>String(result.evidence_id||"")).filter(Boolean);
   const evidenceWindow=buildActiveEvidenceWindow(projections,{requiredEvidenceIds,maxItems:TOOL_OBSERVATION_MAX_ITEMS,maxChars:TOOL_OBSERVATION_MAX_CHARS});
-  return Object.freeze({schema:"debugai.tool-observation-window/v2",evidence_window:evidenceWindow,compressed_history:compressedHistorySummary(observations),tool_errors:Object.freeze(toolErrors)});
+  return Object.freeze({schema:"debugai.tool-observation-window/v2",evidence_window:evidenceWindow,compressed_history:history.compressedHistory,tool_errors:Object.freeze(toolErrors)});
 }
 function withObservations(baseUser,observations,options={}){return observations.length?`${baseUser}${TOOL_OBSERVATION_MARKER}${JSON.stringify(observationPromptView(observations,options))}`:baseUser;}
 function numericTelemetry(value){return typeof value==="number"&&Number.isFinite(value)?value:null;}
