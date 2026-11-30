@@ -62,3 +62,37 @@ test("export snapshot is requalified, semantic duplicates do not multiply traini
  assert.equal(first.training_execution_authorized,false);
  fs.writeFileSync(accepted,"not-json\n");assert.throws(()=>exportRows(root,accepted),/TEACHING_DISTILL_ACCEPTED_CORRUPT/);assert.equal(fs.readFileSync(accepted,"utf8"),"not-json\n");
 });
+
+test("export warm reads are incremental; changed candidates and explicit audit reread originals",t=>{
+ const {exportRows}=require("../command-module/teaching-kb-export-distill.cjs"),root=fs.mkdtempSync(path.join(os.tmpdir(),"distill-incremental-"));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const dir=path.join(root,"teaching-kb","candidates");fs.mkdirSync(dir,{recursive:true});
+ const accepted=path.join(root,"accepted.jsonl"),one=path.join(dir,"a.json"),two=path.join(dir,"b.json");
+ fs.writeFileSync(one,JSON.stringify(passRecord));fs.writeFileSync(two,JSON.stringify(secondRecord));
+ exportRows(root,accepted);exportRows(root,accepted);
+ const originalOpen=fs.openSync,reads=[];
+ fs.openSync=function(file,flags,...rest){
+   if([one,two,accepted].includes(file)&&flags===(fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW))reads.push(file);
+   return originalOpen.call(this,file,flags,...rest);
+ };
+ try{
+   const warm=exportRows(root,accepted);
+   assert.deepEqual(reads,[]);assert.equal(warm.candidate_snapshot.rows,1);
+   fs.writeFileSync(two,JSON.stringify({...secondRecord,evidence_binding:null}));
+   const changed=exportRows(root,accepted);
+   assert.deepEqual(reads,[two]);assert.equal(changed.rejected.length,1);
+   assert.equal(changed.candidate_snapshot.sha256,warm.candidate_snapshot.sha256);
+   reads.length=0;
+   const audit=exportRows(root,accepted,{fullAudit:true});
+   assert.ok(reads.includes(one)&&reads.includes(two)&&reads.includes(accepted));
+   assert.deepEqual(audit,changed);
+   fs.writeFileSync(accepted,"not-json\n");
+   assert.throws(()=>exportRows(root,accepted),/TEACHING_DISTILL_ACCEPTED_CORRUPT/);
+ }finally{fs.openSync=originalOpen;}
+});
+test("candidate classification returns the exact qualified row without rebuilding",()=>{
+ const expected=buildTeacherRow(passRecord,{split:"sft"});
+ assert.deepEqual(classifyRecord(passRecord,{includeRow:true}),{eligible:true,split:"sft",reason:null,row:expected});
+ assert.deepEqual(classifyRecord(passRecord),{eligible:true,split:"sft",reason:null});
+ assert.equal(classifyRecord({...passRecord,evidence_binding:null},{includeRow:true}).row,undefined);
+});

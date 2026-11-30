@@ -85,10 +85,10 @@ function buildTeacherRow(record,{split}={}){
     provenance:"interactive_teaching_kb",normalized_string_fields:["tool_selection","verification","completion_criteria"],
     independent_check:recovery?"TEACHER_CORRECTION_BOUND":"SANDBOX_BOUND"};
 }
-function classifyRecord(record){
+function classifyRecord(record,{includeRow=false}={}){
   try{requireRecord(record);}catch(e){return {eligible:false,split:null,reason:e.code||"TEACHING_DISTILL_RECORD_INVALID"};}
   if(record.training_eligible===true&&record.verdict==="TEACHER_PASS"&&record.verification==="SANDBOX_PASS"){
-    try{buildTeacherRow(record,{split:"sft"});return {eligible:true,split:"sft",reason:null};}catch(e){return {eligible:false,split:"sft",reason:e.code||String(e.message)};}
+    try{const row=buildTeacherRow(record,{split:"sft"});return {eligible:true,split:"sft",reason:null,...(includeRow?{row}:{})};}catch(e){return {eligible:false,split:"sft",reason:e.code||String(e.message)};}
   }
   if(record.verdict==="REVISE_REQUIRED"&&record.teacher_review?.verdict==="REVISE"&&record.teacher_review?.correction){
     return {eligible:false,split:"review",reason:"TEACHING_DISTILL_RECOVERY_UNVERIFIED"};
