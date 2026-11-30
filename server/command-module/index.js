@@ -200,7 +200,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
       let response;
       const system=standalone?(peer?STANDALONE_PEER_SYSTEM:STANDALONE_SYSTEM):(peer?PEER_SYSTEM:SYSTEM);
       const user=JSON.stringify(peer?{task:input,student_candidate:peer}:{task:input});
-      const provenance=()=>standalone?{model_id:typeof response?.model_id==="string"?response.model_id:null,prompt_digest:contentHash({system,user})}:{};
+      const provenance=()=>standalone?{model_id:typeof response?.model_id==="string"?response.model_id:null,prompt_digest:contentHash({system,user}),...(response?.teacher_receipt?{teacher_receipt:response.teacher_receipt}:{} )}:{};
       try{
         response=await aiCore.callCommandModel(model,{
           system,user,

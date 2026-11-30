@@ -58,6 +58,27 @@ function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dat
   if(!Number.isSafeInteger(deadlineAt)||deadlineAt<=Date.now())reject("COMMAND_DEADLINE_EXPIRED");
   if(signal?.aborted)reject("COMMAND_CANCELLED");
 }
+function validateTeacherReceipt(value,effectId,{generation=null,requireSettled=false}={}){
+  const ident=v=>typeof v==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,191}$/.test(v);
+  const hash=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
+  const units=v=>Number.isSafeInteger(v)&&v>=0;
+  if(!value||typeof value!=="object"||Array.isArray(value)||Object.keys(value).sort().join(",")!=="charge_units,effect_id,execution_id,generation,maximum_units,origin,receipt_digest,schema,state"||
+    value.schema!=="gace.ai-core.teacher-receipt/v1"||value.effect_id!==effectId||!ident(effectId)||!ident(value.execution_id)||
+    !["chat","coordinator","teacher"].includes(value.origin)||!["RESERVED","DISPATCHED","UNKNOWN","SETTLED"].includes(value.state)||
+    !units(value.maximum_units)||value.maximum_units===0||
+    !(value.generation===null||ident(value.generation))||!(value.receipt_digest===null||hash(value.receipt_digest))||
+    !(value.charge_units===null||units(value.charge_units)))reject("COMMAND_TEACHER_RECEIPT_INVALID");
+  if(value.state==="SETTLED"&&(!ident(value.generation)||!hash(value.receipt_digest)||!units(value.charge_units)))reject("COMMAND_TEACHER_RECEIPT_INVALID");
+  if(requireSettled&&(value.state!=="SETTLED"||value.generation!==generation||value.charge_units>value.maximum_units))reject("COMMAND_TEACHER_RECEIPT_INVALID");
+  return Object.freeze({...value});
+}
+async function readTeacherReceipt({spec,effectId,fetchImpl,apiKey,transport,signal,timeoutMs=15000}={}){
+  if(!spec||typeof effectId!=="string"||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,191}$/.test(effectId)||!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000)reject("COMMAND_TEACHER_RECEIPT_REQUEST_INVALID");
+  const deadline=AbortSignal.timeout(timeoutMs),abort=signal?AbortSignal.any([signal,deadline]):deadline;
+  const response=await fetchImpl(spec.origin+"/internal/teacher/receipt",{method:"GET",headers:{authorization:"Bearer "+apiKey,"X-AI-Core-Effect-Id":effectId},dispatcher:transport,signal:abort,redirect:"error"});
+  if(!response?.ok||response.status!==200){await response?.body?.cancel?.();reject("COMMAND_TEACHER_RECEIPT_UNAVAILABLE",{status:response?.status??null});}
+  return validateTeacherReceipt(await boundedJson(response,16384),effectId);
+}
 function number(value){return typeof value==="number"&&Number.isFinite(value)&&value>=0?value:null;}
 async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transport,timeoutMs,externalQualification,queueWaitMs=0}){
   validateRequest(model,spec,options,externalQualification);
@@ -98,11 +119,12 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     if(abort.aborted||Date.now()>=deadlineAt)reject(signal?.aborted?"COMMAND_CANCELLED":"COMMAND_DEADLINE_EXPIRED");
     if(envelope.model!==spec.model_id)reject("COMMAND_GATE_RESPONSE_MODEL_MISMATCH");
     if(!Array.isArray(envelope.choices)||envelope.choices.length!==1)reject("COMMAND_GATE_RESPONSE_INVALID");
+    const teacherReceipt=model==="deepseek"&&options.effectId?validateTeacherReceipt(envelope.teacher_receipt,options.effectId,{generation:envelope.id,requireSettled:true}):null;
     const choice=envelope.choices[0],content=choice?.message?.content,usage=envelope.usage;
     const elapsed=Math.max(0,Math.floor(performance.now()-started));
-    const telemetry={queue_wait_ms:queueWaitMs,upstream_request_wall_ms:elapsed,role_wall_ms:queueWaitMs+elapsed,prompt_tokens:number(usage?.prompt_tokens),completion_tokens:number(usage?.completion_tokens),total_tokens:number(usage?.total_tokens),cost:number(usage?.cost)};
+    const telemetry={queue_wait_ms:queueWaitMs,upstream_request_wall_ms:elapsed,role_wall_ms:queueWaitMs+elapsed,prompt_tokens:number(usage?.prompt_tokens),completion_tokens:number(usage?.completion_tokens),total_tokens:number(usage?.total_tokens),cost:teacherReceipt?teacherReceipt.charge_units/1e12:number(usage?.cost)};
     if(choice?.finish_reason!=="stop"||typeof content!=="string"||!content.trim()||choice?.message?.tool_calls?.length)reject("COMMAND_GATE_INCOMPLETE_RESPONSE",{telemetry});
-    return {content,model_id:spec.model_id,telemetry,...(model==="deepseek"&&options.effectId?{effect_id:options.effectId,provider_generation:typeof envelope.id==="string"?envelope.id:null}:{}),...(weightIdentity?{weight_identity:weightIdentity}:{})};
+    return {content,model_id:spec.model_id,telemetry,...(model==="deepseek"&&options.effectId?{effect_id:options.effectId,provider_generation:typeof envelope.id==="string"?envelope.id:null,teacher_receipt:teacherReceipt}:{}),...(weightIdentity?{weight_identity:weightIdentity}:{})};
   }catch(error){
     // No automatic retry after a paid/ambiguous request, and no upstream
     // response body, credentials or raw reasoning exposed to the caller.
@@ -110,4 +132,4 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     reject(signal?.aborted?"COMMAND_CANCELLED":deadlineSignal.aborted?"COMMAND_DEADLINE_EXPIRED":"COMMAND_GATE_TRANSPORT_FAILED",{dispatch_started:dispatched});
   }
 }
-module.exports={QWEN_MODEL,normalizeCommandModelGates,validateRequest,executeCommandModel};
+module.exports={QWEN_MODEL,normalizeCommandModelGates,validateRequest,executeCommandModel,validateTeacherReceipt,readTeacherReceipt};

@@ -441,6 +441,7 @@ class TeachingCoordinator{
     if(stage.model===PAID_MODEL){
       const r=l.reservations.find(x=>x.id===prior.reservation_id);
       if(r?.status!=="RESERVED")fail("TEACHING_PAID_RESERVATION_INVALID");
+      if(stage.teacher_receipt){const receipt=stage.teacher_receipt;if(receipt.effect_id!==r.id||receipt.state!=="SETTLED"||receipt.generation!==stage.provider_generation||!equalCost(receipt.charge_units/1e12,stage.cost))fail("TEACHING_PAID_RECONCILIATION_INVALID");r.core_execution_id=receipt.execution_id;r.core_generation=receipt.generation;r.receipt_id=receipt.receipt_digest;}
       if(stage.state==="failed"&&stage.dispatch_started===false&&(!costKnown||stage.cost===0)){
         r.status="NOT_DISPATCHED";r.cost_usd=0;costKnown=true;
       }else if(costKnown){
@@ -458,6 +459,17 @@ class TeachingCoordinator{
     item.checkpoint.updated_at=new Date(this.now()).toISOString();this.save();
     if(l.cost_status==="UNKNOWN")fail("TEACHING_COST_UNKNOWN");
     if(l.budget_violation)fail("TEACHING_PAID_RESERVE_EXCEEDED");
+  }
+  async reconcileOutstanding(){
+    this.assertWriter();
+    if(typeof this.reconciliationAdapter!=="function")return [];
+    const pending=this.state.ledger.reservations.filter(r=>["UNKNOWN","AMBIGUOUS_KNOWN_COST"].includes(r.status)&&!r.receipt_id);
+    const results=[];
+    for(const r of pending){
+      try{await this.reconcilePaidReservation(r.id,"ai-core:teacher:"+r.id);results.push({reservation_id:r.id,status:"ACCOUNTING_RECONCILED"});}
+      catch(error){results.push({reservation_id:r.id,status:"UNRESOLVED",code:safeError(error)});}
+    }
+    return results;
   }
   async reconcilePaidReservation(reservationId,evidenceRef){
     this.assertWriter();
@@ -577,4 +589,13 @@ function hasActiveUserWork({runtimeRoot="/app/runtime",chatRoot=path.join(runtim
   return false;
 }
 
-module.exports={SCHEMA,TeachingCoordinator,discoverLegacyStatuses,hasActiveUserWork,validateState,resumePacket,readTeachingAuthorization};
+function createCoreReconciliationAdapter(aiCore){
+  if(typeof aiCore?.readTeacherReceipt!=="function")return null;
+  return async ({reservation,evidence_ref})=>{
+    if(evidence_ref!=="ai-core:teacher:"+reservation.id)fail("TEACHING_PAID_RECONCILIATION_INVALID");
+    const receipt=await aiCore.readTeacherReceipt(reservation.id);
+    if(receipt?.state!=="SETTLED"||receipt.effect_id!==reservation.id||!Number.isSafeInteger(receipt.charge_units)||receipt.charge_units<0)fail("TEACHING_PAID_RECEIPT_UNRESOLVED");
+    return {schema:"debugai.teaching-paid-reconciliation/v1",reservation_id:reservation.id,evidence_ref,receipt_id:receipt.receipt_digest,outcome:"CHARGED",cost_usd:receipt.charge_units/1e12};
+  };
+}
+module.exports={SCHEMA,TeachingCoordinator,createCoreReconciliationAdapter,discoverLegacyStatuses,hasActiveUserWork,validateState,resumePacket,readTeachingAuthorization};

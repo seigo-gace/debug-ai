@@ -6,7 +6,7 @@ const {createAiCoreAdapter}=require("../adapters/ai-core.js");
 const {runTeaching,testSyntheticCode,canTeach,studentGate}=require("./teaching.js");
 const {persistTeachingCandidate}=require("./teaching-kb-store.js");
 const {readWeightManifest}=require("./teaching-weight-registry.js");
-const {TeachingCoordinator,hasActiveUserWork,readTeachingAuthorization}=require("./teaching-coordinator.js");
+const {TeachingCoordinator,hasActiveUserWork,readTeachingAuthorization,createCoreReconciliationAdapter}=require("./teaching-coordinator.js");
 
 const TEACHING_QWEN_MODEL="qwen35_teaching";
 function fail(code){const error=new Error(code);error.code=code;throw error;}
@@ -31,7 +31,7 @@ if(!Number.isSafeInteger(budgets[gate])||budgets[gate]<1)fail("TEACHING_CONFIG_I
 
 const tgserver=process.env.DEBUG_AI_TGSERVER_URL?require("../adapters/tgserver.js").createTgserverAdapter():null;
 const coordinator=new TeachingCoordinator({
-  root,legacyRoot:path.dirname(root),authorizedBudgetUsd,paidCallReserveUsd,
+  root,legacyRoot:path.dirname(root),authorizedBudgetUsd,paidCallReserveUsd,reconciliationAdapter:createCoreReconciliationAdapter(aiCore),
   activeWork:()=>hasActiveUserWork({runtimeRoot:path.dirname(root)}),
   runTopic:({topic,deadlineAt,resume,priorFeedback,onStage})=>runTeaching({
     aiCore,topic,deadlineAt,resume,priorFeedback,onStage,maxTokensByModel:budgets,
@@ -42,7 +42,7 @@ const coordinator=new TeachingCoordinator({
 });
 
 async function main(){
-  try{coordinator.initialize();await coordinator.runUntilBlocked();}
+  try{coordinator.initialize();await coordinator.reconcileOutstanding();await coordinator.runUntilBlocked();}
   finally{coordinator.release();}
 }
 main().catch(error=>{process.stderr.write((/^[A-Z0-9_]{1,100}$/.test(error?.code||"")?error.code:"TEACHING_COORDINATOR_FAILED")+"\n");process.exitCode=1;});

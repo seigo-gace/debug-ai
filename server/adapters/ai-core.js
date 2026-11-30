@@ -4,7 +4,7 @@ const {performance}=require("node:perf_hooks");
 const {validateChat,executeChat,readInferenceWeightIdentity,bindExpectedWeight}=require("./chat-model-gate.js");
 const {Agent,fetch:undiciFetch}=require("undici");
 const {ROLES}=require("../roles.js");
-const {normalizeCommandModelGates,validateRequest:validateCommandModelRequest,executeCommandModel}=require("./command-model-gate.js");
+const {normalizeCommandModelGates,validateRequest:validateCommandModelRequest,executeCommandModel,readTeacherReceipt:readCoreTeacherReceipt}=require("./command-model-gate.js");
 const {compileInvocation}=require("../control/invocation-compiler.js");
 const {assessInputReservation,resolveCounterTarget}=require("../control/input-token-shadow.js");
 const {OUTPUT_HEADROOM_TOKENS,getModelOutputHardCeilingForRole}=require("../control/model-profiles.js");
@@ -519,6 +519,9 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
     const value=JSON.parse(Buffer.concat(chunks).toString("utf8"));
     return require("../command-module/teaching-weight-registry.js").interpretCoreWeightStatus(value,model,spec.model_id);
   }
+  async function readTeacherReceipt(effectId,options={}){
+    return readCoreTeacherReceipt({spec:candidateGates.deepseek,effectId,fetchImpl,apiKey,transport,signal:options.signal,timeoutMs:options.timeoutMs??15000});
+  }
   function commandModelStatus(){return Object.freeze({configured_models:Object.freeze(Object.keys(candidateGates)),inference_qualified:false,external_qualification_enabled:commandExternalQualification});}
   async function callCommandModel(model,options={}){
     const spec=Object.prototype.hasOwnProperty.call(candidateGates,model)?candidateGates[model]:null;
@@ -558,12 +561,12 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
         const now=Date.now(),roleTimeoutMs=resolveEffectiveTimeoutMs(id,timeoutMs,{...opts,now});
         const deadlineAt=now+roleTimeoutMs;
         meta.observe?.({phase:"UPSTREAM_WAIT",dispatch_attempt:1});
-        const out=await executeCommandModel({model,spec,options:{system:invocation.system,user:runtimeControlWireUser(opts.user??"",opts.toolBudgetFinalRound),maxTokens,deadlineAt,signal:opts.signal,dataClass:"LOCAL_ONLY"},fetchImpl,apiKey,transport,timeoutMs:roleTimeoutMs,externalQualification:false,queueWaitMs:meta.queueWaitMs});
+        const out=await executeCommandModel({model,spec,options:{system:invocation.system,user:runtimeControlWireUser(opts.user??"",opts.toolBudgetFinalRound),maxTokens,deadlineAt,signal:opts.signal,dataClass:"LOCAL_ONLY",expectedWeightBinding:opts.expectedWeightBinding},fetchImpl,apiKey,transport,timeoutMs:roleTimeoutMs,externalQualification:false,queueWaitMs:meta.queueWaitMs});
         return {...out,role:id,alias:ROLES[id].alias,model:spec.model_id,thinking:false,provider:"ai-core-command-gate",attempts:1,control_plane:{selected_skill_ids:[...invocation.selected_skill_ids],skill_selection_mode:invocation.skill_selection_mode,role_contract_version:invocation.role_contract_version,output_schema:invocation.output_schema,guardrail_profile:invocation.guardrail_profile,max_tokens:maxTokens,requested_max_tokens:budget.requested_max_tokens,context_limited:maxTokens<budget.requested_max_tokens,tool_budget_final_round:opts.toolBudgetFinalRound===true}};
       }
     });
   }
   async function callPrepared(role,{system,user="",...options}={}){if(commandOnly)throw new AiCoreError("COMMAND_ONLY_ROLE_NOT_ADMITTED","Standalone command mode does not call specialist models");if(typeof system!=="string"||!system.trim())throw new AiCoreError("AI_CORE_PREPARED_SYSTEM_REQUIRED","Prepared benchmark system prompt is required",{role});return queuedCall(role,{...options,user},{preparedSystem:system});}
-  return{endpoint,dispatch_mode:dispatchMode,scout_pair_dispatch:scoutPairDispatch,runtime_route_binding:runtimeRouteBinding,local_role_route_binding:localRoleRouteBinding,endpointForRole,runtime_context_tokens:qualifiedRuntimeContext,runtime_context_qualified:qualifiedRuntimeContext!==null,prompt_cache_requested:promptCache,preflightRoleGate,preflightConfiguredGates,call,callRoleModel,callPrepared,commandModelStatus,callCommandModel,callChatModel,readWeightStatus};
+  return{endpoint,dispatch_mode:dispatchMode,scout_pair_dispatch:scoutPairDispatch,runtime_route_binding:runtimeRouteBinding,local_role_route_binding:localRoleRouteBinding,endpointForRole,runtime_context_tokens:qualifiedRuntimeContext,runtime_context_qualified:qualifiedRuntimeContext!==null,prompt_cache_requested:promptCache,preflightRoleGate,preflightConfiguredGates,call,callRoleModel,callPrepared,commandModelStatus,callCommandModel,callChatModel,readWeightStatus,readTeacherReceipt};
 }
 module.exports={ROLE_ALIASES,TIMEOUT_CLASS,AiCoreError,classifyTimeoutError,isTimeoutError,resolveRoleTimeoutMs,resolveEffectiveTimeoutMs,normalizeRuntimeContextTokens,resolveEffectiveMaxTokens,finiteUsage,usageTelemetry,providerTimingTelemetry,prefixHash,truncationError,runtimeControlWireUser,sampleNodeProcessResources,nodeProcessResourceObservation,expectedGateForRole,normalizeGateUrls,resolveSkillBenchmarkEndpoint,createAiCoreAdapter};

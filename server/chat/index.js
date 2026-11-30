@@ -2,7 +2,7 @@
 const fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypto");
 const {teachingTopics,selectTopic,canTeach,testSyntheticCode,runTeaching}=require("../command-module/teaching.js");
 const {persistTeachingCandidate}=require("../command-module/teaching-kb-store.js");
-const {TeachingCoordinator,hasActiveUserWork,readTeachingAuthorization}=require("../command-module/teaching-coordinator.js");
+const {TeachingCoordinator,hasActiveUserWork,readTeachingAuthorization,createCoreReconciliationAdapter}=require("../command-module/teaching-coordinator.js");
 const {runDevelopTurn}=require("./develop-lane.js");
 const turnMode=t=>t.mode==="teaching"?"teaching":(t.interaction_mode==="develop"||t.mode==="develop")?"develop":"converse";
 const MAX_BODY=128*1024,ID=/^[a-f0-9-]{36}$/;
@@ -138,10 +138,10 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
         if(active)error("CHAT_BUSY",409);
         const controller=new AbortController();let coordinator=null,binding=null;
         if(mode==="teaching"){
-          coordinator=new TeachingCoordinator({root:path.join(runtimeRoot,"teaching-coordinator"),legacyRoot:runtimeRoot,...teachingAuthorization,perTopicDeadlineMs:600000,
+          coordinator=new TeachingCoordinator({root:path.join(runtimeRoot,"teaching-coordinator"),legacyRoot:runtimeRoot,...teachingAuthorization,perTopicDeadlineMs:600000,reconciliationAdapter:createCoreReconciliationAdapter(aiCore),
             activeWork:()=>hasActiveUserWork({runtimeRoot,chatRoot:dir,excludeChatTurn:binding}),
             runTopic:({topic,deadlineAt,signal,resume,priorFeedback,onStage})=>runTeaching({aiCore,topic,deadlineAt,signal,resume,priorFeedback,onStage,maxTokensByModel:teachingBudgets,evidenceBound:true,maxReviews:4,repairFormat:true,persistKb:payload=>persistTeachingCandidate({runtimeRoot,tgserver:teachingTg,batchId:null,chatId:item.id,topic:payload.topic,result:payload.result}),sandbox:teachingSandbox||((code,{executionUnit})=>testSyntheticCode(code,{runtimeRoot,executionUnit}))})});
-          try{coordinator.initialize();binding=coordinator.bindInteractiveTurn({chatId:item.id,turnId:input.turn_id,topic:input.topic});}
+          try{coordinator.initialize();await coordinator.reconcileOutstanding();binding=coordinator.bindInteractiveTurn({chatId:item.id,turnId:input.turn_id,topic:input.topic});}
           catch(e){coordinator.release();e.status=e.code==="TEACHING_COORDINATOR_ALREADY_RUNNING"||e.code==="TEACHING_TOPIC_NOT_ELIGIBLE"||e.code==="TEACHING_INTERACTIVE_REPLAY"?409:503;throw e;}
         }
         active={id:item.id,turnId:input.turn_id,controller,preview:""};
