@@ -525,8 +525,9 @@ test("independent mutation recovers one explicitly named, diagnosed source witho
  const patchService=new PatchService({runtimeRoot,repoPolicy:policy}),runtimeEvidence=new RuntimeEvidenceStore(runtimeRoot);
  const calls=[],checked=[];
  let mode="supported";
- const aiCore={local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["qwen35","coder"]}),call:async()=>assert.fail("legacy route"),callRoleModel:async(role,opts)=>{
+ const aiCore={local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["qwen35","coder"]}),call:async()=>assert.fail("legacy route"),callRoleModel:async(role,model,opts)=>{
   calls.push(role);
+  assert.equal(model,["code_scout","patch_engineer"].includes(role)?"coder":"qwen35");
   const p=JSON.parse(opts.user);
   let content;
   if(role==="code_scout")content={relevant_files:[],call_path:[],contract_mismatch:null,excluded_files:mode==="excluded"?["a.js"]:[],unknowns:[]};
