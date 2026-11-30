@@ -36,7 +36,7 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
       try{
         const status=observed||await workflow.status(meta.run_id);
         meta.workflow_state=status.state??meta.workflow_state;meta.job_status=status.durable?.job_status??null;
-        if(status.chat_execution)Object.assign(meta,status.chat_execution);
+        if(status.chat_execution){Object.assign(meta,status.chat_execution);if(!status.chat_execution.patch_continuation)delete meta.patch_continuation;}else delete meta.patch_continuation;
         if(status.auto_assessment)meta.auto_assessment=status.auto_assessment;else delete meta.auto_assessment;
         if(status.read_only_research)meta.read_only_research=status.read_only_research;else delete meta.read_only_research;
         if(status.read_only_verification)meta.read_only_verification=status.read_only_verification;else delete meta.read_only_verification;
@@ -73,6 +73,22 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
       if(req.method==="GET"&&p==="/chat/api"){
         const items=fs.readdirSync(dir).filter(n=>n.endsWith(".json")&&ID.test(n.slice(0,-5))).map(n=>{const {id,title,updated_at,archived}=read(n.slice(0,-5));return {id,title,updated_at,archived:!!archived};}).sort((a,b)=>b.updated_at.localeCompare(a.updated_at));
         json(res,200,{items,active:active?.id||null,teaching:{available:canTeach(aiCore)&&teachingBudgets!==null&&teachingAuthorization!==null,topics:teachingTopics()},development:{targets:targets()}});return true;
+      }
+      const patchRoute=/^\/chat\/api\/([a-f0-9-]{36})\/turn\/([a-f0-9-]{36})\/patch$/.exec(p);
+      if(patchRoute&&["GET","POST"].includes(req.method)){
+        const item=read(patchRoute[1]),turn=item.turns.find(t=>t.id===patchRoute[2]);
+        if(!turn||turnMode(turn)!=="develop"||!turn.development_target||item.archived)error("CHAT_PATCH_TURN_DENIED",404);
+        if(typeof workflow?.findChatAnalysis!=="function"||typeof workflow?.chatPatchPreview!=="function"||typeof workflow?.approveChatPatch!=="function")error("CHAT_PATCH_WORKFLOW_UNAVAILABLE",503);
+        const origin={chat_id:item.id,turn_id:turn.id};
+        const linked=await workflow.findChatAnalysis(origin);
+        if(!linked?.run_id)error("CHAT_PATCH_RUN_NOT_FOUND",404);
+        if(req.method==="GET"){json(res,200,{run_id:linked.run_id,candidate:await workflow.chatPatchPreview({runId:linked.run_id,chatOrigin:origin})});return true;}
+        const input=await body(req);
+        if(!input||Object.keys(input).sort().join("|")!=="candidate_hash|candidate_id|decision"||input.decision!=="approve"||typeof input.candidate_id!=="string"||! /^[a-f0-9]{64}$/.test(input.candidate_hash||""))error("CHAT_PATCH_APPROVAL_INVALID");
+        // Reuse the authenticated owner, origin and exact existing run/candidate.
+        // No generic management API or caller-supplied repository is exposed.
+        const result=await workflow.approveChatPatch({runId:linked.run_id,chatOrigin:origin,candidateId:input.candidate_id,candidateHash:input.candidate_hash});
+        json(res,200,result);return true;
       }
       const match=/^\/chat\/api\/([a-f0-9-]{36})$/.exec(p);
       if(req.method==="GET"&&match){
