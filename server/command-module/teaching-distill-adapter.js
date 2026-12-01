@@ -148,11 +148,11 @@ function caseEvaluationInput(packet,rubric){
     new Set(rubric.criteria.map(c=>c.id)).size===rubric.criteria.length,"CASE_EVAL_RUBRIC_INVALID");
   return {source,initial,revision,b,model};
 }
-async function evaluateCaseTeacherCandidate({packet,rubric,aiCore,readRubric,recordEvidence,readEvidence=null,readOnly=false,readFailure=false}={}){
+async function evaluateCaseTeacherCandidate({packet,rubric,aiCore,readRubric,recordEvidence,readEvidence=null,readOnly=false,readFailure=false,admitEvaluation=null}={}){
   const {source,revision,b}=caseEvaluationInput(packet,rubric);
   requireCase(aiCore&&aiCore.dispatch_mode==="model_gates"&&typeof aiCore.preflightRoleGate==="function"&&
     typeof aiCore.readTeacherReceipt==="function"&&typeof readRubric==="function"&&typeof recordEvidence==="function"&&
-    (readEvidence===null||typeof readEvidence==="function")&&typeof readOnly==="boolean"&&typeof readFailure==="boolean"&&(!readFailure||readOnly),
+    (readEvidence===null||typeof readEvidence==="function")&&typeof readOnly==="boolean"&&typeof readFailure==="boolean"&&(!readFailure||readOnly)&&(admitEvaluation===null||typeof admitEvaluation==="function"),
     "CASE_EVAL_OWNER_NOT_CONNECTED");
   requireCase(contentHash(await readRubric(source.review_sha256))===contentHash(rubric),"CASE_EVAL_RUBRIC_CHANGED");
   const receipt=await aiCore.readTeacherReceipt(b.case_teacher_effect_id);
@@ -195,6 +195,7 @@ async function evaluateCaseTeacherCandidate({packet,rubric,aiCore,readRubric,rec
     out=require("../control/role-output-validator.js").parseAndValidateRoleOutput(role,e.review,{availableEvidenceIds:evidenceIds(records),strictEvidenceRefs:true});
     reviewerModel=e.reviewer_model;
   }else{
+  requireCase(admitEvaluation===null||await admitEvaluation()===true,"CASE_EVAL_USER_WORK_ACTIVE");
   const preflight=await aiCore.preflightRoleGate(role);
   requireCase(preflight?.role===role&&preflight?.model==="ministral"&&preflight.identity==="MATCH","CASE_EVAL_REVIEWER_IDENTITY_INVALID");
   const call=await runRoleWithReadOnlyTools({aiCore,role,toolRuntime:null,baseEvidenceIds:evidenceIds(records),

@@ -146,3 +146,14 @@ test("re-coached candidate verifies its distinct settled round and parent accoun
   const badRevision=hashed({...old,binding:{...revised.binding,recoach:{...lineage,feedback_digest:"0".repeat(64)}}},"result_digest");
   await assert.rejects(()=>evaluateCaseTeacherCandidate({...f,packet:hashed({...base,revision:badRevision},"candidate_digest")}),/TEACHER_BINDING/);
 });
+
+
+test("new automatic evaluation yields to existing user work but cached result remains readable",async()=>{
+  const f=fixture();
+  await assert.rejects(()=>evaluateCaseTeacherCandidate({...f,admitEvaluation:async()=>false}),/USER_WORK_ACTIVE/);
+  assert.equal(f.saved.length,0);
+  const first=await evaluateCaseTeacherCandidate({...f,admitEvaluation:async()=>true});
+  const cached={evidence:f.saved[0],evidence_sha256:contentHash(f.saved[0])};
+  f.aiCore.call=async()=>{throw Error("unexpected inference");};
+  assert.deepEqual(await evaluateCaseTeacherCandidate({...f,readEvidence:async()=>cached,admitEvaluation:async()=>false}),first);
+});

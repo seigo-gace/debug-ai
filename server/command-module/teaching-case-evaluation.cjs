@@ -19,8 +19,10 @@ async function main(){
     commandModelGates:JSON.parse(process.env.DEBUG_AI_COMMAND_MODEL_GATES||"{}"),
     commandExternalQualification:false,maxTransportTimeoutAttempts:1,requireRuntimeContextQualification:true
   });
+  const runtimeRoot=process.env.DEBUG_AI_RUNTIME_ROOT||"/app/runtime";
+  const {hasActiveUserWork}=require("./teaching-coordinator.js");
   const proof=await evaluateAndPersistCaseTeacherCandidate({
-    runtimeRoot:process.env.DEBUG_AI_RUNTIME_ROOT||"/app/runtime",packet,rubric,aiCore,
+    runtimeRoot,packet,rubric,aiCore,admitEvaluation:()=>!hasActiveUserWork({runtimeRoot}),
     readRubric:async()=>rubric,readOnly:mode!=="evaluate",readFailure:mode==="read-failure"
   });
   // Only the verification receipt, not private KB content or model output.
