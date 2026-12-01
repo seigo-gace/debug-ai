@@ -208,3 +208,25 @@ test("KB coverage teaching records a teacher-free baseline and then student revi
  assert.equal(again.reused_stages[0].phase,"student_baseline");
  assert.equal(again.cost_usd,0.002);
 });
+
+
+test("checkpointed teacher-free code answer recovers missing baseline Sandbox before any paid call",async()=>{
+ const {contentHash}=require("../../orchestrator/durable-contracts.js");
+ const {resumePacket}=require("../command-module/teaching-coordinator.js");
+ const baseline={...student,verification:"SANDBOX_PENDING"};
+ const stage={phase:"student_baseline",state:"complete",model:"qwen35",model_id:QWEN_MODEL,output:baseline,cost:null};
+ const resume=resumePacket({id:"fixture",checkpoint:{stages:[stage]}});
+ const ai=core([teacher,baseline,review("PASS")]);let calls=0;const events=[];
+ const sandbox=async(code,{executionUnit})=>{
+   if(++calls===1)assert.equal(ai.calls.length,0);
+   return {job_id:"fixture-"+calls,pass:true,code:0,timed_out:false,action:"package.test",candidate_snapshot_digest:"a".repeat(64),candidate_sha256:crypto.createHash("sha256").update(code).digest("hex"),execution_unit_digest:contentHash(executionUnit),...teachingSandboxContract()};
+ };
+ const result=await runTeaching(opts(ai,"javascript",{resume,studentFirst:true,evidenceBound:true,sandbox,onStage:s=>events.push(s)}));
+ assert.equal(calls,2);assert.deepEqual(ai.calls.map(x=>x.model),["deepseek","qwen35","deepseek"]);
+ assert.equal(result.baseline_sandbox.stage_digest,contentHash(stage));
+ assert.equal(result.baseline_sandbox.receipt.verified_assertion_count,9);
+ assert.equal(events.filter(s=>s.phase==="sandbox_baseline"&&s.state==="complete").length,1);
+ assert.equal(events.some(s=>s.phase==="student_baseline"),false);
+ assert.deepEqual(Object.keys(JSON.parse(ai.calls[0].user)),["task"]);
+ assert.equal(JSON.parse(ai.calls[1].user).initial_student_verification.pass,true);
+});

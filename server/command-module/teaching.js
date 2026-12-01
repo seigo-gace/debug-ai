@@ -160,17 +160,20 @@ async function runTeaching({aiCore,topic,deadlineAt,signal,maxTokensByModel,onSt
       }
     }else if(!savedTeaching){
       baseline=await model(gate,"student_baseline",studentSystem+" 教師の説明・模範回答・採点結果を見ず、課題だけから自力で解答する。",{task:lesson.task},studentFields);
-      if(lesson.code&&evidenceBound){
-        const stage=stages.at(-1);
-        const unit=createExecutionUnit({topic,revision:1,model:stage.model,modelId:stage.model_id,answer:baseline,weight:readWeightManifest()});
-        checkSignal(signal,deadlineAt);
-        onStage({phase:"sandbox_baseline",state:"running",model:"sandbox"});
-        const receipt=await sandbox(baseline.code,{executionUnit:unit});
-        baselineSandbox={stage_digest:contentHash(stage),execution_unit:unit,receipt,receipt_digest:contentHash(receipt??null)};
-        if(!validBaselineSandbox(baselineSandbox,{topic,stage}))fail("TEACHING_BASELINE_SANDBOX_INVALID");
-        emit({phase:"sandbox_baseline",state:"complete",model:"sandbox",output:baselineSandbox});
-        checkSignal(signal,deadlineAt);
-      }
+    }
+    // A crash after the local answer was checkpointed but before the Sandbox
+    // receipt must not skip independent baseline verification or repeat the
+    // student inference. Recover only the missing pre-teacher step.
+    if(baseline&&lesson.code&&evidenceBound&&!baselineSandbox&&!savedTeaching){
+      const stage=reused.find(s=>/^student_baseline(?:_format_repair)?$/.test(s.phase))?.stage||stages.at(-1);
+      const unit=createExecutionUnit({topic,revision:1,model:stage.model,modelId:stage.model_id,answer:baseline,weight:readWeightManifest()});
+      checkSignal(signal,deadlineAt);
+      onStage({phase:"sandbox_baseline",state:"running",model:"sandbox"});
+      const receipt=await sandbox(baseline.code,{executionUnit:unit});
+      baselineSandbox={stage_digest:contentHash(stage),execution_unit:unit,receipt,receipt_digest:contentHash(receipt??null)};
+      if(!validBaselineSandbox(baselineSandbox,{topic,stage}))fail("TEACHING_BASELINE_SANDBOX_INVALID");
+      emit({phase:"sandbox_baseline",state:"complete",model:"sandbox",output:baselineSandbox});
+      checkSignal(signal,deadlineAt);
     }
   }
   const teaching=savedTeaching||await model("deepseek","teacher_lesson","教師として課題を解説し、生徒が自力で解くための問いと合格基準を提示する。未提示のコード・ログ・実行結果を事実として要求しない。事実が不足する場合は確認手順と条件付き判断を評価する。キー lesson,exercise,criteria (文字列)。",{task:lesson.task},["lesson","exercise","criteria"]);
