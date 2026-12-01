@@ -7,7 +7,7 @@ const {evaluateAndPersistCaseTeacherCandidate}=require("./teaching-kb-store.js")
 const MAX_BYTES=16*1024*1024;
 async function main(){
   const mode=process.argv[2];
-  if(process.argv.length!==3||!["evaluate","read"].includes(mode))throw Error("CASE_EVAL_MODE_INVALID");
+  if(process.argv.length!==3||!["evaluate","read","read-failure"].includes(mode))throw Error("CASE_EVAL_MODE_INVALID");
   const chunks=[];let size=0;
   for await(const chunk of process.stdin){size+=chunk.length;if(size>MAX_BYTES)throw Error("CASE_EVAL_INPUT_TOO_LARGE");chunks.push(chunk);}
   const input=JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -21,7 +21,7 @@ async function main(){
   });
   const proof=await evaluateAndPersistCaseTeacherCandidate({
     runtimeRoot:process.env.DEBUG_AI_RUNTIME_ROOT||"/app/runtime",packet,rubric,aiCore,
-    readRubric:async()=>rubric,readOnly:mode==="read"
+    readRubric:async()=>rubric,readOnly:mode!=="evaluate",readFailure:mode==="read-failure"
   });
   // Only the verification receipt, not private KB content or model output.
   process.stdout.write(JSON.stringify(proof)+"\n");

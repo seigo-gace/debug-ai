@@ -85,3 +85,39 @@ test("actual teaching store persists independent proof and reads without inferen
   assert.deepEqual(fs.readdirSync(path.join(runtimeRoot,"teaching-kb","candidates")),[]);
   assert.equal(fs.readdirSync(path.join(runtimeRoot,"teaching-kb","case-evaluations")).length,1);
 });
+
+
+test("read-only rejection feedback binds saved proof and never re-runs the reviewer",async t=>{
+  const fs=require("node:fs"),path=require("node:path"),os=require("node:os");
+  const {evaluateAndPersistCaseTeacherCandidate}=require("../command-module/teaching-kb-store.js");
+  const runtimeRoot=fs.mkdtempSync(path.join(os.tmpdir(),"case-feedback-"));
+  t.after(()=>fs.rmSync(runtimeRoot,{recursive:true,force:true}));
+  const f=fixture(),options={...f,runtimeRoot};
+  const read=()=>evaluateAndPersistCaseTeacherCandidate({...options,readOnly:true,readFailure:true});
+  await assert.rejects(read,/RESULT_NOT_AVAILABLE/);
+  await assert.rejects(()=>evaluateAndPersistCaseTeacherCandidate({...options,readFailure:true}),/OWNER_NOT_CONNECTED/);
+  const call=f.aiCore.call;
+  f.aiCore.call=async(...args)=>{const x=await call(...args);const v=JSON.parse(x.content);v.criterion_results[0].quote="Not present";return {...x,content:JSON.stringify(v)};};
+  const proof=await evaluateAndPersistCaseTeacherCandidate(options);
+  assert.equal(proof.decision,"FAIL");
+  f.aiCore.call=async()=>{throw Error("unexpected inference");};
+  const feedback=await read();
+  assert.deepEqual(feedback.proof,proof);
+  assert.deepEqual(feedback.criteria,[{id:"reuse",requirement:f.rubric.criteria[0].requirement,status:"UNKNOWN"}]);
+  assert.equal(feedback.external_transmission_authorized,false);
+  assert.equal(feedback.training_execution_authorized,false);
+  assert.equal(feedback.paid_execution_authorized,false);
+  const {feedback_digest,...body}=feedback;
+  assert.equal(feedback_digest,contentHash(body));
+  assert.deepEqual(await read(),feedback);
+  const file=path.join(runtimeRoot,"teaching-kb","case-evaluations",fs.readdirSync(path.join(runtimeRoot,"teaching-kb","case-evaluations"))[0]);
+  const raw=JSON.parse(fs.readFileSync(file,"utf8"));raw.evidence.decision="PASS";fs.writeFileSync(file,JSON.stringify(raw));
+  await assert.rejects(read,/CACHED_EVIDENCE_INVALID/);
+});
+test("passing review cannot be used for failure-triggered re-coaching",async()=>{
+  const f=fixture();
+  await evaluateCaseTeacherCandidate(f);
+  const cached={evidence:f.saved[0],evidence_sha256:contentHash(f.saved[0])};
+  f.aiCore.call=async()=>{throw Error("unexpected inference");};
+  await assert.rejects(()=>evaluateCaseTeacherCandidate({...f,readEvidence:async()=>cached,readOnly:true,readFailure:true}),/FAILURE_REQUIRED/);
+});

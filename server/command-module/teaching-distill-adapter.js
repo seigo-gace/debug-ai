@@ -137,11 +137,11 @@ function caseEvaluationInput(packet,rubric){
     new Set(rubric.criteria.map(c=>c.id)).size===rubric.criteria.length,"CASE_EVAL_RUBRIC_INVALID");
   return {source,initial,revision,b,model};
 }
-async function evaluateCaseTeacherCandidate({packet,rubric,aiCore,readRubric,recordEvidence,readEvidence=null,readOnly=false}={}){
+async function evaluateCaseTeacherCandidate({packet,rubric,aiCore,readRubric,recordEvidence,readEvidence=null,readOnly=false,readFailure=false}={}){
   const {source,revision,b}=caseEvaluationInput(packet,rubric);
   requireCase(aiCore&&aiCore.dispatch_mode==="model_gates"&&typeof aiCore.preflightRoleGate==="function"&&
     typeof aiCore.readTeacherReceipt==="function"&&typeof readRubric==="function"&&typeof recordEvidence==="function"&&
-    (readEvidence===null||typeof readEvidence==="function")&&typeof readOnly==="boolean",
+    (readEvidence===null||typeof readEvidence==="function")&&typeof readOnly==="boolean"&&typeof readFailure==="boolean"&&(!readFailure||readOnly),
     "CASE_EVAL_OWNER_NOT_CONNECTED");
   requireCase(contentHash(await readRubric(source.review_sha256))===contentHash(rubric),"CASE_EVAL_RUBRIC_CHANGED");
   const receipt=await aiCore.readTeacherReceipt(b.case_teacher_effect_id);
@@ -190,13 +190,14 @@ async function evaluateCaseTeacherCandidate({packet,rubric,aiCore,readRubric,rec
   requireCase(out&&Array.isArray(out.criterion_results)&&out.criterion_results.length===rubric.criteria.length&&
     new Set(out.criterion_results.map(c=>c?.id)).size===rubric.criteria.length,
     "CASE_EVAL_REVIEW_INCOMPLETE");
-  const passed=out.verdict==="PASS"&&out.decision==="DONE"&&out.claims.length>0&&
-    out.claims.every(c=>["FACT","INFERENCE"].includes(c.type))&&rubric.criteria.every((c,i)=>{
+  const criterionSupported=(c,i)=>{
       const result=out.criterion_results.find(x=>x?.id===c.id);
-      return result?.status==="PASS"&&typeof result.quote==="string"&&result.quote.trim()&&
+      return Boolean(result?.status==="PASS"&&typeof result.quote==="string"&&result.quote.trim()&&
         revision.answer.includes(result.quote)&&out.claims.some(cl=>Array.isArray(cl.evidence_refs)&&
-          cl.evidence_refs.includes(records[1].evidence_id)&&cl.evidence_refs.includes(records[i+2].evidence_id));
-    });
+          cl.evidence_refs.includes(records[1].evidence_id)&&cl.evidence_refs.includes(records[i+2].evidence_id)));
+    };
+  const passed=out.verdict==="PASS"&&out.decision==="DONE"&&out.claims.length>0&&
+    out.claims.every(c=>["FACT","INFERENCE"].includes(c.type))&&rubric.criteria.every(criterionSupported);
   requireCase(contentHash(await readRubric(source.review_sha256))===contentHash(rubric),"CASE_EVAL_RUBRIC_CHANGED");
   const evidence={schema:"debugai.case-evaluation-evidence/v1",candidate_digest:packet.candidate_digest,
     source_review_sha256:source.review_sha256,revision_result_digest:revision.result_digest,
@@ -212,7 +213,22 @@ async function evaluateCaseTeacherCandidate({packet,rubric,aiCore,readRubric,rec
   const body={schema:CASE_PROOF_SCHEMA,candidate_digest:packet.candidate_digest,source_review_sha256:source.review_sha256,
     revision_result_digest:revision.result_digest,owner_id:rubric.owner_id,method:rubric.method,
     test_digest:rubric.rubric_digest,evidence_sha256:evidenceSha,decision:evidence.decision};
-  return {...body,receipt_sha256:contentHash(body)};
+  const proof={...body,receipt_sha256:contentHash(body)};
+  if(!readFailure)return proof;
+  // Re-coaching can consume only a durable independently rejected attempt.
+  // The original reviewer and teacher receipts are revalidated above; this
+  // read-only projection never invokes a model or grants a new paid effect.
+  requireCase(cached!==null&&proof.decision==="FAIL","CASE_EVAL_FAILURE_REQUIRED");
+  const criteria=rubric.criteria.map((c,i)=>{
+    const result=out.criterion_results.find(x=>x?.id===c.id);
+    requireCase(result&&["PASS","FAIL","UNKNOWN"].includes(result.status),"CASE_EVAL_REVIEW_INCOMPLETE");
+    const supported=criterionSupported(c,i);
+    return {id:c.id,requirement:c.requirement,status:supported?"PASS":result.status==="FAIL"?"FAIL":"UNKNOWN"};
+  });
+  const feedback={schema:"gace.dq.case-revision-feedback/v1",proof,
+    reviewer_verdict:out.verdict,reviewer_decision:out.decision,criteria,
+    data_class:"LOCAL_ONLY",paid_execution_authorized:false,training_execution_authorized:false,external_transmission_authorized:false};
+  return {...feedback,feedback_digest:contentHash(feedback)};
 }
 
 module.exports={KB_SCHEMA,OUT_SCHEMA,taskPacket,assistantSft,assistantRecovery,buildTeacherRow,classifyRecord,caseEvaluationInput,evaluateCaseTeacherCandidate};

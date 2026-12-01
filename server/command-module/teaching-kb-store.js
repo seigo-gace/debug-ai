@@ -362,7 +362,7 @@ function studentMessages(record){
 }
 // Exact case and rubric are immutable. Use the existing teaching store and
 // its native writer lock; no new database, public endpoint or external call.
-async function evaluateAndPersistCaseTeacherCandidate({runtimeRoot,packet,rubric,aiCore,readRubric,readOnly=false}={}){
+async function evaluateAndPersistCaseTeacherCandidate({runtimeRoot,packet,rubric,aiCore,readRubric,readOnly=false,readFailure=false}={}){
   const {caseEvaluationInput,evaluateCaseTeacherCandidate}=require("./teaching-distill-adapter.js");
   caseEvaluationInput(packet,rubric);
   const root=storeRoot(runtimeRoot);
@@ -393,7 +393,7 @@ async function evaluateAndPersistCaseTeacherCandidate({runtimeRoot,packet,rubric
       writeAtomic(file,saved);
       return readEvidence();
     };
-    return await evaluateCaseTeacherCandidate({packet,rubric,aiCore,readRubric,readEvidence,recordEvidence,readOnly});
+    return await evaluateCaseTeacherCandidate({packet,rubric,aiCore,readRubric,readEvidence,recordEvidence,readOnly,readFailure});
   }finally{writer.close();}
 }
 function kbStatusForResult(result){if(result?.kb_record_id)return result.kb_status||"STORED_LOCAL";return "NOT_CONNECTED";}
