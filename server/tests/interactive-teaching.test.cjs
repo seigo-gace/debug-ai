@@ -182,3 +182,28 @@ test("resumed teacher lesson reaches the KB candidate without billing or repeati
  foreign.reused_stages[0].stage_digest=contentHash(foreign.reused_stages[0].stage);
  assert.equal(classifyRecord(buildRecord({topic:"javascript",result:foreign})).eligible,false);
 });
+
+
+test("KB coverage teaching records a teacher-free baseline and then student revision without transmitting baseline to teacher lesson",async()=>{
+ const baseline={answer:"first answer",verification:"initial checks"};
+ const revised={answer:"revised answer",verification:"revised checks"};
+ const ai=core([baseline,teacher,revised,review("PASS")]),events=[];
+ const out=await runTeaching(opts(ai,"architecture",{studentFirst:true,onStage:s=>events.push(s)}));
+ assert.deepEqual(ai.calls.map(c=>c.model),["qwen35","deepseek","qwen35","deepseek"]);
+ assert.deepEqual(Object.keys(JSON.parse(ai.calls[0].user)),["task"]);
+ assert.deepEqual(Object.keys(JSON.parse(ai.calls[1].user)),["task"]);
+ assert.deepEqual(JSON.parse(ai.calls[2].user).initial_student_answer,baseline);
+ assert.equal(out.baseline_status,"RECORDED_NOT_INDEPENDENTLY_VERIFIED");
+ assert.equal(out.verification,"TEACHER_ONLY_NOT_INDEPENDENTLY_VERIFIED");
+ assert.equal(events.filter(s=>s.phase==="student_baseline"&&s.state==="complete").length,1);
+ const {resumePacket}=require("../command-module/teaching-coordinator.js");
+ const resume=resumePacket({id:"fixture",checkpoint:{stages:out.stages.slice(0,1)}});
+ assert.equal(resume.teaching,null);
+ assert.deepEqual(resume.baseline.output,baseline);
+ const next=core([teacher,revised,review("PASS")]);
+ const again=await runTeaching(opts(next,"architecture",{studentFirst:true,resume}));
+ assert.deepEqual(next.calls.map(c=>c.model),["deepseek","qwen35","deepseek"]);
+ assert.deepEqual(JSON.parse(next.calls[1].user).initial_student_answer,baseline);
+ assert.equal(again.reused_stages[0].phase,"student_baseline");
+ assert.equal(again.cost_usd,0.002);
+});

@@ -267,10 +267,11 @@ function legacyChatInventory(state,runtimeRoot){
 function resumePacket(item){
   const stages=item.checkpoint.stages;
   const lessonIndex=stages.findLastIndex(stage=>stage.model==="deepseek"&&stage.state==="complete"&&/^teacher_lesson(?:_format_repair)?$/.test(stage.phase));
-  if(lessonIndex<0)return null;
+  const baseline=stages.find((stage,index)=>(lessonIndex<0||index<lessonIndex)&&stage.state==="complete"&&/^(qwen35|qwen35_teaching)$/.test(stage.model)&&/^student_baseline(?:_format_repair)?$/.test(stage.phase));
+  if(lessonIndex<0)return baseline?{source:item.checkpoint.source||{coordinator:true,work_item_id:item.id},baseline,teaching:null,answer:null,review:null}:null;
   const answerIndex=stages.findLastIndex((stage,index)=>index>lessonIndex&&/^(qwen35|qwen35_teaching)$/.test(stage.model)&&stage.state==="complete"&&/^student_(attempt|revision)(?:_format_repair)?$/.test(stage.phase));
   const review=answerIndex<0?null:stages.slice(answerIndex+1).findLast(stage=>stage.model==="deepseek"&&stage.state==="complete"&&/^teacher_review_[1-4](?:_format_repair)?$/.test(stage.phase));
-  return {source:item.checkpoint.source||{coordinator:true,work_item_id:item.id},teaching:stages[lessonIndex],answer:answerIndex<0?null:stages[answerIndex],review:review?.output?.verdict==="REVISE"?review:null};
+  return {source:item.checkpoint.source||{coordinator:true,work_item_id:item.id},teaching:stages[lessonIndex],answer:answerIndex<0?null:stages[answerIndex],review:review?.output?.verdict==="REVISE"?review:null,...(baseline?{baseline}:{})};
 }
 function priorFeedback(item){
   const review=[...item.checkpoint.stages].reverse().find(stage=>stage.model==="deepseek"&&stage.state==="complete"&&stage.output?.verdict==="REVISE"&&typeof stage.output.feedback==="string"&&typeof stage.output.correction==="string");
@@ -707,7 +708,7 @@ function createAutoTeachingProcessor({aiCore,runtimeRoot,teachingBudgets,tgserve
     const coordinator=new TeachingCoordinator({root:path.join(runtimeRoot,"teaching-coordinator"),legacyRoot:runtimeRoot,...authorization,
       reconciliationAdapter:createCoreReconciliationAdapter(aiCore),
       activeWork:()=>hasActiveUserWork({runtimeRoot}),
-      runTopic:({topic,autoNeed,deadlineAt,signal,resume,priorFeedback,onStage})=>runTeaching({aiCore,topic,deadlineAt,signal,resume,priorFeedback,onStage,maxTokensByModel:teachingBudgets,maxReviews:4,repairFormat:true,evidenceBound:true,
+      runTopic:({topic,autoNeed,deadlineAt,signal,resume,priorFeedback,onStage})=>runTeaching({aiCore,topic,deadlineAt,signal,resume,priorFeedback,onStage,maxTokensByModel:teachingBudgets,maxReviews:4,repairFormat:true,evidenceBound:true,studentFirst:true,
         sandbox:(code,{executionUnit})=>testSyntheticCode(code,{runtimeRoot,executionUnit}),
         persistKb:({topic,result})=>persistTeachingCandidate({runtimeRoot,tgserver,batchId:"auto_"+autoNeed.need_digest,chatId:null,topic,result})})});
     try{
