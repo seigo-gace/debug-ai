@@ -100,7 +100,16 @@ test("teacher-free baseline is bound to the stored candidate and survives resume
   const baseline=result.stages.find(s=>s.phase==="student_baseline");
   const resumed={...result,stages:result.stages.filter(s=>s!==baseline),
     reused_stages:[{phase:baseline.phase,source:{coordinator:true,work_item_id:"prior"},stage:baseline,stage_digest:contentHash(baseline)}]};
-  assert.equal(buildRecord({topic:"javascript",result:resumed}).id,record.id);
+  const resumedRecord=buildRecord({topic:"javascript",result:resumed});
+  assert.deepEqual(resumedRecord.baseline_evidence,record.baseline_evidence);
+  assert.equal(resumedRecord.evidence_binding.execution_unit_digest,record.evidence_binding.execution_unit_digest);
+  assert.equal(resumedRecord.evidence_binding.receipt_digest,record.evidence_binding.receipt_digest);
+  assert.equal(resumedRecord.evidence_binding.student_index,record.evidence_binding.student_index-1);
+  assertRecordIntegrity(resumedRecord);
+  // Stage positions are part of the exact result's provenance. An unchanged
+  // result must be idempotent; a different trace cannot claim the old digest.
+  assert.equal(buildRecord({topic:"javascript",result}).id,record.id);
+  assert.equal(buildRecord({topic:"javascript",result:resumed}).id,resumedRecord.id);
   assert.throws(()=>assertRecordIntegrity({...record,baseline_evidence:{...record.baseline_evidence,stage:{...baseline,output:answer(good)}}}),
     {code:"TEACHING_KB_BASELINE_BINDING_INVALID"});
   assert.throws(()=>buildRecord({topic:"javascript",result:{...resumed,reused_stages:[{...resumed.reused_stages[0],stage_digest:"0".repeat(64)}]}}),
