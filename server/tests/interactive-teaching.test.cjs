@@ -158,3 +158,27 @@ test("resume refuses a saved answer from a different student model",async()=>{
  assert.deepEqual(a.calls.map(x=>x.model),["qwen35","deepseek"]);
  assert.equal(out.reused_stages.length,1);
 });
+
+test("resumed teacher lesson reaches the KB candidate without billing or repeating its execution",async()=>{
+ const {buildRecord}=require("../command-module/teaching-kb-store.js");
+ const {classifyRecord}=require("../command-module/teaching-distill-adapter.js");
+ const {contentHash}=require("../../orchestrator/durable-contracts.js");
+ const ai=core([{...student,verification:"SANDBOX_PENDING"},review("PASS")]);
+ const resume={source:{batch:"fixture",id:"fixture"},teaching:{phase:"teacher_lesson",state:"complete",model:"deepseek",model_id:TEACHER_MODEL_ID,output:teacher}};
+ const result=await runTeaching(opts(ai,"javascript",{resume,evidenceBound:true,sandbox:async(code,{executionUnit})=>({
+   job_id:"fixture",pass:true,code:0,timed_out:false,action:"package.test",candidate_snapshot_digest:"a".repeat(64),
+   candidate_sha256:crypto.createHash("sha256").update(code).digest("hex"),
+   execution_unit_digest:contentHash(executionUnit),...teachingSandboxContract()
+ })}));
+ assert.deepEqual(ai.calls.map(x=>x.model),["qwen35","deepseek"]);
+ assert.equal(result.cost_usd,0.001);
+ assert.equal(result.stages.some(x=>x.phase==="teacher_lesson"),false);
+ const rec=buildRecord({topic:"javascript",result});
+ assert.deepEqual(rec.teacher_lesson,teacher);
+ assert.equal(classifyRecord(rec).eligible,true);
+ const changed=structuredClone(result);changed.reused_stages[0].stage.output.lesson="altered";
+ assert.equal(classifyRecord(buildRecord({topic:"javascript",result:changed})).eligible,false);
+ const foreign=structuredClone(result);foreign.reused_stages[0].stage.model_id="not-teacher";
+ foreign.reused_stages[0].stage_digest=contentHash(foreign.reused_stages[0].stage);
+ assert.equal(classifyRecord(buildRecord({topic:"javascript",result:foreign})).eligible,false);
+});

@@ -121,7 +121,13 @@ async function runTeaching({aiCore,topic,deadlineAt,signal,maxTokensByModel,onSt
   const reused=[];
   function reuse(s,modelName,modelPattern,phase,fields){if(!s||s.state!=="complete"||s.model!==modelName||!modelPattern.test(s.model)||s.model_id!==(s.model==="deepseek"?TEACHER_MODEL_ID:studentModelId(s.model))||!phase.test(s.phase))return null;try{return parse(JSON.stringify(s.output),fields);}catch{return null;}}
   const savedTeaching=reuse(resume?.teaching,"deepseek",/^deepseek$/,/^teacher_lesson(?:_format_repair)?$/,["lesson","exercise","criteria"]);
-  if(savedTeaching)reused.push({phase:resume.teaching.phase,source:resume.source});
+  if(savedTeaching){
+    // Keep the validated teacher's actual lesson in the result as provenance,
+    // not as a newly executed stage. In particular do not emit or charge it
+    // again, or lose it when the new revision reaches the KB store.
+    const stage={phase:resume.teaching.phase,state:"complete",model:"deepseek",model_id:TEACHER_MODEL_ID,output:savedTeaching};
+    reused.push({phase:stage.phase,source:resume.source,stage,stage_digest:contentHash(stage)});
+  }
   const teaching=savedTeaching||await model("deepseek","teacher_lesson","教師として課題を解説し、生徒が自力で解くための問いと合格基準を提示する。未提示のコード・ログ・実行結果を事実として要求しない。事実が不足する場合は確認手順と条件付き判断を評価する。キー lesson,exercise,criteria (文字列)。",{task:lesson.task},["lesson","exercise","criteria"]);
   const studentSystem="生徒として説明、解答、検証方法を示す。キー answer,verification"+(lesson.code?",code (完全な clamp.js のソース。Markdown禁止)":"")+"。すべて文字列。"+(evidenceBound?(lesson.code?" verification は厳密に SANDBOX_PENDING。実行結果はシステムが後から付与する。answer にも未実行の結果を書かない。":" 具体的な判定規則・手順・境界条件を記述する。未提示の観測結果や実行成功は捏造しない。"):"");
   const studentFields=lesson.code?["answer","verification","code"]:["answer","verification"];

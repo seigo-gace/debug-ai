@@ -119,7 +119,24 @@ function buildRecord({runtimeRoot,batchId,chatId,topic,result}){
   const sandbox=bound.sandbox;
   const student=bound.student;
   const lesson=(result.stages||[]).findLast(s=>/^teacher_lesson(?:_format_repair)?$/.test(s.phase||"")&&s.model==="deepseek"&&s.state==="complete");
-  const evidence={topic,verdict:result.verdict,verification:result.verification,teacher_lesson:lesson?.output||null,student_answer:student?.output||null,teacher_review:review,sandbox_evidence:sandbox?.output||null,evidence_binding:bound.binding};
+  // A resumed teacher lesson belongs to its original execution. It must
+  // survive the current result without duplicating provider spend or stages.
+  let reusedLesson=null;
+  if(!lesson){
+    const entries=(result.reused_stages||[]).filter(x=>/^teacher_lesson(?:_format_repair)?$/.test(x?.phase||"")&&x.stage);
+    if(entries.length===1){
+      const r=entries[0],s=r.stage,o=s.output;
+      if(r.source&&typeof r.source==="object"&&!Array.isArray(r.source)&&
+        Object.keys(s).sort().join(",")==="model,model_id,output,phase,state"&&
+        s.phase===r.phase&&s.state==="complete"&&s.model==="deepseek"&&s.model_id===TEACHER_MODEL_ID&&
+        r.stage_digest===contentHash(s)&&o&&typeof o==="object"&&!Array.isArray(o)&&
+        Object.keys(o).sort().join(",")==="criteria,exercise,lesson"&&
+        Object.values(o).every(x=>typeof x==="string"&&x.trim()&&Buffer.byteLength(x)<=6000)){
+        reusedLesson=o;
+      }
+    }
+  }
+  const evidence={topic,verdict:result.verdict,verification:result.verification,teacher_lesson:lesson?.output||reusedLesson||null,student_answer:student?.output||null,teacher_review:review,sandbox_evidence:sandbox?.output||null,evidence_binding:bound.binding};
   const digest=contentHash(evidence);
   return {schema:SCHEMA,id:stableId(digest),batch_id:batchId||null,chat_id:chatId||null,sources:[{batch_id:batchId||null,chat_id:chatId||null}],...evidence,digest,training_eligible:result.verdict==="TEACHER_PASS"&&result.verification==="SANDBOX_PASS"&&!!bound.binding,kb_promoted:false,promotion_error:null,registration:{status:"PENDING"},created_at:new Date().toISOString()};
 }
