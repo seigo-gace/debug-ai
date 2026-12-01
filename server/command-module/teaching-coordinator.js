@@ -268,10 +268,14 @@ function resumePacket(item){
   const stages=item.checkpoint.stages;
   const lessonIndex=stages.findLastIndex(stage=>stage.model==="deepseek"&&stage.state==="complete"&&/^teacher_lesson(?:_format_repair)?$/.test(stage.phase));
   const baseline=stages.find((stage,index)=>(lessonIndex<0||index<lessonIndex)&&stage.state==="complete"&&/^(qwen35|qwen35_teaching)$/.test(stage.model)&&/^student_baseline(?:_format_repair)?$/.test(stage.phase));
-  if(lessonIndex<0)return baseline?{source:item.checkpoint.source||{coordinator:true,work_item_id:item.id},baseline,teaching:null,answer:null,review:null}:null;
+  const baselineIndex=baseline?stages.indexOf(baseline):-1;
+  const baselineReceipts=baseline?stages.slice(baselineIndex+1,lessonIndex<0?undefined:lessonIndex).filter(s=>s.phase==="sandbox_baseline"&&s.model==="sandbox"&&s.state==="complete"):[];
+  if(baselineReceipts.length>1)fail("TEACHING_BASELINE_SANDBOX_INVALID");
+  const baselineSandbox=baselineReceipts[0]?.output;
+  if(lessonIndex<0)return baseline?{source:item.checkpoint.source||{coordinator:true,work_item_id:item.id},baseline,teaching:null,answer:null,review:null,...(baselineSandbox?{baselineSandbox}:{})}:null;
   const answerIndex=stages.findLastIndex((stage,index)=>index>lessonIndex&&/^(qwen35|qwen35_teaching)$/.test(stage.model)&&stage.state==="complete"&&/^student_(attempt|revision)(?:_format_repair)?$/.test(stage.phase));
   const review=answerIndex<0?null:stages.slice(answerIndex+1).findLast(stage=>stage.model==="deepseek"&&stage.state==="complete"&&/^teacher_review_[1-4](?:_format_repair)?$/.test(stage.phase));
-  return {source:item.checkpoint.source||{coordinator:true,work_item_id:item.id},teaching:stages[lessonIndex],answer:answerIndex<0?null:stages[answerIndex],review:review?.output?.verdict==="REVISE"?review:null,...(baseline?{baseline}:{})};
+  return {source:item.checkpoint.source||{coordinator:true,work_item_id:item.id},teaching:stages[lessonIndex],answer:answerIndex<0?null:stages[answerIndex],review:review?.output?.verdict==="REVISE"?review:null,...(baseline?{baseline}:{ }),...(baselineSandbox?{baselineSandbox}:{})};
 }
 function priorFeedback(item){
   const review=[...item.checkpoint.stages].reverse().find(stage=>stage.model==="deepseek"&&stage.state==="complete"&&stage.output?.verdict==="REVISE"&&typeof stage.output.feedback==="string"&&typeof stage.output.correction==="string");

@@ -6,7 +6,7 @@ const {readWeightManifest,writeRuntimeStatus}=require("./teaching-weight-registr
 const SCHEMA="debugai.interactive-teaching-kb-candidate/v1";
 const {QWEN_MODEL}=require("../adapters/command-model-gate.js");
 const {TEACHER_MODEL_ID}=require("./index.js");
-const {teachingSandboxContract,studentIdentity,studentModelId,validExecutionUnit,selectTopic}=require("./teaching.js");
+const {teachingSandboxContract,studentIdentity,studentModelId,validExecutionUnit,validBaselineSandbox,selectTopic}=require("./teaching.js");
 function canonicalReceipt(e){const c=teachingSandboxContract();return e?.action==="package.test"&&e.receipt_contract===c.receipt_contract&&hex(e.candidate_snapshot_digest)&&e.test_sha256===c.test_sha256&&e.assertion_count===c.assertion_count&&e.verified_assertion_count===c.verified_assertion_count&&Array.isArray(e.cases)&&contentHash(e.cases)===contentHash(c.cases);}
 const sha=x=>crypto.createHash("sha256").update(x,"utf8").digest("hex");
 const hex=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
@@ -86,12 +86,12 @@ function stableId(digest){return digest.slice(0,8)+"-"+digest.slice(8,12)+"-5"+d
 function validBaselineEvidence(value,topic){
   const s=value?.stage,o=s?.output,fields=selectTopic(topic).code?["answer","code","verification"]:["answer","verification"];
   return !!s&&!!o&&typeof o==="object"&&!Array.isArray(o)&&
-    Object.keys(value).sort().join(",")==="stage,stage_digest"&&
+    ["stage,stage_digest","sandbox,stage,stage_digest"].includes(Object.keys(value).sort().join(","))&&
     /^student_baseline(?:_format_repair)?$/.test(s.phase||"")&&s.state==="complete"&&
     studentModelId(s.model)!==null&&s.model_id===studentModelId(s.model)&&
     Object.keys(o).sort().join(",")===fields.join(",")&&
     Object.values(o).every(v=>typeof v==="string"&&v.trim()&&Buffer.byteLength(v)<=6000)&&
-    value.stage_digest===contentHash(s);
+    value.stage_digest===contentHash(s)&&(!Object.hasOwn(value,"sandbox")||validBaselineSandbox(value.sandbox,{topic,stage:s}));
 }
 function baselineEvidence(result,topic){
   const stages=result.stages||[],matches=stages.map((s,i)=>({s,i})).filter(({s})=>s.state==="complete"&&/^student_baseline(?:_format_repair)?$/.test(s.phase||""));
@@ -110,6 +110,14 @@ function baselineEvidence(result,topic){
     const item=reused[0];
     if(!item.source||item.phase!==item.stage?.phase)fail("TEACHING_KB_BASELINE_BINDING_INVALID");
     evidence={stage:item.stage,stage_digest:item.stage_digest};
+  }
+  if(result.baseline_sandbox){
+    if(matches.length){
+      const {i}=matches[0],lessonIndex=stages.findIndex(s=>s.model==="deepseek");
+      const receipts=stages.slice(i+1,lessonIndex<0?undefined:lessonIndex).filter(s=>s.phase==="sandbox_baseline"&&s.model==="sandbox"&&s.state==="complete");
+      if(receipts.length!==1||contentHash(receipts[0].output)!==contentHash(result.baseline_sandbox))fail("TEACHING_KB_BASELINE_BINDING_INVALID");
+    }
+    evidence.sandbox=result.baseline_sandbox;
   }
   if(!validBaselineEvidence(evidence,topic))fail("TEACHING_KB_BASELINE_BINDING_INVALID");
   return evidence;

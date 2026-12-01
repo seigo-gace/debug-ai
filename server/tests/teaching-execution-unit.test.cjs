@@ -39,3 +39,29 @@ test("unexecuted teacher correction and post-revision failure cannot become SFT 
  assert.throws(()=>assistantRecovery(rec),/TEACHING_DISTILL_RECOVERY_UNVERIFIED/);
  const failed=record(await run(t,[bad,bad],["REVISE","PASS"]));assert.equal(failed.training_eligible,false);
 });
+
+test("student-first code teaching independently tests the baseline before paid lesson and retains exact comparison evidence",async t=>{
+ const {answer,review}=require("./teaching-sandbox-fixture.cjs");
+ const {resumePacket}=require("../command-module/teaching-coordinator.js");
+ const {assertRecordIntegrity}=require("../command-module/teaching-kb-store.js");
+ const ai=core([answer(bad),lesson,answer(good),review("PASS")]);
+ const out=await runTeaching({aiCore:ai,topic:"javascript",studentFirst:true,evidenceBound:true,
+  deadlineAt:Date.now()+90000,sandbox:sandbox(t)});
+ assert.deepEqual(out.stages.map(s=>s.phase),["student_baseline","sandbox_baseline","teacher_lesson","student_attempt","sandbox_1","teacher_review_1"]);
+ const rec=record(out);
+ assert.equal(rec.baseline_evidence.sandbox.receipt.pass,false);
+ assert.equal(rec.sandbox_evidence.pass,true);
+ assert.equal(rec.training_eligible,true);
+ assertRecordIntegrity(rec);
+ const resume=resumePacket({id:"fixture",checkpoint:{stages:out.stages.slice(0,2)}});
+ let executions=0;const verify=sandbox(t);
+ const next=await runTeaching({aiCore:core([lesson,answer(good),review("PASS")]),topic:"javascript",studentFirst:true,evidenceBound:true,resume,
+  deadlineAt:Date.now()+90000,sandbox:async(...args)=>{executions++;return verify(...args);}});
+ assert.equal(executions,1);
+ assert.deepEqual(record(next).baseline_evidence.sandbox,rec.baseline_evidence.sandbox);
+ const tampered=structuredClone(out);tampered.baseline_sandbox.receipt.pass=true;
+ assert.throws(()=>record(tampered),/TEACHING_KB_BASELINE_BINDING_INVALID/);
+ const changed=structuredClone(resume);changed.baselineSandbox.receipt.candidate_sha256="a".repeat(64);
+ await assert.rejects(runTeaching({aiCore:core([]),topic:"javascript",studentFirst:true,evidenceBound:true,resume:changed,
+  deadlineAt:Date.now()+90000,sandbox:verify}),/TEACHING_BASELINE_SANDBOX_INVALID/);
+});

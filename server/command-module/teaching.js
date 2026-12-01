@@ -38,6 +38,20 @@ function validExecutionUnit(unit,{topic,answer,model,modelId}){
     unit.answer_digest===contentHash(answer)&&unit.candidate_sha256===codeHash(answer.code)&&unit.test_sha256===teachingSandboxContract().test_sha256&&
     (unit.adapter_manifest_sha256===null||hex(unit.adapter_manifest_sha256))&&unit.adapter_identity_status==="RUNTIME_UNVERIFIED";
 }
+// A baseline is a separate local execution, never an admitted training answer.
+function validBaselineSandbox(value,{topic,stage}){
+  const unit=value?.execution_unit,e=value?.receipt,c=teachingSandboxContract();
+  if(!stage||!selectTopic(topic).code||stage.state!=="complete"||!/^student_baseline(?:_format_repair)?$/.test(stage.phase||"")||
+     !validExecutionUnit(unit,{topic,answer:stage.output,model:stage.model,modelId:stage.model_id})||unit.revision!==1||
+     value.stage_digest!==contentHash(stage)||value.receipt_digest!==contentHash(e??null)||
+     e?.execution_unit_digest!==contentHash(unit)||e.candidate_sha256!==unit.candidate_sha256||
+     e.test_sha256!==c.test_sha256||e.action!=="package.test"||e.receipt_contract!==c.receipt_contract||
+     !hex(e.candidate_snapshot_digest)||typeof e.job_id!=="string"||!e.job_id||typeof e.pass!=="boolean"||
+     typeof e.timed_out!=="boolean"||!Number.isInteger(e.code)||e.pass!==(e.code===0&&!e.timed_out)||
+     e.assertion_count!==c.assertion_count||!Array.isArray(e.cases)||e.cases.length!==c.assertion_count)return false;
+  return e.pass ? e.verified_assertion_count===c.assertion_count&&contentHash(e.cases)===contentHash(c.cases)
+    : e.verified_assertion_count===0&&contentHash(e.cases)===contentHash(c.cases.map(({id,n,min,max,expected})=>({id,n,min,max,expected,assertion:"NOT_INDIVIDUALLY_VERIFIED"})));
+}
 const {prepareSandboxJob,waitSandboxResult}=require("../control/sandbox-runtime.js");
 const TOPICS=Object.freeze({
   requirements:{label:"要件定義・受入条件",task:"合成事例: メモアプリの保存と復元を設計する。目的、制約、例外、観測可能な受入条件を区別する。"},
@@ -134,14 +148,29 @@ async function runTeaching({aiCore,topic,deadlineAt,signal,maxTokensByModel,onSt
   // attempt. A historical teacher-first lesson must not be relabelled as a
   // teacher-free baseline. Persist the actual local attempt before the paid
   // stage and never transmit it to the teacher lesson.
-  let baseline=null;
+  let baseline=null,baselineSandbox=null;
   if(studentFirst){
     baseline=reuse(resume?.baseline,gate,/^(qwen35|qwen35_teaching)$/,/^student_baseline(?:_format_repair)?$/,studentFields);
     if(baseline){
       const stage=resume.baseline;
       reused.push({phase:stage.phase,source:resume.source,stage,stage_digest:contentHash(stage)});
+      if(resume.baselineSandbox){
+        if(!validBaselineSandbox(resume.baselineSandbox,{topic,stage}))fail("TEACHING_BASELINE_SANDBOX_INVALID");
+        baselineSandbox=resume.baselineSandbox;
+      }
     }else if(!savedTeaching){
       baseline=await model(gate,"student_baseline",studentSystem+" 教師の説明・模範回答・採点結果を見ず、課題だけから自力で解答する。",{task:lesson.task},studentFields);
+      if(lesson.code&&evidenceBound){
+        const stage=stages.at(-1);
+        const unit=createExecutionUnit({topic,revision:1,model:stage.model,modelId:stage.model_id,answer:baseline,weight:readWeightManifest()});
+        checkSignal(signal,deadlineAt);
+        onStage({phase:"sandbox_baseline",state:"running",model:"sandbox"});
+        const receipt=await sandbox(baseline.code,{executionUnit:unit});
+        baselineSandbox={stage_digest:contentHash(stage),execution_unit:unit,receipt,receipt_digest:contentHash(receipt??null)};
+        if(!validBaselineSandbox(baselineSandbox,{topic,stage}))fail("TEACHING_BASELINE_SANDBOX_INVALID");
+        emit({phase:"sandbox_baseline",state:"complete",model:"sandbox",output:baselineSandbox});
+        checkSignal(signal,deadlineAt);
+      }
     }
   }
   const teaching=savedTeaching||await model("deepseek","teacher_lesson","教師として課題を解説し、生徒が自力で解くための問いと合格基準を提示する。未提示のコード・ログ・実行結果を事実として要求しない。事実が不足する場合は確認手順と条件付き判断を評価する。キー lesson,exercise,criteria (文字列)。",{task:lesson.task},["lesson","exercise","criteria"]);
@@ -162,6 +191,7 @@ async function runTeaching({aiCore,topic,deadlineAt,signal,maxTokensByModel,onSt
   }
   const success=review.verdict==="PASS"&&(!lesson.code||evidence?.pass===true);
   const base={schema:"debugai.interactive-teaching/v1",topic,stages,reused_stages:reused,...(studentFirst?{baseline_status:baseline?"RECORDED_NOT_INDEPENDENTLY_VERIFIED":"HISTORICAL_BASELINE_UNAVAILABLE"}:{}),verdict:success?"TEACHER_PASS":review.verdict==="UNDETERMINED"?"UNDETERMINED":"REVISE_REQUIRED",verification:lesson.code?(evidence?.pass?"SANDBOX_PASS":"SANDBOX_FAIL"):"TEACHER_ONLY_NOT_INDEPENDENTLY_VERIFIED",kb_status:"NOT_CONNECTED",weight_update:false,cost_usd:stages.filter(s=>s.model==="deepseek").every(s=>typeof s.cost==="number"&&Number.isFinite(s.cost)&&s.cost>=0)?stages.filter(s=>s.model==="deepseek").reduce((a,s)=>a+s.cost,0):null};
+  if(baselineSandbox)base.baseline_sandbox=baselineSandbox;
   const weight=readWeightManifest();
   base.weight_update=!!weight.weight_update;
   base.weight_status=weight.weight_status||null;
@@ -187,4 +217,4 @@ async function runTeachingBatch({topics,aiCore,maxConcurrent=2,deadlineAt,signal
   await Promise.all(Array.from({length:Math.min(maxConcurrent,topics.length)},worker));
   return topics.map((topic,i)=>results[i]||{topic,state:"pending"});
 }
-module.exports={studentGate,studentModelId,studentIdentity,createExecutionUnit,validExecutionUnit,teachingSandboxContract,teachingTopics,selectTopic,canTeach,testSyntheticCode,runTeaching,runTeachingBatch};
+module.exports={studentGate,studentModelId,studentIdentity,createExecutionUnit,validExecutionUnit,validBaselineSandbox,teachingSandboxContract,teachingTopics,selectTopic,canTeach,testSyntheticCode,runTeaching,runTeachingBatch};
