@@ -6,7 +6,7 @@ const {readWeightManifest,writeRuntimeStatus}=require("./teaching-weight-registr
 const SCHEMA="debugai.interactive-teaching-kb-candidate/v1";
 const {QWEN_MODEL}=require("../adapters/command-model-gate.js");
 const {TEACHER_MODEL_ID}=require("./index.js");
-const {teachingSandboxContract,studentIdentity,validExecutionUnit,selectTopic}=require("./teaching.js");
+const {teachingSandboxContract,studentIdentity,studentModelId,validExecutionUnit,selectTopic}=require("./teaching.js");
 function canonicalReceipt(e){const c=teachingSandboxContract();return e?.action==="package.test"&&e.receipt_contract===c.receipt_contract&&hex(e.candidate_snapshot_digest)&&e.test_sha256===c.test_sha256&&e.assertion_count===c.assertion_count&&e.verified_assertion_count===c.verified_assertion_count&&Array.isArray(e.cases)&&contentHash(e.cases)===contentHash(c.cases);}
 const sha=x=>crypto.createHash("sha256").update(x,"utf8").digest("hex");
 const hex=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
@@ -80,11 +80,48 @@ function readRecord(file){
   try{return JSON.parse(fs.readFileSync(file,"utf8"));}catch{fail("TEACHING_KB_RECORD_INVALID");}
 }
 function stableId(digest){return digest.slice(0,8)+"-"+digest.slice(8,12)+"-5"+digest.slice(13,16)+"-8"+digest.slice(17,20)+"-"+digest.slice(20,32);}
+// Preserve the actual teacher-free attempt in the same immutable evidence
+// record as the instructed answer. Legacy candidates without this field
+// retain their existing digest and are never relabelled as baseline evidence.
+function validBaselineEvidence(value,topic){
+  const s=value?.stage,o=s?.output,fields=selectTopic(topic).code?["answer","code","verification"]:["answer","verification"];
+  return !!s&&!!o&&typeof o==="object"&&!Array.isArray(o)&&
+    Object.keys(value).sort().join(",")==="stage,stage_digest"&&
+    /^student_baseline(?:_format_repair)?$/.test(s.phase||"")&&s.state==="complete"&&
+    studentModelId(s.model)!==null&&s.model_id===studentModelId(s.model)&&
+    Object.keys(o).sort().join(",")===fields.join(",")&&
+    Object.values(o).every(v=>typeof v==="string"&&v.trim()&&Buffer.byteLength(v)<=6000)&&
+    value.stage_digest===contentHash(s);
+}
+function baselineEvidence(result,topic){
+  const stages=result.stages||[],matches=stages.map((s,i)=>({s,i})).filter(({s})=>s.state==="complete"&&/^student_baseline(?:_format_repair)?$/.test(s.phase||""));
+  const reused=(result.reused_stages||[]).filter(s=>/^student_baseline(?:_format_repair)?$/.test(s?.phase||""));
+  if(result.baseline_status!=="RECORDED_NOT_INDEPENDENTLY_VERIFIED"){
+    if(matches.length||reused.length)fail("TEACHING_KB_BASELINE_BINDING_INVALID");
+    return null;
+  }
+  if(matches.length+reused.length!==1)fail("TEACHING_KB_BASELINE_BINDING_INVALID");
+  let evidence;
+  if(matches.length){
+    const {s,i}=matches[0];
+    if(stages.slice(0,i).some(x=>x.model==="deepseek"))fail("TEACHING_KB_BASELINE_BINDING_INVALID");
+    evidence={stage:s,stage_digest:contentHash(s)};
+  }else{
+    const item=reused[0];
+    if(!item.source||item.phase!==item.stage?.phase)fail("TEACHING_KB_BASELINE_BINDING_INVALID");
+    evidence={stage:item.stage,stage_digest:item.stage_digest};
+  }
+  if(!validBaselineEvidence(evidence,topic))fail("TEACHING_KB_BASELINE_BINDING_INVALID");
+  return evidence;
+}
 function assertRecordIntegrity(record){
   const evidence={topic:record.topic,verdict:record.verdict,verification:record.verification,
     teacher_lesson:record.teacher_lesson,student_answer:record.student_answer,
     teacher_review:record.teacher_review,sandbox_evidence:record.sandbox_evidence,
-    evidence_binding:record.evidence_binding};
+    evidence_binding:record.evidence_binding,
+    ...(Object.hasOwn(record,"baseline_evidence")?{baseline_evidence:record.baseline_evidence}:{})};
+  if(Object.hasOwn(record,"baseline_evidence")&&!validBaselineEvidence(record.baseline_evidence,record.topic))
+    fail("TEACHING_KB_BASELINE_BINDING_INVALID");
   if(record.schema!==SCHEMA||!hex(record.digest)||record.id!==stableId(record.digest)||
     contentHash(evidence)!==record.digest||record.training_eligible!==
     (record.verdict==="TEACHER_PASS"&&record.verification==="SANDBOX_PASS"&&hasBoundTrainingEvidence(record)))
@@ -136,7 +173,8 @@ function buildRecord({runtimeRoot,batchId,chatId,topic,result}){
       }
     }
   }
-  const evidence={topic,verdict:result.verdict,verification:result.verification,teacher_lesson:lesson?.output||reusedLesson||null,student_answer:student?.output||null,teacher_review:review,sandbox_evidence:sandbox?.output||null,evidence_binding:bound.binding};
+  const baseline=baselineEvidence(result,topic);
+  const evidence={topic,verdict:result.verdict,verification:result.verification,teacher_lesson:lesson?.output||reusedLesson||null,student_answer:student?.output||null,teacher_review:review,sandbox_evidence:sandbox?.output||null,evidence_binding:bound.binding,...(baseline?{baseline_evidence:baseline}:{})};
   const digest=contentHash(evidence);
   return {schema:SCHEMA,id:stableId(digest),batch_id:batchId||null,chat_id:chatId||null,sources:[{batch_id:batchId||null,chat_id:chatId||null}],...evidence,digest,training_eligible:result.verdict==="TEACHER_PASS"&&result.verification==="SANDBOX_PASS"&&!!bound.binding,kb_promoted:false,promotion_error:null,registration:{status:"PENDING"},created_at:new Date().toISOString()};
 }

@@ -81,3 +81,30 @@ test("JSONL replay rejects changed content with unchanged digest and duplicate r
   assert.equal(fs.readFileSync(file,"utf8"),raw);
  }
 });
+
+
+test("teacher-free baseline is bound to the stored candidate and survives resumed teaching",async t=>{
+  const {runTeaching}=require("../command-module/teaching.js");
+  const {core,lesson,answer,review,sandbox}=require("./teaching-sandbox-fixture.cjs");
+  const {assertRecordIntegrity}=require("../command-module/teaching-kb-store.js");
+  const {contentHash}=require("../../orchestrator/durable-contracts.js");
+  const result=await runTeaching({aiCore:core([answer(bad),lesson,answer(good),review("PASS")]),
+    topic:"javascript",studentFirst:true,evidenceBound:true,maxReviews:1,
+    deadlineAt:Date.now()+90000,maxTokensByModel:{qwen35:512,deepseek:1024},sandbox:sandbox(t)});
+  const record=buildRecord({topic:"javascript",result});
+  assert.equal(record.baseline_evidence.stage.output.code,bad);
+  assert.equal(record.student_answer.code,good);
+  assert.equal(record.baseline_evidence.stage_digest,contentHash(record.baseline_evidence.stage));
+  assert.equal(record.training_eligible,true);
+  assertRecordIntegrity(record);
+  const baseline=result.stages.find(s=>s.phase==="student_baseline");
+  const resumed={...result,stages:result.stages.filter(s=>s!==baseline),
+    reused_stages:[{phase:baseline.phase,source:{coordinator:true,work_item_id:"prior"},stage:baseline,stage_digest:contentHash(baseline)}]};
+  assert.equal(buildRecord({topic:"javascript",result:resumed}).id,record.id);
+  assert.throws(()=>assertRecordIntegrity({...record,baseline_evidence:{...record.baseline_evidence,stage:{...baseline,output:answer(good)}}}),
+    {code:"TEACHING_KB_BASELINE_BINDING_INVALID"});
+  assert.throws(()=>buildRecord({topic:"javascript",result:{...resumed,reused_stages:[{...resumed.reused_stages[0],stage_digest:"0".repeat(64)}]}}),
+    {code:"TEACHING_KB_BASELINE_BINDING_INVALID"});
+  assert.throws(()=>buildRecord({topic:"javascript",result:{...result,stages:result.stages.filter(s=>s!==baseline)}}),
+    {code:"TEACHING_KB_BASELINE_BINDING_INVALID"});
+});
