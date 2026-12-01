@@ -35,7 +35,7 @@ const coordinator=new TeachingCoordinator({
   activeWork:()=>hasActiveUserWork({runtimeRoot:path.dirname(root)}),
   runTopic:({topic,deadlineAt,resume,priorFeedback,onStage})=>runTeaching({
     aiCore,topic,deadlineAt,resume,priorFeedback,onStage,maxTokensByModel:budgets,
-    maxReviews:4,repairFormat:true,evidenceBound:true,
+    maxReviews:4,repairFormat:true,evidenceBound:true,studentFirst:true,
     sandbox:(code,{executionUnit})=>testSyntheticCode(code,{runtimeRoot:root,executionUnit}),
     persistKb:({topic:storedTopic,result})=>persistTeachingCandidate({runtimeRoot:path.dirname(root),tgserver,batchId:path.basename(root),chatId:null,topic:storedTopic,result})
   })

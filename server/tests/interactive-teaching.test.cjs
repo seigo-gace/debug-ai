@@ -34,7 +34,7 @@ test("synthetic sandbox submits only a candidate replacement against fixed tests
 });
 test("chat teaching route persists actual stages and never submits arbitrary chat text",async t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"teaching-chat-")),token=crypto.randomBytes(24).toString("hex");
- const aiCore=core([teacher,{answer:"設計",verification:"確認"},review("PASS")]);aiCore.callChatModel=async({messages})=>{assert.equal(messages.length,1);return{content:"ordinary",finish_reason:"stop",model_id:"fixture"};};
+ const aiCore=core([{answer:"初回解答",verification:"確認手順"},teacher,{answer:"設計",verification:"確認"},review("PASS")]);aiCore.callChatModel=async({messages})=>{assert.equal(messages.length,1);return{content:"ordinary",finish_reason:"stop",model_id:"fixture"};};
  const handler=createChatHandler({runtimeRoot:root,token,aiCore,teachingAuthorization:{authorizedBudgetUsd:0.2,paidCallReserveUsd:0.01},teachingBudgets:{qwen35:512,deepseek:1024}}),server=http.createServer(async(req,res)=>{if(!await handler(req,res,new URL(req.url,"http://localhost")))res.writeHead(404).end();});
  await new Promise(r=>server.listen(0,"127.0.0.1",r));t.after(async()=>{await new Promise(r=>server.close(r));fs.rmSync(root,{recursive:true,force:true});});
  const base="http://127.0.0.1:"+server.address().port,headers={authorization:"Bearer "+token,"content-type":"application/json"};
@@ -42,12 +42,13 @@ test("chat teaching route persists actual stages and never submits arbitrary cha
  const status=await(await fetch(base+"/chat/api",{headers})).json();assert.equal(status.teaching.available,true);
  const topic="architecture",text=teachingTopics().find(x=>x.id===topic).label,turn_id=crypto.randomUUID();
  const bad=await post({mode:"teaching",topic,text:"private",turn_id});assert.equal(bad.status,400);assert.equal(aiCore.calls.length,0);
- const payload={mode:"teaching",topic,text,turn_id};const response=await post(payload);assert.equal(response.status,200);const item=await response.json();assert.equal(item.turns[0].teaching.verdict,"TEACHER_PASS");assert.equal(item.turns[0].teaching.stages.length,3);
- assert.equal((await post(payload)).status,200);assert.equal(aiCore.calls.length,3);
+ const payload={mode:"teaching",topic,text,turn_id};const response=await post(payload);assert.equal(response.status,200);const item=await response.json();assert.equal(item.turns[0].teaching.verdict,"TEACHER_PASS");assert.equal(item.turns[0].teaching.stages.length,4);
+ assert.deepEqual(aiCore.calls.map(x=>x.model),["qwen35","deepseek","qwen35","deepseek"]);assert.deepEqual(JSON.parse(aiCore.calls[0].user),{task:require("../command-module/teaching.js").selectTopic(topic).task});assert.equal(JSON.parse(aiCore.calls[2].user).initial_student_answer.answer,"初回解答");
+ assert.equal((await post(payload)).status,200);assert.equal(aiCore.calls.length,4);
  const ledger=JSON.parse(fs.readFileSync(path.join(root,"teaching-coordinator","coordinator.json"),"utf8"));
  assert.equal(ledger.ledger.spent_usd,0.002);assert.equal(ledger.ledger.reservations.length,2);assert.equal(ledger.interactive_turns.length,1);
- assert.equal((await post({...payload,turn_id:crypto.randomUUID()})).status,409);assert.equal(aiCore.calls.length,3);
- const read=await(await fetch(base+"/chat/api/"+item.id,{headers})).json();assert.equal(read.turns[0].teaching.stages[0].output.lesson,teacher.lesson);
+ assert.equal((await post({...payload,turn_id:crypto.randomUUID()})).status,409);assert.equal(aiCore.calls.length,4);
+ const read=await(await fetch(base+"/chat/api/"+item.id,{headers})).json();assert.equal(read.turns[0].teaching.stages[1].output.lesson,teacher.lesson);
  const normal=await(await post({id:item.id,turn_id:crypto.randomUUID(),text:"normal"})).json();assert.equal(normal.turns[1].answer,"ordinary");
 });
 
