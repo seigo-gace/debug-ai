@@ -52,6 +52,54 @@ function validBaselineSandbox(value,{topic,stage}){
   return e.pass ? e.verified_assertion_count===c.assertion_count&&contentHash(e.cases)===contentHash(c.cases)
     : e.verified_assertion_count===0&&contentHash(e.cases)===contentHash(c.cases.map(({id,n,min,max,expected})=>({id,n,min,max,expected,assertion:"NOT_INDIVIDUALLY_VERIFIED"})));
 }
+function validCodeReceipt(e,unit){
+  const c=teachingSandboxContract();
+  if(!unit||e?.execution_unit_digest!==contentHash(unit)||e.candidate_sha256!==unit.candidate_sha256||
+     e.test_sha256!==unit.test_sha256||e.action!=="package.test"||e.receipt_contract!==c.receipt_contract||
+     !hex(e.candidate_snapshot_digest)||typeof e.job_id!=="string"||!e.job_id||
+     typeof e.pass!=="boolean"||typeof e.timed_out!=="boolean"||!Number.isInteger(e.code)||
+     e.pass!==(e.code===0&&!e.timed_out)||e.assertion_count!==c.assertion_count||
+     !Array.isArray(e.cases)||e.cases.length!==c.assertion_count)return false;
+  return e.pass?e.verified_assertion_count===c.assertion_count&&contentHash(e.cases)===contentHash(c.cases):
+    e.verified_assertion_count===0&&contentHash(e.cases)===contentHash(c.cases.map(({id,n,min,max,expected})=>({id,n,min,max,expected,assertion:"NOT_INDIVIDUALLY_VERIFIED"})));
+}
+// Resume from the existing durable coordinator stages. Each stored stage is
+// bound to its own execution unit; paid stages are not re-emitted or recharged.
+function restoreCodeStages(stages,{topic,gate}){
+  if(!Array.isArray(stages)||!stages.length)fail("TEACHING_CODE_RESUME_INVALID");
+  let answer=null,unit=null,evidence=null,review=null,lastReviewNumber=0,revision=0;
+  for(const stage of stages){
+    if(studentIdentity(stage)){
+      if((answer!==null&&(!review||review.verdict==="UNDETERMINED"||(review.verdict==="PASS"&&evidence?.pass===true)))||
+         stage.model!==gate||stage.output?.verification!=="SANDBOX_PENDING"||
+         !validExecutionUnit(stage.execution_unit,{topic,answer:stage.output,model:stage.model,modelId:stage.model_id})||
+         stage.execution_unit.revision!==revision+1)fail("TEACHING_CODE_RESUME_INVALID");
+      answer=parse(JSON.stringify(stage.output),["answer","verification","code"]);unit=stage.execution_unit;revision++;
+      evidence=null;review=null;continue;
+    }
+    const sm=/^sandbox_([1-4])$/.exec(stage?.phase||"");
+    if(sm&&stage.model==="sandbox"&&stage.state==="complete"){
+      if(!answer||evidence!==null||review!==null||!validCodeReceipt(stage.output,unit))fail("TEACHING_CODE_RESUME_INVALID");
+      evidence=stage.output;lastReviewNumber=Number(sm[1]);continue;
+    }
+    const rm=/^teacher_review_([1-4])(?:_format_repair)?$/.exec(stage?.phase||"");
+    if(rm&&stage.model==="deepseek"&&stage.model_id===TEACHER_MODEL_ID&&stage.state==="complete"){
+      if(!answer||!evidence||review!==null||Number(rm[1])!==lastReviewNumber||
+         stage.execution_unit_digest!==contentHash(unit)||stage.review_input_digest!==contentHash({answer,evidence})||
+         typeof stage.cost!=="number"||!Number.isFinite(stage.cost)||stage.cost<0)fail("TEACHING_CODE_RESUME_INVALID");
+      const receipt=stage.teacher_receipt;
+      if(receipt&&(receipt.state!=="SETTLED"||receipt.effect_id!==stage.effect_id||
+        receipt.generation!==stage.provider_generation||!Number.isSafeInteger(receipt.charge_units)||
+        receipt.charge_units<0||Math.abs(receipt.charge_units/1e12-stage.cost)>1e-10))fail("TEACHING_CODE_RESUME_INVALID");
+      review=parse(JSON.stringify(stage.output),["verdict","feedback","correction"]);
+      if(!["PASS","REVISE","UNDETERMINED"].includes(review.verdict))fail("TEACHING_CODE_RESUME_INVALID");
+      continue;
+    }
+    fail("TEACHING_CODE_RESUME_INVALID");
+  }
+  if(!answer)fail("TEACHING_CODE_RESUME_INVALID");
+  return {answer,unit,evidence,review,lastReviewNumber,revision};
+}
 const {prepareSandboxJob,waitSandboxResult}=require("../control/sandbox-runtime.js");
 const TOPICS=Object.freeze({
   requirements:{label:"要件定義・受入条件",task:"合成事例: メモアプリの保存と復元を設計する。目的、制約、例外、観測可能な受入条件を区別する。"},
@@ -177,25 +225,39 @@ async function runTeaching({aiCore,topic,deadlineAt,signal,maxTokensByModel,onSt
     }
   }
   const teaching=savedTeaching||await model("deepseek","teacher_lesson","教師として課題を解説し、生徒が自力で解くための問いと合格基準を提示する。未提示のコード・ログ・実行結果を事実として要求しない。事実が不足する場合は確認手順と条件付き判断を評価する。キー lesson,exercise,criteria (文字列)。",{task:lesson.task},["lesson","exercise","criteria"]);
-  const savedAnswer=savedTeaching&&!(evidenceBound&&lesson.code)?reuse(resume?.answer,gate,/^(qwen35|qwen35_teaching)$/,/^student_(attempt|revision)(?:_format_repair)?$/,studentFields):null;
-  if(savedAnswer)reused.push({phase:resume.answer.phase,source:resume.source});
+  const codeResume=savedTeaching&&lesson.code&&evidenceBound&&resume?.codeStages?.length?
+    restoreCodeStages(resume.codeStages,{topic,gate}):null;
+  if(savedTeaching&&lesson.code&&evidenceBound&&resume?.answer&&!codeResume)fail("TEACHING_CODE_RESUME_INVALID");
+  if(codeResume){
+    currentUnit=codeResume.unit;revision=codeResume.revision;
+    for(const stage of resume.codeStages)reused.push({phase:stage.phase,source:resume.source,stage,stage_digest:contentHash(stage)});
+  }
+  const savedAnswer=codeResume?.answer||(savedTeaching&&!(evidenceBound&&lesson.code)?reuse(resume?.answer,gate,/^(qwen35|qwen35_teaching)$/,/^student_(attempt|revision)(?:_format_repair)?$/,studentFields):null);
+  if(savedAnswer&&!codeResume)reused.push({phase:resume.answer.phase,source:resume.source});
   // The independent baseline observation is local feedback for the student.
   // Do not add baseline answers or local receipts to any paid teacher input.
   const baselineFeedback=baselineSandbox?{pass:baselineSandbox.receipt.pass,exit_code:baselineSandbox.receipt.code,
     timed_out:baselineSandbox.receipt.timed_out,assertion_count:baselineSandbox.receipt.assertion_count,
     verified_assertion_count:baselineSandbox.receipt.verified_assertion_count}:null;
   let answer=savedAnswer||await model(gate,"student_attempt",studentSystem+" 合格基準の各項目を具体的に満たし、過去の指摘があれば解消する。"+(baselineFeedback?" 初回答と独立検証の結果を照合し、教師の説明を使って原因と修正根拠を考え直す。未検証の個別ケースを成功と主張しない。":""),{task:lesson.task,teaching,...(baseline?{initial_student_answer:baseline}:{}),...(baselineFeedback?{initial_student_verification:baselineFeedback}:{}),...(priorFeedback?{prior_feedback:priorFeedback}:{})},studentFields);
-  let review,evidence=null;
-  const savedReview=savedAnswer?reuse(resume?.review,"deepseek",/^deepseek$/,/^teacher_review_[1-4](?:_format_repair)?$/,["verdict","feedback","correction"]):null;
-  if(savedReview?.verdict==="REVISE"){reused.push({phase:resume.review.phase,source:resume.source});answer=await model(gate,"student_revision",studentSystem+" 保存済みの教師指摘を一つずつ解消し、合格基準全体を満たす完全な再解答を出す。",{task:lesson.task,teaching,previous:answer,review:savedReview,evidence:resume.evidence??null},studentFields);}
+  let review=codeResume?.review??null,evidence=codeResume?.evidence??null;
+  let resumeFinished=!!review&&(review.verdict==="UNDETERMINED"||(review.verdict==="PASS"&&evidence?.pass===true));
+  let nextReview=codeResume?(evidence&&!review?codeResume.lastReviewNumber:codeResume.lastReviewNumber%4+1):1;
+  const savedReview=!codeResume&&savedAnswer?reuse(resume?.review,"deepseek",/^deepseek$/,/^teacher_review_[1-4](?:_format_repair)?$/,["verdict","feedback","correction"]):null;
+  if(codeResume&&review&&!resumeFinished){
+    answer=await model(gate,"student_revision",studentSystem+" 保存済みの教師指摘と独立検証を照合して完全な再解答を出す。",{task:lesson.task,teaching,previous:answer,review,evidence},studentFields);
+    review=null;evidence=null;
+  }else if(savedReview?.verdict==="REVISE"){reused.push({phase:resume.review.phase,source:resume.source});answer=await model(gate,"student_revision",studentSystem+" 保存済みの教師指摘を一つずつ解消し、合格基準全体を満たす完全な再解答を出す。",{task:lesson.task,teaching,previous:answer,review:savedReview,evidence:resume.evidence??null},studentFields);}
 
-  for(let attempt=1;attempt<=maxReviews;attempt++){
-    if(lesson.code){checkSignal(signal,deadlineAt);onStage({phase:"sandbox_"+attempt,state:"running",model:"sandbox"});evidence=await sandbox(answer.code,{executionUnit:currentUnit});if(evidenceBound&&(!currentUnit||evidence?.execution_unit_digest!==contentHash(currentUnit)||evidence?.candidate_sha256!==crypto.createHash("sha256").update(answer.code).digest("hex")||evidence?.test_sha256!==crypto.createHash("sha256").update(tests).digest("hex")||evidence?.assertion_count!==clampCases.length||evidence.receipt_contract!=="separate_child/v1"||!Array.isArray(evidence.cases)||evidence.cases.length!==clampCases.length||(evidence.pass===true&&(evidence.verified_assertion_count!==clampCases.length||JSON.stringify(evidence.cases)!==JSON.stringify(teachingSandboxContract().cases)))))fail("TEACHING_EVIDENCE_BINDING_INVALID");emit({phase:"sandbox_"+attempt,state:"complete",model:"sandbox",output:evidence});checkSignal(signal,deadlineAt);}
+  for(let count=1;!resumeFinished&&count<=maxReviews;count++){
+    const attempt=(nextReview+count-2)%4+1;
+    if(lesson.code&&!evidence){checkSignal(signal,deadlineAt);onStage({phase:"sandbox_"+attempt,state:"running",model:"sandbox"});evidence=await sandbox(answer.code,{executionUnit:currentUnit});if(evidenceBound&&(!currentUnit||evidence?.execution_unit_digest!==contentHash(currentUnit)||evidence?.candidate_sha256!==crypto.createHash("sha256").update(answer.code).digest("hex")||evidence?.test_sha256!==crypto.createHash("sha256").update(tests).digest("hex")||evidence?.assertion_count!==clampCases.length||evidence.receipt_contract!=="separate_child/v1"||!Array.isArray(evidence.cases)||evidence.cases.length!==clampCases.length||(evidence.pass===true&&(evidence.verified_assertion_count!==clampCases.length||JSON.stringify(evidence.cases)!==JSON.stringify(teachingSandboxContract().cases)))))fail("TEACHING_EVIDENCE_BINDING_INVALID");emit({phase:"sandbox_"+attempt,state:"complete",model:"sandbox",output:evidence});checkSignal(signal,deadlineAt);}
     review=await model("deepseek","teacher_review_"+attempt,"教師として解答を厳密に評価する。判定 verdict は PASS, REVISE, UNDETERMINED のいずれか。キー verdict,feedback,correction (文字列)。feedback は基準ごとの達成・不足と根拠。REVISE/UNDETERMINED の correction は不足を埋める具体的な指示、PASS は修正不要（空文字も可）。実測検証が失敗したらPASSにしない。"+(evidenceBound?" 実行事実の根拠はシステム提供の evidence のみ。生徒に未実行の実測を要求してはならない。記載のないケースの成功を推測しない。非コード課題は未実行の計画を実行済みと扱わない。":""),{task:lesson.task,teaching,answer,evidence},["verdict","feedback","correction"]);
     if(!["PASS","REVISE","UNDETERMINED"].includes(review.verdict))fail("TEACHING_VERDICT_INVALID");
     if(review.verdict==="PASS"&&(!lesson.code||evidence?.pass===true))break;
-    if(attempt===maxReviews||review.verdict==="UNDETERMINED")break;
+    if(count===maxReviews||review.verdict==="UNDETERMINED")break;
     answer=await model(gate,"student_revision",studentSystem+" 教師の指摘を一つずつ解消し、前回の正しい部分を維持して、合格基準全体を満たす完全な再解答を出す。",{task:lesson.task,teaching,previous:answer,review,evidence},studentFields);
+    evidence=null;
   }
   const success=review.verdict==="PASS"&&(!lesson.code||evidence?.pass===true);
   const base={schema:"debugai.interactive-teaching/v1",topic,stages,reused_stages:reused,...(studentFirst?{baseline_status:baseline?"RECORDED_NOT_INDEPENDENTLY_VERIFIED":"HISTORICAL_BASELINE_UNAVAILABLE"}:{}),verdict:success?"TEACHER_PASS":review.verdict==="UNDETERMINED"?"UNDETERMINED":"REVISE_REQUIRED",verification:lesson.code?(evidence?.pass?"SANDBOX_PASS":"SANDBOX_FAIL"):"TEACHER_ONLY_NOT_INDEPENDENTLY_VERIFIED",kb_status:"NOT_CONNECTED",weight_update:false,cost_usd:stages.filter(s=>s.model==="deepseek").every(s=>typeof s.cost==="number"&&Number.isFinite(s.cost)&&s.cost>=0)?stages.filter(s=>s.model==="deepseek").reduce((a,s)=>a+s.cost,0):null};

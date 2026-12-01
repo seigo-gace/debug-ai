@@ -209,8 +209,13 @@ async function verifyRegistration(record,tgserver){
 function lastReview(stages){return (stages||[]).filter(s=>s.model==="deepseek"&&s.state==="complete"&&/^teacher_review_[1-4](?:_format_repair)?$/.test(s.phase)).at(-1)?.output||null;}
 function buildRecord({runtimeRoot,batchId,chatId,topic,result}){
   if(!result||result.schema!=="debugai.interactive-teaching/v1")fail("TEACHING_KB_RESULT_INVALID");
-  const bound=bindFinalEvidence(result.stages||[],topic);
-  const review=bound.review?.output||lastReview(result.stages);
+  // Earlier completed code stages stay separate from current provider spend.
+  // Recover their exact chronology for the existing evidence binder.
+  const resumed=(result.reused_stages||[]).filter(x=>/^(student_(attempt|revision)(?:_format_repair)?|sandbox_[1-4]|teacher_review_[1-4](?:_format_repair)?)$/.test(x?.phase||"")&&x.stage);
+  if(resumed.some(x=>!x.source||x.stage.state!=="complete"||x.phase!==x.stage.phase||x.stage_digest!==contentHash(x.stage)))fail("TEACHING_KB_RESUMED_EVIDENCE_INVALID");
+  const evidenceStages=[...resumed.map(x=>x.stage),...(result.stages||[])];
+  const bound=bindFinalEvidence(evidenceStages,topic);
+  const review=bound.review?.output||lastReview(evidenceStages);
   const sandbox=bound.sandbox;
   const student=bound.student;
   const lesson=(result.stages||[]).findLast(s=>/^teacher_lesson(?:_format_repair)?$/.test(s.phase||"")&&s.model==="deepseek"&&s.state==="complete");

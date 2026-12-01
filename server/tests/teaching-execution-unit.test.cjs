@@ -72,3 +72,35 @@ test("student-first code teaching independently tests the baseline before paid l
  await assert.rejects(runTeaching({aiCore:core([]),topic:"javascript",studentFirst:true,evidenceBound:true,resume:changed,
   deadlineAt:Date.now()+90000,sandbox:verify}),/TEACHING_BASELINE_SANDBOX_INVALID/);
 });
+
+test("code resume reuses exact completed student, Sandbox, and teacher stages without a second paid call",async t=>{
+ const {answer,review}=require("./teaching-sandbox-fixture.cjs");
+ const {resumePacket}=require("../command-module/teaching-coordinator.js");
+ const first=await run(t,[good],["PASS"]);
+ const makeResume=stages=>resumePacket({id:"fixture",checkpoint:{stages}});
+ const verify=sandbox(t);let checks=0;
+ const wrap=async(...args)=>{checks++;return verify(...args);};
+ const invoke=(stages,outputs)=>runTeaching({aiCore:core(outputs),topic:"javascript",evidenceBound:true,
+   resume:makeResume(stages),deadlineAt:Date.now()+90000,sandbox:wrap,maxReviews:2});
+ // Completion before KB return: no new model inference or test.
+ const complete=await invoke(first.stages,[]);
+ assert.equal(complete.stages.length,0);assert.equal(complete.cost_usd,0);assert.equal(checks,0);
+ assert.equal(record(complete).digest,record(first).digest);assert.equal(record(complete).training_eligible,true);
+ // Loss after independent testing: only the missing review executes.
+ const beforeReview=await invoke(first.stages.slice(0,-1),[review("PASS")]);
+ assert.deepEqual(beforeReview.stages.map(s=>s.phase),["teacher_review_1"]);assert.equal(checks,0);
+ assert.equal(record(beforeReview).training_eligible,true);
+ // Loss after local inference: only the missing test and review execute.
+ const beforeSandbox=await invoke(first.stages.slice(0,-2),[review("PASS")]);
+ assert.deepEqual(beforeSandbox.stages.map(s=>s.phase),["sandbox_1","teacher_review_1"]);assert.equal(checks,1);
+ assert.equal(record(beforeSandbox).training_eligible,true);
+ // An old exact REVISE becomes the input to a single fresh revision.
+ const failed=await run(t,[bad],["REVISE"]);
+ const revised=await invoke(failed.stages,[answer(good),review("PASS")]);
+ assert.deepEqual(revised.stages.map(s=>s.phase),["student_revision","sandbox_2","teacher_review_2"]);
+ assert.equal(record(revised).training_eligible,true);assert.equal(record(revised).evidence_binding.execution_unit.revision,2);
+ assert.equal(checks,2);
+ const mixed=structuredClone(first.stages);mixed.at(-1).review_input_digest="a".repeat(64);
+ await assert.rejects(invoke(mixed,[]),{code:"TEACHING_CODE_RESUME_INVALID"});
+ assert.equal(checks,2);
+});
