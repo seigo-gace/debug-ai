@@ -137,11 +137,11 @@ function caseEvaluationInput(packet,rubric){
     new Set(rubric.criteria.map(c=>c.id)).size===rubric.criteria.length,"CASE_EVAL_RUBRIC_INVALID");
   return {source,initial,revision,b,model};
 }
-async function evaluateCaseTeacherCandidate({packet,rubric,aiCore,readRubric,recordEvidence,readEvidence=null}={}){
+async function evaluateCaseTeacherCandidate({packet,rubric,aiCore,readRubric,recordEvidence,readEvidence=null,readOnly=false}={}){
   const {source,revision,b}=caseEvaluationInput(packet,rubric);
   requireCase(aiCore&&aiCore.dispatch_mode==="model_gates"&&typeof aiCore.preflightRoleGate==="function"&&
     typeof aiCore.readTeacherReceipt==="function"&&typeof readRubric==="function"&&typeof recordEvidence==="function"&&
-    (readEvidence===null||typeof readEvidence==="function"),
+    (readEvidence===null||typeof readEvidence==="function")&&typeof readOnly==="boolean",
     "CASE_EVAL_OWNER_NOT_CONNECTED");
   requireCase(contentHash(await readRubric(source.review_sha256))===contentHash(rubric),"CASE_EVAL_RUBRIC_CHANGED");
   const receipt=await aiCore.readTeacherReceipt(b.case_teacher_effect_id);
@@ -165,6 +165,7 @@ async function evaluateCaseTeacherCandidate({packet,rubric,aiCore,readRubric,rec
     records[1].payload.value===revision.answer&&rubric.criteria.every((c,i)=>records[i+2].payload.requirement===c.requirement),
     "CASE_EVAL_MATERIAL_REDACTED");
   const cached=readEvidence===null?null:await readEvidence();
+  requireCase(!readOnly||cached!==null,"CASE_EVAL_RESULT_NOT_AVAILABLE");
   let out,reviewerModel;
   if(cached!==null){
     const e=cached?.evidence;

@@ -70,3 +70,18 @@ test("execution-required rubrics cannot use text-only review",async()=>{
   const f=fixture();const {rubric_digest,...body}=f.rubric;
   await assert.rejects(()=>evaluateCaseTeacherCandidate({...f,rubric:hashed({...body,scope:"EXECUTION_REQUIRED"},"rubric_digest")}),/RUBRIC_INVALID/);
 });
+
+test("actual teaching store persists independent proof and reads without inference",async t=>{
+  const fs=require("node:fs"),path=require("node:path"),os=require("node:os");
+  const {evaluateAndPersistCaseTeacherCandidate}=require("../command-module/teaching-kb-store.js");
+  const runtimeRoot=fs.mkdtempSync(path.join(os.tmpdir(),"case-eval-"));
+  t.after(()=>fs.rmSync(runtimeRoot,{recursive:true,force:true}));
+  const f=fixture(),options={...f,runtimeRoot};
+  await assert.rejects(()=>evaluateAndPersistCaseTeacherCandidate({...options,readOnly:true}),/RESULT_NOT_AVAILABLE/);
+  const first=await evaluateAndPersistCaseTeacherCandidate(options);
+  f.aiCore.call=async()=>{throw Error("unexpected inference");};
+  const second=await evaluateAndPersistCaseTeacherCandidate({...options,readOnly:true});
+  assert.deepEqual(second,first);
+  assert.deepEqual(fs.readdirSync(path.join(runtimeRoot,"teaching-kb","candidates")),[]);
+  assert.equal(fs.readdirSync(path.join(runtimeRoot,"teaching-kb","case-evaluations")).length,1);
+});

@@ -362,12 +362,17 @@ function studentMessages(record){
 }
 // Exact case and rubric are immutable. Use the existing teaching store and
 // its native writer lock; no new database, public endpoint or external call.
-async function evaluateAndPersistCaseTeacherCandidate({runtimeRoot,packet,rubric,aiCore,readRubric}={}){
+async function evaluateAndPersistCaseTeacherCandidate({runtimeRoot,packet,rubric,aiCore,readRubric,readOnly=false}={}){
   const {caseEvaluationInput,evaluateCaseTeacherCandidate}=require("./teaching-distill-adapter.js");
   caseEvaluationInput(packet,rubric);
   const root=storeRoot(runtimeRoot);
   const identity=contentHash([packet.candidate_digest,rubric.rubric_digest]);
-  const file=path.join(root,"candidates","case-eval-"+identity+".json");
+  // Keep independent evaluation evidence out of the legacy candidate scan.
+  const evidenceDir=path.join(root,"case-evaluations");
+  fs.mkdirSync(evidenceDir,{mode:0o700,recursive:true});
+  const dirStat=fs.lstatSync(evidenceDir);
+  if(!dirStat.isDirectory()||dirStat.isSymbolicLink()||dirStat.uid!==process.geteuid()||(dirStat.mode&0o077))fail("CASE_EVAL_STORE_INVALID");
+  const file=path.join(evidenceDir,identity+".json");
   const writer=DurableWriterLock.acquire({root:path.join(root,".writer")});
   try{
     const readEvidence=async()=>{
@@ -388,7 +393,7 @@ async function evaluateAndPersistCaseTeacherCandidate({runtimeRoot,packet,rubric
       writeAtomic(file,saved);
       return readEvidence();
     };
-    return await evaluateCaseTeacherCandidate({packet,rubric,aiCore,readRubric,readEvidence,recordEvidence});
+    return await evaluateCaseTeacherCandidate({packet,rubric,aiCore,readRubric,readEvidence,recordEvidence,readOnly});
   }finally{writer.close();}
 }
 function kbStatusForResult(result){if(result?.kb_record_id)return result.kb_status||"STORED_LOCAL";return "NOT_CONNECTED";}
