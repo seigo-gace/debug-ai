@@ -117,3 +117,39 @@ test("teacher-free baseline is bound to the stored candidate and survives resume
   assert.throws(()=>buildRecord({topic:"javascript",result:{...result,stages:result.stages.filter(s=>s!==baseline)}}),
     {code:"TEACHING_KB_BASELINE_BINDING_INVALID"});
 });
+
+
+test("historical teacher and student trace remains unchanged while fresh independent RED/GREEN qualifies exact code",async t=>{
+ const {requalifyHistoricalTeachingCandidate,assertRecordIntegrity}=require("../command-module/teaching-kb-store.js");
+ const {contentHash}=require("../../orchestrator/durable-contracts.js");
+ const {classifyRecord}=require("../command-module/teaching-distill-adapter.js");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"historical-teaching-"));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const original=await run(t,[good],["PASS"]);
+ const stages=original.stages.map(s=>{const x={...s};delete x.execution_unit;delete x.execution_unit_digest;delete x.review_input_digest;return x;});
+ const [lesson,student,oldSandbox,review]=stages;
+ const cid="11111111-1111-1111-1111-111111111111",bid="22222222-2222-2222-2222-222222222222";
+ const old={schema:"debugai.interactive-teaching-kb-candidate/v1",id:"33333333-3333-3333-3333-333333333333",batch_id:"teaching-batch-fixture",chat_id:cid,
+  topic:"javascript",verdict:"TEACHER_PASS",verification:"SANDBOX_PASS",teacher_lesson:lesson.output,student_answer:student.output,
+  sandbox_evidence:oldSandbox.output,teacher_review:review.output,digest:contentHash({topic:"javascript",verdict:"TEACHER_PASS",verification:"SANDBOX_PASS",review:review.output,student:student.output,sandbox:oldSandbox.output})};
+ const pack=v=>Buffer.from(JSON.stringify(v));
+ const raw={record:pack(old),chat:pack({id:cid,turns:[{teaching:{stages}}]}),batch:pack({id:bid,turns:[{teaching:{stages}}]}),status:pack({id:old.batch_id,lessons:[{topic:"javascript",id:bid}]})};
+ const before=Object.fromEntries(Object.entries(raw).map(([k,v])=>[k,v.toString()]));
+ const real=require("./teaching-sandbox-fixture.cjs").sandbox(t);
+ let runs=0;
+ const input={runtimeRoot:root,sourceBytes:raw,sandbox:async(...args)=>{runs++;return real(...args);}};
+ const out=await requalifyHistoricalTeachingCandidate(input);
+ assert.equal(out.kb_training_eligible,true);assert.equal(runs,2);
+ const record=JSON.parse(fs.readFileSync(path.join(root,"teaching-kb","candidates",out.kb_record_id+".json")));
+ assertRecordIntegrity(record);
+ assert.equal(record.historical_requalification.teacher_free_baseline_status,"NOT_AVAILABLE");
+ assert.equal(record.historical_requalification.red_receipt.pass,false);
+ assert.deepEqual(record.historical_requalification.stages,stages);
+ assert.equal(record.sandbox_evidence.pass,true);
+ assert.equal(record.evidence_binding.kind,"HISTORICAL_REQUALIFICATION");
+ assert.equal(classifyRecord(record,{includeRow:true}).eligible,true);
+ assert.equal((await requalifyHistoricalTeachingCandidate(input)).kb_record_id,out.kb_record_id);
+ assert.equal(runs,2);
+ assert.deepEqual(Object.fromEntries(Object.entries(raw).map(([k,v])=>[k,v.toString()])),before);
+ await assert.rejects(requalifyHistoricalTeachingCandidate({...input,sourceBytes:{...raw,record:pack({...old,student_answer:{...old.student_answer,code:bad}})}}),{code:"TEACHING_HISTORICAL_BINDING_INVALID"});
+ assert.throws(()=>assertRecordIntegrity({...record,historical_requalification:{...record.historical_requalification,red_receipt:{...record.historical_requalification.red_receipt,pass:true}}}),{code:"TEACHING_KB_RECORD_INTEGRITY_INVALID"});
+});

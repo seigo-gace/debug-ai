@@ -75,6 +75,7 @@ function buildTeacherRow(record,{split}={}){
     teacher_model:TEACHER,student_model:STUDENT,
     source_schema:KB_SCHEMA,source_id:record.id,source_digest:record.digest||null,
     execution_unit_digest:record.evidence_binding.execution_unit_digest,student_execution_unit:record.evidence_binding.execution_unit,
+    ...(record.historical_requalification?{historical_requalification_digest:contentHash(record.historical_requalification)}:{}),
     evidence_digest:contentHash(record.evidence_binding),semantic_digest:contentHash({topic:record.topic,code:record.student_answer.code,test_sha256:record.sandbox_evidence.test_sha256}),
     interactive_topic:record.topic,interactive_verdict:record.verdict,interactive_verification:record.verification,
     input_digest:contentHash(packet),prompt_digest:contentHash({system:messages[0].content,user:messages[1].content}),
