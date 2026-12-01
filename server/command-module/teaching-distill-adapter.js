@@ -119,9 +119,20 @@ function caseEvaluationInput(packet,rubric){
       "CASE_EVAL_STUDENT_INVALID");
   }
   const b=revision.binding,model=initial.binding.target_model;
+  let identity=["case-guidance-v1",initial.result_digest];
+  const lineage=Object.hasOwn(b,"recoach")?b.recoach:null;
+  requireCase(!Object.hasOwn(initial.binding,"recoach"),"CASE_EVAL_TEACHER_BINDING");
+  if(Object.hasOwn(b,"recoach")){
+    requireCase(isObject(lineage)&&Object.keys(lineage).sort().join(",")==="feedback_digest,parent_candidate_digest,parent_effect_id,parent_receipt_digest,parent_revision_result_digest"&&
+      typeof lineage.parent_effect_id==="string"&&/^case-teacher-[a-f0-9]{64}$/.test(lineage.parent_effect_id)&&
+      lineage.parent_effect_id!==b.case_teacher_effect_id&&
+      ["feedback_digest","parent_candidate_digest","parent_receipt_digest","parent_revision_result_digest"].every(k=>hash64(lineage[k])),
+      "CASE_EVAL_RECOACH_LINEAGE_INVALID");
+    identity=["case-guidance-v2",initial.result_digest,lineage];
+  }
   requireCase(["Qwen/Qwen3.5-4B","Qwen/Qwen2.5-Coder-7B-Instruct"].includes(model)&&b.target_model===model&&
     revision.case_specific_teacher_review===true&&b.baseline_result_digest===initial.result_digest&&
-    b.case_teacher_effect_id==="case-teacher-"+contentHash(["case-guidance-v1",initial.result_digest])&&
+    b.case_teacher_effect_id==="case-teacher-"+contentHash(identity)&&
     !Object.hasOwn(b,"guidance_digest")&&isObject(guidance)&&
     b.case_teacher_guidance_digest===contentHash(guidance)&&hash64(b.teacher_receipt_digest),"CASE_EVAL_TEACHER_BINDING");
   // The rubric comes from the pre-existing independent KB owner, never from
@@ -145,6 +156,12 @@ async function evaluateCaseTeacherCandidate({packet,rubric,aiCore,readRubric,rec
     "CASE_EVAL_OWNER_NOT_CONNECTED");
   requireCase(contentHash(await readRubric(source.review_sha256))===contentHash(rubric),"CASE_EVAL_RUBRIC_CHANGED");
   const receipt=await aiCore.readTeacherReceipt(b.case_teacher_effect_id);
+  if(Object.hasOwn(b,"recoach")){
+    const prior=await aiCore.readTeacherReceipt(b.recoach.parent_effect_id);
+    requireCase(prior?.state==="SETTLED"&&prior.effect_id===b.recoach.parent_effect_id&&
+      Number.isSafeInteger(prior.charge_units)&&prior.charge_units>=0&&prior.charge_units<=prior.maximum_units&&
+      contentHash(prior)===b.recoach.parent_receipt_digest,"CASE_EVAL_RECOACH_PARENT_RECEIPT_INVALID");
+  }
   requireCase(receipt?.state==="SETTLED"&&receipt.effect_id===b.case_teacher_effect_id&&
     Number.isSafeInteger(receipt.charge_units)&&receipt.charge_units>=0&&receipt.charge_units<=receipt.maximum_units&&
     contentHash(receipt)===b.teacher_receipt_digest,"CASE_EVAL_TEACHER_RECEIPT_INVALID");

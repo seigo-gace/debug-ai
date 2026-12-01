@@ -121,3 +121,28 @@ test("passing review cannot be used for failure-triggered re-coaching",async()=>
   f.aiCore.call=async()=>{throw Error("unexpected inference");};
   await assert.rejects(()=>evaluateCaseTeacherCandidate({...f,readEvidence:async()=>cached,readOnly:true,readFailure:true}),/FAILURE_REQUIRED/);
 });
+
+
+test("re-coached candidate verifies its distinct settled round and parent accounting",async()=>{
+  const f=fixture(),previous=f.packet;
+  const parent=await f.aiCore.readTeacherReceipt(previous.revision.binding.case_teacher_effect_id);
+  const lineage={parent_effect_id:parent.effect_id,parent_receipt_digest:contentHash(parent),
+    parent_candidate_digest:previous.candidate_digest,parent_revision_result_digest:previous.revision.result_digest,
+    feedback_digest:"f".repeat(64)};
+  const effect="case-teacher-"+contentHash(["case-guidance-v2",previous.initial.result_digest,lineage]);
+  const receipt={...parent,effect_id:effect,generation:"gen-2",execution_id:"run-2",receipt_digest:"b".repeat(64)};
+  const {result_digest,...old}=previous.revision;
+  const revised=hashed({...old,binding:{...old.binding,case_teacher_effect_id:effect,
+    teacher_receipt_digest:contentHash(receipt),recoach:lineage}},"result_digest");
+  const {candidate_digest,...base}=previous;
+  const packet=hashed({...base,revision:revised},"candidate_digest");
+  const calls=[];
+  f.aiCore.readTeacherReceipt=async id=>{calls.push(id);return id===effect?receipt:parent;};
+  const proof=await evaluateCaseTeacherCandidate({...f,packet});
+  assert.equal(proof.decision,"PASS");assert.equal(proof.candidate_digest,packet.candidate_digest);
+  assert.deepEqual(calls,[effect,parent.effect_id]);
+  f.aiCore.readTeacherReceipt=async id=>id===effect?receipt:{...parent,state:"UNKNOWN"};
+  await assert.rejects(()=>evaluateCaseTeacherCandidate({...f,packet}),/RECOACH_PARENT_RECEIPT_INVALID/);
+  const badRevision=hashed({...old,binding:{...revised.binding,recoach:{...lineage,feedback_digest:"0".repeat(64)}}},"result_digest");
+  await assert.rejects(()=>evaluateCaseTeacherCandidate({...f,packet:hashed({...base,revision:badRevision},"candidate_digest")}),/TEACHER_BINDING/);
+});
