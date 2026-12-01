@@ -134,9 +134,20 @@ test("historical teacher and student trace remains unchanged while fresh indepen
  const pack=v=>Buffer.from(JSON.stringify(v));
  const raw={record:pack(old),chat:pack({id:cid,turns:[{teaching:{stages}}]}),batch:pack({id:bid,turns:[{teaching:{stages}}]}),status:pack({id:old.batch_id,lessons:[{topic:"javascript",id:bid}]})};
  const before=Object.fromEntries(Object.entries(raw).map(([k,v])=>[k,v.toString()]));
- const real=require("./teaching-sandbox-fixture.cjs").sandbox(t);
+ const {testSyntheticCode}=require("../command-module/teaching.js");
+ const {prepareSandboxJob}=require("../control/sandbox-runtime.js");
+ const cp=require("node:child_process");
+ const jobRoot=fs.mkdtempSync(path.join(os.tmpdir(),"historical-staging-"));t.after(()=>fs.rmSync(jobRoot,{recursive:true,force:true}));
  let runs=0;
- const input={runtimeRoot:root,sourceBytes:raw,sandbox:async(...args)=>{runs++;return real(...args);}};
+ const input={runtimeRoot:root,sourceBytes:raw,sandbox:async(code,opts)=>{
+  runs++;
+  let job;
+  return testSyntheticCode(code,{...opts,runtimeRoot:root,jobRoot,prepare:args=>{job=prepareSandboxJob(args);return job;},
+    wait:async()=>{const r=cp.spawnSync(process.execPath,["test.cjs"],{cwd:path.join(job.job_dir,"repo"),encoding:"utf8",timeout:15000});
+      assert.equal(r.error,undefined);
+      return {schema:"debugai.sandbox-result/v1",job_id:job.job_id,action:"package.test",candidate_construction:"MATERIALIZED_VERIFIED",
+        candidate_snapshot:{digest:job.request.candidate_snapshot.digest},pass:r.status===0,code:r.status,timed_out:false,stdout:r.stdout};}});
+ }};
  const out=await requalifyHistoricalTeachingCandidate(input);
  assert.equal(out.kb_training_eligible,true);assert.equal(runs,2);
  const record=JSON.parse(fs.readFileSync(path.join(root,"teaching-kb","candidates",out.kb_record_id+".json")));

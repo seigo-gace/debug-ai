@@ -40,7 +40,9 @@ function bindFinalEvidence(stages,topic){
     answer_digest:contentHash(student.output),review_digest:contentHash(review.output),receipt_digest:contentHash(evidence)
   }:null};
 }
-const historicalRedCode="module.exports=function clamp(n,min,max){return n;};\n";
+// The RED candidate must be distinct from the Sandbox base snapshot; a
+// byte-identical replacement is correctly rejected before tests execute.
+const historicalRedCode="module.exports=function clamp(n,min,max){return n;}; // intentional negative control\n";
 const uuid=x=>typeof x==="string"&&/^[a-f0-9-]{36}$/.test(x);
 const knownCost=x=>typeof x==="number"&&Number.isFinite(x)&&x>=0;
 function historicalStagesValid(stages){
