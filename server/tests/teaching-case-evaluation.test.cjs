@@ -1,0 +1,58 @@
+"use strict";
+const test=require("node:test"),assert=require("node:assert/strict");
+const {contentHash}=require("../../orchestrator/durable-contracts.js");
+const {evaluateCaseTeacherCandidate}=require("../command-module/teaching-distill-adapter.js");
+const {ROLES}=require("../roles.js");
+const hashed=(x,k)=>({...x,[k]:contentHash(x)});
+function fixture(){
+  const source=hashed({schema:"gace.kb.original-candidate-review-input.v1",asset_id:"asset",case_id:"case",
+    authority:"CANDIDATE_REVIEW_ONLY",execution_authorized:false,kind:"sft",review_input:{instruction:"Explain duplicate work",context:"Two identical reads."}},"review_sha256");
+  const binding={asset_id:source.asset_id,case_id:source.case_id,review_sha256:source.review_sha256,target_model:"Qwen/Qwen3.5-4B"};
+  const common={data_class:"LOCAL_ONLY",teacher_called:false,training_execution_authorized:false,quality_status:"NOT_INDEPENDENTLY_VERIFIED",finish_reason:"stop"};
+  const initial=hashed({...common,schema:"gace.ai-core.student-practice-result/v1",binding,answer:"Repeat both reads."},"result_digest");
+  const guidance={feedback:"Avoid repeated reads",correction:"Reuse the result",verification_criteria:"Compare outputs"};
+  const effect="case-teacher-"+contentHash(["case-guidance-v1",initial.result_digest]);
+  const receipt={schema:"gace.ai-core.teacher-receipt/v1",effect_id:effect,state:"SETTLED",generation:"gen-1",maximum_units:1000,charge_units:100,receipt_digest:"a".repeat(64),execution_id:"run-1",origin:"teacher"};
+  const revision=hashed({...common,schema:"gace.ai-core.guided-student-practice/v1",case_specific_teacher_review:true,
+    binding:{...binding,baseline_result_digest:initial.result_digest,case_teacher_effect_id:effect,case_teacher_guidance_digest:contentHash(guidance),teacher_receipt_digest:contentHash(receipt)},
+    answer:"Reuse the first read when the inputs and state match."},"result_digest");
+  const packet=hashed({schema:"gace.dq.teacher-candidate-return/v2",source,initial,teacher_guidance:guidance,revision,
+    data_class:"LOCAL_ONLY",training_execution_authorized:false,external_transmission_authorized:false},"candidate_digest");
+  const rubric=hashed({schema:"gace.kb.case-evaluation-rubric/v1",source_review_sha256:source.review_sha256,
+    owner_id:"kb-independent-owner",method:"INDEPENDENT_EVALUATION",criteria:[{id:"reuse",requirement:"Reuse only when state and inputs match."}]},"rubric_digest");
+  const saved=[];
+  const aiCore={dispatch_mode:"model_gates",preflightRoleGate:async role=>assert.equal(role,"local_reviewer"),
+    readTeacherReceipt:async()=>receipt,call:async(role,opts)=>{
+      const records=JSON.parse(opts.user).verification_evidence;
+      assert.equal(records.length,3);
+      assert.equal(JSON.stringify(records).includes(guidance.feedback),false);
+      assert.equal(JSON.stringify(records).includes(initial.answer),false);
+      return {role,model:ROLES[role].backend_model,telemetry:{finish_reason:"stop"},content:JSON.stringify({
+        verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"The answer preserves the inputs and state condition.",evidence_refs:[records[1].evidence_id,records[2].evidence_id]}],
+        criterion_results:[{id:"reuse",status:"PASS",quote:"when the inputs and state match"}]})};
+    }};
+  return {packet,rubric,aiCore,readRubric:async()=>rubric,recordEvidence:async(evidence,evidence_sha256)=>{saved.push(evidence);return {evidence,evidence_sha256};},saved};
+}
+test("general case independent reviewer binds settled teacher and original rubric",async()=>{
+  const f=fixture(),proof=await evaluateCaseTeacherCandidate(f);
+  assert.equal(proof.decision,"PASS");assert.equal(proof.candidate_digest,f.packet.candidate_digest);
+  assert.equal(proof.test_digest,f.rubric.rubric_digest);assert.equal(f.saved.length,1);
+  assert.equal(proof.evidence_sha256,contentHash(f.saved[0]));
+  const {receipt_sha256,...body}=proof;assert.equal(receipt_sha256,contentHash(body));
+});
+test("missing owner or unsettled teacher cannot invoke reviewer",async()=>{
+  const f=fixture();let calls=0;f.aiCore.call=async()=>{calls++;};
+  await assert.rejects(()=>evaluateCaseTeacherCandidate({...f,readRubric:null}),/OWNER_NOT_CONNECTED/);
+  f.aiCore.readTeacherReceipt=async()=>({state:"UNKNOWN"});
+  await assert.rejects(()=>evaluateCaseTeacherCandidate(f),/TEACHER_RECEIPT_INVALID/);
+  assert.equal(calls,0);
+});
+test("wrong model, fabricated quote, missing evidence readback cannot qualify",async()=>{
+  const f=fixture(),call=f.aiCore.call;
+  f.aiCore.call=async(...args)=>({...await call(...args),model:"Qwen/Qwen3.5-4B"});
+  await assert.rejects(()=>evaluateCaseTeacherCandidate(f),/REVIEW_INCOMPLETE/);
+  f.aiCore.call=async(...args)=>{const x=await call(...args);const v=JSON.parse(x.content);v.criterion_results[0].quote="Not present";return {...x,content:JSON.stringify(v)};};
+  assert.equal((await evaluateCaseTeacherCandidate(f)).decision,"FAIL");
+  f.aiCore.call=call;f.recordEvidence=async()=>({evidence_sha256:"a".repeat(64)});
+  await assert.rejects(()=>evaluateCaseTeacherCandidate(f),/EVIDENCE_NOT_RECORDED/);
+});
