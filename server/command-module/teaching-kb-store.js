@@ -360,5 +360,36 @@ function studentMessages(record){
   const user=JSON.stringify({topic:record.topic,task:selectTopic(record.topic).task});
   return [{role:"system",content:"Synthetic code exercise. Return the complete candidate code; no execution or training authority."},{role:"user",content:user},{role:"assistant",content:record.student_answer.code}];
 }
+// Exact case and rubric are immutable. Use the existing teaching store and
+// its native writer lock; no new database, public endpoint or external call.
+async function evaluateAndPersistCaseTeacherCandidate({runtimeRoot,packet,rubric,aiCore,readRubric}={}){
+  const {caseEvaluationInput,evaluateCaseTeacherCandidate}=require("./teaching-distill-adapter.js");
+  caseEvaluationInput(packet,rubric);
+  const root=storeRoot(runtimeRoot);
+  const identity=contentHash([packet.candidate_digest,rubric.rubric_digest]);
+  const file=path.join(root,"candidates","case-eval-"+identity+".json");
+  const writer=DurableWriterLock.acquire({root:path.join(root,".writer")});
+  try{
+    const readEvidence=async()=>{
+      writer.assertHeld();
+      let st;try{st=fs.lstatSync(file);}catch(e){if(e.code==="ENOENT")return null;throw e;}
+      if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.uid!==process.geteuid()||(st.mode&0o077)||st.size>2*1024*1024)fail("CASE_EVAL_STORE_INVALID");
+      return readRecord(file);
+    };
+    const recordEvidence=async(evidence,evidence_sha256)=>{
+      writer.assertWritable();
+      const previous=await readEvidence();
+      if(previous!==null){
+        if(previous.evidence_sha256!==evidence_sha256||contentHash(previous.evidence)!==evidence_sha256)fail("CASE_EVAL_STORE_CONFLICT");
+        return previous;
+      }
+      const saved={evidence,evidence_sha256};
+      if(Buffer.byteLength(JSON.stringify(saved))>2*1024*1024)fail("CASE_EVAL_STORE_INVALID");
+      writeAtomic(file,saved);
+      return readEvidence();
+    };
+    return await evaluateCaseTeacherCandidate({packet,rubric,aiCore,readRubric,readEvidence,recordEvidence});
+  }finally{writer.close();}
+}
 function kbStatusForResult(result){if(result?.kb_record_id)return result.kb_status||"STORED_LOCAL";return "NOT_CONNECTED";}
-module.exports={SCHEMA,buildRecord,persistTeachingCandidate,requalifyHistoricalTeachingCandidate,kbStatusForResult,studentMessages,hasBoundTrainingEvidence,assertRecordIntegrity};
+module.exports={SCHEMA,buildRecord,persistTeachingCandidate,requalifyHistoricalTeachingCandidate,kbStatusForResult,studentMessages,hasBoundTrainingEvidence,assertRecordIntegrity,evaluateAndPersistCaseTeacherCandidate};

@@ -19,9 +19,9 @@ function fixture(){
   const packet=hashed({schema:"gace.dq.teacher-candidate-return/v2",source,initial,teacher_guidance:guidance,revision,
     data_class:"LOCAL_ONLY",training_execution_authorized:false,external_transmission_authorized:false},"candidate_digest");
   const rubric=hashed({schema:"gace.kb.case-evaluation-rubric/v1",source_review_sha256:source.review_sha256,
-    owner_id:"kb-independent-owner",method:"INDEPENDENT_EVALUATION",criteria:[{id:"reuse",requirement:"Reuse only when state and inputs match."}]},"rubric_digest");
+    owner_id:"kb-independent-owner",method:"INDEPENDENT_EVALUATION",scope:"TEXT_ONLY",criteria:[{id:"reuse",requirement:"Reuse only when state and inputs match."}]},"rubric_digest");
   const saved=[];
-  const aiCore={dispatch_mode:"model_gates",preflightRoleGate:async role=>assert.equal(role,"local_reviewer"),
+  const aiCore={dispatch_mode:"model_gates",preflightRoleGate:async role=>{assert.equal(role,"local_reviewer");return {role,model:"ministral",identity:"MATCH"};},
     readTeacherReceipt:async()=>receipt,call:async(role,opts)=>{
       const records=JSON.parse(opts.user).verification_evidence;
       assert.equal(records.length,3);
@@ -55,4 +55,18 @@ test("wrong model, fabricated quote, missing evidence readback cannot qualify",a
   assert.equal((await evaluateCaseTeacherCandidate(f)).decision,"FAIL");
   f.aiCore.call=call;f.recordEvidence=async()=>({evidence_sha256:"a".repeat(64)});
   await assert.rejects(()=>evaluateCaseTeacherCandidate(f),/EVIDENCE_NOT_RECORDED/);
+});
+
+test("stored independent result is reused, not re-evaluated",async()=>{
+  const f=fixture(),first=await evaluateCaseTeacherCandidate(f);
+  f.aiCore.call=async()=>{throw Error("unexpected inference");};
+  const cached={evidence:f.saved[0],evidence_sha256:contentHash(f.saved[0])};
+  const second=await evaluateCaseTeacherCandidate({...f,readEvidence:async()=>cached});
+  assert.deepEqual(second,first);assert.equal(f.saved.length,1);
+  const modified={...cached,evidence:{...cached.evidence,decision:"FAIL"}};
+  await assert.rejects(()=>evaluateCaseTeacherCandidate({...f,readEvidence:async()=>modified}),/CACHED_EVIDENCE_INVALID/);
+});
+test("execution-required rubrics cannot use text-only review",async()=>{
+  const f=fixture();const {rubric_digest,...body}=f.rubric;
+  await assert.rejects(()=>evaluateCaseTeacherCandidate({...f,rubric:hashed({...body,scope:"EXECUTION_REQUIRED"},"rubric_digest")}),/RUBRIC_INVALID/);
 });
