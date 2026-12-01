@@ -230,7 +230,21 @@ async function runTeaching({aiCore,topic,deadlineAt,signal,maxTokensByModel,onSt
   if(savedTeaching&&lesson.code&&evidenceBound&&resume?.answer&&!codeResume)fail("TEACHING_CODE_RESUME_INVALID");
   if(codeResume){
     currentUnit=codeResume.unit;revision=codeResume.revision;
-    for(const stage of resume.codeStages)reused.push({phase:stage.phase,source:resume.source,stage,stage_digest:contentHash(stage)});
+    const history=resume.codeHistory;
+    if(!Array.isArray(history)||!history.length||history.some(s=>!s||typeof s.phase!=="string"||!["complete","failed"].includes(s.state)))fail("TEACHING_CODE_RESUME_INVALID");
+    const li=history.findLastIndex(s=>s.state==="complete"&&s.model==="deepseek"&&/^teacher_lesson(?:_format_repair)?$/.test(s.phase));
+    const codes=history.slice(li+1).filter(s=>s.state==="complete"&&
+      (/^student_(attempt|revision)(?:_format_repair)?$/.test(s.phase)||/^sandbox_[1-4]$/.test(s.phase)||/^teacher_review_[1-4](?:_format_repair)?$/.test(s.phase)));
+    if(li<0||contentHash(history[li])!==contentHash(resume.teaching)||contentHash(codes)!==contentHash(resume.codeStages))fail("TEACHING_CODE_RESUME_INVALID");
+    // Preserve original evidence indexes, including prior failed format
+    // attempts. An interrupted KB return must not create a second record ID.
+    for(const [checkpoint_index,stage] of history.entries()){
+      const existing=checkpoint_index===li?reused.find(x=>/^teacher_lesson(?:_format_repair)?$/.test(x.phase)):
+        reused.find(x=>/^student_baseline(?:_format_repair)?$/.test(x.phase)&&x.stage_digest===contentHash(stage));
+      if(existing&&existing.checkpoint_index===undefined)existing.checkpoint_index=checkpoint_index;
+      else reused.push({phase:stage.phase,source:resume.source,stage,stage_digest:contentHash(stage),checkpoint_index,
+        ...(!codes.includes(stage)?{evidence_only:true}:{})});
+    }
   }
   const savedAnswer=codeResume?.answer||(savedTeaching&&!(evidenceBound&&lesson.code)?reuse(resume?.answer,gate,/^(qwen35|qwen35_teaching)$/,/^student_(attempt|revision)(?:_format_repair)?$/,studentFields):null);
   if(savedAnswer&&!codeResume)reused.push({phase:resume.answer.phase,source:resume.source});

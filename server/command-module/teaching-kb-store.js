@@ -144,7 +144,7 @@ function validBaselineEvidence(value,topic){
 }
 function baselineEvidence(result,topic){
   const stages=result.stages||[],matches=stages.map((s,i)=>({s,i})).filter(({s})=>s.state==="complete"&&/^student_baseline(?:_format_repair)?$/.test(s.phase||""));
-  const reused=(result.reused_stages||[]).filter(s=>/^student_baseline(?:_format_repair)?$/.test(s?.phase||""));
+  const reused=(result.reused_stages||[]).filter(s=>!s.evidence_only&&/^student_baseline(?:_format_repair)?$/.test(s?.phase||""));
   if(result.baseline_status!=="RECORDED_NOT_INDEPENDENTLY_VERIFIED"){
     if(matches.length||reused.length)fail("TEACHING_KB_BASELINE_BINDING_INVALID");
     return null;
@@ -211,8 +211,8 @@ function buildRecord({runtimeRoot,batchId,chatId,topic,result}){
   if(!result||result.schema!=="debugai.interactive-teaching/v1")fail("TEACHING_KB_RESULT_INVALID");
   // Earlier completed code stages stay separate from current provider spend.
   // Recover their exact chronology for the existing evidence binder.
-  const resumed=(result.reused_stages||[]).filter(x=>/^(student_(attempt|revision)(?:_format_repair)?|sandbox_[1-4]|teacher_review_[1-4](?:_format_repair)?)$/.test(x?.phase||"")&&x.stage);
-  if(resumed.some(x=>!x.source||x.stage.state!=="complete"||x.phase!==x.stage.phase||x.stage_digest!==contentHash(x.stage)))fail("TEACHING_KB_RESUMED_EVIDENCE_INVALID");
+  const resumed=(result.reused_stages||[]).filter(x=>Object.hasOwn(x,"checkpoint_index")).sort((a,b)=>a.checkpoint_index-b.checkpoint_index);
+  if(resumed.some((x,i)=>x.checkpoint_index!==i||!x.source||!x.stage||!["complete","failed"].includes(x.stage.state)||x.phase!==x.stage.phase||x.stage_digest!==contentHash(x.stage)))fail("TEACHING_KB_RESUMED_EVIDENCE_INVALID");
   const evidenceStages=[...resumed.map(x=>x.stage),...(result.stages||[])];
   const bound=bindFinalEvidence(evidenceStages,topic);
   const review=bound.review?.output||lastReview(evidenceStages);
@@ -223,7 +223,7 @@ function buildRecord({runtimeRoot,batchId,chatId,topic,result}){
   // survive the current result without duplicating provider spend or stages.
   let reusedLesson=null;
   if(!lesson){
-    const entries=(result.reused_stages||[]).filter(x=>/^teacher_lesson(?:_format_repair)?$/.test(x?.phase||"")&&x.stage);
+    const entries=(result.reused_stages||[]).filter(x=>!x.evidence_only&&/^teacher_lesson(?:_format_repair)?$/.test(x?.phase||"")&&x.stage);
     if(entries.length===1){
       const r=entries[0],s=r.stage,o=s.output;
       if(r.source&&typeof r.source==="object"&&!Array.isArray(r.source)&&

@@ -277,7 +277,7 @@ function resumePacket(item){
   const review=answerIndex<0?null:stages.slice(answerIndex+1).findLast(stage=>stage.model==="deepseek"&&stage.state==="complete"&&/^teacher_review_[1-4](?:_format_repair)?$/.test(stage.phase));
   const codeStages=stages.slice(lessonIndex+1).filter(s=>s.state==="complete"&&
     (/^student_(attempt|revision)(?:_format_repair)?$/.test(s.phase)||/^sandbox_[1-4]$/.test(s.phase)||/^teacher_review_[1-4](?:_format_repair)?$/.test(s.phase)));
-  return {source:item.checkpoint.source||{coordinator:true,work_item_id:item.id},teaching:stages[lessonIndex],answer:answerIndex<0?null:stages[answerIndex],review:review?.output?.verdict==="REVISE"?review:null,...(codeStages.length?{codeStages}:{}),...(baseline?{baseline}:{ }),...(baselineSandbox?{baselineSandbox}:{})};
+  return {source:item.checkpoint.source||{coordinator:true,work_item_id:item.id},teaching:stages[lessonIndex],answer:answerIndex<0?null:stages[answerIndex],review:review?.output?.verdict==="REVISE"?review:null,...(codeStages.length?{codeStages,codeHistory:stages}:{}),...(baseline?{baseline}:{ }),...(baselineSandbox?{baselineSandbox}:{})};
 }
 function priorFeedback(item){
   const review=[...item.checkpoint.stages].reverse().find(stage=>stage.model==="deepseek"&&stage.state==="complete"&&stage.output?.verdict==="REVISE"&&typeof stage.output.feedback==="string"&&typeof stage.output.correction==="string");
