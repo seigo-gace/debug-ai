@@ -118,12 +118,30 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     if(model==="qwen35"){try{expectedBinding=bindExpectedWeight(requestHeaders,options.expectedWeightBinding);}catch(error){reject(error.code||"INFERENCE_WEIGHT_BINDING_INVALID");}}
     else if(options.expectedWeightBinding!=null)reject("INFERENCE_WEIGHT_BINDING_INVALID");
     dispatched=true;
-    const response=await fetchImpl(spec.origin+"/v1/chat/completions",{method:"POST",headers:requestHeaders,body:JSON.stringify(body),dispatcher:transport,signal:abort,redirect:"error"});
-    if(!response?.ok||response.status!==200){await response?.body?.cancel?.();reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null});}
-    let weightIdentity=null;
-    if(model==="qwen35"){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);}catch(error){await response.body?.cancel?.();reject(error.code||"INFERENCE_WEIGHT_IDENTITY_INVALID");}}
-    const envelope=await boundedJson(response,2*1024*1024);
-    if(abort.aborted||Date.now()>=deadlineAt)reject(signal?.aborted?"COMMAND_CANCELLED":"COMMAND_DEADLINE_EXPIRED");
+    let envelope,weightIdentity=null,recovered=false;
+    const serialized=JSON.stringify(body);
+    try{
+      const response=await fetchImpl(spec.origin+"/v1/chat/completions",{method:"POST",headers:requestHeaders,body:serialized,dispatcher:transport,signal:abort,redirect:"error"});
+      if(!response?.ok||response.status!==200){await response?.body?.cancel?.();reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null});}
+      if(model==="qwen35"){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);}catch(error){await response.body?.cancel?.();reject(error.code||"INFERENCE_WEIGHT_IDENTITY_INVALID");}}
+      envelope=await boundedJson(response,2*1024*1024);
+    }catch(original){
+      // Recover a lost settled response through the same private Gate. This
+      // endpoint is read-only and requires the identical body/effect. Never
+      // retry /v1/chat/completions or move a paid dispatch to another provider.
+      const remainingRecovery=Math.min(15000,deadlineAt-Date.now());
+      if(model!=="deepseek"||!options.effectId||signal?.aborted||remainingRecovery<=0)throw original;
+      const limit=AbortSignal.timeout(Math.max(1,Math.floor(remainingRecovery)));
+      const recoverySignal=signal?AbortSignal.any([signal,limit]):limit;
+      try{
+        const readback=await fetchImpl(spec.origin+"/internal/teacher/result",{method:"POST",headers:requestHeaders,body:serialized,dispatcher:transport,signal:recoverySignal,redirect:"error"});
+        if(!readback?.ok||readback.status!==200){await readback?.body?.cancel?.();throw original;}
+        envelope=await boundedJson(readback,2*1024*1024);
+        validateTeacherReceipt(envelope.teacher_receipt,options.effectId,{generation:envelope.id,requireSettled:true});
+        recovered=true;
+      }catch{throw original;}
+    }
+    if(signal?.aborted||(!recovered&&abort.aborted)||Date.now()>=deadlineAt)reject(signal?.aborted?"COMMAND_CANCELLED":"COMMAND_DEADLINE_EXPIRED");
     if(envelope.model!==spec.model_id)reject("COMMAND_GATE_RESPONSE_MODEL_MISMATCH");
     if(!Array.isArray(envelope.choices)||envelope.choices.length!==1)reject("COMMAND_GATE_RESPONSE_INVALID");
     const teacherReceipt=model==="deepseek"&&options.effectId?validateTeacherReceipt(envelope.teacher_receipt,options.effectId,{generation:envelope.id,requireSettled:true}):null;

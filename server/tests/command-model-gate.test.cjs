@@ -186,3 +186,28 @@ test("configured Qwen/Coder role route has a stable independent binding",()=>{
   assert.notEqual(adapter(fetchImpl,{modelGateBaseUrls:{...existing,coder:"http://127.0.0.1:19184"}}).local_role_route_binding,binding);
   assert.equal(adapter(fetchImpl,{commandModelGates:{}}).local_role_route_binding,null);
 });
+
+test("lost paid teacher response recovers the exact settled answer without a second inference",async()=>{
+  const deepseek={origin:"http://127.0.0.1:18186",model_id:"deepseek/qualification-fixture",runtime_context_tokens:8192,max_output_tokens:2048};
+  const effectId="test-effect-recover",calls=[];
+  const response={model:deepseek.model_id,id:"gen-1",choices:[{finish_reason:"stop",message:{content:'{"lesson":"actual fixture"}'}}],
+    usage:{prompt_tokens:10,completion_tokens:5,total_tokens:15},
+    teacher_receipt:{schema:"gace.ai-core.teacher-receipt/v1",effect_id:effectId,execution_id:"exec-1",origin:"coordinator",state:"SETTLED",generation:"gen-1",maximum_units:10000000000,charge_units:1000000000,receipt_digest:"a".repeat(64)}};
+  for(const recovered of [true,false]){
+    calls.length=0;
+    const ai=adapter(async(url,o)=>{
+      calls.push({url,body:o.body,headers:o.headers});
+      if(o.method==="GET")return identity(deepseek.model_id);
+      if(url.endsWith("/v1/chat/completions"))throw Error("lost original response");
+      assert.ok(url.endsWith("/internal/teacher/result"));
+      return recovered?json(response):json({error:{code:"TEACHER_COMPLETION_NOT_RECORDED"}},409);
+    },{commandModelGates:{deepseek},commandExternalQualification:true});
+    if(recovered){
+      const out=await ai.callCommandModel("deepseek",{...opts(),effectId});
+      assert.equal(out.content,response.choices[0].message.content);assert.equal(out.telemetry.cost,0.001);assert.equal(out.teacher_receipt.effect_id,effectId);
+    }else await assert.rejects(()=>ai.callCommandModel("deepseek",{...opts(),effectId}),e=>e.code==="COMMAND_GATE_TRANSPORT_FAILED");
+    assert.deepEqual(calls.map(c=>c.url),[deepseek.origin+"/v1/models",deepseek.origin+"/v1/chat/completions",deepseek.origin+"/internal/teacher/result"]);
+    assert.equal(calls[1].body,calls[2].body);
+    assert.equal(calls[2].headers["X-AI-Core-Effect-Id"],effectId);
+  }
+});
