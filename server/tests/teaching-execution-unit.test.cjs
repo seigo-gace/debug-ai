@@ -44,12 +44,19 @@ test("student-first code teaching independently tests the baseline before paid l
  const {answer,review}=require("./teaching-sandbox-fixture.cjs");
  const {resumePacket}=require("../command-module/teaching-coordinator.js");
  const {assertRecordIntegrity}=require("../command-module/teaching-kb-store.js");
- const ai=core([answer(bad),lesson,answer(good),review("PASS")]);
+ const ai=core([answer(bad),lesson,answer(good),review("PASS")]),calls=[];
+ const original=ai.callCommandModel;
+ ai.callCommandModel=async(model,opts)=>{calls.push({model,input:JSON.parse(opts.user)});return original(model,opts);};
  const out=await runTeaching({aiCore:ai,topic:"javascript",studentFirst:true,evidenceBound:true,
   deadlineAt:Date.now()+90000,sandbox:sandbox(t)});
  assert.deepEqual(out.stages.map(s=>s.phase),["student_baseline","sandbox_baseline","teacher_lesson","student_attempt","sandbox_1","teacher_review_1"]);
  const rec=record(out);
  assert.equal(rec.baseline_evidence.sandbox.receipt.pass,false);
+ assert.deepEqual(Object.keys(calls[1].input),["task"]);
+ assert.deepEqual(calls[2].input.initial_student_verification,{pass:false,exit_code:rec.baseline_evidence.sandbox.receipt.code,timed_out:false,assertion_count:9,verified_assertion_count:0});
+ assert.equal(calls[2].input.initial_student_answer.code,bad);
+ assert.equal(Object.hasOwn(calls[3].input,"initial_student_verification"),false);
+ assert.equal(Object.hasOwn(calls[3].input,"initial_student_answer"),false);
  assert.equal(rec.sandbox_evidence.pass,true);
  assert.equal(rec.training_eligible,true);
  assertRecordIntegrity(rec);

@@ -176,7 +176,12 @@ async function runTeaching({aiCore,topic,deadlineAt,signal,maxTokensByModel,onSt
   const teaching=savedTeaching||await model("deepseek","teacher_lesson","教師として課題を解説し、生徒が自力で解くための問いと合格基準を提示する。未提示のコード・ログ・実行結果を事実として要求しない。事実が不足する場合は確認手順と条件付き判断を評価する。キー lesson,exercise,criteria (文字列)。",{task:lesson.task},["lesson","exercise","criteria"]);
   const savedAnswer=savedTeaching&&!(evidenceBound&&lesson.code)?reuse(resume?.answer,gate,/^(qwen35|qwen35_teaching)$/,/^student_(attempt|revision)(?:_format_repair)?$/,studentFields):null;
   if(savedAnswer)reused.push({phase:resume.answer.phase,source:resume.source});
-  let answer=savedAnswer||await model(gate,"student_attempt",studentSystem+" 合格基準の各項目を具体的に満たし、過去の指摘があれば解消する。",{task:lesson.task,teaching,...(baseline?{initial_student_answer:baseline}:{}),...(priorFeedback?{prior_feedback:priorFeedback}:{})},studentFields);
+  // The independent baseline observation is local feedback for the student.
+  // Do not add baseline answers or local receipts to any paid teacher input.
+  const baselineFeedback=baselineSandbox?{pass:baselineSandbox.receipt.pass,exit_code:baselineSandbox.receipt.code,
+    timed_out:baselineSandbox.receipt.timed_out,assertion_count:baselineSandbox.receipt.assertion_count,
+    verified_assertion_count:baselineSandbox.receipt.verified_assertion_count}:null;
+  let answer=savedAnswer||await model(gate,"student_attempt",studentSystem+" 合格基準の各項目を具体的に満たし、過去の指摘があれば解消する。"+(baselineFeedback?" 初回答と独立検証の結果を照合し、教師の説明を使って原因と修正根拠を考え直す。未検証の個別ケースを成功と主張しない。":""),{task:lesson.task,teaching,...(baseline?{initial_student_answer:baseline}:{}),...(baselineFeedback?{initial_student_verification:baselineFeedback}:{}),...(priorFeedback?{prior_feedback:priorFeedback}:{})},studentFields);
   let review,evidence=null;
   const savedReview=savedAnswer?reuse(resume?.review,"deepseek",/^deepseek$/,/^teacher_review_[1-4](?:_format_repair)?$/,["verdict","feedback","correction"]):null;
   if(savedReview?.verdict==="REVISE"){reused.push({phase:resume.review.phase,source:resume.source});answer=await model(gate,"student_revision",studentSystem+" 保存済みの教師指摘を一つずつ解消し、合格基準全体を満たす完全な再解答を出す。",{task:lesson.task,teaching,previous:answer,review:savedReview,evidence:resume.evidence??null},studentFields);}
