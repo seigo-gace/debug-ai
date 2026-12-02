@@ -576,9 +576,20 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       // input context per run, using the existing durable stage authority.
       // This is not a fresh test receipt or a cross-run cache.
       const horizontalScouts=durable&&!readOnly&&(recoveryHooks?.enableHorizontalCodeScout===true||recoveryHooks?.enableHorizontalCausalScout===true);
-      const frozenScoutInput=horizontalScouts?loadStageRef(runId,"scout_input_context"):null;
-      if(frozenScoutInput&&(!binding||frozenScoutInput.payload.reuse_binding!==binding||frozenScoutInput.payload.initial_scope?.repository_revision!==snapshotRepo(targetRepo)))
-        throw new Error("SCOUT_INPUT_CONTEXT_BINDING_MISMATCH");
+      let frozenScoutInput=horizontalScouts?loadStageRef(runId,"scout_input_context"):null,refreshingScoutContext=false;
+      if(frozenScoutInput&&(!binding||frozenScoutInput.payload.reuse_binding!==binding||frozenScoutInput.payload.initial_scope?.repository_revision!==snapshotRepo(targetRepo))){
+        const loaded=authority.loadDurable(runId),refs=loaded.manifest.workflow_input_refs,policy=loaded.manifest.policy_refs||{};
+        const pin=policy.g3_code_scout_context_refresh,revision=snapshotRepo(targetRepo);
+        if(policy.g3_code_scout_manual_recovery_used!==true||!pin||
+           pin.prior_context_ref!==frozenScoutInput.path||refs.scout_input_context_before_recovery!==frozenScoutInput.path||
+           !refs.scout_context_recovery_failure||pin.input_digest!==inputRecord.payload_digest||
+           pin.repository_revision!==revision||!canRefreshScoutContext(loaded,frozenScoutInput,revision,binding,Boolean(toolRuntime)))
+          throw new Error("SCOUT_INPUT_CONTEXT_BINDING_MISMATCH");
+        // A material implementation change invalidates the old reuse proof.
+        // Collect fresh input through the original read-only verification path,
+        // without removing the old context, failure, or run identity.
+        refreshingScoutContext=true;frozenScoutInput=null;
+      }
       let deterministicVerification,deterministicChecks,dapHint,localRecords,localIds,initialScope;
       if(frozenScoutInput){
         const p=frozenScoutInput.payload;
@@ -605,6 +616,10 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       localRecords=registerEvidenceList("LOCAL_RUNTIME",[...(Array.isArray(localEvidence)?localEvidence:[]),...deterministicChecks.map(reviewableVerificationCheck),...initial.records]);localIds=evidenceIds(localRecords);
       initialScope={...initial.scope,repository_revision:durable?snapshotRepo(targetRepo):null,known_evidence_ids:localIds};
       if(horizontalScouts&&binding){
+        if(refreshingScoutContext&&localStageBinding({repo:targetRepo,repoSnapshotId:snapshotRepo(targetRepo),
+           inputDigest:inputRecord.payload_digest,runtimeContextTokens:aiCore.runtime_context_tokens??null,
+           runtimeRouteBinding:aiCore.runtime_route_binding??null,workflowPolicy:adaptiveLocalDiagnosis?"LOCAL_DIAGNOSIS_CANDIDATE_V1":null})!==binding)
+          throw new Error("SCOUT_INPUT_CONTEXT_REFRESH_SOURCE_MISMATCH");
         const saved=await saveStage(runId,"scout_input_context",{reuse_binding:binding,saved_at:Date.now(),deterministic_verification:deterministicVerification,dap_hint:dapHint,local_records:localRecords,initial_scope:initialScope},WorkflowStepId.CODE_SCOUT);
         // First dispatch must use the same canonical serialized representation
         // as any later continuation (including existing secret scrubbing).
@@ -926,6 +941,22 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(!found.live)return {schema:"debugai.run-status/v1",run_id:found.receipt.accepted_run_id,state:"ACCEPTED_STATUS_UNAVAILABLE",durable:null};
     return status(found.receipt.accepted_run_id);
   }
+  // A native Scout can re-collect read-only input after an implementation
+  // change. Do not rebind horizontal work items, downstream decisions, or
+  // an altered repository. The old immutable evidence remains referenced.
+  function canRefreshScoutContext(loaded,stage,revision,binding,nativeTools){
+    const refs=loaded.manifest.workflow_input_refs||{};
+    const allowed=new Set(["analysis_input","deterministic_reproduction","scout_input_context",
+      "code_scout","causal_scout","last_execution_failure","scout_input_context_before_recovery",
+      "scout_context_recovery_failure"]);
+    return Boolean(nativeTools&&typeof sandboxVerification?.collect==="function"&&binding&&stage&&
+      stage.path===refs.scout_input_context&&stage.payload.reuse_binding!==binding&&
+      stage.payload.initial_scope?.repository_revision===revision&&
+      loaded.manifest.snapshot_refs?.repository_snapshot_id===revision&&
+      !loaded.manifest.workflow_cursor.active_role_execution_id&&
+      Object.keys(loaded.manifest.role_execution_refs||{}).length===0&&
+      Object.keys(refs).every(key=>allowed.has(key)));
+  }
   async function resumeAnalysis({runId,recovery=null}={}){
     if(typeof runId!=="string"||!runId)throw new Error("RUN_ID_REQUIRED");
     if(recovery!==null){
@@ -937,7 +968,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       if(loaded.manifest.cancellation!==null||loaded.state.job_status==="CANCELLED")throw new Error("RUN_CANCELLED");
       const causal=cursor.step_id===WorkflowStepId.CAUSAL_SCOUT;
       const codeScout=cursor.step_id===WorkflowStepId.CODE_SCOUT;
-      if(loaded.state.job_status!=="BLOCKED"||(!causal&&!codeScout)||activeRuns.has(runId)||
+      const refreshStep=cursor.step_id===WorkflowStepId.DETERMINISTIC_VERIFY;
+      if(loaded.state.job_status!=="BLOCKED"||(!causal&&!codeScout&&!refreshStep)||activeRuns.has(runId)||
          cursor.step_phase!==StepPhase.BLOCKED||recovery.expected_step!==cursor.step_id||
          !Number.isInteger(recovery.expected_generation)||recovery.expected_generation!==loaded.state.generation)
         throw new Error("BLOCKED_RECOVERY_STATE_MISMATCH");
@@ -945,9 +977,15 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const policy=loaded.manifest.policy_refs||{};
       const qualified=causal
         ?previous?.code==="AI_CORE_TIMEOUT"&&policy.g3_causal_manual_recovery_used!==true
-        :previous?.code==="AI_CORE_HTTP"&&previous.role==="code_scout"&&
-          previous.upstream_http_status===400&&previous.dispatch_mode==="model_gates"&&
-          previous.upstream_reported_code==null&&policy.g3_code_scout_manual_recovery_used!==true;
+        :codeScout
+          ?previous?.code==="AI_CORE_HTTP"&&previous.role==="code_scout"&&
+            previous.upstream_http_status===400&&previous.dispatch_mode==="model_gates"&&
+            previous.upstream_reported_code==null&&policy.g3_code_scout_manual_recovery_used!==true
+          :previous?.code==="SCOUT_INPUT_CONTEXT_BINDING_MISMATCH"&&
+            policy.g3_code_scout_manual_recovery_used===true&&
+            Number.isInteger(policy.g3_code_scout_manual_recovery_from_generation)&&
+            policy.g3_code_scout_manual_recovery_from_generation<loaded.state.generation&&
+            !policy.g3_code_scout_context_refresh;
       if(!qualified||recovery.failure_code!==previous.code)
         throw new Error("BLOCKED_RECOVERY_EVIDENCE_DENIED");
       const analysisRef=loaded.manifest.workflow_input_refs?.analysis_input;
@@ -959,15 +997,32 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       // Permit one explicit same-run attempt after the Code Scout input projection
       // repair. An unclassified HTTP 400 is not itself proof of a context overflow;
       // do not retry other statuses, recognized gate denials, or legacy routes.
-      if(codeScout&&(!analysis||analysis.payload.execution_profile!=="QWEN_CODER"||
+      if((codeScout||refreshStep)&&(!analysis||analysis.payload.execution_profile!=="QWEN_CODER"||
          executionModelForRole("code_scout",analysis.payload.execution_profile)!=="coder"))
         throw new Error("BLOCKED_RECOVERY_EVIDENCE_DENIED");
       const policyPatch=causal
         ?{g3_causal_manual_recovery_used:true,g3_causal_manual_recovery_from_generation:loaded.state.generation}
-        :{g3_code_scout_manual_recovery_used:true,g3_code_scout_manual_recovery_from_generation:loaded.state.generation};
+        :refreshStep?{}:{g3_code_scout_manual_recovery_used:true,g3_code_scout_manual_recovery_from_generation:loaded.state.generation};
+      let historicalRefs=null;
+      if((codeScout||refreshStep)&&loaded.manifest.workflow_input_refs?.scout_input_context){
+        const stage=loadStageRef(runId,"scout_input_context"),repo=loaded.state.project_dir;
+        const revision=snapshotRepo(repo);
+        const binding=localStageBinding({repo,repoSnapshotId:revision,inputDigest:analysis.record.payload_digest,
+          runtimeContextTokens:aiCore.runtime_context_tokens??null,runtimeRouteBinding:aiCore.runtime_route_binding??null,
+          workflowPolicy:adaptiveLocalDiagnosis?"LOCAL_DIAGNOSIS_CANDIDATE_V1":null});
+        if(refreshStep||stage.payload.reuse_binding!==binding){
+          if(!canRefreshScoutContext(loaded,stage,revision,binding,Boolean(repoPolicy&&repo))||
+             policy.g3_code_scout_context_refresh)
+            throw new Error("BLOCKED_SCOUT_CONTEXT_REFRESH_DENIED");
+          historicalRefs={scout_input_context_before_recovery:stage.path,
+            scout_context_recovery_failure:loaded.manifest.workflow_input_refs.last_execution_failure};
+          policyPatch.g3_code_scout_context_refresh={prior_context_ref:stage.path,
+            from_generation:loaded.state.generation,repository_revision:revision,input_digest:analysis.record.payload_digest};
+        }
+      }else if(refreshStep)throw new Error("BLOCKED_SCOUT_CONTEXT_REFRESH_DENIED");
       await authority.bumpDurableEpoch({runId,expectedGeneration:loaded.state.generation,
         manifestPatch:{job:{status:"RUNNING"},workflow_cursor:{step_phase:StepPhase.PENDING},
-          policy_refs:policyPatch},
+          policy_refs:policyPatch,...(historicalRefs?{workflow_input_refs:historicalRefs}:{})},
         runStatePatch:{job_status:"RUNNING"}});
     }
     return startAnalysis({runId});
