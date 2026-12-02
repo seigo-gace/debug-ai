@@ -1,6 +1,58 @@
 "use strict";
 const {performance}=require("node:perf_hooks");
-function fail(code){const e=new Error(code);e.code=code;throw e;}
+// Only previously verified AI Core Gate error identifiers are retained. Unknown or
+// untrusted response bodies stay redacted; this is reported provenance, not RCA.
+const KNOWN_CORE_GATE_ERROR_CODES=new Set([
+  "UNAUTHORIZED","BAD_REQUEST","OBSERVE_ONLY_NO_INFERENCE","GLOBAL_CONCURRENCY_LIMIT",
+  "MODEL_CONCURRENCY_LIMIT","MODEL_TRANSITION_BUSY","ADMISSION_QUEUE_BUSY",
+  "ADMISSION_QUEUE_FULL","ADMISSION_DEADLINE_EXPIRED","MODEL_START_TIMEOUT",
+  "MODEL_START_ROLLBACK_FAILED","ORPHANED_LEASE_RECOVERY_PENDING",
+  "UPSTREAM_UNAVAILABLE","UPSTREAM_HTTP_FRAMING_INVALID","UPSTREAM_JSON_CONTRACT_INVALID",
+  "UPSTREAM_COMPLETION_CONTRACT_INVALID","UPSTREAM_RESPONSE_TOO_LARGE",
+  "UPSTREAM_STREAM_CONTRACT_INVALID","UPSTREAM_STREAM_INTERRUPTED","UPSTREAM_STREAM_TOO_LARGE",
+  "UPSTREAM_STREAM_AFTER_DONE","UPSTREAM_STREAM_INCOMPLETE",
+  "WRONG_MODEL_FOR_ENDPOINT","UNKNOWN_MODEL","ALL_RESIDENT_MODELS_LEASED",
+  "HANDOFF_MODEL_LEASED","LEASE_JOURNAL_CORRUPT","LEASE_JOURNAL_WRITE_FAILED",
+  // Exact AI Core PR #3 Unix-backend migration admission/stop diagnostics (HTTP provenance only).
+  "BACKEND_UNIX_LISTENER_MISMATCH","BACKEND_UNIX_TCP_EXPOSED",
+  "BACKEND_UNIX_VOLUME_NOT_SHARED","BACKEND_SLOTS_BUSY_OR_UNVERIFIED",
+  // Confirmed AI Core Coordinator model lease/physical recovery failure codes.
+  "HANDOFF_IN_PROGRESS","EVICTION_NOT_CONFIRMED","EXISTING_RESIDENCY_EXCEEDS_POLICY",
+  "ROLLBACK_RESIDENT_NOT_RUNNING","BACKEND_MODEL_ID_MISMATCH",
+  "BACKEND_MEMORY_LIMIT_MISMATCH","BACKEND_CPU_LIMIT_MISMATCH",
+  // AI Core private-socket start() fail-closed provenance, reachable by model lease.
+  "BACKEND_UNIX_SOCKET_PATH_INVALID","BACKEND_UNIX_SOCKET_STAT_FAILED",
+  "BACKEND_UNIX_SOCKET_TYPE_UNSAFE","BACKEND_UNIX_SOCKET_PROBE_FAILED",
+  "BACKEND_UNIX_SOCKET_NOT_STALE","BACKEND_UNIX_CONTAINER_RESTARTED",
+  "BACKEND_UNIX_SOCKET_CHANGED","BACKEND_UNIX_SOCKET_REMOVE_FAILED",
+  "SOURCE_FINGERPRINT_UNAVAILABLE","RESOURCE_READBACK_UNAVAILABLE",
+  // Exact local inference budget and upstream rejection codes from AI Core.
+  // None is an admission-retry authorization.
+  "LOCAL_CHAT_TOKEN_BUDGET_INVALID","LOCAL_CHAT_TOKEN_BUDGET_UNAVAILABLE",
+  "LOCAL_CHAT_CONTEXT_UNVERIFIED","LOCAL_CHAT_TEMPLATE_INVALID",
+  "LOCAL_CHAT_TOKEN_COUNT_INVALID","LOCAL_CHAT_CONTEXT_INSUFFICIENT",
+  "LOCAL_CHAT_TOKEN_USAGE_MISMATCH","LOCAL_CHAT_UPSTREAM_REJECTED"
+]);
+function reportedGateErrorCode(body){
+  if(typeof body!=="string"||Buffer.byteLength(body,"utf8")>1024)return null;
+  try{const value=JSON.parse(body)?.error?.code;
+    return typeof value==="string"&&KNOWN_CORE_GATE_ERROR_CODES.has(value)?value:null;
+  }catch{return null;}
+}
+async function readGateErrorCode(response){
+  // Read at most the diagnostic envelope; never retain an upstream message.
+  try{
+    const declared=response?.headers?.get?.("content-length");
+    if(declared!=null&&Number(declared)>1024){await response.body?.cancel?.();return null;}
+    if(response?.body&&typeof response.body[Symbol.asyncIterator]==="function"){
+      const chunks=[];let bytes=0;
+      for await(const part of response.body){const b=Buffer.from(part);bytes+=b.length;if(bytes>1024)return null;chunks.push(b);}
+      return reportedGateErrorCode(Buffer.concat(chunks).toString("utf8"));
+    }
+    return reportedGateErrorCode(await response?.text?.());
+  }catch{return null;}
+}
+function fail(code,meta){const e=new Error(code);e.code=code;if(meta)e.meta=meta;throw e;}
 function validateChat(spec,options){
   if(!spec)fail("CHAT_MODEL_NOT_CONFIGURED");
   const {messages,maxTokens,deadlineAt,signal,thinkingOverride}=options;
@@ -109,6 +161,7 @@ async function executeChat({spec,options,fetchImpl,apiKey,transport,timeoutMs,qu
   const body={model:spec.model_id,messages:[{role:"system",content:system},...options.messages],max_tokens:options.maxTokens,temperature:0.2,stream:typeof options.onDelta==="function",chat_template_kwargs:{enable_thinking:options.thinkingOverride===true}};
   const expectedBinding=bindExpectedWeight(headers,options.expectedWeightBinding);
   const response=await fetchImpl(spec.origin+"/v1/chat/completions",{...req,method:"POST",body:JSON.stringify(body)});
+  if(!response?.ok||response.status!==200)fail(body.stream?"CHAT_STREAM_HTTP":"CHAT_GATE_HTTP",{status:response?.status??null,upstream_reported_code:await readGateErrorCode(response)});
   let weightIdentity=null,localBudget=null;
   if(response?.ok){try{weightIdentity=readInferenceWeightIdentity(response,"qwen35",spec.model_id,expectedBinding);if(!body.stream)localBudget=readLocalTokenBudget(response,body.max_tokens);}catch(e){await response.body?.cancel?.();throw e;}}
   if(body.stream){
@@ -122,4 +175,4 @@ async function executeChat({spec,options,fetchImpl,apiKey,transport,timeoutMs,qu
   if(signal.aborted)fail("CHAT_CANCELLED");
   return {content:choice.message.content,model_id:result.model,...(weightIdentity?{weight_identity:weightIdentity}:{}),...(localBudget?{local_context_budget:localBudget}:{}),finish_reason:choice.finish_reason,queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
 }
-module.exports={validateChat,executeChat,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget};
+module.exports={validateChat,executeChat,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode,readGateErrorCode};

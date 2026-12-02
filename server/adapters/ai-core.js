@@ -1,7 +1,7 @@
 "use strict";
 const crypto=require("node:crypto");
 const {performance}=require("node:perf_hooks");
-const {validateChat,executeChat,readInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget}=require("./chat-model-gate.js");
+const {validateChat,executeChat,readInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode}=require("./chat-model-gate.js");
 const {Agent,fetch:undiciFetch}=require("undici");
 const {ROLES}=require("../roles.js");
 const {normalizeCommandModelGates,validateRequest:validateCommandModelRequest,executeCommandModel,readTeacherReceipt:readCoreTeacherReceipt,readTeacherCoverage:readCoreTeacherCoverage}=require("./command-model-gate.js");
@@ -160,39 +160,6 @@ function resolveSkillBenchmarkEndpoint(role,{baseUrl=process.env.DEBUG_AI_CORE_U
   });
   return new URL("/v1/chat/completions",origins[expectedGateForRole(role).model]).toString();
 }
-// Only previously verified AI Core Gate error identifiers are retained. Unknown or
-// untrusted response bodies stay redacted; this is reported provenance, not RCA.
-const KNOWN_CORE_GATE_ERROR_CODES=new Set([
-  "UNAUTHORIZED","BAD_REQUEST","OBSERVE_ONLY_NO_INFERENCE","GLOBAL_CONCURRENCY_LIMIT",
-  "MODEL_CONCURRENCY_LIMIT","MODEL_TRANSITION_BUSY","ADMISSION_QUEUE_BUSY",
-  "ADMISSION_QUEUE_FULL","ADMISSION_DEADLINE_EXPIRED","MODEL_START_TIMEOUT",
-  "MODEL_START_ROLLBACK_FAILED","ORPHANED_LEASE_RECOVERY_PENDING",
-  "UPSTREAM_UNAVAILABLE","UPSTREAM_HTTP_FRAMING_INVALID","UPSTREAM_JSON_CONTRACT_INVALID",
-  "UPSTREAM_COMPLETION_CONTRACT_INVALID","UPSTREAM_RESPONSE_TOO_LARGE",
-  "UPSTREAM_STREAM_CONTRACT_INVALID","UPSTREAM_STREAM_INTERRUPTED","UPSTREAM_STREAM_TOO_LARGE",
-  "UPSTREAM_STREAM_AFTER_DONE","UPSTREAM_STREAM_INCOMPLETE",
-  "WRONG_MODEL_FOR_ENDPOINT","UNKNOWN_MODEL","ALL_RESIDENT_MODELS_LEASED",
-  "HANDOFF_MODEL_LEASED","LEASE_JOURNAL_CORRUPT","LEASE_JOURNAL_WRITE_FAILED",
-  // Exact AI Core PR #3 Unix-backend migration admission/stop diagnostics (HTTP provenance only).
-  "BACKEND_UNIX_LISTENER_MISMATCH","BACKEND_UNIX_TCP_EXPOSED",
-  "BACKEND_UNIX_VOLUME_NOT_SHARED","BACKEND_SLOTS_BUSY_OR_UNVERIFIED",
-  // Confirmed AI Core Coordinator model lease/physical recovery failure codes.
-  "HANDOFF_IN_PROGRESS","EVICTION_NOT_CONFIRMED","EXISTING_RESIDENCY_EXCEEDS_POLICY",
-  "ROLLBACK_RESIDENT_NOT_RUNNING","BACKEND_MODEL_ID_MISMATCH",
-  "BACKEND_MEMORY_LIMIT_MISMATCH","BACKEND_CPU_LIMIT_MISMATCH",
-  // AI Core private-socket start() fail-closed provenance, reachable by model lease.
-  "BACKEND_UNIX_SOCKET_PATH_INVALID","BACKEND_UNIX_SOCKET_STAT_FAILED",
-  "BACKEND_UNIX_SOCKET_TYPE_UNSAFE","BACKEND_UNIX_SOCKET_PROBE_FAILED",
-  "BACKEND_UNIX_SOCKET_NOT_STALE","BACKEND_UNIX_CONTAINER_RESTARTED",
-  "BACKEND_UNIX_SOCKET_CHANGED","BACKEND_UNIX_SOCKET_REMOVE_FAILED",
-  "SOURCE_FINGERPRINT_UNAVAILABLE","RESOURCE_READBACK_UNAVAILABLE",
-  // Exact local inference budget and upstream rejection codes from AI Core.
-  // None is an admission-retry authorization.
-  "LOCAL_CHAT_TOKEN_BUDGET_INVALID","LOCAL_CHAT_TOKEN_BUDGET_UNAVAILABLE",
-  "LOCAL_CHAT_CONTEXT_UNVERIFIED","LOCAL_CHAT_TEMPLATE_INVALID",
-  "LOCAL_CHAT_TOKEN_COUNT_INVALID","LOCAL_CHAT_CONTEXT_INSUFFICIENT",
-  "LOCAL_CHAT_TOKEN_USAGE_MISMATCH","LOCAL_CHAT_UPSTREAM_REJECTED"
-]);
 // Only coordinator admission rejections; never retry arbitrary HTTP errors or unknown outcomes.
 const RETRYABLE_GATE_ADMISSION_CODES=new Set(["MODEL_CONCURRENCY_LIMIT","GLOBAL_CONCURRENCY_LIMIT","MODEL_TRANSITION_BUSY","ADMISSION_QUEUE_BUSY"]);
 // Diagnostic identity alone is not authorization to retry. The Gate's own
@@ -204,12 +171,6 @@ function confirmedGateAdmissionRejection(body,code){
     return value&&typeof value==="object"&&!Array.isArray(value)&&Object.keys(value).length===1&&
       value.error&&typeof value.error==="object"&&!Array.isArray(value.error)&&Object.keys(value.error).length===1&&value.error.code===code;
   }catch{return false;}
-}
-function reportedGateErrorCode(body){
-  if(typeof body!=="string"||Buffer.byteLength(body,"utf8")>1024)return null;
-  try{const value=JSON.parse(body)?.error?.code;
-    return typeof value==="string"&&KNOWN_CORE_GATE_ERROR_CODES.has(value)?value:null;
-  }catch{return null;}
 }
 function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=process.env.AI_CORE_API_KEY,fetchImpl=undiciFetch,timeoutMs=600000,maxTransportTimeoutAttempts=2,maxTimeoutRetries,dispatcher,runtimeContextTokens=process.env.DEBUG_AI_CORE_CONTEXT_TOKENS??null,requireRuntimeContextQualification=false,promptCache=true,inputTokenShadow=false,inputTokenShadowRoute="router",observationIntervalMs=60000,modelGateBaseUrls=null,dispatchMode="legacy",scoutPairDispatch=false,adaptiveLocalDiagnosis=false,commandModelGates=null,commandExternalQualification=false,parallelTeaching=false}={}){
   const commandOnly=dispatchMode==="command_only";

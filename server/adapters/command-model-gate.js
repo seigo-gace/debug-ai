@@ -4,7 +4,7 @@
 // existing credential, transport and shared dispatch queue; no direct provider
 // request, new queue, model lifecycle or external key is owned here.
 const {performance}=require("node:perf_hooks");
-const {readInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget}=require("./chat-model-gate.js");
+const {readInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,readGateErrorCode}=require("./chat-model-gate.js");
 const NAMES=new Set(["qwen35","qwen35_teaching","deepseek"]);
 const QWEN_MODEL="/models/Qwen3.5-4B-Q4_K_M.gguf";
 const QWEN_TEACHING_MODEL="Qwen/Qwen3.5-4B-teaching-interactive";
@@ -123,7 +123,10 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     const serialized=JSON.stringify(body);
     try{
       const response=await fetchImpl(spec.origin+"/v1/chat/completions",{method:"POST",headers:requestHeaders,body:serialized,dispatcher:transport,signal:abort,redirect:"error"});
-      if(!response?.ok||response.status!==200){await response?.body?.cancel?.();reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null});}
+      if(!response?.ok||response.status!==200){
+      if(model==="deepseek"){await response?.body?.cancel?.();reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null});}
+      reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null,upstream_reported_code:await readGateErrorCode(response)});
+    }
       if(model==="qwen35"){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);localBudget=readLocalTokenBudget(response,maxTokens);}catch(error){await response.body?.cancel?.();reject(error.code||"INFERENCE_WEIGHT_IDENTITY_INVALID");}}
       envelope=await boundedJson(response,2*1024*1024);
     }catch(original){
