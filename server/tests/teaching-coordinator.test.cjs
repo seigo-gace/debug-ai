@@ -146,5 +146,13 @@ test("AUTO uses exact KB guidance without paid teacher authorization",async()=>{
   const missing=createAutoTeachingProcessor({aiCore,authorization:null,tgserver:{search:async()=>[{id:"different"}]}});
   assert.equal((await missing(need)).status,"KB_COVERED_LOCAL_REUSE_REQUIRED");
   coverage.decision="TEACHER_REQUIRED";coverage.asset_refs=[];
-  assert.equal((await run(need)).status,"TEACHER_AUTHORIZATION_REQUIRED");
+  const replanned=await run(need);
+  assert.equal(replanned.status,"LOCAL_REPLAN_AVAILABLE");
+  assert.equal(replanned.external_dispatch,"NOT_REQUESTED");
+  assert.equal(replanned.guidance[0].kind,"LOCAL_REPLAN");
+  assert.equal(replanned.guidance[0].reason,need.reason);
+  const authorized=createAutoTeachingProcessor({aiCore,authorization:{authorizedBudgetUsd:10,paidCallReserveUsd:0.01},teachingBudgets:{deepseek:512},tgserver:{search:async()=>assert.fail("no covered assets")}});
+  const stillLocal=await authorized(need);
+  assert.equal(stillLocal.status,"LOCAL_REPLAN_AVAILABLE");
+  assert.equal(stillLocal.external_dispatch,"NOT_REQUESTED");
 });
