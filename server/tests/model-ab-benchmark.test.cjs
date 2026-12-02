@@ -252,3 +252,11 @@ test("Qwen Thinking counts incomplete final answers as failures and continues ev
  const failed={callCommandModel:async()=>{throw Object.assign(Error("COMMAND_GATE_TRANSPORT_FAILED"),{code:"COMMAND_GATE_TRANSPORT_FAILED"});}};
  await assert.rejects(()=>runModelAbBenchmark({role:"local_reviewer",axis:"thinking",candidate:true,qwenAdapter:failed,qwenMaxTokens:2048}),/COMMAND_GATE_TRANSPORT_FAILED/);
 });
+
+
+test("Qwen thinking AB scores malformed final JSON zero and still completes all pairs",async()=>{
+ const {QWEN_MODEL}=require("../adapters/command-model-gate.js"),cases=require("../control/model-ab-benchmark.js").benchmarkCases("local_reviewer"),seen=[];
+ const adapter={callCommandModel:async(model,o)=>{const id=JSON.parse(o.user).benchmark_case;seen.push([id,o.thinkingOverride]);return{model_id:QWEN_MODEL,content:id===cases[0].id&&o.thinkingOverride?"{invalid":JSON.stringify(perfectLocal(cases.find(c=>c.id===id))),telemetry:{prompt_tokens:10,completion_tokens:5,total_tokens:15}};}};
+ const result=await runModelAbBenchmark({role:"local_reviewer",axis:"thinking",candidate:true,qwenAdapter:adapter,qwenMaxTokens:2048});
+ assert.equal(seen.length,cases.length*2);assert.equal(result.cases[0].candidate.completion_kind,"INVALID_JSON");assert.equal(result.cases[0].candidate.score,0);assert.equal(result.completion.candidate.incomplete,1);assert.equal(result.quality.assessment,"QUALITY_REGRESSION");assert.equal(result.promotion_authorized,false);
+});
