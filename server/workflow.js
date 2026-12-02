@@ -1418,10 +1418,14 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         finalCandidate=next;candidateVerification=recheck;
       }
     }
-    if(authority){let run=authority.load(runId);run=authority.transition(run,"PATCH_READY");authority.transition(run,"WAITING_APPROVAL");}
+    // A chat continuation requires the existing isolated preapproval proof.
+    // An unqualified candidate must not be advertised as an actionable approval.
+    const chatBound=Boolean(authority?.durableEnabled?.()&&loadStageRef(runId,"chat_patch_intent"));
+    const nextState=chatBound&&candidateVerification.status!=="FINAL_VALID"?"ESCALATION_REQUIRED":"WAITING_APPROVAL";
+    if(authority){let run=authority.load(runId);if(nextState==="ESCALATION_REQUIRED")authority.transition(run,nextState);else{run=authority.transition(run,"PATCH_READY");authority.transition(run,"WAITING_APPROVAL");}}
     runtimeEvidence?.write(runId,"patch_candidate",{id:finalCandidate.id,diff_hash:finalCandidate.diff_hash,summary:finalCandidate.summary,patch_packet_digest:patchPacket.packet_digest,patch_engineer_runtime:patchEngineerRuntime,preapproval_refix:preapprovalRefix});
-    await logRuntime({run_id:runId,severity:"info",kind:"patch_candidate",candidate_id:finalCandidate.id,diff_hash:finalCandidate.diff_hash,patch_packet_digest:patchPacket.packet_digest,summary:finalCandidate.summary,state:"WAITING_APPROVAL"});
-    return{run_id:runId,state:"WAITING_APPROVAL",candidate:finalCandidate,patch_packet:{schema:patchPacket.schema,packet_digest:patchPacket.packet_digest},patch_engineer_runtime:patchEngineerRuntime,candidate_verification:candidateVerification,syntax_refix:generated.syntax_refix||null,preapproval_refix:preapprovalRefix};
+    await logRuntime({run_id:runId,severity:nextState==="WAITING_APPROVAL"?"info":"warn",kind:"patch_candidate",candidate_id:finalCandidate.id,diff_hash:finalCandidate.diff_hash,patch_packet_digest:patchPacket.packet_digest,summary:finalCandidate.summary,state:nextState});
+    return{run_id:runId,state:nextState,candidate:finalCandidate,patch_packet:{schema:patchPacket.schema,packet_digest:patchPacket.packet_digest},patch_engineer_runtime:patchEngineerRuntime,candidate_verification:candidateVerification,syntax_refix:generated.syntax_refix||null,preapproval_refix:preapprovalRefix};
   }
 
   function automaticRefixAttemptCount(runId){
@@ -1524,10 +1528,12 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,verification_status:candidateVerification.status,
           recovered:false,patch_applied:false},chatPatch.path);
       }
-      if(authority){run=authority.transition(run,"PATCH_READY");run=authority.transition(run,"WAITING_APPROVAL");}
+      const qualified=!chatPatch||candidateVerification.status==="FINAL_VALID";
+      const nextState=qualified?"WAITING_APPROVAL":"ESCALATION_REQUIRED";
+      if(authority){if(qualified){run=authority.transition(run,"PATCH_READY");run=authority.transition(run,"WAITING_APPROVAL");}else run=authority.transition(run,nextState);}
       runtimeEvidence.write(runId,"patch_candidate",{id:candidate.id,diff_hash:candidate.diff_hash,summary:candidate.summary,patch_packet_digest:patchPacket.packet_digest,refix_attempt:attempt,previous_candidate_id:out?.candidate?.id||null});
-      await logRuntime({run_id:runId,severity:"info",kind:"automatic_refix",state:"WAITING_APPROVAL",attempt,candidate_id:candidate.id,previous_candidate_id:out?.candidate?.id||null});
-      return{run_id:runId,state:"WAITING_APPROVAL",refix_attempt:attempt,max_refix_attempts:MAX_AUTOMATIC_REFIX_ATTEMPTS,failed_candidate:out?.candidate||null,...out,candidate,candidate_verification:candidateVerification,patch_packet:{schema:patchPacket.schema,packet_digest:patchPacket.packet_digest},external_hypothesis_review:external,local_hypothesis_review:localHypothesis};
+      await logRuntime({run_id:runId,severity:qualified?"info":"warn",kind:"automatic_refix",state:nextState,attempt,candidate_id:candidate.id,previous_candidate_id:out?.candidate?.id||null});
+      return{...out,run_id:runId,state:nextState,refix_attempt:attempt,max_refix_attempts:MAX_AUTOMATIC_REFIX_ATTEMPTS,failed_candidate:out?.candidate||null,candidate,candidate_verification:candidateVerification,patch_packet:{schema:patchPacket.schema,packet_digest:patchPacket.packet_digest},external_hypothesis_review:external,local_hypothesis_review:localHypothesis};
     }catch(error){
       const reason=String(error?.code||error?.message||error);
       if(authority&&run?.state==="RESOLVING"){try{run=authority.transition(run,"ESCALATION_REQUIRED");}catch{}}

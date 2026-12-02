@@ -176,7 +176,7 @@ test("duplicate failed candidate and identical registered failure evidence escal
   }finally{fs.rmSync(repo,{recursive:true,force:true});}
 });
 
-test("durable independent chat replaces only the exact failed candidate and closes the same run after new approval",async t=>{
+for(const qualified of [true,false])test("durable independent chat "+(qualified?"replaces only the exact failed candidate and closes the same run after new approval":"does not offer an unqualified replacement for approval"),async t=>{
   const crypto=require("node:crypto");
   const {RunAuthority}=require("../run-authority.js");
   const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js");
@@ -231,9 +231,20 @@ test("durable independent chat replaces only the exact failed candidate and clos
   const originalRef=authority.loadDurable(runId).manifest.workflow_input_refs.chat_patch_result;
   const options={authority,patchService,runtimeEvidence,aiCore,repositorySnapshot:()=>"git_fixture",
     externalReview:{hypothesis:async()=>({provider:"fixture",json:{verdict:"PASS"}}),final:async()=>({provider:"fixture",json:{verdict:"PASS"}})},
-    sandboxVerification:{collectCandidate:async c=>{sandboxChecks++;return{status:"FINAL_VALID",checks:[{name:"isolated-test",status:"PASS",executed:true}],patch_candidate_id:c.id,patch_candidate_hash:c.candidate_hash};}}};
+    sandboxVerification:{collectCandidate:async c=>{sandboxChecks++;return{status:qualified?"FINAL_VALID":"FINAL_INVALID",checks:[{name:"isolated-test",status:qualified?"PASS":"FAIL",executed:true}],patch_candidate_id:c.id,patch_candidate_hash:c.candidate_hash};}}};
   const workflow=createWorkflow(options);
   const firstApproval=await workflow.approveChatPatch({runId,chatOrigin:origin,candidateId:first.id,candidateHash:first.candidate_hash});
+  if(!qualified){
+    assert.equal(firstApproval.state,"ESCALATION_REQUIRED");
+    assert.equal(firstApproval.mission_complete,false);
+    assert.equal(authority.load(runId).state,"ESCALATION_REQUIRED");
+    assert.equal(workflow.chatPatchPreview({runId,chatOrigin:origin}),null);
+    const current=authority.loadDurable(runId).manifest.workflow_input_refs.chat_patch_result;
+    assert.equal(authority.readDurableRecord(current,{expectedSchema:"workflow-data/v1"}).payload.status,"CANDIDATE_NOT_QUALIFIED");
+    await assert.rejects(()=>workflow.approveChatPatch({runId,chatOrigin:origin,candidateId:replacement.id,candidateHash:replacement.candidate_hash}),/CHAT_PATCH_APPROVAL_BINDING_MISMATCH/);
+    assert.equal(applies,1);assert.equal(creates,1);assert.equal(sandboxChecks,1);
+    return;
+  }
   assert.equal(firstApproval.state,"WAITING_APPROVAL",JSON.stringify(runtimeEvidence.writes.filter(x=>x.type==="refix_failure")));
   assert.equal(firstApproval.next_candidate_id,replacement.id);
   assert.notEqual(authority.loadDurable(runId).manifest.workflow_input_refs.chat_patch_result,originalRef);
