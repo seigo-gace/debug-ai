@@ -261,10 +261,24 @@ function admitsDiagnosis(decision){
   const roles=decision?.model_selection?.roles;
   return decision?.disposition==="PLAN"&&Array.isArray(decision.unknowns)&&decision.unknowns.length===0&&Array.isArray(roles)&&new Set(roles).size===roles.length&&roles.includes("diagnoser")&&roles.includes("local_reviewer")&&READ_ONLY_RESEARCH_ROLES.some(role=>roles.includes(role))&&roles.every(role=>DIAGNOSIS_ROLES.includes(role)||role==="patch_engineer");
 }
+// Expand only the mandatory dependencies of the existing diagnosis/patch
+// workflow. The original model decision remains immutable. A patch request
+// never becomes standalone patch execution or automatic apply authority.
+function resolveDiagnosisRoles(decision){
+  const roles=decision?.model_selection?.roles;
+  if(decision?.disposition!=="PLAN"||!Array.isArray(decision.unknowns)||decision.unknowns.length||
+     !Array.isArray(roles)||new Set(roles).size!==roles.length||!roles.every(role=>ROLE_IDS.has(role))||
+     !roles.some(role=>role==="diagnoser"||role==="patch_engineer"))return null;
+  if(admitsDiagnosis(decision))return [...roles];
+  const resolved=new Set(roles);
+  resolved.add("diagnoser");resolved.add("local_reviewer");
+  if(!READ_ONLY_RESEARCH_ROLES.some(role=>resolved.has(role)))resolved.add("code_scout");
+  return [...DIAGNOSIS_ROLES,"patch_engineer"].filter(role=>resolved.has(role));
+}
 function selectResearchRoles(decision){
   if(decision?.disposition==="PLAN"&&Array.isArray(decision.unknowns)&&decision.unknowns.length===0&&decision.model_selection?.roles?.length===1&&decision.model_selection.roles[0]==="local_reviewer")return ["local_reviewer"];
 
   const roles=decision?.model_selection?.roles;
   return decision?.disposition==="PLAN"&&Array.isArray(decision.unknowns)&&decision.unknowns.length===0&&Array.isArray(roles)&&roles.length>0&&roles.length<=READ_ONLY_RESEARCH_ROLES.length&&new Set(roles).size===roles.length&&roles.every(role=>READ_ONLY_RESEARCH_ROLES.includes(role))?roles:null;
 }
-module.exports={VERSION,MODES,MODELS,TEACHER_MODEL_ID,teacherTrainingCandidate,SYSTEM,PEER_SYSTEM,STANDALONE_SYSTEM,STANDALONE_PEER_SYSTEM,makePacket,localTaskPacket,qualificationPacket,trainingPacket,validateCandidate,admitsDiagnosis,selectResearchRoles,READ_ONLY_RESEARCH_ROLES,createCommandModule};
+module.exports={VERSION,MODES,MODELS,TEACHER_MODEL_ID,teacherTrainingCandidate,SYSTEM,PEER_SYSTEM,STANDALONE_SYSTEM,STANDALONE_PEER_SYSTEM,makePacket,localTaskPacket,qualificationPacket,trainingPacket,validateCandidate,admitsDiagnosis,resolveDiagnosisRoles,selectResearchRoles,READ_ONLY_RESEARCH_ROLES,createCommandModule};

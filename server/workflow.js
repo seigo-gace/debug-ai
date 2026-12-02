@@ -539,7 +539,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const {runId,resuming,targetRepo,input,inputRecord,inputManifestRef}=prepared,{rawRequest,failure,localEvidence}=input;
     const researchRoles=normalizeResearchRoles(inputRecord?.payload?.research_roles),readOnly=researchRoles!==null;
     // The immutable command plan pins diagnosis roles; legacy runs keep their full workflow.
-    const diagnosisRoles=readOnly?null:inputRecord?.payload?.command_plan?.candidate?.model_selection?.roles??null;
+    const diagnosisRoles=readOnly?null:(inputRecord?.payload?.command_plan?.resolved_roles??inputRecord?.payload?.command_plan?.candidate?.model_selection?.roles??null);
     const investigationRoles=readOnly?researchRoles:diagnosisRoles;
     const needsInvestigation=role=>investigationRoles===null||investigationRoles.includes(role);
     const partialDiagnosis=diagnosisRoles!==null&&["code_scout","causal_scout","researcher"].some(role=>!needsInvestigation(role));
@@ -1717,7 +1717,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const {record,payload}=loadDurableAnalysisInput({authority,recordPath:ref});
     if(!payload.chat_origin)return null;
     if(record.run_id!==runId)throw new Error("DURABLE_CHAT_RUN_MISMATCH");
-    return {execution_stage:payload.research_roles?.includes("local_reviewer")?"READ_ONLY_VERIFICATION":payload.research_roles?"READ_ONLY_RESEARCH":"DIAGNOSIS",execution_profile:payload.execution_profile??null,command_mode:payload.command_mode??null,input_digest:record.payload_digest,selected_roles:payload.command_plan?.candidate?.model_selection?.roles??payload.research_roles??null,...(payload.command_plan&&Object.hasOwn(payload.command_plan,"planning_weight_identity")?{planning_weight_identity:payload.command_plan.planning_weight_identity}:{})};
+    return {execution_stage:payload.research_roles?.includes("local_reviewer")?"READ_ONLY_VERIFICATION":payload.research_roles?"READ_ONLY_RESEARCH":"DIAGNOSIS",execution_profile:payload.execution_profile??null,command_mode:payload.command_mode??null,input_digest:record.payload_digest,selected_roles:payload.command_plan?.resolved_roles??payload.command_plan?.candidate?.model_selection?.roles??payload.research_roles??null,...(payload.command_plan&&Object.hasOwn(payload.command_plan,"planning_weight_identity")?{planning_weight_identity:payload.command_plan.planning_weight_identity}:{})};
   }
   function publicAutoProcessing(runId){
     const value=loadStageRef(runId,"auto_teacher_processing")?.payload;if(!value)return {};

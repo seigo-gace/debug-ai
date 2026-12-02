@@ -3,7 +3,7 @@
 const crypto=require("node:crypto");
 const {executionModelForRole}=require("../roles.js");
 const {coderWeightBindingFromStatus}=require("../command-module/teaching-weight-registry.js");
-const {createCommandModule,localTaskPacket,MODES,admitsDiagnosis,selectResearchRoles}=require("../command-module/index.js");
+const {createCommandModule,localTaskPacket,MODES,resolveDiagnosisRoles,selectResearchRoles}=require("../command-module/index.js");
 
 const BASELINE_COMMANDS=Object.freeze([
   {evidence_id:"host_health",command_id:"service.debug_ai_health",arguments:[]},
@@ -84,22 +84,26 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
   if(decision&&["CANDIDATE_ONLY","AGREEMENT_CANDIDATE"].includes(evaluated.state)){
     let answer=formatDevelopAnswer({instruction,evidence,decision,mode:commandMode,state:evaluated.state,reason:evaluated.reason});
     let accepted=null;
+    const diagnosisRoles=resolveDiagnosisRoles(evaluated.selected_candidate);
     const researchRoles=selectResearchRoles(evaluated.selected_candidate),executionStage=researchRoles?.includes("local_reviewer")?"READ_ONLY_VERIFICATION":researchRoles?"READ_ONLY_RESEARCH":"DIAGNOSIS";
-    if(targetRepo&&evaluated.selected_candidate&&(admitsDiagnosis(evaluated.selected_candidate)||researchRoles)){
+    if(targetRepo&&evaluated.selected_candidate&&(diagnosisRoles||researchRoles)){
       assertDevelopActive(signal,deadlineAt);
       // Query the authenticated owner only when the selected plan needs Coder.
       // Do not turn unavailable status into a claim of an unpromoted model.
-      const needsCoder=evaluated.selected_candidate.model_selection.roles.some(role=>executionModelForRole(role,"QWEN_CODER")==="coder");
+      const executionRoles=diagnosisRoles||researchRoles;
+      const expanded=diagnosisRoles&&JSON.stringify(diagnosisRoles)!==JSON.stringify(evaluated.selected_candidate.model_selection.roles);
+      const needsCoder=executionRoles.some(role=>executionModelForRole(role,"QWEN_CODER")==="coder");
       let coderBinding;
       if(needsCoder){
         if(typeof aiCore.readWeightStatus!=="function")fail("CODER_WEIGHT_READBACK_UNAVAILABLE");
         coderBinding=coderWeightBindingFromStatus(await aiCore.readWeightStatus("coder",{signal}));
       }
       assertDevelopActive(signal,deadlineAt);
-      accepted=await workflow.startAnalysis({repo:targetRepo,rawRequest:instruction,executionProfile:"QWEN_CODER",localEvidence:evidence.map(value=>({kind:"chat_host_observation",value}))},{chatOrigin,commandMode,admissionSignal:signal,commandPlan:{case_id:packet.case_id,planning_deadline_at:deadlineAt??null,candidate:evaluated.selected_candidate,planning_weight_identity:planningWeight,...(needsCoder?{coder_weight_binding:coderBinding}:{})},...(researchRoles?{researchRoles}:{})});
+      accepted=await workflow.startAnalysis({repo:targetRepo,rawRequest:instruction,executionProfile:"QWEN_CODER",localEvidence:evidence.map(value=>({kind:"chat_host_observation",value}))},{chatOrigin,commandMode,admissionSignal:signal,commandPlan:{case_id:packet.case_id,planning_deadline_at:deadlineAt??null,candidate:evaluated.selected_candidate,planning_weight_identity:planningWeight,...(expanded?{resolved_roles:diagnosisRoles}:{}),...(needsCoder?{coder_weight_binding:coderBinding}:{})},...(researchRoles?{researchRoles}:{})});
       if(accepted?.schema!=="debugai.run-accepted/v1"||typeof accepted.run_id!=="string"||!accepted.run_id||!["RUNNING","ALREADY_RUNNING","ALREADY_ACCEPTED"].includes(accepted.state))fail("CHAT_DEVELOP_RUN_RECEIPT_INVALID");
       const meta={command_mode:commandMode,run_id:accepted.run_id,workflow_state:accepted.state,execution_profile:"QWEN_CODER",execution_stage:executionStage,planning_weight_identity:planningWeight};
       if(onAccepted)await onAccepted(meta);
+      if(expanded)answer+="\n\n必須依存役割を補完: "+diagnosisRoles.join(", ")+"。候補生成と独立検証・適用承認は分離します。";
       answer+="\n\n既存Workflowの"+(executionStage==="READ_ONLY_VERIFICATION"?"読み取り検証受付: ":researchRoles?"読み取り調査受付: ":"診断受付: ")+accepted.run_id+" / "+accepted.state+"。元の依頼の完了ではありません。変更は既存承認経路で扱います。";
     }else if(targetRepo){
       answer+="\n\n選択された役割構成に対応する実行入口は未接続です。今回は計画候補のみで、代替の全役割実行はしていません。";

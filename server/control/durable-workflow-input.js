@@ -5,7 +5,7 @@ const {scrub}=require("../runtime-evidence.js");
 const {normalizeExecutionProfile,executionModelForRole}=require("../roles.js");
 const {normalizeCoderWeightBinding}=require("../command-module/teaching-weight-registry.js");
 const {validateInferenceWeightIdentity}=require("../adapters/chat-model-gate.js");
-const {validateCandidate,admitsDiagnosis,selectResearchRoles,READ_ONLY_RESEARCH_ROLES}=require("../command-module/index.js");
+const {validateCandidate,admitsDiagnosis,resolveDiagnosisRoles,selectResearchRoles,READ_ONLY_RESEARCH_ROLES}=require("../command-module/index.js");
 
 function safeId(value,label){const v=String(value||"");if(!/^[A-Za-z0-9_-]{1,200}$/.test(v))throw new Error(`${label}_INVALID`);return v;}
 function workflowInputPath(runId,workflowDataId){return `durable/workflow-data/${safeId(runId,"RUN_ID")}/${safeId(workflowDataId,"WORKFLOW_DATA_ID")}.json`;}
@@ -23,15 +23,19 @@ function normalizeResearchRoles(value=null){
 }
 function normalizeCommandPlan(value,{localEvidence,selected,profile,origin,routeBinding,commandMode}){
   if(value===null)return null;
-  if(!profile||!origin||!routeBinding||!commandMode||!value||typeof value!=="object"||Array.isArray(value)||!["candidate|case_id|planning_deadline_at","candidate|case_id|planning_deadline_at|planning_weight_identity","candidate|case_id|coder_weight_binding|planning_deadline_at|planning_weight_identity"].includes(Object.keys(value).sort().join("|"))||typeof value.case_id!=="string"||!/^chat_dev_[a-f0-9]{16}$/.test(value.case_id)||!(value.planning_deadline_at===null||Number.isSafeInteger(value.planning_deadline_at)&&value.planning_deadline_at>0))throw new Error("DURABLE_COMMAND_PLAN_INVALID");
+  if(!profile||!origin||!routeBinding||!commandMode||!value||typeof value!=="object"||Array.isArray(value)||!["candidate|case_id|planning_deadline_at","candidate|case_id|planning_deadline_at|planning_weight_identity","candidate|case_id|coder_weight_binding|planning_deadline_at|planning_weight_identity"].includes(Object.keys(value).filter(k=>k!=="resolved_roles").sort().join("|"))||typeof value.case_id!=="string"||!/^chat_dev_[a-f0-9]{16}$/.test(value.case_id)||!(value.planning_deadline_at===null||Number.isSafeInteger(value.planning_deadline_at)&&value.planning_deadline_at>0))throw new Error("DURABLE_COMMAND_PLAN_INVALID");
   const evidence=localEvidence.filter(item=>item?.kind==="chat_host_observation").map(item=>item.value);
   if(evidence.some(item=>!item||typeof item.evidence_id!=="string"||typeof item.observation!=="string")||new Set(evidence.map(item=>item.evidence_id)).size!==evidence.length)throw new Error("DURABLE_COMMAND_EVIDENCE_INVALID");
   const candidate=validateCandidate(JSON.stringify(value.candidate),{evidence});
   const research=selectResearchRoles(candidate);
-  if(selected?(!research||JSON.stringify(normalizeResearchRoles(research))!==JSON.stringify(selected)):!admitsDiagnosis(candidate))throw new Error("DURABLE_COMMAND_ROLE_PLAN_MISMATCH");
+  const resolved=Object.hasOwn(value,"resolved_roles")?resolveDiagnosisRoles(candidate):null;
+  if(Object.hasOwn(value,"resolved_roles")&&
+     (selected||!resolved||JSON.stringify(value.resolved_roles)!==JSON.stringify(resolved)||
+      JSON.stringify(resolved)===JSON.stringify(candidate.model_selection.roles)))throw new Error("DURABLE_COMMAND_ROLE_PLAN_MISMATCH");
+  if(selected?(!research||JSON.stringify(normalizeResearchRoles(research))!==JSON.stringify(selected)):!(resolved||admitsDiagnosis(candidate)))throw new Error("DURABLE_COMMAND_ROLE_PLAN_MISMATCH");
   // Legacy plans retain their original bytes. New plans explicitly bind the
   // authenticated Qwen inference observation, including an unverified null.
-  const bound={case_id:value.case_id,planning_deadline_at:value.planning_deadline_at,candidate};
+  const bound={case_id:value.case_id,planning_deadline_at:value.planning_deadline_at,candidate,...(resolved?{resolved_roles:resolved}:{})};
   if(Object.hasOwn(value,"planning_weight_identity")){
     const weight=value.planning_weight_identity;
     if(weight!==null){
@@ -40,7 +44,7 @@ function normalizeCommandPlan(value,{localEvidence,selected,profile,origin,route
     }else bound.planning_weight_identity=null;
   }
   if(Object.hasOwn(value,"coder_weight_binding")){
-    if(!candidate.model_selection.roles.some(role=>executionModelForRole(role,profile)==="coder"))throw new Error("CODER_WEIGHT_ROLE_NOT_ADMITTED");
+    if(!(resolved||candidate.model_selection.roles).some(role=>executionModelForRole(role,profile)==="coder"))throw new Error("CODER_WEIGHT_ROLE_NOT_ADMITTED");
     bound.coder_weight_binding=normalizeCoderWeightBinding(value.coder_weight_binding);
   }
   return bound;
