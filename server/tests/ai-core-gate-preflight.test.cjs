@@ -370,3 +370,15 @@ test("legacy router 429 does not pretend an authenticated model-specific Core Ga
     return true;
   });
 });
+
+
+test("Qwen/Coder independent profile preflights only active Gate origins",async()=>{
+  const qwen="/models/Qwen3.5-4B-Q4_K_M.gguf",calls=[];
+  const ai=createAiCoreAdapter({baseUrl:"http://127.0.0.1:18080",apiKey:"test",dispatchMode:"model_gates",modelGateBaseUrls:{coder:urls.coder},commandModelGates:{qwen35:{origin:"http://127.0.0.1:18185",model_id:qwen,runtime_context_tokens:8192,max_output_tokens:4096}},fetchImpl:async(url,opt)=>{calls.push([url,opt.method]);return reply(url.includes(":18185")?qwen:expected("code_scout").id);}});
+  assert.equal(ai.active_role_profile,"QWEN_CODER");
+  assert.deepEqual((await ai.preflightConfiguredGates()).models,["coder","qwen35"]);
+  assert.deepEqual(calls,[[urls.coder+"/v1/models","GET"],["http://127.0.0.1:18185/v1/models","GET"]]);
+  assert.equal(ai.endpointForRole("researcher"),"http://127.0.0.1:18185/v1/chat/completions");
+  await assert.rejects(()=>ai.callRoleModel("researcher","legacy",{user:"task"}),e=>e.code==="LEGACY_ROLE_PROFILE_RETIRED");
+  assert.equal(calls.length,2);
+});

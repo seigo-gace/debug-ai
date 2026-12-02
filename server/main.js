@@ -46,16 +46,19 @@ const coreGateDispatchMode=process.env.DEBUG_AI_CORE_GATE_DISPATCH_MODE||"legacy
 // Horizontal continuation is opt-in; the legacy workflow remains default.
 const recoveryHooks=horizontalRoleHooksForMode(process.env.DEBUG_AI_ROLE_EXECUTION_MODE||"legacy");
 if(recoveryHooks&&coreGateDispatchMode!=="model_gates")throw new Error("DEBUG_AI_HORIZONTAL_MODEL_GATES_REQUIRED");
-const coreGateUrls=coreGateDispatchMode==="model_gates"?{
+const chatGateConfig=process.env.DEBUG_AI_CHAT_ENABLED==="true"?JSON.parse(process.env.DEBUG_AI_COMMAND_MODEL_GATES||"{}"):null;
+// Independent Qwen/Coder runtime only needs its two active models. Legacy
+// standalone DebugAI keeps its historical route until its own migration.
+const coreGateUrls=coreGateDispatchMode==="model_gates"?(chatGateConfig?.qwen35?{coder:process.env.DEBUG_AI_CORE_GATE_CODER_URL}:{
   coder:process.env.DEBUG_AI_CORE_GATE_CODER_URL,
   qwen3:process.env.DEBUG_AI_CORE_GATE_QWEN3_URL,
   granite:process.env.DEBUG_AI_CORE_GATE_GRANITE_URL,
   ministral:process.env.DEBUG_AI_CORE_GATE_MINISTRAL_URL
-}:null;
+}):null;
 const adaptiveFlag=process.env.DEBUG_AI_ADAPTIVE_LOCAL_DIAGNOSIS||"false",scoutPairFlag=process.env.DEBUG_AI_SCOUT_PAIR_COMPARISON||"false";
 if(![adaptiveFlag,scoutPairFlag].every(v=>["true","false"].includes(v)))throw new Error("DEBUG_AI_PERFORMANCE_MODE_INVALID");
 const adaptiveLocalDiagnosis=adaptiveFlag==="true";
-const chatGateConfig=process.env.DEBUG_AI_CHAT_ENABLED==="true"?JSON.parse(process.env.DEBUG_AI_COMMAND_MODEL_GATES||"{}"):null;
+
 const externalTeachingFlag=process.env.DEBUG_AI_COMMAND_EXTERNAL_QUALIFICATION||"false";
 if(!["true","false"].includes(externalTeachingFlag))throw new Error("COMMAND_EXTERNAL_FLAG_INVALID");
 const studentGate=chatGateConfig?.qwen35_teaching?"qwen35_teaching":"qwen35";
