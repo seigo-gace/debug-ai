@@ -1709,7 +1709,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       if(loaded.manifest.policy_refs?.auto_teacher_recovery)return finishAutoLocalRecovery(runId);
       if(!need||need.execution_epoch!==loaded.state.execution_epoch)return null;
       const prior=loadStageRef(runId,"auto_teacher_processing");
-      if(prior&&["TEACHER_RESULT_AVAILABLE","KB_GUIDANCE_AVAILABLE"].includes(prior.payload.processing_status)){
+      if(prior&&["TEACHER_RESULT_AVAILABLE","KB_GUIDANCE_AVAILABLE","LOCAL_REPLAN_AVAILABLE"].includes(prior.payload.processing_status)){
         await beginAutoLocalRecovery(runId,need,prior);
         return prior.payload;
       }
@@ -1719,7 +1719,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const next={schema:"debugai.auto-teacher-processing/v1",need_digest:need.need_digest,processing_cursor:{execution_epoch:need.execution_epoch,need_digest:need.need_digest},processing_status:result.status,result,task_completion:"NOT_ESTABLISHED"};
       if(prior&&contentHash(prior.payload)===contentHash(next))return prior.payload;
       const saved=await saveChatPatchRecord(runId,"auto_teacher_processing",next,current.manifest.workflow_input_refs?.auto_teacher_processing??null);
-      if(["TEACHER_RESULT_AVAILABLE","KB_GUIDANCE_AVAILABLE"].includes(result.status))await beginAutoLocalRecovery(runId,need,loadStageRef(runId,"auto_teacher_processing"));
+      if(["TEACHER_RESULT_AVAILABLE","KB_GUIDANCE_AVAILABLE","LOCAL_REPLAN_AVAILABLE"].includes(result.status))await beginAutoLocalRecovery(runId,need,loadStageRef(runId,"auto_teacher_processing"));
       return saved;
     })();
     autoProcessing.set(runId,task);
