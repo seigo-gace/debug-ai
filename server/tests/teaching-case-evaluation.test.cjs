@@ -161,3 +161,15 @@ test("new automatic evaluation yields to existing user work but cached result re
   f.aiCore.call=async()=>{throw Error("unexpected inference");};
   assert.deepEqual(await evaluateCaseTeacherCandidate({...f,readEvidence:async()=>cached,admitEvaluation:async()=>false}),first);
 });
+
+
+test("two-model profile reuses independent proof without invoking student evaluator",async()=>{
+  const f=fixture(),first=await evaluateCaseTeacherCandidate(f);
+  const cached={evidence:f.saved[0],evidence_sha256:contentHash(f.saved[0])};
+  f.aiCore.active_role_profile="QWEN_CODER";
+  f.aiCore.preflightRoleGate=async()=>{throw Error("unexpected preflight");};
+  f.aiCore.call=async()=>{throw Error("unexpected inference");};
+  assert.deepEqual(await evaluateCaseTeacherCandidate({...f,readEvidence:async()=>cached}),first);
+  await assert.rejects(()=>evaluateCaseTeacherCandidate(f),/CASE_EVAL_INDEPENDENT_REVIEWER_UNAVAILABLE/);
+  assert.equal(f.saved.length,1);
+});

@@ -213,6 +213,9 @@ async function evaluateCaseTeacherCandidate({packet,rubric,aiCore,readRubric,rec
     reviewerModel=e.reviewer_model;
   }else{
   requireCase(admitEvaluation===null||await admitEvaluation()===true,"CASE_EVAL_USER_WORK_ACTIVE");
+  // The two-model profile maps local_reviewer to the student. Never invoke
+  // it as an independent evaluator; cached evidence above remains reusable.
+  requireCase(aiCore.active_role_profile!=="QWEN_CODER","CASE_EVAL_INDEPENDENT_REVIEWER_UNAVAILABLE");
   const preflight=await aiCore.preflightRoleGate(role);
   requireCase(preflight?.role===role&&preflight?.model==="ministral"&&preflight.identity==="MATCH","CASE_EVAL_REVIEWER_IDENTITY_INVALID");
   const call=await runRoleWithReadOnlyTools({aiCore,role,toolRuntime:null,baseEvidenceIds:evidenceIds(records),
