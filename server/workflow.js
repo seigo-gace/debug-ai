@@ -316,6 +316,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const {payload}=loadDurableAnalysisInput({authority,recordPath:ref});
     assertExecutionRouteBinding(payload,aiCore.local_role_route_binding);
     const executionModel=executionModelForRole(role,payload.execution_profile);
+    if(executionModel==="legacy"&&aiCore.active_role_profile==="QWEN_CODER")throw Object.assign(new Error("LEGACY_ROLE_PROFILE_RETIRED"),{code:"LEGACY_ROLE_PROFILE_RETIRED"});
     const identity=payload.command_plan?.planning_weight_identity;
     return {executionModel,...(executionModel==="qwen35"&&identity?.status==="PROMOTED_VERIFIED"?{expectedWeightIdentity:identity}:{}),
       ...(executionModel==="coder"&&Object.hasOwn(payload.command_plan||{},"coder_weight_binding")?{expectedCoderBinding:payload.command_plan.coder_weight_binding}:{})};
