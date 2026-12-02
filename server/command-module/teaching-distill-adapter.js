@@ -105,12 +105,26 @@ const isObject=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
 function exactHash(v,key){return isObject(v)&&hash64(v[key])&&contentHash(without(v,key))===v[key];}
 function requireCase(condition,code){if(!condition)fail(code);}
 function caseEvaluationInput(packet,rubric){
-  requireCase(exactHash(packet,"candidate_digest")&&packet.schema===CASE_SCHEMA&&packet.data_class==="LOCAL_ONLY"&&
+  requireCase(exactHash(packet,"candidate_digest")&&[CASE_SCHEMA,"gace.dq.teacher-candidate-return/v3"].includes(packet.schema)&&packet.data_class==="LOCAL_ONLY"&&
     packet.training_execution_authorized===false&&packet.external_transmission_authorized===false,"CASE_EVAL_PACKET_INVALID");
-  const {source,initial,revision,teacher_guidance:guidance}=packet;
+  const direct=packet.schema==="gace.dq.teacher-candidate-return/v3";
+  const {source,initial,teacher_guidance:guidance}=packet;
+  const revision=direct?packet.teacher_answer:packet.revision;
   requireCase(exactHash(source,"review_sha256")&&source.schema==="gace.kb.original-candidate-review-input.v1"&&
     source.authority==="CANDIDATE_REVIEW_ONLY"&&source.execution_authorized===false&&isObject(source.review_input)&&
     ["sft","recovery"].includes(source.kind),"CASE_EVAL_SOURCE_INVALID");
+  let b,model;
+  if(direct){
+    requireCase(Object.keys(packet).sort().join(",")==="candidate_digest,data_class,external_transmission_authorized,schema,source,teacher_answer,training_execution_authorized"&&
+      exactHash(revision,"result_digest")&&revision.schema==="gace.ai-core.direct-teacher-answer/v1"&&revision.finish_reason==="stop"&&revision.data_class==="LOCAL_ONLY"&&
+      revision.training_execution_authorized===false&&revision.quality_status==="NOT_INDEPENDENTLY_VERIFIED"&&typeof revision.answer==="string"&&revision.answer.trim(),
+      "CASE_EVAL_DIRECT_ANSWER_INVALID");
+    b=revision.binding; model=b?.target_model;
+    requireCase(isObject(b)&&Object.keys(b).sort().join(",")==="asset_id,case_id,case_teacher_effect_id,request_digest,review_sha256,target_model,teacher_receipt_digest"&&
+      ["asset_id","case_id","review_sha256"].every(k=>b[k]===source[k])&&["Qwen/Qwen3.5-4B","Qwen/Qwen2.5-Coder-7B-Instruct"].includes(model)&&
+      hash64(b.request_digest)&&hash64(b.teacher_receipt_digest)&&b.case_teacher_effect_id==="case-teacher-direct-"+contentHash(["direct-teacher-v1",{asset_id:b.asset_id,case_id:b.case_id,review_sha256:b.review_sha256,target_model:model},b.request_digest]),
+      "CASE_EVAL_TEACHER_BINDING");
+  }else{
   for(const [record,schema] of [[initial,"gace.ai-core.student-practice-result/v1"],[revision,"gace.ai-core.guided-student-practice/v1"]]){
     requireCase(exactHash(record,"result_digest")&&record.schema===schema&&record.finish_reason==="stop"&&
       record.training_execution_authorized===false&&record.data_class==="LOCAL_ONLY"&&record.teacher_called===false&&
@@ -118,7 +132,7 @@ function caseEvaluationInput(packet,rubric){
       isObject(record.binding)&&["asset_id","case_id","review_sha256"].every(k=>record.binding[k]===source[k]),
       "CASE_EVAL_STUDENT_INVALID");
   }
-  const b=revision.binding,model=initial.binding.target_model;
+  b=revision.binding;model=initial.binding.target_model;
   let identity=["case-guidance-v1",initial.result_digest];
   const lineage=Object.hasOwn(b,"recoach")?b.recoach:null;
   requireCase(!Object.hasOwn(initial.binding,"recoach"),"CASE_EVAL_TEACHER_BINDING");
@@ -135,6 +149,7 @@ function caseEvaluationInput(packet,rubric){
     b.case_teacher_effect_id==="case-teacher-"+contentHash(identity)&&
     !Object.hasOwn(b,"guidance_digest")&&isObject(guidance)&&
     b.case_teacher_guidance_digest===contentHash(guidance)&&hash64(b.teacher_receipt_digest),"CASE_EVAL_TEACHER_BINDING");
+  }
   // The rubric comes from the pre-existing independent KB owner, never from
   // the teacher, student, or public request. This verifies binding, not rights.
   requireCase(exactHash(rubric,"rubric_digest")&&rubric.schema==="gace.kb.case-evaluation-rubric/v1"&&
@@ -146,10 +161,10 @@ function caseEvaluationInput(packet,rubric){
       typeof c.id==="string"&&/^[A-Za-z0-9_-]{1,80}$/.test(c.id)&&typeof c.requirement==="string"&&
       c.requirement.trim()&&Buffer.byteLength(c.requirement)<=4000)&&
     new Set(rubric.criteria.map(c=>c.id)).size===rubric.criteria.length,"CASE_EVAL_RUBRIC_INVALID");
-  return {source,initial,revision,b,model};
+  return {source,initial,revision,b,model,direct};
 }
 async function evaluateCaseTeacherCandidate({packet,rubric,aiCore,readRubric,recordEvidence,readEvidence=null,readOnly=false,readFailure=false,admitEvaluation=null}={}){
-  const {source,revision,b}=caseEvaluationInput(packet,rubric);
+  const {source,revision,b,direct}=caseEvaluationInput(packet,rubric);
   requireCase(aiCore&&aiCore.dispatch_mode==="model_gates"&&typeof aiCore.preflightRoleGate==="function"&&
     typeof aiCore.readTeacherReceipt==="function"&&typeof readRubric==="function"&&typeof recordEvidence==="function"&&
     (readEvidence===null||typeof readEvidence==="function")&&typeof readOnly==="boolean"&&typeof readFailure==="boolean"&&(!readFailure||readOnly)&&(admitEvaluation===null||typeof admitEvaluation==="function"),
@@ -165,6 +180,8 @@ async function evaluateCaseTeacherCandidate({packet,rubric,aiCore,readRubric,rec
   requireCase(receipt?.state==="SETTLED"&&receipt.effect_id===b.case_teacher_effect_id&&
     Number.isSafeInteger(receipt.charge_units)&&receipt.charge_units>=0&&receipt.charge_units<=receipt.maximum_units&&
     contentHash(receipt)===b.teacher_receipt_digest,"CASE_EVAL_TEACHER_RECEIPT_INVALID");
+  if(direct)requireCase(receipt.request_digest===b.request_digest&&receipt.answer_digest===contentHash(revision.answer),
+    "CASE_EVAL_DIRECT_ANSWER_RECEIPT_MISMATCH");
   // Only the separate, existing Ministral reviewer is admitted here.
   // Do not route the local_reviewer role to the Qwen student profile.
   const role="local_reviewer";
