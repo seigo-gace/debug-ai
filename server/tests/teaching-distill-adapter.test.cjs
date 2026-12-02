@@ -148,3 +148,28 @@ test("export read volume at 10, 100 and 1000 candidates: forced audit versus war
    }
  }finally{fs.openSync=originalOpen;}
 });
+
+test("direct teacher answer requires independent ledger binding to exact answer bytes",async()=>{
+  const {caseEvaluationInput,evaluateCaseTeacherCandidate}=require("../command-module/teaching-distill-adapter.js");
+  const {contentHash}=require("../../orchestrator/durable-contracts.js");
+  const d=contentHash;
+  const source={schema:"gace.kb.original-candidate-review-input.v1",asset_id:"original:fixture",case_id:"fixture",kind:"sft",
+    review_input:{instruction:"Fix cause",context:"fixture"},authority:"CANDIDATE_REVIEW_ONLY",execution_authorized:false};
+  source.review_sha256=d(source);
+  const b={asset_id:source.asset_id,case_id:source.case_id,review_sha256:source.review_sha256,target_model:"Qwen/Qwen3.5-4B"};
+  const req="a".repeat(64),effect="case-teacher-direct-"+d(["direct-teacher-v1",b,req]);
+  const receipt={state:"SETTLED",effect_id:effect,charge_units:1,maximum_units:2,request_digest:req,answer_digest:d("different answer")};
+  const teacher={schema:"gace.ai-core.direct-teacher-answer/v1",binding:{...b,case_teacher_effect_id:effect,request_digest:req,teacher_receipt_digest:d(receipt)},
+    answer:"Exact teacher answer",finish_reason:"stop",data_class:"LOCAL_ONLY",quality_status:"NOT_INDEPENDENTLY_VERIFIED",training_execution_authorized:false};
+  teacher.result_digest=d(teacher);
+  const packet={schema:"gace.dq.teacher-candidate-return/v3",source,teacher_answer:teacher,data_class:"LOCAL_ONLY",
+    training_execution_authorized:false,external_transmission_authorized:false};
+  packet.candidate_digest=d(packet);
+  const rubric={schema:"gace.kb.case-evaluation-rubric/v1",source_review_sha256:source.review_sha256,method:"INDEPENDENT_EVALUATION",scope:"TEXT_ONLY",
+    owner_id:"independent-reviewer",criteria:[{id:"correct",requirement:"Fix cause"}]};
+  rubric.rubric_digest=d(rubric);
+  assert.equal(caseEvaluationInput(packet,rubric).revision.answer,teacher.answer);
+  await assert.rejects(evaluateCaseTeacherCandidate({packet,rubric,readRubric:async()=>rubric,
+    recordEvidence:async()=>assert.fail("invalid answer cannot be recorded"),aiCore:{dispatch_mode:"model_gates",
+    preflightRoleGate:async()=>assert.fail("invalid answer cannot reach reviewer"),readTeacherReceipt:async()=>receipt}}),/CASE_EVAL_DIRECT_ANSWER_RECEIPT_MISMATCH/);
+});
