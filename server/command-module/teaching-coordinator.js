@@ -678,11 +678,10 @@ function createCoreReconciliationAdapter(aiCore){
     return {schema:"debugai.teaching-paid-reconciliation/v1",reservation_id:reservation.id,evidence_ref,receipt_id:receipt.receipt_digest,outcome:"CHARGED",cost_usd:receipt.charge_units/1e12};
   };
 }
-function createAutoTeachingProcessor({aiCore,runtimeRoot,teachingBudgets,tgserver,authorization=readTeachingAuthorization()}={}){
+function createAutoTeachingProcessor({aiCore,tgserver}={}){
   if(typeof aiCore?.readTeacherCoverage!=="function")return null;
   return async need=>{
-    // Only the digest is transmitted to the authenticated Core owner.
-    // The teacher receives a pre-existing synthetic topic, never repository data.
+    // Only the need digest is read back from the existing authenticated Core owner.
     const coverage=validateAutoCoverage(need,await aiCore.readTeacherCoverage(need.need_digest));
     const projection={decision:coverage.decision,topic:coverage.topic,evidence_sha256:coverage.evidence_sha256,owner_id:coverage.owner_id,asset_refs:coverage.asset_refs};
     if(coverage.decision==="COVERED"){
@@ -708,27 +707,12 @@ function createAutoTeachingProcessor({aiCore,runtimeRoot,teachingBudgets,tgserve
       if(JSON.stringify(guidance).length>64000)fail("TEACHING_AUTO_GUIDANCE_TOO_LARGE");
       return {status:"KB_GUIDANCE_AVAILABLE",coverage:projection,guidance,external_dispatch:"NOT_REQUESTED"};
     }
-    if(!authorization||!teachingBudgets)return {status:"TEACHER_AUTHORIZATION_REQUIRED",coverage:projection,external_dispatch:"NOT_REQUESTED"};
-    const {runTeaching,testSyntheticCode}=require("./teaching.js");
-    const {persistTeachingCandidate}=require("./teaching-kb-store.js");
-    const coordinator=new TeachingCoordinator({root:path.join(runtimeRoot,"teaching-coordinator"),legacyRoot:runtimeRoot,...authorization,
-      reconciliationAdapter:createCoreReconciliationAdapter(aiCore),
-      activeWork:()=>hasActiveUserWork({runtimeRoot}),
-      runTopic:({topic,autoNeed,deadlineAt,signal,resume,priorFeedback,onStage})=>runTeaching({aiCore,topic,deadlineAt,signal,resume,priorFeedback,onStage,maxTokensByModel:teachingBudgets,maxReviews:4,repairFormat:true,evidenceBound:true,studentFirst:true,
-        sandbox:(code,{executionUnit})=>testSyntheticCode(code,{runtimeRoot,executionUnit}),
-        persistKb:({topic,result})=>persistTeachingCandidate({runtimeRoot,tgserver,batchId:"auto_"+autoNeed.need_digest,chatId:null,topic,result})})});
-    try{
-      coordinator.initialize();await coordinator.reconcileOutstanding();
-      const item=coordinator.admitAutoNeed(need,coverage);
-      if(coordinator.nextItem(item.topic))await coordinator.step({topic:item.topic,autoCoverage:coverage});
-      const live=coordinator.state.work_items[item.topic];
-      const guidance=live.status==="TEACHING_COMPLETE"?(live.result?.stages||[]).filter(stage=>stage.state==="complete"&&stage.model==="deepseek"&&(/^teacher_lesson/.test(stage.phase)||/^teacher_review_/.test(stage.phase))).map(stage=>({phase:stage.phase,output:stage.output})):null;
-      if(guidance&&JSON.stringify(guidance).length>64000)fail("TEACHING_AUTO_GUIDANCE_TOO_LARGE");
-      return {status:live.status==="TEACHING_COMPLETE"?"TEACHER_RESULT_AVAILABLE":live.status,guidance,coordinator_status:coordinator.state.status,coverage:projection,work_item_id:live.id,attempts:live.attempts,
-        result_digest:live.result?require("../../orchestrator/durable-contracts.js").contentHash(live.result):null,
-        kb_record_id:live.result?.kb_record_id??null,verification:live.result?.verification??null,
-        external_dispatch:live.attempts?"COORDINATOR_EVIDENCE_REQUIRED":"NOT_REQUESTED"};
-    }finally{coordinator.release();}
+    // Normal AUTO recovery consumes local run evidence and existing KB assets.
+    // A coverage miss is a local replanning input, not a paid teaching request.
+    return {status:"LOCAL_REPLAN_AVAILABLE",coverage:projection,
+      guidance:[{kind:"LOCAL_REPLAN",reason:need.reason,evidence_refs:need.evidence_refs??{},
+        instruction:"Reassess the original task using its existing requirements, failure evidence, local KB and admitted tools. Change the failed approach and verify the result independently."}],
+      external_dispatch:"NOT_REQUESTED"};
   };
 }
 module.exports={SCHEMA,TeachingCoordinator,createCoreReconciliationAdapter,createAutoTeachingProcessor,validateAutoCoverage,discoverLegacyStatuses,hasActiveUserWork,validateState,resumePacket,readTeachingAuthorization};
