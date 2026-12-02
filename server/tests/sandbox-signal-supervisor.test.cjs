@@ -4,7 +4,7 @@ const assert=require("node:assert/strict");
 const fs=require("node:fs");
 const os=require("node:os");
 const path=require("node:path");
-const {REQUEST_SCHEMA,RESPONSE_SCHEMA,processRequest,targetHasToken}=require("../control/sandbox-signal-supervisor.js");
+const {REQUEST_SCHEMA,RESPONSE_SCHEMA,processRequest,targetHasToken,scanRequests}=require("../control/sandbox-signal-supervisor.js");
 const {requestSupervisedSigkill}=require("./helpers/sandbox-signal-client.cjs");
 
 function fixture(t){
@@ -53,4 +53,33 @@ test("signal client preserves direct SIGKILL outside supervised sandbox",async()
 test("signal client fails closed on incomplete supervised environment",async()=>{
   const child={pid:8282,exitCode:null,signalCode:null,kill:()=>true};
   await assert.rejects(()=>requestSupervisedSigkill(child,{requestDir:"/tmp",token:null}),/SANDBOX_SIGNAL_ENV_INVALID/);
+});
+
+test("signal client publishes complete request atomically before supervisor scan",async t=>{
+  const dir=fixture(t),token="f".repeat(64),child={pid:9292,exitCode:null,signalCode:null};
+  const write=fs.writeFileSync,rename=fs.renameSync;
+  let incompleteVisible=false,published=false;
+  const mockOptions={requestDir:dir,token};
+  t.mock.method(fs,"writeFileSync",(file,data,options)=>{
+    if(typeof file==="string"&&file.endsWith(".req.tmp")){
+      write(file,"",options);
+      incompleteVisible=fs.readdirSync(dir).some(name=>name.endsWith(".req"));
+      assert.equal(scanRequests(mockOptions),0);
+      write(file,data,{mode:0o600});
+      return;
+    }
+    return write(file,data,options);
+  });
+  t.mock.method(fs,"renameSync",(source,target)=>{
+    rename(source,target);
+    if(typeof target==="string"&&target.endsWith(".req")){
+      published=true;
+      const name=path.basename(target);
+      assert.equal(processRequest({...mockOptions,name,targetCheck:()=>true,killImpl:()=>true}),true);
+    }
+  });
+  assert.equal(await requestSupervisedSigkill(child,{...mockOptions,timeoutMs:100}),true);
+  assert.equal(incompleteVisible,false);
+  assert.equal(published,true);
+  assert.deepEqual(fs.readdirSync(dir),[]);
 });
