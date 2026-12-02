@@ -257,3 +257,21 @@ test("Code Scout local truncation recovery preserves prior repair evidence and r
     assert.equal(proposed,null);
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test("scout context refresh uses exact current input rather than older recovery mode priority",()=>{
+  const {matchingScoutRefreshPin}=require("../workflow.js");
+  const old={prior_context_ref:"old-context",input_digest:"a",repository_revision:"r"};
+  const current={prior_context_ref:"current-context",input_digest:"b",repository_revision:"r"};
+  const policy={g3_code_scout_truncation_context_refresh:old,g3_code_scout_truncation_recovery_used:true,
+    g3_code_scout_deadline_context_refresh:old,g3_code_scout_deadline_recovery_used:true,
+    g3_code_scout_context_refresh:current,g3_code_scout_manual_recovery_used:true};
+  const refs={scout_input_context_before_truncation_recovery:"old-context",scout_truncation_recovery_failure:"old-failure",
+    scout_input_context_before_deadline_recovery:"old-context",scout_deadline_recovery_failure:"old-failure",
+    scout_input_context_before_recovery:"current-context",scout_context_recovery_failure:"current-failure"};
+  assert.equal(matchingScoutRefreshPin(policy,refs,"current-context"),current);
+  assert.equal(matchingScoutRefreshPin(policy,refs,"old-context"),null);
+  assert.equal(matchingScoutRefreshPin({...policy,g3_code_scout_manual_recovery_used:false},refs,"current-context"),null);
+  assert.equal(matchingScoutRefreshPin(policy,{...refs,scout_context_recovery_failure:null},"current-context"),null);
+  assert.equal(matchingScoutRefreshPin(policy,{...refs,scout_input_context_before_recovery:"other"},"current-context"),null);
+  assert.equal(matchingScoutRefreshPin(policy,refs,"unknown"),null);
+});

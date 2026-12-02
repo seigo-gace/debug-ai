@@ -43,6 +43,23 @@ const CAUSAL_SCOUT_OUTPUT_POLICY="Causal Scout. Return JSON only. Final output r
 
 const MAX_AUTOMATIC_REFIX_ATTEMPTS=2;
 
+// Historical recovery authorizations coexist. Only the one bound to the
+// exact currently frozen input may authorize recollection; ambiguous pins
+// are invalid, and no historical authorization is removed or reactivated.
+function matchingScoutRefreshPin(policy,refs,currentRef){
+  if(typeof currentRef!=="string"||!currentRef)return null;
+  const modes=[
+    ["g3_code_scout_truncation_context_refresh","scout_input_context_before_truncation_recovery","scout_truncation_recovery_failure","g3_code_scout_truncation_recovery_used"],
+    ["g3_code_scout_deadline_context_refresh","scout_input_context_before_deadline_recovery","scout_deadline_recovery_failure","g3_code_scout_deadline_recovery_used"],
+    ["g3_code_scout_context_refresh","scout_input_context_before_recovery","scout_context_recovery_failure","g3_code_scout_manual_recovery_used"]
+  ];
+  const matches=modes.filter(([key])=>policy[key]?.prior_context_ref===currentRef);
+  if(matches.length!==1)return null;
+  const [key,prior,failure,used]=matches[0];
+  return policy[used]===true&&refs[prior]===currentRef&&typeof refs[failure]==="string"&&refs[failure]?policy[key]:null;
+}
+
+
 // A review is analytical feedback, not registered evidence. Only a fresh,
 // independently reviewed diagnosis can replace the rejected one.
 function hypothesisFeedback({external,local,availableEvidenceIds=[]}={}){
@@ -580,14 +597,9 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       let frozenScoutInput=horizontalScouts?loadStageRef(runId,"scout_input_context"):null,refreshingScoutContext=false;
       if(frozenScoutInput&&(!binding||frozenScoutInput.payload.reuse_binding!==binding||frozenScoutInput.payload.initial_scope?.repository_revision!==snapshotRepo(targetRepo))){
         const loaded=authority.loadDurable(runId),refs=loaded.manifest.workflow_input_refs,policy=loaded.manifest.policy_refs||{};
-        const truncationPin=policy.g3_code_scout_truncation_context_refresh,deadlinePin=policy.g3_code_scout_deadline_context_refresh;
-        const pin=truncationPin||deadlinePin||policy.g3_code_scout_context_refresh,revision=snapshotRepo(targetRepo);
-        const priorRef=truncationPin?refs.scout_input_context_before_truncation_recovery:deadlinePin?refs.scout_input_context_before_deadline_recovery:refs.scout_input_context_before_recovery;
-        const failureRef=truncationPin?refs.scout_truncation_recovery_failure:deadlinePin?refs.scout_deadline_recovery_failure:refs.scout_context_recovery_failure;
-        const authorized=truncationPin?policy.g3_code_scout_truncation_recovery_used===true:deadlinePin?policy.g3_code_scout_deadline_recovery_used===true:policy.g3_code_scout_manual_recovery_used===true;
-        if(!authorized||!pin||
-           pin.prior_context_ref!==frozenScoutInput.path||priorRef!==frozenScoutInput.path||
-           !failureRef||pin.input_digest!==inputRecord.payload_digest||
+        const revision=snapshotRepo(targetRepo);
+        const pin=matchingScoutRefreshPin(policy,refs,frozenScoutInput.path);
+        if(!pin||pin.input_digest!==inputRecord.payload_digest||
            pin.repository_revision!==revision||!canRefreshScoutContext(loaded,frozenScoutInput,revision,binding,Boolean(toolRuntime)))
           throw new Error("SCOUT_INPUT_CONTEXT_BINDING_MISMATCH");
         // A material implementation change invalidates the old reuse proof.
@@ -1955,4 +1967,4 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   async function searchKnowledge(query,opts={}){if(!tgserver)throw new Error("TGSERVER_ADAPTER_REQUIRED");return tgserver.search(query,opts);}
   return{commandModuleStatus:commandModule.status,evaluateCommandModule:commandModule.evaluate,continueRoleTask,continueDiagnoserTask,runAnalysis,startAnalysis,findChatAnalysis,resumeAnalysis,recoverStartup,processPendingAutoTeaching,pendingAutoTeachingCount,patchCandidate,continueChatPatch,chatPatchPreview,approveChatPatch,startCodegenBenchmark,codegenBenchmarkStatus,startInvestigationBenchmark,investigationBenchmarkStatus,startModelAbBenchmark,modelAbBenchmarkStatus,approveAndVerify,verifyReadOnly,status,inspect,promote,searchKnowledge};
 }
-module.exports={observedAssertionFields,hypothesisFeedback,activeHypothesisMaterial,boundedHypothesisFeedback,createWorkflow,parseJson,roleOutput,toolEvidenceRecords,toolAudit,pickDiagnosisStatement,publicLocalEvidence,publicHypothesisReviewEvidence,makePublicHypothesisReviewPayload,addBoundedTestDependencyEvidence,dapFailureChecks,activeDapHint,dapHintProtocol,reviewStreamEvidence,reviewableVerificationCheck,evidencePromptView,canonicalToolEvidence,downstreamToolEvidenceView,causalEvidencePromptView,codeScoutEvidencePromptView,localEvidenceProjectionShadow,repositorySnapshotId};
+module.exports={matchingScoutRefreshPin,observedAssertionFields,hypothesisFeedback,activeHypothesisMaterial,boundedHypothesisFeedback,createWorkflow,parseJson,roleOutput,toolEvidenceRecords,toolAudit,pickDiagnosisStatement,publicLocalEvidence,publicHypothesisReviewEvidence,makePublicHypothesisReviewPayload,addBoundedTestDependencyEvidence,dapFailureChecks,activeDapHint,dapHintProtocol,reviewStreamEvidence,reviewableVerificationCheck,evidencePromptView,canonicalToolEvidence,downstreamToolEvidenceView,causalEvidencePromptView,codeScoutEvidencePromptView,localEvidenceProjectionShadow,repositorySnapshotId};
