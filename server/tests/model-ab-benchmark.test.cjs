@@ -241,3 +241,14 @@ test("Qwen thinking AB reuses scored cases and existing local command Gate",asyn
   for(let i=0;i<sent.length;i+=2){assert.equal(sent[i].system,sent[i+1].system);assert.equal(sent[i].user,sent[i+1].user);assert.notEqual(sent[i].thinkingOverride,sent[i+1].thinkingOverride);}
   await assert.rejects(()=>runModelAbBenchmark({role:"local_reviewer",axis:"thinking",candidate:true,qwenAdapter:adapter}),/QWEN_THINKING_BENCHMARK_OPTIONS_INVALID/);
 });
+
+
+test("Qwen Thinking counts incomplete final answers as failures and continues every paired case",async()=>{
+ const {QWEN_MODEL}=require("../adapters/command-model-gate.js");const seen=[];
+ const cases=require("../control/model-ab-benchmark.js").benchmarkCases("local_reviewer");
+ const adapter={callCommandModel:async(model,o)=>{const id=JSON.parse(o.user).benchmark_case;seen.push([id,o.thinkingOverride]);if(id===cases[0].id&&o.thinkingOverride){throw Object.assign(Error("COMMAND_GATE_INCOMPLETE_RESPONSE"),{code:"COMMAND_GATE_INCOMPLETE_RESPONSE",meta:{telemetry:{prompt_tokens:10,completion_tokens:100,total_tokens:110}}});}return{model_id:QWEN_MODEL,content:JSON.stringify(perfectLocal(cases.find(c=>c.id===id))),telemetry:{prompt_tokens:10,completion_tokens:5,total_tokens:15}};}};
+ const result=await runModelAbBenchmark({role:"local_reviewer",axis:"thinking",candidate:true,qwenAdapter:adapter,qwenMaxTokens:2048});
+ assert.equal(seen.length,cases.length*2);assert.equal(result.cases[0].candidate.completion,"INCOMPLETE");assert.equal(result.cases[0].candidate.score,0);assert.equal(result.completion.candidate.incomplete,1);assert.equal(result.completion.baseline.incomplete,0);assert.equal(result.quality.assessment,"QUALITY_REGRESSION");assert.equal(result.promotion_authorized,false);
+ const failed={callCommandModel:async()=>{throw Object.assign(Error("COMMAND_GATE_TRANSPORT_FAILED"),{code:"COMMAND_GATE_TRANSPORT_FAILED"});}};
+ await assert.rejects(()=>runModelAbBenchmark({role:"local_reviewer",axis:"thinking",candidate:true,qwenAdapter:failed,qwenMaxTokens:2048}),/COMMAND_GATE_TRANSPORT_FAILED/);
+});
