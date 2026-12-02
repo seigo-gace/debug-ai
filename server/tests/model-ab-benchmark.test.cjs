@@ -231,3 +231,13 @@ for(const [role,makeClient] of Object.entries(skillClients)){
     assert.equal(calls,1);
   });
 }
+
+test("Qwen thinking AB reuses scored cases and existing local command Gate",async()=>{
+  const sent=[];const {QWEN_MODEL}=require("../adapters/command-model-gate.js");
+  const adapter={callCommandModel:async(model,o)=>{sent.push({model,...o});const c=require("../control/model-ab-benchmark.js").benchmarkCases("local_reviewer").find(x=>x.id===JSON.parse(o.user).benchmark_case);return{model_id:QWEN_MODEL,content:JSON.stringify(perfectLocal(c)),telemetry:{prompt_tokens:10,completion_tokens:5,total_tokens:15}};}};
+  const result=await runModelAbBenchmark({role:"local_reviewer",axis:"thinking",candidate:true,qwenAdapter:adapter,qwenMaxTokens:2048});
+  assert.equal(result.baseline.model,QWEN_MODEL);assert.equal(result.baseline.thinking,false);assert.equal(result.candidate.thinking,true);assert.equal(result.promotion_authorized,false);assert.equal(result.quality.baseline,result.quality.max);
+  assert.ok(sent.every(x=>x.model==="qwen35"&&x.dataClass==="LOCAL_ONLY"&&x.maxTokens===2048));
+  for(let i=0;i<sent.length;i+=2){assert.equal(sent[i].system,sent[i+1].system);assert.equal(sent[i].user,sent[i+1].user);assert.notEqual(sent[i].thinkingOverride,sent[i+1].thinkingOverride);}
+  await assert.rejects(()=>runModelAbBenchmark({role:"local_reviewer",axis:"thinking",candidate:true,qwenAdapter:adapter}),/QWEN_THINKING_BENCHMARK_OPTIONS_INVALID/);
+});
