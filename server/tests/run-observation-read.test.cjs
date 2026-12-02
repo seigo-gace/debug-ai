@@ -151,3 +151,24 @@ test("run observation preserves validated local counts and rejects arbitrary dia
   await assert.rejects(observed.call("code_scout",{user:"fixture"}),/context insufficient/);
   assert.deepEqual(written.filter(p=>p.phase==="FAILED").at(-1).upstream_token_budget,budget);
 });
+
+test("actual persisted invocation retains only validated numeric local budget", async()=>{
+  const f=workspace();
+  try{
+    const store=new RuntimeEvidenceStore(path.join(f.root,"runtime"));
+    const budget={context_tokens:8192,input_tokens:8000,requested_max_tokens:8192,effective_max_tokens:0};
+    const meta={status:422,upstream_reported_code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT",upstream_token_budget:budget,dispatch_mode:"model_gates"};
+    const observed=observeAiCalls({aiCore:{call:async()=>{throw Object.assign(Error("context insufficient"),{code:"AI_CORE_HTTP",meta});}},runId:"run_persisted_budget",runtimeEvidence:store});
+    await assert.rejects(observed.call("code_scout",{user:"fixture"}),/context insufficient/);
+    const terminal=store.list("run_persisted_budget",{types:["ai_invocation"]}).find(r=>r.payload.phase==="FAILED");
+    assert.deepEqual(terminal.payload.upstream_token_budget,budget);
+    const {scrub}=require("../runtime-evidence.js");
+    const record={schema:"debugai.ai-invocation/v1",phase:"FAILED",dispatch_mode:"model_gates",upstream_http_status:422,upstream_reported_code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT"};
+    for(const value of [{...budget,secret:"fixture"},{...budget,input_tokens:"fixture"},{...budget,effective_max_tokens:10},"fixture"]){
+      assert.equal(scrub({...record,upstream_token_budget:value}).upstream_token_budget,"[REDACTED]");
+    }
+    assert.equal(scrub({...record,schema:"unknown",upstream_token_budget:budget}).upstream_token_budget,"[REDACTED]");
+    assert.equal(scrub({...record,dispatch_mode:"legacy",upstream_token_budget:budget}).upstream_token_budget,"[REDACTED]");
+    assert.equal(scrub({...record,access_token:12345,upstream_token_budget:budget}).access_token,"[REDACTED]");
+  }finally{f.cleanup();}
+});
