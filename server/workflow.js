@@ -453,7 +453,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   async function getOfficialEvidence(query){if(!evidenceSearch)return{official:[],evidenceGap:false,evidenceStatus:"NOT_CONFIGURED"};try{return{official:await evidenceSearch.search({query}),evidenceGap:false,evidenceStatus:"FINAL_VALID"};}catch(e){if(e?.code==="EVIDENCE_SEARCH_NOT_FINAL")return{official:[],evidenceGap:true,evidenceStatus:String(e?.meta?.status||"NOT_FINAL")};throw e;}}
   const chatAcceptanceTails=new Map();
   async function prepareAnalysis({runId=null,rawRequest="",failure=null,localEvidence=[],repo=null,projectId=null,executionProfile=undefined}={}, {chatOrigin=null,commandMode=null,researchRoles=null,commandPlan=null,admissionSignal=null}={}){
-    const profile=normalizeExecutionProfile(executionProfile),origin=normalizeChatOrigin(chatOrigin),selected=normalizeResearchRoles(researchRoles);
+    const profile=normalizeExecutionProfile(executionProfile??(!runId?aiCore.active_role_profile:null)),origin=normalizeChatOrigin(chatOrigin),selected=normalizeResearchRoles(researchRoles);
     if(selected&&(!profile||!origin||runId||failure!==null))throw new Error("READ_ONLY_ROLE_SELECTION_NOT_ADMITTED");
     if(origin&&(runId||!authority?.durableEnabled?.()))throw new Error("CHAT_ORIGIN_NOT_ADMITTED");
     if(runId&&executionProfile!==undefined)throw new Error("ROLE_EXECUTION_PROFILE_RESUME_OVERRIDE_FORBIDDEN");
@@ -918,7 +918,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       }
       const {receipt,live}=found;
       const rawRequest=String(input.rawRequest||input.failure?.message||input.failure?.summary||"");
-      const expected=normalizeAnalysisInput({rawRequest,failure:input.failure,localEvidence:input.localEvidence,executionProfile:input.executionProfile,executionRouteBinding:normalizeExecutionProfile(input.executionProfile)?aiCore.local_role_route_binding:null,researchRoles:internal.researchRoles??null,chatOrigin:origin,commandMode:internal.commandMode??null,commandPlan:internal.commandPlan??null});
+      const profile=normalizeExecutionProfile(input.executionProfile??aiCore.active_role_profile);
+      const expected=normalizeAnalysisInput({rawRequest,failure:input.failure,localEvidence:input.localEvidence,executionProfile:profile,executionRouteBinding:profile?aiCore.local_role_route_binding:null,researchRoles:internal.researchRoles??null,chatOrigin:origin,commandMode:internal.commandMode??null,commandPlan:internal.commandPlan??null});
       const requestedRepo=repoPolicy?repoPolicy.assertRepo(input.repo):path.resolve(String(input.repo||process.cwd()));
       const requestedProject=String(input.projectId||path.basename(requestedRepo));
       const requestDigest=require("../orchestrator/block-core.js").compileInstruction(rawRequest).request.request_hash;
@@ -1904,7 +1905,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     return{schema:"debugai.investigation-benchmark-accepted/v1",benchmark_id:benchmarkId,state:"RUNNING",case_id:id};
   }
   const MODEL_AB_ROLES=new Set(["code_scout","causal_scout","researcher","diagnoser","local_reviewer"]);
-  const MODEL_AB_AXES=new Set(["temperature","top_p","top_k","max_tokens"]);
+  const MODEL_AB_AXES=new Set(["thinking","temperature","top_p","top_k","max_tokens"]);
   function modelAbBenchmarkStatus(benchmarkId){
     if(!runtimeEvidence||typeof runtimeEvidence.list!=="function")throw new Error("RUNTIME_EVIDENCE_REQUIRED");
     const id=String(benchmarkId||"");if(!id)throw new Error("MODEL_AB_BENCHMARK_ID_REQUIRED");
@@ -1928,14 +1929,19 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(!runtimeEvidence||typeof runtimeEvidence.write!=="function"||typeof runtimeEvidence.list!=="function")throw new Error("RUNTIME_EVIDENCE_REQUIRED");
     const r=String(role||""),a=String(axis||"");if(!MODEL_AB_ROLES.has(r))throw new Error("MODEL_AB_ROLE_INVALID:"+r);if(!MODEL_AB_AXES.has(a))throw new Error("MODEL_AB_AXIS_INVALID:"+a);
     if(r==="patch_engineer")throw new Error("MODEL_AB_PATCH_ENGINEER_DEFERRED");
-    if(a!=="max_tokens"&&candidate!=="official")throw new Error("MODEL_AB_OFFICIAL_CANDIDATE_REQUIRED");
+    const localThinking=a==="thinking";
+    if(localThinking){
+      if(candidate!==true&&candidate!=="true")throw new Error("QWEN_THINKING_BENCHMARK_OPTIONS_INVALID");
+      if(!["causal_scout","researcher","diagnoser","local_reviewer"].includes(r)||typeof aiCore.callCommandModel!=="function"||!aiCore.commandModelStatus?.().configured_models?.includes("qwen35")||!Number.isSafeInteger(aiCore.local_thinking_max_tokens)||aiCore.local_thinking_max_tokens<64)throw new Error("QWEN_THINKING_BENCHMARK_NOT_CONFIGURED");
+    }else if(a!=="max_tokens"&&candidate!=="official")throw new Error("MODEL_AB_OFFICIAL_CANDIDATE_REQUIRED");
     if(a==="max_tokens"&&(!Number.isInteger(Number(candidate))||Number(candidate)<64))throw new Error("MODEL_AB_MAX_TOKENS_CANDIDATE_INVALID");
     const n=Number(repeats);if(!Number.isInteger(n)||n<1||n>3)throw new Error("MODEL_AB_REPEATS_INVALID");
     if(activeModelAbBenchmarks.size>0)throw new Error("MODEL_AB_BENCHMARK_ALREADY_RUNNING");
     const benchmarkId="modelab_"+crypto.randomUUID().replaceAll("-",""),startedAt=Date.now();
     runtimeEvidence.write(benchmarkId,"model_ab_benchmark",{state:"RUNNING",role:r,axis:a,candidate,started_at:startedAt,finished_at:null,duration_ms:null,error:null,result:null});
     const promise=(async()=>{try{
-      const result=await runModelAbBenchmark({role:r,axis:a,candidate,repeats:n,callModel:modelAbQueuedCaller()}),finishedAt=Date.now(),payload={state:"DONE",role:r,axis:a,candidate,started_at:startedAt,finished_at:finishedAt,duration_ms:finishedAt-startedAt,error:null,result};
+      const measurement=localThinking?{qwenAdapter:aiCore,qwenMaxTokens:Math.min(aiCore.local_thinking_max_tokens,getRoleRuntimeBudget(r).max_tokens),qwenTimeoutMs:getRoleRuntimeBudget(r).turn_timeout_ms}:{callModel:modelAbQueuedCaller()};
+      const result=await runModelAbBenchmark({role:r,axis:a,candidate,repeats:n,...measurement}),finishedAt=Date.now(),payload={state:"DONE",role:r,axis:a,candidate,started_at:startedAt,finished_at:finishedAt,duration_ms:finishedAt-startedAt,error:null,result};
       runtimeEvidence.write(benchmarkId,"model_ab_benchmark",payload);return payload;
     }catch(error){
       const finishedAt=Date.now(),code=String(error?.code||error?.message||error).slice(0,240),payload={state:"FAILED",role:r,axis:a,candidate,started_at:startedAt,finished_at:finishedAt,duration_ms:finishedAt-startedAt,error:code,result:null};
