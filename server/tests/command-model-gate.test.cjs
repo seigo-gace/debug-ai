@@ -224,3 +224,24 @@ test("Qwen candidate thinking is explicitly switchable with unchanged request co
   assert.equal(role.thinking,true);assert.equal(calls.at(-1).chat_template_kwargs.enable_thinking,true);
   await assert.rejects(()=>ai.callCommandModel("qwen35",{...opts(),thinkingOverride:"true"}),e=>e.code==="COMMAND_THINKING_OPTION_INVALID");
 });
+
+test("Qwen command and role return exact local budget without changing requested inference",async()=>{
+  const receipt={context_tokens:8192,effective_max_tokens:128};
+  const calls=[];
+  const ai=adapter(async(_,o)=>{if(o.method==="GET")return identity(QWEN_MODEL);calls.push(JSON.parse(o.body));return {...answer(QWEN_MODEL),headers:{get:n=>n.toLowerCase()==="x-ai-core-local-token-budget"?JSON.stringify(receipt):null}};});
+  const cmd=await ai.callCommandModel("qwen35",opts());
+  assert.deepEqual(cmd.local_context_budget,receipt);
+  const role=await ai.callRoleModel("code_scout","qwen35",{...opts()});
+  assert.equal(role.control_plane.max_tokens,128);
+  assert.equal(role.control_plane.context_limited,true);
+  assert.deepEqual(role.control_plane.local_context_budget,receipt);
+  assert.equal(calls[0].max_tokens,512);
+  assert.equal(calls[1].max_tokens,512);
+});
+test("Qwen rejects invalid local budget evidence but accepts absent legacy evidence",async()=>{
+  for(const value of [null,JSON.stringify({context_tokens:8192,effective_max_tokens:513}),JSON.stringify({context_tokens:64,effective_max_tokens:128})]){
+    const ai=adapter(async(_,o)=>o.method==="GET"?identity(QWEN_MODEL):{...answer(QWEN_MODEL),headers:{get:n=>n.toLowerCase()==="x-ai-core-local-token-budget"?value:null}});
+    if(value===null){const result=await ai.callCommandModel("qwen35",opts());assert.equal(result.local_context_budget,undefined);}
+    else await assert.rejects(()=>ai.callCommandModel("qwen35",opts()),e=>e.code==="AI_CORE_LOCAL_BUDGET_INVALID");
+  }
+});

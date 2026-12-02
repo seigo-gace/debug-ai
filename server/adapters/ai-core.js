@@ -1,7 +1,7 @@
 "use strict";
 const crypto=require("node:crypto");
 const {performance}=require("node:perf_hooks");
-const {validateChat,executeChat,readInferenceWeightIdentity,bindExpectedWeight}=require("./chat-model-gate.js");
+const {validateChat,executeChat,readInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget}=require("./chat-model-gate.js");
 const {Agent,fetch:undiciFetch}=require("undici");
 const {ROLES}=require("../roles.js");
 const {normalizeCommandModelGates,validateRequest:validateCommandModelRequest,executeCommandModel,readTeacherReceipt:readCoreTeacherReceipt,readTeacherCoverage:readCoreTeacherCoverage}=require("./command-model-gate.js");
@@ -382,9 +382,8 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
         }
         const parseStartedAt=Date.now();
         try{envelope=JSON.parse(text);}catch{parseValidateMs+=Date.now()-parseStartedAt;throw new AiCoreError("AI_CORE_ENVELOPE","AI Core returned non-JSON envelope");}
-        const localBudgetHeader=r.headers?.get?.("X-AI-Core-Local-Token-Budget");
         let localBudget=null;
-        if(localBudgetHeader!=null){try{const v=JSON.parse(localBudgetHeader);if(!v||Object.keys(v).sort().join(",")!=="context_tokens,effective_max_tokens"||!Number.isSafeInteger(v.context_tokens)||!Number.isSafeInteger(v.effective_max_tokens)||v.effective_max_tokens<1||v.effective_max_tokens>effectiveMaxTokens||v.effective_max_tokens>v.context_tokens)throw Error("invalid budget");localBudget=Object.freeze(v);}catch{throw new AiCoreError("AI_CORE_LOCAL_BUDGET_INVALID","Invalid exact local token budget receipt",{role});}}
+        try{localBudget=readLocalTokenBudget(r,effectiveMaxTokens);}catch{throw new AiCoreError("AI_CORE_LOCAL_BUDGET_INVALID","Invalid exact local token budget receipt",{role});}
         const actualMaxTokens=localBudget?.effective_max_tokens??effectiveMaxTokens;
         const content=envelope?.choices?.[0]?.message?.content;finishReason=envelope?.choices?.[0]?.finish_reason??null;parseValidateMs+=Date.now()-parseStartedAt;
         const telemetry=makeTelemetry({queueWaitMs:runtimeMeta.queueWaitMs,prepareMs,upstreamMs,parseValidateMs,roleStartedAt,requestBytes:requestBytesPerAttempt*attempt,responseBytes,attempts:attempt,envelope,finishReason,prefix:compiledPrefixHash});
@@ -569,7 +568,8 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
         const deadlineAt=now+roleTimeoutMs;
         meta.observe?.({phase:"UPSTREAM_WAIT",dispatch_attempt:1});
         const out=await executeCommandModel({model,spec,options:{system:invocation.system,user:runtimeControlWireUser(opts.user??"",opts.toolBudgetFinalRound),maxTokens,deadlineAt,signal:opts.signal,dataClass:"LOCAL_ONLY",thinkingOverride:opts.thinkingOverride,expectedWeightBinding:opts.expectedWeightBinding},fetchImpl,apiKey,transport,timeoutMs:roleTimeoutMs,externalQualification:false,queueWaitMs:meta.queueWaitMs});
-        return {...out,role:id,alias:ROLES[id].alias,model:spec.model_id,thinking:opts.thinkingOverride===true,provider:"ai-core-command-gate",attempts:1,control_plane:{selected_skill_ids:[...invocation.selected_skill_ids],skill_selection_mode:invocation.skill_selection_mode,role_contract_version:invocation.role_contract_version,output_schema:invocation.output_schema,guardrail_profile:invocation.guardrail_profile,max_tokens:maxTokens,requested_max_tokens:budget.requested_max_tokens,context_limited:maxTokens<budget.requested_max_tokens,tool_budget_final_round:opts.toolBudgetFinalRound===true}};
+        const actualMaxTokens=out.local_context_budget?.effective_max_tokens??maxTokens;
+        return {...out,role:id,alias:ROLES[id].alias,model:spec.model_id,thinking:opts.thinkingOverride===true,provider:"ai-core-command-gate",attempts:1,control_plane:{selected_skill_ids:[...invocation.selected_skill_ids],skill_selection_mode:invocation.skill_selection_mode,role_contract_version:invocation.role_contract_version,output_schema:invocation.output_schema,guardrail_profile:invocation.guardrail_profile,max_tokens:actualMaxTokens,...(out.local_context_budget?{local_context_budget:out.local_context_budget}:{}),requested_max_tokens:budget.requested_max_tokens,context_limited:actualMaxTokens<budget.requested_max_tokens,tool_budget_final_round:opts.toolBudgetFinalRound===true}};
       }
     });
   }

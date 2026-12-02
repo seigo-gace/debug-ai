@@ -4,7 +4,7 @@
 // existing credential, transport and shared dispatch queue; no direct provider
 // request, new queue, model lifecycle or external key is owned here.
 const {performance}=require("node:perf_hooks");
-const {readInferenceWeightIdentity,bindExpectedWeight}=require("./chat-model-gate.js");
+const {readInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget}=require("./chat-model-gate.js");
 const NAMES=new Set(["qwen35","qwen35_teaching","deepseek"]);
 const QWEN_MODEL="/models/Qwen3.5-4B-Q4_K_M.gguf";
 const QWEN_TEACHING_MODEL="Qwen/Qwen3.5-4B-teaching-interactive";
@@ -119,12 +119,12 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     if(model==="qwen35"){try{expectedBinding=bindExpectedWeight(requestHeaders,options.expectedWeightBinding);}catch(error){reject(error.code||"INFERENCE_WEIGHT_BINDING_INVALID");}}
     else if(options.expectedWeightBinding!=null)reject("INFERENCE_WEIGHT_BINDING_INVALID");
     dispatched=true;
-    let envelope,weightIdentity=null,recovered=false;
+    let envelope,weightIdentity=null,localBudget=null,recovered=false;
     const serialized=JSON.stringify(body);
     try{
       const response=await fetchImpl(spec.origin+"/v1/chat/completions",{method:"POST",headers:requestHeaders,body:serialized,dispatcher:transport,signal:abort,redirect:"error"});
       if(!response?.ok||response.status!==200){await response?.body?.cancel?.();reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null});}
-      if(model==="qwen35"){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);}catch(error){await response.body?.cancel?.();reject(error.code||"INFERENCE_WEIGHT_IDENTITY_INVALID");}}
+      if(model==="qwen35"){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);localBudget=readLocalTokenBudget(response,maxTokens);}catch(error){await response.body?.cancel?.();reject(error.code||"INFERENCE_WEIGHT_IDENTITY_INVALID");}}
       envelope=await boundedJson(response,2*1024*1024);
     }catch(original){
       // Recover a lost settled response through the same private Gate. This
@@ -149,8 +149,8 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     const choice=envelope.choices[0],content=choice?.message?.content,usage=envelope.usage;
     const elapsed=Math.max(0,Math.floor(performance.now()-started));
     const telemetry={queue_wait_ms:queueWaitMs,upstream_request_wall_ms:elapsed,role_wall_ms:queueWaitMs+elapsed,prompt_tokens:number(usage?.prompt_tokens),completion_tokens:number(usage?.completion_tokens),total_tokens:number(usage?.total_tokens),cost:teacherReceipt?teacherReceipt.charge_units/1e12:number(usage?.cost)};
-    if(choice?.finish_reason!=="stop"||typeof content!=="string"||!content.trim()||choice?.message?.tool_calls?.length)reject("COMMAND_GATE_INCOMPLETE_RESPONSE",{telemetry});
-    return {content,model_id:spec.model_id,telemetry,...(model==="deepseek"&&options.effectId?{effect_id:options.effectId,provider_generation:typeof envelope.id==="string"?envelope.id:null,teacher_receipt:teacherReceipt}:{}),...(weightIdentity?{weight_identity:weightIdentity}:{})};
+    if(choice?.finish_reason!=="stop"||typeof content!=="string"||!content.trim()||choice?.message?.tool_calls?.length)reject("COMMAND_GATE_INCOMPLETE_RESPONSE",{telemetry,...(localBudget?{local_context_budget:localBudget}:{})});
+    return {content,model_id:spec.model_id,telemetry,...(localBudget?{local_context_budget:localBudget}:{}),...(model==="deepseek"&&options.effectId?{effect_id:options.effectId,provider_generation:typeof envelope.id==="string"?envelope.id:null,teacher_receipt:teacherReceipt}:{}),...(weightIdentity?{weight_identity:weightIdentity}:{})};
   }catch(error){
     // No automatic retry after a paid/ambiguous request, and no upstream
     // response body, credentials or raw reasoning exposed to the caller.

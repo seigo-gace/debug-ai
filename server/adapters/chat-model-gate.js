@@ -85,6 +85,15 @@ const CHAT_SYSTEM_PROMPTS=Object.freeze({
   converse:"日本語で自然に回答する開発支援AIです。未実行の作業を実行済みと報告しないでください。通常会話モードではサーバー操作は行いません。開発作業が必要なときはUIで開発作業モードを選んでください。",
   develop:"日本語で回答するContabo開発AIです。同じTurnでサーバーが収集した観測データと計画候補のみを事実として扱ってください。未実行の変更・デプロイ・ファイル書き込みを実行済みと言わないでください。読み取り調査はサーバー側で実行済みです。"
 });
+function readLocalTokenBudget(response,requested){
+  const raw=response.headers?.get?.("X-AI-Core-Local-Token-Budget");
+  if(raw==null)return null;
+  try{
+    const v=JSON.parse(raw);
+    if(!v||Object.keys(v).sort().join(",")!=="context_tokens,effective_max_tokens"||!Number.isSafeInteger(v.context_tokens)||!Number.isSafeInteger(v.effective_max_tokens)||v.effective_max_tokens<1||v.effective_max_tokens>requested||v.effective_max_tokens>v.context_tokens)throw Error("invalid budget");
+    return Object.freeze(v);
+  }catch{fail("AI_CORE_LOCAL_BUDGET_INVALID");}
+}
 async function executeChat({spec,options,fetchImpl,apiKey,transport,timeoutMs,queueWaitMs=0}){
   validateChat(spec,options);
   const remaining=Math.min(timeoutMs,options.deadlineAt-Date.now());if(remaining<=0)fail("CHAT_DEADLINE_EXPIRED");
@@ -100,8 +109,8 @@ async function executeChat({spec,options,fetchImpl,apiKey,transport,timeoutMs,qu
   const body={model:spec.model_id,messages:[{role:"system",content:system},...options.messages],max_tokens:options.maxTokens,temperature:0.2,stream:typeof options.onDelta==="function",chat_template_kwargs:{enable_thinking:options.thinkingOverride===true}};
   const expectedBinding=bindExpectedWeight(headers,options.expectedWeightBinding);
   const response=await fetchImpl(spec.origin+"/v1/chat/completions",{...req,method:"POST",body:JSON.stringify(body)});
-  let weightIdentity=null;
-  if(response?.ok){try{weightIdentity=readInferenceWeightIdentity(response,"qwen35",spec.model_id,expectedBinding);}catch(e){await response.body?.cancel?.();throw e;}}
+  let weightIdentity=null,localBudget=null;
+  if(response?.ok){try{weightIdentity=readInferenceWeightIdentity(response,"qwen35",spec.model_id,expectedBinding);if(!body.stream)localBudget=readLocalTokenBudget(response,body.max_tokens);}catch(e){await response.body?.cancel?.();throw e;}}
   if(body.stream){
     const result=await readStream(response,spec.model_id,options.onDelta);
     if(signal.aborted)fail("CHAT_CANCELLED");
@@ -111,6 +120,6 @@ async function executeChat({spec,options,fetchImpl,apiKey,transport,timeoutMs,qu
   const choice=result.choices?.[0];
   if(result.model!==spec.model_id||result.choices?.length!==1||typeof choice?.message?.content!=="string"||!choice.message.content.trim()||choice.message.tool_calls?.length||!["stop","length"].includes(choice.finish_reason))fail("CHAT_GATE_RESPONSE_INVALID");
   if(signal.aborted)fail("CHAT_CANCELLED");
-  return {content:choice.message.content,model_id:result.model,...(weightIdentity?{weight_identity:weightIdentity}:{}),finish_reason:choice.finish_reason,queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
+  return {content:choice.message.content,model_id:result.model,...(weightIdentity?{weight_identity:weightIdentity}:{}),...(localBudget?{local_context_budget:localBudget}:{}),finish_reason:choice.finish_reason,queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
 }
-module.exports={validateChat,executeChat,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight};
+module.exports={validateChat,executeChat,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget};
