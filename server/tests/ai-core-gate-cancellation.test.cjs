@@ -66,6 +66,7 @@ test("known Gate concurrency rejection uses one bounded admission retry with ide
   const out=await ai.call("code_scout",{user:"same work item",deadlineAt:Date.now()+120000});
   assert.equal(requests.length,2);assert.equal(requests[0].body,requests[1].body);
   assert.equal(requests[0].headers["X-AI-Core-Wait-Ms"],undefined);
+  assert.equal(requests[0].headers["X-AI-Core-Client"],"debug-ai");
   assert.equal(requests[1].headers["X-AI-Core-Wait-Ms"],"30000");assert.equal(requests[1].headers["X-AI-Core-Client"],"debug-ai");
   assert.equal(out.attempts,2);assert.equal(out.telemetry.attempts,2);assert.equal(out.control_plane.admission_wait_requested_ms,30000);
 });
@@ -91,4 +92,9 @@ test("legacy and configured one-attempt paths do not retry a concurrency-shaped 
 test("reported diagnostic code with additional upstream fields is not proof of pre-inference rejection",async()=>{
   let sends=0;const ai=adapter(async()=>{sends++;return {ok:false,status:429,text:async()=>JSON.stringify({error:{code:"MODEL_CONCURRENCY_LIMIT",detail:"unknown upstream outcome"}})};});
   await assert.rejects(ai.call("code_scout",{user:"preserve diagnostics only"}),e=>e.code==="AI_CORE_HTTP"&&e.meta.upstream_reported_code==="MODEL_CONCURRENCY_LIMIT");assert.equal(sends,1);
+});
+
+test("local exact context budget is reported without inventing a receipt for legacy Gate",async()=>{
+  const ai=adapter(async(_url,opts)=>{assert.equal(opts.headers["X-AI-Core-Client"],"debug-ai");return new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:"{}"}}],usage:{prompt_tokens:100,completion_tokens:2,total_tokens:102}}),{status:200,headers:{"X-AI-Core-Local-Token-Budget":JSON.stringify({context_tokens:8192,effective_max_tokens:128})}});});
+  const out=await ai.call("code_scout",{user:"task",maxTokens:512});assert.equal(out.control_plane.max_tokens,128);assert.equal(out.control_plane.context_limited,true);assert.equal(out.control_plane.local_context_budget.context_tokens,8192);
 });
