@@ -521,7 +521,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     runtimeEvidence?.write(runId,"execution_failure",failure);
     Promise.resolve(logRuntime({run_id:runId,severity:"error",kind:"execution_failure",...failure})).catch(()=>console.error("DebugAI failure log delivery failed"));
     if(!authority?.durableEnabled?.())return;
-    const closed=!isWorkItemPending&&(meta.retryable===false||failClosedRecoveryError(error)||failure.autonomous_retry_attempt>MAX_AUTONOMOUS_RETRIES),loaded=authority.loadDurable(runId),cursor=loaded.manifest.workflow_cursor,failureStep=meta.role==="code_scout"?WorkflowStepId.CODE_SCOUT:meta.role==="causal_scout"?WorkflowStepId.CAUSAL_SCOUT:cursor.step_id,durable=error?.durable||null,made=makeDurableWorkflowStage({runId,key:"last_execution_failure",payload:failure});
+    const closed=!isWorkItemPending&&(meta.retryable===false||(failure.role==="code_scout"&&failure.code==="AI_CORE_OUTPUT_TRUNCATED")||failClosedRecoveryError(error)||failure.autonomous_retry_attempt>MAX_AUTONOMOUS_RETRIES),loaded=authority.loadDurable(runId),cursor=loaded.manifest.workflow_cursor,failureStep=meta.role==="code_scout"?WorkflowStepId.CODE_SCOUT:meta.role==="causal_scout"?WorkflowStepId.CAUSAL_SCOUT:cursor.step_id,durable=error?.durable||null,made=makeDurableWorkflowStage({runId,key:"last_execution_failure",payload:failure});
     runtimeEvidence?.write(runId,"workflow_progress",{step:failureStep,phase:closed?StepPhase.BLOCKED:StepPhase.PENDING});
     await authority.commitDurable({runId,manifestPatch:{job:{status:closed?"BLOCKED":"RETRY_WAIT"},workflow_input_refs:{last_execution_failure:made.path},workflow_cursor:{...cursor,step_id:failureStep,...(["code_scout","causal_scout"].includes(meta.role)?{step_input_ref:loaded.manifest.workflow_input_refs?.analysis_input||cursor.step_input_ref,step_result_ref:null}:{}),step_phase:closed?StepPhase.BLOCKED:StepPhase.PENDING,active_role_execution_id:durable?.role_execution_id||cursor.active_role_execution_id}},runStatePatch:{job_status:closed?"BLOCKED":"RETRY_WAIT"},immutableRecords:[{path:made.path,record:made.record}]});
     if(!closed&&!retryTimers.has(runId)){
@@ -579,11 +579,11 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       let frozenScoutInput=horizontalScouts?loadStageRef(runId,"scout_input_context"):null,refreshingScoutContext=false;
       if(frozenScoutInput&&(!binding||frozenScoutInput.payload.reuse_binding!==binding||frozenScoutInput.payload.initial_scope?.repository_revision!==snapshotRepo(targetRepo))){
         const loaded=authority.loadDurable(runId),refs=loaded.manifest.workflow_input_refs,policy=loaded.manifest.policy_refs||{};
-        const deadlinePin=policy.g3_code_scout_deadline_context_refresh;
-        const pin=deadlinePin||policy.g3_code_scout_context_refresh,revision=snapshotRepo(targetRepo);
-        const priorRef=deadlinePin?refs.scout_input_context_before_deadline_recovery:refs.scout_input_context_before_recovery;
-        const failureRef=deadlinePin?refs.scout_deadline_recovery_failure:refs.scout_context_recovery_failure;
-        const authorized=deadlinePin?policy.g3_code_scout_deadline_recovery_used===true:policy.g3_code_scout_manual_recovery_used===true;
+        const truncationPin=policy.g3_code_scout_truncation_context_refresh,deadlinePin=policy.g3_code_scout_deadline_context_refresh;
+        const pin=truncationPin||deadlinePin||policy.g3_code_scout_context_refresh,revision=snapshotRepo(targetRepo);
+        const priorRef=truncationPin?refs.scout_input_context_before_truncation_recovery:deadlinePin?refs.scout_input_context_before_deadline_recovery:refs.scout_input_context_before_recovery;
+        const failureRef=truncationPin?refs.scout_truncation_recovery_failure:deadlinePin?refs.scout_deadline_recovery_failure:refs.scout_context_recovery_failure;
+        const authorized=truncationPin?policy.g3_code_scout_truncation_recovery_used===true:deadlinePin?policy.g3_code_scout_deadline_recovery_used===true:policy.g3_code_scout_manual_recovery_used===true;
         if(!authorized||!pin||
            pin.prior_context_ref!==frozenScoutInput.path||priorRef!==frozenScoutInput.path||
            !failureRef||pin.input_digest!==inputRecord.payload_digest||
@@ -707,7 +707,9 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         const compactCode=role==="code_scout"&&initialScope.mode==="LOCAL_REPRODUCTION"&&Boolean(toolRuntime)&&executionModelForRun(role,runId)==="coder";
         const promptEvidence=compactCausal?causalEvidencePromptView(localRecords):compactCode?codeScoutEvidencePromptView(localRecords,targetRepo,initialScope.repository_revision):evidencePromptView(localRecords);
         const sourceProjected=compactCode&&promptEvidence.some(item=>item?.omission_reason==="BOUNDED_SOURCE_READ");
-        const scoutSystem=sourceProjected?system+" For PARTIAL source projections, source is a repository-relative path and version is its SHA-256. Use the existing source.read tool for omitted bytes when needed; never infer omitted source.":system;
+        const truncationRecovery=role==="code_scout"&&durable&&authority.loadDurable(runId).manifest.policy_refs?.g3_code_scout_truncation_recovery_used===true;
+        const recoveryPolicy=truncationRecovery?" Previous output reached the generation limit and was discarded. Return the complete canonical role JSON, with each distinct material path, call edge, mismatch, exclusion and unknown represented once. Use exact path/symbol references instead of repeating source snippets or long narratives. Preserve all material evidence, uncertainty and required fields. Do not add a transcript, duplicate entries or prose outside JSON.":"";
+        const scoutSystem=(sourceProjected?system+" For PARTIAL source projections, source is a repository-relative path and version is its SHA-256. Use the existing source.read tool for omitted bytes when needed; never infer omitted source.":system)+recoveryPolicy;
         const user=JSON.stringify({task:rawRequest,failure,evidence:promptEvidence,initial_scope:initialScope,dap_hint:dapHint});
         const scoutBinding=binding?contentHash({binding,role,system:scoutSystem,user:JSON.parse(user)}):null,saved=durable?loadStageRef(runId,role):null;
         if(reusableLocalStage(saved,scoutBinding)&&saved.payload.reusable===true){
@@ -953,7 +955,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const allowed=new Set(["analysis_input","deterministic_reproduction","scout_input_context",
       "code_scout","causal_scout","last_execution_failure","scout_input_context_before_recovery",
       "scout_context_recovery_failure","scout_input_context_before_deadline_recovery",
-      "scout_deadline_recovery_failure"]);
+      "scout_deadline_recovery_failure","scout_input_context_before_truncation_recovery",
+      "scout_truncation_recovery_failure"]);
     return Boolean(nativeTools&&typeof sandboxVerification?.collect==="function"&&binding&&stage&&
       stage.path===refs.scout_input_context&&(!requireChangedBinding||stage.payload.reuse_binding!==binding)&&
       stage.payload.initial_scope?.repository_revision===revision&&
@@ -989,10 +992,15 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         (previous.dispatch_mode==null||previous.dispatch_mode==="model_gates")&&
         previous.upstream_http_status==null&&previous.upstream_reported_code==null&&
         policy.g3_code_scout_deadline_recovery_used!==true;
+      const truncationRecovery=codeScout&&previous?.code==="AI_CORE_OUTPUT_TRUNCATED"&&
+        previous.role==="code_scout"&&previous.timeout_class==null&&
+        (previous.dispatch_mode==null||previous.dispatch_mode==="model_gates")&&
+        previous.upstream_http_status==null&&previous.upstream_reported_code==null&&
+        policy.g3_code_scout_truncation_recovery_used!==true;
       const qualified=causal
         ?previous?.code==="AI_CORE_TIMEOUT"&&policy.g3_causal_manual_recovery_used!==true
         :codeScout
-          ?deadlineRecovery||(previous?.code==="AI_CORE_HTTP"&&previous.role==="code_scout"&&
+          ?truncationRecovery||deadlineRecovery||(previous?.code==="AI_CORE_HTTP"&&previous.role==="code_scout"&&
             previous.upstream_http_status===400&&previous.dispatch_mode==="model_gates"&&
             previous.upstream_reported_code==null&&policy.g3_code_scout_manual_recovery_used!==true)
           :previous?.code==="SCOUT_INPUT_CONTEXT_BINDING_MISMATCH"&&
@@ -1016,32 +1024,34 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         throw new Error("BLOCKED_RECOVERY_EVIDENCE_DENIED");
       const policyPatch=causal
         ?{g3_causal_manual_recovery_used:true,g3_causal_manual_recovery_from_generation:loaded.state.generation}
-        :refreshStep?{}:deadlineRecovery
+        :refreshStep?{}:truncationRecovery
+          ?{g3_code_scout_truncation_recovery_used:true,g3_code_scout_truncation_recovery_from_generation:loaded.state.generation}
+          :deadlineRecovery
           ?{g3_code_scout_deadline_recovery_used:true,g3_code_scout_deadline_recovery_from_generation:loaded.state.generation}
           :{g3_code_scout_manual_recovery_used:true,g3_code_scout_manual_recovery_from_generation:loaded.state.generation};
-      let historicalRefs=deadlineRecovery?{scout_deadline_recovery_failure:loaded.manifest.workflow_input_refs.last_execution_failure}:null;
+      let historicalRefs=truncationRecovery?{scout_truncation_recovery_failure:loaded.manifest.workflow_input_refs.last_execution_failure}:deadlineRecovery?{scout_deadline_recovery_failure:loaded.manifest.workflow_input_refs.last_execution_failure}:null;
       if((codeScout||refreshStep)&&loaded.manifest.workflow_input_refs?.scout_input_context){
         const stage=loadStageRef(runId,"scout_input_context"),repo=loaded.state.project_dir;
         const revision=snapshotRepo(repo);
         const binding=localStageBinding({repo,repoSnapshotId:revision,inputDigest:analysis.record.payload_digest,
           runtimeContextTokens:aiCore.runtime_context_tokens??null,runtimeRouteBinding:aiCore.runtime_route_binding??null,
           workflowPolicy:adaptiveLocalDiagnosis?"LOCAL_DIAGNOSIS_CANDIDATE_V1":null});
-        if(deadlineRecovery&&!canRefreshScoutContext(loaded,stage,revision,binding,Boolean(repoPolicy&&repo),false))
+        if((deadlineRecovery||truncationRecovery)&&!canRefreshScoutContext(loaded,stage,revision,binding,Boolean(repoPolicy&&repo),false))
           throw new Error("BLOCKED_SCOUT_CONTEXT_REFRESH_DENIED");
         if(refreshStep||stage.payload.reuse_binding!==binding){
           if(!canRefreshScoutContext(loaded,stage,revision,binding,Boolean(repoPolicy&&repo))||
-             (deadlineRecovery?policy.g3_code_scout_deadline_context_refresh:policy.g3_code_scout_context_refresh))
+             (truncationRecovery?policy.g3_code_scout_truncation_context_refresh:deadlineRecovery?policy.g3_code_scout_deadline_context_refresh:policy.g3_code_scout_context_refresh))
             throw new Error("BLOCKED_SCOUT_CONTEXT_REFRESH_DENIED");
           // Preserve the earlier recovery's references. A new source revision
           // invalidates the old input binding; re-collect via the same native
           // read-only path rather than silently declaring it current.
-          historicalRefs=deadlineRecovery?{...historicalRefs,scout_input_context_before_deadline_recovery:stage.path}:
+          historicalRefs=truncationRecovery?{...historicalRefs,scout_input_context_before_truncation_recovery:stage.path}:deadlineRecovery?{...historicalRefs,scout_input_context_before_deadline_recovery:stage.path}:
             {scout_input_context_before_recovery:stage.path,
              scout_context_recovery_failure:loaded.manifest.workflow_input_refs.last_execution_failure};
-          policyPatch[deadlineRecovery?"g3_code_scout_deadline_context_refresh":"g3_code_scout_context_refresh"]={prior_context_ref:stage.path,
+          policyPatch[truncationRecovery?"g3_code_scout_truncation_context_refresh":deadlineRecovery?"g3_code_scout_deadline_context_refresh":"g3_code_scout_context_refresh"]={prior_context_ref:stage.path,
             from_generation:loaded.state.generation,repository_revision:revision,input_digest:analysis.record.payload_digest};
         }
-      }else if(refreshStep||deadlineRecovery)throw new Error("BLOCKED_SCOUT_CONTEXT_REFRESH_DENIED");
+      }else if(refreshStep||deadlineRecovery||truncationRecovery)throw new Error("BLOCKED_SCOUT_CONTEXT_REFRESH_DENIED");
       await authority.bumpDurableEpoch({runId,expectedGeneration:loaded.state.generation,
         manifestPatch:{job:{status:"RUNNING"},workflow_cursor:{step_phase:StepPhase.PENDING},
           policy_refs:policyPatch,...(historicalRefs?{workflow_input_refs:historicalRefs}:{})},
