@@ -28,7 +28,7 @@ test("wrong identity never dispatches inference",async()=>{
 test("incomplete response and transport error do not retry or leak response",async()=>{
   for(const failure of ["length","transport"]){
     let count=0;const ai=adapter(async(_,o)=>{count++;if(o.method==="GET")return identity(QWEN_MODEL);if(failure==="transport")throw Error("upstream-secret-body");return answer(QWEN_MODEL,"length");});
-    await assert.rejects(()=>ai.callCommandModel("qwen35",opts()),e=>["COMMAND_GATE_INCOMPLETE_RESPONSE","COMMAND_GATE_TRANSPORT_FAILED"].includes(e.code)&&!e.message.includes("upstream-secret-body"));assert.equal(count,2);
+    await assert.rejects(()=>ai.callCommandModel("qwen35",opts()),e=>(failure==="length"?e.code==="COMMAND_GATE_INCOMPLETE_RESPONSE"&&e.meta.completion_kind==="OUTPUT_LIMIT":e.code==="COMMAND_GATE_TRANSPORT_FAILED")&&!JSON.stringify(e.meta??{}).includes("upstream-secret-body")&&!e.message.includes("upstream-secret-body"));assert.equal(count,2);
   }
 });
 test("candidate uses the same existing dispatch queue as a specialist",async()=>{

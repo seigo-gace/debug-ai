@@ -152,7 +152,10 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     const choice=envelope.choices[0],content=choice?.message?.content,usage=envelope.usage;
     const elapsed=Math.max(0,Math.floor(performance.now()-started));
     const telemetry={queue_wait_ms:queueWaitMs,upstream_request_wall_ms:elapsed,role_wall_ms:queueWaitMs+elapsed,prompt_tokens:number(usage?.prompt_tokens),completion_tokens:number(usage?.completion_tokens),total_tokens:number(usage?.total_tokens),cost:teacherReceipt?teacherReceipt.charge_units/1e12:number(usage?.cost)};
-    if(choice?.finish_reason!=="stop"||typeof content!=="string"||!content.trim()||choice?.message?.tool_calls?.length)reject("COMMAND_GATE_INCOMPLETE_RESPONSE",{telemetry,...(localBudget?{local_context_budget:localBudget}:{})});
+    if(choice?.finish_reason!=="stop"||typeof content!=="string"||!content.trim()||choice?.message?.tool_calls?.length){
+      const completion_kind=choice?.finish_reason==="length"?"OUTPUT_LIMIT":choice?.message?.tool_calls?.length?"UNEXPECTED_TOOL_CALL":typeof content!=="string"||!content.trim()?(typeof choice?.message?.reasoning_content==="string"&&choice.message.reasoning_content.trim()?"REASONING_ONLY":"EMPTY_FINAL"):"OTHER_FINISH";
+      reject("COMMAND_GATE_INCOMPLETE_RESPONSE",{telemetry,completion_kind,...(localBudget?{local_context_budget:localBudget}:{})});
+    }
     return {content,model_id:spec.model_id,telemetry,...(localBudget?{local_context_budget:localBudget}:{}),...(model==="deepseek"&&options.effectId?{effect_id:options.effectId,provider_generation:typeof envelope.id==="string"?envelope.id:null,teacher_receipt:teacherReceipt}:{}),...(weightIdentity?{weight_identity:weightIdentity}:{})};
   }catch(error){
     // No automatic retry after a paid/ambiguous request, and no upstream
