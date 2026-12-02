@@ -59,3 +59,33 @@ test("tool loop applies measured 85 percent context pressure to the next working
   assert.equal(out.tool_loop.parse_status,"FINAL");
   assert.equal(out.tool_loop.observations.length,7);
 });
+
+function capacityError(overrides={}){
+  return Object.assign(Error("local capacity admission"),{code:"AI_CORE_HTTP",meta:{status:422,dispatch_mode:"model_gates",upstream_reported_code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT",upstream_token_budget:{context_tokens:8192,input_tokens:8000,requested_max_tokens:8192,effective_max_tokens:0},...overrides}});
+}
+function capacityFixture(count=8){
+  const history=Array.from({length:count},(_,i)=>makeToolResult("source.read",{path:`src/old-${i}.js`,content:"fixture "+String(i)+"x".repeat(900)}));
+  const continuationState={rounds_completed:0,total_calls:0,observations:history.map((r,i)=>observation(r,i+1)),seen_tool_fingerprints:[],progress:null,completed_work_ids:[],completed_effect_ids:[]};
+  return {history,continuationState};
+}
+test("measured local refusal retries a smaller prompt once without replaying tool work",async()=>{
+  const {history,continuationState}=capacityFixture();const calls=[];
+  const aiCore={call:async(role,opts)=>{
+    calls.push(opts);
+    if(calls.length===1)throw capacityError();
+    assert.equal(promptView(opts.user).evidence_window.items.length,5);
+    assert.ok(Buffer.byteLength(opts.user)<Buffer.byteLength(calls[0].user));
+    assert.equal(opts.deadlineAt,calls[0].deadlineAt);
+    assert.equal(opts.system,calls[0].system);
+    return {content:JSON.stringify({claims:[{type:"FACT",text:"fixture inspected",evidence_refs:[history.at(-1).evidence_id]}],decision:"HANDOFF"})};
+  }};
+  const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",system:"Code Scout JSON only",user:'{"failure":"alpha"}',toolRuntime:{availableTools:["source.read"],execute:async()=>assert.fail("no tool replay")},continuationState});
+  assert.equal(calls.length,2);assert.equal(out.tool_loop.observations.length,8);assert.equal(out.tool_loop.telemetry.llm_calls,2);
+});
+test("capacity retry never replays unclassified, invalid, unchanged or repeated refusals",async()=>{
+  for(const [count,error,expected] of [[8,capacityError({status:400}),1],[8,capacityError({upstream_token_budget:{context_tokens:8192}}),1],[5,capacityError(),1],[8,capacityError(),2]]){
+    const {continuationState}=capacityFixture(count);let calls=0;
+    await assert.rejects(()=>runRoleWithReadOnlyTools({aiCore:{call:async()=>{calls++;throw error;}},role:"code_scout",system:"Code Scout JSON only",user:'{"failure":"alpha"}',toolRuntime:{availableTools:["source.read"],execute:async()=>assert.fail("no tool replay")},continuationState}),e=>e===error);
+    assert.equal(calls,expected);
+  }
+});
