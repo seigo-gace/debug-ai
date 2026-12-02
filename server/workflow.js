@@ -948,14 +948,14 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   // A native Scout can re-collect read-only input after an implementation
   // change. Do not rebind horizontal work items, downstream decisions, or
   // an altered repository. The old immutable evidence remains referenced.
-  function canRefreshScoutContext(loaded,stage,revision,binding,nativeTools){
+  function canRefreshScoutContext(loaded,stage,revision,binding,nativeTools,requireChangedBinding=true){
     const refs=loaded.manifest.workflow_input_refs||{};
     const allowed=new Set(["analysis_input","deterministic_reproduction","scout_input_context",
       "code_scout","causal_scout","last_execution_failure","scout_input_context_before_recovery",
       "scout_context_recovery_failure","scout_input_context_before_deadline_recovery",
       "scout_deadline_recovery_failure"]);
     return Boolean(nativeTools&&typeof sandboxVerification?.collect==="function"&&binding&&stage&&
-      stage.path===refs.scout_input_context&&stage.payload.reuse_binding!==binding&&
+      stage.path===refs.scout_input_context&&(!requireChangedBinding||stage.payload.reuse_binding!==binding)&&
       stage.payload.initial_scope?.repository_revision===revision&&
       loaded.manifest.snapshot_refs?.repository_snapshot_id===revision&&
       !loaded.manifest.workflow_cursor.active_role_execution_id&&
@@ -986,6 +986,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const deadlineRecovery=codeScout&&previous?.code==="AI_CORE_TIMEOUT"&&
         previous.role==="code_scout"&&previous.timeout_class==="DEADLINE_ABORT"&&
         previous.attempts===1&&previous.retryable===false&&
+        (previous.dispatch_mode==null||previous.dispatch_mode==="model_gates")&&
         previous.upstream_http_status==null&&previous.upstream_reported_code==null&&
         policy.g3_code_scout_deadline_recovery_used!==true;
       const qualified=causal
@@ -1025,6 +1026,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         const binding=localStageBinding({repo,repoSnapshotId:revision,inputDigest:analysis.record.payload_digest,
           runtimeContextTokens:aiCore.runtime_context_tokens??null,runtimeRouteBinding:aiCore.runtime_route_binding??null,
           workflowPolicy:adaptiveLocalDiagnosis?"LOCAL_DIAGNOSIS_CANDIDATE_V1":null});
+        if(deadlineRecovery&&!canRefreshScoutContext(loaded,stage,revision,binding,Boolean(repoPolicy&&repo),false))
+          throw new Error("BLOCKED_SCOUT_CONTEXT_REFRESH_DENIED");
         if(refreshStep||stage.payload.reuse_binding!==binding){
           if(!canRefreshScoutContext(loaded,stage,revision,binding,Boolean(repoPolicy&&repo))||
              (deadlineRecovery?policy.g3_code_scout_deadline_context_refresh:policy.g3_code_scout_context_refresh))

@@ -186,7 +186,7 @@ test("Code Scout local deadline recovery preserves prior repair evidence and req
     assert.equal(proposed.manifestPatch.policy_refs.g3_code_scout_deadline_context_refresh.prior_context_ref,frozen.path);
     assert.equal(Object.hasOwn(proposed.manifestPatch.policy_refs,"g3_code_scout_context_refresh"),false);
     proposed=null;
-    for(const change of [{timeout_class:"TRANSPORT_TIMEOUT"},{timeout_class:"EXTERNAL_ABORT"},{role:"causal_scout"},{attempts:2},{retryable:true},{upstream_http_status:403}]){
+    for(const change of [{timeout_class:"TRANSPORT_TIMEOUT"},{timeout_class:"EXTERNAL_ABORT"},{role:"causal_scout"},{attempts:2},{retryable:true},{dispatch_mode:"legacy"},{upstream_http_status:403}]){
       failure=makeDurableWorkflowStage({runId:"run_fixture",key:"last_execution_failure",payload:{...failurePayload,...change}});
       refs.last_execution_failure=failure.path;
       await assert.rejects(w.resumeAnalysis(request),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
