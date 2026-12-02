@@ -62,7 +62,7 @@ function validateTeacherReceipt(value,effectId,{generation=null,requireSettled=f
   const ident=v=>typeof v==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,191}$/.test(v);
   const hash=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
   const units=v=>Number.isSafeInteger(v)&&v>=0;
-  if(!value||typeof value!=="object"||Array.isArray(value)||Object.keys(value).sort().join(",")!=="charge_units,effect_id,execution_id,generation,maximum_units,origin,receipt_digest,schema,state"||
+  if(!value||typeof value!=="object"||Array.isArray(value)||!((Object.keys(value).sort().join(",")==="charge_units,effect_id,execution_id,generation,maximum_units,origin,receipt_digest,schema,state")||(effectId?.startsWith("case-teacher-direct-")&&value.state==="SETTLED"&&Object.keys(value).sort().join(",")==="answer_digest,charge_units,effect_id,execution_id,generation,maximum_units,origin,receipt_digest,request_digest,schema,state"&&hash(value.answer_digest)&&hash(value.request_digest)))||
     value.schema!=="gace.ai-core.teacher-receipt/v1"||value.effect_id!==effectId||!ident(effectId)||!ident(value.execution_id)||
     !["chat","coordinator","teacher"].includes(value.origin)||!["RESERVED","DISPATCHED","UNKNOWN","SETTLED"].includes(value.state)||
     !units(value.maximum_units)||value.maximum_units===0||
