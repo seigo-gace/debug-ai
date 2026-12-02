@@ -579,10 +579,14 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       let frozenScoutInput=horizontalScouts?loadStageRef(runId,"scout_input_context"):null,refreshingScoutContext=false;
       if(frozenScoutInput&&(!binding||frozenScoutInput.payload.reuse_binding!==binding||frozenScoutInput.payload.initial_scope?.repository_revision!==snapshotRepo(targetRepo))){
         const loaded=authority.loadDurable(runId),refs=loaded.manifest.workflow_input_refs,policy=loaded.manifest.policy_refs||{};
-        const pin=policy.g3_code_scout_context_refresh,revision=snapshotRepo(targetRepo);
-        if(policy.g3_code_scout_manual_recovery_used!==true||!pin||
-           pin.prior_context_ref!==frozenScoutInput.path||refs.scout_input_context_before_recovery!==frozenScoutInput.path||
-           !refs.scout_context_recovery_failure||pin.input_digest!==inputRecord.payload_digest||
+        const deadlinePin=policy.g3_code_scout_deadline_context_refresh;
+        const pin=deadlinePin||policy.g3_code_scout_context_refresh,revision=snapshotRepo(targetRepo);
+        const priorRef=deadlinePin?refs.scout_input_context_before_deadline_recovery:refs.scout_input_context_before_recovery;
+        const failureRef=deadlinePin?refs.scout_deadline_recovery_failure:refs.scout_context_recovery_failure;
+        const authorized=deadlinePin?policy.g3_code_scout_deadline_recovery_used===true:policy.g3_code_scout_manual_recovery_used===true;
+        if(!authorized||!pin||
+           pin.prior_context_ref!==frozenScoutInput.path||priorRef!==frozenScoutInput.path||
+           !failureRef||pin.input_digest!==inputRecord.payload_digest||
            pin.repository_revision!==revision||!canRefreshScoutContext(loaded,frozenScoutInput,revision,binding,Boolean(toolRuntime)))
           throw new Error("SCOUT_INPUT_CONTEXT_BINDING_MISMATCH");
         // A material implementation change invalidates the old reuse proof.
@@ -948,7 +952,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const refs=loaded.manifest.workflow_input_refs||{};
     const allowed=new Set(["analysis_input","deterministic_reproduction","scout_input_context",
       "code_scout","causal_scout","last_execution_failure","scout_input_context_before_recovery",
-      "scout_context_recovery_failure"]);
+      "scout_context_recovery_failure","scout_input_context_before_deadline_recovery",
+      "scout_deadline_recovery_failure"]);
     return Boolean(nativeTools&&typeof sandboxVerification?.collect==="function"&&binding&&stage&&
       stage.path===refs.scout_input_context&&stage.payload.reuse_binding!==binding&&
       stage.payload.initial_scope?.repository_revision===revision&&
@@ -975,12 +980,20 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         throw new Error("BLOCKED_RECOVERY_STATE_MISMATCH");
       const previous=loadStageRef(runId,"last_execution_failure")?.payload;
       const policy=loaded.manifest.policy_refs||{};
+      // A local read-only Coder deadline is a distinct recorded failure, not
+      // a gate denial or permission to replay an unknown paid effect. Only an
+      // explicit generation-fenced recovery is permitted, once per run.
+      const deadlineRecovery=codeScout&&previous?.code==="AI_CORE_TIMEOUT"&&
+        previous.role==="code_scout"&&previous.timeout_class==="DEADLINE_ABORT"&&
+        previous.attempts===1&&previous.retryable===false&&
+        previous.upstream_http_status==null&&previous.upstream_reported_code==null&&
+        policy.g3_code_scout_deadline_recovery_used!==true;
       const qualified=causal
         ?previous?.code==="AI_CORE_TIMEOUT"&&policy.g3_causal_manual_recovery_used!==true
         :codeScout
-          ?previous?.code==="AI_CORE_HTTP"&&previous.role==="code_scout"&&
+          ?deadlineRecovery||(previous?.code==="AI_CORE_HTTP"&&previous.role==="code_scout"&&
             previous.upstream_http_status===400&&previous.dispatch_mode==="model_gates"&&
-            previous.upstream_reported_code==null&&policy.g3_code_scout_manual_recovery_used!==true
+            previous.upstream_reported_code==null&&policy.g3_code_scout_manual_recovery_used!==true)
           :previous?.code==="SCOUT_INPUT_CONTEXT_BINDING_MISMATCH"&&
             policy.g3_code_scout_manual_recovery_used===true&&
             Number.isInteger(policy.g3_code_scout_manual_recovery_from_generation)&&
@@ -1002,8 +1015,10 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         throw new Error("BLOCKED_RECOVERY_EVIDENCE_DENIED");
       const policyPatch=causal
         ?{g3_causal_manual_recovery_used:true,g3_causal_manual_recovery_from_generation:loaded.state.generation}
-        :refreshStep?{}:{g3_code_scout_manual_recovery_used:true,g3_code_scout_manual_recovery_from_generation:loaded.state.generation};
-      let historicalRefs=null;
+        :refreshStep?{}:deadlineRecovery
+          ?{g3_code_scout_deadline_recovery_used:true,g3_code_scout_deadline_recovery_from_generation:loaded.state.generation}
+          :{g3_code_scout_manual_recovery_used:true,g3_code_scout_manual_recovery_from_generation:loaded.state.generation};
+      let historicalRefs=deadlineRecovery?{scout_deadline_recovery_failure:loaded.manifest.workflow_input_refs.last_execution_failure}:null;
       if((codeScout||refreshStep)&&loaded.manifest.workflow_input_refs?.scout_input_context){
         const stage=loadStageRef(runId,"scout_input_context"),repo=loaded.state.project_dir;
         const revision=snapshotRepo(repo);
@@ -1012,14 +1027,18 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           workflowPolicy:adaptiveLocalDiagnosis?"LOCAL_DIAGNOSIS_CANDIDATE_V1":null});
         if(refreshStep||stage.payload.reuse_binding!==binding){
           if(!canRefreshScoutContext(loaded,stage,revision,binding,Boolean(repoPolicy&&repo))||
-             policy.g3_code_scout_context_refresh)
+             (deadlineRecovery?policy.g3_code_scout_deadline_context_refresh:policy.g3_code_scout_context_refresh))
             throw new Error("BLOCKED_SCOUT_CONTEXT_REFRESH_DENIED");
-          historicalRefs={scout_input_context_before_recovery:stage.path,
-            scout_context_recovery_failure:loaded.manifest.workflow_input_refs.last_execution_failure};
-          policyPatch.g3_code_scout_context_refresh={prior_context_ref:stage.path,
+          // Preserve the earlier recovery's references. A new source revision
+          // invalidates the old input binding; re-collect via the same native
+          // read-only path rather than silently declaring it current.
+          historicalRefs=deadlineRecovery?{...historicalRefs,scout_input_context_before_deadline_recovery:stage.path}:
+            {scout_input_context_before_recovery:stage.path,
+             scout_context_recovery_failure:loaded.manifest.workflow_input_refs.last_execution_failure};
+          policyPatch[deadlineRecovery?"g3_code_scout_deadline_context_refresh":"g3_code_scout_context_refresh"]={prior_context_ref:stage.path,
             from_generation:loaded.state.generation,repository_revision:revision,input_digest:analysis.record.payload_digest};
         }
-      }else if(refreshStep)throw new Error("BLOCKED_SCOUT_CONTEXT_REFRESH_DENIED");
+      }else if(refreshStep||deadlineRecovery)throw new Error("BLOCKED_SCOUT_CONTEXT_REFRESH_DENIED");
       await authority.bumpDurableEpoch({runId,expectedGeneration:loaded.state.generation,
         manifestPatch:{job:{status:"RUNNING"},workflow_cursor:{step_phase:StepPhase.PENDING},
           policy_refs:policyPatch,...(historicalRefs?{workflow_input_refs:historicalRefs}:{})},

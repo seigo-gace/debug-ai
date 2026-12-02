@@ -151,3 +151,56 @@ test("native pre-scout recovery retains invalidated context and failure and deni
     assert.equal(proposed,null);
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test("Code Scout local deadline recovery preserves prior repair evidence and requires exact native pre-scout scope",async()=>{
+  const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
+  const {makeDurableWorkflowStage}=require("../control/durable-workflow-stage.js");
+  const {makeDurableAnalysisInput}=require("../control/durable-workflow-input.js");
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"scout-deadline-recovery-"));
+  try{
+    fs.writeFileSync(path.join(root,"case.js"),"module.exports=1;\n");
+    const route="a".repeat(64),revision="git_"+"b".repeat(64);
+    const input=makeDurableAnalysisInput({runId:"run_fixture",rawRequest:"repair original defect",
+      executionProfile:"QWEN_CODER",executionRouteBinding:route});
+    const frozen=makeDurableWorkflowStage({runId:"run_fixture",key:"scout_input_context",
+      payload:{reuse_binding:"c".repeat(64),initial_scope:{repository_revision:revision}}});
+    const failurePayload={code:"AI_CORE_TIMEOUT",role:"code_scout",timeout_class:"DEADLINE_ABORT",attempts:1,retryable:false,upstream_http_status:null,upstream_reported_code:null};
+    let failure=makeDurableWorkflowStage({runId:"run_fixture",key:"last_execution_failure",payload:failurePayload});
+    const refs={analysis_input:input.path,scout_input_context:frozen.path,last_execution_failure:failure.path,
+      scout_input_context_before_recovery:"historical-context",scout_context_recovery_failure:"historical-failure"};
+    const manifest={cancellation:null,policy_refs:{g3_code_scout_manual_recovery_used:true,
+      g3_code_scout_context_refresh:{prior_context_ref:"historical-context"}},
+      workflow_cursor:{step_id:"CODE_SCOUT",step_phase:"BLOCKED"},workflow_input_refs:refs,
+      snapshot_refs:{repository_snapshot_id:revision},role_execution_refs:{}};
+    let proposed=null,currentRevision=revision;
+    const authority={durableEnabled:()=>true,loadDurable:()=>({state:{job_status:"BLOCKED",generation:27,project_dir:root},manifest}),
+      readDurableRecord:ref=>{for(const item of [input,frozen,failure])if(item.path===ref)return item.record;throw new Error("UNEXPECTED_RECORD");},
+      bumpDurableEpoch:async p=>{proposed=p;throw new Error("TEST_STOP_BEFORE_MUTATION");}};
+    const w=createWorkflow({authority,aiCore:{local_role_route_binding:route,call:async()=>{throw new Error("UNEXPECTED_MODEL");}},
+      repoPolicy:{assertRepo:p=>p},repositorySnapshot:()=>currentRevision,sandboxVerification:{collect:async()=>{throw new Error("UNEXPECTED_VERIFICATION");}}});
+    const request={runId:"run_fixture",recovery:{expected_generation:27,expected_step:"CODE_SCOUT",failure_code:"AI_CORE_TIMEOUT"}};
+    await assert.rejects(w.resumeAnalysis(request),/TEST_STOP_BEFORE_MUTATION/);
+    assert.equal(proposed.expectedGeneration,27);
+    assert.deepEqual(proposed.manifestPatch.workflow_input_refs,{scout_input_context_before_deadline_recovery:frozen.path,scout_deadline_recovery_failure:failure.path});
+    assert.equal(proposed.manifestPatch.policy_refs.g3_code_scout_deadline_recovery_used,true);
+    assert.equal(proposed.manifestPatch.policy_refs.g3_code_scout_deadline_context_refresh.prior_context_ref,frozen.path);
+    assert.equal(Object.hasOwn(proposed.manifestPatch.policy_refs,"g3_code_scout_context_refresh"),false);
+    proposed=null;
+    for(const change of [{timeout_class:"TRANSPORT_TIMEOUT"},{timeout_class:"EXTERNAL_ABORT"},{role:"causal_scout"},{attempts:2},{retryable:true},{upstream_http_status:403}]){
+      failure=makeDurableWorkflowStage({runId:"run_fixture",key:"last_execution_failure",payload:{...failurePayload,...change}});
+      refs.last_execution_failure=failure.path;
+      await assert.rejects(w.resumeAnalysis(request),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
+    }
+    failure=makeDurableWorkflowStage({runId:"run_fixture",key:"last_execution_failure",payload:failurePayload});
+    refs.last_execution_failure=failure.path;
+    refs.research_context="already-decided";
+    await assert.rejects(w.resumeAnalysis(request),/BLOCKED_SCOUT_CONTEXT_REFRESH_DENIED/);
+    delete refs.research_context;
+    currentRevision="git_"+"d".repeat(64);
+    await assert.rejects(w.resumeAnalysis(request),/BLOCKED_SCOUT_CONTEXT_REFRESH_DENIED/);
+    currentRevision=revision;
+    manifest.policy_refs.g3_code_scout_deadline_recovery_used=true;
+    await assert.rejects(w.resumeAnalysis(request),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
+    assert.equal(proposed,null);
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
