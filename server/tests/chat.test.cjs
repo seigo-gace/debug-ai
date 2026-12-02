@@ -242,3 +242,9 @@ test("expanded diagnosis dependencies are immutable and never grant patch applic
  assert.throws(()=>makeDurableAnalysisInput({...input,commandPlan:{...input.commandPlan,resolved_roles:["patch_engineer"]}}),/DURABLE_COMMAND_ROLE_PLAN_MISMATCH/);
  assert.equal(resolveDiagnosisRoles({...candidate,unknowns:["missing evidence"]}),null);
 });
+
+test("chat explicitly requests local thinking without changing default",async()=>{
+  const bodies=[];const fetchImpl=async(url,req)=>{if(req.method==="GET")return Response.json({object:"list",data:[{id:"test-model"}]});bodies.push(JSON.parse(req.body));return Response.json({model:"test-model",choices:[{message:{content:"answer"},finish_reason:"stop"}]});};
+  for(const thinkingOverride of [undefined,true,false])await executeChat({spec,options:{...opts(),thinkingOverride},fetchImpl,apiKey:"test",timeoutMs:10000});
+  assert.deepEqual(bodies.map(b=>b.chat_template_kwargs.enable_thinking),[false,true,false]);
+});

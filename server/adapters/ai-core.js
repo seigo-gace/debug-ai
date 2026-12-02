@@ -558,14 +558,14 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
       selectedModel:spec.model_id,
       executeCandidate:async(id,opts,meta)=>{
         const budget=resolveEffectiveMaxTokens(id,opts.maxTokens??1024,{runtimeContextTokens:spec.runtime_context_tokens,requireRuntimeContextQualification:true});
-        if((opts.responseFormat!==undefined&&opts.responseFormat!=="json_object")||(opts.temperature!==undefined&&opts.temperature!==0)||opts.topP!=null||opts.topK!=null||opts.thinkingOverride===true)throw new AiCoreError("ROLE_MODEL_OPTIONS_NOT_QUALIFIED","Candidate Gate does not support requested role options");
+        if((opts.responseFormat!==undefined&&opts.responseFormat!=="json_object")||(opts.temperature!==undefined&&opts.temperature!==0)||opts.topP!=null||opts.topK!=null||(opts.thinkingOverride!==undefined&&typeof opts.thinkingOverride!=="boolean"))throw new AiCoreError("ROLE_MODEL_OPTIONS_NOT_QUALIFIED","Candidate Gate does not support requested role options");
         const invocation=compileInvocation(id,{task:opts.user??"",extraSystem:opts.system??"",selectedSkillIds:opts.selectedSkillIds??null,outputEnvelope:opts.outputEnvelope??null});
         const maxTokens=Math.min(budget.effective_max_tokens,spec.max_output_tokens);
         const now=Date.now(),roleTimeoutMs=resolveEffectiveTimeoutMs(id,timeoutMs,{...opts,now});
         const deadlineAt=now+roleTimeoutMs;
         meta.observe?.({phase:"UPSTREAM_WAIT",dispatch_attempt:1});
-        const out=await executeCommandModel({model,spec,options:{system:invocation.system,user:runtimeControlWireUser(opts.user??"",opts.toolBudgetFinalRound),maxTokens,deadlineAt,signal:opts.signal,dataClass:"LOCAL_ONLY",expectedWeightBinding:opts.expectedWeightBinding},fetchImpl,apiKey,transport,timeoutMs:roleTimeoutMs,externalQualification:false,queueWaitMs:meta.queueWaitMs});
-        return {...out,role:id,alias:ROLES[id].alias,model:spec.model_id,thinking:false,provider:"ai-core-command-gate",attempts:1,control_plane:{selected_skill_ids:[...invocation.selected_skill_ids],skill_selection_mode:invocation.skill_selection_mode,role_contract_version:invocation.role_contract_version,output_schema:invocation.output_schema,guardrail_profile:invocation.guardrail_profile,max_tokens:maxTokens,requested_max_tokens:budget.requested_max_tokens,context_limited:maxTokens<budget.requested_max_tokens,tool_budget_final_round:opts.toolBudgetFinalRound===true}};
+        const out=await executeCommandModel({model,spec,options:{system:invocation.system,user:runtimeControlWireUser(opts.user??"",opts.toolBudgetFinalRound),maxTokens,deadlineAt,signal:opts.signal,dataClass:"LOCAL_ONLY",thinkingOverride:opts.thinkingOverride,expectedWeightBinding:opts.expectedWeightBinding},fetchImpl,apiKey,transport,timeoutMs:roleTimeoutMs,externalQualification:false,queueWaitMs:meta.queueWaitMs});
+        return {...out,role:id,alias:ROLES[id].alias,model:spec.model_id,thinking:opts.thinkingOverride===true,provider:"ai-core-command-gate",attempts:1,control_plane:{selected_skill_ids:[...invocation.selected_skill_ids],skill_selection_mode:invocation.skill_selection_mode,role_contract_version:invocation.role_contract_version,output_schema:invocation.output_schema,guardrail_profile:invocation.guardrail_profile,max_tokens:maxTokens,requested_max_tokens:budget.requested_max_tokens,context_limited:maxTokens<budget.requested_max_tokens,tool_budget_final_round:opts.toolBudgetFinalRound===true}};
       }
     });
   }

@@ -3,7 +3,8 @@ const {performance}=require("node:perf_hooks");
 function fail(code){const e=new Error(code);e.code=code;throw e;}
 function validateChat(spec,options){
   if(!spec)fail("CHAT_MODEL_NOT_CONFIGURED");
-  const {messages,maxTokens,deadlineAt,signal}=options;
+  const {messages,maxTokens,deadlineAt,signal,thinkingOverride}=options;
+  if(thinkingOverride!==undefined&&typeof thinkingOverride!=="boolean")fail("CHAT_THINKING_OPTION_INVALID");
   if(!Array.isArray(messages)||messages.length<1||messages.length>101||messages.length%2!==1)fail("CHAT_MESSAGES_INVALID");
   let bytes=0;
   for(let i=0;i<messages.length;i++){
@@ -96,7 +97,7 @@ async function executeChat({spec,options,fetchImpl,apiKey,transport,timeoutMs,qu
   const started=performance.now();
   const mode=options.chatMode==="develop"?"develop":"converse";
   const system=CHAT_SYSTEM_PROMPTS[mode];
-  const body={model:spec.model_id,messages:[{role:"system",content:system},...options.messages],max_tokens:options.maxTokens,temperature:0.2,stream:typeof options.onDelta==="function",chat_template_kwargs:{enable_thinking:false}};
+  const body={model:spec.model_id,messages:[{role:"system",content:system},...options.messages],max_tokens:options.maxTokens,temperature:0.2,stream:typeof options.onDelta==="function",chat_template_kwargs:{enable_thinking:options.thinkingOverride===true}};
   const expectedBinding=bindExpectedWeight(headers,options.expectedWeightBinding);
   const response=await fetchImpl(spec.origin+"/v1/chat/completions",{...req,method:"POST",body:JSON.stringify(body)});
   let weightIdentity=null;

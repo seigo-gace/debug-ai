@@ -49,9 +49,10 @@ async function boundedJson(response,limit){
   }
   try{return JSON.parse(raw);}catch{reject("COMMAND_GATE_RESPONSE_JSON_INVALID");}
 }
-function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dataClass}={},externalQualification){
+function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dataClass,thinkingOverride}={},externalQualification){
   if(!spec)reject("COMMAND_MODEL_NOT_CONFIGURED");
   if(model==="deepseek"&&(!externalQualification||dataClass!=="SYNTHETIC_QUALIFICATION"))reject("COMMAND_EXTERNAL_DATA_NOT_ADMITTED");
+  if(thinkingOverride!==undefined&&(typeof thinkingOverride!=="boolean"||model==="deepseek"))reject("COMMAND_THINKING_OPTION_INVALID");
   if(!["LOCAL_ONLY","SYNTHETIC_QUALIFICATION"].includes(dataClass))reject("COMMAND_DATA_CLASS_INVALID");
   if(typeof system!=="string"||!system.trim()||typeof user!=="string"||!user.trim())reject("COMMAND_GATE_INPUT_INVALID");
   if(!Number.isSafeInteger(maxTokens)||maxTokens<1||maxTokens>spec.max_output_tokens)reject("COMMAND_GATE_BUDGET_INVALID");
@@ -105,7 +106,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     const body={model:spec.model_id,messages:[{role:"system",content:system},{role:"user",content:user}],max_tokens:maxTokens,temperature:0,stream:false,response_format:{type:"json_object"}};
     // Qwen candidate template is known from the current GGUF qualification
     // design. Do not assume the external provider accepts llama.cpp settings.
-    if(model==="qwen35"||model==="qwen35_teaching")body.chat_template_kwargs={enable_thinking:false};
+    if(model==="qwen35"||model==="qwen35_teaching")body.chat_template_kwargs={enable_thinking:options.thinkingOverride===true};
     const requestHeaders={...headers,"X-AI-Core-Client":"debug-ai"};
     if(model==="deepseek"){
       requestHeaders["X-AI-Core-Data-Class"]=options.dataClass;

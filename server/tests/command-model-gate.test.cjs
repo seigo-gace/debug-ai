@@ -211,3 +211,16 @@ test("lost paid teacher response recovers the exact settled answer without a sec
     assert.equal(calls[2].headers["X-AI-Core-Effect-Id"],effectId);
   }
 });
+
+// Explicit local A/B option; legacy production default remains off until qualified.
+test("Qwen candidate thinking is explicitly switchable with unchanged request contract",async()=>{
+  const calls=[],ai=adapter(async(_,o)=>{if(o.method==="GET")return identity(QWEN_MODEL);calls.push(JSON.parse(o.body));return answer(QWEN_MODEL);});
+  await ai.callCommandModel("qwen35",{...opts(),thinkingOverride:false});
+  await ai.callCommandModel("qwen35",{...opts(),thinkingOverride:true});
+  assert.equal(calls[0].chat_template_kwargs.enable_thinking,false);
+  assert.equal(calls[1].chat_template_kwargs.enable_thinking,true);
+  assert.deepEqual({...calls[0],chat_template_kwargs:calls[1].chat_template_kwargs},calls[1]);
+  const role=await ai.callRoleModel("diagnoser","qwen35",{...opts(),thinkingOverride:true});
+  assert.equal(role.thinking,true);assert.equal(calls.at(-1).chat_template_kwargs.enable_thinking,true);
+  await assert.rejects(()=>ai.callCommandModel("qwen35",{...opts(),thinkingOverride:"true"}),e=>e.code==="COMMAND_THINKING_OPTION_INVALID");
+});
