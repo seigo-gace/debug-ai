@@ -373,15 +373,18 @@ async function evaluateAndPersistCaseTeacherCandidate({runtimeRoot,packet,rubric
   const dirStat=fs.lstatSync(evidenceDir);
   if(!dirStat.isDirectory()||dirStat.isSymbolicLink()||dirStat.uid!==process.geteuid()||(dirStat.mode&0o077))fail("CASE_EVAL_STORE_INVALID");
   const file=path.join(evidenceDir,identity+".json");
-  const writer=DurableWriterLock.acquire({root:path.join(root,".writer")});
+  // Published evaluation records are immutable and atomically renamed.
+  // A receipt-only lookup must not occupy the writer during another case.
+  const writer=readOnly?null:DurableWriterLock.acquire({root:path.join(root,".writer")});
   try{
     const readEvidence=async()=>{
-      writer.assertHeld();
+      if(writer)writer.assertHeld();
       let st;try{st=fs.lstatSync(file);}catch(e){if(e.code==="ENOENT")return null;throw e;}
       if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.uid!==process.geteuid()||(st.mode&0o077)||st.size>2*1024*1024)fail("CASE_EVAL_STORE_INVALID");
       return readRecord(file);
     };
     const recordEvidence=async(evidence,evidence_sha256)=>{
+      if(!writer)fail("CASE_EVAL_READ_ONLY");
       writer.assertWritable();
       const previous=await readEvidence();
       if(previous!==null){
@@ -394,7 +397,7 @@ async function evaluateAndPersistCaseTeacherCandidate({runtimeRoot,packet,rubric
       return readEvidence();
     };
     return await evaluateCaseTeacherCandidate({packet,rubric,aiCore,readRubric,readEvidence,recordEvidence,readOnly,readFailure,admitEvaluation});
-  }finally{writer.close();}
+  }finally{if(writer)writer.close();}
 }
 function kbStatusForResult(result){if(result?.kb_record_id)return result.kb_status||"STORED_LOCAL";return "NOT_CONNECTED";}
 module.exports={SCHEMA,buildRecord,persistTeachingCandidate,requalifyHistoricalTeachingCandidate,kbStatusForResult,studentMessages,hasBoundTrainingEvidence,assertRecordIntegrity,evaluateAndPersistCaseTeacherCandidate};

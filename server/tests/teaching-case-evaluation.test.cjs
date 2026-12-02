@@ -80,8 +80,12 @@ test("actual teaching store persists independent proof and reads without inferen
   await assert.rejects(()=>evaluateAndPersistCaseTeacherCandidate({...options,readOnly:true}),/RESULT_NOT_AVAILABLE/);
   const first=await evaluateAndPersistCaseTeacherCandidate(options);
   f.aiCore.call=async()=>{throw Error("unexpected inference");};
-  const second=await evaluateAndPersistCaseTeacherCandidate({...options,readOnly:true});
-  assert.deepEqual(second,first);
+  const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js");
+  const writer=DurableWriterLock.acquire({root:path.join(runtimeRoot,"teaching-kb",".writer")});
+  try{
+    const second=await evaluateAndPersistCaseTeacherCandidate({...options,readOnly:true});
+    assert.deepEqual(second,first);
+  }finally{writer.close();}
   assert.deepEqual(fs.readdirSync(path.join(runtimeRoot,"teaching-kb","candidates")),[]);
   assert.equal(fs.readdirSync(path.join(runtimeRoot,"teaching-kb","case-evaluations")).length,1);
 });
