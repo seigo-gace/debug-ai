@@ -251,19 +251,21 @@ test("shared local gate diagnostic codes survive command and chat errors without
   const cases=[
     [{error:{code:"LOCAL_CHAT_UPSTREAM_REJECTED",message:"private text"}},"LOCAL_CHAT_UPSTREAM_REJECTED"],
     [{error:{code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT"}},"LOCAL_CHAT_CONTEXT_INSUFFICIENT"],
+    ...["INVALID_REQUEST_SIZE","INVALID_STREAM_FLAG","INVALID_WAIT_DEADLINE","ADAPTER_OVERRIDE_NOT_AUTHORIZED","INVALID_EXPECTED_WEIGHT_BINDING","INFERENCE_WEIGHT_BINDING_MISMATCH"].map(code=>[{error:{code,message:"private text"}},code]),
     [{error:{code:"untrusted_code"}},null],
     [{error:{code:"LOCAL_CHAT_UPSTREAM_REJECTED",message:"x".repeat(1024)}},null]
   ];
   for(const [payload,expected] of cases){
-    for(const mode of ["command","chat","stream"]){
+    for(const mode of ["command","chat","stream","coder"]){
       let posts=0;
       const fetchImpl=async(url,req)=>{
         if(url.endsWith("/v1/models"))return new Response(JSON.stringify({object:"list",data:[{object:"model",id:QWEN_MODEL}]}));
         posts++;return new Response(JSON.stringify(payload),{status:400});
       };
       const operation=mode==="command"?adapter(fetchImpl).callCommandModel("qwen35",opts()):
+        mode==="coder"?adapter(fetchImpl).callRoleModel("code_scout","coder",{user:"task"}):
         executeChat({spec:candidate.qwen35,options:{messages:[{role:"user",content:"task"}],maxTokens:512,deadlineAt:Date.now()+10000,...(mode==="stream"?{onDelta:()=>{}}:{})},fetchImpl,apiKey:"synthetic-auth-example",timeoutMs:10000});
-      await assert.rejects(operation,e=>e.code===(mode==="command"?"COMMAND_GATE_INFERENCE_HTTP":mode==="stream"?"CHAT_STREAM_HTTP":"CHAT_GATE_HTTP")&&e.meta?.status===400&&e.meta?.upstream_reported_code===expected&&!JSON.stringify(e).includes("private text"));
+      await assert.rejects(operation,e=>e.code===(mode==="command"?"COMMAND_GATE_INFERENCE_HTTP":mode==="coder"?"AI_CORE_HTTP":mode==="stream"?"CHAT_STREAM_HTTP":"CHAT_GATE_HTTP")&&e.meta?.status===400&&e.meta?.upstream_reported_code===expected&&!JSON.stringify(e).includes("private text"));
       assert.equal(posts,1);
     }
   }
