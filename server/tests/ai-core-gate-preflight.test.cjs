@@ -382,3 +382,20 @@ test("Qwen/Coder independent profile preflights only active Gate origins",async(
   await assert.rejects(()=>ai.callRoleModel("researcher","legacy",{user:"task"}),e=>e.code==="LEGACY_ROLE_PROFILE_RETIRED");
   assert.equal(calls.length,2);
 });
+
+test("local rejection retains exact bounded budget without retaining body or retrying",async()=>{
+  const observed=[],calls=[];
+  const ai=createAiCoreAdapter({baseUrl:"http://127.0.0.1:18080",apiKey:"test",modelGateBaseUrls:urls,
+    dispatchMode:"model_gates",fetchImpl:async(_url,opts)=>{
+      const r=JSON.parse(opts.body).max_tokens;calls.push(r);
+      return {ok:false,status:400,text:async()=>JSON.stringify({error:{code:"LOCAL_CHAT_UPSTREAM_REJECTED",message:"PRIVATE_FIXTURE"},token_budget:{context_tokens:8192,input_tokens:2000,requested_max_tokens:r,effective_max_tokens:Math.min(r,6160)}})};
+    }});
+  await assert.rejects(()=>ai.call("code_scout",{user:"fixture",onProgress:p=>observed.push(p)}),e=>{
+    assert.equal(e.meta.upstream_token_budget.requested_max_tokens,calls[0]);
+    assert.equal(e.meta.upstream_token_budget.input_tokens,2000);
+    assert.doesNotMatch(JSON.stringify(e.meta),/PRIVATE_FIXTURE/);return true;
+  });
+  assert.equal(calls.length,1);
+  assert.equal(observed.findLast(p=>p.phase==="FAILED").upstream_token_budget.input_tokens,2000);
+  assert.doesNotMatch(JSON.stringify(observed),/PRIVATE_FIXTURE/);
+});

@@ -43,6 +43,19 @@ function reportedGateErrorCode(body){
     return typeof value==="string"&&KNOWN_CORE_GATE_ERROR_CODES.has(value)?value:null;
   }catch{return null;}
 }
+function validateReportedTokenBudget(value,code){
+  if(!["LOCAL_CHAT_CONTEXT_INSUFFICIENT","LOCAL_CHAT_UPSTREAM_REJECTED"].includes(code)||!value||
+     Object.keys(value).sort().join(",")!=="context_tokens,effective_max_tokens,input_tokens,requested_max_tokens")return null;
+  const {context_tokens:c,input_tokens:i,requested_max_tokens:r,effective_max_tokens:e}=value;
+  if(![c,i,r,e].every(Number.isSafeInteger)||c<1||i<1||r<1||e<0)return null;
+  const available=c-i-32,enough=available>=Math.min(256,r);
+  if(code==="LOCAL_CHAT_CONTEXT_INSUFFICIENT"?enough||e!==0:!enough||e!==Math.min(r,available))return null;
+  return {context_tokens:c,input_tokens:i,requested_max_tokens:r,effective_max_tokens:e};
+}
+function reportedGateTokenBudget(body,code){
+  if(typeof body!=="string"||Buffer.byteLength(body,"utf8")>1024||reportedGateErrorCode(body)!==code)return null;
+  try{return validateReportedTokenBudget(JSON.parse(body)?.token_budget,code);}catch{return null;}
+}
 async function readGateErrorCode(response){
   // Read at most the diagnostic envelope; never retain an upstream message.
   try{
@@ -179,4 +192,4 @@ async function executeChat({spec,options,fetchImpl,apiKey,transport,timeoutMs,qu
   if(signal.aborted)fail("CHAT_CANCELLED");
   return {content:choice.message.content,model_id:result.model,...(weightIdentity?{weight_identity:weightIdentity}:{}),...(localBudget?{local_context_budget:localBudget}:{}),finish_reason:choice.finish_reason,queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
 }
-module.exports={validateChat,executeChat,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode,readGateErrorCode};
+module.exports={validateChat,executeChat,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode,readGateErrorCode,reportedGateTokenBudget,validateReportedTokenBudget};

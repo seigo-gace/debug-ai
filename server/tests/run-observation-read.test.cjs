@@ -136,3 +136,18 @@ test("switched invocation failure remains on the same run without inventing mode
   assert.equal(error.meta.model,null);
   assert.equal(typeof observeAiCalls({aiCore:{call:async()=>{}},runId:"run_old"}).callRoleModel,"undefined");
 });
+
+test("run observation preserves validated local counts and rejects arbitrary diagnostic fields",async()=>{
+  const {validateReportedTokenBudget}=require("../adapters/chat-model-gate.js");
+  const budget={context_tokens:8192,input_tokens:8000,requested_max_tokens:8192,effective_max_tokens:0};
+  assert.deepEqual(validateReportedTokenBudget(budget,"LOCAL_CHAT_CONTEXT_INSUFFICIENT"),budget);
+  assert.equal(validateReportedTokenBudget({...budget,secret:"fixture"},"LOCAL_CHAT_CONTEXT_INSUFFICIENT"),null);
+  assert.equal(validateReportedTokenBudget({...budget,effective_max_tokens:10},"LOCAL_CHAT_CONTEXT_INSUFFICIENT"),null);
+  const written=[];
+  const observed=observeAiCalls({aiCore:{call:async(_role,options)=>{
+    options.onProgress({phase:"FAILED",upstream_http_status:422,upstream_reported_code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT",upstream_token_budget:budget,dispatch_mode:"model_gates"});
+    throw Object.assign(Error("context insufficient"),{code:"AI_CORE_HTTP",meta:{status:422,upstream_reported_code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT",upstream_token_budget:budget,dispatch_mode:"model_gates"}});
+  }},runId:"run_budget",runtimeEvidence:{write:(_id,_type,payload)=>written.push(payload)}});
+  await assert.rejects(observed.call("code_scout",{user:"fixture"}),/context insufficient/);
+  assert.deepEqual(written.filter(p=>p.phase==="FAILED").at(-1).upstream_token_budget,budget);
+});

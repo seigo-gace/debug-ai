@@ -1,7 +1,7 @@
 "use strict";
 const crypto=require("node:crypto");
 const {performance}=require("node:perf_hooks");
-const {validateChat,executeChat,readInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode}=require("./chat-model-gate.js");
+const {validateChat,executeChat,readInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode,reportedGateTokenBudget}=require("./chat-model-gate.js");
 const {Agent,fetch:undiciFetch}=require("undici");
 const {ROLES}=require("../roles.js");
 const {normalizeCommandModelGates,validateRequest:validateCommandModelRequest,executeCommandModel,readTeacherReceipt:readCoreTeacherReceipt,readTeacherCoverage:readCoreTeacherCoverage}=require("./command-model-gate.js");
@@ -342,7 +342,9 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
             admissionRetryDeadlineAt=attemptNow+effectiveTimeoutMs;
             continue;
           }
-          throw new AiCoreError("AI_CORE_HTTP",`AI Core HTTP ${r.status}`,{status:r.status,dispatch_mode:dispatchMode,upstream_reported_code:gateCode,admission_wait_requested_ms:admissionWaitRequestedMs});
+          const measured=dispatchMode==="model_gates"?reportedGateTokenBudget(text,gateCode):null;
+          const upstreamTokenBudget=measured?.requested_max_tokens===effectiveMaxTokens?measured:null;
+          throw new AiCoreError("AI_CORE_HTTP",`AI Core HTTP ${r.status}`,{status:r.status,dispatch_mode:dispatchMode,upstream_reported_code:gateCode,upstream_token_budget:upstreamTokenBudget,admission_wait_requested_ms:admissionWaitRequestedMs});
         }
         let weightIdentity=null;
         if(gateIdentity?.model==="coder"){
@@ -397,7 +399,7 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
       observe({phase:"SUCCEEDED",telemetry:out.telemetry,dispatch_attempt:out.attempts,node_process_resources:resourceStart?nodeProcessResourceObservation(resourceStart,sampleNodeProcessResources()):null});
       return out;
     }catch(error){
-      observe({phase:"FAILED",failure_code:String(error?.code||"AI_CORE_ERROR"),timeout_class:error?.meta?.timeout_class||null,upstream_http_status:Number.isInteger(error?.meta?.status)?error.meta.status:null,upstream_reported_code:error?.meta?.upstream_reported_code||null,dispatch_mode:error?.meta?.dispatch_mode||dispatchMode,telemetry:error?.meta?.telemetry||null,dispatch_attempt:error?.meta?.attempts??progress.dispatch_attempt,node_process_resources:resourceStart?nodeProcessResourceObservation(resourceStart,sampleNodeProcessResources()):null});
+      observe({phase:"FAILED",failure_code:String(error?.code||"AI_CORE_ERROR"),timeout_class:error?.meta?.timeout_class||null,upstream_http_status:Number.isInteger(error?.meta?.status)?error.meta.status:null,upstream_reported_code:error?.meta?.upstream_reported_code||null,upstream_token_budget:error?.meta?.upstream_token_budget||null,dispatch_mode:error?.meta?.dispatch_mode||dispatchMode,telemetry:error?.meta?.telemetry||null,dispatch_attempt:error?.meta?.attempts??progress.dispatch_attempt,node_process_resources:resourceStart?nodeProcessResourceObservation(resourceStart,sampleNodeProcessResources()):null});
       throw error;
     }finally{if(heartbeat)clearInterval(heartbeat);}
   }

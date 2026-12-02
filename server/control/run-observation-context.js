@@ -4,6 +4,7 @@ const {AsyncLocalStorage}=require("node:async_hooks");
 const {createRunObservationProvider}=require("./run-observation-provider.js");
 const crypto=require("node:crypto");
 const {ROLES}=require("../roles.js");
+const {validateReportedTokenBudget}=require("../adapters/chat-model-gate.js");
 
 const STORAGE=new AsyncLocalStorage();
 const WRAPPED=new WeakMap();
@@ -71,7 +72,7 @@ function observeAiCalls({aiCore,runId,runtimeEvidence,onEvent=null}={}){
           // backend errors, hidden reasoning or arbitrary provider metadata.
           const telemetry=event.telemetry?require("./tool-loop.js").summarizeAiTelemetry([event.telemetry]):null;
           const upstreamHttp=event.upstream_http_status,upstreamCode=event.upstream_reported_code,mode=event.dispatch_mode;
-          const payload={schema:"debugai.ai-invocation/v1",event_sequence:++eventSequence,invocation_id:invocationId,adapter_invocation_id:event.invocation_id||null,role,model:observedModel,phase:event.phase,event_kind:event.event_kind||"PROGRESS",dispatch_attempt:event.dispatch_attempt??null,started_at:startedAt,last_progress_at:event.last_progress_at??Date.now(),last_observed_at:Date.now(),elapsed_ms:Date.now()-startedAt,phase_elapsed_ms:event.phase_elapsed_ms??null,queue_wait_ms:event.queue_wait_ms??null,prepare_ms:event.prepare_ms??null,backend_phase:null,backend_progress:"UNKNOWN",continuation_assessment:event.continuation_assessment||null,failure_code:event.failure_code||null,timeout_class:event.timeout_class||null,upstream_http_status:Number.isInteger(upstreamHttp)&&upstreamHttp>=400&&upstreamHttp<=599?upstreamHttp:null,upstream_reported_code:typeof upstreamCode==="string"&&/^[A-Z][A-Z0-9_]{1,63}$/.test(upstreamCode)?upstreamCode:null,dispatch_mode:["model_gates","legacy"].includes(mode)?mode:null,telemetry};
+          const payload={schema:"debugai.ai-invocation/v1",event_sequence:++eventSequence,invocation_id:invocationId,adapter_invocation_id:event.invocation_id||null,role,model:observedModel,phase:event.phase,event_kind:event.event_kind||"PROGRESS",dispatch_attempt:event.dispatch_attempt??null,started_at:startedAt,last_progress_at:event.last_progress_at??Date.now(),last_observed_at:Date.now(),elapsed_ms:Date.now()-startedAt,phase_elapsed_ms:event.phase_elapsed_ms??null,queue_wait_ms:event.queue_wait_ms??null,prepare_ms:event.prepare_ms??null,backend_phase:null,backend_progress:"UNKNOWN",continuation_assessment:event.continuation_assessment||null,failure_code:event.failure_code||null,timeout_class:event.timeout_class||null,upstream_http_status:Number.isInteger(upstreamHttp)&&upstreamHttp>=400&&upstreamHttp<=599?upstreamHttp:null,upstream_reported_code:typeof upstreamCode==="string"&&/^[A-Z][A-Z0-9_]{1,63}$/.test(upstreamCode)?upstreamCode:null,dispatch_mode:["model_gates","legacy"].includes(mode)?mode:null,upstream_token_budget:mode==="model_gates"?validateReportedTokenBudget(event.upstream_token_budget,upstreamCode):null,telemetry};
           last=payload;runtimeEvidence?.write(runId,"ai_invocation",payload);
           if(onEvent)Promise.resolve(onEvent({run_id:runId,kind:"ai_invocation",severity:payload.phase==="FAILED"?"error":"info",...payload})).catch(()=>console.error("DebugAI AI observation log delivery failed"));
         }
@@ -84,7 +85,7 @@ function observeAiCalls({aiCore,runId,runtimeEvidence,onEvent=null}={}){
           return out;
         }catch(error){
           bindObservedModel(error?.meta?.model);
-          persist({phase:"FAILED",failure_code:String(error?.code||"ROLE_EXECUTION_ERROR"),timeout_class:error?.meta?.timeout_class||last?.timeout_class||null,upstream_http_status:error?.meta?.status??last?.upstream_http_status,upstream_reported_code:error?.meta?.upstream_reported_code??last?.upstream_reported_code,dispatch_mode:error?.meta?.dispatch_mode??last?.dispatch_mode,telemetry:error?.meta?.telemetry||null,dispatch_attempt:error?.meta?.attempts??last?.dispatch_attempt,continuation_assessment:"TERMINAL"});
+          persist({phase:"FAILED",failure_code:String(error?.code||"ROLE_EXECUTION_ERROR"),timeout_class:error?.meta?.timeout_class||last?.timeout_class||null,upstream_http_status:error?.meta?.status??last?.upstream_http_status,upstream_reported_code:error?.meta?.upstream_reported_code??last?.upstream_reported_code,upstream_token_budget:error?.meta?.upstream_token_budget??last?.upstream_token_budget,dispatch_mode:error?.meta?.dispatch_mode??last?.dispatch_mode,telemetry:error?.meta?.telemetry||null,dispatch_attempt:error?.meta?.attempts??last?.dispatch_attempt,continuation_assessment:"TERMINAL"});
           error.meta={...error.meta,role,model:observedModel,invocation_id:invocationId};
           throw error;
         }
