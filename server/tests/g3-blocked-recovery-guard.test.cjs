@@ -2,8 +2,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {createWorkflow} = require("../workflow.js");
-function workflow(authority) {
-  return createWorkflow({aiCore:{call:async()=>{throw new Error("MODEL_DISPATCH_UNEXPECTED");}},authority});
+function workflow(authority,routeBinding=null) {
+  return createWorkflow({aiCore:{local_role_route_binding:routeBinding,call:async()=>{throw new Error("MODEL_DISPATCH_UNEXPECTED");}},authority});
 }
 test("blocked recovery is explicit, rejects arbitrary or malformed authorization without any dispatch",async()=>{
   const w=workflow({durableEnabled:()=>true,loadDurable:()=>{throw new Error("STATE_READ_UNEXPECTED");}});
@@ -58,4 +58,50 @@ test("recovery denies replay marker even when original failure is authentic",asy
   await assert.rejects(workflow(authority).resumeAnalysis({runId:"run_fixture",recovery:{
     expected_generation:3,expected_step:"CAUSAL_SCOUT",failure_code:"AI_CORE_TIMEOUT"
   }}),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
+});
+
+function codeScoutRecoveryFixture({failure={},policy={},profile="QWEN_CODER",routeBinding="a".repeat(64)}={}) {
+  const {makeDurableWorkflowStage}=require("../control/durable-workflow-stage.js");
+  const {makeDurableAnalysisInput}=require("../control/durable-workflow-input.js");
+  const record=makeDurableWorkflowStage({runId:"run_fixture",key:"last_execution_failure",payload:{
+    code:"AI_CORE_HTTP",role:"code_scout",upstream_http_status:400,dispatch_mode:"model_gates",upstream_reported_code:null,...failure
+  }});
+  const input=makeDurableAnalysisInput({runId:"run_fixture",rawRequest:"repair the original defect",executionProfile:profile,executionRouteBinding:profile?routeBinding:null});
+  let proposed=null;
+  const authority={
+    durableEnabled:()=>true,
+    loadDurable:()=>({state:{job_status:"BLOCKED",generation:3},manifest:{
+      cancellation:null,policy_refs:policy,workflow_cursor:{step_id:"CODE_SCOUT",step_phase:"BLOCKED"},
+      workflow_input_refs:{last_execution_failure:record.path,analysis_input:input.path}
+    }}),
+    readDurableRecord:ref=>{if(ref===record.path)return record.record;if(ref===input.path)return input.record;throw new Error("UNEXPECTED_RECORD_READ");},
+    bumpDurableEpoch:async p=>{proposed=p;throw new Error("TEST_STOP_BEFORE_MUTATION");}
+  };
+  return {authority,recovery:{expected_generation:3,expected_step:"CODE_SCOUT",failure_code:"AI_CORE_HTTP"},proposed:()=>proposed,routeBinding};
+}
+test("Code Scout HTTP 400 after input repair permits one explicit fenced same-run recovery retaining evidence",async()=>{
+  const f=codeScoutRecoveryFixture();
+  await assert.rejects(workflow(f.authority,f.routeBinding).resumeAnalysis({runId:"run_fixture",recovery:f.recovery}),/TEST_STOP_BEFORE_MUTATION/);
+  const p=f.proposed();
+  assert.equal(p.runId,"run_fixture");
+  assert.equal(p.expectedGeneration,3);
+  assert.deepEqual(p.manifestPatch.workflow_cursor,{step_phase:"PENDING"});
+  assert.equal(p.manifestPatch.policy_refs.g3_code_scout_manual_recovery_used,true);
+  assert.equal(p.manifestPatch.policy_refs.g3_code_scout_manual_recovery_from_generation,3);
+  assert.equal(Object.hasOwn(p.manifestPatch,"workflow_input_refs"),false);
+});
+test("Code Scout recovery does not retry gate denial, other status, role, legacy route, or previous recovery",async()=>{
+  for(const variant of [
+    {failure:{upstream_http_status:403}}, {failure:{upstream_http_status:429}},
+    {failure:{upstream_http_status:500}}, {failure:{upstream_reported_code:"AUTH_REQUIRED"}},
+    {failure:{role:"causal_scout"}}, {failure:{dispatch_mode:"legacy"}},
+    {policy:{g3_code_scout_manual_recovery_used:true}}, {profile:null}
+  ]){
+    const f=codeScoutRecoveryFixture(variant);
+    await assert.rejects(workflow(f.authority,f.routeBinding).resumeAnalysis({runId:"run_fixture",recovery:f.recovery}),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
+    assert.equal(f.proposed(),null);
+  }
+  const f=codeScoutRecoveryFixture();
+  await assert.rejects(workflow(f.authority,"b".repeat(64)).resumeAnalysis({runId:"run_fixture",recovery:f.recovery}),/ROLE_EXECUTION_ROUTE_MISMATCH/);
+  assert.equal(f.proposed(),null);
 });

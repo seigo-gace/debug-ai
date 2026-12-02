@@ -935,19 +935,39 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       if(!authority?.durableEnabled?.())throw new Error("BLOCKED_RECOVERY_DURABLE_REQUIRED");
       const loaded=authority.loadDurable(runId),cursor=loaded.manifest.workflow_cursor;
       if(loaded.manifest.cancellation!==null||loaded.state.job_status==="CANCELLED")throw new Error("RUN_CANCELLED");
-      if(loaded.state.job_status!=="BLOCKED"||cursor.step_id!==WorkflowStepId.CAUSAL_SCOUT||
-         cursor.step_phase!==StepPhase.BLOCKED||recovery.expected_step!=="CAUSAL_SCOUT"||
+      const causal=cursor.step_id===WorkflowStepId.CAUSAL_SCOUT;
+      const codeScout=cursor.step_id===WorkflowStepId.CODE_SCOUT;
+      if(loaded.state.job_status!=="BLOCKED"||(!causal&&!codeScout)||activeRuns.has(runId)||
+         cursor.step_phase!==StepPhase.BLOCKED||recovery.expected_step!==cursor.step_id||
          !Number.isInteger(recovery.expected_generation)||recovery.expected_generation!==loaded.state.generation)
         throw new Error("BLOCKED_RECOVERY_STATE_MISMATCH");
       const previous=loadStageRef(runId,"last_execution_failure")?.payload;
-      if(!previous||previous.code!=="AI_CORE_TIMEOUT"||recovery.failure_code!==previous.code||
-         loaded.manifest.policy_refs?.g3_causal_manual_recovery_used===true)
+      const policy=loaded.manifest.policy_refs||{};
+      const qualified=causal
+        ?previous?.code==="AI_CORE_TIMEOUT"&&policy.g3_causal_manual_recovery_used!==true
+        :previous?.code==="AI_CORE_HTTP"&&previous.role==="code_scout"&&
+          previous.upstream_http_status===400&&previous.dispatch_mode==="model_gates"&&
+          previous.upstream_reported_code==null&&policy.g3_code_scout_manual_recovery_used!==true;
+      if(!qualified||recovery.failure_code!==previous.code)
         throw new Error("BLOCKED_RECOVERY_EVIDENCE_DENIED");
       const analysisRef=loaded.manifest.workflow_input_refs?.analysis_input;
-      if(analysisRef)assertExecutionRouteBinding(loadDurableAnalysisInput({authority,recordPath:analysisRef}).payload,aiCore.local_role_route_binding);
-      await authority.bumpDurableEpoch({runId,
+      const analysis=analysisRef?loadDurableAnalysisInput({authority,recordPath:analysisRef}):null;
+      if(analysis){
+        if(analysis.record.run_id!==runId)throw new Error("DURABLE_ANALYSIS_INPUT_RUN_BINDING_MISMATCH");
+        assertExecutionRouteBinding(analysis.payload,aiCore.local_role_route_binding);
+      }
+      // Permit one explicit same-run attempt after the Code Scout input projection
+      // repair. An unclassified HTTP 400 is not itself proof of a context overflow;
+      // do not retry other statuses, recognized gate denials, or legacy routes.
+      if(codeScout&&(!analysis||analysis.payload.execution_profile!=="QWEN_CODER"||
+         executionModelForRole("code_scout",analysis.payload.execution_profile)!=="coder"))
+        throw new Error("BLOCKED_RECOVERY_EVIDENCE_DENIED");
+      const policyPatch=causal
+        ?{g3_causal_manual_recovery_used:true,g3_causal_manual_recovery_from_generation:loaded.state.generation}
+        :{g3_code_scout_manual_recovery_used:true,g3_code_scout_manual_recovery_from_generation:loaded.state.generation};
+      await authority.bumpDurableEpoch({runId,expectedGeneration:loaded.state.generation,
         manifestPatch:{job:{status:"RUNNING"},workflow_cursor:{step_phase:StepPhase.PENDING},
-          policy_refs:{g3_causal_manual_recovery_used:true,g3_causal_manual_recovery_from_generation:loaded.state.generation}},
+          policy_refs:policyPatch},
         runStatePatch:{job_status:"RUNNING"}});
     }
     return startAnalysis({runId});
