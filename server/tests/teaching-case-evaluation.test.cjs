@@ -173,3 +173,29 @@ test("two-model profile reuses independent proof without invoking student evalua
   await assert.rejects(()=>evaluateCaseTeacherCandidate(f),/CASE_EVAL_INDEPENDENT_REVIEWER_UNAVAILABLE/);
   assert.equal(f.saved.length,1);
 });
+
+test("pinned exact reference evaluates and persists without invoking either student or retired model",async()=>{
+  const f=fixture(),{rubric_digest,...base}=f.rubric;
+  const rubric=hashed({...base,criteria:[{id:"exact_answer_sha256",
+    requirement:"canonical-json-sha256:"+contentHash(f.packet.revision.answer)}]},"rubric_digest");
+  f.aiCore.active_role_profile="QWEN_CODER";
+  f.aiCore.preflightRoleGate=async()=>{throw Error("unexpected preflight");};
+  f.aiCore.call=async()=>{throw Error("unexpected inference");};
+  const options={...f,rubric,readRubric:async()=>rubric};
+  const proof=await evaluateCaseTeacherCandidate(options);
+  assert.equal(proof.decision,"PASS");
+  assert.equal(proof.test_digest,rubric.rubric_digest);
+  assert.equal(f.saved[0].schema,"debugai.case-exact-reference-evidence/v1");
+  const cached={evidence:f.saved[0],evidence_sha256:contentHash(f.saved[0])};
+  assert.deepEqual(await evaluateCaseTeacherCandidate({...options,readOnly:true,readEvidence:async()=>cached}),proof);
+  const changed={...cached,evidence:{...cached.evidence,actual_answer_sha256:"0".repeat(64)}};
+  await assert.rejects(()=>evaluateCaseTeacherCandidate({...options,readOnly:true,readEvidence:async()=>changed}),/CACHED_EVIDENCE_INVALID/);
+  const wrong=hashed({...base,criteria:[{...rubric.criteria[0],requirement:"canonical-json-sha256:"+"0".repeat(64)}]},"rubric_digest");
+  assert.equal((await evaluateCaseTeacherCandidate({...f,rubric:wrong,readRubric:async()=>wrong})).decision,"FAIL");
+  for(const criteria of [[...rubric.criteria,...base.criteria],[{id:"exact_answer_sha256",requirement:"not a digest"}]]){
+    const bad=hashed({...base,criteria},"rubric_digest");
+    await assert.rejects(()=>evaluateCaseTeacherCandidate({...f,rubric:bad,readRubric:async()=>bad}),/EXACT_REFERENCE_INVALID/);
+  }
+  f.aiCore.readTeacherReceipt=async()=>({state:"UNKNOWN"});
+  await assert.rejects(()=>evaluateCaseTeacherCandidate(options),/TEACHER_RECEIPT_INVALID/);
+});

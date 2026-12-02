@@ -163,6 +163,44 @@ function caseEvaluationInput(packet,rubric){
     new Set(rubric.criteria.map(c=>c.id)).size===rubric.criteria.length,"CASE_EVAL_RUBRIC_INVALID");
   return {source,initial,revision,b,model,direct};
 }
+// A pinned independent owner can provide a complete deterministic reference
+// instead of a model judge. This is an exact canonical JSON string digest,
+// never a teacher-provided criterion or a partial/semantic text judgement.
+const EXACT_REFERENCE_ID="exact_answer_sha256";
+function exactReference(rubric){
+  const items=rubric.criteria.filter(c=>c.id===EXACT_REFERENCE_ID);
+  if(items.length===0)return null;
+  requireCase(rubric.criteria.length===1&&/^canonical-json-sha256:[a-f0-9]{64}$/.test(items[0].requirement),
+    "CASE_EVAL_EXACT_REFERENCE_INVALID");
+  return items[0].requirement.slice("canonical-json-sha256:".length);
+}
+async function evaluateExactReference({packet,rubric,source,revision,b,expected,readRubric,recordEvidence,readEvidence,readOnly,readFailure,admitEvaluation}){
+  const actual=contentHash(revision.answer),passed=actual===expected;
+  const evidence={schema:"debugai.case-exact-reference-evidence/v1",candidate_digest:packet.candidate_digest,
+    source_review_sha256:source.review_sha256,revision_result_digest:revision.result_digest,
+    teacher_receipt_digest:b.teacher_receipt_digest,rubric,expected_answer_sha256:expected,
+    actual_answer_sha256:actual,decision:passed?"PASS":"FAIL"};
+  const evidenceSha=contentHash(evidence);
+  const cached=readEvidence===null?null:await readEvidence();
+  requireCase(!readOnly||cached!==null,"CASE_EVAL_RESULT_NOT_AVAILABLE");
+  if(cached!==null)requireCase(cached.evidence_sha256===evidenceSha&&contentHash(cached.evidence)===evidenceSha,
+    "CASE_EVAL_CACHED_EVIDENCE_INVALID");
+  else requireCase(admitEvaluation===null||await admitEvaluation()===true,"CASE_EVAL_USER_WORK_ACTIVE");
+  requireCase(contentHash(await readRubric(source.review_sha256))===contentHash(rubric),"CASE_EVAL_RUBRIC_CHANGED");
+  const saved=cached===null?await recordEvidence(evidence,evidenceSha):cached;
+  requireCase(isObject(saved)&&saved.evidence_sha256===evidenceSha&&contentHash(saved.evidence)===evidenceSha,
+    "CASE_EVAL_EVIDENCE_NOT_RECORDED");
+  const body={schema:CASE_PROOF_SCHEMA,candidate_digest:packet.candidate_digest,source_review_sha256:source.review_sha256,
+    revision_result_digest:revision.result_digest,owner_id:rubric.owner_id,method:rubric.method,
+    test_digest:rubric.rubric_digest,evidence_sha256:evidenceSha,decision:evidence.decision};
+  const proof={...body,receipt_sha256:contentHash(body)};
+  if(!readFailure)return proof;
+  requireCase(cached!==null&&!passed,"CASE_EVAL_FAILURE_REQUIRED");
+  const feedback={schema:"gace.dq.case-revision-feedback/v1",proof,reviewer_verdict:"REJECT",reviewer_decision:"REVISE",
+    criteria:[{...rubric.criteria[0],status:"FAIL"}],data_class:"LOCAL_ONLY",
+    paid_execution_authorized:false,training_execution_authorized:false,external_transmission_authorized:false};
+  return {...feedback,feedback_digest:contentHash(feedback)};
+}
 async function evaluateCaseTeacherCandidate({packet,rubric,aiCore,readRubric,recordEvidence,readEvidence=null,readOnly=false,readFailure=false,admitEvaluation=null}={}){
   const {source,revision,b,direct}=caseEvaluationInput(packet,rubric);
   requireCase(aiCore&&aiCore.dispatch_mode==="model_gates"&&typeof aiCore.preflightRoleGate==="function"&&
@@ -182,6 +220,9 @@ async function evaluateCaseTeacherCandidate({packet,rubric,aiCore,readRubric,rec
     contentHash(receipt)===b.teacher_receipt_digest,"CASE_EVAL_TEACHER_RECEIPT_INVALID");
   if(direct)requireCase(receipt.request_digest===b.request_digest&&receipt.answer_digest===contentHash(revision.answer),
     "CASE_EVAL_DIRECT_ANSWER_RECEIPT_MISMATCH");
+  const expected=exactReference(rubric);
+  if(expected!==null)return evaluateExactReference({packet,rubric,source,revision,b,expected,readRubric,
+    recordEvidence,readEvidence,readOnly,readFailure,admitEvaluation});
   // Only the separate, existing Ministral reviewer is admitted here.
   // Do not route the local_reviewer role to the Qwen student profile.
   const role="local_reviewer";
