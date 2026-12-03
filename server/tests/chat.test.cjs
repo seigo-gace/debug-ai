@@ -264,3 +264,11 @@ test("continuation rejects repeat and model switch",async()=>{
   assert.equal(turn.answer,"first segment");assert.equal(turn.continuation.status,"CONTINUE");
  }
 });
+
+test("standalone continuation reframes a repeated structured prefix once without committing it",async()=>{
+ const {runConversation}=require("../chat/conversation-continuation.js");
+ const turn={id:"turn",state:"running"},prefix='{"a":1,"b"',suffix=':2}';let calls=0,snapshots=[];
+ const original="Return exactly one valid JSON object.";
+ await runConversation({turn,chatId:"chat",messages:[{role:"user",content:original}],maxTokens:20,deadlineAt:Date.now()+10000,save:()=>snapshots.push(JSON.parse(JSON.stringify(turn))),preview:()=>{},aiCore:{callChatModel:async o=>{calls++;if(calls===3){assert.ok(o.messages.at(-1).content.includes(original));assert.ok(o.messages.at(-1).content.includes(prefix));assert.ok(o.messages.at(-1).content.includes("only the missing suffix"));}return {content:calls===3?suffix:prefix,model_id:"qwen",finish_reason:calls===3?"stop":"length",elapsed_ms:2,queue_wait_ms:1};}}});
+ assert.equal(calls,3);assert.equal(snapshots.length,2);assert.deepEqual(JSON.parse(turn.answer),{a:1,b:2});assert.equal(turn.state,"complete");assert.equal(turn.elapsed_ms,6);assert.equal(turn.queue_wait_ms,3);
+});
