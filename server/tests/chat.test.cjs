@@ -248,3 +248,19 @@ test("chat explicitly requests local thinking without changing default",async()=
   for(const thinkingOverride of [undefined,true,false])await executeChat({spec,options:{...opts(),thinkingOverride},fetchImpl,apiKey:"test",timeoutMs:10000});
   assert.deepEqual(bodies.map(b=>b.chat_template_kwargs.enable_thinking),[false,true,false]);
 });
+
+test("standalone conversation persists length and resumes same checkpoint",async()=>{
+ const {runConversation}=require("../chat/conversation-continuation.js");
+ const turn={id:"turn",state:"running"};let calls=0,snapshots=[];
+ const args={turn,chatId:"chat",messages:[{role:"user",content:"original"}],maxTokens:32,deadlineAt:Date.now()+10000,signal:new AbortController().signal,save:()=>snapshots.push(JSON.parse(JSON.stringify(turn))),preview:()=>{},aiCore:{callChatModel:async o=>{calls++;assert.equal(o.chatMode,"converse");assert.equal(o.messages[0].content,"original");if(calls===1)return {content:"first segment ",model_id:"qwen",finish_reason:"length"};if(calls===2)throw new Error("interrupted");assert.equal(o.messages.at(-2).content,"first segment ");return {content:"second segment",model_id:"qwen",finish_reason:"stop"};}}};
+ await assert.rejects(runConversation(args),/interrupted/);assert.equal(turn.answer,"first segment ");assert.equal(snapshots[0].continuation.status,"CONTINUE");
+ await runConversation(args);assert.equal(turn.answer,"first segment second segment");assert.equal(turn.state,"complete");assert.equal(turn.continuation.status,"COMPLETE");assert.equal(calls,3);await runConversation(args);assert.equal(calls,3);
+});
+test("continuation rejects repeat and model switch",async()=>{
+ const {runConversation}=require("../chat/conversation-continuation.js");
+ for(const changed of [false,true]){
+  const turn={id:"turn",state:"running"};let n=0;
+  await assert.rejects(runConversation({turn,chatId:"chat",messages:[{role:"user",content:"original"}],maxTokens:32,deadlineAt:Date.now()+10000,save:()=>{},preview:()=>{},aiCore:{callChatModel:async()=>++n===1?{content:"first segment",model_id:"qwen",finish_reason:"length"}:{content:changed?"new":"first segment",model_id:changed?"other":"qwen",finish_reason:"stop"}}}),/CHAT_CONTINUATION_(NO_PROGRESS|MODEL_CHANGED)/);
+  assert.equal(turn.answer,"first segment");assert.equal(turn.continuation.status,"CONTINUE");
+ }
+});

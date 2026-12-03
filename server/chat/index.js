@@ -4,6 +4,7 @@ const {teachingTopics,selectTopic,canTeach,testSyntheticCode,runTeaching}=requir
 const {persistTeachingCandidate}=require("../command-module/teaching-kb-store.js");
 const {TeachingCoordinator,hasActiveUserWork,readTeachingAuthorization,createCoreReconciliationAdapter}=require("../command-module/teaching-coordinator.js");
 const {runDevelopTurn}=require("./develop-lane.js");
+const {runConversation}=require("./conversation-continuation.js");
 const turnMode=t=>t.mode==="teaching"?"teaching":(t.interaction_mode==="develop"||t.mode==="develop")?"develop":"converse";
 const MAX_BODY=128*1024,ID=/^[a-f0-9-]{36}$/;
 function json(res,status,body){res.writeHead(status,{"content-type":"application/json; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff"});res.end(JSON.stringify(body));}
@@ -153,10 +154,13 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
         const targetRepo=developmentTarget===null?null:repoPolicy.assertRepo(path.join(repoPolicy.workspaceRoot,developmentTarget));
         if(mode==="teaching"){if(!canTeach(aiCore)||!teachingBudgets)error("TEACHING_DEEPSEEK_NOT_CONFIGURED",503);if(!teachingAuthorization)error("TEACHING_TOTAL_BUDGET_REQUIRED",503);try{selectTopic(input.topic);}catch{error("TEACHING_TOPIC_INVALID");}if(input.text!==teachingTopics().find(x=>x.id===input.topic).label)error("TEACHING_SYNTHETIC_TOPIC_REQUIRED");}
         const existing=input.id?read(input.id):null;
+        const maxTokens=input.max_tokens??256;
+        if(mode==="converse"&&(!Number.isSafeInteger(maxTokens)||maxTokens<1))error("CHAT_CONTEXT_LIMIT");
         const item=existing||{id:input.turn_id,title:input.text.trim().slice(0,80),updated_at:new Date().toISOString(),turns:[]};
         if(!existing&&fs.existsSync(file(item.id))){const prev=read(item.id);const t=prev.turns.find(t=>t.id===input.turn_id);if(t&&t.user===input.text&&turnMode(t)===mode&&(t.development_target??null)===developmentTarget&&(mode!=="develop"||(t.command_mode??t.develop_meta?.command_mode??"QWEN_ONLY")===commandMode)&&(mode!=="teaching"||t.topic===input.topic)){json(res,200,await refreshLinkedRuns(prev));return true;}error("CHAT_TURN_CONFLICT",409);}
         if(item.archived)error("CHAT_ARCHIVED",409);
-        const prior=item.turns.find(t=>t.id===input.turn_id);if(prior){if(prior.user!==input.text||turnMode(prior)!==mode||(prior.development_target??null)!==developmentTarget||(mode==="develop"&&(prior.command_mode??prior.develop_meta?.command_mode??"QWEN_ONLY")!==commandMode)||(mode==="teaching"&&prior.topic!==input.topic))error("CHAT_TURN_CONFLICT",409);json(res,200,await refreshLinkedRuns(item));return true;}
+        const prior=item.turns.find(t=>t.id===input.turn_id);let resume=false;if(prior){if(prior.user!==input.text||turnMode(prior)!==mode||(prior.development_target??null)!==developmentTarget||(mode==="develop"&&(prior.command_mode??prior.develop_meta?.command_mode??"QWEN_ONLY")!==commandMode)||(mode==="teaching"&&prior.topic!==input.topic))error("CHAT_TURN_CONFLICT",409);resume=input.resume===true&&mode==="converse"&&["interrupted","failed"].includes(prior.state)&&prior.continuation?.status==="CONTINUE"&&prior.max_tokens===maxTokens&&item.turns.at(-1)===prior;if(!resume){if(input.resume===true)error("CHAT_RESUME_DENIED",409);json(res,200,await refreshLinkedRuns(item));return true;}}
+        else if(input.resume===true)error("CHAT_RESUME_DENIED",409);
         if(active)error("CHAT_BUSY",409);
         const controller=new AbortController();let coordinator=null,binding=null;
         if(mode==="teaching"){
@@ -166,8 +170,8 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
           try{coordinator.initialize();await coordinator.reconcileOutstanding();binding=coordinator.bindInteractiveTurn({chatId:item.id,turnId:input.turn_id,topic:input.topic});}
           catch(e){coordinator.release();e.status=e.code==="TEACHING_COORDINATOR_ALREADY_RUNNING"||e.code==="TEACHING_TOPIC_NOT_ELIGIBLE"||e.code==="TEACHING_INTERACTIVE_REPLAY"?409:503;throw e;}
         }
-        active={id:item.id,turnId:input.turn_id,controller,preview:""};
-        const turn={id:input.turn_id,user:input.text,state:"running",interaction_mode:mode,...(mode==="develop"?{development_target:developmentTarget,command_mode:commandMode}:{}),...(mode==="teaching"?{mode,topic:input.topic,teaching_coordinator:binding.work_item_id,teaching:{stages:[],phase:null,kb_status:"NOT_CONNECTED",weight_update:false}}:{})};item.turns.push(turn);item.updated_at=new Date().toISOString();
+        active={id:item.id,turnId:input.turn_id,controller,preview:resume?(prior.answer||""):""};
+        const turn=resume?prior:{id:input.turn_id,user:input.text,state:"running",interaction_mode:mode,...(mode==="converse"?{max_tokens:maxTokens}:{}),...(mode==="develop"?{development_target:developmentTarget,command_mode:commandMode}:{}),...(mode==="teaching"?{mode,topic:input.topic,teaching_coordinator:binding.work_item_id,teaching:{stages:[],phase:null,kb_status:"NOT_CONNECTED",weight_update:false}}:{})};if(resume){turn.state="running";delete turn.error;}else item.turns.push(turn);item.updated_at=new Date().toISOString();
         try{save(item);}catch(e){active=null;coordinator?.release();throw e;}
         const run=async()=>{
         try{
@@ -186,10 +190,9 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
             Object.assign(turn,{state:result.finish_reason==="length"?"partial":"complete",answer:result.content,model_id:result.model_id,weight_identity:result.weight_identity??null,develop_meta:result.develop,queue_wait_ms:null,elapsed_ms:null});
             active.preview=result.content;return;
           }
-          const messages=item.turns.filter(t=>t.state==="complete"&&turnMode(t)==="converse").flatMap(t=>[{role:"user",content:t.user},{role:"assistant",content:t.answer}]);messages.push({role:"user",content:turn.user});
-          const result=await aiCore.callChatModel({messages,maxTokens:input.max_tokens??256,deadlineAt:Date.now()+600000,signal:controller.signal,chatMode:"converse",onDelta:delta=>{active.preview+=delta;}});
-          Object.assign(turn,{state:result.finish_reason==="length"?"partial":"complete",answer:result.content,model_id:result.model_id,weight_identity:result.weight_identity??null,queue_wait_ms:result.queue_wait_ms,elapsed_ms:result.elapsed_ms});
-        }catch(e){turn.state=controller.signal.aborted?"cancelled":"failed";if(active.preview)turn.answer=active.preview;turn.error=/^[A-Z0-9_]{1,100}$/.test(e.code||"")?e.code:"CHAT_INFERENCE_FAILED";}
+          const messages=item.turns.slice(0,item.turns.indexOf(turn)).filter(t=>t.state==="complete"&&turnMode(t)==="converse").flatMap(t=>[{role:"user",content:t.user},{role:"assistant",content:t.answer}]);messages.push({role:"user",content:turn.user});
+          await runConversation({aiCore,turn,chatId:item.id,messages,maxTokens,deadlineAt:Date.now()+600000,signal:controller.signal,save:()=>{item.updated_at=new Date().toISOString();save(item);},preview:value=>{active.preview=value;}});
+        }catch(e){turn.state=controller.signal.aborted?"cancelled":"failed";if(mode!=="converse"&&active.preview)turn.answer=active.preview;turn.error=/^[A-Z0-9_]{1,100}$/.test(e.code||"")?e.code:"CHAT_INFERENCE_FAILED";}
         finally{try{item.updated_at=new Date().toISOString();save(item);}finally{try{coordinator?.release();}finally{active=null;}}}
         };
         if(access){void run().catch(()=>console.error("CHAT_PERSISTENCE_FAILED"));json(res,202,item);return true;}
