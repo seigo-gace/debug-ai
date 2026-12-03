@@ -1,6 +1,7 @@
 """Qualification only: real Antigravity wheel against a synthetic local endpoint.
 No provider credentials, real model, production endpoint, tool execution, or adoption.
 """
+import argparse
 import asyncio
 import importlib.metadata
 import json
@@ -16,14 +17,16 @@ MODEL = "Qwen/Qwen3.5-4B"
 ANSWER = "LOCAL_OK"
 
 
-def main():
+def main(bearer_probe=False):
     from google.antigravity import Agent, LocalOpenAIAgentConfig, types
     assert importlib.metadata.version("google-antigravity") == VERSION
     for key in ("GOOGLE_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY",
                 "OPENROUTER_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"):
         if os.environ.get(key):
             raise RuntimeError("provider credential must not enter fixture process")
-    state = {"calls": 0, "active": 0, "peak": 0}
+    marker = "fixture-only-not-a-provider-credential"
+    state = {"calls": 0, "active": 0, "peak": 0, "bearer_calls": 0,
+             "models_calls": 0, "models_bearer_calls": 0}
     lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
@@ -42,6 +45,9 @@ def main():
             if self.path != "/v1/models":
                 self.send_error(404)
                 return
+            with lock:
+                state["models_calls"] += 1
+                state["models_bearer_calls"] += int(self.headers.get("Authorization") == "Bearer " + marker)
             self.reply({"object": "list", "data": [{"id": MODEL, "object": "model",
                         "created": 0, "owned_by": "fixture"}]})
 
@@ -59,6 +65,7 @@ def main():
                 return
             with lock:
                 state["calls"] += 1
+                state["bearer_calls"] += int(self.headers.get("Authorization") == "Bearer " + marker)
                 state["active"] += 1
                 state["peak"] = max(state["peak"], state["active"])
             try:
@@ -101,7 +108,8 @@ def main():
                 app_data_dir=str(folder / "app"),
                 capabilities=types.CapabilitiesConfig(enable_subagents=False,
                     enabled_tools=[], agent_behavior=types.AgentBehavior.MINIMAL),
-                tools=[], mcp_servers=[], subagents=[])
+                tools=[], mcp_servers=[], subagents=[],
+                **({"env": {"OPENAI_API_KEY": marker}} if bearer_probe else {}))
             assert not config.capabilities.enable_subagents
             assert config.capabilities.enabled_tools == []
             async with Agent(config) as agent:
@@ -117,7 +125,12 @@ def main():
             assert answers == [ANSWER, ANSWER], "unexpected fixture answer"
             assert state["calls"] >= 2 and state["peak"] >= 2, "no concurrent requests observed"
             print(json.dumps({"status": "SDK_LOCAL_FIXTURE_PASS", "version": VERSION,
-                  "calls": state["calls"], "peak": state["peak"], "real_inference": False}))
+                  "calls": state["calls"], "peak": state["peak"], "real_inference": False,
+                  "bearer_probe": bearer_probe, "bearer_calls": state["bearer_calls"],
+                  "models_calls": state["models_calls"], "models_bearer_calls": state["models_bearer_calls"],
+                  "bearer_forwarded": bearer_probe and state["bearer_calls"] == state["calls"]
+                      and state["models_bearer_calls"] == state["models_calls"],
+                  "config_fields": sorted(LocalOpenAIAgentConfig.model_fields)}))
         finally:
             server.shutdown()
             server.server_close()
@@ -125,4 +138,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--bearer-probe", action="store_true", help="Observe a synthetic marker only; no real credential")
+    main(parser.parse_args().bearer_probe)
