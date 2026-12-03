@@ -110,8 +110,13 @@ function caseEvaluationInput(packet,rubric){
   const direct=packet.schema==="gace.dq.teacher-candidate-return/v3";
   const {source,initial,teacher_guidance:guidance}=packet;
   const revision=direct?packet.teacher_answer:packet.revision;
-  requireCase(exactHash(source,"review_sha256")&&source.schema==="gace.kb.original-candidate-review-input.v1"&&
-    source.authority==="CANDIDATE_REVIEW_ONLY"&&source.execution_authorized===false&&isObject(source.review_input)&&
+  const native=source?.schema==="gace.direct-native-review/v1";
+  requireCase(exactHash(source,"review_sha256")&&
+    ((source.schema==="gace.kb.original-candidate-review-input.v1"&&source.authority==="CANDIDATE_REVIEW_ONLY")||
+     (native&&!direct&&source.authority==="DIRECT_ORIGINAL_READ_ONLY"&&source.kind==="sft"&&
+      typeof source.dataset_version==="string"&&source.dataset_version.startsWith("direct-native-")&&
+      !source.dataset_version.startsWith("direct-native-decision-")&&source.asset_id===source.case_id&&/^native-[a-f0-9]{64}$/.test(source.case_id)))&&
+    source.execution_authorized===false&&isObject(source.review_input)&&
     ["sft","recovery"].includes(source.kind),"CASE_EVAL_SOURCE_INVALID");
   let b,model;
   if(direct){
@@ -133,6 +138,16 @@ function caseEvaluationInput(packet,rubric){
       "CASE_EVAL_STUDENT_INVALID");
   }
   b=revision.binding;model=initial.binding.target_model;
+  if(native){
+    const weight=initial.weight_identity;
+    requireCase(initial.binding.run_id===source.dataset_version&&initial.binding.dataset_version===source.dataset_version&&
+      b.run_id===source.dataset_version&&b.dataset_version===source.dataset_version&&isObject(weight)&&
+      contentHash(weight)===contentHash(revision.weight_identity)&&weight.schema==="gace.ai-core.inference-weight/v1"&&
+      weight.model_id===model&&weight.gate_model===(model==="Qwen/Qwen3.5-4B"?"qwen35":"coder")&&
+      typeof weight.training_run_id==="string"&&weight.training_run_id.startsWith("direct-native-")&&
+      !weight.training_run_id.startsWith("direct-native-decision-")&&hash64(weight.trained_binding_digest)&&hash64(weight.artifact_sha256),
+      "CASE_EVAL_NATIVE_WEIGHT_BINDING");
+  }
   let identity=["case-guidance-v1",initial.result_digest];
   const lineage=Object.hasOwn(b,"recoach")?b.recoach:null;
   requireCase(!Object.hasOwn(initial.binding,"recoach"),"CASE_EVAL_TEACHER_BINDING");

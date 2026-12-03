@@ -199,3 +199,35 @@ test("pinned exact reference evaluates and persists without invoking either stud
   f.aiCore.readTeacherReceipt=async()=>({state:"UNKNOWN"});
   await assert.rejects(()=>evaluateCaseTeacherCandidate(options),/TEACHER_RECEIPT_INVALID/);
 });
+
+test("native original education uses independent reference and exact trained weight lineage",async()=>{
+  const f=fixture(),old=f.packet;
+  const version="direct-native-fixture",caseId="native-"+"a".repeat(64);
+  const {review_sha256,...sourceBody}=old.source;
+  const source=hashed({...sourceBody,schema:"gace.direct-native-review/v1",authority:"DIRECT_ORIGINAL_READ_ONLY",
+    dataset_version:version,asset_id:caseId,case_id:caseId},"review_sha256");
+  const weight={schema:"gace.ai-core.inference-weight/v1",gate_model:"qwen35",model_id:"Qwen/Qwen3.5-4B",
+    status:"NOT_VERIFIED",training_run_id:version,trained_binding_digest:"b".repeat(64),artifact_sha256:"c".repeat(64)};
+  const {result_digest,...initialBody}=old.initial;
+  const binding={...initialBody.binding,run_id:version,dataset_version:version,asset_id:caseId,case_id:caseId,review_sha256:source.review_sha256};
+  const initial=hashed({...initialBody,binding,weight_identity:weight},"result_digest");
+  const effect="case-teacher-"+contentHash(["case-guidance-v1",initial.result_digest]);
+  const oldReceipt=await f.aiCore.readTeacherReceipt();
+  const receipt={...oldReceipt,effect_id:effect};
+  f.aiCore.readTeacherReceipt=async()=>receipt;
+  const {result_digest:unused,...revisionBody}=old.revision;
+  const revision=hashed({...revisionBody,weight_identity:weight,binding:{...revisionBody.binding,...binding,
+    baseline_result_digest:initial.result_digest,case_teacher_effect_id:effect,teacher_receipt_digest:contentHash(receipt)}},"result_digest");
+  const {candidate_digest,...body}=old;
+  const packet=hashed({...body,source,initial,revision},"candidate_digest");
+  const {rubric_digest,...rb}=f.rubric;
+  const rubric=hashed({...rb,source_review_sha256:source.review_sha256,criteria:[{id:"exact_answer_sha256",
+    requirement:"canonical-json-sha256:"+contentHash(revision.answer)}]},"rubric_digest");
+  f.aiCore.active_role_profile="QWEN_CODER";
+  f.aiCore.call=async()=>{throw Error("unexpected student review");};
+  const options={...f,packet,rubric,readRubric:async()=>rubric};
+  assert.equal((await evaluateCaseTeacherCandidate(options)).decision,"PASS");
+  const {result_digest:ignored,...revBody}=revision;
+  const bad=hashed({...revBody,weight_identity:{...weight,artifact_sha256:"0".repeat(64)}},"result_digest");
+  await assert.rejects(()=>evaluateCaseTeacherCandidate({...options,packet:hashed({...body,source,initial,revision:bad},"candidate_digest")}),/NATIVE_WEIGHT_BINDING/);
+});
