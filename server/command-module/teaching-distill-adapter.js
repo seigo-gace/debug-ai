@@ -144,7 +144,7 @@ function caseEvaluationInput(packet,rubric){
       b.run_id===source.dataset_version&&b.dataset_version===source.dataset_version&&isObject(weight)&&
       contentHash(weight)===contentHash(revision.weight_identity)&&weight.schema==="gace.ai-core.inference-weight/v1"&&
       weight.model_id===model&&weight.gate_model===(model==="Qwen/Qwen3.5-4B"?"qwen35":"coder")&&
-      typeof weight.training_run_id==="string"&&weight.training_run_id.startsWith("direct-native-")&&
+      typeof weight.training_run_id==="string"&&(weight.training_run_id.startsWith("direct-native-")||weight.training_run_id.startsWith("native-education-"))&&
       !weight.training_run_id.startsWith("direct-native-decision-")&&hash64(weight.trained_binding_digest)&&hash64(weight.artifact_sha256),
       "CASE_EVAL_NATIVE_WEIGHT_BINDING");
   }

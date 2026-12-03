@@ -207,7 +207,7 @@ test("native original education uses independent reference and exact trained wei
   const source=hashed({...sourceBody,schema:"gace.direct-native-review/v1",authority:"DIRECT_ORIGINAL_READ_ONLY",
     dataset_version:version,asset_id:caseId,case_id:caseId},"review_sha256");
   const weight={schema:"gace.ai-core.inference-weight/v1",gate_model:"qwen35",model_id:"Qwen/Qwen3.5-4B",
-    status:"NOT_VERIFIED",training_run_id:version,trained_binding_digest:"b".repeat(64),artifact_sha256:"c".repeat(64)};
+    status:"NOT_VERIFIED",training_run_id:"native-education-previous",trained_binding_digest:"b".repeat(64),artifact_sha256:"c".repeat(64)};
   const {result_digest,...initialBody}=old.initial;
   const binding={...initialBody.binding,run_id:version,dataset_version:version,asset_id:caseId,case_id:caseId,review_sha256:source.review_sha256};
   const initial=hashed({...initialBody,binding,weight_identity:weight},"result_digest");
