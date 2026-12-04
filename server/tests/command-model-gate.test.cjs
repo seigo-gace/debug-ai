@@ -270,3 +270,17 @@ test("shared local gate diagnostic codes survive command and chat errors without
     }
   }
 });
+
+test("existing Qwen work-item protocol reuses native JSON Schema, without restricting role result fields",async()=>{
+  const {WORK_ITEM_ENVELOPE,workItemResponseFormat}=require("../control/invocation-compiler.js");
+  const calls=[],a=adapter(async(url,o)=>{if(o.method==="GET")return identity(QWEN_MODEL);calls.push(JSON.parse(o.body));return answer(QWEN_MODEL);},{runtimeContextTokens:8192});
+  await a.callRoleModel("researcher","qwen35",{user:"synthetic task",maxTokens:128,deadlineAt:Date.now()+10000,outputEnvelope:WORK_ITEM_ENVELOPE});
+  const schema=calls[0].response_format;
+  assert.deepEqual(schema,workItemResponseFormat());
+  assert.deepEqual(schema.schema.oneOf.map(x=>x.properties.status.enum[0]),["CONTINUE","COMPLETE","BLOCKED"]);
+  assert.equal(schema.schema.oneOf[1].properties.result.additionalProperties,true);
+  assert.equal(schema.schema.oneOf[0].properties.progress.additionalProperties,true);
+  await a.callCommandModel("qwen35",opts());
+  assert.deepEqual(calls[1].response_format,{type:"json_object"});
+  await assert.rejects(()=>a.callCommandModel("qwen35",{...opts(),outputEnvelope:"untrusted"}),e=>e.code==="COMMAND_GATE_OUTPUT_ENVELOPE_INVALID");
+});
