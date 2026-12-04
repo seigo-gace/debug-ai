@@ -1014,9 +1014,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const qualified=causal
         ?previous?.code==="AI_CORE_TIMEOUT"&&policy.g3_causal_manual_recovery_used!==true
         :codeScout
-          ?truncationRecovery||deadlineRecovery||(previous?.code==="AI_CORE_HTTP"&&previous.role==="code_scout"&&
-            previous.upstream_http_status===400&&previous.dispatch_mode==="model_gates"&&
-            previous.upstream_reported_code==null&&policy.g3_code_scout_manual_recovery_used!==true)
+          ?truncationRecovery||deadlineRecovery||codeScoutHttp400EvidenceAllowed(previous,policy)
           :previous?.code==="SCOUT_INPUT_CONTEXT_BINDING_MISMATCH"&&
             policy.g3_code_scout_manual_recovery_used===true&&
             Number.isInteger(policy.g3_code_scout_manual_recovery_from_generation)&&
@@ -1668,7 +1666,37 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const latest=new Map();for(const record of runtimeEvidence?.list?.(runId,{types:["ai_invocation","tool_invocation"],limit:96})||[]){const value=record.payload;if(value?.invocation_id){const previous=latest.get(value.invocation_id);if(!previous||Number(value.event_sequence||0)>Number(previous.event_sequence||0))latest.set(value.invocation_id,value);}}
     return [...latest.values()].slice(0,8);
   }
-  function durableStatus(runId){if(!authority?.durableEnabled?.())return null;try{const {state,manifest}=authority.loadDurable(runId);return{generation:state.generation,execution_epoch:state.execution_epoch,job_status:state.job_status,active_in_process:activeRuns.has(runId),last_execution_error:state.job_status==="DONE"?null:backgroundErrors.get(runId)||loadStageRef(runId,"last_execution_failure")?.payload?.code||null,last_execution_failure:loadStageRef(runId,"last_execution_failure")?.payload||null,role_invocations:invocationStatus(runId),workflow_cursor:manifest.workflow_cursor,role_executions:Object.fromEntries(Object.entries(manifest.role_execution_refs||{}).map(([id,ref])=>[id,{role:ref.role,status:ref.status,attempt_no:ref.attempt_no,latest_checkpoint_ref:ref.latest_checkpoint_ref||null,final_role_result_ref:ref.final_role_result_ref||null}]))};}catch(error){if(String(error?.message||error).includes("DURABLE_RECORD_NOT_FOUND")||String(error?.message||error).includes("ENOENT"))return null;throw error;}}
+  // Read-only explanation of the existing HTTP 400 recovery fence. Never
+  // exposes raw analysis input, policy contents or confers resume permission.
+  function codeScoutHttp400RecoveryEvidence(runId,state,manifest,previous){
+    if(state.job_status!=="BLOCKED"||manifest.workflow_cursor?.step_id!=="CODE_SCOUT"||
+       previous?.code!=="AI_CORE_HTTP"||previous?.upstream_http_status!==400)return null;
+    const policy=manifest.policy_refs||{};
+    const report=reason=>({generation:state.generation,reason,scope:"EVIDENCE_ONLY_NOT_RESUME_AUTHORIZATION"});
+    if(manifest.cancellation!==null)return report("RUN_CANCELLED");
+    if(manifest.workflow_cursor.step_phase!=="BLOCKED"||activeRuns.has(runId))return report("RUN_STATE_MISMATCH");
+    if(!codeScoutHttp400EvidenceAllowed(previous,policy))
+      return report(policy.g3_code_scout_manual_recovery_used===true?"RECOVERY_ALREADY_USED":"FAILURE_EVIDENCE_NOT_ELIGIBLE");
+    const ref=manifest.workflow_input_refs?.analysis_input;
+    if(!ref)return report("ANALYSIS_INPUT_MISSING");
+    try{
+      const input=loadDurableAnalysisInput({authority,recordPath:ref});
+      if(input.record.run_id!==runId)return report("ANALYSIS_INPUT_RUN_MISMATCH");
+      if(input.payload.execution_profile!=="QWEN_CODER"||
+         executionModelForRole("code_scout",input.payload.execution_profile)!=="coder")return report("EXECUTION_PROFILE_NOT_ELIGIBLE");
+      assertExecutionRouteBinding(input.payload,aiCore.local_role_route_binding);
+      return report("EVIDENCE_ELIGIBLE_REMAINING_GUARDS_REQUIRED");
+    }catch(error){
+      if(error?.message==="ROLE_EXECUTION_ROUTE_MISMATCH"||error?.message==="ROLE_EXECUTION_ROUTE_UNPINNED")return report("EXECUTION_ROUTE_NOT_ELIGIBLE");
+      return report("ANALYSIS_INPUT_UNREADABLE");
+    }
+  }
+  function codeScoutHttp400EvidenceAllowed(previous,policy){
+    return previous?.code==="AI_CORE_HTTP"&&previous.role==="code_scout"&&
+      previous.upstream_http_status===400&&previous.dispatch_mode==="model_gates"&&
+      previous.upstream_reported_code==null&&policy.g3_code_scout_manual_recovery_used!==true;
+  }
+  function durableStatus(runId){if(!authority?.durableEnabled?.())return null;try{const {state,manifest}=authority.loadDurable(runId),previous=loadStageRef(runId,"last_execution_failure")?.payload||null,recovery=codeScoutHttp400RecoveryEvidence(runId,state,manifest,previous);return{generation:state.generation,execution_epoch:state.execution_epoch,job_status:state.job_status,active_in_process:activeRuns.has(runId),last_execution_error:state.job_status==="DONE"?null:backgroundErrors.get(runId)||previous?.code||null,last_execution_failure:previous,...(recovery?{blocked_recovery_evidence:recovery}:{}),role_invocations:invocationStatus(runId),workflow_cursor:manifest.workflow_cursor,role_executions:Object.fromEntries(Object.entries(manifest.role_execution_refs||{}).map(([id,ref])=>[id,{role:ref.role,status:ref.status,attempt_no:ref.attempt_no,latest_checkpoint_ref:ref.latest_checkpoint_ref||null,final_role_result_ref:ref.final_role_result_ref||null}]))};}catch(error){if(String(error?.message||error).includes("DURABLE_RECORD_NOT_FOUND")||String(error?.message||error).includes("ENOENT"))return null;throw error;}}
   function autoAssessment(runId){
     if(!authority?.durableEnabled?.())return null;
     const loaded=authority.loadDurable(runId,{allowMissing:true});if(!loaded)return null;

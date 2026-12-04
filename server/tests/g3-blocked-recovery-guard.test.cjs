@@ -79,6 +79,21 @@ function codeScoutRecoveryFixture({failure={},policy={},profile="QWEN_CODER",rou
   };
   return {authority,recovery:{expected_generation:3,expected_step:"CODE_SCOUT",failure_code:"AI_CORE_HTTP"},proposed:()=>proposed,routeBinding};
 }
+test("blocked status identifies HTTP400 recovery evidence without dispatch or mutation",()=>{
+  for(const [variant,binding,reason] of [
+    [{policy:{g3_code_scout_manual_recovery_used:true}},null,"RECOVERY_ALREADY_USED"],
+    [{profile:null},null,"EXECUTION_PROFILE_NOT_ELIGIBLE"],
+    [{failure:{upstream_reported_code:"AUTH_REQUIRED"}},null,"FAILURE_EVIDENCE_NOT_ELIGIBLE"],
+    [{},"b".repeat(64),"EXECUTION_ROUTE_NOT_ELIGIBLE"],
+    [{},null,"EVIDENCE_ELIGIBLE_REMAINING_GUARDS_REQUIRED"]
+  ]){
+    const f=codeScoutRecoveryFixture(variant);
+    f.authority.load=()=>({run_id:"run_fixture",state:"BLOCKED"});
+    const evidence=workflow(f.authority,binding||f.routeBinding).status("run_fixture").durable.blocked_recovery_evidence;
+    assert.deepEqual(evidence,{generation:3,reason,scope:"EVIDENCE_ONLY_NOT_RESUME_AUTHORIZATION"});
+    assert.equal(f.proposed(),null);
+  }
+});
 test("Code Scout HTTP 400 after input repair permits one explicit fenced same-run recovery retaining evidence",async()=>{
   const f=codeScoutRecoveryFixture();
   await assert.rejects(workflow(f.authority,f.routeBinding).resumeAnalysis({runId:"run_fixture",recovery:f.recovery}),/TEST_STOP_BEFORE_MUTATION/);
