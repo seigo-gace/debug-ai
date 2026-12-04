@@ -6,7 +6,17 @@ const fail=code=>{const e=new Error(code);e.code=code;throw e;};
 function mergeAnswer(prefix,chunk){
   if(typeof chunk!=="string"||!chunk.trim())fail("CHAT_CONTINUATION_EMPTY");
   if(!prefix)return chunk;
-  if(prefix.includes(chunk))fail("CHAT_CONTINUATION_NO_PROGRESS");
+  if(prefix.includes(chunk)){
+    // A closing delimiter can legitimately recur in a nested JSON answer.
+    // Accept only a structurally proven completion of an unfinished document;
+    // ordinary repeated text and already-complete JSON remain no-progress.
+    if(/^[\s}\]]+$/.test(chunk)&&/^[\s]*[\[{]/.test(prefix)){
+      let incomplete=false;
+      try{JSON.parse(prefix);}catch{incomplete=true;}
+      if(incomplete){try{JSON.parse(prefix+chunk);return prefix+chunk;}catch{}}
+    }
+    fail("CHAT_CONTINUATION_NO_PROGRESS");
+  }
   if(chunk.startsWith(prefix))return chunk;
   for(let n=Math.min(prefix.length,chunk.length);n>=8;n--)if(prefix.endsWith(chunk.slice(0,n)))return prefix+chunk.slice(n);
   return prefix+chunk;

@@ -306,3 +306,15 @@ test("standalone continuation reframes a repeated structured prefix once without
  await runConversation({turn,chatId:"chat",messages:[{role:"user",content:original}],maxTokens:20,deadlineAt:Date.now()+10000,save:()=>snapshots.push(JSON.parse(JSON.stringify(turn))),preview:()=>{},aiCore:{callChatModel:async o=>{calls++;if(calls===3){assert.ok(o.messages.at(-1).content.includes(original));assert.ok(o.messages.at(-1).content.includes(prefix));assert.ok(o.messages.at(-1).content.includes("only the missing suffix"));}return {content:calls===3?suffix:prefix,model_id:"qwen",finish_reason:calls===3?"stop":"length",elapsed_ms:2,queue_wait_ms:1};}}});
  assert.equal(calls,3);assert.equal(snapshots.length,2);assert.deepEqual(JSON.parse(turn.answer),{a:1,b:2});assert.equal(turn.state,"complete");assert.equal(turn.elapsed_ms,6);assert.equal(turn.queue_wait_ms,3);
 });
+
+test("continuation accepts only a structurally proven repeated JSON closing delimiter",async()=>{
+ const {runConversation,mergeAnswer}=require("../chat/conversation-continuation.js");
+ const prefix='{"outer":{"inner":1}',suffix='}';
+ assert.equal(mergeAnswer(prefix,suffix),prefix+suffix);
+ assert.throws(()=>mergeAnswer('{"outer":{"inner":1}}',suffix),/CHAT_CONTINUATION_NO_PROGRESS/);
+ assert.throws(()=>mergeAnswer('{"outer":1,"broken":}',suffix),/CHAT_CONTINUATION_NO_PROGRESS/);
+ assert.throws(()=>mergeAnswer("ordinary repeated } text",suffix),/CHAT_CONTINUATION_NO_PROGRESS/);
+ const turn={id:"turn",state:"running"};let calls=0,snapshots=[];
+ await runConversation({turn,chatId:"chat",messages:[{role:"user",content:"Return a nested JSON object."}],maxTokens:20,deadlineAt:Date.now()+10000,save:()=>snapshots.push(JSON.parse(JSON.stringify(turn))),preview:()=>{},aiCore:{callChatModel:async()=>++calls===1?{content:prefix,model_id:"qwen",finish_reason:"length"}:{content:suffix,model_id:"qwen",finish_reason:"stop"}}});
+ assert.equal(calls,2);assert.equal(turn.state,"complete");assert.deepEqual(JSON.parse(turn.answer),{outer:{inner:1}});assert.equal(snapshots.length,2);
+});
