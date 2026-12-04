@@ -52,3 +52,19 @@ test("interrupted benchmark child is held only for its exact saved owner and may
  await b.holdInterruptedBenchmarkRun({item,authority,runtimeEvidence,now:()=>124});
  assert.equal(changes.length,1,"restart must not advance a held run again");
 });
+
+ test("candidate timeout preserves independently observed analysis without replaying the completed roles",async t=>{
+ const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),"debug-observed-timeout-")));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));fs.mkdirSync(path.join(root,"debug-ai"));
+ const diagnosis={diagnosis_status:"HYPOTHESES_RETAINED",hypotheses:[{id:"H1",status:"HYPOTHESIS"}]};
+ const records=new Map(),calls={analysis:0,patch:0};
+ const runtimeEvidence={list:id=>records.has(id)?[{payload:records.get(id)}]:[],write:(id,type,data)=>records.set(id,structuredClone(data))};
+ const workflow={startAnalysis:async()=>{calls.analysis++;return{run_id:"run_timeout"};},status:async()=>({durable:{job_status:"DONE",active_in_process:false,role_invocations:[{role:"diagnoser",phase:"SUCCEEDED"}]}}),inspect:async()=>({artifacts:{analysis:{payload:{diagnosis,deterministic_verification:{checks:[{check_type:"UNIT",executed:true,status:"FAIL",exit_code:1,stderr:"AssertionError",sandbox:{backend:"sidecar+landlock+seccomp"}}]},local_hypothesis_review:{json:{verdict:"PASS"}}}}}}),patchCandidate:async()=>{calls.patch++;throw Object.assign(Error("deadline"),{code:"AI_CORE_TIMEOUT"});}};
+ const suite=b.createRealDebugBenchmark({workflow,repoPolicy:{workspaceRoot:root,assertRepo:p=>p},runtimeEvidence});
+ const start=suite.start({case_ids:["L3-01"]});
+ for(let i=0;i<100&&suite.status(start.benchmark_id).active_in_process;i++)await new Promise(resolve=>setImmediate(resolve));
+ const status=suite.status(start.benchmark_id),row=status.results[0];
+ assert.equal(status.state,"DONE");assert.equal(row.state,"BLOCKED");assert.equal(row.error_code,"AI_CORE_TIMEOUT");
+ assert.deepEqual(row.diagnosis,diagnosis);assert.equal(row.hypothesis_review,"PASS");assert.equal(row.public_red,true);
+ assert.deepEqual(row.role_invocations,[{role:"diagnoser",phase:"SUCCEEDED"}]);assert.equal(row.repair_pass,false);assert.equal(row.source_unchanged,null);assert.deepEqual(calls,{analysis:1,patch:1});
+});

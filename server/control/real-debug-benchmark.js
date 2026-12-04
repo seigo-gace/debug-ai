@@ -108,7 +108,7 @@ function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority
       if(now()>=deadline)throw Error("REAL_DEBUG_ANALYSIS_TIMEOUT");await wait(pollMs);
     }
   }
-  async function runOne(cp,c,base){
+  async function runOne(cp,c,base,observeRow){
     const initial=payload(c),repo=path.join(base,c.id),task=requestFor(c,repo);
     let current=cp.current;
     if(current&&current.case_id!==c.id)throw Error("REAL_DEBUG_CHECKPOINT_CASE_MISMATCH");
@@ -136,6 +136,7 @@ function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority
     }
     const r=await waitAnalysis(current.run_id),d=r.durable;
     const row={id:c.id,level:c.level,run_id:current.run_id,duration_ms:now()-current.started_at,stage_timings_ms:{analysis:now()-current.started_at,candidate:null,holdout:null},analysis_state:d.job_status,analysis_step:d.workflow_cursor?.step_id||null,role_invocations:d.role_invocations||[],public_red:false,public_green:false,holdout_green:false,scope_pass:false,source_unchanged:true,repair_pass:false,review_pass:false,cause_accuracy:"UNREVIEWED",state:"BLOCKED"};
+    observeRow(row);
     if(d.job_status!=="DONE"){row.error_code=d.last_execution_error||d.last_execution_failure?.code||d.job_status;return row;}
     const inspected=await workflow.inspect(current.run_id),analysis=inspected.artifacts?.analysis?.payload;
     if(!analysis){row.error_code="ANALYSIS_EVIDENCE_MISSING";return row;}
@@ -183,7 +184,8 @@ function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority
       for(const id of cp.case_ids){
         if(cp.results.some(x=>x.id===id))continue;
         const c=select(id);
-        try{cp.results.push(await runOne(cp,c,base));}
+        let observedRow=null;
+        try{cp.results.push(await runOne(cp,c,base,row=>{observedRow=row;}));}
         catch(e){
           const error=code(e),current=cp.current;
           // Unknown submission/timeout is NOT a license to start another model
@@ -191,7 +193,7 @@ function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority
           if(["REAL_DEBUG_ANALYSIS_TIMEOUT","REAL_DEBUG_START_UNCERTAIN","REAL_DEBUG_PATCH_OUTCOME_UNCERTAIN"].includes(error)||["STARTING","PATCH_IN_PROGRESS","HOLDOUT_IN_PROGRESS"].includes(current?.phase)&&!current?.run_id){
             cp.state="INCOMPLETE";cp.error_code=error;save(cp);return;
           }
-          cp.results.push({id:c.id,level:c.level,run_id:current?.run_id||null,state:"BLOCKED",error_code:error,repair_pass:false,review_pass:false,source_unchanged:null,cause_accuracy:"UNREVIEWED"});
+          cp.results.push({...observedRow,id:c.id,level:c.level,run_id:current?.run_id||null,state:"BLOCKED",error_code:error,repair_pass:false,review_pass:false,source_unchanged:null,cause_accuracy:"UNREVIEWED",...(current?.started_at!=null?{duration_ms:now()-current.started_at}:{})});
         }
         cp.current=null;save(cp);
         const repeated=repeatedBlockedCode(cp.results);
