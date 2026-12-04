@@ -22,13 +22,33 @@ function assertDevelopActive(signal,deadlineAt){
   if(deadlineAt!=null&&(!Number.isSafeInteger(deadlineAt)||Date.now()>=deadlineAt))fail("CHAT_DEADLINE_EXPIRED");
 }
 
-async function runServerObservation(serverCommand,spec,signal){
+async function runServerObservation(serverCommand,spec,signal,deadlineAt){
   if(signal?.aborted)fail("CHAT_CANCELLED");
+  const observation=value=>({evidence_id:spec.evidence_id,observation:clip(value)});
   try{
     const result=await serverCommand.execute({command_id:spec.command_id,arguments:spec.arguments});
-    return {evidence_id:spec.evidence_id,observation:clip(result)};
+    return observation(result);
   }catch(error){
-    return {evidence_id:spec.evidence_id,observation:clip({status:"FAIL",code:error?.code||"SERVER_COMMAND_FAILED",command_id:spec.command_id})};
+    const id=typeof error?.request_id==="string"&&/^cmd_[0-9a-f]{24}$/.test(error.request_id)?error.request_id:null;
+    const code=error?.code||"SERVER_COMMAND_FAILED";
+    if(code==="SERVER_COMMAND_TIMEOUT"){
+      // A timeout does not say whether the existing read-only request ran.
+      // Recover the same ID once while the original deadline still permits
+      // it; never enqueue a replacement observation.
+      if(id&&typeof serverCommand.status==="function"&&!signal?.aborted&&
+         (deadlineAt==null||Date.now()<deadlineAt)){
+        try{
+          const status=await serverCommand.status(id);
+          if(status?.schema==="debugai.server-command-status/v1"&&status.id===id){
+            if(status.state==="PASS"&&status.result&&typeof status.result==="object"&&!Array.isArray(status.result))
+              return observation({...status.result,request_id:id});
+            if(status.state==="FAIL")return observation({status:"FAIL",code:"SERVER_COMMAND_EXEC_FAILED",command_id:spec.command_id,request_id:id});
+          }
+        }catch{/* No new request and no invented terminal state. */}
+      }
+      return observation({status:"UNKNOWN",code,command_id:spec.command_id,...(id?{request_id:id}:{})});
+    }
+    return observation({status:"FAIL",code,command_id:spec.command_id,...(id?{request_id:id}:{})});
   }
 }
 
@@ -36,14 +56,14 @@ async function collectBaselineEvidence(serverCommand,signal,deadlineAt){
   const out=[];
   for(const spec of BASELINE_COMMANDS){
     assertDevelopActive(signal,deadlineAt);
-    out.push(await runServerObservation(serverCommand,spec,signal));
+    out.push(await runServerObservation(serverCommand,spec,signal,deadlineAt));
     assertDevelopActive(signal,deadlineAt);
   }
   return out;
 }
 
 function formatDevelopAnswer({instruction,evidence,decision,mode,state,reason}){
-  const lines=["## 開発作業モード（DQ-Orchestrator）","","**依頼:** "+instruction.trim(),"","### サーバー観測（読み取り専用・実行済み）"];
+  const lines=["## 開発作業モード（DQ-Orchestrator）","","**依頼:** "+instruction.trim(),"","### サーバー観測（読み取り専用・結果状態を含む）"];
   for(const item of evidence)lines.push("- **"+item.evidence_id+"**", "```",item.observation,"```","");
   lines.push("### 計画候補（mode="+mode+", state="+state+(reason?(", "+reason):"")+")");
   if(!decision){
@@ -111,11 +131,11 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
     return {content:answer,model_id:"debugai-develop-lane",finish_reason:"stop",develop:{planning_weight_identity:planningWeight,command_mode:commandMode,state:evaluated.state,reason:evaluated.reason||null,evidence_ids:evidence.map(e=>e.evidence_id),...(accepted?{run_id:accepted.run_id,workflow_state:accepted.state,execution_profile:"QWEN_CODER",execution_stage:executionStage}:{})}};
   }
   const observation=evidence.map(item=>"["+item.evidence_id+"]\n"+item.observation).join("\n\n");
-  const messages=[{role:"user",content:"以下はContaboホストから取得した読み取り専用観測です。\n\n"+observation+"\n\nMasterの依頼:\n"+instruction.trim()+"\n\n観測を根拠に、次に実行すべき具体的な調査・変更手順を日本語で提案してください。未実行の作業を完了扱いにしないでください。"}];
+  const messages=[{role:"user",content:"以下はContaboホストの読み取り専用観測と未確定状態です。\n\n"+observation+"\n\nMasterの依頼:\n"+instruction.trim()+"\n\n観測を根拠に、次に実行すべき具体的な調査・変更手順を日本語で提案してください。未実行の作業を完了扱いにしないでください。"}];
   assertDevelopActive(signal,deadlineAt);
   const chatted=await aiCore.callChatModel({messages,maxTokens:1024,deadlineAt,signal,chatMode:"develop"});
   assertDevelopActive(signal,deadlineAt);
-  const prefix="## 開発作業モード（Contabo・サーバー観測済み）\n\n### 読み取り実行済み\n"+evidence.map(e=>"- "+e.evidence_id).join("\n")+"\n\n";
+  const prefix="## 開発作業モード（Contabo・サーバー観測）\n\n### 読み取り要求・結果状態\n"+evidence.map(e=>"- "+e.evidence_id).join("\n")+"\n\n";
   return {content:prefix+chatted.content,model_id:chatted.model_id,finish_reason:chatted.finish_reason,weight_identity:chatted.weight_identity??null,develop:{planning_weight_identity:planningWeight,command_mode:commandMode,state:evaluated.state,reason:evaluated.reason||"CHAT_DEVELOP_PLAN_FALLBACK",evidence_ids:evidence.map(e=>e.evidence_id)}};
 }
 

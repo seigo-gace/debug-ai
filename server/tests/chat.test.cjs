@@ -120,7 +120,41 @@ test("durable Coder promotion binding is distinct from Qwen and cannot be attach
 });
 
 // ORCH-03/04/09: expiration and cancellation must not admit a new effect.
-const {runDevelopTurn}=require("../chat/develop-lane.js");
+const {runDevelopTurn,collectBaselineEvidence}=require("../chat/develop-lane.js");
+test("development observation recovers the same timed-out request without dispatch replay",async()=>{
+ const id="cmd_"+"a".repeat(24),dispatched=[],lookups=[];
+ const serverCommand={
+   execute:async spec=>{dispatched.push(spec.command_id);if(dispatched.length===1)throw Object.assign(new Error("timeout"),{code:"SERVER_COMMAND_TIMEOUT",request_id:id});return {status:"PASS"};},
+   status:async request=>{lookups.push(request);return {schema:"debugai.server-command-status/v1",id:request,state:"PASS",result:{status:"PASS",marker:"recovered"}};}
+ };
+ const evidence=await collectBaselineEvidence(serverCommand,null,Date.now()+10000);
+ assert.equal(dispatched.length,4);assert.equal(new Set(dispatched).size,4);
+ assert.deepEqual(lookups,[id]);
+ assert.deepEqual(JSON.parse(evidence[0].observation),{status:"PASS",marker:"recovered",request_id:id});
+});
+test("development observation leaves running and mismatched receipts unknown without replay",async()=>{
+ const id="cmd_"+"b".repeat(24);
+ for(const outcome of [
+   {schema:"debugai.server-command-status/v1",id,state:"RUNNING"},
+   {schema:"debugai.server-command-status/v1",id:"cmd_"+"c".repeat(24),state:"PASS",result:{status:"PASS"}},
+   null
+ ]){
+  let dispatches=0,lookups=0;
+  const serverCommand={execute:async()=>{if(++dispatches===1)throw Object.assign(new Error("timeout"),{code:"SERVER_COMMAND_TIMEOUT",request_id:id});return {status:"PASS"};},
+   status:async()=>{lookups++;if(!outcome)throw Error("read unavailable");return outcome;}};
+  const evidence=await collectBaselineEvidence(serverCommand,null,Date.now()+10000);
+  assert.deepEqual(JSON.parse(evidence[0].observation),{status:"UNKNOWN",code:"SERVER_COMMAND_TIMEOUT",command_id:"service.debug_ai_health",request_id:id});
+  assert.equal(dispatches,4);assert.equal(lookups,1);
+ }
+});
+test("development timeout at deadline never triggers status lookup or additional dispatch",async t=>{
+ let now=500;t.mock.method(Date,"now",()=>now);
+ let dispatches=0,lookups=0;
+ const serverCommand={execute:async()=>{dispatches++;now=1000;throw Object.assign(new Error("timeout"),{code:"SERVER_COMMAND_TIMEOUT",request_id:"cmd_"+"d".repeat(24)});},
+  status:()=>{lookups++;throw Error("must not read");}};
+ await assert.rejects(collectBaselineEvidence(serverCommand,null,1000),{code:"CHAT_DEADLINE_EXPIRED"});
+ assert.equal(dispatches,1);assert.equal(lookups,0);
+});
 function developDeadlineFixture(){
  const controller=new AbortController();
  const calls={observations:0,plans:0,starts:0,fallback:0,coder:0,accepted:0};
