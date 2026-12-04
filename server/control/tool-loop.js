@@ -180,7 +180,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       catch(error){
         // Only the observed missing-evidence failure, once, inside the existing
         // round/deadline budget. Never rewrite or accept an invalid claim.
-        const missing=String(error?.message||"").match(/^ROLE_CLAIM_EVIDENCE_INVALID:causal_scout:((?:FACT|INFERENCE)_EVIDENCE_REQUIRED:\\d+(?:\\|(?:FACT|INFERENCE)_EVIDENCE_REQUIRED:\\d+)*)$/);
+        const missing=String(error?.message||"").match(/^ROLE_CLAIM_EVIDENCE_INVALID:causal_scout:((?:FACT|INFERENCE)_EVIDENCE_REQUIRED:\d+(?:\|(?:FACT|INFERENCE)_EVIDENCE_REQUIRED:\d+)*)$/);
         if(role!=="causal_scout"||!strictEvidenceRefs||!missing||claimRepairUsed||finalRound||Date.now()>=deadlineAt)throw error;
         claimRepairUsed=true;
         claimRepairFeedback=`VALIDATION_FEEDBACK_NOT_EVIDENCE=${missing[1]}. Re-evaluate the original task and observations. Return a complete final JSON object. FACT and INFERENCE require nonempty evidence_refs containing only supporting registered IDs. For unsupported statements return UNKNOWN with the missing observation. Do not invent evidence or request new tools in order to bypass the validator.`;
