@@ -68,3 +68,23 @@ test("interrupted benchmark child is held only for its exact saved owner and may
  assert.deepEqual(row.diagnosis,diagnosis);assert.equal(row.hypothesis_review,"PASS");assert.equal(row.public_red,true);
  assert.deepEqual(row.role_invocations,[{role:"diagnoser",phase:"SUCCEEDED"}]);assert.equal(row.repair_pass,false);assert.equal(row.source_unchanged,null);assert.deepEqual(calls,{analysis:1,patch:1});
 });
+
+test("terminal analysis cannot report unchanged source without post-analysis readback",async t=>{
+ const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),"debug-analysis-mutation-")));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));fs.mkdirSync(path.join(root,"debug-ai"));
+ for(const mutate of [false,true]){
+  const records=new Map();let repo,patchCalls=0;
+  const runtimeEvidence={list:id=>records.has(id)?[{payload:records.get(id)}]:[],write:(id,type,data)=>records.set(id,structuredClone(data))};
+  const workflow={startAnalysis:async input=>{repo=input.repo;return{run_id:"run_analysis"};},status:async()=>{
+    if(mutate)fs.writeFileSync(path.join(repo,"src/index.cjs"),"module.exports=()=>0;");
+    return{durable:{job_status:"BLOCKED",active_in_process:false,last_execution_error:"MODEL_BLOCKED"}};
+  },patchCandidate:async()=>{patchCalls++;throw Error("must not patch");}};
+  const suite=b.createRealDebugBenchmark({workflow,repoPolicy:{workspaceRoot:root,assertRepo:p=>p},runtimeEvidence});
+  const started=suite.start({case_ids:["L3-01"]});
+  for(let i=0;i<100&&suite.status(started.benchmark_id).active_in_process;i++)await new Promise(resolve=>setImmediate(resolve));
+  const row=suite.status(started.benchmark_id).results[0];
+  assert.equal(row.state,"BLOCKED");assert.equal(row.repair_pass,false);assert.equal(patchCalls,0);
+  assert.equal(row.error_code,mutate?"BENCHMARK_FIXTURE_CONTENT_CHANGED":"MODEL_BLOCKED");
+  assert.equal(row.source_unchanged,mutate?null:true);
+ }
+});

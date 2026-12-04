@@ -135,6 +135,9 @@ function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority
       }
     }
     const r=await waitAnalysis(current.run_id),d=r.durable;
+    // The pre-analysis snapshot is not proof of unchanged source after analysis.
+    // Check even on a terminal failure, before recording an observed row.
+    exactFixture(repo,initial);
     const row={id:c.id,level:c.level,run_id:current.run_id,duration_ms:now()-current.started_at,stage_timings_ms:{analysis:now()-current.started_at,candidate:null,holdout:null},analysis_state:d.job_status,analysis_step:d.workflow_cursor?.step_id||null,role_invocations:d.role_invocations||[],public_red:false,public_green:false,holdout_green:false,scope_pass:false,source_unchanged:true,repair_pass:false,review_pass:false,cause_accuracy:"UNREVIEWED",state:"BLOCKED"};
     observeRow(row);
     if(d.job_status!=="DONE"){row.error_code=d.last_execution_error||d.last_execution_failure?.code||d.job_status;return row;}
