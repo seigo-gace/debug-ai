@@ -123,6 +123,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   if(progressQualification!==null&&(typeof progressQualification!=="object"||typeof progressQualification.verify!=="function"))throw new Error("ROLE_PROGRESS_QUALIFICATION_INVALID");
   if(!aiCore||typeof aiCore.call!=="function")throw new Error("AI_CORE_CALL_REQUIRED");
   const budget=getRoleRuntimeBudget(role),evidencePolicy=evidenceProtocol(baseEvidenceIds,strictEvidenceRefs);
+  if(role==="local_reviewer")system=[system,"REVIEW_OUTPUT_CONTRACT: Return both verdict and decision, plus claims. A positive verdict PASS, APPROVED or ACCEPTED requires decision DONE or HANDOFF and supporting evidence. If review is blocked or evidence is insufficient, do not report a positive verdict; use FAIL or INSUFFICIENT_EVIDENCE as supported. Never convert a failed or unsupported review into PASS merely to satisfy the output format."].filter(Boolean).join("\n");
   if(!toolRuntime){
     if(registeredEvidence.length)throw new Error("ROLE_REGISTERED_EVIDENCE_CONTEXT_UNAVAILABLE");
     if(continuationState!==null)throw new Error("ROLE_TOOL_CONTINUATION_REQUIRES_TOOL_RUNTIME");
@@ -178,12 +179,14 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       let validated;
       try{validated=parseAndValidateRoleOutput(role,last.content,{availableEvidenceIds:available,strictEvidenceRefs});}
       catch(error){
-        // Only the observed missing-evidence failure, once, inside the existing
+        // Only the observed evidence or review-contract failure, once, inside the existing
         // round/deadline budget. Never rewrite or accept an invalid claim.
         const missing=String(error?.message||"").match(/^ROLE_CLAIM_EVIDENCE_INVALID:causal_scout:((?:FACT|INFERENCE)_EVIDENCE_REQUIRED:\d+(?:\|(?:FACT|INFERENCE)_EVIDENCE_REQUIRED:\d+)*)$/);
-        if(role!=="causal_scout"||!strictEvidenceRefs||!missing||claimRepairUsed||finalRound||Date.now()>=deadlineAt)throw error;
+        const reviewerConflict=role==="local_reviewer"&&error?.message==="ROLE_REVIEW_VERDICT_DECISION_CONFLICT:local_reviewer";
+        const causalMissing=role==="causal_scout"&&strictEvidenceRefs&&missing;
+        if((!causalMissing&&!reviewerConflict)||claimRepairUsed||finalRound||Date.now()>=deadlineAt)throw error;
         claimRepairUsed=true;
-        claimRepairFeedback=`VALIDATION_FEEDBACK_NOT_EVIDENCE=${missing[1]}. Re-evaluate the original task and observations. Return a complete final JSON object. FACT and INFERENCE require nonempty evidence_refs containing only supporting registered IDs. For unsupported statements return UNKNOWN with the missing observation. Do not invent evidence or request new tools in order to bypass the validator.`;
+        claimRepairFeedback=reviewerConflict?"VALIDATION_FEEDBACK_NOT_EVIDENCE=ROLE_REVIEW_VERDICT_DECISION_CONFLICT. Reassess the original evidence. Return a complete review with a consistent verdict and decision; a positive verdict requires DONE or HANDOFF and actual support. If blocked, failed or insufficient, report that outcome honestly. Do not change a verdict merely to make the JSON valid.":`VALIDATION_FEEDBACK_NOT_EVIDENCE=${missing[1]}. Re-evaluate the original task and observations. Return a complete final JSON object. FACT and INFERENCE require nonempty evidence_refs containing only supporting registered IDs. For unsupported statements return UNKNOWN with the missing observation. Do not invent evidence or request new tools in order to bypass the validator.`;
         continue;
       }
       if(progressQualification?.validateFinal&&progressQualification.validateFinal({result:validated})!==true)throw new Error(`ROLE_COMPLETION_NOT_QUALIFIED:${role}`);

@@ -152,3 +152,22 @@ test("causal scout corrects one missing-evidence result without replaying tools 
     assert.equal(failedCalls,2);
   }finally{f.cleanup();}
 });
+
+
+test("local reviewer corrects contradictory verdict without granting unsupported PASS",async()=>{
+  const f=fixture();try{
+    const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+    const calls=[];
+    const invalid={verdict:"PASS",decision:"BLOCKED",claims:[]};
+    const valid={verdict:"INSUFFICIENT_EVIDENCE",decision:"INSUFFICIENT_EVIDENCE",claims:[{type:"UNKNOWN",statement:"independent evidence unavailable"}]};
+    const aiCore={call:async(role,opts)=>{calls.push(opts);return {content:JSON.stringify(calls.length===1?invalid:valid)};}};
+    const out=await runRoleWithReadOnlyTools({aiCore,role:"local_reviewer",user:"x",toolRuntime:runtime,strictEvidenceRefs:true,maxToolRounds:1});
+    assert.match(calls[0].system,/REVIEW_OUTPUT_CONTRACT/);
+    assert.match(calls[1].system,/ROLE_REVIEW_VERDICT_DECISION_CONFLICT/);
+    assert.equal(calls.length,2);assert.equal(out.tool_loop.total_calls,0);assert.deepEqual(out.validated_output,valid);
+    let failedCalls=0;
+    const alwaysInvalid={call:async()=>{failedCalls++;return {content:JSON.stringify(invalid)};}};
+    await assert.rejects(()=>runRoleWithReadOnlyTools({aiCore:alwaysInvalid,role:"local_reviewer",user:"x",toolRuntime:runtime,strictEvidenceRefs:true,maxToolRounds:2}),/ROLE_REVIEW_VERDICT_DECISION_CONFLICT/);
+    assert.equal(failedCalls,2);
+  }finally{f.cleanup();}
+});
