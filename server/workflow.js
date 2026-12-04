@@ -2,6 +2,7 @@
 const crypto=require("node:crypto");
 const path=require("node:path");
 const {assertAbsentPatchPath}=require("../orchestrator/patch-core.js");
+const {sameIsolatedChange}=require("./control/sandbox-patch-candidate.js");
 const {contentHash,stableStringify,WorkflowStepId,StepPhase}=require("../orchestrator/durable-contracts.js");
 const {buildDownstreamInputBundle}=require("../orchestrator/role-result.js");
 const {assertPromotable}=require("./asset-promotion.js");
@@ -1105,7 +1106,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const result=roleOutput(out,"patch_engineer");
     assertPatchRequirements(patchPacket,{operations:result.operations||[],repositoryRevision:snapshotRepo(targetRepo),sourceHashes:patchPacketSource(targetRepo,selectedPaths).preconditionHashes,availableEvidenceIds:admitted});
     const next=patchService.create({repo:targetRepo,selectedPaths,task,result,patchPacket,persist,stage});
-    if(next.candidate_hash===candidate.candidate_hash){
+    if(sameIsolatedChange(next,candidate)){
       runtimeEvidence.write(runId,"syntax_refix_result",{status:"NO_CANDIDATE_DELTA",candidate_id:candidate.id});
       return generated;
     }
@@ -1128,7 +1129,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const result=assertHorizontalStageComplete("patch_engineer",stage);
       out={content:JSON.stringify(result),validated_output:result,tool_loop:{observations:[],evidence_ids:refs,progress:null}};
     }else{
-      out=await callReadOnlyRole("patch_engineer",{system:"Patch Engineer. Candidate only. Read the original task and context from patch_packet.payload.requirement_contract.input. Preserve that requirement contract; missing fields and semantic verification remain UNKNOWN. Never apply. JSON only.",user:JSON.stringify(patchCandidatePrompt(patchPacket,analysis.diagnosis))},patchToolRuntime,{baseEvidenceIds:refs,strictEvidenceRefs:true,runId});
+      out=await callReadOnlyRole("patch_engineer",{system:"Patch Engineer. Candidate only. Read the original task and context from patch_packet.payload.requirement_contract.input; identical_input_fields maps exact duplicate fields to their original field. Prefer existing standard library or repository functions to custom code. Check every explicit requirement, including boundary cases and input mutation. If prior code failed, change the failing behavior, not metadata. Preserve the requirement contract; missing fields and semantic verification remain UNKNOWN. Never apply. JSON only.",user:JSON.stringify(patchCandidatePrompt(patchPacket,analysis.diagnosis))},patchToolRuntime,{baseEvidenceIds:refs,strictEvidenceRefs:true,runId});
     }
     const candidateResult=roleOutput(out,"patch_engineer");
     assertPatchRequirements(patchPacket,{operations:candidateResult.operations||[],repositoryRevision:snapshotRepo(targetRepo),sourceHashes:patchPacketSource(targetRepo,selectedPaths).preconditionHashes,availableEvidenceIds:patchPacketEvidenceRefs(analysis)});
@@ -1409,7 +1410,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         const patch=roleOutput(await callReadOnlyRole("patch_engineer",{system:"Repair failed preapproval candidate; one different candidate only, exact same paths, no apply. JSON only.",user:JSON.stringify({patch_packet:patchPacket,diagnosis:diag,failed_checks:evidencePromptView(failed),prior_candidate_id:candidate.id})},makeReadOnlyToolRuntime(targetRepo,runId),{baseEvidenceIds:admitted,strictEvidenceRefs:true,runId}),"patch_engineer");
         assertPatchRequirements(patchPacket,{operations:patch.operations||[],repositoryRevision:snapshotRepo(targetRepo),sourceHashes:patchPacketSource(targetRepo,selectedPaths).preconditionHashes,availableEvidenceIds:admitted});
         const next=patchService.create({repo:targetRepo,selectedPaths,task,result:patch,patchPacket,stage:"debug-preapproval-refix"});
-        if(next.candidate_hash===candidate.candidate_hash)throw new Error("PREAPPROVAL_REFIX_NO_CANDIDATE_DELTA");
+        if(sameIsolatedChange(next,candidate))throw new Error("PREAPPROVAL_REFIX_NO_CANDIDATE_DELTA");
         const recheck=await verifyCandidateBeforeApproval(runId,next);
         preapprovalRefix={attempt:1,previous_candidate_id:candidate.id,failed_evidence_ids:failedIds,result_status:recheck.status};
         runtimeEvidence.write(runId,"preapproval_refix_result",preapprovalRefix);

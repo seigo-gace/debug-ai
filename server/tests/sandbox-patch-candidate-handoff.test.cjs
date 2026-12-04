@@ -32,3 +32,15 @@ test("forged and stale patch candidate, unsupported legacy write and out-of-scop
  fs.writeFileSync(path.join(f.repo,"src","a.js"),"changed before stage");assert.throws(()=>bridge.preparePatchCandidateSandboxJob({patchCandidate:original,jobRoot:f.jobRoot,action:"node.check",args:{path:"src/a.js"}}),/PATCH_PRECONDITION_CHANGED/);
  assert.equal(fs.readFileSync(path.join(f.repo,"src","a.js"),"utf8"),"changed before stage");
 });
+
+require("node:test")("metadata-only candidate changes cannot trigger another identical sandbox verification",t=>{
+ const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),assert=require("node:assert/strict");
+ const {preparePatchCandidate}=require("../../orchestrator/patch-core.js");
+ const {sameIsolatedChange}=require("../control/sandbox-patch-candidate.js");
+ const repo=fs.mkdtempSync(path.join(os.tmpdir(),"candidate-content-"));t.after(()=>fs.rmSync(repo,{recursive:true,force:true}));
+ fs.mkdirSync(path.join(repo,".git"));fs.writeFileSync(path.join(repo,"value.js"),"module.exports=1;\n");
+ const make=(task,stage,value)=>preparePatchCandidate({repo,selectedPaths:["value.js"],task,requestHash:"1".repeat(64),stage,result:{operations:[{type:"replace",path:"value.js",old:"module.exports=1;",new:"module.exports="+value+";"}]}});
+ const a=make("initial","debug","2"),b=make("fix","debug-preapproval-refix","2"),c=make("fix","debug-preapproval-refix","3");
+ assert.notEqual(a.candidate_hash,b.candidate_hash);assert.equal(sameIsolatedChange(a,b),true);assert.equal(sameIsolatedChange(a,c),false);
+ assert.equal(fs.readFileSync(path.join(repo,"value.js"),"utf8"),"module.exports=1;\n");
+});

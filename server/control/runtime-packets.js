@@ -96,7 +96,19 @@ function makePatchPacket({runId,diagnosisRef,repositoryRevision,paths=[],sourceE
 function patchCandidatePrompt(packet,diagnosis){
   assertPatchPacket(packet);
   if(packet.schema!=="debugai.patch-packet/v2")throw new Error("REQUIREMENT_CONTRACT_REQUIRED");
-  return {patch_packet:packet,diagnosis};
+  const contract=packet.payload.requirement_contract,input=contract.input;
+  // Keep the full canonical packet as the identity authority. Only exact repeated
+  // strings are represented by references in the model-only view.
+  const compact={...input},same={};
+  const fields=["verbatim_request","verbatim_task","verbatim_context"];
+  for(let i=1;i<fields.length;i++){
+    const key=fields[i];
+    if(typeof input[key]!=="string")continue;
+    const original=fields.slice(0,i).find(k=>typeof input[k]==="string"&&input[k]===input[key]);
+    if(original){delete compact[key];same[key]=original;}
+  }
+  if(!Object.keys(same).length)return {patch_packet:packet,diagnosis};
+  return {patch_packet:{...packet,payload:{...packet.payload,requirement_contract:{...contract,input:compact}}},identical_input_fields:same,diagnosis};
 }
 
 function makeReviewPacket({candidateRef,applyReceiptRef,repositoryRevision,changedPaths=[],diff="",prePostHashes={},executedTests=[],testResults=[],invariants=[],evidenceRefs=[]}={}){
