@@ -180,11 +180,11 @@ async function executeChat({spec,options,fetchImpl,apiKey,transport,timeoutMs,qu
   const response=await fetchImpl(spec.origin+"/v1/chat/completions",{...req,method:"POST",body:JSON.stringify(body)});
   if(!response?.ok||response.status!==200)fail(body.stream?"CHAT_STREAM_HTTP":"CHAT_GATE_HTTP",{status:response?.status??null,upstream_reported_code:await readGateErrorCode(response)});
   let weightIdentity=null,localBudget=null;
-  if(response?.ok){try{weightIdentity=readInferenceWeightIdentity(response,"qwen35",spec.model_id,expectedBinding);if(!body.stream)localBudget=readLocalTokenBudget(response,body.max_tokens);}catch(e){await response.body?.cancel?.();throw e;}}
+  if(response?.ok){try{weightIdentity=readInferenceWeightIdentity(response,"qwen35",spec.model_id,expectedBinding);localBudget=readLocalTokenBudget(response,body.max_tokens);}catch(e){await response.body?.cancel?.();throw e;}}
   if(body.stream){
     const result=await readStream(response,spec.model_id,options.onDelta);
     if(signal.aborted)fail("CHAT_CANCELLED");
-    return {...result,model_id:spec.model_id,...(weightIdentity?{weight_identity:weightIdentity}:{}),queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
+    return {...result,model_id:spec.model_id,...(weightIdentity?{weight_identity:weightIdentity}:{}),...(localBudget?{local_context_budget:localBudget}:{}),queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
   }
   const result=await readJson(response,2*1024*1024);
   const choice=result.choices?.[0];

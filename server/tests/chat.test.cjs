@@ -330,3 +330,13 @@ test("actual nested JSON stop with only one of two closers continues until compl
  assert.throws(()=>mergeAnswer('{"a":[],"b":{"c":1',']'),/CHAT_CONTINUATION_NO_PROGRESS/);
  assert.throws(()=>mergeAnswer('{"a":"unterminated }','}'),/CHAT_CONTINUATION_NO_PROGRESS/);
 });
+
+test("stream preserves the authoritative native budget receipt and rejects malformed receipt before deltas",async()=>{
+ const data=[{model:"test-model",choices:[{delta:{content:"ok"},finish_reason:null}]},{model:"test-model",choices:[{delta:{},finish_reason:"stop"}]}].map(x=>"data: "+JSON.stringify(x)+"\n\n").join("")+"data: [DONE]\n\n";
+ for(const budget of [null,{context_tokens:4096,effective_max_tokens:1},{context_tokens:4096,effective_max_tokens:0}]){
+  let n=0,seen=[];const headers={"content-type":"text/event-stream"};if(budget)headers["X-AI-Core-Local-Token-Budget"]=JSON.stringify(budget);
+  const run=()=>executeChat({spec,options:{...opts(),onDelta:x=>seen.push(x)},fetchImpl:async()=>++n===1?Response.json({object:"list",data:[{id:"test-model"}]}):new Response(data,{headers}),apiKey:"test",timeoutMs:10000});
+  if(budget?.effective_max_tokens===0){await assert.rejects(run,/AI_CORE_LOCAL_BUDGET_INVALID/);assert.deepEqual(seen,[]);}
+  else{const result=await run();assert.deepEqual(result.local_context_budget,budget??undefined);assert.deepEqual(seen,["ok"]);}
+ }
+});
