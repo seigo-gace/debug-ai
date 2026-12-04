@@ -150,7 +150,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   const {user:baseUser,...dedupMetrics}=dedup;
   let currentUser=withObservations(baseUser,resume.observations),totalCalls=resume.total_calls;
   const observations=resume.observations,seenToolCalls=new Set(resume.seen_tool_fingerprints),completedWorkIds=new Set(resume.completed_work_ids),completedEffectIds=new Set(resume.completed_effect_ids),llmTelemetry=[],inMemoryToolResults=new Map(),qualifiedProgressIds=new Set();
-  let capacityRetryUsed=false,last=null,toolWallMs=0,toolCallsExecutedCurrent=0,toolCallsReusedCurrent=0;
+  let capacityRetryUsed=false,claimRepairUsed=false,claimRepairFeedback=null,last=null,toolWallMs=0,toolCallsExecutedCurrent=0,toolCallsReusedCurrent=0;
   function qualifyObservations(){
     if(typeof progressQualification?.qualifyResult!=="function")return;
     for(const observation of observations)for(const item of observation.results||[])for(const id of progressQualification.qualifyResult({result:item.result,effectId:item.effect_id}))qualifiedProgressIds.add(id);
@@ -159,7 +159,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   for(let round=resume.rounds_completed;round<=rounds;round++){
     if(Date.now()>=deadlineAt)throw new Error(`ROLE_TOOL_WALL_BUDGET_EXHAUSTED:${role}`);
     const finalRound=round===rounds;
-    const roundSystem=[system,evidencePolicy,protocol,promptViewMetrics.projected_records?"The initial inventory projection is incomplete. Read its parent_evidence_id with evidence.read (max_chars=12000) if any omitted inventory detail is needed; never infer omitted checks or absence.":null].filter(Boolean).join("\n");
+    const roundSystem=[system,evidencePolicy,protocol,claimRepairFeedback,promptViewMetrics.projected_records?"The initial inventory projection is incomplete. Read its parent_evidence_id with evidence.read (max_chars=12000) if any omitted inventory detail is needed; never infer omitted checks or absence.":null].filter(Boolean).join("\n");
     // On the final round no more reads are possible, so restore full input.
     if(finalRound&&promptViewMetrics.projected_records)currentUser=withObservations(String(user||""),observations);
     const invoke=()=>aiCore.call(role,{system:roundSystem,user:currentUser,selectedSkillIds:selected.skillIds,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:Math.min(budget.turn_timeout_ms,Math.max(1,deadlineAt-Date.now())),excludeQueueFromDeadline:false,toolBudgetFinalRound:finalRound?true:null,...(thinkingOverride===null?{}:{thinkingOverride})});
@@ -174,7 +174,18 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     llmTelemetry.push(last?.telemetry||null);
     const parsed=parseIntermediate(role,last.content),requests=requestList(parsed);
     if(!requests.length){
-      const toolEvidenceIds=collectEvidenceIds(observations),available=mergeEvidenceIds(baseEvidenceIds,toolEvidenceIds),validated=parseAndValidateRoleOutput(role,last.content,{availableEvidenceIds:available,strictEvidenceRefs});
+      const toolEvidenceIds=collectEvidenceIds(observations),available=mergeEvidenceIds(baseEvidenceIds,toolEvidenceIds);
+      let validated;
+      try{validated=parseAndValidateRoleOutput(role,last.content,{availableEvidenceIds:available,strictEvidenceRefs});}
+      catch(error){
+        // Only the observed missing-evidence failure, once, inside the existing
+        // round/deadline budget. Never rewrite or accept an invalid claim.
+        const missing=String(error?.message||"").match(/^ROLE_CLAIM_EVIDENCE_INVALID:causal_scout:((?:FACT|INFERENCE)_EVIDENCE_REQUIRED:\\d+(?:\\|(?:FACT|INFERENCE)_EVIDENCE_REQUIRED:\\d+)*)$/);
+        if(role!=="causal_scout"||!strictEvidenceRefs||!missing||claimRepairUsed||finalRound||Date.now()>=deadlineAt)throw error;
+        claimRepairUsed=true;
+        claimRepairFeedback=`VALIDATION_FEEDBACK_NOT_EVIDENCE=${missing[1]}. Re-evaluate the original task and observations. Return a complete final JSON object. FACT and INFERENCE require nonempty evidence_refs containing only supporting registered IDs. For unsupported statements return UNKNOWN with the missing observation. Do not invent evidence or request new tools in order to bypass the validator.`;
+        continue;
+      }
       if(progressQualification?.validateFinal&&progressQualification.validateFinal({result:validated})!==true)throw new Error(`ROLE_COMPLETION_NOT_QUALIFIED:${role}`);
       const state=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds}),telemetry={...summarizeAiTelemetry(llmTelemetry,{toolWallMs,toolCallsExecutedCurrent,toolCallsReusedCurrent}),initial_inventory_prompt_view:promptViewMetrics,initial_evidence_dedup:dedupMetrics};
       return {...last,validated_output:validated,tool_loop:{rounds:round,total_calls:totalCalls,observations,evidence_ids:available,tool_evidence_ids:toolEvidenceIds,base_evidence_ids:mergeEvidenceIds(baseEvidenceIds),progress:{...progress.snapshot(),runtime_telemetry:telemetry},parse_status:"FINAL",selected_skill_ids:[...selected.skillIds],continuation_state:state,telemetry}};

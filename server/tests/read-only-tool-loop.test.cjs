@@ -134,3 +134,21 @@ test("Tool Loop always bounds serialized model queue wait without extending aggr
     assert.equal(captured[0].excludeQueueFromDeadline,true);
   }finally{f.cleanup();}
 });
+
+
+test("causal scout corrects one missing-evidence result without replaying tools or accepting unsupported facts",async()=>{
+  const f=fixture();try{
+    const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+    const calls=[];
+    const invalid={claims:[{type:"FACT",statement:"unsupported fact",evidence_refs:[]}],decision:"HANDOFF"};
+    const valid={claims:[{type:"UNKNOWN",statement:"source support is missing"}],decision:"INSUFFICIENT_EVIDENCE"};
+    const aiCore={call:async(role,opts)=>{calls.push(opts);return {content:JSON.stringify(calls.length===1?invalid:valid)};}};
+    const out=await runRoleWithReadOnlyTools({aiCore,role:"causal_scout",user:"x",toolRuntime:runtime,strictEvidenceRefs:true,maxToolRounds:1});
+    assert.equal(calls.length,2);assert.match(calls[1].system,/FACT_EVIDENCE_REQUIRED:0/);
+    assert.equal(out.tool_loop.total_calls,0);assert.deepEqual(out.validated_output,valid);
+    let failedCalls=0;
+    const alwaysInvalid={call:async()=>{failedCalls++;return {content:JSON.stringify(invalid)};}};
+    await assert.rejects(()=>runRoleWithReadOnlyTools({aiCore:alwaysInvalid,role:"causal_scout",user:"x",toolRuntime:runtime,strictEvidenceRefs:true,maxToolRounds:2}),/FACT_EVIDENCE_REQUIRED/);
+    assert.equal(failedCalls,2);
+  }finally{f.cleanup();}
+});
