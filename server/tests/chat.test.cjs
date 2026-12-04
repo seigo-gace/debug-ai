@@ -318,3 +318,15 @@ test("continuation accepts only a structurally proven repeated JSON closing deli
  await runConversation({turn,chatId:"chat",messages:[{role:"user",content:"Return a nested JSON object."}],maxTokens:20,deadlineAt:Date.now()+10000,save:()=>snapshots.push(JSON.parse(JSON.stringify(turn))),preview:()=>{},aiCore:{callChatModel:async()=>++calls===1?{content:prefix,model_id:"qwen",finish_reason:"length"}:{content:suffix,model_id:"qwen",finish_reason:"stop"}}});
  assert.equal(calls,2);assert.equal(turn.state,"complete");assert.deepEqual(JSON.parse(turn.answer),{outer:{inner:1}});assert.equal(snapshots.length,2);
 });
+
+test("actual nested JSON stop with only one of two closers continues until complete",async()=>{
+ const {runConversation,mergeAnswer}=require("../chat/conversation-continuation.js");
+ const prefix='{"a":{"b":1},"c":{"d":2';
+ const turn={id:"turn",state:"running"},snapshots=[];let calls=0;
+ assert.equal(mergeAnswer(prefix,'}'),prefix+'}');
+ const chunks=[{content:prefix,finish_reason:"length"},{content:prefix,finish_reason:"length"},{content:"}",finish_reason:"stop"},{content:"}",finish_reason:"stop"}];
+ await runConversation({turn,chatId:"chat",messages:[{role:"user",content:"Return exact nested JSON."}],maxTokens:12,deadlineAt:Date.now()+10000,save:()=>snapshots.push(JSON.parse(JSON.stringify(turn))),preview:()=>{},aiCore:{callChatModel:async()=>({...chunks[calls++],model_id:"qwen"})}});
+ assert.equal(calls,4);assert.equal(snapshots[1].continuation.status,"CONTINUE");assert.equal(snapshots[1].answer,prefix+"}");assert.deepEqual(JSON.parse(turn.answer),{a:{b:1},c:{d:2}});assert.equal(turn.state,"complete");
+ assert.throws(()=>mergeAnswer('{"a":[],"b":{"c":1',']'),/CHAT_CONTINUATION_NO_PROGRESS/);
+ assert.throws(()=>mergeAnswer('{"a":"unterminated }','}'),/CHAT_CONTINUATION_NO_PROGRESS/);
+});

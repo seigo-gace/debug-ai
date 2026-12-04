@@ -3,18 +3,33 @@ const {createHash}=require("node:crypto");
 const {continueWorkItem,STATUS}=require("../control/role-work-item/continuation.js");
 const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
 const fail=code=>{const e=new Error(code);e.code=code;throw e;};
+// Only recognize a JSON fragment whose sole missing syntax is closing
+// delimiters. Validation does not insert any text into the committed answer.
+function missingClosers(value){
+  if(!/^\s*[\[{]/.test(value))return null;
+  const stack=[];let quoted=false,escaped=false;
+  for(const ch of value){
+    if(quoted){
+      if(escaped)escaped=false;
+      else if(ch==="\\")escaped=true;
+      else if(ch==='"')quoted=false;
+      continue;
+    }
+    if(ch==='"')quoted=true;
+    else if(ch==="{")stack.push("}");
+    else if(ch==="[")stack.push("]");
+    else if(ch==="}"||ch==="]"){if(stack.pop()!==ch)return null;}
+  }
+  if(quoted||!stack.length)return null;
+  const missing=stack.reverse().join("");
+  try{JSON.parse(value+missing);return missing;}catch{return null;}
+}
 function mergeAnswer(prefix,chunk){
   if(typeof chunk!=="string"||!chunk.trim())fail("CHAT_CONTINUATION_EMPTY");
   if(!prefix)return chunk;
   if(prefix.includes(chunk)){
-    // A closing delimiter can legitimately recur in a nested JSON answer.
-    // Accept only a structurally proven completion of an unfinished document;
-    // ordinary repeated text and already-complete JSON remain no-progress.
-    if(/^[\s}\]]+$/.test(chunk)&&/^[\s]*[\[{]/.test(prefix)){
-      let incomplete=false;
-      try{JSON.parse(prefix);}catch{incomplete=true;}
-      if(incomplete){try{JSON.parse(prefix+chunk);return prefix+chunk;}catch{}}
-    }
+    const missing=missingClosers(prefix),suffix=chunk.replace(/\s/g,"");
+    if(missing&&/^[}\]]+$/.test(suffix)&&missing.startsWith(suffix))return prefix+chunk;
     fail("CHAT_CONTINUATION_NO_PROGRESS");
   }
   if(chunk.startsWith(prefix))return chunk;
@@ -67,7 +82,7 @@ async function runConversation({aiCore,turn,chatId,messages,maxTokens,deadlineAt
       }
       pending={answer,model_id:r.model_id,weight_identity:r.weight_identity??null,queue_wait_ms:(turn.queue_wait_ms??0)+queueWait,elapsed_ms:(turn.elapsed_ms??0)+elapsed};
       const p={answer_digest:hash(answer),length:answer.length,model_id:r.model_id,weight_identity:r.weight_identity??null};
-      return r.finish_reason==="stop"?{status:STATUS.COMPLETE,result:p}:{status:STATUS.CONTINUE,progress:p};
+      return r.finish_reason==="stop"&&!missingClosers(answer)?{status:STATUS.COMPLETE,result:p}:{status:STATUS.CONTINUE,progress:p};
     },
     validateProgress:({previousProgress,progress:p})=>!!pending&&p.answer_digest===hash(pending.answer)&&p.length>(previousProgress.length??0),
     validateCompletion:({result,restored})=>restored?matches(result):!!pending&&result.answer_digest===hash(pending.answer)&&result.length>(turn.answer||"").length
