@@ -67,3 +67,16 @@ test("malformed claim references cannot exploit string coercion or empty identif
     assert.throws(()=>parseAndValidateRoleOutput("researcher",value,{strictEvidenceRefs:true,availableEvidenceIds:["42"]}),/ROLE_CLAIM_(BINDING|EVIDENCE)_INVALID/);
   }
 });
+
+ test("specialist outputs cannot hand off internally contradictory evidence",()=>{
+ const cases=[
+ ["code_scout",{...scout(),excluded_files:["src/a.js"]},/SOURCE_SCOPE_CONFLICT/],
+ ["code_scout",{...scout(),contract_mismatch:{file:"src/a.js",expected:"same",observed:"same"}},/SOURCE_CONTRACT_MISMATCH_IDENTICAL/],
+ ["causal_scout",{causal_chain:["edge"],unsupported_links:["edge"]},/CAUSAL_EDGE_SUPPORT_CONFLICT/],
+ ["researcher",{evidence_refs:["E_CURRENT"],rejected_source_refs:["E_CURRENT"]},/RESEARCH_SOURCE_DISPOSITION_CONFLICT/],
+ ["diagnoser",{...diagnosis(),hypotheses:[]},/DIAGNOSIS_RETAINED_WITHOUT_CANDIDATE/]
+ ];
+ for(const [role,value,error] of cases)assert.throws(()=>parseAndValidateRoleOutput(role,value,options),error);
+ assert.doesNotThrow(()=>parseAndValidateRoleOutput("causal_scout",{causal_chain:["edge"],unsupported_links:["other edge"]},options));
+ assert.doesNotThrow(()=>parseAndValidateRoleOutput("researcher",{evidence_refs:["E_CURRENT"],rejected_source_refs:["E_COUNTER"]},options));
+});
