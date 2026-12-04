@@ -171,3 +171,21 @@ test("local reviewer corrects contradictory verdict without granting unsupported
     assert.equal(failedCalls,2);
   }finally{f.cleanup();}
 });
+
+
+test("researcher corrects observed contradiction array shape once with no validator relaxation",async()=>{
+  const f=fixture();try{
+    const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+    const calls=[];
+    const valid={research_status:"CONTRADICTORY_EVIDENCE",answer:"Observed sources disagree.",evidence_refs:[],rejected_source_refs:[],contradictions:["Sources disagree."],bound_version:null};
+    const invalid={...valid,contradictions:[{statement:"Sources disagree."}]};
+    const aiCore={call:async(role,opts)=>{calls.push(opts);return {content:JSON.stringify(calls.length===1?invalid:valid)};}};
+    const out=await runRoleWithReadOnlyTools({aiCore,role:"researcher",user:"x",toolRuntime:runtime,strictEvidenceRefs:true,maxToolRounds:1});
+    assert.match(calls[0].system,/RESEARCH_OUTPUT_CONTRACT/);
+    assert.match(calls[1].system,/ROLE_FIELD_INVALID:contradictions/);
+    assert.equal(calls.length,2);assert.equal(out.tool_loop.total_calls,0);assert.deepEqual(out.validated_output,valid);
+    let n=0;const alwaysInvalid={call:async()=>{n++;return {content:JSON.stringify(invalid)};}};
+    await assert.rejects(()=>runRoleWithReadOnlyTools({aiCore:alwaysInvalid,role:"researcher",user:"x",toolRuntime:runtime,strictEvidenceRefs:true,maxToolRounds:2}),/ROLE_FIELD_INVALID:contradictions/);
+    assert.equal(n,2);
+  }finally{f.cleanup();}
+});
