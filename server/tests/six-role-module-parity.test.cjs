@@ -115,3 +115,21 @@ test("Coder promotion binding works after nonresident readback and rejects chang
  await unit.invokeDirect({...input,expectedCoderBinding:null});
  assert.throws(()=>coderWeightBindingFromStatus({weight_status:"UNAVAILABLE"}),/CODER_WEIGHT_READBACK_INVALID/);
 });
+
+ test("all QWEN_CODER roles preserve their configured model and reject unplanned Qwen promotion",async()=>{
+ const {executionModelForRole}=require("../roles.js");
+ const baseline={schema:"gace.ai-core.inference-weight/v1",gate_model:"qwen35",model_id:"Qwen/Qwen3.5-4B",status:"NOT_VERIFIED"};
+ const promoted={...baseline,status:"PROMOTED_VERIFIED",binding_digest:"1".repeat(64),gguf_sha256:"2".repeat(64),base_gguf_sha256:"3".repeat(64),promotion_receipt_digest:"4".repeat(64),backend_instance_sha256:"5".repeat(64)};
+ const expected={code_scout:"coder",causal_scout:"qwen35",researcher:"qwen35",diagnoser:"qwen35",patch_engineer:"coder",local_reviewer:"qwen35"};
+ for(const role of Object.keys(expected)){
+   const model=executionModelForRole(role,"QWEN_CODER");assert.equal(model,expected[role]);
+   let identity=baseline;
+   const aiCore={callRoleModel:async(id,route,opts)=>{assert.equal(id,role);assert.equal(route,model);return {weight_identity:identity};}};
+   const input={aiCore,executionModel:model,system:"role test",user:"synthetic task",...(model==="qwen35"?{expectedWeightIdentity:baseline}:{})};
+   await getRoleModule(role).execution.invokeDirect(input);
+   if(model==="qwen35"){
+     identity=promoted;await assert.rejects(getRoleModule(role).execution.invokeDirect(input),/ROLE_QWEN_WEIGHT_STATE_MISMATCH/);
+     identity=undefined;await assert.rejects(getRoleModule(role).execution.invokeDirect(input),/INFERENCE_WEIGHT_IDENTITY_INVALID/);
+   }
+ }
+});

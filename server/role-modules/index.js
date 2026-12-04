@@ -18,7 +18,7 @@ function bindModel(aiCore,role,model="legacy",expectedWeightIdentity=null,expect
     expectedCoderBinding=require("../command-module/teaching-weight-registry.js").normalizeCoderWeightBinding(expectedCoderBinding);
   }
   if(expectedWeightIdentity!==null){
-    if(model!=="qwen35"||expectedWeightIdentity.status!=="PROMOTED_VERIFIED")throw new Error("ROLE_WEIGHT_BINDING_INVALID");
+    if(model!=="qwen35"||!["PROMOTED_VERIFIED","NOT_VERIFIED"].includes(expectedWeightIdentity.status))throw new Error("ROLE_WEIGHT_BINDING_INVALID");
     validateInferenceWeightIdentity(expectedWeightIdentity,model,expectedWeightIdentity.model_id,expectedWeightIdentity.binding_digest);
   }
   if(model==="legacy")return aiCore;
@@ -36,9 +36,11 @@ function bindModel(aiCore,role,model="legacy",expectedWeightIdentity=null,expect
       });
     }
     if(expectedWeightIdentity===null)return aiCore.callRoleModel(id,model,options);
-    if(options?.expectedWeightBinding!=null&&options.expectedWeightBinding!==expectedWeightIdentity.binding_digest)throw new Error("ROLE_WEIGHT_BINDING_MISMATCH");
-    return Promise.resolve(aiCore.callRoleModel(id,model,{...options,expectedWeightBinding:expectedWeightIdentity.binding_digest})).then(result=>{
-      validateInferenceWeightIdentity(result?.weight_identity,model,expectedWeightIdentity.model_id,expectedWeightIdentity.binding_digest);
+    const digest=expectedWeightIdentity.binding_digest??null;
+    if(options?.expectedWeightBinding!=null&&options.expectedWeightBinding!==digest)throw new Error("ROLE_WEIGHT_BINDING_MISMATCH");
+    return Promise.resolve(aiCore.callRoleModel(id,model,{...options,expectedWeightBinding:digest})).then(result=>{
+      const identity=validateInferenceWeightIdentity(result?.weight_identity,model,expectedWeightIdentity.model_id,digest);
+      if(identity.status!==expectedWeightIdentity.status)throw new Error("ROLE_QWEN_WEIGHT_STATE_MISMATCH");
       return result;
     });
   }});
