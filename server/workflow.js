@@ -1129,7 +1129,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const result=assertHorizontalStageComplete("patch_engineer",stage);
       out={content:JSON.stringify(result),validated_output:result,tool_loop:{observations:[],evidence_ids:refs,progress:null}};
     }else{
-      out=await callReadOnlyRole("patch_engineer",{system:"Patch Engineer. Candidate only. Read the original task and context from patch_packet.payload.requirement_contract.input; identical_input_fields maps exact duplicate fields to their original field. Prefer existing standard library or repository functions to custom code. Check every explicit requirement, including boundary cases and input mutation. If prior code failed, change the failing behavior, not metadata. Preserve the requirement contract; missing fields and semantic verification remain UNKNOWN. Never apply. JSON only.",user:JSON.stringify(patchCandidatePrompt(patchPacket,analysis.diagnosis))},patchToolRuntime,{baseEvidenceIds:refs,strictEvidenceRefs:true,runId});
+      out=await callReadOnlyRole("patch_engineer",{system:"Patch Engineer. Candidate only. Read the original task and context from patch_packet.payload.requirement_contract.input. Prefer existing standard library or repository functions to custom code. Check every explicit requirement, including boundary cases and input mutation. If prior code failed, change the failing behavior, not metadata. Preserve the requirement contract; missing fields and semantic verification remain UNKNOWN. Never apply. JSON only.",user:JSON.stringify(patchCandidatePrompt(patchPacket,analysis.diagnosis))},patchToolRuntime,{baseEvidenceIds:refs,strictEvidenceRefs:true,runId});
     }
     const candidateResult=roleOutput(out,"patch_engineer");
     assertPatchRequirements(patchPacket,{operations:candidateResult.operations||[],repositoryRevision:snapshotRepo(targetRepo),sourceHashes:patchPacketSource(targetRepo,selectedPaths).preconditionHashes,availableEvidenceIds:patchPacketEvidenceRefs(analysis)});
@@ -1935,7 +1935,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       try{
         // This benchmark isolates the Coder Patch Engineer; a failed functional check
         // must not trigger a 4B Diagnoser/Reviewer call or hide the original failure.
-        const out=await patchCandidate({runId,analysis,repo:cfg.repo,selectedPaths:cfg.selectedPaths,context:cfg.task,task:cfg.task},{allowMultiRoleRefix:false});
+        const out=await patchCandidate({runId,analysis,repo:cfg.repo,selectedPaths:cfg.selectedPaths,context:null,task:cfg.task},{allowMultiRoleRefix:false});
         const finishedAt=Date.now(),payload={state:"DONE",level:cfg.level,case_id:cfg.caseId,started_at:startedAt,finished_at:finishedAt,duration_ms:finishedAt-startedAt,error:null,candidate:out.candidate,patch_engineer_runtime:out.patch_engineer_runtime||null,candidate_verification:out.candidate_verification||null,candidate_qualified:out.candidate_verification?.status==="FINAL_VALID"};
         if(authority.durableEnabled?.())await setCursor(runId,WorkflowStepId.FINAL_ANALYSIS,StepPhase.DONE,{jobStatus:"DONE"});
         runtimeEvidence.write(runId,"codegen_benchmark",payload);backgroundErrors.delete(runId);return payload;

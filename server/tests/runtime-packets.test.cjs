@@ -106,18 +106,3 @@ test("P1-A candidate operations cannot bypass packet-level directory exclusions"
  assert.ok(Buffer.byteLength(JSON.stringify(view))<Buffer.byteLength(JSON.stringify({patch_packet:packet,diagnosis,context,task})));
  assert.throws(()=>patchCandidatePrompt({...packet,packet_digest:"0".repeat(64)},diagnosis),/PATCH_PACKET_DIGEST_MISMATCH/);
 });
-
- test("model view represents only exact repeated strings once; canonical bytes and distinct requirements remain intact",()=>{
- const {patchCandidatePrompt,assertPatchPacket}=require("../control/runtime-packets.js");
- const raw="full task including all acceptance conditions ".repeat(30);
- const packet=makePatchPacket({...patchInput(),requirementInput:{verbatim_request:raw,verbatim_task:raw,verbatim_context:raw,specification:null}});
- const before=JSON.stringify(packet),view=patchCandidatePrompt(packet,{statement:"failure"});
- assert.deepEqual(view.identical_input_fields,{verbatim_task:"verbatim_request",verbatim_context:"verbatim_request"});
- const original=packet.payload.requirement_contract.input;
- const reconstructed={...view.patch_packet.payload.requirement_contract.input};
- for(const [key,value] of Object.entries(view.identical_input_fields))reconstructed[key]=reconstructed[value];
- assert.deepEqual(reconstructed,original);assert.equal(JSON.stringify(packet),before);assertPatchPacket(packet);
- assert.ok(Buffer.byteLength(JSON.stringify(view))<Buffer.byteLength(JSON.stringify({patch_packet:packet,diagnosis:{statement:"failure"}})));
- const distinct=makePatchPacket({...patchInput(),requirementInput:{verbatim_request:raw,verbatim_task:raw,verbatim_context:{note:raw},specification:null}});
- const v=patchCandidatePrompt(distinct,{});assert.deepEqual(v.patch_packet.payload.requirement_contract.input.verbatim_context,{note:raw});
-});

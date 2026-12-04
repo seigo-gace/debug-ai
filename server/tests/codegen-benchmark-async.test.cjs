@@ -55,6 +55,11 @@ test("async codegen benchmark invokes patch engineer only and returns candidate 
     const patchRecord=f.runtimeEvidence.list(accepted.run_id,{types:["patch_candidate"],limit:1})[0];
     assert.equal(patchRecord.payload.patch_engineer_runtime.telemetry.queue_wait_ms_known_sum,7);
     assert.deepEqual(roles,["patch_engineer"]);
+    const packet=f.runtimeEvidence.list(accepted.run_id,{types:["patch_packet"],limit:1})[0].payload;
+    assert.equal(packet.payload.requirement_contract.input.verbatim_request,"Implement s01 exactly.");
+    assert.equal(packet.payload.requirement_contract.input.verbatim_task,"Implement s01 exactly.");
+    assert.equal(packet.payload.requirement_contract.input.verbatim_context,null);
+    require("../control/runtime-packets.js").assertPatchPacket(packet);
     assert.equal(f.authority.load(accepted.run_id).state,"WAITING_APPROVAL");
   }finally{f.cleanup();}
 });
