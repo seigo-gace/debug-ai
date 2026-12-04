@@ -12,7 +12,7 @@ test("role runtime budgets preserve model generation/context ceilings instead of
   assert.equal(assertRoleRuntimeBudgets(),true);
   for(const role of Object.keys(ROLE_RUNTIME_BUDGETS)){const budget=ROLE_RUNTIME_BUDGETS[role];assert.equal(budget.max_tokens,getModelOutputHardCeilingForRole(role));assert.equal(budget.output_policy,"MODEL_GENERATION_OR_CONTEXT_CEILING_THEN_RUNTIME_N_CTX_CLAMP");assert.match(budget.historical_refuted_rationale,/\[(?:REFUTED|SUPERSEDED)\]/);assert.equal(budget.max_tool_rounds,3);assert.equal(budget.max_tool_calls,8);assert.equal(budget.qualification,"SOURCE_REQUALIFICATION_REQUIRED");}
   assert.equal(ROLE_RUNTIME_BUDGETS.code_scout.max_tokens,8192);assert.equal(ROLE_RUNTIME_BUDGETS.causal_scout.max_tokens,32768);assert.equal(ROLE_RUNTIME_BUDGETS.researcher.max_tokens,131072);assert.equal(ROLE_RUNTIME_BUDGETS.diagnoser.max_tokens,32768);assert.equal(ROLE_RUNTIME_BUDGETS.patch_engineer.max_tokens,8192);assert.equal(ROLE_RUNTIME_BUDGETS.local_reviewer.max_tokens,262144);
-  assert.equal(ROLE_RUNTIME_BUDGETS.code_scout.turn_timeout_ms,600000);assert.equal(ROLE_RUNTIME_BUDGETS.patch_engineer.turn_timeout_ms,360000);
+  assert.equal(ROLE_RUNTIME_BUDGETS.code_scout.turn_timeout_ms,600000);assert.equal(ROLE_RUNTIME_BUDGETS.patch_engineer.turn_timeout_ms,600000);
 });
 
 test("effective timeout is bounded by role override and remaining aggregate deadline",()=>{const now=1000000;assert.equal(resolveEffectiveTimeoutMs("researcher",600000,{timeoutMsOverride:600000,now}),600000);assert.equal(resolveEffectiveTimeoutMs("researcher",600000,{timeoutMsOverride:600000,deadlineAt:now+90000,now}),90000);assert.throws(()=>resolveEffectiveTimeoutMs("researcher",600000,{timeoutMsOverride:600000,deadlineAt:now,now}),/AI Core role wall-time budget exhausted/);});
@@ -98,3 +98,5 @@ test("G3 tool-loop opt-in rejects unsupported qualified ID without resetting no-
     progressQualification:{verify:()=>false},
   }),/ROLE_TOOL_NO_PROGRESS:code_scout:PROGRESS_DELTA_0/);
 });
+
+ test("Patch Engineer has the established role turn ceiling without increasing the aggregate budget",()=>{const b=ROLE_RUNTIME_BUDGETS.patch_engineer;assert.equal(b.turn_timeout_ms,600000);assert.equal(b.tool_loop_wall_ms,1200000);assert.equal(b.max_tokens,8192);assert.equal(resolveEffectiveTimeoutMs("patch_engineer",600000,{timeoutMsOverride:b.turn_timeout_ms,now:1000,deadlineAt:301000}),300000);});

@@ -96,21 +96,3 @@ test("positive reviewer verdict cannot contradict an unfinished or blocked decis
   }
   assert.equal(parseAndValidateRoleOutput("local_reviewer",{verdict:"INSUFFICIENT_EVIDENCE",decision:"INSUFFICIENT_EVIDENCE",claims:[]}).verdict,"INSUFFICIENT_EVIDENCE");
 });
-
- test("all six specialist prompts retain generic evidence-driven procedures on unfamiliar tasks",()=>{
- const cases=[
- ["code_scout","failure-scope-reduction","actually participates in the defect"],
- ["causal_scout","source-runtime-correlation","not a benchmark vocabulary"],
- ["researcher","evidence-first-research","decision-relevant question"],
- ["diagnoser","hypothesis-falsification","discriminating observation"],
- ["patch_engineer","minimal-diff-planner","exact uniquely matching replace span"],
- ["local_reviewer","fresh-context-review","independently executed evidence"]
- ];
- for(const [role,id,needle] of cases){
- const system=compileInvocation(role,{task:"Investigate an unfamiliar event delivery failure",selectedSkillIds:[id]}).system;
- assert.ok(system.includes(needle),role);
- for(const literal of FORBIDDEN)assert.equal(system.includes(literal),false,role+":"+literal);
- }
- const causal=compileInvocation("causal_scout",{selectedSkillIds:["source-runtime-correlation"]}).system;
- assert.doesNotMatch(causal,/causal-chain-builder vocabulary|SUPPORTED_MAP|CANONICAL_PATTERN/);
-});

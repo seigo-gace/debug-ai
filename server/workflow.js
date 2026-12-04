@@ -32,7 +32,7 @@ const {ROLE_CONTRACT_VERSION}=require("./control/role-contracts.js");
 const {normalizeResearchRoles,assertExecutionRouteBinding,makeDurableAnalysisInput,loadDurableAnalysisInput,normalizeChatOrigin,normalizeAnalysisInput}=require("./control/durable-workflow-input.js");
 const {makeDurableWorkflowStage,loadDurableWorkflowStage,localStageBinding,reusableLocalStage}=require("./control/durable-workflow-stage.js");
 const {buildCompletionGateInput,evaluateCompletionGate}=require("./control/completion-gate.js");
-const {makePatchPacket,makeReviewPacket,publicReviewPacketSummary,assertPatchRequirements}=require("./control/runtime-packets.js");
+const {makePatchPacket,makeReviewPacket,publicReviewPacketSummary,assertPatchRequirements,patchCandidatePrompt}=require("./control/runtime-packets.js");
 const {scrub}=require("./runtime-evidence.js");
 const {observeAiCalls,observeToolCalls}=require("./control/run-observation-context.js");
 const {repositorySnapshotId,sourceTreeSnapshotId}=require("./control/repository-snapshot.js");
@@ -1128,7 +1128,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const result=assertHorizontalStageComplete("patch_engineer",stage);
       out={content:JSON.stringify(result),validated_output:result,tool_loop:{observations:[],evidence_ids:refs,progress:null}};
     }else{
-      out=await callReadOnlyRole("patch_engineer",{system:"Patch Engineer. Candidate only. Preserve the packet requirement contract; missing fields and semantic verification remain UNKNOWN. Never apply. JSON only.",user:JSON.stringify({patch_packet:patchPacket,diagnosis:analysis.diagnosis,context:patchPacket.payload.requirement_contract.input.verbatim_context,task:patchPacket.payload.requirement_contract.input.verbatim_task})},patchToolRuntime,{baseEvidenceIds:refs,strictEvidenceRefs:true,runId});
+      out=await callReadOnlyRole("patch_engineer",{system:"Patch Engineer. Candidate only. Read the original task and context from patch_packet.payload.requirement_contract.input. Preserve that requirement contract; missing fields and semantic verification remain UNKNOWN. Never apply. JSON only.",user:JSON.stringify(patchCandidatePrompt(patchPacket,analysis.diagnosis))},patchToolRuntime,{baseEvidenceIds:refs,strictEvidenceRefs:true,runId});
     }
     const candidateResult=roleOutput(out,"patch_engineer");
     assertPatchRequirements(patchPacket,{operations:candidateResult.operations||[],repositoryRevision:snapshotRepo(targetRepo),sourceHashes:patchPacketSource(targetRepo,selectedPaths).preconditionHashes,availableEvidenceIds:patchPacketEvidenceRefs(analysis)});

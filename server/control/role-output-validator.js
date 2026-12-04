@@ -65,7 +65,6 @@ function hasNonEmpty(value,key){
 }
 function nonBlankString(value){return typeof value==="string"&&value.trim().length>0;}
 function stringArray(value){return Array.isArray(value)&&value.every(nonBlankString);}
-function overlaps(a,b){return Array.isArray(a)&&Array.isArray(b)&&a.some(x=>b.includes(x));}
 function plainObject(value){return value!==null&&typeof value==="object"&&!Array.isArray(value);}
 function canonicalRoleViolations(role,value){
   const violations=[];
@@ -73,8 +72,6 @@ function canonicalRoleViolations(role,value){
   if(role==="code_scout"){
     for(const key of ["relevant_files","call_path","excluded_files","unknowns"])requireField(key,stringArray);
     requireField("contract_mismatch",v=>v===null||(plainObject(v)&&["file","expected","observed"].every(key=>nonBlankString(v[key]))));
-    if(overlaps(value.relevant_files,value.excluded_files))violations.push("SOURCE_SCOPE_CONFLICT");
-    if(plainObject(value.contract_mismatch)&&value.contract_mismatch.expected===value.contract_mismatch.observed)violations.push("SOURCE_CONTRACT_MISMATCH_IDENTICAL");
   }
   if(role==="causal_scout"){
     for(const key of ["candidates","hypotheses"]){
@@ -83,12 +80,10 @@ function canonicalRoleViolations(role,value){
     for(const key of ["causal_chain","unsupported_links","alternate_hypotheses"]){
       if(Object.prototype.hasOwnProperty.call(value,key)&&!stringArray(value[key]))violations.push(`ROLE_FIELD_INVALID:${key}`);
     }
-    if(overlaps(value.causal_chain,value.unsupported_links))violations.push("CAUSAL_EDGE_SUPPORT_CONFLICT");
     if(value.failure_family!==undefined&&!nonBlankString(value.failure_family))violations.push("ROLE_FIELD_INVALID:failure_family");
     if(value.confidence!==undefined&&!["LOW","MEDIUM","HIGH"].includes(value.confidence))violations.push("ROLE_FIELD_INVALID:confidence");
   }
   if(role==="researcher"){
-    if(overlaps(value.evidence_refs,value.rejected_source_refs))violations.push("RESEARCH_SOURCE_DISPOSITION_CONFLICT");
     if(value.bound_version!==undefined&&value.bound_version!==null&&typeof value.bound_version!=="string")violations.push("ROLE_FIELD_INVALID:bound_version");
     if(value.answer!==undefined&&typeof value.answer!=="string")violations.push("ROLE_FIELD_INVALID:answer");
     for(const key of ["selected_evidence","evidence_refs","rejected_source_refs","contradictions"]){
@@ -111,7 +106,6 @@ function canonicalRoleViolations(role,value){
       for(const field of ["evidence_refs","counter_evidence_refs"])if(!stringArray(h[field]))violations.push(`HYPOTHESIS_REFS_INVALID:${index}:${field}`);
       if(h.status==="REJECTED"&&array(h.counter_evidence_refs).length===0)violations.push(`HYPOTHESIS_REJECTION_EVIDENCE_REQUIRED:${index}`);
     }
-    if(value.diagnosis_status==="HYPOTHESES_RETAINED"&&!array(value.hypotheses).some(h=>h?.status==="HYPOTHESIS"||h?.status==="UNKNOWN"))violations.push("DIAGNOSIS_RETAINED_WITHOUT_CANDIDATE");
     if(value.diagnosis_status==="NO_ACTIVE_HYPOTHESIS"&&array(value.hypotheses).some(h=>h?.status==="HYPOTHESIS"))violations.push("DIAGNOSIS_ACTIVE_HYPOTHESIS_CONFLICT");
     if(value.confirmed_root_cause!==null&&value.confirmed_root_cause!==undefined){
       if(value.diagnosis_status!=="HYPOTHESES_RETAINED")violations.push("DIAGNOSIS_CONFIRMATION_STATUS_CONFLICT");

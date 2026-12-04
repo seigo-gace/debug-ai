@@ -11,12 +11,3 @@ test("fixed output protocol precedes dynamic skills and task policy",()=>{
  const prefix=s=>s.split("SKILL_SELECTION=")[0];
  assert.equal(prefix(a),prefix(b));assert.match(prefix(a),/OUTPUT_FIELDS=/);
 });
- test("candidate review skills do not demand post-application completion evidence",()=>{
- const selectedSkillIds=["fresh-context-review","claim-evidence-review","overclaim-false-completion-review","regression-review"];
- for(const outputEnvelope of [null,"ROLE_WORK_ITEM_V1"]){
- const p=compileInvocation("local_reviewer",{extraSystem:"REVIEW_PHASE=ISOLATED_CANDIDATE\nReview the candidate.",selectedSkillIds,outputEnvelope}).system;
- assert.match(p,/PASS concerns candidate qualification only/);
- assert.match(p,/later application and final regression gates remain separate/i);
- assert.doesNotMatch(p,/Reject completion when an executed regression|Return completion support only when required executed checks/);
- }
-});

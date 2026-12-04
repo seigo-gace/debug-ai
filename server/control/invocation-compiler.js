@@ -98,12 +98,6 @@ const HYPOTHESIS_SKILL_PROCEDURES=Object.freeze({
   "overclaim-false-completion-review":"Reject unsupported causal claims; do not infer that the hypothesis is false merely because a candidate has not yet been generated or retested.",
   "regression-review":"Identify relevant counterexamples or invariants that the proposed diagnosis must explain. Later repair regression coverage is outside this hypothesis review."
 });
-const CANDIDATE_SKILL_PROCEDURES=Object.freeze({
-  "fresh-context-review":"Reconstruct the exact isolated candidate, original behavior, source revision and independently executed candidate checks. PASS concerns candidate qualification only, not application or final completion.",
-  "claim-evidence-review":"Bind causal and candidate claims to admitted source, diff and executed isolated-check evidence; distinguish missing evidence from executed failure.",
-  "overclaim-false-completion-review":"Reject unsupported claims of repair completion. Do not reject a qualified isolated candidate merely because application and post-application checks have not yet occurred.",
-  "regression-review":"Check the exact candidate against required isolated regression checks and affected invariants. Report missing candidate coverage; later application and final regression gates remain separate."
-});
 function compactSkill(s){const procedure=compileProductionSkillProcedure(s.id);return `${s.id}: ${s.purpose} | evidence=${s.evidence_required.join(",")||"none"} | stop=${s.stop_conditions.join(",")}${procedure?` | procedure=${procedure}`:""}`;}
 const WORK_ITEM_ENVELOPE="ROLE_WORK_ITEM_V1";
 // Existing status protocol, expressed with llama.cpp's public JSON Schema
@@ -135,7 +129,7 @@ function compileInvocation(role,{task="",extraSystem="",maxSkills=null,selectedS
   if(horizontal)lines.unshift(WORK_ITEM_PROTOCOL);
   if(role!=="causal_scout")lines.push("SEARCH_COVERAGE=source.search integrity.search_coverage (also summarized in evidence projections) records the bounded search scope, inspected files, limits, truncation and read failures. Zero hits do not prove repository-wide absence. COMPLETE_WITHIN_SEARCH_SCOPE is not proof outside that scope; missing coverage remains UNKNOWN.");
   if(ROLE_OUTPUT_PROTOCOL[role])lines.push(horizontal?`COMPLETE_RESULT_ONLY: ${ROLE_OUTPUT_PROTOCOL[role]}`:ROLE_OUTPUT_PROTOCOL[role]);if(horizontal)lines.push("FINAL_FORMAT_CHECK=The top-level object MUST have status. Put all canonical role fields inside result for COMPLETE, not beside status. Do not invent evidence or bypass the progress/final validators.");
-  lines.push(`SKILL_SELECTION=${resolved.mode}`,`SELECTED_SKILLS=${skills.map(s=>hypothesisReview&&Object.hasOwn(HYPOTHESIS_SKILL_PROCEDURES,s.id)?`${s.id}: ${HYPOTHESIS_SKILL_PROCEDURES[s.id]}`:candidateReview&&Object.hasOwn(CANDIDATE_SKILL_PROCEDURES,s.id)?`${s.id}: ${CANDIDATE_SKILL_PROCEDURES[s.id]}`:compactSkill(s)).join(" || ")}`);
+  lines.push(`SKILL_SELECTION=${resolved.mode}`,`SELECTED_SKILLS=${skills.map(s=>hypothesisReview&&Object.hasOwn(HYPOTHESIS_SKILL_PROCEDURES,s.id)?`${s.id}: ${HYPOTHESIS_SKILL_PROCEDURES[s.id]}`:compactSkill(s)).join(" || ")}`);
   const taskPolicy=normalizeTaskSpecificPolicy(extraSystem);if(taskPolicy)lines.push(`TASK_SPECIFIC_POLICY=${taskPolicy}`);
   return Object.freeze({role,system:lines.join("\n"),selected_skill_ids:Object.freeze(skills.map(s=>s.id)),skill_selection_mode:resolved.mode,role_contract_version:c.version,output_schema:c.output_schema,guardrail_profile:c.guardrail_profile});
 }

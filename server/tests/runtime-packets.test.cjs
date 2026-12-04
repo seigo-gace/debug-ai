@@ -90,3 +90,19 @@ test("P1-A candidate operations cannot bypass packet-level directory exclusions"
   assert.throws(()=>assertPatchRequirements(packet,{operations:[{type:"replace",path:"src/private/../private/key.js",old:"x",new:"y"}]}),/REQUIREMENT_FORBIDDEN_PATH:src\/private\/key.js/);
   assert.doesNotThrow(()=>assertPatchRequirements(packet,{operations:[{type:"write",path:"src/private-tools/a.js",content:"x"}]}));
 });
+
+ test("candidate prompt supplies the full immutable packet once without duplicate task and context",()=>{
+ const {patchCandidatePrompt,assertPatchPacket}=require("../control/runtime-packets.js");
+ const task="repair exact boundary "+"x".repeat(1000),context="observed failure "+"y".repeat(1000);
+ const packet=makePatchPacket({...patchInput(),requirementInput:{verbatim_request:"repair",verbatim_task:task,verbatim_context:context,specification:null}});
+ const diagnosis={statement:"bound source defect"};
+ const before=JSON.stringify(packet),view=patchCandidatePrompt(packet,diagnosis);
+ assert.strictEqual(view.patch_packet,packet);
+ assert.deepEqual(view.diagnosis,diagnosis);
+ assert.equal(view.patch_packet.payload.requirement_contract.input.verbatim_task,task);
+ assert.equal(view.patch_packet.payload.requirement_contract.input.verbatim_context,context);
+ assert.equal(JSON.stringify(packet),before);
+ assert.equal(assertPatchPacket(packet),true);
+ assert.ok(Buffer.byteLength(JSON.stringify(view))<Buffer.byteLength(JSON.stringify({patch_packet:packet,diagnosis,context,task})));
+ assert.throws(()=>patchCandidatePrompt({...packet,packet_digest:"0".repeat(64)},diagnosis),/PATCH_PACKET_DIGEST_MISMATCH/);
+});
