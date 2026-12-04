@@ -285,6 +285,8 @@ test("Production Compose passes the explicit four-Gate opt-in without changing l
 test("real Gate error codes retain bounded upstream-reported identity for debugging without assuming DebugAI caused the failure",async()=>{
   for(const item of [
     {status:429,code:"ADMISSION_DEADLINE_EXPIRED",role:"code_scout",expectedGate:urls.coder},
+    {status:429,code:"MODEL_RESOURCE_LEASE_BUSY",role:"patch_engineer",expectedGate:urls.coder},
+    {status:429,code:"TRAINING_DISPATCH_PENDING",role:"code_scout",expectedGate:urls.coder},
     {status:429,code:"MODEL_CONCURRENCY_LIMIT",role:"causal_scout",expectedGate:urls.qwen3},
     {status:503,code:"ORPHANED_LEASE_RECOVERY_PENDING",role:"researcher",expectedGate:urls.granite},
     {status:503,code:"MODEL_START_TIMEOUT",role:"local_reviewer",expectedGate:urls.ministral},
@@ -398,4 +400,12 @@ test("local rejection retains exact bounded budget without retaining body or ret
   assert.equal(calls.length,1);
   assert.equal(observed.findLast(p=>p.phase==="FAILED").upstream_token_budget.input_tokens,2000);
   assert.doesNotMatch(JSON.stringify(observed),/PRIVATE_FIXTURE/);
+});
+
+test("confirmed training exclusion is never retried as transient model admission",async()=>{
+ for(const code of ["MODEL_RESOURCE_LEASE_BUSY","TRAINING_DISPATCH_PENDING"]){
+  let calls=0;const ai=createAiCoreAdapter({baseUrl:"http://127.0.0.1:18080",apiKey:"test",modelGateBaseUrls:urls,dispatchMode:"model_gates",fetchImpl:async()=>{calls++;return{ok:false,status:429,text:async()=>JSON.stringify({error:{code}})}}});
+  await assert.rejects(()=>ai.call("patch_engineer",{user:"candidate only"}),e=>e.code==="AI_CORE_HTTP"&&e.meta.upstream_reported_code===code);
+  assert.equal(calls,1);
+ }
 });
