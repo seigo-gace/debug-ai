@@ -1371,7 +1371,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     chatApprovalTails.set(runId,{key,promise:operation,accepted});
     try{return await operation;}catch(error){rejectAccepted(error);throw error;}finally{if(chatApprovalTails.get(runId)?.promise===operation)chatApprovalTails.delete(runId);}
   }
-  async function patchCandidate({runId,analysis,repo,selectedPaths,context,task}){
+  async function patchCandidate({runId,analysis,repo,selectedPaths,context,task},{allowMultiRoleRefix=true}={}){
     assertNotReadOnlyResearch(runId);
     analysis=boundChatPatchAnalysis(runId,analysis,repo);
     const verdict=analysis?.external_hypothesis_review?.json?.verdict||analysis?.local_hypothesis_review?.json?.verdict||analysis?.external_review?.verdict;
@@ -1394,7 +1394,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     let candidateVerification=generated.candidateVerification;
 
     let finalCandidate=candidate,preapprovalRefix=null;
-    if(candidateVerification.status==="FINAL_INVALID"&&candidateVerification.checks?.some(c=>c.status==="FAIL"&&c.executed===true)&&runtimeEvidence?.list&&runtimeEvidence?.write&&patchService?.create&&typeof externalReview?.hypothesis==="function"){
+    if(allowMultiRoleRefix&&candidateVerification.status==="FINAL_INVALID"&&candidateVerification.checks?.some(c=>c.status==="FAIL"&&c.executed===true)&&runtimeEvidence?.list&&runtimeEvidence?.write&&patchService?.create&&typeof externalReview?.hypothesis==="function"){
       if(runtimeEvidence.list(runId,{types:["preapproval_refix_attempt"],limit:128}).length===0){
         const failed=registerEvidenceList("LOCAL_RUNTIME",candidateVerification.checks.filter(c=>c.status==="FAIL"&&c.executed===true).map(reviewableVerificationCheck));
         const failedIds=evidenceIds(failed),admitted=mergeEvidenceIds(refs,failedIds);
@@ -1933,8 +1933,10 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const analysis={deterministic_verification:{status:"FINAL_VALID",checks:[]},evidence_gap:false,evidence_status:"FINAL_VALID",evidence_registry:{evidence_ids:[],tool_evidence_ids:[]},diagnosis:cfg.diagnosis,external_hypothesis_review:{json:{verdict:"PASS"}}};
     const promise=(async()=>{
       try{
-        const out=await patchCandidate({runId,analysis,repo:cfg.repo,selectedPaths:cfg.selectedPaths,context:cfg.task,task:cfg.task});
-        const finishedAt=Date.now(),payload={state:"DONE",level:cfg.level,case_id:cfg.caseId,started_at:startedAt,finished_at:finishedAt,duration_ms:finishedAt-startedAt,error:null,candidate:out.candidate,patch_engineer_runtime:out.patch_engineer_runtime||null};
+        // This benchmark isolates the Coder Patch Engineer; a failed functional check
+        // must not trigger a 4B Diagnoser/Reviewer call or hide the original failure.
+        const out=await patchCandidate({runId,analysis,repo:cfg.repo,selectedPaths:cfg.selectedPaths,context:cfg.task,task:cfg.task},{allowMultiRoleRefix:false});
+        const finishedAt=Date.now(),payload={state:"DONE",level:cfg.level,case_id:cfg.caseId,started_at:startedAt,finished_at:finishedAt,duration_ms:finishedAt-startedAt,error:null,candidate:out.candidate,patch_engineer_runtime:out.patch_engineer_runtime||null,candidate_verification:out.candidate_verification||null,candidate_qualified:out.candidate_verification?.status==="FINAL_VALID"};
         runtimeEvidence.write(runId,"codegen_benchmark",payload);backgroundErrors.delete(runId);return payload;
       }catch(error){
         const finishedAt=Date.now(),code=String(error?.code||error?.message||error).slice(0,240),payload={state:"FAILED",level:cfg.level,case_id:cfg.caseId,started_at:startedAt,finished_at:finishedAt,duration_ms:finishedAt-startedAt,error:code,candidate:null};
