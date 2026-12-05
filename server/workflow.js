@@ -758,8 +758,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           await logProgress(runId,peerRunning?peerStep:step,peerRunning?StepPhase.RUNNING:StepPhase.DONE);return out;
         }catch(error){scoutStates.set(role,StepPhase.BLOCKED);const invocation=invocationStatus(runId).find(item=>item.role===role&&item.started_at>=scoutStartedAt);error.meta={...error.meta,role,model:error.meta?.model||invocation?.model||null,invocation_id:error.meta?.invocation_id||invocation?.invocation_id||null};throw error;}
       }
-      // Preserve parallel Scout orchestration and the adapter's global single
-      // dispatch slot. Serialize only existing durable commits; settle both
+      // Preserve parallel Scout orchestration. The Qwen/Coder adapter owns
+      // separate physical-model queues. Serialize only existing durable commits; settle both
       // Scouts before recording failure so successful work is not lost and no
       // late callback can restore RUNNING after a terminal retry decision.
       const localFirst=initialScope.mode==="LOCAL_REPRODUCTION";

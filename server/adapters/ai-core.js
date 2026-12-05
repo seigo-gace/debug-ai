@@ -226,14 +226,19 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
   const endpoint=commandOnly?null:new URL("/v1/chat/completions",baseUrl).toString();
   const transport=dispatcher||new Agent({headersTimeout:timeoutMs+5000,bodyTimeout:timeoutMs+5000});
   let queueTail=Promise.resolve(),queueTailRole=null,queueDepth=0,openScoutPair=null;
-  const teachingLanes=new Map();
-  function reserveDispatch(role,options){
-    if(parallelTeaching){
-      const lane=role==="chat:qwen35"||role==="command:qwen35"||role==="command:qwen35_teaching"?"qwen35":role==="command:deepseek"?"deepseek":null;
-      if(!lane)throw new AiCoreError("TEACHING_PARALLEL_ROLE_INVALID","Unknown standalone teaching lane");
-      const prior=teachingLanes.get(lane);let resolve;
-      const entry={role,tail:new Promise(r=>{resolve=r;})};teachingLanes.set(lane,entry);
-      let released=false;return {previous:prior?.tail||Promise.resolve(),predecessorRole:prior?.role||null,release(){if(released)return;released=true;if(teachingLanes.get(lane)===entry)teachingLanes.delete(lane);resolve();}};
+  const modelLanes=new Map();
+  function reserveDispatch(role,options,internalMeta){
+    if(parallelTeaching||twoModel){
+      const model=twoModel?internalMeta.dispatchModel:role.startsWith("command:")||role.startsWith("chat:")?role.split(":")[1]:null;
+      // Physical model, not role label, owns the queue. The teaching alias
+      // shares Qwen's actual resource. Existing Gate admission still owns
+      // capacity and process lifecycle; no second model worker is created.
+      const lane=model==="qwen35_teaching"?"qwen35":model;
+      if(!["qwen35","coder","deepseek"].includes(lane)||parallelTeaching&&!["qwen35","deepseek"].includes(lane))
+        throw new AiCoreError("AI_CORE_MODEL_DISPATCH_LANE_INVALID","Unknown physical model lane");
+      const prior=modelLanes.get(lane);let resolve;
+      const entry={role,tail:new Promise(r=>{resolve=r;})};modelLanes.set(lane,entry);
+      let released=false;return {previous:prior?.tail||Promise.resolve(),predecessorRole:prior?.role||null,release(){if(released)return;released=true;if(modelLanes.get(lane)===entry)modelLanes.delete(lane);resolve();}};
     }
     const batch=typeof options.scoutBatchId==="string"&&options.scoutBatchId.length>0&&options.scoutBatchId.length<=128?options.scoutBatchId:null;
     const eligible=scoutPairDispatch&&batch!==null&&["code_scout","causal_scout"].includes(role);
@@ -406,7 +411,7 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
   async function queuedExecution(role,options={},internalMeta={}){
     if(options.signal!=null&&(typeof options.signal.aborted!=="boolean"||typeof options.signal.addEventListener!=="function"||typeof options.signal.removeEventListener!=="function"))
       throw new AiCoreError("AI_CORE_SIGNAL_INVALID","signal must be an AbortSignal",{role});
-    const queuedAt=Date.now(),{previous,predecessorRole,release}=reserveDispatch(role,options);
+    const queuedAt=Date.now(),{previous,predecessorRole,release}=reserveDispatch(role,options,internalMeta);
     internalMeta.observe?.({phase:"QUEUE",queue_predecessor_role:predecessorRole});
     const queueTimeoutMs=options.queueTimeoutMs===null||options.queueTimeoutMs===undefined?null:Number(options.queueTimeoutMs);
     if(queueTimeoutMs!==null&&(!Number.isFinite(queueTimeoutMs)||queueTimeoutMs<=0)){previous.finally(release);throw new AiCoreError("AI_CORE_QUEUE_TIMEOUT_INVALID","queueTimeoutMs must be a positive finite number",{role,queue_timeout_ms:options.queueTimeoutMs});}
@@ -509,13 +514,13 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
     // The existing queue and same Core admission own all model calls. A
     // candidate never joins the Scout pair or receives a fresh turn deadline.
     return queuedExecution("command:"+model,{...options,queueTimeoutMs:remaining,excludeQueueFromDeadline:false,scoutBatchId:null},{
-      executeCandidate:(_role,opts,meta)=>executeCommandModel({model,spec,options:opts,fetchImpl,apiKey,transport,timeoutMs,externalQualification:commandExternalQualification,queueWaitMs:meta.queueWaitMs})
+      dispatchModel:model,executeCandidate:(_role,opts,meta)=>executeCommandModel({model,spec,options:opts,fetchImpl,apiKey,transport,timeoutMs,externalQualification:commandExternalQualification,queueWaitMs:meta.queueWaitMs})
     });
   }
   async function callChatModel(options={}){
     const spec=candidateGates.qwen35;
     validateChat(spec,options);
-    return queuedExecution("chat:qwen35",{...options,queueTimeoutMs:options.deadlineAt-Date.now(),excludeQueueFromDeadline:false,scoutBatchId:null},{executeCandidate:(_role,opts,meta)=>executeChat({spec,options:opts,fetchImpl,apiKey,transport,timeoutMs,queueWaitMs:meta.queueWaitMs,chatMode:opts.chatMode})});
+    return queuedExecution("chat:qwen35",{...options,queueTimeoutMs:options.deadlineAt-Date.now(),excludeQueueFromDeadline:false,scoutBatchId:null},{dispatchModel:"qwen35",executeCandidate:(_role,opts,meta)=>executeChat({spec,options:opts,fetchImpl,apiKey,transport,timeoutMs,queueWaitMs:meta.queueWaitMs,chatMode:opts.chatMode})});
   }
   async function call(role,options={}){if(commandOnly)throw new AiCoreError("COMMAND_ONLY_ROLE_NOT_ADMITTED","Standalone command mode does not call specialist models");if(twoModel)return callRoleModel(role,require("../roles.js").executionModelForRole(role,"QWEN_CODER"),options);return queuedCall(role,options);}
   // Opt-in role routing: same role compiler, shared queue and evidence contracts.
@@ -524,13 +529,13 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
     if(model==="legacy"){if(twoModel)throw new AiCoreError("LEGACY_ROLE_PROFILE_RETIRED","Use a new QWEN_CODER run; do not alter historical execution binding");return call(role,options);}
     if(dispatchMode!=="model_gates")throw new AiCoreError("ROLE_MODEL_ROUTE_NOT_ADMITTED","Role switching requires existing model Gates");
     if(model==="coder"){
-      return queuedCall(role,{...options,scoutBatchId:null},{roleBackend:"coder",selectedModel:ROLES.code_scout.backend_model});
+      return queuedCall(role,{...options,scoutBatchId:null},{dispatchModel:"coder",roleBackend:"coder",selectedModel:ROLES.code_scout.backend_model});
     }
     if(!["qwen35","qwen35_teaching"].includes(model)||!candidateGates[model])
       throw new AiCoreError("ROLE_MODEL_NOT_ADMITTED","Only configured local role models are admitted");
     const spec=candidateGates[model];
     return queuedCall(role,{...options,scoutBatchId:null},{
-      selectedModel:spec.model_id,
+      dispatchModel:model,selectedModel:spec.model_id,
       executeCandidate:async(id,opts,meta)=>{
         const budget=resolveEffectiveMaxTokens(id,opts.maxTokens??1024,{runtimeContextTokens:spec.runtime_context_tokens,requireRuntimeContextQualification:true});
         if((opts.responseFormat!==undefined&&opts.responseFormat!=="json_object")||(opts.temperature!==undefined&&opts.temperature!==0)||opts.topP!=null||opts.topK!=null||(opts.thinkingOverride!==undefined&&typeof opts.thinkingOverride!=="boolean"))throw new AiCoreError("ROLE_MODEL_OPTIONS_NOT_QUALIFIED","Candidate Gate does not support requested role options");

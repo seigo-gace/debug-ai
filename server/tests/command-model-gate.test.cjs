@@ -284,3 +284,29 @@ test("existing Qwen work-item protocol reuses native JSON Schema, without restri
   assert.deepEqual(calls[1].response_format,{type:"json_object"});
   await assert.rejects(()=>a.callCommandModel("qwen35",{...opts(),outputEnvelope:"untrusted"}),e=>e.code==="COMMAND_GATE_OUTPUT_ENVELOPE_INVALID");
 });
+
+test("two-model specialist profile uses both physical cores independently; same model and aliases serialize",async()=>{
+ const events=[],held=new Map(),tick=()=>new Promise(r=>setImmediate(r));
+ const ai=createAiCoreAdapter({baseUrl:"http://127.0.0.1:18080",apiKey:"synthetic-auth-example",dispatchMode:"model_gates",
+  modelGateBaseUrls:{coder:existing.coder},commandModelGates:candidate,runtimeContextTokens:8192,
+  fetchImpl:async(url,o)=>{
+   if(o.method==="GET")return identity(QWEN_MODEL);
+   const msg=JSON.parse(o.body).messages[1].content;events.push("start:"+msg);
+   await new Promise(r=>held.set(msg,r));
+   return url.startsWith(existing.coder)?json({choices:[{finish_reason:"stop",message:{content:'{"ok":true}'}}]}):answer(QWEN_MODEL);
+  }});
+ assert.equal(ai.active_role_profile,"QWEN_CODER");
+ const coder=ai.call("code_scout",{user:"coder-one"});
+ const qwen=ai.call("causal_scout",{user:"qwen-one"});
+ const coderNext=ai.call("patch_engineer",{user:"coder-two"});
+ const qwenNext=ai.call("diagnoser",{user:"qwen-two"});
+ for(let i=0;i<10&&events.length<2;i++)await tick();
+ assert.deepEqual(new Set(events),new Set(["start:coder-one","start:qwen-one"]));
+ held.get("coder-one")();await coder;
+ for(let i=0;i<10&&!held.has("coder-two");i++)await tick();
+ assert.ok(held.has("coder-two"));assert.equal(held.has("qwen-two"),false);
+ held.get("coder-two")();await coderNext;
+ held.get("qwen-one")();await qwen;
+ for(let i=0;i<10&&!held.has("qwen-two");i++)await tick();
+ assert.ok(held.has("qwen-two"));held.get("qwen-two")();await qwenNext;
+});

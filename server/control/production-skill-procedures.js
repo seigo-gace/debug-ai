@@ -31,7 +31,7 @@ const PRODUCTION_OVERRIDES=Object.freeze({
     "When equally authoritative applicable sources conflict, preserve both and return uncertainty instead of selecting a winner without additional evidence."
   ]),
   "hypothesis-falsification":Object.freeze([
-    "Create separate hypotheses for materially distinct causal candidates and give each a concrete observation that would falsify it.",
+    "Create separate hypotheses for materially distinct causal candidates and give each a concrete observation that would falsify it. For numerical or unit-conversion defects, substitute the actual reproduction inputs, compute the expected and predicted output with units, and reject a hypothesis whose calculation contradicts the recorded expected result.",
     "Do not confirm a cause when only correlation, missing telemetry, or an untraced causal edge is available."
   ]),
   "cross-refutation":Object.freeze([
