@@ -7,6 +7,21 @@ const ROLES=Object.freeze({
   patch_engineer:Object.freeze({name:"Patch Engineer",alias:"debugai/patch-engineer",authority_model:"Qwen2.5-Coder 7B",backend_model:"coder//models/qwen2.5-coder-7b-instruct-q4_k_m.gguf",thinking:null,phase:"patch",external:false}),
   local_reviewer:Object.freeze({name:"Local Reviewer",alias:"debugai/local-reviewer",authority_model:"Ministral 3 8B Reasoning",backend_model:"ministral//models/Ministral-3-8B-Reasoning-2512-Q4_K_M.gguf",thinking:null,phase:"review",external:false}),
 });
+// Explicit new route; the original role identities and legacy models are unchanged.
+const ROLE_EXECUTION_PROFILES=Object.freeze({QWEN_CODER:Object.freeze({
+  code_scout:"coder",causal_scout:"qwen35",researcher:"qwen35",
+  diagnoser:"qwen35",patch_engineer:"coder",local_reviewer:"qwen35"
+})});
+function normalizeExecutionProfile(value=null){
+  if(value===null||value===undefined)return null;
+  if(typeof value!=="string"||!Object.hasOwn(ROLE_EXECUTION_PROFILES,value))throw new Error("ROLE_EXECUTION_PROFILE_INVALID");
+  return value;
+}
+function executionModelForRole(role,profile=null){
+  if(!Object.hasOwn(ROLES,role))throw new Error("ROLE_NOT_ALLOWED");
+  const selected=normalizeExecutionProfile(profile);
+  return selected?ROLE_EXECUTION_PROFILES[selected][role]:"legacy";
+}
 const EXTERNAL_REVIEW_POINTS=Object.freeze(["hypothesis","final"]);
 function assertRoleContract(){
   const keys=Object.keys(ROLES);
@@ -16,4 +31,4 @@ function assertRoleContract(){
   if(EXTERNAL_REVIEW_POINTS.join(",")!=="hypothesis,final") throw new Error("EXTERNAL_REVIEW_BOUNDARY_INVALID");
   return true;
 }
-module.exports={ROLES,EXTERNAL_REVIEW_POINTS,assertRoleContract};
+module.exports={ROLES,ROLE_EXECUTION_PROFILES,normalizeExecutionProfile,executionModelForRole,EXTERNAL_REVIEW_POINTS,assertRoleContract};

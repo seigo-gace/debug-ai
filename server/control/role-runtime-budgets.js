@@ -42,8 +42,9 @@ const ROLE_RUNTIME_BUDGETS=Object.freeze({
     historicalRefutedRationale:"[REFUTED] DebugAI real analyze 2026-09-28; Qwen3 thinking prompt processing exceeded the recovered four-minute budget -> max_tokens=800"
   }),
   patch_engineer:budget("patch_engineer",{
-    turnTimeoutMs:360000,
-    historicalRefutedRationale:"[SUPERSEDED] DebugAI r25 exact authority 2026-09-24 -> max_tokens=2048"
+    // L3/L4 actual candidate generation aborted at 360 s with zero response bytes.
+    // Use the existing 600 s role ceiling; retain the 1200 s aggregate wall budget.
+    historicalRefutedRationale:"[SUPERSEDED] DebugAI r25 exact authority 2026-09-24 -> max_tokens=2048; 2026-12-04 L3/L4 360 s candidate deadline aborted before response"
   }),
   local_reviewer:budget("local_reviewer",{
     historicalRefutedRationale:"[SUPERSEDED] Contabo real Local Reviewer benchmark 2026-09-27 retained max_tokens=1024; that run qualifies its historical path, not a universal output ceiling"

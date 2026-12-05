@@ -23,3 +23,48 @@ test("durable workflow stage restores only the expected integrity-bound stage",(
   const corrupt=structuredClone(made.record);corrupt.payload.value=43;
   assert.throws(()=>loadDurableWorkflowStage({authority:authorityFor(corrupt),recordPath:made.path,expectedKey:"research_context"}),/DURABLE_STAGE_DIGEST_MISMATCH/);
 });
+
+test("Qwen Coder execution profile persists in the immutable analysis input without altering the legacy shape",()=>{
+  const {executionModelForRole,ROLES}=require("../roles.js");
+  const legacy=makeDurableAnalysisInput({runId:"run_legacy",rawRequest:"inspect"});
+  assert.equal(Object.hasOwn(legacy.payload,"execution_profile"),false);
+  for(const role of Object.keys(ROLES))assert.equal(executionModelForRole(role),"legacy");
+  const made=makeDurableAnalysisInput({runId:"run_new",rawRequest:"inspect",executionProfile:"QWEN_CODER"});
+  const restored=loadDurableAnalysisInput({authority:authorityFor(made.record),recordPath:made.path});
+  assert.equal(restored.payload.execution_profile,"QWEN_CODER");
+  assert.deepEqual(Object.fromEntries(Object.keys(ROLES).map(role=>[role,executionModelForRole(role,restored.payload.execution_profile)])),{
+    code_scout:"coder",causal_scout:"qwen35",researcher:"qwen35",diagnoser:"qwen35",patch_engineer:"coder",local_reviewer:"qwen35"
+  });
+  assert.throws(()=>makeDurableAnalysisInput({runId:"run_invalid",executionProfile:"deepseek"}),/ROLE_EXECUTION_PROFILE_INVALID/);
+  const corrupt=structuredClone(made.record);delete corrupt.payload.execution_profile;
+  assert.throws(()=>loadDurableAnalysisInput({authority:authorityFor(corrupt),recordPath:made.path}),/DURABLE_ANALYSIS_INPUT_DIGEST_MISMATCH/);
+});
+
+test("execution route pin persists, rejects changed and missing bindings, preserves legacy",()=>{
+  const {assertExecutionRouteBinding}=require("../control/durable-workflow-input.js");
+  const pin="a".repeat(64);
+  const made=makeDurableAnalysisInput({runId:"route-pin",rawRequest:"inspect",executionProfile:"QWEN_CODER",executionRouteBinding:pin});
+  const restored=loadDurableAnalysisInput({authority:authorityFor(made.record),recordPath:made.path});
+  assert.equal(restored.payload.execution_route_binding,pin);
+  assert.equal(assertExecutionRouteBinding(restored.payload,pin),pin);
+  assert.throws(()=>assertExecutionRouteBinding(restored.payload,"b".repeat(64)),/ROLE_EXECUTION_ROUTE_MISMATCH/);
+  assert.throws(()=>assertExecutionRouteBinding({execution_profile:"QWEN_CODER"},pin),/ROLE_EXECUTION_ROUTE_UNPINNED/);
+  assert.equal(assertExecutionRouteBinding({},null),null);
+  assert.throws(()=>makeDurableAnalysisInput({runId:"invalid",executionRouteBinding:pin}),/ROLE_EXECUTION_ROUTE_BINDING_INVALID/);
+  assert.throws(()=>makeDurableAnalysisInput({runId:"invalid",executionProfile:"QWEN_CODER",executionRouteBinding:"not-a-hash"}),/ROLE_EXECUTION_ROUTE_BINDING_INVALID/);
+  const corrupt=structuredClone(made.record);corrupt.payload.execution_route_binding="b".repeat(64);
+  assert.throws(()=>loadDurableAnalysisInput({authority:authorityFor(corrupt),recordPath:made.path}),/DURABLE_ANALYSIS_INPUT_DIGEST_MISMATCH/);
+});
+
+test("read-only research selection is canonical, durable, and cannot authorize a mutating role",()=>{
+  const {normalizeAnalysisInput,makeDurableAnalysisInput,loadDurableAnalysisInput}=require("../control/durable-workflow-input.js");
+  const crypto=require("node:crypto"),opts={rawRequest:"inspect",executionProfile:"QWEN_CODER",executionRouteBinding:"a".repeat(64),chatOrigin:{chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()}};
+  const made=makeDurableAnalysisInput({...opts,runId:"read-only",researchRoles:["researcher","code_scout"]});
+  const loaded=loadDurableAnalysisInput({authority:{readDurableRecord:()=>made.record},recordPath:made.path});
+  assert.deepEqual(loaded.payload.research_roles,["code_scout","researcher"]);
+  const all=makeDurableAnalysisInput({...opts,runId:"read-only-all",researchRoles:["researcher","causal_scout","code_scout"]});
+  assert.deepEqual(loadDurableAnalysisInput({authority:{readDurableRecord:()=>all.record},recordPath:all.path}).payload.research_roles,["code_scout","causal_scout","researcher"]);
+  for(const roles of [[],["patch_engineer"],["researcher","researcher"],["diagnoser"],["causal_scout","local_reviewer"],["causal_scout","patch_engineer"]])assert.throws(()=>normalizeAnalysisInput({...opts,researchRoles:roles}),/READ_ONLY_ROLE_SELECTION_INVALID/);
+  assert.throws(()=>normalizeAnalysisInput({...opts,researchRoles:["researcher"],chatOrigin:null}),/READ_ONLY_ROLE_SELECTION_NOT_ADMITTED/);
+  assert.throws(()=>normalizeAnalysisInput({...opts,researchRoles:["researcher"],failure:{message:"failure"}}),/READ_ONLY_ROLE_SELECTION_NOT_ADMITTED/);
+});

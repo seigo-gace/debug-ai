@@ -91,6 +91,14 @@ function makePatchPacket({runId,diagnosisRef,repositoryRevision,paths=[],sourceE
   return freezePacket(payload.requirement_contract?"debugai.patch-packet/v2":"debugai.patch-packet/v1",payload);
 }
 
+// Model-facing view only: exact task and context already occur in the
+// immutable requirement contract. Do not repeat them or alter packet bytes.
+function patchCandidatePrompt(packet,diagnosis){
+  assertPatchPacket(packet);
+  if(packet.schema!=="debugai.patch-packet/v2")throw new Error("REQUIREMENT_CONTRACT_REQUIRED");
+  return {patch_packet:packet,diagnosis};
+}
+
 function makeReviewPacket({candidateRef,applyReceiptRef,repositoryRevision,changedPaths=[],diff="",prePostHashes={},executedTests=[],testResults=[],invariants=[],evidenceRefs=[]}={}){
   const payload={
     candidate_ref:nonEmpty(candidateRef,"REVIEW_PACKET_CANDIDATE_REF"),
@@ -125,4 +133,4 @@ function publicReviewPacketSummary(packet,{localVerdict="UNKNOWN"}={}){
   });
 }
 
-module.exports={REVIEW_EXCLUDED_FIELDS,makePatchPacket,makeReviewPacket,publicReviewPacketSummary,assertPatchPacket,assertPatchRequirements};
+module.exports={REVIEW_EXCLUDED_FIELDS,makePatchPacket,makeReviewPacket,publicReviewPacketSummary,assertPatchPacket,assertPatchRequirements,patchCandidatePrompt};

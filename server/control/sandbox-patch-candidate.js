@@ -36,4 +36,9 @@ function preparePatchCandidateSandboxJob({patchCandidate,jobRoot,action,args={},
  const job=prepareSandboxJob({sourceRepo:patchCandidate.repo,jobRoot,action,args,timeoutMs,requiredPaths,candidate:{...candidate,patch_candidate_ref:{id:patchCandidate.id,candidate_hash:patchCandidate.candidate_hash}}});
  return {job,patch_candidate_ref:{id:patchCandidate.id,candidate_hash:patchCandidate.candidate_hash,integrity_verified:true},candidate_manifest_digest:job.request.candidate_snapshot?.manifest?.digest||null};
 }
-module.exports={isolatedOperations,preparePatchCandidateSandboxJob};
+function sameIsolatedChange(a,b){
+ if(a.repo!==b.repo)return false;
+ const normalized=c=>isolatedOperations(c).operations.slice().sort((x,y)=>x.path<y.path?-1:x.path>y.path?1:0);
+ return JSON.stringify(normalized(a))===JSON.stringify(normalized(b));
+}
+module.exports={isolatedOperations,preparePatchCandidateSandboxJob,sameIsolatedChange};

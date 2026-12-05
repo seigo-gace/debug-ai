@@ -37,7 +37,16 @@ function scrub(value) {
       const out = {};
       for (const [key, item] of Object.entries(current)) {
         const sensitive = (SECRET_FIELD.test(key) && !isPublicTelemetryMetric(current, key, item)) || PRIVATE_REASONING_FIELD.test(key);
-        const safeValue = sensitive ? "[REDACTED]" : visit(item);
+        // Only a schema-bound, validated numeric local capacity envelope is
+        // public telemetry. Keep arbitrary token-named values redacted.
+        const budget = key === "upstream_token_budget" &&
+          current.schema === "debugai.ai-invocation/v1" &&
+          current.phase === "FAILED" && current.dispatch_mode === "model_gates" &&
+          Number.isInteger(current.upstream_http_status) &&
+          current.upstream_http_status >= 400 && current.upstream_http_status <= 599
+          ? require("./adapters/chat-model-gate.js").validateReportedTokenBudget(item,current.upstream_reported_code)
+          : null;
+        const safeValue = budget !== null ? budget : sensitive ? "[REDACTED]" : visit(item);
         Object.defineProperty(out, String(key), { enumerable: true, configurable: true, writable: true, value: safeValue });
       }
       return out;

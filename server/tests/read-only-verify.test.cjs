@@ -19,12 +19,12 @@ function fixture(scripts={lint:"node --check value.js",test:"node --test value.t
   return{workspace,repo,runtimeRoot,cleanup:()=>fs.rmSync(workspace,{recursive:true,force:true})};
 }
 
-function workflowFor(f,{failedAction=null,stdoutByAction={},aiCall=null}={}){
+function workflowFor(f,{failedAction=null,stdoutByAction={},aiCall=null,onSandboxWait=null}={}){
   const prepared=[];
   const sandboxVerification=createSandboxVerificationLane({
     jobRoot:"/sandbox-jobs",
     prepare(input){prepared.push(input);return{job_id:`JOB_${prepared.length}`};},
-    async wait({jobId}){const action=prepared[Number(jobId.slice(4))-1].action,pass=action!==failedAction;return{job_id:jobId,action,command:`fixture:${action}`,code:pass?0:1,pass,timed_out:false,duration_ms:4,stdout:stdoutByAction[action]??(pass?"ok":""),stderr:pass?"":"failed",isolation:{backend:"sidecar+landlock+seccomp",network:"DENY",workspace_mount:"ABSENT",secret_mounts:"ABSENT",docker_socket:"ABSENT"}};}
+    async wait({jobId}){const action=prepared[Number(jobId.slice(4))-1].action,pass=action!==failedAction;if(onSandboxWait)await onSandboxWait(action);return{job_id:jobId,action,command:`fixture:${action}`,code:pass?0:1,pass,timed_out:false,duration_ms:4,stdout:stdoutByAction[action]??(pass?"ok":""),stderr:pass?"":"failed",isolation:{backend:"sidecar+landlock+seccomp",network:"DENY",workspace_mount:"ABSENT",secret_mounts:"ABSENT",docker_socket:"ABSENT"}};}
   });
   const repoPolicy=new RepoPolicy({workspaceRoot:f.workspace,allowlist:"repo"}),authority=new RunAuthority({runtimeRoot:f.runtimeRoot,repoPolicy}),runtimeEvidence=new RuntimeEvidenceStore(path.join(f.runtimeRoot,"evidence"));let patchCalls=0;
   const workflow=createWorkflow({aiCore:{call:async(role,options)=>{assert.equal(role,"local_reviewer");if(aiCall)return aiCall(role,options);return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[]})};}},sandboxVerification,repoPolicy,authority,runtimeEvidence,patchService:{create(){patchCalls++;throw new Error("PATCH_CREATE_FORBIDDEN");},apply(){patchCalls++;throw new Error("PATCH_APPLY_FORBIDDEN");}}});
@@ -51,6 +51,25 @@ test("read-only verify compacts successful command output only for Local Reviewe
   assert.equal(testCheck.stdout.bytes,Buffer.byteLength(fullOutput));assert.match(testCheck.stdout.sha256,/^[a-f0-9]{64}$/);assert.equal(testCheck.stdout.excerpt,null);
 });
 
+test("read-only verification rejects selected and unselected source mutations even with passing checks",async t=>{
+  for(const selectedPaths of [[],["value.js"]]){
+    const f=fixture();t.after(f.cleanup);let reviews=0;
+    const h=workflowFor(f,{onSandboxWait:async action=>{if(action==="package.test")fs.writeFileSync(path.join(f.repo,"added-source.js"),"module.exports=3;");},
+      aiCall:async()=>{reviews++;return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[]})};}});
+    const result=await h.workflow.verifyReadOnly({repo:f.repo,selectedPaths});
+    assert.equal(result.verdict,"FAIL");assert.equal(result.invariants.pass,false);
+    assert.ok(result.invariants.failures.includes("SOURCE_TREE_MUTATED"));assert.equal(reviews,0);
+    assert.equal(result.patch_applied,false);assert.equal(h.getPatchCalls(),0);
+  }
+});
+test("read-only verification checks source again after reviewer and retains deterministic failure",async t=>{
+  const f=fixture();t.after(f.cleanup);
+  const h=workflowFor(f,{aiCall:async()=>{fs.unlinkSync(path.join(f.repo,"value.js"));return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[]})};}});
+  const result=await h.workflow.verifyReadOnly({repo:f.repo,selectedPaths:["value.js"]});
+  assert.equal(result.local_review.verdict,"PASS");assert.equal(result.verdict,"FAIL");
+  assert.equal(result.invariants.pass,false);assert.ok(result.invariants.failures.includes("SOURCE_TREE_MUTATED"));
+  assert.ok(result.invariants.failures.includes("SOURCE_READBACK_UNAVAILABLE:value.js"));assert.equal(h.getPatchCalls(),0);
+});
 test("status and inspect expose only the existing authority checkpoint and scrubbed runtime artifacts",async t=>{
   const f=fixture();t.after(f.cleanup);const h=workflowFor(f);const run=h.authority.start({rawRequest:"inspect fixture",repo:f.repo,projectId:"fixture"});h.runtimeEvidence.write(run.run_id,"analysis",{state:"HYPOTHESIS_APPROVED",api_key:"must-not-leak"});
   h.runtimeEvidence.write(run.run_id,"candidate_verification",{status:"FINAL_INVALID",patch_candidate_id:"fixture"});

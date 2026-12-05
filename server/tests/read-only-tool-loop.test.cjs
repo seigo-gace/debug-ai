@@ -134,3 +134,95 @@ test("Tool Loop always bounds serialized model queue wait without extending aggr
     assert.equal(captured[0].excludeQueueFromDeadline,true);
   }finally{f.cleanup();}
 });
+
+
+test("causal scout corrects one missing-evidence result without replaying tools or accepting unsupported facts",async()=>{
+  const f=fixture();try{
+    const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+    const calls=[];
+    const invalid={claims:[{type:"FACT",statement:"unsupported fact",evidence_refs:[]}],decision:"HANDOFF"};
+    const valid={claims:[{type:"UNKNOWN",statement:"source support is missing"}],decision:"INSUFFICIENT_EVIDENCE"};
+    const aiCore={call:async(role,opts)=>{calls.push(opts);return {content:JSON.stringify(calls.length===1?invalid:valid)};}};
+    const out=await runRoleWithReadOnlyTools({aiCore,role:"causal_scout",user:"x",toolRuntime:runtime,strictEvidenceRefs:true,maxToolRounds:1});
+    assert.equal(calls.length,2);assert.match(calls[1].system,/FACT_EVIDENCE_REQUIRED:0/);
+    assert.equal(out.tool_loop.total_calls,0);assert.deepEqual(out.validated_output,valid);
+    let failedCalls=0;
+    const alwaysInvalid={call:async()=>{failedCalls++;return {content:JSON.stringify(invalid)};}};
+    await assert.rejects(()=>runRoleWithReadOnlyTools({aiCore:alwaysInvalid,role:"causal_scout",user:"x",toolRuntime:runtime,strictEvidenceRefs:true,maxToolRounds:2}),/FACT_EVIDENCE_REQUIRED/);
+    assert.equal(failedCalls,2);
+  }finally{f.cleanup();}
+});
+
+
+test("local reviewer corrects contradictory verdict without granting unsupported PASS",async()=>{
+  const f=fixture();try{
+    const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+    const calls=[];
+    const invalid={verdict:"PASS",decision:"BLOCKED",claims:[]};
+    const valid={verdict:"INSUFFICIENT_EVIDENCE",decision:"INSUFFICIENT_EVIDENCE",claims:[{type:"UNKNOWN",statement:"independent evidence unavailable"}]};
+    const aiCore={call:async(role,opts)=>{calls.push(opts);return {content:JSON.stringify(calls.length===1?invalid:valid)};}};
+    const out=await runRoleWithReadOnlyTools({aiCore,role:"local_reviewer",user:"x",toolRuntime:runtime,strictEvidenceRefs:true,maxToolRounds:1});
+    assert.match(calls[0].system,/REVIEW_OUTPUT_CONTRACT/);
+    assert.match(calls[1].system,/ROLE_REVIEW_VERDICT_DECISION_CONFLICT/);
+    assert.equal(calls.length,2);assert.equal(out.tool_loop.total_calls,0);assert.deepEqual(out.validated_output,valid);
+    let failedCalls=0;
+    const alwaysInvalid={call:async()=>{failedCalls++;return {content:JSON.stringify(invalid)};}};
+    await assert.rejects(()=>runRoleWithReadOnlyTools({aiCore:alwaysInvalid,role:"local_reviewer",user:"x",toolRuntime:runtime,strictEvidenceRefs:true,maxToolRounds:2}),/ROLE_REVIEW_VERDICT_DECISION_CONFLICT/);
+    assert.equal(failedCalls,2);
+  }finally{f.cleanup();}
+});
+
+
+test("researcher corrects observed contradiction array shape once with no validator relaxation",async()=>{
+  const f=fixture();try{
+    const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+    const calls=[];
+    const {withRoleSemanticMode}=require("../control/role-semantic-mode.js");
+    const valid={research_status:"CONTRADICTORY_EVIDENCE",answer:"Observed sources disagree.",evidence_refs:[],rejected_source_refs:[],contradictions:["Sources disagree."],bound_version:null};
+    const invalid={...valid,contradictions:[{statement:"Sources disagree."}]};
+    const aiCore={call:async(role,opts)=>{calls.push(opts);return {content:JSON.stringify(calls.length===1?invalid:valid)};}};
+    const out=await withRoleSemanticMode("enforce",()=>runRoleWithReadOnlyTools({aiCore,role:"researcher",user:"x",toolRuntime:runtime,strictEvidenceRefs:true,maxToolRounds:1}));
+    assert.match(calls[0].system,/RESEARCH_OUTPUT_CONTRACT/);
+    assert.match(calls[1].system,/ROLE_FIELD_INVALID:contradictions/);
+    assert.equal(calls.length,2);assert.equal(out.tool_loop.total_calls,0);assert.deepEqual(out.validated_output,valid);
+    let n=0;const alwaysInvalid={call:async()=>{n++;return {content:JSON.stringify(invalid)};}};
+    await assert.rejects(()=>withRoleSemanticMode("enforce",()=>runRoleWithReadOnlyTools({aiCore:alwaysInvalid,role:"researcher",user:"x",toolRuntime:runtime,strictEvidenceRefs:true,maxToolRounds:2})),/ROLE_FIELD_INVALID:contradictions/);
+    assert.equal(n,2);
+  }finally{f.cleanup();}
+});
+
+test("diagnoser repairs only the observed invalid hypothesis status within its existing budget",async()=>{
+ const f=fixture();try{
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const {withRoleSemanticMode}=require("../control/role-semantic-mode.js");
+  const h={id:"h1",status:"UNKNOWN",statement:"Cause unconfirmed",evidence_refs:[],counter_evidence_refs:[],falsification_condition:"Observe a matching result"};
+  const valid={diagnosis_status:"INSUFFICIENT_EVIDENCE",hypotheses:[h],confirmed_root_cause:null,unsupported_claims:[]};
+  const invalid={...valid,hypotheses:[{...h,status:"UNCONFIRMED"}]};
+  const calls=[];
+  const aiCore={call:async(role,opts)=>{calls.push(opts);return {content:JSON.stringify(calls.length===1?invalid:valid)}}};
+  const out=await withRoleSemanticMode("enforce",()=>runRoleWithReadOnlyTools({aiCore,role:"diagnoser",user:"x",toolRuntime:runtime,strictEvidenceRefs:true,maxToolRounds:1}));
+  assert.equal(calls.length,2);assert.match(calls[1].system,/HYPOTHESIS_STATUS_INVALID:0/);
+  assert.deepEqual(out.validated_output,valid);assert.equal(out.tool_loop.total_calls,0);
+  let n=0;const bad={call:async()=>{n++;return {content:JSON.stringify(invalid)}}};
+  await assert.rejects(()=>withRoleSemanticMode("enforce",()=>runRoleWithReadOnlyTools({aiCore:bad,role:"diagnoser",user:"x",toolRuntime:runtime,strictEvidenceRefs:true,maxToolRounds:2})),/HYPOTHESIS_STATUS_INVALID/);
+  assert.equal(n,2);
+ }finally{f.cleanup();}
+});
+test("candidate roles repair malformed claims once without weakening evidence or replaying tools",async()=>{
+ const f=fixture();try{
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const {withRoleSemanticMode}=require("../control/role-semantic-mode.js");
+  for(const role of ["patch_engineer","local_reviewer"]){
+   const fields=role==="patch_engineer"?{operations:[{type:"replace",path:"a.js",old:"return b()",new:"return b()"}]}:{verdict:"INSUFFICIENT_EVIDENCE",decision:"INSUFFICIENT_EVIDENCE"};
+   const valid={...fields,claims:[{type:"UNKNOWN",statement:"Source support is missing"}]};
+   const invalid={...fields,claims:[{type:"FACT",statement:"Unsupported",evidence_refs:[]}]};
+   const calls=[];const aiCore={call:async(role,opts)=>{calls.push(opts);return {content:JSON.stringify(calls.length===1?invalid:valid)}}};
+   const out=await withRoleSemanticMode("enforce",()=>runRoleWithReadOnlyTools({aiCore,role,user:"x",toolRuntime:runtime,strictEvidenceRefs:true,maxToolRounds:1}));
+   assert.equal(calls.length,2);assert.match(calls[1].system,/FACT_EVIDENCE_REQUIRED:0/);assert.deepEqual(out.validated_output,valid);
+   assert.equal(out.tool_loop.total_calls,0);
+   let n=0;const bad={call:async()=>{n++;return {content:JSON.stringify(invalid)}}};
+   await assert.rejects(()=>withRoleSemanticMode("enforce",()=>runRoleWithReadOnlyTools({aiCore:bad,role,user:"x",toolRuntime:runtime,strictEvidenceRefs:true,maxToolRounds:2})),/FACT_EVIDENCE_REQUIRED/);
+   assert.equal(n,2);
+  }
+ }finally{f.cleanup();}
+});

@@ -33,7 +33,9 @@ test("RunAuthority owns durable commit protocol without replacing legacy state m
     assert.equal(committed.state.generation,1);
     assert.equal(committed.manifest.workflow_input_refs.failure,"wd_failure");
 
-    const epoch=await authority.bumpDurableEpoch({runId:run.run_id});
+    await assert.rejects(()=>authority.bumpDurableEpoch({runId:run.run_id,expectedGeneration:0}),/DURABLE_GENERATION_CONFLICT/);
+    assert.equal(authority.loadDurable(run.run_id).state.generation,1);
+    const epoch=await authority.bumpDurableEpoch({runId:run.run_id,expectedGeneration:1});
     assert.equal(epoch.state.generation,2);
     assert.equal(epoch.state.execution_epoch,1);
 

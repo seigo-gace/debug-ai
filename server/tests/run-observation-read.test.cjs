@@ -9,7 +9,7 @@ const {RepoPolicy}=require("../repo-policy.js");
 const {RunAuthority}=require("../run-authority.js");
 const {RuntimeEvidenceStore}=require("../runtime-evidence.js");
 const {createReadOnlyToolRuntime}=require("../control/read-only-tool-runtime.js");
-const {wrapAuthorityForRunObservation}=require("../control/run-observation-context.js");
+const {wrapAuthorityForRunObservation,observeAiCalls}=require("../control/run-observation-context.js");
 const {createRunObservationProvider}=require("../control/run-observation-provider.js");
 const {createWorkflow}=require("../workflow-observed.js");
 
@@ -76,3 +76,99 @@ test("observed workflow binds generated run before causal runtime observation to
 });
 
 test("production entrypoint composes observed workflow instead of bypassing current-run binding",()=>{const source=fs.readFileSync(path.join(__dirname,"..","main.js"),"utf8");assert.match(source,/require\("\.\/workflow-observed\.js"\)/);});
+
+
+test("AI Core Gate errors remain attributable in durable run events without disclosing provider bodies",async()=>{
+  const written=[],secret="INTERNAL_PRIVATE_DIAGNOSTIC_DO_NOT_LOG";
+  const upstream=Object.assign(new Error("AI Core HTTP 502"),{code:"AI_CORE_HTTP",meta:{status:502,upstream_reported_code:"UPSTREAM_STREAM_INTERRUPTED",dispatch_mode:"model_gates",private_body:secret}});
+  const observed=observeAiCalls({aiCore:{call:async(_role,options)=>{
+    options.onProgress({phase:"FAILED",failure_code:"AI_CORE_HTTP",upstream_http_status:502,upstream_reported_code:"UPSTREAM_STREAM_INTERRUPTED",dispatch_mode:"model_gates"});
+    throw upstream;
+  }},runId:"run_core_attribution",runtimeEvidence:{write:(id,type,payload)=>written.push({id,type,payload})}});
+  await assert.rejects(observed.call("code_scout",{user:"inspect source"}),error=>error===upstream);
+  const terminal=written.filter(r=>r.payload.phase==="FAILED").at(-1);
+  assert.equal(terminal.id,"run_core_attribution");
+  assert.equal(terminal.type,"ai_invocation");
+  assert.equal(terminal.payload.failure_code,"AI_CORE_HTTP");
+  assert.equal(terminal.payload.upstream_http_status,502);
+  assert.equal(terminal.payload.upstream_reported_code,"UPSTREAM_STREAM_INTERRUPTED");
+  assert.equal(terminal.payload.dispatch_mode,"model_gates");
+  assert.doesNotMatch(JSON.stringify(written),/INTERNAL_PRIVATE_DIAGNOSTIC/);
+});
+
+test("Run observation refuses arbitrary upstream error text and invalid HTTP status",async()=>{
+  const written=[];
+  const observed=observeAiCalls({aiCore:{call:async(_role,options)=>{
+    options.onProgress({phase:"FAILED",upstream_http_status:200,upstream_reported_code:"SECRET_LONG_FIELD_".repeat(10),dispatch_mode:"forged",debug_secret:"do-not-record"});
+    throw Object.assign(Error("transport failed"),{code:"AI_CORE_HTTP",meta:{status:200,upstream_reported_code:"not accepted",dispatch_mode:"forged",private_body:"do-not-record"}});
+  }},runId:"run_negative",runtimeEvidence:{write:(_id,_type,payload)=>written.push(payload)}});
+  await assert.rejects(observed.call("researcher",{user:"read local evidence"}),/transport failed/);
+  const terminal=written.filter(r=>r.phase==="FAILED").at(-1);
+  assert.equal(terminal.upstream_http_status,null);
+  assert.equal(terminal.upstream_reported_code,null);
+  assert.equal(terminal.dispatch_mode,null);
+  assert.doesNotMatch(JSON.stringify(written),/do-not-record|SECRET_LONG_FIELD/);
+});
+
+test("explicit role model invocation uses existing observation and preserves actual model identity",async()=>{
+  const {getRoleModule}=require("../role-modules/index.js"),written=[],seen=[];
+  const actual="Qwen/Qwen3.5-4B";
+  const core={call:async()=>{throw Error("LEGACY_ROUTE_NOT_EXPECTED");},callRoleModel:async(role,model,options)=>{
+    seen.push({role,model});
+    options.onProgress({phase:"UPSTREAM_WAIT",model:actual});
+    return {model:actual,content:"{}",attempts:1,telemetry:{}};
+  }};
+  const observed=observeAiCalls({aiCore:core,runId:"run_switched",runtimeEvidence:{write:(id,type,payload)=>written.push({id,type,payload})}});
+  await getRoleModule("researcher").execution.invokeDirect({aiCore:observed,executionModel:"qwen35",system:"test",user:"test"});
+  assert.deepEqual(seen,[{role:"researcher",model:"qwen35"}]);
+  assert.equal(written[0].payload.model,null);
+  assert.equal(written.at(-1).payload.model,actual);
+  assert.equal(written.at(-1).payload.phase,"SUCCEEDED");
+  assert.ok(written.every(x=>x.id==="run_switched"&&x.payload.role==="researcher"));
+});
+test("switched invocation failure remains on the same run without inventing model identity",async()=>{
+  const written=[],error=Object.assign(Error("gate denied"),{code:"ROLE_MODEL_NOT_ADMITTED"});
+  const core={callRoleModel:async()=>{throw error;}};
+  const observed=observeAiCalls({aiCore:core,runId:"run_switch_denied",runtimeEvidence:{write:(_id,_type,payload)=>written.push(payload)}});
+  await assert.rejects(observed.callRoleModel("researcher","qwen35",{}),x=>x===error);
+  assert.equal(written.at(-1).phase,"FAILED");
+  assert.equal(written.at(-1).model,null);
+  assert.equal(error.meta.model,null);
+  assert.equal(typeof observeAiCalls({aiCore:{call:async()=>{}},runId:"run_old"}).callRoleModel,"undefined");
+});
+
+test("run observation preserves validated local counts and rejects arbitrary diagnostic fields",async()=>{
+  const {validateReportedTokenBudget}=require("../adapters/chat-model-gate.js");
+  const budget={context_tokens:8192,input_tokens:8000,requested_max_tokens:8192,effective_max_tokens:0};
+  assert.deepEqual(validateReportedTokenBudget(budget,"LOCAL_CHAT_CONTEXT_INSUFFICIENT"),budget);
+  assert.equal(validateReportedTokenBudget({...budget,secret:"fixture"},"LOCAL_CHAT_CONTEXT_INSUFFICIENT"),null);
+  assert.equal(validateReportedTokenBudget({...budget,effective_max_tokens:10},"LOCAL_CHAT_CONTEXT_INSUFFICIENT"),null);
+  const written=[];
+  const observed=observeAiCalls({aiCore:{call:async(_role,options)=>{
+    options.onProgress({phase:"FAILED",upstream_http_status:422,upstream_reported_code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT",upstream_token_budget:budget,dispatch_mode:"model_gates"});
+    throw Object.assign(Error("context insufficient"),{code:"AI_CORE_HTTP",meta:{status:422,upstream_reported_code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT",upstream_token_budget:budget,dispatch_mode:"model_gates"}});
+  }},runId:"run_budget",runtimeEvidence:{write:(_id,_type,payload)=>written.push(payload)}});
+  await assert.rejects(observed.call("code_scout",{user:"fixture"}),/context insufficient/);
+  assert.deepEqual(written.filter(p=>p.phase==="FAILED").at(-1).upstream_token_budget,budget);
+});
+
+test("actual persisted invocation retains only validated numeric local budget", async()=>{
+  const f=workspace();
+  try{
+    const store=new RuntimeEvidenceStore(path.join(f.root,"runtime"));
+    const budget={context_tokens:8192,input_tokens:8000,requested_max_tokens:8192,effective_max_tokens:0};
+    const meta={status:422,upstream_reported_code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT",upstream_token_budget:budget,dispatch_mode:"model_gates"};
+    const observed=observeAiCalls({aiCore:{call:async()=>{throw Object.assign(Error("context insufficient"),{code:"AI_CORE_HTTP",meta});}},runId:"run_persisted_budget",runtimeEvidence:store});
+    await assert.rejects(observed.call("code_scout",{user:"fixture"}),/context insufficient/);
+    const terminal=store.list("run_persisted_budget",{types:["ai_invocation"]}).find(r=>r.payload.phase==="FAILED");
+    assert.deepEqual(terminal.payload.upstream_token_budget,budget);
+    const {scrub}=require("../runtime-evidence.js");
+    const record={schema:"debugai.ai-invocation/v1",phase:"FAILED",dispatch_mode:"model_gates",upstream_http_status:422,upstream_reported_code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT"};
+    for(const value of [{...budget,secret:"fixture"},{...budget,input_tokens:"fixture"},{...budget,effective_max_tokens:10},"fixture"]){
+      assert.equal(scrub({...record,upstream_token_budget:value}).upstream_token_budget,"[REDACTED]");
+    }
+    assert.equal(scrub({...record,schema:"unknown",upstream_token_budget:budget}).upstream_token_budget,"[REDACTED]");
+    assert.equal(scrub({...record,dispatch_mode:"legacy",upstream_token_budget:budget}).upstream_token_budget,"[REDACTED]");
+    assert.equal(scrub({...record,access_token:12345,upstream_token_budget:budget}).access_token,"[REDACTED]");
+  }finally{f.cleanup();}
+});
