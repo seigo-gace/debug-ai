@@ -1,6 +1,6 @@
 {
   "schema": "debugai.real-debug-corpus/v1",
-  "version": "2026-11-27.1",
+  "version": "2026-12-05.1",
   "cases": [
     {
       "id": "L1-01",
@@ -492,7 +492,8 @@
       "holdout_checks": [
         "assert.equal(api(333),358)",
         "assert.equal(api(0),0)",
-        "assert.equal(api(1200),1290)"
+        "assert.equal(api(1200),1290)",
+        "assert.equal(require('./src/rate.cjs'),750)"
       ],
       "oracle": {
         "cause": "basis points used as fraction",
@@ -761,7 +762,8 @@
       ],
       "holdout_checks": [
         "const s={a:3};assert.deepEqual(api(s,[{id:'a',d:-2},{id:'b',d:2}]),{a:1,b:2});assert.deepEqual(s,{a:3})",
-        "const s={a:1};assert.throws(()=>api(s,[{id:'a',d:2},{id:'b',d:-1}]));assert.deepEqual(s,{a:1})"
+        "const s={a:1};assert.throws(()=>api(s,[{id:'a',d:2},{id:'b',d:-1}]));assert.deepEqual(s,{a:1})",
+        "const s={a:2};assert.throws(()=>api(s,[{id:'a',d:-3},{id:'a',d:3}]));assert.deepEqual(s,{a:2})"
       ],
       "oracle": {
         "cause": "updates live input before transaction succeeds",
