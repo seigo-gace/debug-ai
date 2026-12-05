@@ -1,7 +1,7 @@
 "use strict";
 const crypto=require("node:crypto");
 const path=require("node:path");
-const {assertAbsentPatchPath}=require("../orchestrator/patch-core.js");
+const {assertAbsentPatchPath,assertCandidateIntegrity}=require("../orchestrator/patch-core.js");
 const {sameIsolatedChange}=require("./control/sandbox-patch-candidate.js");
 const {contentHash,stableStringify,WorkflowStepId,StepPhase}=require("../orchestrator/durable-contracts.js");
 const {buildDownstreamInputBundle}=require("../orchestrator/role-result.js");
@@ -231,6 +231,16 @@ function observedAssertionFields(text){
     if(rows.length===1)observed[name+"_text"]=rows[0][1].trim().replace(/,$/,"");
   }
   return observed;
+}
+// Use the actual already generated candidate, not its opaque ID, when
+// explaining a failed test. For post-apply feedback, integrity can be
+// checked independently of the original source precondition.
+function failedCandidateEvidence(candidate){
+  if(!candidate||candidate.schema!=="patch-candidate/v1")return null;
+  assertCandidateIntegrity(candidate);
+  return {kind:"failed_candidate_change",value:{candidate_id:candidate.id,
+    candidate_hash:candidate.candidate_hash,diff_hash:candidate.diff_hash,
+    files:candidate.files,operations:candidate.operations}};
 }
 function reviewableVerificationCheck(check){
   const item=check&&typeof check==="object"?check:{};const status=String(item.status||"").toUpperCase(),includeExcerpt=status!=="PASS";
@@ -1129,7 +1139,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const result=assertHorizontalStageComplete("patch_engineer",stage);
       out={content:JSON.stringify(result),validated_output:result,tool_loop:{observations:[],evidence_ids:refs,progress:null}};
     }else{
-      out=await callReadOnlyRole("patch_engineer",{system:"Patch Engineer. Candidate only. Read the original task and context from patch_packet.payload.requirement_contract.input. Prefer existing standard library or repository functions to custom code. Check every explicit requirement, including boundary cases and input mutation. If prior code failed, change the failing behavior, not metadata. Preserve the requirement contract; missing fields and semantic verification remain UNKNOWN. Never apply. JSON only.",user:JSON.stringify(patchCandidatePrompt(patchPacket,analysis.diagnosis))},patchToolRuntime,{baseEvidenceIds:refs,strictEvidenceRefs:true,runId});
+      out=await callReadOnlyRole("patch_engineer",{system:"Patch Engineer. Candidate only. Read the original task and context from patch_packet.payload.requirement_contract.input. Prefer existing standard library or repository functions to custom code. Check every explicit requirement. Trace normal and error paths through callers and callees: if a mutation becomes a returned value, verify callers actually consume it and repeated operations preserve state. If prior code failed, change the failing behavior, not metadata. Preserve the requirement contract; missing fields and semantic verification remain UNKNOWN. Never apply. JSON only.",user:JSON.stringify(patchCandidatePrompt(patchPacket,analysis.diagnosis))},patchToolRuntime,{baseEvidenceIds:refs,strictEvidenceRefs:true,runId});
     }
     const candidateResult=roleOutput(out,"patch_engineer");
     assertPatchRequirements(patchPacket,{operations:candidateResult.operations||[],repositoryRevision:snapshotRepo(targetRepo),sourceHashes:patchPacketSource(targetRepo,selectedPaths).preconditionHashes,availableEvidenceIds:patchPacketEvidenceRefs(analysis)});
@@ -1397,7 +1407,9 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     let finalCandidate=candidate,preapprovalRefix=null;
     if(allowMultiRoleRefix&&candidateVerification.status==="FINAL_INVALID"&&candidateVerification.checks?.some(c=>c.status==="FAIL"&&c.executed===true)&&runtimeEvidence?.list&&runtimeEvidence?.write&&patchService?.create&&typeof externalReview?.hypothesis==="function"){
       if(runtimeEvidence.list(runId,{types:["preapproval_refix_attempt"],limit:128}).length===0){
-        const failed=registerEvidenceList("LOCAL_RUNTIME",candidateVerification.checks.filter(c=>c.status==="FAIL"&&c.executed===true).map(reviewableVerificationCheck));
+        const failed=registerEvidenceList("LOCAL_RUNTIME",[
+          ...candidateVerification.checks.filter(c=>c.status==="FAIL"&&c.executed===true).map(reviewableVerificationCheck),
+          ...[failedCandidateEvidence(candidate)].filter(Boolean)]);
         const failedIds=evidenceIds(failed),admitted=mergeEvidenceIds(refs,failedIds);
         runtimeEvidence.write(runId,"preapproval_refix_attempt",{original_candidate_id:candidate.id,original_candidate_hash:candidate.candidate_hash,attempt:1,evidence_ids:failedIds});
         const diag=roleOutput(await callReadOnlyRole("diagnoser",{system:"Diagnose fresh failed candidate checks only. Preserve source and requirements. Every active hypothesis needs a concrete causal statement and falsification condition; retain INSUFFICIENT_EVIDENCE when the checks cannot support a hypothesis. JSON only; never apply.",user:JSON.stringify({patch_packet:patchPacket,failed_checks:evidencePromptView(failed),prior_candidate_id:candidate.id})},makeReadOnlyToolRuntime(targetRepo,runId),{baseEvidenceIds:admitted,strictEvidenceRefs:true,runId}),"diagnoser");
@@ -1407,7 +1419,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         const reviewVerdict=String((freshReview.external||freshReview.local)?.json?.verdict||"").toUpperCase();
         runtimeEvidence.write(runId,"preapproval_refix_review",{attempt:1,verdict:reviewVerdict||"MISSING",provider:freshReview.external?.provider||freshReview.local?.provider||"NONE"});
         if(reviewVerdict!=="PASS")throw new Error("PREAPPROVAL_REFIX_HYPOTHESIS_NOT_APPROVED");
-        const patch=roleOutput(await callReadOnlyRole("patch_engineer",{system:"Repair failed preapproval candidate; one different candidate only, exact same paths, no apply. JSON only.",user:JSON.stringify({patch_packet:patchPacket,diagnosis:diag,failed_checks:evidencePromptView(failed),prior_candidate_id:candidate.id})},makeReadOnlyToolRuntime(targetRepo,runId),{baseEvidenceIds:admitted,strictEvidenceRefs:true,runId}),"patch_engineer");
+        const patch=roleOutput(await callReadOnlyRole("patch_engineer",{system:"Repair failed preapproval candidate against the original source. Use the failed_candidate_change evidence to change the failing behavior, not just its metadata. Check caller/callee return values and state changes through the complete failing execution. One different candidate only, exact same paths, no apply. JSON only.",user:JSON.stringify({patch_packet:patchPacket,diagnosis:diag,failed_checks:evidencePromptView(failed),prior_candidate_id:candidate.id})},makeReadOnlyToolRuntime(targetRepo,runId),{baseEvidenceIds:admitted,strictEvidenceRefs:true,runId}),"patch_engineer");
         assertPatchRequirements(patchPacket,{operations:patch.operations||[],repositoryRevision:snapshotRepo(targetRepo),sourceHashes:patchPacketSource(targetRepo,selectedPaths).preconditionHashes,availableEvidenceIds:admitted});
         const next=patchService.create({repo:targetRepo,selectedPaths,task,result:patch,patchPacket,stage:"debug-preapproval-refix"});
         if(sameIsolatedChange(next,candidate))throw new Error("PREAPPROVAL_REFIX_NO_CANDIDATE_DELTA");
@@ -1457,7 +1469,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       ...(out.checks||[]).map(reviewableVerificationCheck),
       {kind:"invariants",value:out.invariants},
       {kind:"gates",value:out.gates},
-      {kind:"failed_candidate",value:{candidate_id:out?.candidate?.id||null,candidate_hash:out?.candidate?.candidate_hash||null,diff_hash:out?.candidate?.diff_hash||null,files:selectedPaths}}
+      {kind:"failed_candidate",value:{candidate_id:out?.candidate?.id||null,candidate_hash:out?.candidate?.candidate_hash||null,diff_hash:out?.candidate?.diff_hash||null,files:selectedPaths}},
+      ...[failedCandidateEvidence(out?.candidate)].filter(Boolean)
     ]);
     const retestIds=evidenceIds(retestRecords);
     const currentCandidateId=out?.candidate?.id||null;

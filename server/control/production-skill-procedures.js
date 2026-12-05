@@ -47,7 +47,7 @@ const PRODUCTION_OVERRIDES=Object.freeze({
     "If all retained hypotheses remain rejected, return no active hypothesis rather than inventing a replacement."
   ]),
   "minimal-diff-planner":Object.freeze([
-    "Select only the smallest source scope directly supported by diagnosis and source evidence, using stable file:symbol:change identifiers derived from supplied paths and symbols.",
+    "Select only the smallest source scope directly supported by diagnosis and source evidence, using stable file:symbol:change identifiers derived from supplied paths and symbols. Trace callers and callees for changes to return values, mutation, ownership or ordered state transitions; a local fix must preserve the end-to-end contract.",
     "If diagnosis is not confirmed, do not guess a change even when candidate files are supplied."
   ]),
   "regression-risk-map":Object.freeze([
