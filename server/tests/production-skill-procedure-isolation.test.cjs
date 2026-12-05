@@ -96,3 +96,12 @@ test("positive reviewer verdict cannot contradict an unfinished or blocked decis
   }
   assert.equal(parseAndValidateRoleOutput("local_reviewer",{verdict:"INSUFFICIENT_EVIDENCE",decision:"INSUFFICIENT_EVIDENCE",claims:[]}).verdict,"INSUFFICIENT_EVIDENCE");
 });
+
+test("production Patch Engineer checks each explicit requirement on normal and failure paths",()=>{
+  for(const outputEnvelope of [null,"ROLE_WORK_ITEM_V1"]){
+    const invocation=compileInvocation("patch_engineer",{task:"repair existing behavior under the supplied contract",selectedSkillIds:["minimal-diff-planner","regression-risk-map","rollback-plan-builder"],outputEnvelope});
+    assert.match(invocation.system,/each explicit requirement across normal and failure paths/);
+    assert.match(invocation.system,/cleanup and retry when required/);
+    assert.match(invocation.system,/Preserve unaffected interfaces and existing call boundaries/);
+  }
+});
