@@ -44,3 +44,16 @@ test("final tool round restores full inventory but retains lossless evidence ded
  assert.ok(Buffer.byteLength(JSON.stringify(final))<Buffer.byteLength(user));
  assert.equal(sent[1].toolBudgetFinalRound,true);
 });
+
+
+test("diagnoser bounds only fully recoverable preliminary dependencies while preserving primary source and counter-evidence",()=>{
+ const dependency=record("initial_dependency_candidate","dependency source ".repeat(450)),source=record("initial_source","primary source ".repeat(450)),failure=record("deterministic_check","failure ".repeat(450)),huge=record("initial_dependency_candidate","x".repeat(16000));
+ const records=[dependency,source,failure,huge],ids=records.map(x=>x.evidence_id),user=JSON.stringify({task:"diagnose",localEvidence:records.map(view)});
+ const compact=compactResearchInventory(user,"diagnoser",selected,records,ids),parsed=JSON.parse(compact.user);
+ assert.equal(compact.projected_records,1);assert.ok(compact.candidate_bytes<compact.baseline_bytes);
+ assert.equal(parsed.localEvidence[0].parent_evidence_id,dependency.evidence_id);assert.equal(parsed.localEvidence[0].parent_digest,dependency.integrity.content_sha256);
+ assert.deepEqual(parsed.localEvidence.slice(1),records.slice(1).map(view));
+ assert.equal(compactResearchInventory(user,"researcher",selected,records,ids).user,user);
+ assert.equal(compactResearchInventory(user,"diagnoser",{tools:[]},records,ids).user,user);
+ assert.equal(compactResearchInventory(user,"diagnoser",selected,records,ids.slice(1)).user,user);
+});

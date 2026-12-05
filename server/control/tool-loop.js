@@ -87,7 +87,8 @@ function summarizeAiTelemetry(items,{toolWallMs=0,toolCallsExecutedCurrent=0,too
   return out;
 }
 
-// Compact only already-admitted, fully recoverable inventory records. Keep source,
+// Compact only already-admitted, fully recoverable inventory records and
+// Diagnoser's preliminary dependency candidates. Keep primary source,
 // reproduction, counter-evidence and all other record types inline. The original
 // user packet is used for skill selection and evidence registration.
 function compactResearchInventory(user,role,selected,registeredEvidence,baseEvidenceIds){
@@ -99,7 +100,9 @@ function compactResearchInventory(user,role,selected,registeredEvidence,baseEvid
   const allowed=new Set(baseEvidenceIds),canonical=new Map(registeredEvidence.map(r=>[r.evidence_id,r]));let count=0;
   const records=packet.localEvidence.map(view=>{
     const record=canonical.get(view?.evidence_id);
-    if(!record||!allowed.has(record.evidence_id)||record.source_type!=="LOCAL_RUNTIME"||record.payload?.kind!=="initial_test_inventory")return view;
+    if(!record||!allowed.has(record.evidence_id)||record.source_type!=="LOCAL_RUNTIME")return view;
+    const kind=record.payload?.kind;
+    if(kind!=="initial_test_inventory"&&!(role==="diagnoser"&&kind==="initial_dependency_candidate"))return view;
     assertEvidenceRecord(record);
     const {integrity,...expected}=record;
     if(stableJson(view)!==stableJson(expected))return view;
@@ -161,7 +164,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   for(let round=resume.rounds_completed;round<=rounds;round++){
     if(Date.now()>=deadlineAt)throw new Error(`ROLE_TOOL_WALL_BUDGET_EXHAUSTED:${role}`);
     const finalRound=round===rounds;
-    const roundSystem=[system,evidencePolicy,protocol,claimRepairFeedback,promptViewMetrics.projected_records?"The initial inventory projection is incomplete. Read its parent_evidence_id with evidence.read (max_chars=12000) if any omitted inventory detail is needed; never infer omitted checks or absence.":null].filter(Boolean).join("\n");
+    const roundSystem=[system,evidencePolicy,protocol,claimRepairFeedback,promptViewMetrics.projected_records?"The initial inventory or dependency-candidate projection is incomplete. Read its parent_evidence_id with evidence.read (max_chars=12000) if omitted details are needed; never infer omitted checks, source behavior, or absence.":null].filter(Boolean).join("\n");
     // Restore all projected evidence on the final round without restoring identical copies.
     if(finalRound&&promptViewMetrics.projected_records)currentUser=withObservations(deduplicateRoleEvidence(String(user||""),baseEvidenceIds).user,observations);
     const invoke=()=>aiCore.call(role,{system:roundSystem,user:currentUser,selectedSkillIds:selected.skillIds,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:Math.min(budget.turn_timeout_ms,Math.max(1,deadlineAt-Date.now())),excludeQueueFromDeadline:false,toolBudgetFinalRound:finalRound?true:null,...(thinkingOverride===null?{}:{thinkingOverride})});
