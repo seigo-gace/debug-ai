@@ -162,8 +162,8 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     if(Date.now()>=deadlineAt)throw new Error(`ROLE_TOOL_WALL_BUDGET_EXHAUSTED:${role}`);
     const finalRound=round===rounds;
     const roundSystem=[system,evidencePolicy,protocol,claimRepairFeedback,promptViewMetrics.projected_records?"The initial inventory projection is incomplete. Read its parent_evidence_id with evidence.read (max_chars=12000) if any omitted inventory detail is needed; never infer omitted checks or absence.":null].filter(Boolean).join("\n");
-    // On the final round no more reads are possible, so restore full input.
-    if(finalRound&&promptViewMetrics.projected_records)currentUser=withObservations(String(user||""),observations);
+    // Restore all projected evidence on the final round without restoring identical copies.
+    if(finalRound&&promptViewMetrics.projected_records)currentUser=withObservations(deduplicateRoleEvidence(String(user||""),baseEvidenceIds).user,observations);
     const invoke=()=>aiCore.call(role,{system:roundSystem,user:currentUser,selectedSkillIds:selected.skillIds,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:Math.min(budget.turn_timeout_ms,Math.max(1,deadlineAt-Date.now())),excludeQueueFromDeadline:false,toolBudgetFinalRound:finalRound?true:null,...(thinkingOverride===null?{}:{thinkingOverride})});
     try{last=await invoke();}catch(error){
       const smaller=contextPressureRetryUser(error,baseUser,currentUser,observations,{finalRound,used:capacityRetryUsed});
