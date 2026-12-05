@@ -110,6 +110,12 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     // design. Do not assume the external provider accepts llama.cpp settings.
     if(model==="qwen35"||model==="qwen35_teaching")body.chat_template_kwargs={enable_thinking:options.thinkingOverride===true};
     const requestHeaders={...headers,"X-AI-Core-Client":"debug-ai"};
+    // Local inference joins the existing bounded admission queue before dispatch.
+    // Keep the original absolute deadline; never replay an ambiguous POST.
+    if(model==="qwen35"){
+      const waitMs=Math.min(30000,Math.max(0,Math.floor(Math.min(remaining,deadlineAt-Date.now()))-1000));
+      if(waitMs>0)requestHeaders["X-AI-Core-Wait-Ms"]=String(waitMs);
+    }
     if(model==="deepseek"){
       requestHeaders["X-AI-Core-Data-Class"]=options.dataClass;
       if(options.effectId!=null){

@@ -310,3 +310,12 @@ test("two-model specialist profile uses both physical cores independently; same 
  for(let i=0;i<10&&!held.has("qwen-two");i++)await tick();
  assert.ok(held.has("qwen-two"));held.get("qwen-two")();await qwenNext;
 });
+
+ test("local Qwen requests opt into bounded existing admission queue without replay",async()=>{
+  const calls=[];
+  const ai=adapter(async(url,o)=>{calls.push(o);if(o.method==="GET")return identity(QWEN_MODEL);return new Response(JSON.stringify({error:{code:"MODEL_RESOURCE_LEASE_BUSY"}}),{status:429});});
+  await assert.rejects(()=>ai.callRoleModel("causal_scout","qwen35",{user:"synthetic contention",maxTokens:128,deadlineAt:Date.now()+10000}),e=>e.code==="COMMAND_GATE_INFERENCE_HTTP"&&e.meta.status===429&&e.meta.upstream_reported_code==="MODEL_RESOURCE_LEASE_BUSY");
+  assert.equal(calls.length,2);
+  assert.equal(calls[0].headers["X-AI-Core-Wait-Ms"],undefined);
+  assert.ok(Number(calls[1].headers["X-AI-Core-Wait-Ms"])>0&&Number(calls[1].headers["X-AI-Core-Wait-Ms"])<=30000);
+});
