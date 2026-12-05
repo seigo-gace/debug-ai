@@ -76,7 +76,11 @@ test("failed preapproval candidate cannot spend external review or create a repl
     throw new Error("UNEXPECTED_ROLE:"+role);
   }};
   const runtimeEvidence={write:(_runId,type,payload)=>{events.push({type,payload});return{id:type};},list:()=>[]};
-  const patchService={create:()=>{createCalls++;return{schema:"patch-candidate/v1",id:"candidate_preapproval",candidate_hash:"candidate_hash",diff_hash:"diff_hash",summary:"candidate only"};}};
+  const {preparePatchCandidate}=require("../../orchestrator/patch-core.js");
+  const patchService={create:({repo,selectedPaths,task,result,stage,patchPacket})=>{
+    createCalls++;
+    return preparePatchCandidate({repo,selectedPaths,task,result,stage,requestHash:"a".repeat(64),requirementBinding:patchPacket});
+  }};
   const sandboxVerification={collectCandidate:async()=>({status:"FINAL_INVALID",checks:[{name:"fixture:test",kind:"deterministic_sandbox_check",configured:true,executed:true,status:"FAIL",code:1,stderr:"wrong return value",stdout:""}]})};
   const workflow=createWorkflow({aiCore,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace}),patchService,runtimeEvidence,sandboxVerification,
     externalReview:{hypothesis:async()=>{reviewCalls++;return{json:{verdict:"PASS"}};}}});
