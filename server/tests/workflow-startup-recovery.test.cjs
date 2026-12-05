@@ -597,7 +597,7 @@ test("durable claim failure keeps safe validator subtype and blocks unsupported 
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));initializeRepo(repo);
   const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io}),events=[];
   const aiCore={call:async role=>{
-    if(role==="causal_scout")throw Error("ROLE_CLAIM_EVIDENCE_INVALID:causal_scout:FACT_EVIDENCE_REQUIRED:0");
+    if(role==="causal_scout")throw Object.assign(Error("ROLE_CLAIM_EVIDENCE_INVALID:causal_scout:FACT_EVIDENCE_REQUIRED:0"),{meta:{role,retryable:false}});
     return {content:JSON.stringify({relevant_files:[],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};
   }};
   const wf=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture",runtimeEvidence:{write:(runId,type,payload)=>events.push({runId,type,payload})}});
