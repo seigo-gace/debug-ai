@@ -582,3 +582,30 @@ test("independent mutation recovers one explicitly named, diagnosed source witho
  assert.equal(calls.filter(x=>x==="patch_engineer").length,2);
  assert.equal(checked.length,2);
 });
+
+
+test("claim validation retains only fixed codes and indexes",()=>{
+  const {claimValidationFailure}=require("../workflow.js");
+  assert.deepEqual(claimValidationFailure(Error("ROLE_CLAIM_EVIDENCE_INVALID:diagnoser:FACT_EVIDENCE_REQUIRED:2|HYPOTHESIS_FALSIFICATION_REQUIRED:3|FACT_EVIDENCE_REQUIRED:2")),
+    {role:"diagnoser",reasons:["FACT_EVIDENCE_REQUIRED:2","HYPOTHESIS_FALSIFICATION_REQUIRED:3"]});
+  for(const value of ["ROLE_CLAIM_EVIDENCE_INVALID:diagnoser:PRIVATE_BODY", "ROLE_CLAIM_EVIDENCE_INVALID:unregistered:DECISION_INVALID","ROLE_CLAIM_EVIDENCE_INVALID:diagnoser:FACT_EVIDENCE_REQUIRED:2|PRIVATE_BODY","AI_CORE_HTTP:diagnoser:DECISION_INVALID"])
+    assert.equal(claimValidationFailure(Error(value)),null);
+});
+
+test("durable claim failure keeps safe validator subtype and blocks unsupported facts",async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-claim-error-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));initializeRepo(repo);
+  const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io}),events=[];
+  const aiCore={call:async role=>{
+    if(role==="causal_scout")throw Error("ROLE_CLAIM_EVIDENCE_INVALID:causal_scout:FACT_EVIDENCE_REQUIRED:0");
+    return {content:JSON.stringify({relevant_files:[],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};
+  }};
+  const wf=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture",runtimeEvidence:{write:(runId,type,payload)=>events.push({runId,type,payload})}});
+  const accepted=await wf.startAnalysis({repo,projectId:"P",rawRequest:"diagnose missing evidence",failure:{message:"failure"}});
+  let durable;
+  for(let i=0;i<100;i++){durable=authority.loadDurable(accepted.run_id);if(durable.state.job_status==="BLOCKED")break;await new Promise(r=>setTimeout(r,10));}
+  assert.equal(durable.state.job_status,"BLOCKED");
+  const saved=io.readRecord(durable.manifest.workflow_input_refs.last_execution_failure).payload;
+  assert.equal(saved.code,"ROLE_CLAIM_EVIDENCE_INVALID");assert.deepEqual(saved.claim_validation,{role:"causal_scout",reasons:["FACT_EVIDENCE_REQUIRED:0"]});
+  assert.deepEqual(events.find(e=>e.type==="execution_failure").payload.claim_validation,saved.claim_validation);
+});

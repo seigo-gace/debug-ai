@@ -44,6 +44,17 @@ const CAUSAL_SCOUT_OUTPUT_POLICY="Causal Scout. Return JSON only. Final output r
 
 const MAX_AUTOMATIC_REFIX_ATTEMPTS=2;
 
+// Persist only the validator's fixed vocabulary and numeric claim indexes.
+// Never retain arbitrary model text, evidence content, or upstream bodies.
+function claimValidationFailure(error){
+  const match=/^ROLE_CLAIM_EVIDENCE_INVALID:(code_scout|causal_scout|researcher|diagnoser|patch_engineer|local_reviewer):(.+)$/.exec(String(error?.message||""));
+  if(!match)return null;
+  const reasons=match[2].split("|");
+  const allowed=/^(?:(?:CLAIM_TYPE_INVALID|FACT_EVIDENCE_REQUIRED|INFERENCE_EVIDENCE_REQUIRED|HYPOTHESIS_FALSIFICATION_REQUIRED|REJECTED_COUNTER_EVIDENCE_REQUIRED):[0-9]{1,6}|ARTIFACT_OBJECT_REQUIRED|DECISION_INVALID|CLAIMS_REQUIRED)$/;
+  if(!reasons.length||reasons.length>128||!reasons.every(v=>allowed.test(v)))return null;
+  return {role:match[1],reasons:[...new Set(reasons)]};
+}
+
 // Historical recovery authorizations coexist. Only the one bound to the
 // exact currently frozen input may authorize recollection; ambiguous pins
 // are invalid, and no historical authorization is removed or reactivated.
@@ -547,6 +558,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   async function recordExecutionFailure(runId,error){
     const meta=error?.meta||{},isWorkItemPending=isRoleWorkItemPending(error?.code),prior=authority?.durableEnabled?.()?loadStageRef(runId,"last_execution_failure")?.payload:null,priorRetries=Number.isInteger(prior?.autonomous_retry_attempt)?prior.autonomous_retry_attempt:0;
     const failure={code:String(error?.code||error?.message||"EXECUTION_ERROR").split(":")[0].slice(0,80),role:meta.role||null,model:meta.model||null,invocation_id:meta.invocation_id||null,timeout_class:meta.timeout_class||null,completion_kind:["OUTPUT_LIMIT","UNEXPECTED_TOOL_CALL","REASONING_ONLY","EMPTY_FINAL","OTHER_FINISH"].includes(meta.completion_kind)?meta.completion_kind:null,attempts:Number.isInteger(meta.attempts)?meta.attempts:null,retryable:typeof meta.retryable==="boolean"?meta.retryable:null,upstream_http_status:Number.isInteger(meta.status)&&meta.status>=400&&meta.status<=599?meta.status:null,upstream_reported_code:error?.code==="AI_CORE_HTTP"&&meta.dispatch_mode==="model_gates"&&typeof meta.upstream_reported_code==="string"&&/^[A-Z][A-Z0-9_]{1,63}$/.test(meta.upstream_reported_code)?meta.upstream_reported_code:null,dispatch_mode:["model_gates","legacy"].includes(meta.dispatch_mode)?meta.dispatch_mode:null,failed_at:Date.now(),autonomous_retry_attempt:isWorkItemPending?priorRetries:priorRetries+1,telemetry:meta.telemetry?require("./control/tool-loop.js").summarizeAiTelemetry([meta.telemetry]):null};
+    const claimValidation=claimValidationFailure(error);
+    if(claimValidation){failure.claim_validation=claimValidation;if(failure.role===null)failure.role=claimValidation.role;}
     runtimeEvidence?.write(runId,"execution_failure",failure);
     Promise.resolve(logRuntime({run_id:runId,severity:"error",kind:"execution_failure",...failure})).catch(()=>console.error("DebugAI failure log delivery failed"));
     if(!authority?.durableEnabled?.())return;
@@ -2034,4 +2047,4 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   async function searchKnowledge(query,opts={}){if(!tgserver)throw new Error("TGSERVER_ADAPTER_REQUIRED");return tgserver.search(query,opts);}
   return{commandModuleStatus:commandModule.status,evaluateCommandModule:commandModule.evaluate,continueRoleTask,continueDiagnoserTask,runAnalysis,startAnalysis,findChatAnalysis,resumeAnalysis,recoverStartup,processPendingAutoTeaching,pendingAutoTeachingCount,patchCandidate,continueChatPatch,chatPatchPreview,approveChatPatch,startCodegenBenchmark,codegenBenchmarkStatus,startInvestigationBenchmark,investigationBenchmarkStatus,startModelAbBenchmark,modelAbBenchmarkStatus,approveAndVerify,verifyReadOnly,status,inspect,promote,searchKnowledge};
 }
-module.exports={matchingScoutRefreshPin,observedAssertionFields,hypothesisFeedback,activeHypothesisMaterial,boundedHypothesisFeedback,createWorkflow,parseJson,roleOutput,toolEvidenceRecords,toolAudit,pickDiagnosisStatement,publicLocalEvidence,publicHypothesisReviewEvidence,makePublicHypothesisReviewPayload,addBoundedTestDependencyEvidence,dapFailureChecks,activeDapHint,dapHintProtocol,reviewStreamEvidence,reviewableVerificationCheck,failedCandidateEvidence,evidencePromptView,canonicalToolEvidence,downstreamToolEvidenceView,causalEvidencePromptView,codeScoutEvidencePromptView,localEvidenceProjectionShadow,repositorySnapshotId};
+module.exports={claimValidationFailure,matchingScoutRefreshPin,observedAssertionFields,hypothesisFeedback,activeHypothesisMaterial,boundedHypothesisFeedback,createWorkflow,parseJson,roleOutput,toolEvidenceRecords,toolAudit,pickDiagnosisStatement,publicLocalEvidence,publicHypothesisReviewEvidence,makePublicHypothesisReviewPayload,addBoundedTestDependencyEvidence,dapFailureChecks,activeDapHint,dapHintProtocol,reviewStreamEvidence,reviewableVerificationCheck,failedCandidateEvidence,evidencePromptView,canonicalToolEvidence,downstreamToolEvidenceView,causalEvidencePromptView,codeScoutEvidencePromptView,localEvidenceProjectionShadow,repositorySnapshotId};
