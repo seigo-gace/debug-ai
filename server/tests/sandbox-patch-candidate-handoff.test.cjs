@@ -44,3 +44,17 @@ require("node:test")("metadata-only candidate changes cannot trigger another ide
  assert.notEqual(a.candidate_hash,b.candidate_hash);assert.equal(sameIsolatedChange(a,b),true);assert.equal(sameIsolatedChange(a,c),false);
  assert.equal(fs.readFileSync(path.join(repo,"value.js"),"utf8"),"module.exports=1;\n");
 });
+
+test("failed candidate feedback binds exact operation bytes and never trusts tampered candidates",t=>{
+ const {failedCandidateEvidence}=require("../workflow.js"),f=fixture(t);
+ const operations=[{type:"replace",path:"src/a.js",old:"const a=1;",new:"const a=3;"}];
+ const candidate=make(f,operations,["src/a.js"]);
+ const evidence=failedCandidateEvidence(candidate);
+ assert.equal(evidence.kind,"failed_candidate_change");
+ assert.equal(evidence.value.candidate_hash,candidate.candidate_hash);
+ assert.deepEqual(evidence.value.operations,candidate.operations);
+ assert.equal(failedCandidateEvidence({id:"legacy-only"}),null);
+ assert.throws(()=>failedCandidateEvidence({...candidate,operations:[{...candidate.operations[0],new:"tampered"}]}),/PATCH_CANDIDATE_TAMPERED/);
+ fs.writeFileSync(path.join(f.repo,"src","a.js"),"const a=3;\r\n");
+ assert.deepEqual(failedCandidateEvidence(candidate),evidence);
+});
