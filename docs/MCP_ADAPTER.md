@@ -32,7 +32,7 @@ The MCP entry is ESM because the MCP SDK is ESM; the existing runtime/CLI remain
 
 ## Exact tool surface
 
-Thirteen tools; the original nine remain available:
+Fourteen tools; all original thirteen remain available. See [Personal development API](PERSONAL_DEVELOPMENT_API.md) for the shared command-planner entry:
 
 ```text
 debugai_health
@@ -48,6 +48,7 @@ debugai_server_read
 debugai_server_status
 debugai_gitops_request
 debugai_gitops_status
+debugai_develop
 ```
 
 No approve/apply shortcut is allowed.
@@ -187,7 +188,7 @@ Do not invent an SSH alias, Windows wrapper, or Codex config. Read the actual ex
 After Current source/runtime parity is proven:
 
 ```text
-1. discover all thirteen tools
+1. discover all fourteen tools
 2. debugai_health
 3. debugai_start on an explicitly allowed repository
 4. capture exact run_id

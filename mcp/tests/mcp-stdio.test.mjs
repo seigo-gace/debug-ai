@@ -62,6 +62,9 @@ test('real stdio MCP handshake lists guarded tools and calls health', { timeout:
       assert.equal(JSON.parse(failure.content[0].text).error, 'NOT_FOUND');
     }
 
+    const dev = await client.callTool({ name: 'debugai_develop', arguments: {operation:'lookup',request_id:'11111111-1111-4111-8111-111111111111',repo:'/workspace/debug-ai',request:'inspect'} });
+    assert.equal(dev.isError,true);
+    assert.equal(JSON.parse(dev.content[0].text).error,'NOT_FOUND');
     const health = await client.callTool({ name: 'debugai_health', arguments: {} });
     assert.notEqual(health.isError, true);
     const text = health.content.find((block) => block.type === 'text')?.text;
