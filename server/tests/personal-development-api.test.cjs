@@ -12,11 +12,11 @@ function fixture(){
  return {api,calls,release,workflow};
 }
 test("local API shares accepted identity and suppresses duplicate planning",async()=>{
- const {api,calls,release}=fixture();const first=api.start(input);
- await Promise.resolve();
+ const {api,calls,release}=fixture();const first=await api.start(input);
+ assert.equal(first.state,"PLANNING");
  assert.equal((await api.lookup(input)).state,"PLANNING");
  assert.equal((await api.start(input)).state,"PLANNING");
- release();assert.equal((await first).run_id,"run_a");
+ release();await new Promise(resolve=>setImmediate(resolve));
  assert.equal((await api.start(input)).run_id,"run_a");assert.equal((await api.lookup(input)).run_id,"run_a");
  assert.equal(calls.length,1);assert.equal(calls[0].collectHostEvidence,false);assert.equal(calls[0].targetRepo,input.repo);
  await assert.rejects(api.start({...input,executionProfile:"legacy"}),{code:"PERSONAL_DEVELOPMENT_REQUEST_INVALID"});
@@ -29,7 +29,7 @@ test("actual HTTP transport exposes the same API only for personal profile",asyn
  const caps=await (await fetch(url+"/v1/develop/capabilities")).json();
  assert.equal(caps.planner,"deepseek4b");assert.equal(Object.keys(caps.roles).length,6);
  const post=(route)=>fetch(url+"/v1/develop/"+route,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(input)});
- const start=await post("start");assert.equal(start.status,202);assert.equal((await start.json()).run_id,"run_a");
+ const start=await post("start");assert.equal(start.status,202);assert.equal((await start.json()).state,"PLANNING");
  assert.equal((await (await post("lookup")).json()).run_id,"run_a");
  }finally{await new Promise(r=>server.close(r));}
  assert.equal(createPersonalDevelopmentApi({aiCore:{active_role_profile:"QWEN_CODER"}}),null);
