@@ -14,6 +14,11 @@ const ROLE_EXECUTION_PROFILES=Object.freeze({QWEN_CODER:Object.freeze({
 }),CODER_DEVELOPMENT:Object.freeze({
   code_scout:"coder",causal_scout:"coder",researcher:"qwen35",
   diagnoser:"coder",patch_engineer:"coder",local_reviewer:"qwen35"
+}),CODER_ROLE_QUALIFICATION:Object.freeze({
+  // Explicit qualification only. Do not change the active production profile,
+  // role identities, physical Gate, queue, tool or approval contracts.
+  code_scout:"coder",causal_scout:"coder",researcher:"coder",
+  diagnoser:"coder",patch_engineer:"coder",local_reviewer:"coder"
 })});
 function normalizeExecutionProfile(value=null){
   if(value===null||value===undefined)return null;

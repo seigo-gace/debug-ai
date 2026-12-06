@@ -79,3 +79,20 @@ test("read-only research selection is canonical, durable, and cannot authorize a
   assert.equal(assertExecutionRouteBinding(payload,base),pin);assert.throws(()=>assertExecutionRouteBinding(payload,"c".repeat(64)),/ROLE_EXECUTION_ROUTE_MISMATCH/);
   assert.throws(()=>assertExecutionRouteBinding({...payload,execution_profile:"QWEN_CODER"},base),/ROLE_EXECUTION_ROUTE_MISMATCH/);
  });
+
+test("explicit Coder qualification routes every existing role to Coder and binds that route independently",()=>{
+  const {executionModelForRole,ROLES}=require("../roles.js");
+  const {executionRouteBindingForProfile,assertExecutionRouteBinding}=require("../control/durable-workflow-input.js");
+  const base="d".repeat(64),profile="CODER_ROLE_QUALIFICATION";
+  const pin=executionRouteBindingForProfile(profile,base);
+  assert.notEqual(pin,base);
+  assert.notEqual(pin,executionRouteBindingForProfile("CODER_DEVELOPMENT",base));
+  for(const role of Object.keys(ROLES))assert.equal(executionModelForRole(role,profile),"coder");
+  const made=makeDurableAnalysisInput({runId:"coder-role-qualification",rawRequest:"qualify existing role",executionProfile:profile,executionRouteBinding:pin});
+  const restored=loadDurableAnalysisInput({authority:authorityFor(made.record),recordPath:made.path});
+  assert.equal(assertExecutionRouteBinding(restored.payload,base),pin);
+  assert.throws(()=>assertExecutionRouteBinding({...restored.payload,execution_profile:"QWEN_CODER"},base),/ROLE_EXECUTION_ROUTE_MISMATCH/);
+  assert.equal(executionModelForRole("researcher","QWEN_CODER"),"qwen35");
+  assert.equal(executionModelForRole("local_reviewer","CODER_DEVELOPMENT"),"qwen35");
+  assert.equal(executionRouteBindingForProfile("QWEN_CODER",base),base);
+});
