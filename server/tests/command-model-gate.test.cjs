@@ -319,3 +319,24 @@ test("two-model specialist profile uses both physical cores independently; same 
   assert.equal(calls[0].headers["X-AI-Core-Wait-Ms"],undefined);
   assert.ok(Number(calls[1].headers["X-AI-Core-Wait-Ms"])>0&&Number(calls[1].headers["X-AI-Core-Wait-Ms"])<=30000);
 });
+
+ test("Qwen admission deadline before backend dispatch can rejoin the same bounded role request",async()=>{
+  const calls=[];let post=0;const ai=adapter(async(url,o)=>{
+    calls.push({method:o.method,body:o.body,headers:{...o.headers}});
+    if(o.method==="GET")return identity(QWEN_MODEL);
+    if(++post===1)return new Response(JSON.stringify({error:{code:"ADMISSION_DEADLINE_EXPIRED"}}),{status:429});
+    return answer(QWEN_MODEL);
+  });
+  const out=await ai.callRoleModel("local_reviewer","qwen35",{...opts(),user:"synthetic reviewer fixture",maxTokens:128});
+  assert.equal(out.role,"local_reviewer");assert.equal(post,2);
+  assert.deepEqual(calls.map(x=>x.method),["GET","POST","POST"]);
+  assert.equal(calls[1].body,calls[2].body);
+  assert.ok(Number(calls[2].headers["X-AI-Core-Wait-Ms"])<Number(calls[1].headers["X-AI-Core-Wait-Ms"]));
+ });
+ test("local upstream 429 and unverified denial never replay; expired original deadline does not renew",async()=>{
+  for(const code of ["LOCAL_CHAT_UPSTREAM_REJECTED","UNKNOWN_DENIAL","MODEL_RESOURCE_LEASE_BUSY","ADMISSION_DEADLINE_EXPIRED"]){
+    let posts=0;const ai=adapter(async(_,o)=>{if(o.method==="GET")return identity(QWEN_MODEL);posts++;return new Response(JSON.stringify({error:{code}}),{status:429});});
+    await assert.rejects(()=>ai.callCommandModel("qwen35",{...opts(),deadlineAt:Date.now()+500}),e=>e.code==="COMMAND_GATE_INFERENCE_HTTP");
+    assert.equal(posts,1);
+  }
+ });

@@ -112,10 +112,14 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     const requestHeaders={...headers,"X-AI-Core-Client":"debug-ai"};
     // Local inference joins the existing bounded admission queue before dispatch.
     // Keep the original absolute deadline; never replay an ambiguous POST.
-    if(model==="qwen35"){
-      const waitMs=Math.min(30000,Math.max(0,Math.floor(Math.min(remaining,deadlineAt-Date.now()))-1000));
+    const admissionDeadline=Date.now()+Math.min(remaining,deadlineAt-Date.now());
+    const updateAdmissionWindow=()=>{
+      const waitMs=Math.min(30000,Math.max(0,Math.floor(admissionDeadline-Date.now())-1000));
       if(waitMs>0)requestHeaders["X-AI-Core-Wait-Ms"]=String(waitMs);
-    }
+      else delete requestHeaders["X-AI-Core-Wait-Ms"];
+      return waitMs;
+    };
+    if(model==="qwen35")updateAdmissionWindow();
     if(model==="deepseek"){
       requestHeaders["X-AI-Core-Data-Class"]=options.dataClass;
       if(options.effectId!=null){
@@ -130,11 +134,24 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     let envelope,weightIdentity=null,localBudget=null,recovered=false;
     const serialized=JSON.stringify(body);
     try{
-      const response=await fetchImpl(spec.origin+"/v1/chat/completions",{method:"POST",headers:requestHeaders,body:serialized,dispatcher:transport,signal:abort,redirect:"error"});
-      if(!response?.ok||response.status!==200){
-      if(model==="deepseek"){await response?.body?.cancel?.();reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null});}
-      reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null,upstream_reported_code:await readGateErrorCode(response)});
-    }
+      let response;
+      for(;;){
+        // Only this exact private Gate error proves that acquire_wait ended
+        // before backend dispatch. All other failures retain the existing
+        // unknown-outcome/no-replay behavior (including paid requests).
+        const waitMs=model==="qwen35"?updateAdmissionWindow():0;
+        response=await fetchImpl(spec.origin+"/v1/chat/completions",{method:"POST",headers:{...requestHeaders},body:serialized,dispatcher:transport,signal:abort,redirect:"error"});
+        if(response?.ok&&response.status===200)break;
+        if(model==="deepseek"){await response?.body?.cancel?.();reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null});}
+        const code=await readGateErrorCode(response);
+        const eligible=model==="qwen35"&&response?.status===429&&code==="ADMISSION_DEADLINE_EXPIRED"&&waitMs>0&&!abort.aborted&&admissionDeadline-Date.now()>1000;
+        if(!eligible)reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null,upstream_reported_code:code});
+        // Keep one original role deadline and one existing adapter queue slot.
+        // Do not spin on a fast denial or create a new background worker.
+        try{await require("node:timers/promises").setTimeout(Math.min(250,Math.max(1,admissionDeadline-Date.now()-1000)),undefined,{signal:abort});}
+        catch(error){throw error;}
+        if(abort.aborted||admissionDeadline-Date.now()<=1000)reject("COMMAND_DEADLINE_EXPIRED");
+      }
       if(model==="qwen35"){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);localBudget=readLocalTokenBudget(response,maxTokens);}catch(error){await response.body?.cancel?.();reject(error.code||"INFERENCE_WEIGHT_IDENTITY_INVALID");}}
       envelope=await boundedJson(response,2*1024*1024);
     }catch(original){
