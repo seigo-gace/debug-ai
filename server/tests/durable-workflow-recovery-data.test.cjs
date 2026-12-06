@@ -68,3 +68,14 @@ test("read-only research selection is canonical, durable, and cannot authorize a
   assert.throws(()=>normalizeAnalysisInput({...opts,researchRoles:["researcher"],chatOrigin:null}),/READ_ONLY_ROLE_SELECTION_NOT_ADMITTED/);
   assert.throws(()=>normalizeAnalysisInput({...opts,researchRoles:["researcher"],failure:{message:"failure"}}),/READ_ONLY_ROLE_SELECTION_NOT_ADMITTED/);
 });
+
+ test("development profile pins Coder development and Qwen research/review without rewriting historical identity",()=>{
+  const {executionRouteBindingForProfile,assertExecutionRouteBinding,makeDurableAnalysisInput}=require("../control/durable-workflow-input.js");
+  const {executionModelForRole,ROLES}=require("../roles.js");
+  const base="b".repeat(64),p="CODER_DEVELOPMENT",pin=executionRouteBindingForProfile(p,base);
+  assert.equal(executionRouteBindingForProfile("QWEN_CODER",base),base);assert.notEqual(pin,base);
+  assert.deepEqual(Object.fromEntries(Object.keys(ROLES).map(role=>[role,executionModelForRole(role,p)])),{code_scout:"coder",causal_scout:"coder",researcher:"qwen35",diagnoser:"coder",patch_engineer:"coder",local_reviewer:"qwen35"});
+  const {payload}=makeDurableAnalysisInput({runId:"run_coder_development",rawRequest:"repair",executionProfile:p,executionRouteBinding:pin});
+  assert.equal(assertExecutionRouteBinding(payload,base),pin);assert.throws(()=>assertExecutionRouteBinding(payload,"c".repeat(64)),/ROLE_EXECUTION_ROUTE_MISMATCH/);
+  assert.throws(()=>assertExecutionRouteBinding({...payload,execution_profile:"QWEN_CODER"},base),/ROLE_EXECUTION_ROUTE_MISMATCH/);
+ });

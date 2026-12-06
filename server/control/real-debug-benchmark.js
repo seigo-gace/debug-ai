@@ -6,6 +6,7 @@ const {corpus,digest,payload,writeNew,marker,select}=require("../../scripts/real
 const {isolatedOperations}=require("./sandbox-patch-candidate.js");
 const {repositorySnapshotId}=require("./repository-snapshot.js");
 const {isRoleWorkItemPending}=require("./role-work-item/pending.js");
+const {normalizeExecutionProfile}=require("../roles.js");
 const SCHEMA="debugai.real-debug-benchmark/v1";
 const ID=/^realdebug_[a-f0-9]{32}$/;
 const TERMINAL=new Set(["DONE","BLOCKED","FAILED","CANCELLED","PAUSED"]);
@@ -110,6 +111,7 @@ function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority
   }
   async function runOne(cp,c,base,observeRow){
     const initial=payload(c),repo=path.join(base,c.id),task=requestFor(c,repo);
+    if(cp.execution_profile)task.executionProfile=cp.execution_profile;
     let current=cp.current;
     if(current&&current.case_id!==c.id)throw Error("REAL_DEBUG_CHECKPOINT_CASE_MISMATCH");
     if(!current){
@@ -212,11 +214,13 @@ function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority
     const recovered=authority?.inspectDurableRuns?.().recoverable||[];
     const resumed=input.benchmark_id?statusOf(input.benchmark_id):null;
     if(input.benchmark_id&&!resumed)throw Error("REAL_DEBUG_NOT_FOUND");
+    const selectedProfile=normalizeExecutionProfile(input.execution_profile);
+    if(resumed&&Object.hasOwn(input,"execution_profile")&&selectedProfile!==(resumed.execution_profile??null))throw Error("REAL_DEBUG_PROFILE_RESUME_OVERRIDE_FORBIDDEN");
     if(resumed&&(resumed.corpus_digest!==corpusDigest||resumed.state==="DONE"))throw Error("REAL_DEBUG_RESUME_NOT_APPLICABLE");
     if(recovered.some(x=>x.run_id!==resumed?.current?.run_id&&!isHeldBenchmarkRun(x,runtimeEvidence)))throw Error("REAL_DEBUG_OTHER_RUN_ACTIVE");
-    const cp=resumed?{...resumed,state:"RUNNING",error_code:null,pause_reason:null}:{schema:SCHEMA,benchmark_id:"realdebug_"+crypto.randomUUID().replaceAll("-",""),corpus_version:corpus.version,corpus_digest:corpusDigest,case_ids:selectCases(input.case_ids),state:"RUNNING",started_at:now(),results:[],current:null};
+    const cp=resumed?{...resumed,state:"RUNNING",error_code:null,pause_reason:null}:{schema:SCHEMA,benchmark_id:"realdebug_"+crypto.randomUUID().replaceAll("-",""),corpus_version:corpus.version,corpus_digest:corpusDigest,case_ids:selectCases(input.case_ids),...(selectedProfile?{execution_profile:selectedProfile}:{}),state:"RUNNING",started_at:now(),results:[],current:null};
     active=cp.benchmark_id;save(cp);void execute(cp);
-    return {schema:SCHEMA,benchmark_id:cp.benchmark_id,state:"RUNNING",total:cp.case_ids.length,corpus_digest:corpusDigest};
+    return {schema:SCHEMA,benchmark_id:cp.benchmark_id,state:"RUNNING",total:cp.case_ids.length,corpus_digest:corpusDigest,...(cp.execution_profile?{execution_profile:cp.execution_profile}:{})};
   }
   return {start,status};
 }

@@ -2,7 +2,7 @@
 
 const {contentHash,makeWorkflowData}=require("../../orchestrator/durable-contracts.js");
 const {scrub}=require("../runtime-evidence.js");
-const {normalizeExecutionProfile,executionModelForRole}=require("../roles.js");
+const {normalizeExecutionProfile,executionModelForRole,ROLE_EXECUTION_PROFILES}=require("../roles.js");
 const {normalizeCoderWeightBinding}=require("../command-module/teaching-weight-registry.js");
 const {validateInferenceWeightIdentity}=require("../adapters/chat-model-gate.js");
 const {validateCandidate,admitsDiagnosis,resolveDiagnosisRoles,selectResearchRoles,READ_ONLY_RESEARCH_ROLES}=require("../command-module/index.js");
@@ -77,11 +77,20 @@ function loadDurableAnalysisInput({authority,recordPath}={}){
   if(contentHash(record.payload)!==record.payload_digest)throw new Error("DURABLE_ANALYSIS_INPUT_DIGEST_MISMATCH");
   return{record,payload};
 }
+// Keep historical QWEN_CODER binding byte-for-byte. New run profiles bind their
+// exact role mapping to the same independently configured physical Gates.
+function executionRouteBindingForProfile(profile,baseBinding){
+  profile=normalizeExecutionProfile(profile);
+  if(!profile||!baseBinding)return null;
+  if(profile==="QWEN_CODER")return baseBinding;
+  if(typeof baseBinding!=="string"||!/^[a-f0-9]{64}$/.test(baseBinding))throw new Error("ROLE_EXECUTION_ROUTE_BINDING_INVALID");
+  return contentHash({schema:"debugai.local-role-route-profile/v1",base_binding:baseBinding,profile,roles:ROLE_EXECUTION_PROFILES[profile]});
+}
 function assertExecutionRouteBinding(payload,currentBinding){
   if(!payload.execution_profile)return null;
   const pinned=payload.execution_route_binding;
   if(!pinned)throw new Error("ROLE_EXECUTION_ROUTE_UNPINNED");
-  if(pinned!==currentBinding)throw new Error("ROLE_EXECUTION_ROUTE_MISMATCH");
+  if(pinned!==executionRouteBindingForProfile(payload.execution_profile,currentBinding))throw new Error("ROLE_EXECUTION_ROUTE_MISMATCH");
   return pinned;
 }
-module.exports={normalizeResearchRoles,assertExecutionRouteBinding,normalizeChatOrigin,workflowInputPath,normalizeAnalysisInput,makeDurableAnalysisInput,loadDurableAnalysisInput};
+module.exports={normalizeResearchRoles,executionRouteBindingForProfile,assertExecutionRouteBinding,normalizeChatOrigin,workflowInputPath,normalizeAnalysisInput,makeDurableAnalysisInput,loadDurableAnalysisInput};

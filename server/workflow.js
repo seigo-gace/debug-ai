@@ -30,7 +30,7 @@ const {continueLocalReviewerWorkItem}=require("./control/role-work-item/adapters
 const ROLE_WORK_ITEM_ADAPTERS=Object.freeze({code_scout:continueCodeScoutWorkItem,causal_scout:continueCausalScoutWorkItem,researcher:continueResearcherWorkItem,patch_engineer:continuePatchEngineerWorkItem,local_reviewer:continueLocalReviewerWorkItem});
 const {createDurableToolEffectHooks,toolResultPath,TOOL_CONTRACT_VERSION}=require("./control/durable-tool-effects.js");
 const {ROLE_CONTRACT_VERSION}=require("./control/role-contracts.js");
-const {normalizeResearchRoles,assertExecutionRouteBinding,makeDurableAnalysisInput,loadDurableAnalysisInput,normalizeChatOrigin,normalizeAnalysisInput}=require("./control/durable-workflow-input.js");
+const {normalizeResearchRoles,executionRouteBindingForProfile,assertExecutionRouteBinding,makeDurableAnalysisInput,loadDurableAnalysisInput,normalizeChatOrigin,normalizeAnalysisInput}=require("./control/durable-workflow-input.js");
 const {makeDurableWorkflowStage,loadDurableWorkflowStage,localStageBinding,reusableLocalStage}=require("./control/durable-workflow-stage.js");
 const {buildCompletionGateInput,evaluateCompletionGate}=require("./control/completion-gate.js");
 const {makePatchPacket,makeReviewPacket,publicReviewPacketSummary,assertPatchRequirements,patchCandidatePrompt}=require("./control/runtime-packets.js");
@@ -497,7 +497,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(selected&&(!profile||!origin||runId||failure!==null))throw new Error("READ_ONLY_ROLE_SELECTION_NOT_ADMITTED");
     if(origin&&(runId||!authority?.durableEnabled?.()))throw new Error("CHAT_ORIGIN_NOT_ADMITTED");
     if(runId&&executionProfile!==undefined)throw new Error("ROLE_EXECUTION_PROFILE_RESUME_OVERRIDE_FORBIDDEN");
-    const executionRouteBinding=profile?aiCore.local_role_route_binding:null;
+    const executionRouteBinding=executionRouteBindingForProfile(profile,aiCore.local_role_route_binding);
     if(profile&&(!authority?.durableEnabled?.()||typeof aiCore.callRoleModel!=="function"||!aiCore.commandModelStatus?.().configured_models?.includes("qwen35")||typeof executionRouteBinding!=="string"||!/^[a-f0-9]{64}$/.test(executionRouteBinding)))
       throw new Error("ROLE_EXECUTION_PROFILE_NOT_ADMITTED");
     if(commandPlan!==null){
@@ -956,7 +956,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const {receipt,live}=found;
       const rawRequest=String(input.rawRequest||input.failure?.message||input.failure?.summary||"");
       const profile=normalizeExecutionProfile(input.executionProfile??aiCore.active_role_profile);
-      const expected=normalizeAnalysisInput({rawRequest,failure:input.failure,localEvidence:input.localEvidence,executionProfile:profile,executionRouteBinding:profile?aiCore.local_role_route_binding:null,researchRoles:internal.researchRoles??null,chatOrigin:origin,commandMode:internal.commandMode??null,commandPlan:internal.commandPlan??null});
+      const expected=normalizeAnalysisInput({rawRequest,failure:input.failure,localEvidence:input.localEvidence,executionProfile:profile,executionRouteBinding:executionRouteBindingForProfile(profile,aiCore.local_role_route_binding),researchRoles:internal.researchRoles??null,chatOrigin:origin,commandMode:internal.commandMode??null,commandPlan:internal.commandPlan??null});
       const requestedRepo=repoPolicy?repoPolicy.assertRepo(input.repo):path.resolve(String(input.repo||process.cwd()));
       const requestedProject=String(input.projectId||path.basename(requestedRepo));
       const requestDigest=require("../orchestrator/block-core.js").compileInstruction(rawRequest).request.request_hash;

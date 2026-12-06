@@ -88,3 +88,16 @@ test("terminal analysis cannot report unchanged source without post-analysis rea
   assert.equal(row.source_unchanged,mutate?null:true);
  }
 });
+
+ test("real suite persists selected development route and rejects resume override",async t=>{
+  const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),"debug-profile-")));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));fs.mkdirSync(path.join(root,"debug-ai"));
+  const records=new Map(),calls=[];const runtimeEvidence={list:id=>records.has(id)?[{payload:records.get(id)}]:[],write:(id,type,data)=>records.set(id,structuredClone(data))};
+  const workflow={startAnalysis:async input=>{calls.push(input.executionProfile);return{run_id:"run_profile"}},status:async()=>({durable:{job_status:"BLOCKED",active_in_process:false,last_execution_error:"MODEL_BLOCKED"}})};
+  const suite=b.createRealDebugBenchmark({workflow,repoPolicy:{workspaceRoot:root,assertRepo:p=>p},runtimeEvidence});
+  const x=suite.start({case_ids:["L4-01"],execution_profile:"CODER_DEVELOPMENT"});assert.equal(x.execution_profile,"CODER_DEVELOPMENT");
+  for(let i=0;i<100&&suite.status(x.benchmark_id).active_in_process;i++)await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,["CODER_DEVELOPMENT"]);assert.equal(suite.status(x.benchmark_id).execution_profile,"CODER_DEVELOPMENT");
+  const id="realdebug_"+"f".repeat(32);records.set(id,{...suite.status(x.benchmark_id),benchmark_id:id,state:"PAUSED"});
+  assert.throws(()=>suite.start({benchmark_id:id,execution_profile:"QWEN_CODER"}),/REAL_DEBUG_PROFILE_RESUME_OVERRIDE_FORBIDDEN/);
+  assert.throws(()=>suite.start({case_ids:["L4-01"],execution_profile:"UNREGISTERED"}),/ROLE_EXECUTION_PROFILE_INVALID/);
+ });

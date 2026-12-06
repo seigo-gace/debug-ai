@@ -11,6 +11,9 @@ const ROLES=Object.freeze({
 const ROLE_EXECUTION_PROFILES=Object.freeze({QWEN_CODER:Object.freeze({
   code_scout:"coder",causal_scout:"qwen35",researcher:"qwen35",
   diagnoser:"qwen35",patch_engineer:"coder",local_reviewer:"qwen35"
+}),CODER_DEVELOPMENT:Object.freeze({
+  code_scout:"coder",causal_scout:"coder",researcher:"qwen35",
+  diagnoser:"coder",patch_engineer:"coder",local_reviewer:"qwen35"
 })});
 function normalizeExecutionProfile(value=null){
   if(value===null||value===undefined)return null;
