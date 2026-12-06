@@ -134,6 +134,16 @@ test("preapproval failed candidate receives one evidence-bound retry without tou
  assert.notEqual(result.candidate.id,result.preapproval_refix.previous_candidate_id);
  assert.ok(records.some(x=>x.type==="preapproval_refix_attempt"));
  assert.ok(records.some(x=>x.type==="preapproval_refix_result"));
+ const packets=records.filter(x=>x.type==="patch_packet").map(x=>x.payload);
+ assert.equal(packets.length,2);
+ assert.notEqual(packets[0].packet_digest,packets[1].packet_digest);
+ assert.notEqual(packets[0].payload.diagnosis_ref,packets[1].payload.diagnosis_ref);
+ assert.deepEqual(packets[0].payload.requirement_contract,packets[1].payload.requirement_contract);
+ assert.equal(packets[1].payload.reproduction_summary.status,"FAILED_PREAPPROVAL");
+ assert.equal(packets[1].payload.reproduction_summary.previous_candidate_id,result.preapproval_refix.previous_candidate_id);
+ assert.ok(compact.payload.evidence_ids.every(id=>packets[1].payload.evidence_refs.includes(id)));
+ assert.equal(result.candidate.requirement_binding.packet_digest,packets[1].packet_digest);
+ assert.equal(result.patch_packet.packet_digest,packets[1].packet_digest);
  assert.equal(fs.readFileSync(path.join(f.repo,"value.js"),"utf8"),"module.exports=1;\n");
 });
 

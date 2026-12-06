@@ -1417,7 +1417,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const {targetRepo,refs,patchPacket,patchEngineerRuntime,candidate}=generated;
     let candidateVerification=generated.candidateVerification;
 
-    let finalCandidate=candidate,preapprovalRefix=null;
+    let finalCandidate=candidate,finalPacket=patchPacket,preapprovalRefix=null;
     if(allowMultiRoleRefix&&candidateVerification.status==="FINAL_INVALID"&&candidateVerification.checks?.some(c=>c.status==="FAIL"&&c.executed===true)&&runtimeEvidence?.list&&runtimeEvidence?.write&&patchService?.create&&typeof externalReview?.hypothesis==="function"){
       if(runtimeEvidence.list(runId,{types:["preapproval_refix_attempt"],limit:128}).length===0){
         const failed=registerEvidenceList("LOCAL_RUNTIME",[
@@ -1425,21 +1425,31 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           ...[failedCandidateEvidence(candidate)].filter(Boolean)]);
         const failedIds=evidenceIds(failed),admitted=mergeEvidenceIds(refs,failedIds);
         runtimeEvidence.write(runId,"preapproval_refix_attempt",{original_candidate_id:candidate.id,original_candidate_hash:candidate.candidate_hash,attempt:1,evidence_ids:failedIds});
-        const diag=roleOutput(await callReadOnlyRole("diagnoser",{system:"Diagnose fresh failed candidate checks only. Preserve source and requirements. Every active hypothesis needs a concrete causal statement and falsification condition; retain INSUFFICIENT_EVIDENCE when the checks cannot support a hypothesis. JSON only; never apply.",user:JSON.stringify({patch_packet:patchPacket,failed_checks:evidencePromptView(failed),prior_candidate_id:candidate.id})},makeReadOnlyToolRuntime(targetRepo,runId),{baseEvidenceIds:admitted,strictEvidenceRefs:true,runId}),"diagnoser");
+        const diagnosisCall=await callReadOnlyRole("diagnoser",{system:"Diagnose fresh failed candidate checks only. Preserve source and requirements. Every active hypothesis needs a concrete causal statement and falsification condition; retain INSUFFICIENT_EVIDENCE when the checks cannot support a hypothesis. JSON only; never apply.",user:JSON.stringify({patch_packet:patchPacket,failed_checks:evidencePromptView(failed),prior_candidate_id:candidate.id})},makeReadOnlyToolRuntime(targetRepo,runId),{baseEvidenceIds:admitted,strictEvidenceRefs:true,runId});
+        const diag=roleOutput(diagnosisCall,"diagnoser");
+        const diagnosticRecords=toolEvidenceRecords(diagnosisCall);
+        const freshIds=mergeEvidenceIds(admitted,diagnosticRecords.map(x=>x.evidence_id));
         // Re-diagnosis cannot bypass the existing hypothesis review boundary.
-        const hypothesis={privacy_class:"PUBLIC",sanitized:true,opaque_evidence:true,statement:reviewableHypothesisStatement(diag),cause_class:String(diag?.cause_kind||"UNKNOWN"),evidence_count:admitted.length,local_evidence_count:failedIds.length,local_evidence:[],evidence_gap:false,evidence_status:"FINAL_VALID",evidence_gap_scope:null};
-        const freshReview=await reviewWithLocalFallback("hypothesis",{privacy:{privacy_class:"PUBLIC",sanitized:true,opaque_evidence:true},hypothesis},async()=>roleOutput(await callReadOnlyRole("local_reviewer",{system:"REVIEW_PHASE=HYPOTHESIS\nReview fresh failed preapproval candidate diagnosis; PASS, FAIL or INSUFFICIENT_EVIDENCE. JSON only. Never apply.",user:JSON.stringify({hypothesis,diagnosis:diag,failed_checks:evidencePromptView(failed)})},makeReadOnlyToolRuntime(targetRepo,runId),{baseEvidenceIds:admitted,runId}),"local_reviewer"));
+        const hypothesis={privacy_class:"PUBLIC",sanitized:true,opaque_evidence:true,statement:reviewableHypothesisStatement(diag),cause_class:String(diag?.cause_kind||"UNKNOWN"),evidence_count:freshIds.length,local_evidence_count:failedIds.length,local_evidence:[],evidence_gap:false,evidence_status:"FINAL_VALID",evidence_gap_scope:null};
+        const freshReview=await reviewWithLocalFallback("hypothesis",{privacy:{privacy_class:"PUBLIC",sanitized:true,opaque_evidence:true},hypothesis},async()=>roleOutput(await callReadOnlyRole("local_reviewer",{system:"REVIEW_PHASE=HYPOTHESIS\nReview fresh failed preapproval candidate diagnosis; PASS, FAIL or INSUFFICIENT_EVIDENCE. JSON only. Never apply.",user:JSON.stringify({hypothesis,diagnosis:diag,failed_checks:evidencePromptView(failed),diagnostic_evidence:evidencePromptView(diagnosticRecords)})},makeReadOnlyToolRuntime(targetRepo,runId),{baseEvidenceIds:freshIds,runId}),"local_reviewer"));
         const reviewVerdict=String((freshReview.external||freshReview.local)?.json?.verdict||"").toUpperCase();
         runtimeEvidence.write(runId,"preapproval_refix_review",{attempt:1,verdict:reviewVerdict||"MISSING",provider:freshReview.external?.provider||freshReview.local?.provider||"NONE"});
         if(reviewVerdict!=="PASS")throw new Error("PREAPPROVAL_REFIX_HYPOTHESIS_NOT_APPROVED");
-        const patch=roleOutput(await callReadOnlyRole("patch_engineer",{system:"Repair failed preapproval candidate against the original source. Use the failed_candidate_change evidence to change the failing behavior, not just its metadata. Check caller/callee return values and state changes through the complete failing execution. One different candidate only, exact same paths, no apply. JSON only.",user:JSON.stringify({patch_packet:patchPacket,diagnosis:diag,failed_checks:evidencePromptView(failed),prior_candidate_id:candidate.id})},makeReadOnlyToolRuntime(targetRepo,runId),{baseEvidenceIds:admitted,strictEvidenceRefs:true,runId}),"patch_engineer");
-        assertPatchRequirements(patchPacket,{operations:patch.operations||[],repositoryRevision:snapshotRepo(targetRepo),sourceHashes:patchPacketSource(targetRepo,selectedPaths).preconditionHashes,availableEvidenceIds:admitted});
-        const next=patchService.create({repo:targetRepo,selectedPaths,task,result:patch,patchPacket,stage:"debug-preapproval-refix"});
+        // The original packet describes the initial RED and diagnosis. A retry
+        // must instead bind the actual failed candidate and newly reviewed cause,
+        // while preserving the exact immutable requirement contract and source.
+        const freshSource=patchPacketSource(targetRepo,selectedPaths);
+        assertPatchRequirements(patchPacket,{repositoryRevision:snapshotRepo(targetRepo),sourceHashes:freshSource.preconditionHashes,availableEvidenceIds:freshIds});
+        const retryPacket=makePatchPacket({runId,diagnosisRef:"diagnosis_"+contentHash(diag),repositoryRevision:snapshotRepo(targetRepo),paths:selectedPaths,sourceExcerpts:freshSource.sourceExcerpts,preconditionHashes:freshSource.preconditionHashes,reproductionSummary:{status:"FAILED_PREAPPROVAL",checks:evidencePromptView(failed),previous_candidate_id:candidate.id,previous_candidate_hash:candidate.candidate_hash},testInventory:verificationInventory(targetRepo).checks,invariants:patchPacket.payload.invariants,prohibitedPaths:freshSource.prohibitedPaths,evidenceRefs:freshIds,previousPatchPacket:patchPacket});
+        runtimeEvidence.write(runId,"patch_packet",retryPacket);
+        const patch=roleOutput(await callReadOnlyRole("patch_engineer",{system:"Repair failed preapproval candidate against the original source. The previous candidate in the packet FAILED; do not reproduce its isolated change. Use the reviewed new diagnosis and failed_candidate_change evidence. Check caller/callee return values and state changes through the complete failing execution. One different candidate only, exact same paths, no apply. JSON only.",user:JSON.stringify({patch_packet:retryPacket,diagnosis:diag,diagnostic_evidence:evidencePromptView(diagnosticRecords)})},makeReadOnlyToolRuntime(targetRepo,runId),{baseEvidenceIds:freshIds,strictEvidenceRefs:true,runId}),"patch_engineer");
+        assertPatchRequirements(retryPacket,{operations:patch.operations||[],repositoryRevision:snapshotRepo(targetRepo),sourceHashes:patchPacketSource(targetRepo,selectedPaths).preconditionHashes,availableEvidenceIds:freshIds});
+        const next=patchService.create({repo:targetRepo,selectedPaths,task,result:patch,patchPacket:retryPacket,stage:"debug-preapproval-refix"});
         if(sameIsolatedChange(next,candidate))throw new Error("PREAPPROVAL_REFIX_NO_CANDIDATE_DELTA");
         const recheck=await verifyCandidateBeforeApproval(runId,next);
         preapprovalRefix={attempt:1,previous_candidate_id:candidate.id,failed_evidence_ids:failedIds,result_status:recheck.status};
         runtimeEvidence.write(runId,"preapproval_refix_result",preapprovalRefix);
-        finalCandidate=next;candidateVerification=recheck;
+        finalCandidate=next;finalPacket=retryPacket;candidateVerification=recheck;
       }
     }
     // A chat continuation requires the existing isolated preapproval proof.
@@ -1447,9 +1457,9 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const chatBound=Boolean(authority?.durableEnabled?.()&&loadStageRef(runId,"chat_patch_intent"));
     const nextState=chatBound&&candidateVerification.status!=="FINAL_VALID"?"ESCALATION_REQUIRED":"WAITING_APPROVAL";
     if(authority){let run=authority.load(runId);if(nextState==="ESCALATION_REQUIRED")authority.transition(run,nextState);else{run=authority.transition(run,"PATCH_READY");authority.transition(run,"WAITING_APPROVAL");}}
-    runtimeEvidence?.write(runId,"patch_candidate",{id:finalCandidate.id,diff_hash:finalCandidate.diff_hash,summary:finalCandidate.summary,patch_packet_digest:patchPacket.packet_digest,patch_engineer_runtime:patchEngineerRuntime,preapproval_refix:preapprovalRefix});
-    await logRuntime({run_id:runId,severity:nextState==="WAITING_APPROVAL"?"info":"warn",kind:"patch_candidate",candidate_id:finalCandidate.id,diff_hash:finalCandidate.diff_hash,patch_packet_digest:patchPacket.packet_digest,summary:finalCandidate.summary,state:nextState});
-    return{run_id:runId,state:nextState,candidate:finalCandidate,patch_packet:{schema:patchPacket.schema,packet_digest:patchPacket.packet_digest},patch_engineer_runtime:patchEngineerRuntime,candidate_verification:candidateVerification,syntax_refix:generated.syntax_refix||null,preapproval_refix:preapprovalRefix};
+    runtimeEvidence?.write(runId,"patch_candidate",{id:finalCandidate.id,diff_hash:finalCandidate.diff_hash,summary:finalCandidate.summary,patch_packet_digest:finalPacket.packet_digest,patch_engineer_runtime:patchEngineerRuntime,preapproval_refix:preapprovalRefix});
+    await logRuntime({run_id:runId,severity:nextState==="WAITING_APPROVAL"?"info":"warn",kind:"patch_candidate",candidate_id:finalCandidate.id,diff_hash:finalCandidate.diff_hash,patch_packet_digest:finalPacket.packet_digest,summary:finalCandidate.summary,state:nextState});
+    return{run_id:runId,state:nextState,candidate:finalCandidate,patch_packet:{schema:finalPacket.schema,packet_digest:finalPacket.packet_digest},patch_engineer_runtime:patchEngineerRuntime,candidate_verification:candidateVerification,syntax_refix:generated.syntax_refix||null,preapproval_refix:preapprovalRefix};
   }
 
   function automaticRefixAttemptCount(runId){
