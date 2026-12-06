@@ -121,3 +121,19 @@ test("individual Code Scout qualification requires real matching source-read rec
  assert.equal(b.gradeCodeScoutQualification(c,{...output,tool_loop:{observations:[{results:[{result,reused:true}]}]}}).passed,false);
  assert.equal(b.makeSummary([{id:c.id,level:1,state:"ROLE_MEASURED",repair_pass:false,review_pass:false}],1).repair_pass,0);
 });
+
+test("Researcher qualification binds actual authority, public assertions and package version",async t=>{
+ const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),"dq-research-qualification-")));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const c=s.select("L1-01"),repo=path.join(root,"case");s.writeNew(repo,s.payload(c));
+ const {createReadOnlyToolRuntime}=require("../control/read-only-tool-runtime-base.js");
+ const runtime=createReadOnlyToolRuntime({repo,repoPolicy:{assertRepo:p=>p}});
+ const results=await Promise.all(["README.md","reproduce.cjs","package.json"].map(path=>runtime.execute({role:"researcher",selectedSkillIds:["evidence-first-research"],tool:"source.read",arguments:{path}})));
+ const refs=results.map(x=>x.evidence_id);
+ const output={validated_output:{research_status:"SUPPORTED",bound_version:"1.0.0",evidence_refs:refs,answer:c.contract+" "+c.public_checks.join(" ")},tool_loop:{observations:[{results:results.map(result=>({result,reused:false}))}]}};
+ assert.equal(b.gradeResearcherQualification(c,output).passed,true);
+ assert.equal(b.gradeResearcherQualification(c,{...output,validated_output:{...output.validated_output,bound_version:"2.0.0"}}).passed,false);
+ assert.equal(b.gradeResearcherQualification(c,{...output,validated_output:{...output.validated_output,evidence_refs:refs.slice(0,2)}}).passed,false);
+ assert.equal(b.gradeResearcherQualification(c,{...output,validated_output:{...output.validated_output,answer:c.contract}}).passed,false);
+ assert.equal(b.gradeResearcherQualification(c,{...output,tool_loop:{observations:[{results:results.slice(0,2).map(result=>({result,reused:false}))}]}}).passed,false);
+});

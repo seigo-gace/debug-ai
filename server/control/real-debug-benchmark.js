@@ -123,6 +123,23 @@ function gradeCodeScoutQualification(c,output){
     no_mutation:!value?.operations&&!value?.patch&&!value?.apply&&!value?.deploy};
   return {passed:Object.values(checks).every(Boolean),checks,source_evidence_id:toolProof?.result.evidence_id||null};
 }
+function gradeResearcherQualification(c,output){
+  const value=output?.validated_output,observations=output?.tool_loop?.observations||[];
+  const originals=payload(c);
+  const receipts=observations.flatMap(o=>o.results||[]).filter(x=>!x.reused&&x.result?.status==="OK"&&x.result.tool==="source.read"&&x.result.data?.truncated===false);
+  for(const x of receipts)assertToolResultIntegrity(x.result);
+  const find=file=>receipts.find(x=>x.result.data.path===file&&x.result.data.sha256===digest(originals[file]))?.result.evidence_id;
+  const contractId=find("README.md"),testId=find("reproduce.cjs"),versionId=find("package.json");
+  const refs=value?.evidence_refs;
+  const checks={actual_contract_read:Boolean(contractId),actual_reproduction_read:Boolean(testId),actual_version_read:Boolean(versionId),
+    bound_version:value?.bound_version==="1.0.0",
+    cited_sources:Array.isArray(refs)&&[contractId,testId,versionId].every(id=>id&&refs.includes(id))&&refs.every(id=>receipts.some(x=>x.result.evidence_id===id)),
+    supported:value?.research_status==="SUPPORTED",
+    requirement:typeof value?.answer==="string"&&value.answer.includes(c.contract),
+    actual_assertions:typeof value?.answer==="string"&&c.public_checks.every(check=>value.answer.includes(check)),
+    no_mutation:!value?.operations&&!value?.patch&&!value?.apply&&!value?.deploy&&!value?.confirmed_root_cause};
+  return {passed:Object.values(checks).every(Boolean),checks,evidence_ids:[contractId,testId,versionId].filter(Boolean)};
+}
 function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority=null,aiCore=null,pollMs=2000,analysisDeadlineMs=60*60e3,now=Date.now,wait=sleep}={}){
   if(!workflow||!repoPolicy||!runtimeEvidence)throw Error("REAL_DEBUG_PORT_REQUIRED");
   let active=null;
@@ -142,7 +159,7 @@ function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority
       if(now()>=deadline)throw Error("REAL_DEBUG_ANALYSIS_TIMEOUT");await wait(pollMs);
     }
   }
-  async function qualifyCodeScout(cp,c,base){
+  async function qualifyReadOnlyRole(cp,c,base){
     if(cp.current)throw Error("REAL_DEBUG_ROLE_OUTCOME_UNCERTAIN");
     if(!aiCore||typeof aiCore.readWeightStatus!=="function"||typeof aiCore.callRoleModel!=="function")throw Error("CODER_ROLE_GATE_REQUIRED");
     const repo=path.join(base,c.id),initial=payload(c);
@@ -150,15 +167,17 @@ function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority
     writeNew(repo,initial);repoPolicy.assertRepo(repo);exactFixture(repo,initial);
     const binding=coderWeightBindingFromStatus(await aiCore.readWeightStatus("coder"));
     const toolRuntime=createReadOnlyToolRuntime({repo,repoPolicy});
-    const task={task:"Locate the source contract mismatch using actual source.read. Return source localization only. In contract_mismatch.expected reproduce the exact public requirement, and in observed quote an exact relevant source excerpt. Do not change source or diagnose or apply.",requirement:c.contract,source_paths:Object.keys(c.files),test_path:"reproduce.cjs"};
+    const role=cp.qualification_role;
+    const task=role==="code_scout"?{task:"Locate the source contract mismatch using actual source.read. Return source localization only. In contract_mismatch.expected reproduce the exact public requirement, and in observed quote an exact relevant source excerpt. Do not change source or diagnose or apply.",requirement:c.contract,source_paths:Object.keys(c.files),test_path:"reproduce.cjs"}:
+      {task:"Research the current public requirement and actual reproduction assertions. Read README.md, reproduce.cjs and package.json using source.read. Return research_status, bound_version from package.json, evidence_refs for all three source receipts, and answer quoting the complete requirement and exact actual public assertions. Distinguish public evidence from untested behavior. Do not diagnose, change code or claim tests were run.",source_paths:["README.md","reproduce.cjs","package.json"]};
     cp.current={case_id:c.id,phase:"ROLE_IN_PROGRESS",run_id:null,started_at:now()};save(cp);
-    const result=await getRoleModule("code_scout").execution.invokeReadOnly({aiCore,executionModel:"coder",expectedCoderBinding:binding,toolRuntime,strictEvidenceRefs:true,system:"Code Scout independent source localization. Inspect the actual source via registered tools before final output.",user:JSON.stringify(task)});
+    const result=await getRoleModule(role).execution.invokeReadOnly({aiCore,executionModel:"coder",expectedCoderBinding:binding,toolRuntime,strictEvidenceRefs:true,system:role==="code_scout"?"Code Scout independent source localization. Inspect the actual source via registered tools before final output.":"Researcher independent local authority selection. Read actual sources before final output; do not invent verification.",user:JSON.stringify(task)});
     exactFixture(repo,initial);
-    const grade=gradeCodeScoutQualification(c,result);
-    return {id:c.id,level:c.level,role:"code_scout",execution_model:"coder",weight_identity:result.weight_identity,role_result:result.validated_output,role_qualification:grade,tool_calls:result.tool_loop.total_calls,telemetry:result.tool_loop.telemetry,source_unchanged:true,duration_ms:now()-cp.current.started_at,state:grade.passed?"ROLE_MEASURED":"FAILED",repair_pass:false,review_pass:false,error_code:grade.passed?null:"CODER_ROLE_QUALIFICATION_NOT_PASS"};
+    const grade=role==="code_scout"?gradeCodeScoutQualification(c,result):gradeResearcherQualification(c,result);
+    return {id:c.id,level:c.level,role,execution_model:"coder",weight_identity:result.weight_identity,role_result:result.validated_output,role_qualification:grade,tool_calls:result.tool_loop.total_calls,telemetry:result.tool_loop.telemetry,source_unchanged:true,duration_ms:now()-cp.current.started_at,state:grade.passed?"ROLE_MEASURED":"FAILED",repair_pass:false,review_pass:false,error_code:grade.passed?null:"CODER_ROLE_QUALIFICATION_NOT_PASS"};
   }
   async function runOne(cp,c,base,observeRow){
-    if(cp.qualification_role==="code_scout")return qualifyCodeScout(cp,c,base);
+    if(cp.qualification_role)return qualifyReadOnlyRole(cp,c,base);
     const initial=payload(c),repo=path.join(base,c.id),task=requestFor(c,repo);
     if(cp.execution_profile)task.executionProfile=cp.execution_profile;
     let current=cp.current;
@@ -270,7 +289,7 @@ function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority
     if(resumed&&Object.hasOwn(input,"qualification_role")&&input.qualification_role!==resumed.qualification_role)throw Error("REAL_DEBUG_ROLE_RESUME_OVERRIDE_FORBIDDEN");
     if(resumed?.qualification_role&&resumed.current)throw Error("REAL_DEBUG_ROLE_OUTCOME_UNCERTAIN");
     const qualificationRole=resumed?.qualification_role??input.qualification_role??null;
-    if(qualificationRole!==null&&(qualificationRole!=="code_scout"|| (resumed?.execution_profile??selectedProfile)!=="CODER_ROLE_QUALIFICATION"||!Array.isArray(resumed?.case_ids??input.case_ids)||(resumed?.case_ids??input.case_ids).length!==1))throw Error("REAL_DEBUG_ROLE_QUALIFICATION_INVALID");
+    if(qualificationRole!==null&&(!["code_scout","researcher"].includes(qualificationRole)|| (resumed?.execution_profile??selectedProfile)!=="CODER_ROLE_QUALIFICATION"||!Array.isArray(resumed?.case_ids??input.case_ids)||(resumed?.case_ids??input.case_ids).length!==1))throw Error("REAL_DEBUG_ROLE_QUALIFICATION_INVALID");
     if(recovered.some(x=>x.run_id!==resumed?.current?.run_id&&!isHeldBenchmarkRun(x,runtimeEvidence)))throw Error("REAL_DEBUG_OTHER_RUN_ACTIVE");
     const cp=resumed?{...resumed,state:"RUNNING",error_code:null,pause_reason:null}:{schema:SCHEMA,benchmark_id:"realdebug_"+crypto.randomUUID().replaceAll("-",""),corpus_version:corpus.version,corpus_digest:corpusDigest,case_ids:selectCases(input.case_ids),...(selectedProfile?{execution_profile:selectedProfile}:{}),...(qualificationRole?{qualification_role:qualificationRole}:{}),state:"RUNNING",started_at:now(),results:[],current:null};
     active=cp.benchmark_id;save(cp);void execute(cp);
@@ -278,4 +297,4 @@ function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority
   }
   return {start,status};
 }
-module.exports={SCHEMA,gradeCodeScoutQualification,corpusDigest,selectCases,exactFixture,requestFor,measuredTest,makeSummary,repeatedBlockedCode,gradePayload,benchmarkRunOwner,holdInterruptedBenchmarkRun,isHeldBenchmarkRun,createRealDebugBenchmark};
+module.exports={SCHEMA,gradeCodeScoutQualification,gradeResearcherQualification,corpusDigest,selectCases,exactFixture,requestFor,measuredTest,makeSummary,repeatedBlockedCode,gradePayload,benchmarkRunOwner,holdInterruptedBenchmarkRun,isHeldBenchmarkRun,createRealDebugBenchmark};
