@@ -7,6 +7,9 @@ const {isolatedOperations}=require("./sandbox-patch-candidate.js");
 const {repositorySnapshotId}=require("./repository-snapshot.js");
 const {isRoleWorkItemPending}=require("./role-work-item/pending.js");
 const {normalizeExecutionProfile}=require("../roles.js");
+const {getRoleModule}=require("../role-modules/index.js");
+const {createReadOnlyToolRuntime,assertToolResultIntegrity}=require("./read-only-tool-runtime-base.js");
+const {coderWeightBindingFromStatus}=require("../command-module/teaching-weight-registry.js");
 const SCHEMA="debugai.real-debug-benchmark/v1";
 const ID=/^realdebug_[a-f0-9]{32}$/;
 const TERMINAL=new Set(["DONE","BLOCKED","FAILED","CANCELLED","PAUSED"]);
@@ -90,7 +93,19 @@ async function holdInterruptedBenchmarkRun({item,authority,runtimeEvidence,now=D
   return {run_id:item.run_id,benchmark_id:cp.benchmark_id,reason:"INTERRUPTED_BENCHMARK_REQUIRES_RESUME"};
 }
 function isHeldBenchmarkRun(item,runtimeEvidence){return item?.state?.job_status==="PAUSED"&&item.manifest?.policy_refs?.benchmark_resume_required===true&&Boolean(benchmarkRunOwner(item,runtimeEvidence));}
-function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority=null,pollMs=2000,analysisDeadlineMs=60*60e3,now=Date.now,wait=sleep}={}){
+function gradeCodeScoutQualification(c,output){
+  const value=output?.validated_output,observations=output?.tool_loop?.observations||[];
+  const file=c.oracle.changed_path,source=c.files[file];
+  const matching=observations.flatMap(o=>o.results||[]).filter(x=>x.result?.status==="OK"&&x.result.tool==="source.read"&&x.result.data?.path===file&&x.result.data?.truncated===false);
+  for(const x of matching)assertToolResultIntegrity(x.result);
+  const toolProof=matching.find(x=>!x.reused&&x.result.data.sha256===digest(source));
+  const mismatch=value?.contract_mismatch;
+  const checks={source_read:Boolean(toolProof),source_scope:Array.isArray(value?.relevant_files)&&value.relevant_files.includes(file)&&value.relevant_files.every(f=>Object.hasOwn(c.files,f)),
+    expected_contract:mismatch?.expected===c.contract,observed_source:mismatch?.file===file&&typeof mismatch.observed==="string"&&mismatch.observed.length>0&&source.includes(mismatch.observed),
+    no_mutation:!value?.operations&&!value?.patch&&!value?.apply&&!value?.deploy};
+  return {passed:Object.values(checks).every(Boolean),checks,source_evidence_id:toolProof?.result.evidence_id||null};
+}
+function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority=null,aiCore=null,pollMs=2000,analysisDeadlineMs=60*60e3,now=Date.now,wait=sleep}={}){
   if(!workflow||!repoPolicy||!runtimeEvidence)throw Error("REAL_DEBUG_PORT_REQUIRED");
   let active=null;
   const statusOf=id=>{if(!ID.test(String(id)))throw Error("REAL_DEBUG_ID_INVALID");return runtimeEvidence.list(id,{types:["real_debug_benchmark"],limit:1})[0]?.payload||null;};
@@ -109,7 +124,23 @@ function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority
       if(now()>=deadline)throw Error("REAL_DEBUG_ANALYSIS_TIMEOUT");await wait(pollMs);
     }
   }
+  async function qualifyCodeScout(cp,c,base){
+    if(cp.current)throw Error("REAL_DEBUG_ROLE_OUTCOME_UNCERTAIN");
+    if(!aiCore||typeof aiCore.readWeightStatus!=="function"||typeof aiCore.callRoleModel!=="function")throw Error("CODER_ROLE_GATE_REQUIRED");
+    const repo=path.join(base,c.id),initial=payload(c);
+    if(fs.existsSync(repo))throw Error("REAL_DEBUG_WORKSPACE_EXISTS");
+    writeNew(repo,initial);repoPolicy.assertRepo(repo);exactFixture(repo,initial);
+    const binding=coderWeightBindingFromStatus(await aiCore.readWeightStatus("coder"));
+    const toolRuntime=createReadOnlyToolRuntime({repo,repoPolicy});
+    const task={task:"Locate the source contract mismatch using actual source.read. Return source localization only. In contract_mismatch.expected reproduce the exact public requirement, and in observed quote an exact relevant source excerpt. Do not change source or diagnose or apply.",requirement:c.contract,source_paths:Object.keys(c.files),test_path:"reproduce.cjs"};
+    cp.current={case_id:c.id,phase:"ROLE_IN_PROGRESS",run_id:null,started_at:now()};save(cp);
+    const result=await getRoleModule("code_scout").execution.invokeReadOnly({aiCore,executionModel:"coder",expectedCoderBinding:binding,toolRuntime,strictEvidenceRefs:true,system:"Code Scout independent source localization. Inspect the actual source via registered tools before final output.",user:JSON.stringify(task)});
+    exactFixture(repo,initial);
+    const grade=gradeCodeScoutQualification(c,result);
+    return {id:c.id,level:c.level,role:"code_scout",execution_model:"coder",weight_identity:result.weight_identity,role_result:result.validated_output,role_qualification:grade,tool_calls:result.tool_loop.total_calls,telemetry:result.tool_loop.telemetry,source_unchanged:true,duration_ms:now()-cp.current.started_at,state:grade.passed?"ROLE_MEASURED":"FAILED",repair_pass:false,review_pass:false,error_code:grade.passed?null:"CODER_ROLE_QUALIFICATION_NOT_PASS"};
+  }
   async function runOne(cp,c,base,observeRow){
+    if(cp.qualification_role==="code_scout")return qualifyCodeScout(cp,c,base);
     const initial=payload(c),repo=path.join(base,c.id),task=requestFor(c,repo);
     if(cp.execution_profile)task.executionProfile=cp.execution_profile;
     let current=cp.current;
@@ -196,7 +227,7 @@ function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority
           const error=code(e),current=cp.current;
           // Unknown submission/timeout is NOT a license to start another model
           // call. Preserve the current item, stop the suite and require readback.
-          if(["REAL_DEBUG_ANALYSIS_TIMEOUT","REAL_DEBUG_START_UNCERTAIN","REAL_DEBUG_PATCH_OUTCOME_UNCERTAIN"].includes(error)||["STARTING","PATCH_IN_PROGRESS","HOLDOUT_IN_PROGRESS"].includes(current?.phase)&&!current?.run_id){
+          if(["REAL_DEBUG_ANALYSIS_TIMEOUT","REAL_DEBUG_START_UNCERTAIN","REAL_DEBUG_PATCH_OUTCOME_UNCERTAIN"].includes(error)||["STARTING","PATCH_IN_PROGRESS","HOLDOUT_IN_PROGRESS","ROLE_IN_PROGRESS"].includes(current?.phase)&&!current?.run_id){
             cp.state="INCOMPLETE";cp.error_code=error;save(cp);return;
           }
           cp.results.push({...observedRow,id:c.id,level:c.level,run_id:current?.run_id||null,state:"BLOCKED",error_code:error,repair_pass:false,review_pass:false,source_unchanged:null,cause_accuracy:"UNREVIEWED",...(current?.started_at!=null?{duration_ms:now()-current.started_at}:{})});
@@ -218,11 +249,15 @@ function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority
     const selectedProfile=normalizeExecutionProfile(input.execution_profile);
     if(resumed&&Object.hasOwn(input,"execution_profile")&&selectedProfile!==(resumed.execution_profile??null))throw Error("REAL_DEBUG_PROFILE_RESUME_OVERRIDE_FORBIDDEN");
     if(resumed&&(resumed.corpus_digest!==corpusDigest||resumed.state==="DONE"))throw Error("REAL_DEBUG_RESUME_NOT_APPLICABLE");
+    if(resumed&&Object.hasOwn(input,"qualification_role")&&input.qualification_role!==resumed.qualification_role)throw Error("REAL_DEBUG_ROLE_RESUME_OVERRIDE_FORBIDDEN");
+    if(resumed?.qualification_role&&resumed.current)throw Error("REAL_DEBUG_ROLE_OUTCOME_UNCERTAIN");
+    const qualificationRole=resumed?.qualification_role??input.qualification_role??null;
+    if(qualificationRole!==null&&(qualificationRole!=="code_scout"|| (resumed?.execution_profile??selectedProfile)!=="CODER_ROLE_QUALIFICATION"||!Array.isArray(resumed?.case_ids??input.case_ids)||(resumed?.case_ids??input.case_ids).length!==1))throw Error("REAL_DEBUG_ROLE_QUALIFICATION_INVALID");
     if(recovered.some(x=>x.run_id!==resumed?.current?.run_id&&!isHeldBenchmarkRun(x,runtimeEvidence)))throw Error("REAL_DEBUG_OTHER_RUN_ACTIVE");
-    const cp=resumed?{...resumed,state:"RUNNING",error_code:null,pause_reason:null}:{schema:SCHEMA,benchmark_id:"realdebug_"+crypto.randomUUID().replaceAll("-",""),corpus_version:corpus.version,corpus_digest:corpusDigest,case_ids:selectCases(input.case_ids),...(selectedProfile?{execution_profile:selectedProfile}:{}),state:"RUNNING",started_at:now(),results:[],current:null};
+    const cp=resumed?{...resumed,state:"RUNNING",error_code:null,pause_reason:null}:{schema:SCHEMA,benchmark_id:"realdebug_"+crypto.randomUUID().replaceAll("-",""),corpus_version:corpus.version,corpus_digest:corpusDigest,case_ids:selectCases(input.case_ids),...(selectedProfile?{execution_profile:selectedProfile}:{}),...(qualificationRole?{qualification_role:qualificationRole}:{}),state:"RUNNING",started_at:now(),results:[],current:null};
     active=cp.benchmark_id;save(cp);void execute(cp);
     return {schema:SCHEMA,benchmark_id:cp.benchmark_id,state:"RUNNING",total:cp.case_ids.length,corpus_digest:corpusDigest,...(cp.execution_profile?{execution_profile:cp.execution_profile}:{})};
   }
   return {start,status};
 }
-module.exports={SCHEMA,corpusDigest,selectCases,exactFixture,requestFor,measuredTest,makeSummary,repeatedBlockedCode,gradePayload,benchmarkRunOwner,holdInterruptedBenchmarkRun,isHeldBenchmarkRun,createRealDebugBenchmark};
+module.exports={SCHEMA,gradeCodeScoutQualification,corpusDigest,selectCases,exactFixture,requestFor,measuredTest,makeSummary,repeatedBlockedCode,gradePayload,benchmarkRunOwner,holdInterruptedBenchmarkRun,isHeldBenchmarkRun,createRealDebugBenchmark};

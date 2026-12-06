@@ -101,3 +101,17 @@ test("terminal analysis cannot report unchanged source without post-analysis rea
   assert.throws(()=>suite.start({benchmark_id:id,execution_profile:"QWEN_CODER"}),/REAL_DEBUG_PROFILE_RESUME_OVERRIDE_FORBIDDEN/);
   assert.throws(()=>suite.start({case_ids:["L4-01"],execution_profile:"UNREGISTERED"}),/ROLE_EXECUTION_PROFILE_INVALID/);
  });
+
+test("individual Code Scout qualification requires real matching source-read receipt and does not count as repair",async t=>{
+ const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),"dq-scout-qualification-")));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const c=s.select("L1-01"),repo=path.join(root,"case");s.writeNew(repo,s.payload(c));
+ const {createReadOnlyToolRuntime}=require("../control/read-only-tool-runtime-base.js");
+ const runtime=createReadOnlyToolRuntime({repo,repoPolicy:{assertRepo:p=>p}});
+ const result=await runtime.execute({role:"code_scout",selectedSkillIds:["source-call-path-trace"],tool:"source.read",arguments:{path:"src/index.cjs"}});
+ const output={validated_output:{relevant_files:["src/index.cjs"],contract_mismatch:{file:"src/index.cjs",expected:c.contract,observed:c.files["src/index.cjs"]}},tool_loop:{observations:[{results:[{result,reused:false}]}]}};
+ assert.equal(b.gradeCodeScoutQualification(c,output).passed,true);
+ assert.equal(b.gradeCodeScoutQualification(c,{...output,tool_loop:{observations:[]}}).passed,false);
+ assert.equal(b.gradeCodeScoutQualification(c,{...output,validated_output:{...output.validated_output,contract_mismatch:{...output.validated_output.contract_mismatch,observed:"invented"}}}).passed,false);
+ assert.equal(b.makeSummary([{id:c.id,level:1,state:"ROLE_MEASURED",repair_pass:false,review_pass:false}],1).repair_pass,0);
+});

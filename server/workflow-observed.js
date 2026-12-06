@@ -69,7 +69,7 @@ function createWorkflow(options={}){
   // Reuse the existing benchmark transport; all actual analysis/candidate/
   // verification calls enter the same observed production workflow.
   if(!options.repoPolicy||!options.runtimeEvidence||!options.authority)return observedWorkflow;
-  const real=require("./control/real-debug-benchmark.js").createRealDebugBenchmark({workflow:observedWorkflow,repoPolicy:options.repoPolicy,runtimeEvidence:historyRuntimeEvidence,authority:options.authority});
+  const real=require("./control/real-debug-benchmark.js").createRealDebugBenchmark({workflow:observedWorkflow,repoPolicy:options.repoPolicy,runtimeEvidence:historyRuntimeEvidence,authority:options.authority,aiCore:options.aiCore});
   return new Proxy(observedWorkflow,{get(target,key,receiver){
     if(key==="startInvestigationBenchmark")return input=>input?.suite==="real-debug"?real.start(input):target.startInvestigationBenchmark(input);
     if(key==="investigationBenchmarkStatus")return id=>String(id).startsWith("realdebug_")?real.status(id):target.investigationBenchmarkStatus(id);
