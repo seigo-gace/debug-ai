@@ -10,6 +10,7 @@ const VERSION="debugai-cli/v1";
 
 function usage(){return [
   "debugai health",
+  'debugai develop <start|lookup> --input-json <request-id/repo/request JSON>',
   'debugai analyze "<request>" [--repo <server-visible-path>] [--run-id <id>]',
   'debugai start "<request>" [--repo <server-visible-path>]',
   'debugai resume [--run-id <id>]',
@@ -96,8 +97,13 @@ function summary(command,result){
 }
 
 async function execute(argv,{env=process.env,cwd=process.cwd()}={}){
-  const parsed=parseArgs(argv),command=parsed.positional.shift();if(!command||command==="help"||parsed.flags.help)return{help:usage(),exitCode:command?0:2};const base=serverUrl(parsed.flags,env),sessionFile=stateFile(env),session=["server-command","gitops"].includes(command)?null:loadState(sessionFile);let result;
-  if(command==="server-command"||command==="gitops"){
+  const parsed=parseArgs(argv),command=parsed.positional.shift();if(!command||command==="help"||parsed.flags.help)return{help:usage(),exitCode:command?0:2};const base=serverUrl(parsed.flags,env),sessionFile=stateFile(env),session=["server-command","gitops","develop"].includes(command)?null:loadState(sessionFile);let result;
+  if(command==="develop"){
+    const operation=parsed.positional[0];if(!["start","lookup"].includes(operation))throw Error("DEVELOP_OPERATION_INVALID");
+    if(typeof parsed.flags["input-json"]!=="string")throw Error("DEVELOP_INPUT_JSON_REQUIRED");
+    const body=JSON.parse(parsed.flags["input-json"]);body.repo=serverRepo(body.repo,env);
+    result=await requestJson(base,"/v1/develop/"+operation,{method:"POST",body});
+  }else if(command==="server-command"||command==="gitops"){
     const operation=parsed.positional[0];
     if(!["request","status"].includes(operation))throw new Error("CONTROL_OPERATION_INVALID");
     if(typeof parsed.flags["input-json"]!=="string")throw new Error("CONTROL_INPUT_JSON_REQUIRED");

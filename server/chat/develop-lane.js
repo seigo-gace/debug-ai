@@ -84,11 +84,11 @@ function formatDevelopAnswer({instruction,evidence,decision,mode,state,reason}){
   return lines.join("\n");
 }
 
-async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWEN_ONLY",deadlineAt,signal,workflow=null,targetRepo=null,onAccepted=null,chatOrigin=null}){
-  if(!serverCommand||typeof serverCommand.execute!=="function")fail("CHAT_DEVELOP_SERVER_UNAVAILABLE");
+async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWEN_ONLY",deadlineAt,signal,workflow=null,targetRepo=null,onAccepted=null,chatOrigin=null,collectHostEvidence=true}){
+  if(collectHostEvidence&&(!serverCommand||typeof serverCommand.execute!=="function"))fail("CHAT_DEVELOP_SERVER_UNAVAILABLE");
   if(typeof instruction!=="string"||!instruction.trim())fail("CHAT_INPUT_INVALID");
   if(!MODES.includes(commandMode))fail("CHAT_COMMAND_MODE_INVALID");
-  const evidence=await collectBaselineEvidence(serverCommand,signal,deadlineAt,{parallel:aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"});
+  const evidence=collectHostEvidence?await collectBaselineEvidence(serverCommand,signal,deadlineAt,{parallel:aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"}):[];
   const executionProfile=aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"?"PERSONAL_DEVELOPMENT":"QWEN_CODER";
   const planner=aiCore.planning_model??"qwen35";
   assertDevelopActive(signal,deadlineAt);

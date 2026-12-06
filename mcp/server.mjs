@@ -24,6 +24,10 @@ export function buildCliArgs(toolName, input = {}) {
       return ['gitops', 'request', '--input-json', JSON.stringify(input)];
     case 'debugai_gitops_status':
       return ['gitops', 'status', '--input-json', JSON.stringify(input)];
+    case 'debugai_develop': {
+      const {operation='start',...body}=input;
+      return ['develop',operation,'--input-json',JSON.stringify(body)];
+    }
     case 'debugai_health':
       return ['health'];
     case 'debugai_analyze': {
@@ -196,6 +200,10 @@ export function createDebugAIMcpServer({ execute = defaultExecute, env = process
     inputSchema: z.strictObject({ repo: z.string().min(1), id: z.string().min(1) }),
   }, invoke('debugai_gitops_status'));
 
+  server.registerTool('debugai_develop', {
+    description: 'Delegate development to the local command planner and selected existing roles. Use a fresh UUID per task; lookup with identical request/repo/UUID after an uncertain response. Once accepted, use debugai_status/wait/inspect and existing guarded candidate/verify tools on the exact run_id. PLAN_ONLY or PLANNING is not completion. Never resubmit as a new task on timeout.',
+    inputSchema: z.strictObject({operation:z.enum(['start','lookup']).optional(),request_id:z.string().uuid(),request:z.string().min(1),repo:repoSchema}),
+  }, invoke('debugai_develop'));
   return server;
 }
 
@@ -213,4 +221,5 @@ export const EXPOSED_TOOLS = Object.freeze([
   'debugai_server_status',
   'debugai_gitops_request',
   'debugai_gitops_status',
+  'debugai_develop',
 ]);
