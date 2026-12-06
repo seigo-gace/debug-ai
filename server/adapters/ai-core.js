@@ -557,6 +557,7 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
     if(!Object.hasOwn(ROLES,role))throw new AiCoreError("ROLE_INVALID","Unknown role");
     if(model==="legacy"){if(twoModel||personalDevelopment)throw new AiCoreError("LEGACY_ROLE_PROFILE_RETIRED","Use a new QWEN_CODER run; do not alter historical execution binding");return call(role,options);}
     if(dispatchMode!=="model_gates")throw new AiCoreError("ROLE_MODEL_ROUTE_NOT_ADMITTED","Role switching requires existing model Gates");
+    if(personalDevelopment&&!isPersonalModel(model))throw new AiCoreError("ROLE_MODEL_NOT_ADMITTED","Only configured personal models are admitted");
     if(model==="coder"){
       return queuedCall(role,{...options,scoutBatchId:null},{dispatchModel:"coder",roleBackend:"coder",selectedModel:ROLES.code_scout.backend_model});
     }

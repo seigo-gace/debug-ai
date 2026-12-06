@@ -53,3 +53,8 @@ test("all new physical chat models keep their identity across continuation steps
     assert.deepEqual(calls,[model,model]);assert.equal(turn.state,"complete");assert.equal(turn.model_id,PERSONAL_MODEL_IDS[model]);
   }
 });
+
+test("personal profile refuses retired coder route before any upstream dispatch",async()=>{
+  const adapter=createAiCoreAdapter({baseUrl:"http://127.0.0.1:18187",apiKey:"test",dispatchMode:"model_gates",commandModelGates:config(),personalDevelopment:true,runtimeContextTokens:8192,dispatcher:{},fetchImpl:async()=>{throw Error("unexpected upstream request");}});
+  await assert.rejects(adapter.callRoleModel("code_scout","coder"),{code:"ROLE_MODEL_NOT_ADMITTED"});
+});
