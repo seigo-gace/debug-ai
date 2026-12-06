@@ -226,3 +226,36 @@ test("candidate roles repair malformed claims once without weakening evidence or
   }
  }finally{f.cleanup();}
 });
+
+test("diagnoser final-round status correction preserves tool and deadline boundaries",async()=>{
+ const f=fixture();try{
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const {withRoleSemanticMode}=require("../control/role-semantic-mode.js");
+  const h={id:"h1",status:"UNKNOWN",statement:"Cause unconfirmed",evidence_refs:[],counter_evidence_refs:[],falsification_condition:"Observe a matching result"};
+  const valid={diagnosis_status:"INSUFFICIENT_EVIDENCE",hypotheses:[h],confirmed_root_cause:null,unsupported_claims:[]};
+  const invalid={...valid,hypotheses:[{...h,status:"UNCONFIRMED"}]};
+  const continuationState={rounds_completed:1,total_calls:0,observations:[],seen_tool_fingerprints:[],progress:null,completed_work_ids:[],completed_effect_ids:[]};
+  const execute=async(outputs)=>{
+   const calls=[];
+   const aiCore={call:async(role,opts)=>{calls.push(opts);return {content:JSON.stringify(outputs[Math.min(calls.length-1,outputs.length-1)])}}};
+   const promise=withRoleSemanticMode("enforce",()=>runRoleWithReadOnlyTools({aiCore,role:"diagnoser",user:"x",toolRuntime:runtime,strictEvidenceRefs:true,maxToolRounds:1,continuationState}));
+   return {calls,promise};
+  };
+  const good=await execute([invalid,valid]);
+  const result=await good.promise;
+  assert.equal(good.calls.length,2);
+  assert.match(good.calls[1].system,/HYPOTHESIS_STATUS_INVALID:0/);
+  assert.equal(good.calls[0].toolBudgetFinalRound,true);
+  assert.equal(good.calls[1].toolBudgetFinalRound,true);
+  assert.equal(good.calls[0].deadlineAt,good.calls[1].deadlineAt);
+  assert.equal(result.tool_loop.rounds,1);
+  assert.equal(result.tool_loop.total_calls,0);
+  assert.deepEqual(result.validated_output,valid);
+  const bad=await execute([invalid,invalid]);
+  await assert.rejects(bad.promise,/HYPOTHESIS_STATUS_INVALID/);
+  assert.equal(bad.calls.length,2);
+  const tool=await execute([invalid,{tool_requests:[{tool:"source.read",arguments:{path:"a.js"}}]}]);
+  await assert.rejects(tool.promise,/ROLE_TOOL_LOOP_LIVELOCK:diagnoser/);
+  assert.equal(tool.calls.length,2);
+ }finally{f.cleanup();}
+});
