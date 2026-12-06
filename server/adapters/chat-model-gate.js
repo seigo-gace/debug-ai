@@ -117,11 +117,13 @@ async function readJson(r,limit){
   for await(const part of r.body){const b=Buffer.from(part);n+=b.length;if(n>limit)fail("CHAT_GATE_RESPONSE_TOO_LARGE");chunks.push(b);}
   try{return JSON.parse(Buffer.concat(chunks).toString("utf8"));}catch{fail("CHAT_GATE_RESPONSE_INVALID");}
 }
-async function readStream(r,modelId,onDelta){
+async function readStream(r,modelId,onDelta,{onChunk=null,includeMetrics=false}={}){
   if(!r?.ok||r.status!==200||!r.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream")){await r?.body?.cancel?.();fail("CHAT_STREAM_HTTP");}
   if(!r.body)fail("CHAT_STREAM_INCOMPLETE");
   const decoder=new TextDecoder("utf-8",{fatal:true});
-  let pending="",content="",finish=null,done=false,bytes=0;
+  let pending="",content="",finish=null,done=false,bytes=0,usage=null,timings=null;
+  // Only measured numeric provider fields; never retain arbitrary SSE metadata.
+  const numbers=(value,keys)=>Object.fromEntries(keys.filter(k=>typeof value?.[k]==="number"&&Number.isFinite(value[k])&&value[k]>=0).map(k=>[k,value[k]]));
   function event(raw){
     const lines=raw.replace(/\r\n/g,"\n").split("\n");
     const data=lines.filter(x=>x.startsWith("data:")).map(x=>x.slice(5).trimStart()).join("\n");
@@ -131,6 +133,10 @@ async function readStream(r,modelId,onDelta){
     let v;try{v=JSON.parse(data);}catch{fail("CHAT_STREAM_JSON_INVALID");}
     if(v?.error)fail("CHAT_STREAM_UPSTREAM_FAILED");
     if(v.model!==modelId||!Array.isArray(v.choices)||v.choices.length>1)fail("CHAT_STREAM_IDENTITY_INVALID");
+    if(includeMetrics){
+      if(v.usage)usage=numbers(v.usage,["prompt_tokens","completion_tokens","total_tokens"]);
+      if(v.timings)timings=numbers(v.timings,["prompt_ms","prompt_eval_ms","predicted_ms","decode_ms","cache_hit_tokens","cached_tokens","cache_n","cache_miss_tokens","prompt_n"]);
+    }
     if(!v.choices.length)return;
     const choice=v.choices[0],d=choice?.delta;
     if(!d||typeof d!=="object"||d.tool_calls?.length||d.function_call)fail("CHAT_STREAM_DELTA_INVALID");
@@ -147,10 +153,10 @@ async function readStream(r,modelId,onDelta){
   function drain(){
     while(true){const m=/\r?\n\r?\n/.exec(pending);if(!m)break;event(pending.slice(0,m.index));pending=pending.slice(m.index+m[0].length);}
   }
-  for await(const chunk of r.body){bytes+=chunk.length;if(bytes>2*1024*1024)fail("CHAT_STREAM_TOO_LARGE");pending+=decoder.decode(chunk,{stream:true});drain();}
+  for await(const chunk of r.body){bytes+=chunk.length;if(onChunk)onChunk(chunk.length);if(bytes>2*1024*1024)fail("CHAT_STREAM_TOO_LARGE");pending+=decoder.decode(chunk,{stream:true});drain();}
   pending+=decoder.decode();drain();
   if(pending.trim()||!done||!finish||!content.trim())fail("CHAT_STREAM_INCOMPLETE");
-  return {content,finish_reason:finish};
+  return {content,finish_reason:finish,...(includeMetrics?{usage,timings}:{})};
 }
 const CHAT_SYSTEM_PROMPTS=Object.freeze({
   converse:"日本語で自然に回答する開発支援AIです。未実行の作業を実行済みと報告しないでください。通常会話モードではサーバー操作は行いません。開発作業が必要なときはUIで開発作業モードを選んでください。",
@@ -194,4 +200,4 @@ async function executeChat({spec,options,fetchImpl,apiKey,transport,timeoutMs,qu
   if(signal.aborted)fail("CHAT_CANCELLED");
   return {content:choice.message.content,model_id:result.model,...(weightIdentity?{weight_identity:weightIdentity}:{}),...(localBudget?{local_context_budget:localBudget}:{}),finish_reason:choice.finish_reason,queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
 }
-module.exports={validateChat,executeChat,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode,readGateErrorCode,reportedGateTokenBudget,validateReportedTokenBudget};
+module.exports={validateChat,executeChat,readStream,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode,readGateErrorCode,reportedGateTokenBudget,validateReportedTokenBudget};
