@@ -38,3 +38,18 @@ test("existing adapter exposes all four individual models without legacy or teac
   assert.match(adapter.local_role_route_binding,/^[0-9a-f]{64}$/);
   assert.throws(()=>createAiCoreAdapter({...opts,commandExternalQualification:true}),{code:"PERSONAL_PROFILE_INVALID"});
 });
+
+test("personal recovery reuses local guidance without querying teacher coverage",async()=>{
+  const {createAutoTeachingProcessor}=require("../command-module/teaching-coordinator.js");
+  const process=createAutoTeachingProcessor({localOnly:true,aiCore:{readTeacherCoverage:()=>{throw new Error("external access forbidden")}}});
+  const out=await process({reason:"ROLE_TOOL_NO_PROGRESS",evidence_refs:{analysis_input:"existing"}});
+  assert.equal(out.status,"LOCAL_REPLAN_AVAILABLE");assert.equal(out.external_dispatch,"NOT_REQUESTED");assert.deepEqual(out.guidance[0].evidence_refs,{analysis_input:"existing"});
+});
+test("all new physical chat models keep their identity across continuation steps",async()=>{
+  const {runConversation}=require("../chat/conversation-continuation.js");
+  for(const model of Object.keys(PERSONAL_MODEL_IDS)){
+    const calls=[];const turn={id:"turn",chat_model:model};
+    await runConversation({aiCore:{callChatModel:async opts=>{calls.push(opts.model);return {content:calls.length===1?"first fragment ":"second fragment",model_id:PERSONAL_MODEL_IDS[model],finish_reason:calls.length===1?"length":"stop"}}},turn,chatId:"chat",messages:[{role:"user",content:"continue"}],maxTokens:64,deadlineAt:Date.now()+5000,save:()=>{},preview:()=>{}});
+    assert.deepEqual(calls,[model,model]);assert.equal(turn.state,"complete");assert.equal(turn.model_id,PERSONAL_MODEL_IDS[model]);
+  }
+});

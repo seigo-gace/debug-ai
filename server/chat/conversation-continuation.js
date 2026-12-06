@@ -47,7 +47,7 @@ function repairMessages(messages,answer){
 }
 async function runConversation({aiCore,turn,chatId,messages,maxTokens,deadlineAt,signal,save,preview}){
   const model=turn.chat_model??"qwen35";
-  if(!["qwen35","coder"].includes(model))fail("CHAT_MODEL_INVALID");
+  if(!["qwen35","coder"].includes(model)&&!require("../roles.js").isPersonalModel(model))fail("CHAT_MODEL_INVALID");
   const binding=hash({messages,maxTokens,mode:"converse",model});
   let pending=null;
   const matches=p=>p?.answer_digest===hash(turn.answer||"")&&p.length===(turn.answer||"").length&&p.model_id===(turn.model_id??null)&&hash(p.weight_identity)===hash(turn.weight_identity??null);
@@ -74,7 +74,7 @@ async function runConversation({aiCore,turn,chatId,messages,maxTokens,deadlineAt
         if(signal?.aborted)fail("CHAT_CANCELLED");
         if(Date.now()>=deadlineAt)fail("CHAT_DEADLINE_EXPIRED");
         let stream="";preview(prefix);
-        const options={maxTokens,deadlineAt,signal,chatMode:"converse",...(model==="coder"?{model}:{}),...(turn.weight_identity?.status==="PROMOTED_VERIFIED"?{expectedWeightBinding:turn.weight_identity.binding_digest}:{}),onDelta:delta=>{stream+=delta;preview(prefix+stream);}};
+        const options={maxTokens,deadlineAt,signal,chatMode:"converse",...(model!=="qwen35"?{model}:{}),...(turn.weight_identity?.status==="PROMOTED_VERIFIED"?{expectedWeightBinding:turn.weight_identity.binding_digest}:{}),onDelta:delta=>{stream+=delta;preview(prefix+stream);}};
         r=await aiCore.callChatModel({...options,messages:prefix?(attempt?repairMessages(messages,prefix):continuationMessages(messages,prefix)):messages});
         if(!["stop","length"].includes(r.finish_reason)||typeof r.model_id!=="string"||!r.model_id)fail("CHAT_CONTINUATION_RESULT_INVALID");
         if(prefix&&(r.model_id!==turn.model_id||hash(r.weight_identity??null)!==hash(turn.weight_identity??null)))fail("CHAT_CONTINUATION_MODEL_CHANGED");

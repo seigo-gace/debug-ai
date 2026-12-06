@@ -52,7 +52,13 @@ async function runServerObservation(serverCommand,spec,signal,deadlineAt){
   }
 }
 
-async function collectBaselineEvidence(serverCommand,signal,deadlineAt){
+async function collectBaselineEvidence(serverCommand,signal,deadlineAt,{parallel=false}={}){
+  if(parallel){
+    assertDevelopActive(signal,deadlineAt);
+    const results=await Promise.all(BASELINE_COMMANDS.map(spec=>runServerObservation(serverCommand,spec,signal,deadlineAt)));
+    assertDevelopActive(signal,deadlineAt);
+    return results;
+  }
   const out=[];
   for(const spec of BASELINE_COMMANDS){
     assertDevelopActive(signal,deadlineAt);
@@ -82,7 +88,7 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
   if(!serverCommand||typeof serverCommand.execute!=="function")fail("CHAT_DEVELOP_SERVER_UNAVAILABLE");
   if(typeof instruction!=="string"||!instruction.trim())fail("CHAT_INPUT_INVALID");
   if(!MODES.includes(commandMode))fail("CHAT_COMMAND_MODE_INVALID");
-  const evidence=await collectBaselineEvidence(serverCommand,signal,deadlineAt);
+  const evidence=await collectBaselineEvidence(serverCommand,signal,deadlineAt,{parallel:aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"});
   const executionProfile=aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"?"PERSONAL_DEVELOPMENT":"QWEN_CODER";
   const planner=aiCore.planning_model??"qwen35";
   assertDevelopActive(signal,deadlineAt);

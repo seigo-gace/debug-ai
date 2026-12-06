@@ -94,7 +94,7 @@ const externalReview=personalDevelopment?null:createExternalReviewAdapter();
 const patchService=new PatchService({runtimeRoot,repoPolicy});
 const gitOps=new GitOpsRequestService({repoPolicy});
 const serverCommand=new ServerCommandRequestService({repoPolicy,defaultRepo:path.join(repoPolicy.workspaceRoot,"debug-ai")});
-const autoTeachingProcessor=!personalDevelopment&&process.env.DEBUG_AI_CHAT_ENABLED==="true"?require("./command-module/teaching-coordinator.js").createAutoTeachingProcessor({aiCore,runtimeRoot,teachingBudgets,tgserver}):null;
+const autoTeachingProcessor=process.env.DEBUG_AI_CHAT_ENABLED==="true"?require("./command-module/teaching-coordinator.js").createAutoTeachingProcessor({aiCore,runtimeRoot,teachingBudgets,tgserver,localOnly:personalDevelopment}):null;
 const workflow=createWorkflow({autoTeachingProcessor,aiCore,externalReview,evidenceSearch,runtimeEvidence,tgserver,patchService,authority,repoPolicy,sandboxVerification,dapEvidence,adaptiveLocalDiagnosis,serverCommand,recoveryHooks});
 const host=process.env.DEBUG_AI_HOST||"127.0.0.1",port=Number(process.env.DEBUG_AI_PORT||8787);
 const chatEnabled=process.env.DEBUG_AI_CHAT_ENABLED==="true",chatAccess=chatEnabled&&process.env.DEBUG_AI_CHAT_AUTH_MODE==="cloudflare_access";

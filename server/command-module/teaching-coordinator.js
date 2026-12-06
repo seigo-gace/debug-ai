@@ -678,7 +678,11 @@ function createCoreReconciliationAdapter(aiCore){
     return {schema:"debugai.teaching-paid-reconciliation/v1",reservation_id:reservation.id,evidence_ref,receipt_id:receipt.receipt_digest,outcome:"CHARGED",cost_usd:receipt.charge_units/1e12};
   };
 }
-function createAutoTeachingProcessor({aiCore,tgserver}={}){
+function createAutoTeachingProcessor({aiCore,tgserver,localOnly=false}={}){
+  // Preserve the existing durable recovery port. The personal profile never
+  // reads the teacher provider or creates training material, even on a failure.
+  if(localOnly)return async need=>({status:"LOCAL_REPLAN_AVAILABLE",coverage:null,
+    guidance:[{kind:"LOCAL_REPLAN",reason:need.reason,evidence_refs:need.evidence_refs??{},instruction:"Reassess the original task using its existing requirements, failure evidence, local KB and admitted tools. Change the failed approach and verify independently."}],external_dispatch:"NOT_REQUESTED"});
   if(typeof aiCore?.readTeacherCoverage!=="function")return null;
   return async need=>{
     // Only the need digest is read back from the existing authenticated Core owner.

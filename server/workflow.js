@@ -1796,8 +1796,9 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       execution_epoch:state.execution_epoch,job_status:state.job_status,
       workflow_step:cursor.step_id,step_phase:cursor.step_phase,
       input_digest:input.record.payload_digest,execution_profile:input.payload.execution_profile??null,
-      decision,reason,evidence_refs:{...refs},teacher_candidate:teacherCandidate,
-      external_dispatch:"NOT_REQUESTED",external_admission_required:teacherCandidate,
+      decision:teacherCandidate&&input.payload.execution_profile==="PERSONAL_DEVELOPMENT"?"LOCAL_REPLAN_REQUIRED":decision,reason,evidence_refs:{...refs},teacher_candidate:teacherCandidate&&input.payload.execution_profile!=="PERSONAL_DEVELOPMENT",
+      ...(input.payload.execution_profile==="PERSONAL_DEVELOPMENT"?{local_replan_candidate:teacherCandidate}:{}),
+      external_dispatch:"NOT_REQUESTED",external_admission_required:teacherCandidate&&input.payload.execution_profile!=="PERSONAL_DEVELOPMENT",
       task_completion:"NOT_ESTABLISHED"
     });
     if(state.job_status==="CANCELLED"||manifest.cancellation!==null)return output("STOPPED","RUN_CANCELLED");
@@ -1827,10 +1828,10 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   // the later KB coverage/teacher owner processing decision.
   const pendingAutoRunIds=new Set();
   async function observeAutoTeachingNeed(runId){
-    if(aiCore.active_role_profile==="PERSONAL_DEVELOPMENT")return null;
     if(!authority?.durableEnabled?.())return null;
     const assessed=autoAssessment(runId);
-    if(!assessed?.teacher_candidate)return null;
+    if(!assessed?.teacher_candidate&&!assessed?.local_replan_candidate)return null;
+    if(aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&assessed.execution_profile!=="PERSONAL_DEVELOPMENT")return null;
     const loaded=authority.loadDurable(runId);
     if(loaded.manifest.policy_refs?.archive_receipt_ref)return null;
     const existing=loadStageRef(runId,"auto_teacher_need");
@@ -1860,6 +1861,10 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const task=(async()=>{
       const loaded=authority.loadDurable(runId);
       if(loaded.manifest.cancellation!==null||loaded.manifest.policy_refs?.archive_receipt_ref)return null;
+      if(aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"){
+        const ref=loaded.manifest.workflow_input_refs?.analysis_input;
+        if(!ref||loadDurableAnalysisInput({authority,recordPath:ref}).payload.execution_profile!=="PERSONAL_DEVELOPMENT"){pendingAutoRunIds.delete(runId);return null;}
+      }
       const need=loadStageRef(runId,"auto_teacher_need")?.payload;
       if(loaded.manifest.policy_refs?.auto_teacher_recovery)return finishAutoLocalRecovery(runId);
       if(!need||need.execution_epoch!==loaded.state.execution_epoch)return null;
