@@ -46,7 +46,9 @@ function repairMessages(messages,answer){
   return [...messages.slice(0,-1),{role:"user",content:original+"\n\nThe original format requirements apply to the combined answer, not this next fragment. The text below is the already committed prefix of that answer. Do not restart it or return a standalone JSON/code block. Output only the missing suffix starting at the very next character, without commentary or a new opening delimiter. Preserve the exact syntax.\n<committed_prefix>\n"+answer+"\n</committed_prefix>\nAppend only the missing suffix."}];
 }
 async function runConversation({aiCore,turn,chatId,messages,maxTokens,deadlineAt,signal,save,preview}){
-  const binding=hash({messages,maxTokens,mode:"converse",model:"qwen35"});
+  const model=turn.chat_model??"qwen35";
+  if(!["qwen35","coder"].includes(model))fail("CHAT_MODEL_INVALID");
+  const binding=hash({messages,maxTokens,mode:"converse",model});
   let pending=null;
   const matches=p=>p?.answer_digest===hash(turn.answer||"")&&p.length===(turn.answer||"").length&&p.model_id===(turn.model_id??null)&&hash(p.weight_identity)===hash(turn.weight_identity??null);
   // Answer and shared continuation checkpoint commit in the same existing
@@ -65,14 +67,14 @@ async function runConversation({aiCore,turn,chatId,messages,maxTokens,deadlineAt
       }catch(e){for(const k of Object.keys(turn))delete turn[k];Object.assign(turn,before);throw e;}
     }
   };
-  return continueWorkItem({runId:chatId,role:"chat:qwen35",workItemId:turn.id,inputBinding:binding,store,signal,maxStepsPerCall:17,maxTotalSteps:16,
+  return continueWorkItem({runId:chatId,role:"chat:"+model,workItemId:turn.id,inputBinding:binding,store,signal,maxStepsPerCall:17,maxTotalSteps:16,
     executeStep:async()=>{
       const prefix=turn.answer||"";let r,answer,queueWait=0,elapsed=0;
       for(let attempt=0;attempt<2;attempt++){
         if(signal?.aborted)fail("CHAT_CANCELLED");
         if(Date.now()>=deadlineAt)fail("CHAT_DEADLINE_EXPIRED");
         let stream="";preview(prefix);
-        const options={maxTokens,deadlineAt,signal,chatMode:"converse",...(turn.weight_identity?.status==="PROMOTED_VERIFIED"?{expectedWeightBinding:turn.weight_identity.binding_digest}:{}),onDelta:delta=>{stream+=delta;preview(prefix+stream);}};
+        const options={maxTokens,deadlineAt,signal,chatMode:"converse",...(model==="coder"?{model}:{}),...(turn.weight_identity?.status==="PROMOTED_VERIFIED"?{expectedWeightBinding:turn.weight_identity.binding_digest}:{}),onDelta:delta=>{stream+=delta;preview(prefix+stream);}};
         r=await aiCore.callChatModel({...options,messages:prefix?(attempt?repairMessages(messages,prefix):continuationMessages(messages,prefix)):messages});
         if(!["stop","length"].includes(r.finish_reason)||typeof r.model_id!=="string"||!r.model_id)fail("CHAT_CONTINUATION_RESULT_INVALID");
         if(prefix&&(r.model_id!==turn.model_id||hash(r.weight_identity??null)!==hash(turn.weight_identity??null)))fail("CHAT_CONTINUATION_MODEL_CHANGED");

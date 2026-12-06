@@ -171,7 +171,8 @@ function readLocalTokenBudget(response,requested){
     return Object.freeze(v);
   }catch{fail("AI_CORE_LOCAL_BUDGET_INVALID");}
 }
-async function executeChat({spec,options,fetchImpl,apiKey,transport,timeoutMs,queueWaitMs=0}){
+async function executeChat({spec,model="qwen35",options,fetchImpl,apiKey,transport,timeoutMs,queueWaitMs=0}){
+  if(!["qwen35","coder"].includes(model))fail("CHAT_MODEL_NOT_CONFIGURED");
   validateChat(spec,options);
   const remaining=Math.min(timeoutMs,options.deadlineAt-Date.now());if(remaining<=0)fail("CHAT_DEADLINE_EXPIRED");
   const deadline=AbortSignal.timeout(Math.max(1,Math.floor(remaining))), signal=options.signal?AbortSignal.any([options.signal,deadline]):deadline;
@@ -183,12 +184,12 @@ async function executeChat({spec,options,fetchImpl,apiKey,transport,timeoutMs,qu
   const started=performance.now();
   const mode=options.chatMode==="develop"?"develop":"converse";
   const system=CHAT_SYSTEM_PROMPTS[mode];
-  const body={model:spec.model_id,messages:[{role:"system",content:system},...options.messages],max_tokens:options.maxTokens,temperature:0.2,stream:typeof options.onDelta==="function",chat_template_kwargs:{enable_thinking:options.thinkingOverride===true}};
+  const body={model:spec.model_id,messages:[{role:"system",content:system},...options.messages],max_tokens:options.maxTokens,temperature:0.2,stream:typeof options.onDelta==="function",...(model==="qwen35"?{chat_template_kwargs:{enable_thinking:options.thinkingOverride===true}}:{})};
   const expectedBinding=bindExpectedWeight(headers,options.expectedWeightBinding);
   const response=await fetchImpl(spec.origin+"/v1/chat/completions",{...req,method:"POST",body:JSON.stringify(body)});
   if(!response?.ok||response.status!==200)fail(body.stream?"CHAT_STREAM_HTTP":"CHAT_GATE_HTTP",{status:response?.status??null,upstream_reported_code:await readGateErrorCode(response)});
   let weightIdentity=null,localBudget=null;
-  if(response?.ok){try{weightIdentity=readInferenceWeightIdentity(response,"qwen35",spec.model_id,expectedBinding);localBudget=readLocalTokenBudget(response,body.max_tokens);}catch(e){await response.body?.cancel?.();throw e;}}
+  if(response?.ok){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);localBudget=readLocalTokenBudget(response,body.max_tokens);}catch(e){await response.body?.cancel?.();throw e;}}
   if(body.stream){
     const result=await readStream(response,spec.model_id,options.onDelta);
     if(signal.aborted)fail("CHAT_CANCELLED");

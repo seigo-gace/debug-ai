@@ -15,6 +15,7 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
   if(access!==null&&(typeof access.verify!=="function"||!/^https:\/\/[a-z0-9.-]+$/.test(access.origin||"")))throw new Error("CHAT_ACCESS_CONFIG_INVALID");
   if(!access&&(typeof token!=="string"||token.length<32))throw new Error("CHAT_ACCESS_TOKEN_REQUIRED");
   if(!aiCore.commandModelStatus().configured_models.includes("qwen35"))throw new Error("CHAT_QWEN_GATE_REQUIRED");
+  const chatModels=()=>aiCore.chatModelStatus?.().configured_models??["qwen35"];
   const dir=path.join(runtimeRoot,"chat");fs.mkdirSync(dir,{mode:0o700,recursive:true});
   const stat=fs.lstatSync(dir);if(!stat.isDirectory()||stat.isSymbolicLink()||(stat.mode&0o077))throw new Error("CHAT_STORE_PERMISSIONS_INVALID");
   let teachingTg=null;
@@ -90,7 +91,7 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
       }
       if(req.method==="GET"&&p==="/chat/api"){
         const items=fs.readdirSync(dir).filter(n=>n.endsWith(".json")&&ID.test(n.slice(0,-5))).map(n=>{const {id,title,updated_at,archived}=read(n.slice(0,-5));return {id,title,updated_at,archived:!!archived};}).sort((a,b)=>b.updated_at.localeCompare(a.updated_at));
-        json(res,200,{items,active:active?.id||null,teaching:{available:canTeach(aiCore)&&teachingBudgets!==null&&teachingAuthorization!==null,topics:teachingTopics()},development:{targets:targets()}});return true;
+        json(res,200,{items,active:active?.id||null,teaching:{available:canTeach(aiCore)&&teachingBudgets!==null&&teachingAuthorization!==null,topics:teachingTopics()},development:{targets:targets()},chat_models:chatModels()});return true;
       }
       const patchRoute=/^\/chat\/api\/([a-f0-9-]{36})\/turn\/([a-f0-9-]{36})\/patch$/.exec(p);
       if(patchRoute&&["GET","POST"].includes(req.method)){
@@ -147,6 +148,9 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
         const input=await body(req);
         if(!input||typeof input.text!=="string"||!input.text.trim()||!ID.test(input.turn_id||"")||(input.id!=null&&!ID.test(input.id)))error("CHAT_INPUT_INVALID");
         const mode=(input.mode==null||input.mode==="chat")?"converse":input.mode;if(!["converse","develop","teaching"].includes(mode))error("CHAT_MODE_INVALID");
+        const chatModel=mode==="converse"?(input.chat_model??"qwen35"):null;
+        if(mode==="converse"&&(!["qwen35","coder"].includes(chatModel)||!chatModels().includes(chatModel)))error("CHAT_MODEL_NOT_CONFIGURED",503);
+        if(mode!=="converse"&&input.chat_model!=null)error("CHAT_MODEL_INVALID");
         const developmentTarget=input.development_target??null;
         const commandMode=mode==="develop"?(input.command_mode??"QWEN_ONLY"):null;
         if(commandMode!==null&&!["QWEN_ONLY","AUTO"].includes(commandMode))error("CHAT_COMMAND_MODE_INVALID");
@@ -157,9 +161,9 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
         const maxTokens=input.max_tokens??256;
         if(mode==="converse"&&(!Number.isSafeInteger(maxTokens)||maxTokens<1))error("CHAT_CONTEXT_LIMIT");
         const item=existing||{id:input.turn_id,title:input.text.trim().slice(0,80),updated_at:new Date().toISOString(),turns:[]};
-        if(!existing&&fs.existsSync(file(item.id))){const prev=read(item.id);const t=prev.turns.find(t=>t.id===input.turn_id);if(t&&t.user===input.text&&turnMode(t)===mode&&(t.development_target??null)===developmentTarget&&(mode!=="develop"||(t.command_mode??t.develop_meta?.command_mode??"QWEN_ONLY")===commandMode)&&(mode!=="teaching"||t.topic===input.topic)){json(res,200,await refreshLinkedRuns(prev));return true;}error("CHAT_TURN_CONFLICT",409);}
+        if(!existing&&fs.existsSync(file(item.id))){const prev=read(item.id);const t=prev.turns.find(t=>t.id===input.turn_id);if(t&&t.user===input.text&&turnMode(t)===mode&&(mode!=="converse"||(t.chat_model??"qwen35")===chatModel)&&(t.development_target??null)===developmentTarget&&(mode!=="develop"||(t.command_mode??t.develop_meta?.command_mode??"QWEN_ONLY")===commandMode)&&(mode!=="teaching"||t.topic===input.topic)){json(res,200,await refreshLinkedRuns(prev));return true;}error("CHAT_TURN_CONFLICT",409);}
         if(item.archived)error("CHAT_ARCHIVED",409);
-        const prior=item.turns.find(t=>t.id===input.turn_id);let resume=false;if(prior){if(prior.user!==input.text||turnMode(prior)!==mode||(prior.development_target??null)!==developmentTarget||(mode==="develop"&&(prior.command_mode??prior.develop_meta?.command_mode??"QWEN_ONLY")!==commandMode)||(mode==="teaching"&&prior.topic!==input.topic))error("CHAT_TURN_CONFLICT",409);resume=input.resume===true&&mode==="converse"&&["interrupted","failed"].includes(prior.state)&&prior.continuation?.status==="CONTINUE"&&prior.max_tokens===maxTokens&&item.turns.at(-1)===prior;if(!resume){if(input.resume===true)error("CHAT_RESUME_DENIED",409);json(res,200,await refreshLinkedRuns(item));return true;}}
+        const prior=item.turns.find(t=>t.id===input.turn_id);let resume=false;if(prior){if(prior.user!==input.text||turnMode(prior)!==mode||(mode==="converse"&&(prior.chat_model??"qwen35")!==chatModel)||(prior.development_target??null)!==developmentTarget||(mode==="develop"&&(prior.command_mode??prior.develop_meta?.command_mode??"QWEN_ONLY")!==commandMode)||(mode==="teaching"&&prior.topic!==input.topic))error("CHAT_TURN_CONFLICT",409);resume=input.resume===true&&mode==="converse"&&["interrupted","failed"].includes(prior.state)&&prior.continuation?.status==="CONTINUE"&&prior.max_tokens===maxTokens&&item.turns.at(-1)===prior;if(!resume){if(input.resume===true)error("CHAT_RESUME_DENIED",409);json(res,200,await refreshLinkedRuns(item));return true;}}
         else if(input.resume===true)error("CHAT_RESUME_DENIED",409);
         if(active)error("CHAT_BUSY",409);
         const controller=new AbortController();let coordinator=null,binding=null;
@@ -171,7 +175,7 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
           catch(e){coordinator.release();e.status=e.code==="TEACHING_COORDINATOR_ALREADY_RUNNING"||e.code==="TEACHING_TOPIC_NOT_ELIGIBLE"||e.code==="TEACHING_INTERACTIVE_REPLAY"?409:503;throw e;}
         }
         active={id:item.id,turnId:input.turn_id,controller,preview:resume?(prior.answer||""):""};
-        const turn=resume?prior:{id:input.turn_id,user:input.text,state:"running",interaction_mode:mode,...(mode==="converse"?{max_tokens:maxTokens}:{}),...(mode==="develop"?{development_target:developmentTarget,command_mode:commandMode}:{}),...(mode==="teaching"?{mode,topic:input.topic,teaching_coordinator:binding.work_item_id,teaching:{stages:[],phase:null,kb_status:"NOT_CONNECTED",weight_update:false}}:{})};if(resume){turn.state="running";delete turn.error;}else item.turns.push(turn);item.updated_at=new Date().toISOString();
+        const turn=resume?prior:{id:input.turn_id,user:input.text,state:"running",interaction_mode:mode,...(mode==="converse"?{max_tokens:maxTokens,...(chatModel==="coder"?{chat_model:chatModel}:{})}:{}),...(mode==="develop"?{development_target:developmentTarget,command_mode:commandMode}:{}),...(mode==="teaching"?{mode,topic:input.topic,teaching_coordinator:binding.work_item_id,teaching:{stages:[],phase:null,kb_status:"NOT_CONNECTED",weight_update:false}}:{})};if(resume){turn.state="running";delete turn.error;}else item.turns.push(turn);item.updated_at=new Date().toISOString();
         try{save(item);}catch(e){active=null;coordinator?.release();throw e;}
         const run=async()=>{
         try{

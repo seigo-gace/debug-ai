@@ -340,3 +340,20 @@ test("stream preserves the authoritative native budget receipt and rejects malfo
   else{const result=await run();assert.deepEqual(result.local_context_budget,budget??undefined);assert.deepEqual(seen,["ok"]);}
  }
 });
+
+
+test("Coder uses its authenticated model identity rather than Qwen identity",async()=>{
+ const identity={schema:"gace.ai-core.inference-weight/v1",gate_model:"coder",model_id:"test-model",status:"NOT_VERIFIED"};
+ let n=0;
+ const fetchImpl=async()=>++n===1?Response.json({object:"list",data:[{id:"test-model"}]}):Response.json({model:"test-model",choices:[{message:{content:"code"},finish_reason:"stop"}]},{headers:{"x-ai-core-weight-identity":JSON.stringify(identity)}});
+ const result=await executeChat({spec,model:"coder",options:opts(),fetchImpl,apiKey:"test",timeoutMs:10000});
+ assert.equal(result.weight_identity.gate_model,"coder");
+});
+test("Coder standalone chat preserves model and committed output across continuation and restart",async()=>{
+ const {runConversation}=require("../chat/conversation-continuation.js");
+ const turn={id:"coder-turn",chat_model:"coder"},snapshots=[];let calls=0;
+ const args={turn,chatId:"chat",messages:[{role:"user",content:"original"}],maxTokens:32,deadlineAt:Date.now()+10000,save:()=>snapshots.push(structuredClone(turn)),preview:()=>{},aiCore:{callChatModel:async o=>{assert.equal(o.model,"coder");if(++calls===1)return {content:"first segment ",model_id:"coder",finish_reason:"length"};if(calls===2)throw Error("interrupted");return {content:"second segment",model_id:"coder",finish_reason:"stop"};}}};
+ await assert.rejects(runConversation(args),/interrupted/);
+ assert.equal(turn.answer,"first segment ");assert.equal(turn.continuation.status,"CONTINUE");assert.equal(JSON.parse(turn.continuation.key)[1],"chat:coder");
+ await runConversation({...args,turn:structuredClone(snapshots.at(-1))});assert.equal(snapshots.at(-1).answer,"first segment second segment");assert.equal(snapshots.at(-1).state,"complete");
+});

@@ -533,10 +533,16 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
       dispatchModel:model,executeCandidate:(_role,opts,meta)=>executeCommandModel({model,spec,options:opts,fetchImpl,apiKey,transport,timeoutMs,externalQualification:commandExternalQualification,queueWaitMs:meta.queueWaitMs})
     });
   }
+  function chatModelSpec(model){
+    if(model==="qwen35")return candidateGates.qwen35;
+    if(model==="coder"&&twoModel&&qualifiedRuntimeContext!==null)return {origin:qualifiedGateUrls.coder,model_id:ROLES.code_scout.backend_model,runtime_context_tokens:qualifiedRuntimeContext,max_output_tokens:Math.min(getModelOutputHardCeilingForRole("code_scout"),qualifiedRuntimeContext-OUTPUT_HEADROOM_TOKENS)};
+    return null;
+  }
+  function chatModelStatus(){return {configured_models:["qwen35","coder"].filter(model=>Boolean(chatModelSpec(model)))};}
   async function callChatModel(options={}){
-    const spec=candidateGates.qwen35;
+    const model=options.model??"qwen35",spec=chatModelSpec(model);
     validateChat(spec,options);
-    return queuedExecution("chat:qwen35",{...options,queueTimeoutMs:options.deadlineAt-Date.now(),excludeQueueFromDeadline:false,scoutBatchId:null},{dispatchModel:"qwen35",executeCandidate:(_role,opts,meta)=>executeChat({spec,options:opts,fetchImpl,apiKey,transport,timeoutMs,queueWaitMs:meta.queueWaitMs,chatMode:opts.chatMode})});
+    return queuedExecution("chat:"+model,{...options,queueTimeoutMs:options.deadlineAt-Date.now(),excludeQueueFromDeadline:false,scoutBatchId:null},{dispatchModel:model,executeCandidate:(_role,opts,meta)=>executeChat({spec,model,options:opts,fetchImpl,apiKey,transport,timeoutMs,queueWaitMs:meta.queueWaitMs})});
   }
   async function call(role,options={}){if(commandOnly)throw new AiCoreError("COMMAND_ONLY_ROLE_NOT_ADMITTED","Standalone command mode does not call specialist models");if(twoModel)return callRoleModel(role,require("../roles.js").executionModelForRole(role,"QWEN_CODER"),options);return queuedCall(role,options);}
   // Opt-in role routing: same role compiler, shared queue and evidence contracts.
@@ -567,6 +573,6 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
     });
   }
   async function callPrepared(role,{system,user="",...options}={}){if(twoModel)throw new AiCoreError("LEGACY_MEASUREMENT_PROFILE_RETIRED","Use the local Qwen measurement path");if(commandOnly)throw new AiCoreError("COMMAND_ONLY_ROLE_NOT_ADMITTED","Standalone command mode does not call specialist models");if(typeof system!=="string"||!system.trim())throw new AiCoreError("AI_CORE_PREPARED_SYSTEM_REQUIRED","Prepared benchmark system prompt is required",{role});return queuedCall(role,{...options,user},{preparedSystem:system});}
-  return{endpoint,dispatch_mode:dispatchMode,active_role_profile:twoModel?"QWEN_CODER":null,local_thinking_max_tokens:candidateGates.qwen35?.max_output_tokens??null,scout_pair_dispatch:scoutPairDispatch,runtime_route_binding:runtimeRouteBinding,local_role_route_binding:localRoleRouteBinding,endpointForRole,runtime_context_tokens:qualifiedRuntimeContext,runtime_context_qualified:qualifiedRuntimeContext!==null,prompt_cache_requested:promptCache,preflightRoleGate,preflightConfiguredGates,call,callRoleModel,callPrepared,commandModelStatus,callCommandModel,callChatModel,readWeightStatus,readTeacherReceipt,readTeacherCoverage};
+  return{endpoint,dispatch_mode:dispatchMode,active_role_profile:twoModel?"QWEN_CODER":null,local_thinking_max_tokens:candidateGates.qwen35?.max_output_tokens??null,scout_pair_dispatch:scoutPairDispatch,runtime_route_binding:runtimeRouteBinding,local_role_route_binding:localRoleRouteBinding,endpointForRole,runtime_context_tokens:qualifiedRuntimeContext,runtime_context_qualified:qualifiedRuntimeContext!==null,prompt_cache_requested:promptCache,preflightRoleGate,preflightConfiguredGates,call,callRoleModel,callPrepared,commandModelStatus,callCommandModel,callChatModel,chatModelStatus,readWeightStatus,readTeacherReceipt,readTeacherCoverage};
 }
 module.exports={ROLE_ALIASES,TIMEOUT_CLASS,AiCoreError,classifyTimeoutError,isTimeoutError,resolveRoleTimeoutMs,resolveEffectiveTimeoutMs,normalizeRuntimeContextTokens,resolveEffectiveMaxTokens,finiteUsage,usageTelemetry,providerTimingTelemetry,prefixHash,truncationError,runtimeControlWireUser,sampleNodeProcessResources,nodeProcessResourceObservation,expectedGateForRole,normalizeGateUrls,resolveSkillBenchmarkEndpoint,createAiCoreAdapter};
