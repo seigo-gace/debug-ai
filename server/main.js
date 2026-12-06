@@ -46,10 +46,13 @@ const coreGateDispatchMode=process.env.DEBUG_AI_CORE_GATE_DISPATCH_MODE||"legacy
 // Horizontal continuation is opt-in; the legacy workflow remains default.
 const recoveryHooks=horizontalRoleHooksForMode(process.env.DEBUG_AI_ROLE_EXECUTION_MODE||"legacy");
 if(recoveryHooks&&coreGateDispatchMode!=="model_gates")throw new Error("DEBUG_AI_HORIZONTAL_MODEL_GATES_REQUIRED");
+const personalFlag=process.env.DEBUG_AI_PERSONAL_DEVELOPMENT||"false";
+if(!["true","false"].includes(personalFlag))throw new Error("PERSONAL_PROFILE_INVALID");
+const personalDevelopment=personalFlag==="true";
 const chatGateConfig=process.env.DEBUG_AI_CHAT_ENABLED==="true"?JSON.parse(process.env.DEBUG_AI_COMMAND_MODEL_GATES||"{}"):null;
 // Independent Qwen/Coder runtime only needs its two active models. Legacy
 // standalone DebugAI keeps its historical route until its own migration.
-const coreGateUrls=coreGateDispatchMode==="model_gates"?(chatGateConfig?.qwen35?{coder:process.env.DEBUG_AI_CORE_GATE_CODER_URL}:{
+const coreGateUrls=personalDevelopment?null:coreGateDispatchMode==="model_gates"?(chatGateConfig?.qwen35?{coder:process.env.DEBUG_AI_CORE_GATE_CODER_URL}:{
   coder:process.env.DEBUG_AI_CORE_GATE_CODER_URL,
   qwen3:process.env.DEBUG_AI_CORE_GATE_QWEN3_URL,
   granite:process.env.DEBUG_AI_CORE_GATE_GRANITE_URL,
@@ -67,7 +70,7 @@ const aiCore=createAiCoreAdapter({
   adaptiveLocalDiagnosis,scoutPairDispatch:scoutPairFlag==="true",
   runtimeContextTokens:aiCoreContextTokens,requireRuntimeContextQualification:true,
   dispatchMode:coreGateDispatchMode,modelGateBaseUrls:coreGateUrls,
-  commandModelGates:chatGateConfig,commandExternalQualification:externalTeachingFlag==="true",
+  commandModelGates:chatGateConfig,commandExternalQualification:externalTeachingFlag==="true",personalDevelopment,
   inputTokenShadow:inputTokenShadowFlag==="true",
   inputTokenShadowRoute:process.env.DEBUG_AI_CORE_INPUT_TOKEN_SHADOW_ROUTE||"router"
 });
@@ -86,12 +89,12 @@ const archiveMaxRuns=envInt("DEBUG_AI_ARCHIVE_MAX_RUNS",4,{min:1,max:64});
 const runtimeEvidence=new RuntimeEvidenceStore(runtimeRoot,{retentionMs:runtimeEvidenceRetentionMs,maxBytes:runtimeEvidenceMaxBytes});
 const sandboxVerification=createSandboxVerificationLane();
 const dapEvidence=createDapEvidenceLane();
-if(!process.env.GROQ_API_KEY&&!process.env.GEMINI_API_KEY)throw new Error("EXTERNAL_REVIEW_PROVIDER_REQUIRED");
-const externalReview=createExternalReviewAdapter();
+if(!personalDevelopment&&!process.env.GROQ_API_KEY&&!process.env.GEMINI_API_KEY)throw new Error("EXTERNAL_REVIEW_PROVIDER_REQUIRED");
+const externalReview=personalDevelopment?null:createExternalReviewAdapter();
 const patchService=new PatchService({runtimeRoot,repoPolicy});
 const gitOps=new GitOpsRequestService({repoPolicy});
 const serverCommand=new ServerCommandRequestService({repoPolicy,defaultRepo:path.join(repoPolicy.workspaceRoot,"debug-ai")});
-const autoTeachingProcessor=process.env.DEBUG_AI_CHAT_ENABLED==="true"?require("./command-module/teaching-coordinator.js").createAutoTeachingProcessor({aiCore,runtimeRoot,teachingBudgets,tgserver}):null;
+const autoTeachingProcessor=!personalDevelopment&&process.env.DEBUG_AI_CHAT_ENABLED==="true"?require("./command-module/teaching-coordinator.js").createAutoTeachingProcessor({aiCore,runtimeRoot,teachingBudgets,tgserver}):null;
 const workflow=createWorkflow({autoTeachingProcessor,aiCore,externalReview,evidenceSearch,runtimeEvidence,tgserver,patchService,authority,repoPolicy,sandboxVerification,dapEvidence,adaptiveLocalDiagnosis,serverCommand,recoveryHooks});
 const host=process.env.DEBUG_AI_HOST||"127.0.0.1",port=Number(process.env.DEBUG_AI_PORT||8787);
 const chatEnabled=process.env.DEBUG_AI_CHAT_ENABLED==="true",chatAccess=chatEnabled&&process.env.DEBUG_AI_CHAT_AUTH_MODE==="cloudflare_access";

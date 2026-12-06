@@ -361,7 +361,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const {payload}=loadDurableAnalysisInput({authority,recordPath:ref});
     assertExecutionRouteBinding(payload,aiCore.local_role_route_binding);
     const executionModel=executionModelForRole(role,payload.execution_profile);
-    if(executionModel==="legacy"&&aiCore.active_role_profile==="QWEN_CODER")throw Object.assign(new Error("LEGACY_ROLE_PROFILE_RETIRED"),{code:"LEGACY_ROLE_PROFILE_RETIRED"});
+    if(executionModel==="legacy"&&["QWEN_CODER","PERSONAL_DEVELOPMENT"].includes(aiCore.active_role_profile))throw Object.assign(new Error("LEGACY_ROLE_PROFILE_RETIRED"),{code:"LEGACY_ROLE_PROFILE_RETIRED"});
     const identity=payload.command_plan?.planning_weight_identity;
     return {executionModel,...(executionModel==="qwen35"&&identity!=null?{expectedWeightIdentity:identity}:{}),
       ...(executionModel==="coder"&&Object.hasOwn(payload.command_plan||{},"coder_weight_binding")?{expectedCoderBinding:payload.command_plan.coder_weight_binding}:{})};
@@ -504,7 +504,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(origin&&(runId||!authority?.durableEnabled?.()))throw new Error("CHAT_ORIGIN_NOT_ADMITTED");
     if(runId&&executionProfile!==undefined)throw new Error("ROLE_EXECUTION_PROFILE_RESUME_OVERRIDE_FORBIDDEN");
     const executionRouteBinding=executionRouteBindingForProfile(profile,aiCore.local_role_route_binding);
-    if(profile&&(!authority?.durableEnabled?.()||typeof aiCore.callRoleModel!=="function"||!aiCore.commandModelStatus?.().configured_models?.includes("qwen35")||typeof executionRouteBinding!=="string"||!/^[a-f0-9]{64}$/.test(executionRouteBinding)))
+    if(profile&&(!authority?.durableEnabled?.()||typeof aiCore.callRoleModel!=="function"||!aiCore.commandModelStatus?.().configured_models?.includes(aiCore.planning_model??"qwen35")||typeof executionRouteBinding!=="string"||!/^[a-f0-9]{64}$/.test(executionRouteBinding)))
       throw new Error("ROLE_EXECUTION_PROFILE_NOT_ADMITTED");
     if(commandPlan!==null){
       if(runId||!origin)throw new Error("DURABLE_COMMAND_PLAN_NOT_ADMITTED");
@@ -1827,6 +1827,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   // the later KB coverage/teacher owner processing decision.
   const pendingAutoRunIds=new Set();
   async function observeAutoTeachingNeed(runId){
+    if(aiCore.active_role_profile==="PERSONAL_DEVELOPMENT")return null;
     if(!authority?.durableEnabled?.())return null;
     const assessed=autoAssessment(runId);
     if(!assessed?.teacher_candidate)return null;

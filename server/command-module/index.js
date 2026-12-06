@@ -2,12 +2,13 @@
 
 // Logical decision module only. Existing Workflow, RunAuthority, role modules,
 // Tool Loop, Sandbox, independent review and Strict Completion own execution.
-const {ROLES}=require("../roles.js");
+const {ROLES,PERSONAL_PLANNER,isPersonalModel}=require("../roles.js");
 const {contentHash}=require("../../orchestrator/durable-contracts.js");
 
 const VERSION="debugai.command-module/v1";
 const MODES=Object.freeze(["QWEN_ONLY","DEEPSEEK_ONLY","COOPERATIVE","AUTO"]);
 const MODELS=Object.freeze(["qwen35","deepseek"]);
+const allowedBudgetModel=k=>MODELS.includes(k)||isPersonalModel(k);
 const TEACHER_MODEL_ID="deepseek/deepseek-v4.1-flash-1017";
 const DISPOSITIONS=new Set(["PLAN","NEEDS_EVIDENCE","ABSTAIN"]);
 const DATA_CLASSES=new Set(["LOCAL_ONLY","SYNTHETIC_QUALIFICATION"]);
@@ -172,12 +173,14 @@ function structuredAgreement(student,teacher){
 function createCommandModule({aiCore,allowExternalQualification=false,standalone=false}={}){
   if(!aiCore||typeof allowExternalQualification!=="boolean"||typeof standalone!=="boolean")fail("COMMAND_MODULE_CONFIG_INVALID");
   const configured=()=>new Set(typeof aiCore.commandModelStatus==="function"?aiCore.commandModelStatus().configured_models:[]);
-  function status(){return {schema:VERSION,configured_models:MODELS.filter(x=>configured().has(x)),external_qualification_enabled:allowExternalQualification,execution_authority:"NONE",quality_status:"NOT_VERIFIED"};}
+  const planner=aiCore.planning_model??"qwen35";
+  if(planner!=="qwen35"&&planner!==PERSONAL_PLANNER)fail("COMMAND_PLANNER_INVALID");
+  function status(){return {schema:VERSION,configured_models:(planner==="qwen35"?MODELS:[planner]).filter(x=>configured().has(x)),external_qualification_enabled:allowExternalQualification,execution_authority:"NONE",quality_status:"NOT_VERIFIED"};}
   async function evaluate({packet,mode,deadlineAt,maxTokensByModel,signal=null}={}){
     const input=makePacket(packet);
-    if(!MODES.includes(mode))fail("COMMAND_MODE_INVALID");
+    if(!MODES.includes(mode)||(planner!=="qwen35"&&!["QWEN_ONLY","AUTO"].includes(mode)))fail("COMMAND_MODE_INVALID");
     if(!Number.isSafeInteger(deadlineAt)||deadlineAt<=Date.now())fail("COMMAND_DEADLINE_EXPIRED");
-    if(!maxTokensByModel||typeof maxTokensByModel!=="object"||Array.isArray(maxTokensByModel)||Object.keys(maxTokensByModel).some(k=>!MODELS.includes(k))||Object.values(maxTokensByModel).some(v=>!Number.isSafeInteger(v)||v<1))fail("COMMAND_OUTPUT_BUDGET_INVALID");
+    if(!maxTokensByModel||typeof maxTokensByModel!=="object"||Array.isArray(maxTokensByModel)||Object.keys(maxTokensByModel).some(k=>!allowedBudgetModel(k))||Object.values(maxTokensByModel).some(v=>!Number.isSafeInteger(v)||v<1))fail("COMMAND_OUTPUT_BUDGET_INVALID");
     if(signal!==null&&(!signal||typeof signal.aborted!=="boolean"||typeof signal.addEventListener!=="function"))fail("COMMAND_SIGNAL_INVALID");
     const started=Date.now(),calls=[],available=configured();
     const remoteAllowed=allowExternalQualification&&input.data_class==="SYNTHETIC_QUALIFICATION";
@@ -220,7 +223,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
         return null;
       }
     }
-    const required=mode==="QWEN_ONLY"?["qwen35"]:mode==="DEEPSEEK_ONLY"?["deepseek"]:mode==="COOPERATIVE"?MODELS:[];
+    const required=mode==="QWEN_ONLY"?[planner]:mode==="DEEPSEEK_ONLY"?["deepseek"]:mode==="COOPERATIVE"?MODELS:[];
     // Explicit comparisons require their declared models; do not silently
     // execute one half of a cooperative run or incur unnecessary provider fees.
     for(const model of required){
@@ -230,7 +233,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
       const teacher=await invoke("deepseek");
       return teacher?result("CANDIDATE_ONLY",teacher):result("BLOCKED",null,calls.at(-1)?.error_code);
     }
-    const student=await invoke("qwen35");
+    const student=await invoke(planner);
     if(mode==="QWEN_ONLY")return student?result("CANDIDATE_ONLY",student):result("BLOCKED",null,calls.at(-1)?.error_code);
     // A candidate PLAN (or lack of one) is not evidence that the local task
     // succeeded or failed. AUTO's first phase is always local. Actual workflow

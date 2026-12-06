@@ -83,6 +83,8 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
   if(typeof instruction!=="string"||!instruction.trim())fail("CHAT_INPUT_INVALID");
   if(!MODES.includes(commandMode))fail("CHAT_COMMAND_MODE_INVALID");
   const evidence=await collectBaselineEvidence(serverCommand,signal,deadlineAt);
+  const executionProfile=aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"?"PERSONAL_DEVELOPMENT":"QWEN_CODER";
+  const planner=aiCore.planning_model??"qwen35";
   assertDevelopActive(signal,deadlineAt);
   const commandModule=targetRepo?{evaluate:workflow?.evaluateCommandModule}:createCommandModule({aiCore,standalone:true});
   if(typeof commandModule.evaluate!=="function"||(targetRepo&&typeof workflow?.startAnalysis!=="function"))fail("CHAT_DEVELOP_WORKFLOW_UNAVAILABLE");
@@ -95,11 +97,11 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
   });
   const evaluated=await commandModule.evaluate({
     packet,mode:commandMode,
-    maxTokensByModel:{qwen35:1024,deepseek:512},
+    maxTokensByModel:planner==="qwen35"?{qwen35:1024,deepseek:512}:{[planner]:1024},
     deadlineAt,signal
   });
   assertDevelopActive(signal,deadlineAt);
-  const planningWeight=evaluated.calls?.find(c=>c.model==="qwen35"&&c.status==="CANDIDATE_VALID")?.weight_identity??null;
+  const planningWeight=evaluated.calls?.find(c=>c.model===planner&&c.status==="CANDIDATE_VALID")?.weight_identity??null;
   const decision=evaluated.selected_candidate||evaluated.calls?.find(c=>c.status==="CANDIDATE_VALID")?.output||null;
   if(decision&&["CANDIDATE_ONLY","AGREEMENT_CANDIDATE"].includes(evaluated.state)){
     let answer=formatDevelopAnswer({instruction,evidence,decision,mode:commandMode,state:evaluated.state,reason:evaluated.reason});
@@ -112,23 +114,23 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
       // Do not turn unavailable status into a claim of an unpromoted model.
       const executionRoles=diagnosisRoles||researchRoles;
       const expanded=diagnosisRoles&&JSON.stringify(diagnosisRoles)!==JSON.stringify(evaluated.selected_candidate.model_selection.roles);
-      const needsCoder=executionRoles.some(role=>executionModelForRole(role,"QWEN_CODER")==="coder");
+      const needsCoder=executionRoles.some(role=>executionModelForRole(role,executionProfile)==="coder");
       let coderBinding;
       if(needsCoder){
         if(typeof aiCore.readWeightStatus!=="function")fail("CODER_WEIGHT_READBACK_UNAVAILABLE");
         coderBinding=coderWeightBindingFromStatus(await aiCore.readWeightStatus("coder",{signal}));
       }
       assertDevelopActive(signal,deadlineAt);
-      accepted=await workflow.startAnalysis({repo:targetRepo,rawRequest:instruction,executionProfile:"QWEN_CODER",localEvidence:evidence.map(value=>({kind:"chat_host_observation",value}))},{chatOrigin,commandMode,admissionSignal:signal,commandPlan:{case_id:packet.case_id,planning_deadline_at:deadlineAt??null,candidate:evaluated.selected_candidate,planning_weight_identity:planningWeight,...(expanded?{resolved_roles:diagnosisRoles}:{}),...(needsCoder?{coder_weight_binding:coderBinding}:{})},...(researchRoles?{researchRoles}:{})});
+      accepted=await workflow.startAnalysis({repo:targetRepo,rawRequest:instruction,executionProfile,localEvidence:evidence.map(value=>({kind:"chat_host_observation",value}))},{chatOrigin,commandMode,admissionSignal:signal,commandPlan:{case_id:packet.case_id,planning_deadline_at:deadlineAt??null,candidate:evaluated.selected_candidate,planning_weight_identity:planningWeight,...(expanded?{resolved_roles:diagnosisRoles}:{}),...(needsCoder?{coder_weight_binding:coderBinding}:{})},...(researchRoles?{researchRoles}:{})});
       if(accepted?.schema!=="debugai.run-accepted/v1"||typeof accepted.run_id!=="string"||!accepted.run_id||!["RUNNING","ALREADY_RUNNING","ALREADY_ACCEPTED"].includes(accepted.state))fail("CHAT_DEVELOP_RUN_RECEIPT_INVALID");
-      const meta={command_mode:commandMode,run_id:accepted.run_id,workflow_state:accepted.state,execution_profile:"QWEN_CODER",execution_stage:executionStage,planning_weight_identity:planningWeight};
+      const meta={command_mode:commandMode,run_id:accepted.run_id,workflow_state:accepted.state,execution_profile:executionProfile,execution_stage:executionStage,planning_weight_identity:planningWeight};
       if(onAccepted)await onAccepted(meta);
       if(expanded)answer+="\n\n必須依存役割を補完: "+diagnosisRoles.join(", ")+"。候補生成と独立検証・適用承認は分離します。";
       answer+="\n\n既存Workflowの"+(executionStage==="READ_ONLY_VERIFICATION"?"読み取り検証受付: ":researchRoles?"読み取り調査受付: ":"診断受付: ")+accepted.run_id+" / "+accepted.state+"。元の依頼の完了ではありません。変更は既存承認経路で扱います。";
     }else if(targetRepo){
       answer+="\n\n選択された役割構成に対応する実行入口は未接続です。今回は計画候補のみで、代替の全役割実行はしていません。";
     }
-    return {content:answer,model_id:"debugai-develop-lane",finish_reason:"stop",develop:{planning_weight_identity:planningWeight,command_mode:commandMode,state:evaluated.state,reason:evaluated.reason||null,evidence_ids:evidence.map(e=>e.evidence_id),...(accepted?{run_id:accepted.run_id,workflow_state:accepted.state,execution_profile:"QWEN_CODER",execution_stage:executionStage}:{})}};
+    return {content:answer,model_id:"debugai-develop-lane",finish_reason:"stop",develop:{planning_weight_identity:planningWeight,command_mode:commandMode,state:evaluated.state,reason:evaluated.reason||null,evidence_ids:evidence.map(e=>e.evidence_id),...(accepted?{run_id:accepted.run_id,workflow_state:accepted.state,execution_profile:executionProfile,execution_stage:executionStage}:{})}};
   }
   const observation=evidence.map(item=>"["+item.evidence_id+"]\n"+item.observation).join("\n\n");
   const messages=[{role:"user",content:"以下はContaboホストの読み取り専用観測と未確定状態です。\n\n"+observation+"\n\nMasterの依頼:\n"+instruction.trim()+"\n\n観測を根拠に、次に実行すべき具体的な調査・変更手順を日本語で提案してください。未実行の作業を完了扱いにしないでください。"}];

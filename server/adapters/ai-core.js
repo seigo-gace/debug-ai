@@ -3,7 +3,7 @@ const crypto=require("node:crypto");
 const {performance}=require("node:perf_hooks");
 const {validateChat,executeChat,readStream,readInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode,reportedGateTokenBudget}=require("./chat-model-gate.js");
 const {Agent,fetch:undiciFetch}=require("undici");
-const {ROLES}=require("../roles.js");
+const {ROLES,PERSONAL_MODEL_IDS,PERSONAL_PLANNER,isPersonalModel,executionModelForRole}=require("../roles.js");
 const {normalizeCommandModelGates,validateRequest:validateCommandModelRequest,executeCommandModel,readTeacherReceipt:readCoreTeacherReceipt,readTeacherCoverage:readCoreTeacherCoverage}=require("./command-model-gate.js");
 const {compileInvocation}=require("../control/invocation-compiler.js");
 const {assessInputReservation,resolveCounterTarget}=require("../control/input-token-shadow.js");
@@ -172,7 +172,7 @@ function confirmedGateAdmissionRejection(body,code){
       value.error&&typeof value.error==="object"&&!Array.isArray(value.error)&&Object.keys(value.error).length===1&&value.error.code===code;
   }catch{return false;}
 }
-function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=process.env.AI_CORE_API_KEY,fetchImpl=undiciFetch,timeoutMs=600000,maxTransportTimeoutAttempts=2,maxTimeoutRetries,dispatcher,runtimeContextTokens=process.env.DEBUG_AI_CORE_CONTEXT_TOKENS??null,requireRuntimeContextQualification=false,promptCache=true,inputTokenShadow=false,inputTokenShadowRoute="router",observationIntervalMs=60000,modelGateBaseUrls=null,dispatchMode="legacy",scoutPairDispatch=false,adaptiveLocalDiagnosis=false,commandModelGates=null,commandExternalQualification=false,parallelTeaching=false,coderRoleStreaming=false}={}){
+function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=process.env.AI_CORE_API_KEY,fetchImpl=undiciFetch,timeoutMs=600000,maxTransportTimeoutAttempts=2,maxTimeoutRetries,dispatcher,runtimeContextTokens=process.env.DEBUG_AI_CORE_CONTEXT_TOKENS??null,requireRuntimeContextQualification=false,promptCache=true,inputTokenShadow=false,inputTokenShadowRoute="router",observationIntervalMs=60000,modelGateBaseUrls=null,dispatchMode="legacy",scoutPairDispatch=false,adaptiveLocalDiagnosis=false,commandModelGates=null,commandExternalQualification=false,parallelTeaching=false,coderRoleStreaming=false,personalDevelopment=false}={}){
   const commandOnly=dispatchMode==="command_only";
   if(typeof parallelTeaching!=="boolean"||(parallelTeaching&&!commandOnly))throw new AiCoreError("TEACHING_PARALLEL_MODE_INVALID","Parallel teaching is limited to standalone command mode");
   if(!baseUrl&&!commandOnly)throw new AiCoreError("AI_CORE_URL_REQUIRED","DEBUG_AI_CORE_URL is required");
@@ -184,8 +184,10 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
   if(inputTokenShadowRoute!=="router"&&inputTokenShadowRoute!=="g0_loopback")throw new AiCoreError("AI_CORE_INPUT_SHADOW_ROUTE_INVALID","unsupported counter route");
   const twoModel=dispatchMode==="model_gates"&&modelGateBaseUrls!=null&&Object.keys(modelGateBaseUrls).join(",")==="coder"&&Boolean(commandModelGates?.qwen35);
   if(typeof coderRoleStreaming!=="boolean"||(coderRoleStreaming&&!twoModel))throw new AiCoreError("CODER_ROLE_STREAM_MODE_INVALID","Streaming qualification requires the existing two-model Gate profile");
-  const qualifiedGateUrls=normalizeGateUrls(modelGateBaseUrls,{twoModel});
+  if(typeof personalDevelopment!=="boolean"||(personalDevelopment&&(dispatchMode!=="model_gates"||modelGateBaseUrls!==null||commandExternalQualification||parallelTeaching||coderRoleStreaming||inputTokenShadow)))throw new AiCoreError("PERSONAL_PROFILE_INVALID","Personal development requires local-only explicit physical model gates");
+  const qualifiedGateUrls=personalDevelopment?Object.freeze({}):normalizeGateUrls(modelGateBaseUrls,{twoModel});
   const candidateGates=normalizeCommandModelGates(commandModelGates,qualifiedGateUrls);
+  if(personalDevelopment&&Object.keys(candidateGates).sort().join(",")!==Object.keys(PERSONAL_MODEL_IDS).sort().join(","))throw new AiCoreError("PERSONAL_MODELS_REQUIRED","Configure all four independently verified local models");
   if(typeof commandExternalQualification!=="boolean"||(Object.keys(candidateGates).length&&dispatchMode!=="model_gates"&&!commandOnly))throw new AiCoreError("COMMAND_GATE_MODE_INVALID","Candidate models require explicit model Gate dispatch");
   if(!["legacy","model_gates","command_only"].includes(dispatchMode))
     throw new AiCoreError("AI_CORE_DISPATCH_MODE_INVALID","Unknown AI Core dispatch mode");
@@ -206,6 +208,7 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
       if(!ROLES[role])throw new AiCoreError("ROLE_INVALID","Unknown DebugAI role");
       return endpoint;
     }
+    if(personalDevelopment)return new URL("/v1/chat/completions",candidateGates[executionModelForRole(role,"PERSONAL_DEVELOPMENT")].origin).toString();
     if(twoModel){const model=require("../roles.js").executionModelForRole(role,"QWEN_CODER");return new URL("/v1/chat/completions",model==="coder"?qualifiedGateUrls.coder:candidateGates.qwen35.origin).toString();}
     const model=expectedGateForRole(role).model;
     return new URL("/v1/chat/completions",qualifiedGateUrls[model]).toString();
@@ -215,7 +218,7 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
   // Independent configured-route pin: do not change legacy transport identities.
   // This binds configuration, not a claim of a live model weight digest.
   const qwenRoleGate=candidateGates.qwen35;
-  const localRoleRouteBinding=dispatchMode==="model_gates"&&qwenRoleGate?crypto.createHash("sha256").update(JSON.stringify({
+  const localRoleRouteBinding=personalDevelopment?crypto.createHash("sha256").update(JSON.stringify({schema:"debugai.personal-role-route/v1",models:Object.fromEntries(Object.keys(PERSONAL_MODEL_IDS).map(k=>[k,candidateGates[k]]))})).digest("hex"):dispatchMode==="model_gates"&&qwenRoleGate?crypto.createHash("sha256").update(JSON.stringify({
     schema:"debugai.local-role-route/v1",
     ...(coderRoleStreaming?{coder_role_streaming:true}:{}),
     profile:require("../roles.js").ROLE_EXECUTION_PROFILES.QWEN_CODER,
@@ -230,13 +233,13 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
   let queueTail=Promise.resolve(),queueTailRole=null,queueDepth=0,openScoutPair=null;
   const modelLanes=new Map();
   function reserveDispatch(role,options,internalMeta){
-    if(parallelTeaching||twoModel){
-      const model=twoModel?internalMeta.dispatchModel:role.startsWith("command:")||role.startsWith("chat:")?role.split(":")[1]:null;
+    if(parallelTeaching||twoModel||personalDevelopment){
+      const model=(twoModel||personalDevelopment)?internalMeta.dispatchModel:role.startsWith("command:")||role.startsWith("chat:")?role.split(":")[1]:null;
       // Physical model, not role label, owns the queue. The teaching alias
       // shares Qwen's actual resource. Existing Gate admission still owns
       // capacity and process lifecycle; no second model worker is created.
       const lane=model==="qwen35_teaching"?"qwen35":model;
-      if(!["qwen35","coder","deepseek"].includes(lane)||parallelTeaching&&!["qwen35","deepseek"].includes(lane))
+      if((personalDevelopment?!isPersonalModel(lane):!["qwen35","coder","deepseek"].includes(lane))||parallelTeaching&&!["qwen35","deepseek"].includes(lane))
         throw new AiCoreError("AI_CORE_MODEL_DISPATCH_LANE_INVALID","Unknown physical model lane");
       const prior=modelLanes.get(lane);let resolve;
       const entry={role,tail:new Promise(r=>{resolve=r;})};modelLanes.set(lane,entry);
@@ -454,13 +457,15 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
     const executeOptions=options.excludeQueueFromDeadline===true&&Number.isFinite(options.deadlineAt)?{...options,deadlineAt:Number(options.deadlineAt)+queueWaitMs}:options;
     try{return await (internalMeta.executeCandidate||execute)(role,executeOptions,{queueWaitMs,...internalMeta});}finally{release();}
   }
-  async function preflightRoleGate(role,{probeTimeoutMs=3000}={}){
+  async function preflightRoleGate(role,{probeTimeoutMs=3000,physicalModel=null}={}){
     const selected=twoModel?require("../roles.js").executionModelForRole(role,"QWEN_CODER"):null;
-    const expected=selected==="qwen35"?{model:"qwen35",expected_model_id:candidateGates.qwen35.model_id}:selected==="coder"?expectedGateForRole("code_scout"):expectedGateForRole(role);
+    const physical=personalDevelopment?(physicalModel??executionModelForRole(role,"PERSONAL_DEVELOPMENT")):null;
+    if(personalDevelopment&&!isPersonalModel(physical))throw new AiCoreError("PERSONAL_MODEL_NOT_CONFIGURED","Unknown personal model");
+    const expected=personalDevelopment?{model:physical,expected_model_id:candidateGates[physical].model_id}:selected==="qwen35"?{model:"qwen35",expected_model_id:candidateGates.qwen35.model_id}:selected==="coder"?expectedGateForRole("code_scout"):expectedGateForRole(role);
     if(!qualifiedGateUrls)throw new AiCoreError("AI_CORE_GATE_UNCONFIGURED","Per-model Gate preflight is not configured");
     if(!Number.isSafeInteger(probeTimeoutMs)||probeTimeoutMs<100||probeTimeoutMs>10000)
       throw new AiCoreError("AI_CORE_GATE_TIMEOUT_INVALID","Gate preflight timeout must be 100..10000ms");
-    const url=new URL("/v1/models",expected.model==="qwen35"?candidateGates.qwen35.origin:qualifiedGateUrls[expected.model]).toString();
+    const url=new URL("/v1/models",personalDevelopment?candidateGates[physical].origin:expected.model==="qwen35"?candidateGates.qwen35.origin:qualifiedGateUrls[expected.model]).toString();
     const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),probeTimeoutMs);
     timer.unref?.();
     let response;
@@ -497,7 +502,8 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
       throw new AiCoreError("AI_CORE_GATE_PREFLIGHT_MODE_INVALID","Model Gate startup verification is opt-in only");
     const roles=twoModel?["code_scout","diagnoser"]:["code_scout","causal_scout","researcher","local_reviewer"];
     const checks=[];
-    for(const role of roles)checks.push(await preflightRoleGate(role,{probeTimeoutMs}));
+    if(personalDevelopment){for(const physicalModel of Object.keys(PERSONAL_MODEL_IDS))checks.push(await preflightRoleGate(null,{probeTimeoutMs,physicalModel}));}
+    else for(const role of roles)checks.push(await preflightRoleGate(role,{probeTimeoutMs}));
     return Object.freeze({schema:"debugai.ai-core-gates-preflight/v1",
       models:Object.freeze(checks.map(({model})=>model)),identity:"MATCH",
       inference_qualified:false,lifecycle_qualified:false});
@@ -534,26 +540,27 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
     });
   }
   function chatModelSpec(model){
+    if(personalDevelopment)return isPersonalModel(model)?candidateGates[model]:null;
     if(model==="qwen35")return candidateGates.qwen35;
     if(model==="coder"&&twoModel&&qualifiedRuntimeContext!==null)return {origin:qualifiedGateUrls.coder,model_id:ROLES.code_scout.backend_model,runtime_context_tokens:qualifiedRuntimeContext,max_output_tokens:Math.min(getModelOutputHardCeilingForRole("code_scout"),qualifiedRuntimeContext-OUTPUT_HEADROOM_TOKENS)};
     return null;
   }
-  function chatModelStatus(){return {configured_models:["qwen35","coder"].filter(model=>Boolean(chatModelSpec(model)))};}
+  function chatModelStatus(){return {configured_models:(personalDevelopment?Object.keys(PERSONAL_MODEL_IDS):["qwen35","coder"]).filter(model=>Boolean(chatModelSpec(model)))};}
   async function callChatModel(options={}){
-    const model=options.model??"qwen35",spec=chatModelSpec(model);
+    const model=options.model??(personalDevelopment?PERSONAL_PLANNER:"qwen35"),spec=chatModelSpec(model);
     validateChat(spec,options);
     return queuedExecution("chat:"+model,{...options,queueTimeoutMs:options.deadlineAt-Date.now(),excludeQueueFromDeadline:false,scoutBatchId:null},{dispatchModel:model,executeCandidate:(_role,opts,meta)=>executeChat({spec,model,options:opts,fetchImpl,apiKey,transport,timeoutMs,queueWaitMs:meta.queueWaitMs})});
   }
-  async function call(role,options={}){if(commandOnly)throw new AiCoreError("COMMAND_ONLY_ROLE_NOT_ADMITTED","Standalone command mode does not call specialist models");if(twoModel)return callRoleModel(role,require("../roles.js").executionModelForRole(role,"QWEN_CODER"),options);return queuedCall(role,options);}
+  async function call(role,options={}){if(commandOnly)throw new AiCoreError("COMMAND_ONLY_ROLE_NOT_ADMITTED","Standalone command mode does not call specialist models");if(personalDevelopment)return callRoleModel(role,executionModelForRole(role,"PERSONAL_DEVELOPMENT"),options);if(twoModel)return callRoleModel(role,require("../roles.js").executionModelForRole(role,"QWEN_CODER"),options);return queuedCall(role,options);}
   // Opt-in role routing: same role compiler, shared queue and evidence contracts.
   async function callRoleModel(role,model,options={}){
     if(!Object.hasOwn(ROLES,role))throw new AiCoreError("ROLE_INVALID","Unknown role");
-    if(model==="legacy"){if(twoModel)throw new AiCoreError("LEGACY_ROLE_PROFILE_RETIRED","Use a new QWEN_CODER run; do not alter historical execution binding");return call(role,options);}
+    if(model==="legacy"){if(twoModel||personalDevelopment)throw new AiCoreError("LEGACY_ROLE_PROFILE_RETIRED","Use a new QWEN_CODER run; do not alter historical execution binding");return call(role,options);}
     if(dispatchMode!=="model_gates")throw new AiCoreError("ROLE_MODEL_ROUTE_NOT_ADMITTED","Role switching requires existing model Gates");
     if(model==="coder"){
       return queuedCall(role,{...options,scoutBatchId:null},{dispatchModel:"coder",roleBackend:"coder",selectedModel:ROLES.code_scout.backend_model});
     }
-    if(!["qwen35","qwen35_teaching"].includes(model)||!candidateGates[model])
+    if((personalDevelopment?!isPersonalModel(model):!["qwen35","qwen35_teaching"].includes(model))||!candidateGates[model])
       throw new AiCoreError("ROLE_MODEL_NOT_ADMITTED","Only configured local role models are admitted");
     const spec=candidateGates[model];
     return queuedCall(role,{...options,scoutBatchId:null},{
@@ -566,13 +573,13 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
         const now=Date.now(),roleTimeoutMs=resolveEffectiveTimeoutMs(id,timeoutMs,{...opts,now});
         const deadlineAt=now+roleTimeoutMs;
         meta.observe?.({phase:"UPSTREAM_WAIT",dispatch_attempt:1});
-        const out=await executeCommandModel({model,spec,options:{system:invocation.system,user:runtimeControlWireUser(opts.user??"",opts.toolBudgetFinalRound),maxTokens,deadlineAt,signal:opts.signal,dataClass:"LOCAL_ONLY",thinkingOverride:opts.thinkingOverride,expectedWeightBinding:opts.expectedWeightBinding,...(model==="qwen35"&&opts.outputEnvelope!=null?{outputEnvelope:opts.outputEnvelope}:{})},fetchImpl,apiKey,transport,timeoutMs:roleTimeoutMs,externalQualification:false,queueWaitMs:meta.queueWaitMs});
+        const out=await executeCommandModel({model,spec,options:{system:invocation.system,user:runtimeControlWireUser(opts.user??"",opts.toolBudgetFinalRound),maxTokens,deadlineAt,signal:opts.signal,dataClass:"LOCAL_ONLY",thinkingOverride:opts.thinkingOverride,expectedWeightBinding:opts.expectedWeightBinding,...((model==="qwen35"||personalDevelopment)&&opts.outputEnvelope!=null?{outputEnvelope:opts.outputEnvelope}:{})},fetchImpl,apiKey,transport,timeoutMs:roleTimeoutMs,externalQualification:false,queueWaitMs:meta.queueWaitMs});
         const actualMaxTokens=out.local_context_budget?.effective_max_tokens??maxTokens;
         return {...out,role:id,alias:ROLES[id].alias,model:spec.model_id,thinking:opts.thinkingOverride===true,provider:"ai-core-command-gate",attempts:1,control_plane:{selected_skill_ids:[...invocation.selected_skill_ids],skill_selection_mode:invocation.skill_selection_mode,role_contract_version:invocation.role_contract_version,output_schema:invocation.output_schema,guardrail_profile:invocation.guardrail_profile,max_tokens:actualMaxTokens,...(out.local_context_budget?{local_context_budget:out.local_context_budget}:{}),requested_max_tokens:budget.requested_max_tokens,context_limited:actualMaxTokens<budget.requested_max_tokens,tool_budget_final_round:opts.toolBudgetFinalRound===true}};
       }
     });
   }
-  async function callPrepared(role,{system,user="",...options}={}){if(twoModel)throw new AiCoreError("LEGACY_MEASUREMENT_PROFILE_RETIRED","Use the local Qwen measurement path");if(commandOnly)throw new AiCoreError("COMMAND_ONLY_ROLE_NOT_ADMITTED","Standalone command mode does not call specialist models");if(typeof system!=="string"||!system.trim())throw new AiCoreError("AI_CORE_PREPARED_SYSTEM_REQUIRED","Prepared benchmark system prompt is required",{role});return queuedCall(role,{...options,user},{preparedSystem:system});}
-  return{endpoint,dispatch_mode:dispatchMode,active_role_profile:twoModel?"QWEN_CODER":null,local_thinking_max_tokens:candidateGates.qwen35?.max_output_tokens??null,scout_pair_dispatch:scoutPairDispatch,runtime_route_binding:runtimeRouteBinding,local_role_route_binding:localRoleRouteBinding,endpointForRole,runtime_context_tokens:qualifiedRuntimeContext,runtime_context_qualified:qualifiedRuntimeContext!==null,prompt_cache_requested:promptCache,preflightRoleGate,preflightConfiguredGates,call,callRoleModel,callPrepared,commandModelStatus,callCommandModel,callChatModel,chatModelStatus,readWeightStatus,readTeacherReceipt,readTeacherCoverage};
+  async function callPrepared(role,{system,user="",...options}={}){if(twoModel||personalDevelopment)throw new AiCoreError("LEGACY_MEASUREMENT_PROFILE_RETIRED","Use the local Qwen measurement path");if(commandOnly)throw new AiCoreError("COMMAND_ONLY_ROLE_NOT_ADMITTED","Standalone command mode does not call specialist models");if(typeof system!=="string"||!system.trim())throw new AiCoreError("AI_CORE_PREPARED_SYSTEM_REQUIRED","Prepared benchmark system prompt is required",{role});return queuedCall(role,{...options,user},{preparedSystem:system});}
+  return{endpoint,dispatch_mode:dispatchMode,active_role_profile:personalDevelopment?"PERSONAL_DEVELOPMENT":twoModel?"QWEN_CODER":null,planning_model:personalDevelopment?PERSONAL_PLANNER:"qwen35",local_thinking_max_tokens:candidateGates[personalDevelopment?PERSONAL_PLANNER:"qwen35"]?.max_output_tokens??null,scout_pair_dispatch:scoutPairDispatch,runtime_route_binding:runtimeRouteBinding,local_role_route_binding:localRoleRouteBinding,endpointForRole,runtime_context_tokens:qualifiedRuntimeContext,runtime_context_qualified:qualifiedRuntimeContext!==null,prompt_cache_requested:promptCache,preflightRoleGate,preflightConfiguredGates,call,callRoleModel,callPrepared,commandModelStatus,callCommandModel,callChatModel,chatModelStatus,readWeightStatus,readTeacherReceipt,readTeacherCoverage};
 }
 module.exports={ROLE_ALIASES,TIMEOUT_CLASS,AiCoreError,classifyTimeoutError,isTimeoutError,resolveRoleTimeoutMs,resolveEffectiveTimeoutMs,normalizeRuntimeContextTokens,resolveEffectiveMaxTokens,finiteUsage,usageTelemetry,providerTimingTelemetry,prefixHash,truncationError,runtimeControlWireUser,sampleNodeProcessResources,nodeProcessResourceObservation,expectedGateForRole,normalizeGateUrls,resolveSkillBenchmarkEndpoint,createAiCoreAdapter};

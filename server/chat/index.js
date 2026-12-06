@@ -14,7 +14,7 @@ function equal(a,b){const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.
 function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets=null,teachingSandbox=null,serverCommand=null,workflow=null,repoPolicy=null,teachingAuthorization=readTeachingAuthorization()}){
   if(access!==null&&(typeof access.verify!=="function"||!/^https:\/\/[a-z0-9.-]+$/.test(access.origin||"")))throw new Error("CHAT_ACCESS_CONFIG_INVALID");
   if(!access&&(typeof token!=="string"||token.length<32))throw new Error("CHAT_ACCESS_TOKEN_REQUIRED");
-  if(!aiCore.commandModelStatus().configured_models.includes("qwen35"))throw new Error("CHAT_QWEN_GATE_REQUIRED");
+  if(!aiCore.commandModelStatus().configured_models.includes(aiCore.planning_model??"qwen35"))throw new Error("CHAT_QWEN_GATE_REQUIRED");
   const chatModels=()=>aiCore.chatModelStatus?.().configured_models??["qwen35"];
   const dir=path.join(runtimeRoot,"chat");fs.mkdirSync(dir,{mode:0o700,recursive:true});
   const stat=fs.lstatSync(dir);if(!stat.isDirectory()||stat.isSymbolicLink()||(stat.mode&0o077))throw new Error("CHAT_STORE_PERMISSIONS_INVALID");
@@ -91,7 +91,7 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
       }
       if(req.method==="GET"&&p==="/chat/api"){
         const items=fs.readdirSync(dir).filter(n=>n.endsWith(".json")&&ID.test(n.slice(0,-5))).map(n=>{const {id,title,updated_at,archived}=read(n.slice(0,-5));return {id,title,updated_at,archived:!!archived};}).sort((a,b)=>b.updated_at.localeCompare(a.updated_at));
-        json(res,200,{items,active:active?.id||null,teaching:{available:canTeach(aiCore)&&teachingBudgets!==null&&teachingAuthorization!==null,topics:teachingTopics()},development:{targets:targets()},chat_models:chatModels()});return true;
+        json(res,200,{items,active:active?.id||null,teaching:{available:canTeach(aiCore)&&teachingBudgets!==null&&teachingAuthorization!==null,topics:teachingTopics()},development:{targets:targets(),profile:aiCore.active_role_profile??null},chat_models:chatModels()});return true;
       }
       const patchRoute=/^\/chat\/api\/([a-f0-9-]{36})\/turn\/([a-f0-9-]{36})\/patch$/.exec(p);
       if(patchRoute&&["GET","POST"].includes(req.method)){
@@ -148,8 +148,8 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
         const input=await body(req);
         if(!input||typeof input.text!=="string"||!input.text.trim()||!ID.test(input.turn_id||"")||(input.id!=null&&!ID.test(input.id)))error("CHAT_INPUT_INVALID");
         const mode=(input.mode==null||input.mode==="chat")?"converse":input.mode;if(!["converse","develop","teaching"].includes(mode))error("CHAT_MODE_INVALID");
-        const chatModel=mode==="converse"?(input.chat_model??"qwen35"):null;
-        if(mode==="converse"&&(!["qwen35","coder"].includes(chatModel)||!chatModels().includes(chatModel)))error("CHAT_MODEL_NOT_CONFIGURED",503);
+        const chatModel=mode==="converse"?(input.chat_model??(aiCore.planning_model??"qwen35")):null;
+        if(mode==="converse"&&(!chatModels().includes(chatModel)))error("CHAT_MODEL_NOT_CONFIGURED",503);
         if(mode!=="converse"&&input.chat_model!=null)error("CHAT_MODEL_INVALID");
         const developmentTarget=input.development_target??null;
         const commandMode=mode==="develop"?(input.command_mode??"QWEN_ONLY"):null;

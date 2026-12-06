@@ -39,7 +39,7 @@ function normalizeCommandPlan(value,{localEvidence,selected,profile,origin,route
   if(Object.hasOwn(value,"planning_weight_identity")){
     const weight=value.planning_weight_identity;
     if(weight!==null){
-      try{bound.planning_weight_identity=validateInferenceWeightIdentity(weight,"qwen35",weight?.model_id);}
+      try{bound.planning_weight_identity=validateInferenceWeightIdentity(weight,profile==="PERSONAL_DEVELOPMENT"?"deepseek4b":"qwen35",profile==="PERSONAL_DEVELOPMENT"?require("../roles.js").PERSONAL_MODEL_IDS.deepseek4b:weight?.model_id);}
       catch{throw new Error("DURABLE_COMMAND_WEIGHT_IDENTITY_INVALID");}
     }else bound.planning_weight_identity=null;
   }

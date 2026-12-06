@@ -6,7 +6,9 @@
 const {performance}=require("node:perf_hooks");
 const {readInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,readGateErrorCode}=require("./chat-model-gate.js");
 const {WORK_ITEM_ENVELOPE,workItemResponseFormat}=require("../control/invocation-compiler.js");
-const NAMES=new Set(["qwen35","qwen35_teaching","deepseek"]);
+const {PERSONAL_MODEL_IDS,PERSONAL_MODEL_PORTS,isPersonalModel}=require("../roles.js");
+const NAMES=new Set(["qwen35","qwen35_teaching","deepseek",...Object.keys(PERSONAL_MODEL_IDS)]);
+const localModel=model=>model==="qwen35"||isPersonalModel(model);
 const QWEN_MODEL="/models/Qwen3.5-4B-Q4_K_M.gguf";
 const QWEN_TEACHING_MODEL="Qwen/Qwen3.5-4B-teaching-interactive";
 class CommandGateError extends Error{
@@ -23,6 +25,7 @@ function normalizeCommandModelGates(value,existingOrigins){
     let url;try{url=new URL(spec.origin);}catch{reject("COMMAND_GATE_CONFIG_INVALID");}
     if(url.protocol!=="http:"||url.hostname!=="127.0.0.1"||url.username||url.password||url.pathname!=="/"||url.search||url.hash||!url.port||origins.has(url.origin))reject("COMMAND_GATE_ORIGIN_INVALID");
     if(typeof spec.model_id!=="string"||!spec.model_id.trim()||
+      (isPersonalModel(name)&&(spec.model_id!==PERSONAL_MODEL_IDS[name]||url.port!==String(PERSONAL_MODEL_PORTS[name])))||
       (name==="qwen35"&&spec.model_id!==QWEN_MODEL)||
       (name==="qwen35_teaching"&&spec.model_id!==QWEN_TEACHING_MODEL)||
       (name==="deepseek"&&!/^deepseek\/[a-zA-Z0-9._:-]+$/.test(spec.model_id)))reject("COMMAND_GATE_MODEL_ID_INVALID");
@@ -52,7 +55,7 @@ async function boundedJson(response,limit){
 }
 function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dataClass,thinkingOverride,outputEnvelope}={},externalQualification){
   if(!spec)reject("COMMAND_MODEL_NOT_CONFIGURED");
-  if(outputEnvelope!=null&&(model!=="qwen35"||outputEnvelope!==WORK_ITEM_ENVELOPE))reject("COMMAND_GATE_OUTPUT_ENVELOPE_INVALID");
+  if(outputEnvelope!=null&&(!localModel(model)||outputEnvelope!==WORK_ITEM_ENVELOPE))reject("COMMAND_GATE_OUTPUT_ENVELOPE_INVALID");
   if(model==="deepseek"&&(!externalQualification||dataClass!=="SYNTHETIC_QUALIFICATION"))reject("COMMAND_EXTERNAL_DATA_NOT_ADMITTED");
   if(thinkingOverride!==undefined&&(typeof thinkingOverride!=="boolean"||model==="deepseek"))reject("COMMAND_THINKING_OPTION_INVALID");
   if(!["LOCAL_ONLY","SYNTHETIC_QUALIFICATION"].includes(dataClass))reject("COMMAND_DATA_CLASS_INVALID");
@@ -108,7 +111,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     const body={model:spec.model_id,messages:[{role:"system",content:system},{role:"user",content:user}],max_tokens:maxTokens,temperature:0,stream:false,response_format:options.outputEnvelope===WORK_ITEM_ENVELOPE?workItemResponseFormat():{type:"json_object"}};
     // Qwen candidate template is known from the current GGUF qualification
     // design. Do not assume the external provider accepts llama.cpp settings.
-    if(model==="qwen35"||model==="qwen35_teaching")body.chat_template_kwargs={enable_thinking:options.thinkingOverride===true};
+    if(localModel(model)||model==="qwen35_teaching")body.chat_template_kwargs={enable_thinking:options.thinkingOverride===true};
     const requestHeaders={...headers,"X-AI-Core-Client":"debug-ai"};
     // Local inference joins the existing bounded admission queue before dispatch.
     // Keep the original absolute deadline; never replay an ambiguous POST.
@@ -119,7 +122,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
       else delete requestHeaders["X-AI-Core-Wait-Ms"];
       return waitMs;
     };
-    if(model==="qwen35")updateAdmissionWindow();
+    if(localModel(model))updateAdmissionWindow();
     if(model==="deepseek"){
       requestHeaders["X-AI-Core-Data-Class"]=options.dataClass;
       if(options.effectId!=null){
@@ -139,12 +142,12 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
         // Only this exact private Gate error proves that acquire_wait ended
         // before backend dispatch. All other failures retain the existing
         // unknown-outcome/no-replay behavior (including paid requests).
-        const waitMs=model==="qwen35"?updateAdmissionWindow():0;
+        const waitMs=localModel(model)?updateAdmissionWindow():0;
         response=await fetchImpl(spec.origin+"/v1/chat/completions",{method:"POST",headers:{...requestHeaders},body:serialized,dispatcher:transport,signal:abort,redirect:"error"});
         if(response?.ok&&response.status===200)break;
         if(model==="deepseek"){await response?.body?.cancel?.();reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null});}
         const code=await readGateErrorCode(response);
-        const eligible=model==="qwen35"&&response?.status===429&&code==="ADMISSION_DEADLINE_EXPIRED"&&waitMs>0&&!abort.aborted&&admissionDeadline-Date.now()>1000;
+        const eligible=localModel(model)&&response?.status===429&&code==="ADMISSION_DEADLINE_EXPIRED"&&waitMs>0&&!abort.aborted&&admissionDeadline-Date.now()>1000;
         if(!eligible)reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null,upstream_reported_code:code});
         // Keep one original role deadline and one existing adapter queue slot.
         // Do not spin on a fast denial or create a new background worker.
@@ -152,7 +155,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
         catch(error){throw error;}
         if(abort.aborted||admissionDeadline-Date.now()<=1000)reject("COMMAND_DEADLINE_EXPIRED");
       }
-      if(model==="qwen35"){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);localBudget=readLocalTokenBudget(response,maxTokens);}catch(error){await response.body?.cancel?.();reject(error.code||"INFERENCE_WEIGHT_IDENTITY_INVALID");}}
+      if(localModel(model)){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);localBudget=readLocalTokenBudget(response,maxTokens);}catch(error){await response.body?.cancel?.();reject(error.code||"INFERENCE_WEIGHT_IDENTITY_INVALID");}}
       envelope=await boundedJson(response,2*1024*1024);
     }catch(original){
       // Recover a lost settled response through the same private Gate. This

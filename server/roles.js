@@ -8,7 +8,19 @@ const ROLES=Object.freeze({
   local_reviewer:Object.freeze({name:"Local Reviewer",alias:"debugai/local-reviewer",authority_model:"Ministral 3 8B Reasoning",backend_model:"ministral//models/Ministral-3-8B-Reasoning-2512-Q4_K_M.gguf",thinking:null,phase:"review",external:false}),
 });
 // Explicit new route; the original role identities and legacy models are unchanged.
-const ROLE_EXECUTION_PROFILES=Object.freeze({QWEN_CODER:Object.freeze({
+const PERSONAL_MODEL_IDS=Object.freeze({
+  deepseek4b:"/models/DeepSeek-V4-Pro-Qwen3.5-4B.Q4_K_M.gguf",
+  qwen38:"/models/Qwen3.8-4B-Q4_K_M.gguf",
+  mimo9b:"/models/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  dasd4b:"/models/DASD-4B-Thinking.Q4_K_M.gguf"
+});
+const PERSONAL_MODEL_PORTS=Object.freeze({deepseek4b:18187,qwen38:18188,mimo9b:18189,dasd4b:18190});
+const PERSONAL_PLANNER="deepseek4b";
+const isPersonalModel=model=>Object.hasOwn(PERSONAL_MODEL_IDS,model);
+const ROLE_EXECUTION_PROFILES=Object.freeze({PERSONAL_DEVELOPMENT:Object.freeze({
+  code_scout:"mimo9b",causal_scout:"deepseek4b",researcher:"qwen38",
+  diagnoser:"deepseek4b",patch_engineer:"mimo9b",local_reviewer:"qwen38"
+}),QWEN_CODER:Object.freeze({
   code_scout:"coder",causal_scout:"qwen35",researcher:"qwen35",
   diagnoser:"qwen35",patch_engineer:"coder",local_reviewer:"qwen35"
 }),CODER_DEVELOPMENT:Object.freeze({
@@ -39,4 +51,4 @@ function assertRoleContract(){
   if(EXTERNAL_REVIEW_POINTS.join(",")!=="hypothesis,final") throw new Error("EXTERNAL_REVIEW_BOUNDARY_INVALID");
   return true;
 }
-module.exports={ROLES,ROLE_EXECUTION_PROFILES,normalizeExecutionProfile,executionModelForRole,EXTERNAL_REVIEW_POINTS,assertRoleContract};
+module.exports={ROLES,PERSONAL_MODEL_IDS,PERSONAL_MODEL_PORTS,PERSONAL_PLANNER,isPersonalModel,ROLE_EXECUTION_PROFILES,normalizeExecutionProfile,executionModelForRole,EXTERNAL_REVIEW_POINTS,assertRoleContract};
