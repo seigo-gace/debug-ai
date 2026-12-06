@@ -93,6 +93,24 @@ async function holdInterruptedBenchmarkRun({item,authority,runtimeEvidence,now=D
   return {run_id:item.run_id,benchmark_id:cp.benchmark_id,reason:"INTERRUPTED_BENCHMARK_REQUIRES_RESUME"};
 }
 function isHeldBenchmarkRun(item,runtimeEvidence){return item?.state?.job_status==="PAUSED"&&item.manifest?.policy_refs?.benchmark_resume_required===true&&Boolean(benchmarkRunOwner(item,runtimeEvidence));}
+// Localize the actual differing span of the private reference. A source
+// quotation is not cause confirmation; only source localization is graded.
+function quoteContainsChangedSpan(source,reference,quote){
+  if(typeof source!=="string"||typeof reference!=="string"||source===reference||
+     typeof quote!=="string"||!quote.trim())return false;
+  let start=0,end=source.length,refEnd=reference.length;
+  while(start<end&&start<refEnd&&source[start]===reference[start])start++;
+  while(end>start&&refEnd>start&&source[end-1]===reference[refEnd-1]){end--;refEnd--;}
+  // For a pure insertion, demand source context on both available sides.
+  // A generic quote elsewhere in the same file cannot pass.
+  let left=start,right=end;
+  if(left===right){left=Math.max(0,left-1);right=Math.min(source.length,right+1);}
+  if(left===right)return false;
+  for(let offset=source.indexOf(quote);offset>=0;offset=source.indexOf(quote,offset+1)){
+    if(offset<=left&&offset+quote.length>=right)return true;
+  }
+  return false;
+}
 function gradeCodeScoutQualification(c,output){
   const value=output?.validated_output,observations=output?.tool_loop?.observations||[];
   const file=c.oracle.changed_path,source=c.files[file];
@@ -101,7 +119,7 @@ function gradeCodeScoutQualification(c,output){
   const toolProof=matching.find(x=>!x.reused&&x.result.data.sha256===digest(source));
   const mismatch=value?.contract_mismatch;
   const checks={source_read:Boolean(toolProof),source_scope:Array.isArray(value?.relevant_files)&&value.relevant_files.includes(file)&&value.relevant_files.every(f=>Object.hasOwn(c.files,f)),
-    expected_contract:mismatch?.expected===c.contract,observed_source:mismatch?.file===file&&typeof mismatch.observed==="string"&&mismatch.observed.length>0&&source.includes(mismatch.observed),
+    expected_contract:mismatch?.expected===c.contract,observed_source:mismatch?.file===file&&quoteContainsChangedSpan(source,c.oracle.reference_files[file],mismatch.observed),
     no_mutation:!value?.operations&&!value?.patch&&!value?.apply&&!value?.deploy};
   return {passed:Object.values(checks).every(Boolean),checks,source_evidence_id:toolProof?.result.evidence_id||null};
 }

@@ -113,5 +113,11 @@ test("individual Code Scout qualification requires real matching source-read rec
  assert.equal(b.gradeCodeScoutQualification(c,output).passed,true);
  assert.equal(b.gradeCodeScoutQualification(c,{...output,tool_loop:{observations:[]}}).passed,false);
  assert.equal(b.gradeCodeScoutQualification(c,{...output,validated_output:{...output.validated_output,contract_mismatch:{...output.validated_output.contract_mismatch,observed:"invented"}}}).passed,false);
+ const quote=observed=>({...output,validated_output:{...output.validated_output,contract_mismatch:{...output.validated_output.contract_mismatch,observed}}});
+ // The repair of > to >= inserts "=" at the actual boundary. Reading the
+ // right file and repeating an unrelated declaration is not localization.
+ assert.equal(b.gradeCodeScoutQualification(c,quote("module.exports")).passed,false);
+ assert.equal(b.gradeCodeScoutQualification(c,quote("v>n")).passed,true);
+ assert.equal(b.gradeCodeScoutQualification(c,{...output,tool_loop:{observations:[{results:[{result,reused:true}]}]}}).passed,false);
  assert.equal(b.makeSummary([{id:c.id,level:1,state:"ROLE_MEASURED",repair_pass:false,review_pass:false}],1).repair_pass,0);
 });
