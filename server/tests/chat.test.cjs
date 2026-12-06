@@ -355,5 +355,6 @@ test("Coder standalone chat preserves model and committed output across continua
  const args={turn,chatId:"chat",messages:[{role:"user",content:"original"}],maxTokens:32,deadlineAt:Date.now()+10000,save:()=>snapshots.push(structuredClone(turn)),preview:()=>{},aiCore:{callChatModel:async o=>{assert.equal(o.model,"coder");if(++calls===1)return {content:"first segment ",model_id:"coder",finish_reason:"length"};if(calls===2)throw Error("interrupted");return {content:"second segment",model_id:"coder",finish_reason:"stop"};}}};
  await assert.rejects(runConversation(args),/interrupted/);
  assert.equal(turn.answer,"first segment ");assert.equal(turn.continuation.status,"CONTINUE");assert.equal(JSON.parse(turn.continuation.key)[1],"chat:coder");
- await runConversation({...args,turn:structuredClone(snapshots.at(-1))});assert.equal(snapshots.at(-1).answer,"first segment second segment");assert.equal(snapshots.at(-1).state,"complete");
+ const restored=structuredClone(snapshots.at(-1));
+ await runConversation({...args,turn:restored,save:()=>snapshots.push(structuredClone(restored))});assert.equal(restored.answer,"first segment second segment");assert.equal(restored.state,"complete");assert.equal(snapshots.at(-1).answer,restored.answer);
 });
