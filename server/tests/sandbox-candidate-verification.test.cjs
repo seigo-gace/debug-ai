@@ -273,3 +273,12 @@ test("a concrete isolated syntax failure first invokes only Patch Engineer again
  assert.deepEqual(roles,["patch_engineer","patch_engineer"]);assert.equal(n,2);assert.equal(result.syntax_refix.result_status,"FINAL_VALID");assert.equal(result.candidate_verification.status,"FINAL_VALID");
  assert.equal(fs.readFileSync(path.join(f.repo,"value.js"),"utf8"),"module.exports=1;\n");
 });
+
+test("public candidate contract review requires evidence of both contract and actual candidate, not green tests alone",()=>{
+ const {candidateContractReviewStatus:status}=require("../workflow.js");
+ const ids=["EVI_contract","EVI_candidate"],claim={type:"INFERENCE",statement:"Caller ignores returned value",evidence_refs:ids};
+ assert.equal(status({verdict:"FAIL",decision:"BLOCKED",claims:[claim]},ids),"FAIL");
+ assert.equal(status({verdict:"FAIL",decision:"BLOCKED",claims:[{...claim,evidence_refs:[ids[0]]}]},ids),"UNKNOWN");
+ assert.equal(status({verdict:"PASS",decision:"DONE",claims:[]},ids),"UNKNOWN");
+ assert.equal(status({verdict:"PASS",decision:"DONE",claims:[claim]},ids),"REVIEW_PASS_NOT_INDEPENDENT_TEST");
+});

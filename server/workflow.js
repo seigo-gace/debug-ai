@@ -246,6 +246,12 @@ function observedAssertionFields(text){
 // Use the actual already generated candidate, not its opaque ID, when
 // explaining a failed test. For post-apply feedback, integrity can be
 // checked independently of the original source precondition.
+function candidateContractReviewStatus(review,requiredIds){
+  if(!review||!Array.isArray(requiredIds)||requiredIds.length!==2)return "UNKNOWN";
+  const cited=new Set((Array.isArray(review.claims)?review.claims:[]).filter(c=>["FACT","INFERENCE"].includes(c?.type)&&typeof c.statement==="string"&&c.statement.trim()).flatMap(c=>Array.isArray(c.evidence_refs)?c.evidence_refs:[]));
+  if(!requiredIds.every(id=>cited.has(id)))return "UNKNOWN";
+  return review.verdict==="FAIL"?"FAIL":review.verdict==="PASS"&&review.decision==="DONE"?"REVIEW_PASS_NOT_INDEPENDENT_TEST":"UNKNOWN";
+}
 function failedCandidateEvidence(candidate){
   if(!candidate||candidate.schema!=="patch-candidate/v1")return null;
   assertCandidateIntegrity(candidate);
@@ -479,11 +485,11 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const code=String(error?.code||error?.message||"");
     return /^(?:LIVE_BLOCKED_FREE_TIER_UNVERIFIED|EXTERNAL_FREE_PROVIDERS_UNAVAILABLE|EXTERNAL_FREE_REQUEST_BUDGET_EXHAUSTED|EXTERNAL_REVIEW_CI_EGRESS_BLOCKED|EXTERNAL_REVIEW_QUOTA_[A-Z_]+|EXTERNAL_REVIEW_(?:SCHEMA|EMPTY|INCOMPLETE|TRUNCATED|TOKEN_BOUND_EXCEEDED)|(?:GROQ|GEMINI)_(?:KEY_MISSING|NETWORK|TIMEOUT|JSON|ENVELOPE|HTTP_(?:400|401|403|404|429|5[0-9]{2})))$/.test(code);
   }
-  async function reviewWithLocalFallback(kind,payload,localReview){
+  async function reviewWithLocalFallback(kind,payload,localReview,{localOnly=false}={}){
     // Omitted hypothesis integration retains the legacy awaiting-review contract.
-    if(!externalReview&&kind==="hypothesis")return {external:null,local:null};
-    let reason="EXTERNAL_REVIEW_NOT_CONFIGURED",unavailableDiagnostics=null;
-    if(externalReview){
+    if(!externalReview&&kind==="hypothesis"&&!localOnly)return {external:null,local:null};
+    let reason=localOnly?"LOCAL_EXECUTION_PROFILE":"EXTERNAL_REVIEW_NOT_CONFIGURED",unavailableDiagnostics=null;
+    if(externalReview&&!localOnly){
       try{return {external:await externalReview[kind](payload),local:null};}
       catch(error){if(!externalUnavailable(error))throw error;reason=String(error.code||error.message);const safeCode=value=>typeof value==="string"&&/^[A-Z0-9_]{1,100}$/.test(value)?value:null;const status=Number(error.meta?.status);unavailableDiagnostics={code:safeCode(reason),primary_code:safeCode(error.meta?.primary_code),secondary_code:safeCode(error.meta?.secondary_code),http_status:Number.isInteger(status)&&status>=100&&status<=599?status:null};}
     }
@@ -1395,6 +1401,34 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     chatApprovalTails.set(runId,{key,promise:operation,accepted});
     try{return await operation;}catch(error){rejectAccepted(error);throw error;}finally{if(chatApprovalTails.get(runId)?.promise===operation)chatApprovalTails.delete(runId);}
   }
+  // A green reproduction is not proof of every public requirement. Reuse the
+  // existing Local Reviewer and preapproval refix lane; never expose the sealed
+  // holdout or claim that a model review is a deterministic test.
+  async function reviewNativeCandidateContract(runId,targetRepo,packet,candidate,verification){
+    if(executionModelForRun("local_reviewer",runId)==="legacy"||
+       candidate?.schema!=="patch-candidate/v1"||
+       !(packet.payload.requirement_contract?.fields?.requested_behavior?.length)||
+       verification.status!=="FINAL_VALID"||!verification.checks?.length||
+       !verification.checks.every(c=>c.executed===true&&c.status==="PASS"&&!c.timed_out))return null;
+    const contract=packet.payload.requirement_contract;
+    const actual=failedCandidateEvidence(candidate);
+    const records=registerEvidenceList("LOCAL_RUNTIME",[
+      {kind:"public_requirement_contract",value:{contract,source_excerpts:packet.payload.source_excerpts}},
+      {kind:"isolated_candidate_change",value:actual.value},
+      ...verification.checks.map(reviewableVerificationCheck)]);
+    const ids=evidenceIds(records);
+    let result;
+    try{
+      const review=roleOutput(await callReadOnlyRole("local_reviewer",{
+        system:"REVIEW_PHASE=ISOLATED_CANDIDATE\nIndependently review the exact candidate against EVERY public requirement. A passing reproduction may cover only one branch. Trace success, failure, caller/callee inputs and returned values, repeated operations, preserved behavior and state changes. Report concrete contradicted requirements with FACT or INFERENCE claims citing both the public contract/source and exact candidate evidence. Do not assume a test passed proves untested behavior. No hidden tests, no application. JSON only.",
+        user:JSON.stringify({candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,evidence:evidencePromptView(records)})
+      },makeReadOnlyToolRuntime(targetRepo,runId),{baseEvidenceIds:ids,registeredEvidence:records,strictEvidenceRefs:true,runId}),"local_reviewer");
+      result={status:candidateContractReviewStatus(review,ids.slice(0,2)),review,evidence_ids:ids};
+    }catch(error){result={status:"UNKNOWN",error_code:String(error?.code||error?.message||"REVIEW_UNAVAILABLE").split(":")[0],evidence_ids:ids};}
+    const bound={...result,candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,deterministic_verification_status:verification.status};
+    runtimeEvidence?.write(runId,"candidate_contract_review",bound);
+    return bound;
+  }
   async function patchCandidate({runId,analysis,repo,selectedPaths,context,task},{allowMultiRoleRefix=true}={}){
     assertNotReadOnlyResearch(runId);
     analysis=boundChatPatchAnalysis(runId,analysis,repo);
@@ -1418,10 +1452,15 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     let candidateVerification=generated.candidateVerification;
 
     let finalCandidate=candidate,finalPacket=patchPacket,preapprovalRefix=null;
-    if(allowMultiRoleRefix&&candidateVerification.status==="FINAL_INVALID"&&candidateVerification.checks?.some(c=>c.status==="FAIL"&&c.executed===true)&&runtimeEvidence?.list&&runtimeEvidence?.write&&patchService?.create&&typeof externalReview?.hypothesis==="function"){
+    const localProfile=executionModelForRun("local_reviewer",runId)!=="legacy";
+    let contractReview=staged?.accepted===true&&staged.early_candidate?null:
+      await reviewNativeCandidateContract(runId,targetRepo,patchPacket,candidate,candidateVerification);
+    const deterministicFailure=candidateVerification.status==="FINAL_INVALID"&&candidateVerification.checks?.some(c=>c.status==="FAIL"&&c.executed===true);
+    if(allowMultiRoleRefix&&(deterministicFailure||contractReview?.status==="FAIL")&&runtimeEvidence?.list&&runtimeEvidence?.write&&patchService?.create&&(localProfile||typeof externalReview?.hypothesis==="function")){
       if(runtimeEvidence.list(runId,{types:["preapproval_refix_attempt"],limit:128}).length===0){
         const failed=registerEvidenceList("LOCAL_RUNTIME",[
           ...candidateVerification.checks.filter(c=>c.status==="FAIL"&&c.executed===true).map(reviewableVerificationCheck),
+          ...(contractReview?.status==="FAIL"?[{kind:"public_candidate_contract_failure",value:contractReview}]:[]),
           ...[failedCandidateEvidence(candidate)].filter(Boolean)]);
         const failedIds=evidenceIds(failed),admitted=mergeEvidenceIds(refs,failedIds);
         runtimeEvidence.write(runId,"preapproval_refix_attempt",{original_candidate_id:candidate.id,original_candidate_hash:candidate.candidate_hash,attempt:1,evidence_ids:failedIds});
@@ -1431,7 +1470,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         const freshIds=mergeEvidenceIds(admitted,diagnosticRecords.map(x=>x.evidence_id));
         // Re-diagnosis cannot bypass the existing hypothesis review boundary.
         const hypothesis={privacy_class:"PUBLIC",sanitized:true,opaque_evidence:true,statement:reviewableHypothesisStatement(diag),cause_class:String(diag?.cause_kind||"UNKNOWN"),evidence_count:freshIds.length,local_evidence_count:failedIds.length,local_evidence:[],evidence_gap:false,evidence_status:"FINAL_VALID",evidence_gap_scope:null};
-        const freshReview=await reviewWithLocalFallback("hypothesis",{privacy:{privacy_class:"PUBLIC",sanitized:true,opaque_evidence:true},hypothesis},async()=>roleOutput(await callReadOnlyRole("local_reviewer",{system:"REVIEW_PHASE=HYPOTHESIS\nReview fresh failed preapproval candidate diagnosis; PASS, FAIL or INSUFFICIENT_EVIDENCE. JSON only. Never apply.",user:JSON.stringify({hypothesis,diagnosis:diag,failed_checks:evidencePromptView(failed),diagnostic_evidence:evidencePromptView(diagnosticRecords)})},makeReadOnlyToolRuntime(targetRepo,runId),{baseEvidenceIds:freshIds,runId}),"local_reviewer"));
+        const freshReview=await reviewWithLocalFallback("hypothesis",{privacy:{privacy_class:"PUBLIC",sanitized:true,opaque_evidence:true},hypothesis},async()=>roleOutput(await callReadOnlyRole("local_reviewer",{system:"REVIEW_PHASE=HYPOTHESIS\nReview fresh failed preapproval candidate diagnosis; PASS, FAIL or INSUFFICIENT_EVIDENCE. JSON only. Never apply.",user:JSON.stringify({hypothesis,diagnosis:diag,failed_checks:evidencePromptView(failed),diagnostic_evidence:evidencePromptView(diagnosticRecords)})},makeReadOnlyToolRuntime(targetRepo,runId),{baseEvidenceIds:freshIds,runId}),"local_reviewer"),{localOnly:localProfile});
         const reviewVerdict=String((freshReview.external||freshReview.local)?.json?.verdict||"").toUpperCase();
         runtimeEvidence.write(runId,"preapproval_refix_review",{attempt:1,verdict:reviewVerdict||"MISSING",provider:freshReview.external?.provider||freshReview.local?.provider||"NONE"});
         if(reviewVerdict!=="PASS")throw new Error("PREAPPROVAL_REFIX_HYPOTHESIS_NOT_APPROVED");
@@ -1450,16 +1489,17 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         preapprovalRefix={attempt:1,previous_candidate_id:candidate.id,failed_evidence_ids:failedIds,result_status:recheck.status};
         runtimeEvidence.write(runId,"preapproval_refix_result",preapprovalRefix);
         finalCandidate=next;finalPacket=retryPacket;candidateVerification=recheck;
+        contractReview=await reviewNativeCandidateContract(runId,targetRepo,retryPacket,next,recheck);
       }
     }
     // A chat continuation requires the existing isolated preapproval proof.
     // An unqualified candidate must not be advertised as an actionable approval.
     const chatBound=Boolean(authority?.durableEnabled?.()&&loadStageRef(runId,"chat_patch_intent"));
-    const nextState=chatBound&&candidateVerification.status!=="FINAL_VALID"?"ESCALATION_REQUIRED":"WAITING_APPROVAL";
+    const nextState=(chatBound&&candidateVerification.status!=="FINAL_VALID")||contractReview?.status==="FAIL"?"ESCALATION_REQUIRED":"WAITING_APPROVAL";
     if(authority){let run=authority.load(runId);if(nextState==="ESCALATION_REQUIRED")authority.transition(run,nextState);else{run=authority.transition(run,"PATCH_READY");authority.transition(run,"WAITING_APPROVAL");}}
     runtimeEvidence?.write(runId,"patch_candidate",{id:finalCandidate.id,diff_hash:finalCandidate.diff_hash,summary:finalCandidate.summary,patch_packet_digest:finalPacket.packet_digest,patch_engineer_runtime:patchEngineerRuntime,preapproval_refix:preapprovalRefix});
     await logRuntime({run_id:runId,severity:nextState==="WAITING_APPROVAL"?"info":"warn",kind:"patch_candidate",candidate_id:finalCandidate.id,diff_hash:finalCandidate.diff_hash,patch_packet_digest:finalPacket.packet_digest,summary:finalCandidate.summary,state:nextState});
-    return{run_id:runId,state:nextState,candidate:finalCandidate,patch_packet:{schema:finalPacket.schema,packet_digest:finalPacket.packet_digest},patch_engineer_runtime:patchEngineerRuntime,candidate_verification:candidateVerification,syntax_refix:generated.syntax_refix||null,preapproval_refix:preapprovalRefix};
+    return{run_id:runId,state:nextState,candidate:finalCandidate,patch_packet:{schema:finalPacket.schema,packet_digest:finalPacket.packet_digest},patch_engineer_runtime:patchEngineerRuntime,candidate_verification:candidateVerification,syntax_refix:generated.syntax_refix||null,preapproval_refix:preapprovalRefix,...(contractReview?{candidate_contract_review:contractReview}:{})};
   }
 
   function automaticRefixAttemptCount(runId){
@@ -2059,4 +2099,4 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   async function searchKnowledge(query,opts={}){if(!tgserver)throw new Error("TGSERVER_ADAPTER_REQUIRED");return tgserver.search(query,opts);}
   return{commandModuleStatus:commandModule.status,evaluateCommandModule:commandModule.evaluate,continueRoleTask,continueDiagnoserTask,runAnalysis,startAnalysis,findChatAnalysis,resumeAnalysis,recoverStartup,processPendingAutoTeaching,pendingAutoTeachingCount,patchCandidate,continueChatPatch,chatPatchPreview,approveChatPatch,startCodegenBenchmark,codegenBenchmarkStatus,startInvestigationBenchmark,investigationBenchmarkStatus,startModelAbBenchmark,modelAbBenchmarkStatus,approveAndVerify,verifyReadOnly,status,inspect,promote,searchKnowledge};
 }
-module.exports={claimValidationFailure,matchingScoutRefreshPin,observedAssertionFields,hypothesisFeedback,activeHypothesisMaterial,boundedHypothesisFeedback,createWorkflow,parseJson,roleOutput,toolEvidenceRecords,toolAudit,pickDiagnosisStatement,publicLocalEvidence,publicHypothesisReviewEvidence,makePublicHypothesisReviewPayload,addBoundedTestDependencyEvidence,dapFailureChecks,activeDapHint,dapHintProtocol,reviewStreamEvidence,reviewableVerificationCheck,failedCandidateEvidence,evidencePromptView,canonicalToolEvidence,downstreamToolEvidenceView,causalEvidencePromptView,codeScoutEvidencePromptView,localEvidenceProjectionShadow,repositorySnapshotId};
+module.exports={candidateContractReviewStatus,claimValidationFailure,matchingScoutRefreshPin,observedAssertionFields,hypothesisFeedback,activeHypothesisMaterial,boundedHypothesisFeedback,createWorkflow,parseJson,roleOutput,toolEvidenceRecords,toolAudit,pickDiagnosisStatement,publicLocalEvidence,publicHypothesisReviewEvidence,makePublicHypothesisReviewPayload,addBoundedTestDependencyEvidence,dapFailureChecks,activeDapHint,dapHintProtocol,reviewStreamEvidence,reviewableVerificationCheck,failedCandidateEvidence,evidencePromptView,canonicalToolEvidence,downstreamToolEvidenceView,causalEvidencePromptView,codeScoutEvidencePromptView,localEvidenceProjectionShadow,repositorySnapshotId};
