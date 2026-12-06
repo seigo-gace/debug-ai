@@ -76,3 +76,10 @@ test("status and inspect expose only the existing authority checkpoint and scrub
   const status=h.workflow.status(run.run_id);assert.equal(status.run_id,run.run_id);assert.equal(status.state,"RECEIVED");
   const inspection=h.workflow.inspect(run.run_id);assert.equal(inspection.run.run_id,run.run_id);assert.equal(inspection.artifacts.analysis.payload.state,"HYPOTHESIS_APPROVED");assert.equal(inspection.artifacts.analysis.payload.api_key,"[REDACTED]");assert.equal(inspection.artifacts.candidate_verification.payload.status,"FINAL_INVALID");assert.throws(()=>h.workflow.inspect("../escape"),/RUN_ID_INVALID|RUN_NOT_FOUND/);
 });
+
+test("independent review cannot fall back to an unbound legacy route",async t=>{
+  const f=fixture();t.after(f.cleanup);const h=workflowFor(f);const run=h.authority.start({rawRequest:"inspect fixture",repo:f.repo,projectId:"fixture"});
+  await assert.rejects(h.workflow.verifyReadOnly({repo:f.repo},{reviewRunId:run.run_id}),/VERIFICATION_REVIEW_ROUTE_UNBOUND/);
+  assert.equal(h.prepared.length,0);
+  await assert.rejects(h.workflow.verifyReadOnly({repo:f.repo},{boundRunId:run.run_id,reviewRunId:run.run_id}),/VERIFICATION_REVIEW_BINDING_CONFLICT/);
+});

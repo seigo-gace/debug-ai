@@ -171,11 +171,12 @@ function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority
     const grade=path.join(base,c.id+"-grade");if(fs.existsSync(grade))throw Error("REAL_DEBUG_GRADE_EXISTS");
     const grading=gradePayload(c,operations);writeNew(grade,grading);repoPolicy.assertRepo(grade);exactFixture(grade,grading);
     const holdoutStartedAt=now();
-    const check=await workflow.verifyReadOnly({repo:grade,selectedPaths:operations.map(x=>x.path),changeScope:operations.map(x=>x.path),task:"Independent contract verification of the already generated candidate; do not modify any files."});
+    const check=await workflow.verifyReadOnly({repo:grade,selectedPaths:operations.map(x=>x.path),changeScope:operations.map(x=>x.path),task:"Independent contract verification of the already generated candidate; do not modify any files."},cp.execution_profile?{reviewRunId:current.run_id}:{});
     row.stage_timings_ms.holdout=now()-holdoutStartedAt;
     row.holdout_verification_id=check.verification_id||null;
     row.holdout_green=measuredTest(check.deterministic_verification,c.holdout_checks);
     row.review_pass=check.verdict==="PASS";row.local_review=check.local_review?.verdict||null;
+    row.holdout_diagnostics={verdict:check.verdict||null,local_review_error:check.local_review_error||null,checks:executedChecks(check.deterministic_verification).map(x=>({check_type:x.check_type,status:x.status,executed:x.executed===true,exit_code:x.exit_code??null,timed_out:x.timed_out===true}))};
     exactFixture(repo,initial);exactFixture(grade,grading);
     row.source_unchanged=check.invariants?.pass===true;
     row.repair_pass=row.public_red&&row.public_green&&row.holdout_green&&row.scope_pass&&row.source_unchanged;
