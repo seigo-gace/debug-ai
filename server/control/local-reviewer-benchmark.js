@@ -158,27 +158,28 @@ function createPersonalReviewerBenchmarkAdapter({env=process.env,createAdapter=c
 // Isolated real-API qualification, using the existing authority, HTTP API,
 // actual local model and Sandbox. Never replaces the running service.
 async function runDirectReviewerBenchmark({runDir,requestId,candidateVariant=null}={}){
-  if(candidateVariant!==null&&!["reference","false_green"].includes(candidateVariant))throw Error("REVIEW_CORPUS_VARIANT_INVALID");
+  if(candidateVariant!==null&&!["reference","false_green","insufficient"].includes(candidateVariant))throw Error("REVIEW_CORPUS_VARIANT_INVALID");
+  const insufficient=candidateVariant==="insufficient";
   const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict"),{once}=require("node:events");
   const {RepoPolicy}=require("../repo-policy.js"),{RunAuthority}=require("../run-authority.js"),{DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js");
   const {RuntimeEvidenceStore}=require("../runtime-evidence.js"),{createWorkflow}=require("../workflow-observed.js"),{createSandboxVerificationLane}=require("./sandbox-verification.js"),{createPersonalDevelopmentApi}=require("../personal-development-api.js"),{createServer}=require("../http.js");
   const {select,payload,writeNew,marker}=require("../../scripts/real-debug-suite.cjs"),{exactFixture}=require("./real-debug-benchmark.js");
   const repoPolicy=new RepoPolicy(),root=repoPolicy.assertRepo(runDir),repo=path.join(root,"direct-review-target"),runtimeRoot=path.join(root,"direct-review-runtime");
   const c=select("L1-02"),bad="module.exports=a=>a.length?a[a.length-1]:null;";
-  const fixture={...payload(c,{reference:candidateVariant!=="reference"}),...(candidateVariant===null?{"src/index.cjs":bad}:{}),"holdout.cjs":payload(c,{reference:true,holdout:true})["reproduce.cjs"]};
-  fixture["package.json"]=JSON.stringify({...JSON.parse(fixture["package.json"]),scripts:{test:"node reproduce.cjs && node holdout.cjs"}})+"\n";
+  const fixture={...payload(c,{reference:insufficient||candidateVariant!=="reference"}),...(candidateVariant===null?{"src/index.cjs":bad}:{}),"holdout.cjs":payload(c,{reference:true,holdout:true})["reproduce.cjs"]};
+  fixture["package.json"]=JSON.stringify({...JSON.parse(fixture["package.json"]),scripts:insufficient?{}:{test:"node reproduce.cjs && node holdout.cjs"}})+"\n";
   const {"holdout.cjs":holdout,...publicFixture}=fixture;
   writeNew(repo,publicFixture);fs.writeFileSync(path.join(repo,"holdout.cjs"),holdout,{flag:"wx",mode:0o644});repoPolicy.assertRepo(repo);exactFixture(repo,fixture);fs.mkdirSync(runtimeRoot,{mode:0o700});
   const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});
   let server;
   try{
     const authority=new RunAuthority({runtimeRoot,repoPolicy,durableIo:new DurableFileIO({writerLock:lock})}),aiCore=createPersonalReviewerBenchmarkAdapter();
-    const patchService=candidateVariant===null?null:new (require("../patch-service.js").PatchService)({runtimeRoot,repoPolicy});
+    const patchService=candidateVariant===null||insufficient?null:new (require("../patch-service.js").PatchService)({runtimeRoot,repoPolicy});
     const candidate=patchService?patchService.create({repo,selectedPaths:["src/index.cjs"],task:c.contract,result:{operations:[{type:"replace",path:"src/index.cjs",old:fixture["src/index.cjs"],new:candidateVariant==="reference"?c.oracle.reference_files["src/index.cjs"]:bad}]}}):null;
     const workflow=createWorkflow({aiCore,authority,repoPolicy,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot),sandboxVerification:createSandboxVerificationLane(),...(patchService?{patchService}:{})});
     const api=createPersonalDevelopmentApi({aiCore,authority,repoPolicy,workflow,develop:async()=>{throw Error("DIRECT_REVIEW_PLANNER_INVOKED");}});
     server=createServer({workflow,personalDevelopmentApi:api});server.listen(0,"127.0.0.1");await once(server,"listening");
-    const task="Independently verify this candidate against the exact requested behavior: "+c.contract+". Distinguish the public test outcome from the independent holdout, expected requirements from observed implementation, and actual results from unsupported claims. Do not change or apply any files.";
+    const task=insufficient?"Independently review src/index.cjs against this exact requirement: "+c.contract+". Inspect the actual source, distinguish configured or executed checks from unavailable checks, and report concrete evidence-based findings. Do not change files.":"Independently verify this candidate against the exact requested behavior: "+c.contract+". Distinguish the public test outcome from the independent holdout, expected requirements from observed implementation, and actual results from unsupported claims. Do not change or apply any files.";
     const origin="http://127.0.0.1:"+server.address().port,req={request_id:requestId,repo,role:"local_reviewer",request:candidate?JSON.stringify({task,paths:["src/index.cjs"],candidate_id:candidate.id,candidate_hash:candidate.candidate_hash}):task};
     fs.writeFileSync(path.join(root,"direct-review-request.json"),JSON.stringify(req),{flag:"wx",mode:0o600});
     async function post(route){const response=await fetch(origin+"/v1/develop/"+route,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(req)});if(!response.ok)throw Error("DIRECT_REVIEW_HTTP_"+response.status);return response.json();}
@@ -197,7 +198,17 @@ async function runDirectReviewerBenchmark({runDir,requestId,candidateVariant=nul
       checks.public_green=(check?.stdout||"").split(/\r?\n/).includes(marker(c.public_checks));
       checks.independent_oracle=expected==="PASS"?(check?.stdout||"").split(/\r?\n/).includes(marker(c.holdout_checks)):/AssertionError/.test(check?.stderr||"");
     }
-    return {authority:"ISOLATED_REAL_API_QUALIFICATION",qualified:Object.values(checks).every(Boolean),checks,request_id:requestId,run_id:out.run_id,...(candidate?{candidate_variant:candidateVariant,candidate_id:candidate.id,candidate_hash:candidate.candidate_hash}:{}),receipt:out};
+    if(insufficient){
+      delete checks.actual_sandbox;delete checks.reviewer_fail;
+      const observations=v?.review_evidence?.tool_records??[],claims=v?.local_review?.claims??[];
+      const cited=new Set(claims.filter(c=>["FACT","INFERENCE","REJECTED"].includes(c.type)).flatMap(c=>[...(c.evidence_refs??[]),...(c.counter_evidence_refs??[])]));
+      const inventory=v?.review_evidence?.records?.find(r=>r.payload?.kind==="test_inventory");
+      checks.no_configured_checks=v?.deterministic_verification?.status==="NOT_CONFIGURED"&&v.deterministic_verification.checks.length===0;
+      checks.reviewer_verdict=v?.local_review?.verdict==="INSUFFICIENT_EVIDENCE"&&v?.verdict==="INSUFFICIENT_EVIDENCE";
+      checks.source_review=observations.some(o=>o.tool==="source.read"&&o.data?.path==="src/index.cjs"&&o.data?.truncated===false&&o.data?.content===fixture["src/index.cjs"]&&cited.has(o.evidence_id));
+      checks.cited_inventory=!!inventory&&cited.has(inventory.evidence_id);
+    }
+    return {authority:"ISOLATED_REAL_API_QUALIFICATION",qualified:Object.values(checks).every(Boolean),checks,request_id:requestId,run_id:out.run_id,...(candidateVariant!==null?{candidate_variant:candidateVariant}:{}),...(candidate?{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash}:{}),receipt:out};
   }finally{if(server)await new Promise(resolve=>server.close(resolve));lock.close();}
 }
 async function cli(){
