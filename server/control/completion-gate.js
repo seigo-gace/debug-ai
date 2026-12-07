@@ -92,4 +92,9 @@ function assertCompletionGate(input={}){
   return result;
 }
 
-module.exports={REQUIRED_TRUE,reviewVerdict,completionChecksPass,completionGatesPass,buildCompletionGateInput,evaluateCompletionGate,assertCompletionGate};
+// Candidate-only observation; never grants apply or mission completion.
+function developmentGraphCandidateObserved({candidate,evidenceGap,checks,reviews}={}){
+  return Boolean(candidate&&evidenceGap===false&&Array.isArray(checks)&&checks.length>0&&checks.every(v=>v?.status==="FINAL_VALID"&&Array.isArray(v.checks)&&v.checks.length>0&&v.checks.every(c=>c?.executed===true&&c.status==="PASS"&&!c.timed_out))&&Array.isArray(reviews)&&reviews.length>0&&reviews.every(r=>r?.verdict==="PASS"&&r.decision==="DONE"&&Array.isArray(r.claims)&&r.claims.length>0));
+}
+
+module.exports={REQUIRED_TRUE,reviewVerdict,completionChecksPass,completionGatesPass,buildCompletionGateInput,evaluateCompletionGate,assertCompletionGate,developmentGraphCandidateObserved};

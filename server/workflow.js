@@ -34,7 +34,7 @@ const {createDurableToolEffectHooks,toolResultPath,TOOL_CONTRACT_VERSION}=requir
 const {ROLE_CONTRACT_VERSION}=require("./control/role-contracts.js");
 const {normalizeResearchRoles,executionRouteBindingForProfile,assertExecutionRouteBinding,makeDurableAnalysisInput,loadDurableAnalysisInput,normalizeChatOrigin,normalizeAnalysisInput}=require("./control/durable-workflow-input.js");
 const {makeDurableWorkflowStage,loadDurableWorkflowStage,localStageBinding,reusableLocalStage}=require("./control/durable-workflow-stage.js");
-const {buildCompletionGateInput,evaluateCompletionGate}=require("./control/completion-gate.js");
+const {buildCompletionGateInput,evaluateCompletionGate,developmentGraphCandidateObserved}=require("./control/completion-gate.js");
 const {makePatchPacket,makeReviewPacket,publicReviewPacketSummary,assertPatchRequirements,patchCandidatePrompt}=require("./control/runtime-packets.js");
 const {scrub}=require("./runtime-evidence.js");
 const {observeAiCalls,observeToolCalls}=require("./control/run-observation-context.js");
@@ -752,7 +752,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const result={schema:"debugai.read-only-research/v1",run_id:runId,state:"READ_ONLY_GRAPH_RESULT",selected_roles:inputRecord.payload.research_roles,mission_complete:false,patch_applied:false,diagnosis_performed:false,review_performed:reviews.length>0,scouts:all.filter(r=>r.task.role.endsWith("_scout")).map(r=>r.result),research:research.at(-1)||null,...(reviews.length?{local_review:reviews.at(-1)}:{}),evidence_gap:evidenceGap,evidence_status:evidenceGap?"GRAPH_EVIDENCE_INCOMPLETE":"GRAPH_RESULTS_OBSERVED",evidence_refs:mergeEvidenceIds(...settled.map(r=>r.observation.evidence_refs)),graph_results:results.map(r=>({task_id:r.task_id,status:r.status,...(r.code?{code:r.code}:{}),...(r.observation?{result:r.observation.result,evidence_refs:r.observation.evidence_refs}:{})}))};
     const pending=results.some(r=>r.status==="DISPATCHED");
     const candidate=all.find(r=>r.task.kind==="candidate")?.result??null,checks=all.filter(r=>r.task.kind==="verification").map(r=>r.result.verification);
-    const verified=general&&!!candidate&&results.every(r=>r.status==="RESULT")&&checks.length>0&&checks.every(v=>v.status==="FINAL_VALID"&&v.checks.length>0&&v.checks.every(c=>c.executed===true&&c.status==="PASS"&&!c.timed_out))&&reviews.length>0&&reviews.every(r=>r.verdict==="PASS"&&r.decision==="DONE"&&r.claims?.length>0);
+    const verified=general&&developmentGraphCandidateObserved({candidate,evidenceGap,checks,reviews});
     const final=general?{schema:"debugai.development-graph/v1",run_id:runId,state:verified?"CANDIDATE_TESTS_AND_REVIEW_OBSERVED":"DEVELOPMENT_GRAPH_INCOMPLETE",candidate,graph_results:result.graph_results,mission_complete:false,patch_applied:false,pending_reconciliation:pending}: {...result,pending_reconciliation:pending};
     const stage=await saveStage(runId,general?"development_graph_result":"read_only_research_result",final,WorkflowStepId.FINAL_ANALYSIS);
     runtimeEvidence?.write(runId,general?"development_graph_result":"read_only_research_result",stage.payload);
