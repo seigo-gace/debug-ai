@@ -834,3 +834,22 @@ test("direct reviewer traverses successive bounded tool windows and preserves du
  assert.equal(saved.payload.state.completed_effect_ids.length,11);
  for(const effectId of saved.payload.state.completed_effect_ids){const effect=authority.readDurableRecord("durable/effect-ledger/"+effectId+".json");assert.equal(effect.status,"SUCCEEDED");assert.equal(effect.run_id,out.run_id);const result=authority.readDurableRecord(effect.result_ref);assert.equal(result.evidence_id,effect.tool_result_identity);}
 });
+
+test("direct Code Scout uses pinned repository evidence, MiMo and actual read-only tool path without planner or tests",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{createPersonalDevelopmentApi}=require("../personal-development-api.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-direct-scout-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});let calls=0;
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+   assert.equal(role,"code_scout");assert.equal(model,"mimo9b");calls++;
+   if(calls===1)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"},reason:"Inspect exact source"}]})};
+   assert.match(opts.user,/module.exports=42/);
+   return {content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};
+ }};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,sandboxVerification:{collect:async()=>assert.fail("source-only investigation must not execute tests")}});
+ const api=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});
+ const req={request_id:randomUUID(),repo,request:"Inspect a.js and identify its exported value and change scope without mutation",role:"code_scout"};
+ await api.start(req);let out;for(let i=0;i<400;i++){out=await api.lookup(req);if(out.execution_finished===true||out.run_status?.durable?.job_status==="BLOCKED")break;await new Promise(r=>setTimeout(r,10));}
+ assert.equal(out.state,"READ_ONLY_RESULT_UNVERIFIED",JSON.stringify(out));assert.equal(out.complete,false);assert.equal(calls,2);assert.deepEqual(out.run_status.read_only_research.selected_roles,["code_scout"]);assert.deepEqual(out.run_status.read_only_research.scouts[0].relevant_files,["a.js"]);assert.equal(fs.readFileSync(path.join(repo,"a.js"),"utf8"),"module.exports=42;\n");
+ const restored=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});await restored.recoverPending();assert.equal((await restored.lookup(req)).run_id,out.run_id);assert.equal(calls,2);
+});

@@ -16,6 +16,8 @@ const PERSONAL_MODEL_IDS=Object.freeze({
 });
 const PERSONAL_MODEL_PORTS=Object.freeze({deepseek4b:18187,qwen38:18188,mimo9b:18189,dasd4b:18190});
 const PERSONAL_PLANNER="deepseek4b";
+// Explicit caller-selected read-only roles connected to the existing workflow.
+const PERSONAL_DIRECT_ROLES=Object.freeze(["local_reviewer","code_scout"]);
 const isPersonalModel=model=>Object.hasOwn(PERSONAL_MODEL_IDS,model);
 const ROLE_EXECUTION_PROFILES=Object.freeze({PERSONAL_DEVELOPMENT:Object.freeze({
   code_scout:"mimo9b",causal_scout:"deepseek4b",researcher:"qwen38",
@@ -62,4 +64,4 @@ function assertRoleContract(){
   if(EXTERNAL_REVIEW_POINTS.join(",")!=="hypothesis,final") throw new Error("EXTERNAL_REVIEW_BOUNDARY_INVALID");
   return true;
 }
-module.exports={ROLES,PERSONAL_MODEL_IDS,PERSONAL_MODEL_PORTS,PERSONAL_PLANNER,PERSONAL_SPECIALIST_MODELS,personalRoleModelForPlan,isPersonalModel,ROLE_EXECUTION_PROFILES,normalizeExecutionProfile,executionModelForRole,EXTERNAL_REVIEW_POINTS,assertRoleContract};
+module.exports={ROLES,PERSONAL_MODEL_IDS,PERSONAL_MODEL_PORTS,PERSONAL_PLANNER,PERSONAL_DIRECT_ROLES,PERSONAL_SPECIALIST_MODELS,personalRoleModelForPlan,isPersonalModel,ROLE_EXECUTION_PROFILES,normalizeExecutionProfile,executionModelForRole,EXTERNAL_REVIEW_POINTS,assertRoleContract};

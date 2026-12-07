@@ -9,6 +9,7 @@ const {CommitProtocol,makeCommitId}=require("../orchestrator/commit-protocol.js"
 const {makeRunStateV2,validateRunStateV2,validateExecutionManifest,contentHash}=require("../orchestrator/durable-contracts.js");
 const {makeInitialManifest,evolveManifest,digestManifest}=require("../orchestrator/execution-manifest.js");
 const {normalizeChatOrigin,workflowInputPath,loadDurableAnalysisInput}=require("./control/durable-workflow-input.js");
+const {PERSONAL_DIRECT_ROLES}=require("./roles.js");
 const CHAT_ORIGIN_RECEIPT_SCHEMA="debugai.chat-origin-receipt/v1";
 function chatOriginDigest(origin){const value=normalizeChatOrigin(origin);if(!value)throw new Error("CHAT_ORIGIN_REQUIRED");return contentHash(value);}
 function chatOriginReceiptPath(origin){return `durable/chat-origin-receipt/${chatOriginDigest(origin)}.json`;}
@@ -52,7 +53,7 @@ class RunAuthority{
   _requireDurable(){if(!this.commitProtocol)throw new Error("DURABLE_AUTHORITY_NOT_CONFIGURED");return this.commitProtocol;}
   // Reserve the transport UUID before planning using the existing durable writer.
   bindPersonalDevelopmentRequest({requestId,repo,rawRequest,role=null,claim=false}={}){
-    if((role!==null&&role!=="local_reviewer")||typeof requestId!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(requestId)||typeof rawRequest!=="string"||!rawRequest.trim())
+    if((role!==null&&!PERSONAL_DIRECT_ROLES.includes(role))||typeof requestId!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(requestId)||typeof rawRequest!=="string"||!rawRequest.trim())
       throw chatOriginError("PERSONAL_DEVELOPMENT_REQUEST_INVALID");
     const projectDir=this.repoPolicy?this.repoPolicy.assertRepo(repo):path.resolve(repo);
     const request=C.makeRequest({raw:rawRequest}),schema="debugai.personal-development-request/v1";

@@ -3,7 +3,7 @@
 // all planning, execution and accepted-run state. No additional worker/store.
 const crypto=require("node:crypto");
 const {runDevelopTurn}=require("./chat/develop-lane.js");
-const {PERSONAL_MODEL_IDS,PERSONAL_PLANNER,ROLE_EXECUTION_PROFILES}=require("./roles.js");
+const {PERSONAL_MODEL_IDS,PERSONAL_PLANNER,PERSONAL_DIRECT_ROLES,ROLE_EXECUTION_PROFILES}=require("./roles.js");
 const hash=v=>crypto.createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 function fail(code){throw Object.assign(Error(code),{code});}
@@ -17,7 +17,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
   function remember(key,value){if(value.run_id===null)authority.personalDevelopmentOutcome(value.request_id,value);outcomes.set(key,value);while(outcomes.size>128)outcomes.delete(outcomes.keys().next().value);}
   function normalize(input){
     if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).some(k=>!["request_id","request","repo","role"].includes(k))||
-      (input.role!==undefined&&input.role!=="local_reviewer")||typeof input.request_id!=="string"||!UUID.test(input.request_id)||typeof input.request!=="string"||!input.request.trim()||typeof input.repo!=="string"||!input.repo.trim())fail("PERSONAL_DEVELOPMENT_REQUEST_INVALID");
+      (input.role!==undefined&&!PERSONAL_DIRECT_ROLES.includes(input.role))||typeof input.request_id!=="string"||!UUID.test(input.request_id)||typeof input.request!=="string"||!input.request.trim()||typeof input.repo!=="string"||!input.repo.trim())fail("PERSONAL_DEVELOPMENT_REQUEST_INVALID");
     const repo=repoPolicy.assertRepo(input.repo),request=input.request.trim();
     const role=input.role??null;
     const origin={chat_id:input.request_id,turn_id:hash(role?[repo,request,role]:[repo,request]).slice(0,36)};
@@ -44,7 +44,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     }
     return {schema:"debugai.personal-development/v1",request_id:task.id,state:readOnlyOutcome??found.state??"ACCEPTED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete,...(readOnlyOutcome?{execution_finished:true,followup_required:!complete}:{})};
   }
-  function capabilities(){return {schema:"debugai.personal-development-capabilities/v1",profile:"PERSONAL_DEVELOPMENT",planner:PERSONAL_PLANNER,models:Object.keys(PERSONAL_MODEL_IDS),roles:ROLE_EXECUTION_PROFILES.PERSONAL_DEVELOPMENT,transport:"local_api",direct_roles:["local_reviewer"],external_teacher:false,continuation:"existing_run_authority",patch_apply:"existing_approval_required"};}
+  function capabilities(){return {schema:"debugai.personal-development-capabilities/v1",profile:"PERSONAL_DEVELOPMENT",planner:PERSONAL_PLANNER,models:Object.keys(PERSONAL_MODEL_IDS),roles:ROLE_EXECUTION_PROFILES.PERSONAL_DEVELOPMENT,transport:"local_api",direct_roles:[...PERSONAL_DIRECT_ROLES],external_teacher:false,continuation:"existing_run_authority",patch_apply:"existing_approval_required"};}
   async function lookup(input){
     const task=normalize(input);bind(task);const found=await workflow.findChatAnalysis(task.origin);
     return found?receipt(task,found):outcomes.get(task.key)??authority.personalDevelopmentOutcome(task.id)??{schema:"debugai.personal-development/v1",request_id:task.id,state:pending.has(task.key)?"PLANNING":"NO_ACCEPTED_RUN",run_id:null,complete:false};
@@ -66,11 +66,12 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
         const found=await workflow.findChatAnalysis(task.origin);
         if(found){remember(task.key,receipt(task,found));return;}
         const expectedRepositorySnapshotId=authority.assertPersonalDevelopmentRevision(binding);
-        if(task.role==="local_reviewer"){
+        if(PERSONAL_DIRECT_ROLES.includes(task.role)){
           // Explicit parent-selected read-only role, not a generated planner decision.
           // The same admitted analysis workflow owns execution and recovery.
-          const candidate={disposition:"PLAN",expected_decision:"Explicit parent-selected independent read-only verification",action_plan:["Execute configured checks in the existing sandbox","Review actual results against the original request"],model_selection:{roles:["local_reviewer"],policy:"Explicit caller selection; no planner inference"},tool_selection:"Existing sandbox verification and read-only evidence tools",correction:"No mutation",verification:"Actual configured checks and independent evidence review",completion_criteria:"Return evidence-backed reviewer verdict without applying changes",evidence_refs:[],unknowns:[]};
-          const accepted=await workflow.startAnalysis({repo:task.repo,rawRequest:task.rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},{chatOrigin:task.origin,commandMode:"QWEN_ONLY",researchRoles:["local_reviewer"],commandPlan:{case_id:"chat_dev_"+hash(task.origin).slice(0,16),planning_deadline_at:null,candidate},expectedRepositorySnapshotId});
+          const review=task.role==="local_reviewer";
+          const candidate={disposition:"PLAN",expected_decision:review?"Explicit parent-selected independent read-only verification":"Explicit parent-selected source impact investigation",action_plan:review?["Execute configured checks in the existing sandbox","Review actual results against the original request"]:["Inspect actual repository source, symbols and dependencies","Return evidence-backed change impact and remaining unknowns"],model_selection:{roles:[task.role],policy:"Explicit caller selection; no planner inference"},tool_selection:review?"Existing sandbox verification and read-only evidence tools":"Existing read-only source tools",correction:"No mutation",verification:review?"Actual configured checks and independent evidence review":"Actual source and dependency evidence on the pinned repository",completion_criteria:review?"Return evidence-backed reviewer verdict without applying changes":"Return source facts and their evidence without diagnosis or mutation",evidence_refs:[],unknowns:[]};
+          const accepted=await workflow.startAnalysis({repo:task.repo,rawRequest:task.rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},{chatOrigin:task.origin,commandMode:"QWEN_ONLY",researchRoles:[task.role],commandPlan:{case_id:"chat_dev_"+hash(task.origin).slice(0,16),planning_deadline_at:null,candidate},expectedRepositorySnapshotId});
           remember(task.key,{schema:"debugai.personal-development/v1",request_id:task.id,state:accepted.state,run_id:accepted.run_id,execution_profile:"PERSONAL_DEVELOPMENT",complete:false});
           return;
         }
