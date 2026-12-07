@@ -670,7 +670,7 @@ test("new personal read-only graph dispatches distinct real repository tasks thr
   assert.equal(role,"local_reviewer");assert.equal(p.dependencies.length,2);
   return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[]})};
  }};
- const w=createWorkflow({aiCore,authority,repoPolicy:policy,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot),repositorySnapshot:()=>"git_graph_fixture"});
+ const w=createWorkflow({aiCore,authority,repoPolicy:policy,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot)});
  const task=(task_id,kind,role,paths,depends_on=[])=>({task_id,kind,role,paths,depends_on,deliverable:"Inspect "+paths.join(" "),verification:"actual source",acceptance_ids:["source"]});
  const graph=[task("a","research","code_scout",["a.js"]),task("b","research","code_scout",["b.js"]),task("review","review","local_reviewer",[],["a","b"])];
  const plan={disposition:"PLAN",expected_decision:"Read two modules",action_plan:["Inspect independently","Review both"],model_selection:{roles:["code_scout","local_reviewer"],policy:"read only",work_graph:graph},tool_selection:"source.read",correction:"none",verification:"evidence",completion_criteria:"source facts",evidence_refs:[],unknowns:[]};
