@@ -40,4 +40,11 @@ function declaredCandidatePaths(decision){
   const tasks=decision?.model_selection?.work_graph?.filter(t=>t.kind==="candidate")||[];
   return tasks.length&&tasks.every(t=>t.paths.length)?[...new Set(tasks.flatMap(t=>t.paths))]:null;
 }
-module.exports={validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths};
+// The first graph adapter handles pure investigation and review. Never admit
+// candidate, test or design tasks to this adapter merely to avoid PLAN_ONLY.
+function supportsReadOnlyGraph(decision){
+  const graph=decision?.model_selection?.work_graph;
+  return decision?.disposition==="PLAN"&&Array.isArray(decision.unknowns)&&!decision.unknowns.length&&Array.isArray(graph)&&graph.length>0&&
+    graph.every(t=>t.kind==="research"&&["code_scout","causal_scout","researcher"].includes(t.role)||t.kind==="review"&&t.role==="local_reviewer"&&t.depends_on.length>0)&&graph.some(t=>t.kind==="research");
+}
+module.exports={validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph};

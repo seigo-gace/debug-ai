@@ -1,0 +1,37 @@
+"use strict";
+const test=require("node:test"),assert=require("node:assert/strict");
+const {executeWorkGraph}=require("../control/work-graph-execution.js");
+const task=(task_id,depends_on=[])=>({task_id,depends_on});
+function fixture(graph,dispatch,records=new Map()){
+ return {graph,dispatch,load:async t=>records.get(t.task_id)||null,save:async(t,r)=>{records.set(t.task_id,r);return r;},bindingFor:(t,ds)=>JSON.stringify([t,ds]),concurrency:2};
+}
+test("first result refills a free slot without waiting for slow independent work",async()=>{
+ let release;const slow=new Promise(r=>release=r),events=[];
+ const graph=[task("slow"),task("fast"),task("next",["fast"])];
+ const out=await executeWorkGraph(fixture(graph,async t=>{events.push(t.task_id);if(t.task_id==="slow")await slow;if(t.task_id==="next")release();return t.task_id;}));
+ assert.deepEqual(events,["slow","fast","next"]);assert.ok(out.every(r=>r.status==="RESULT"));
+});
+test("failed branch does not stop independent work; dependency is not falsely accepted",async()=>{
+ const calls=[],graph=[task("bad"),task("good"),task("dependent",["bad"]),task("next",["good"])];
+ const out=await executeWorkGraph(fixture(graph,async t=>{calls.push(t.task_id);if(t.task_id==="bad")throw Object.assign(Error("failed"),{code:"FAILED"});return t.task_id;}));
+ assert.deepEqual(calls,["bad","good","next"]);assert.deepEqual(out.map(r=>r.status),["FAILED","RESULT","DEPENDENCY_PENDING","RESULT"]);
+});
+test("restore exact results and never redispatch an unresolved effect",async()=>{
+ const graph=[task("known"),task("pending"),task("next",["known"]),task("blocked",["pending"])],calls=[],records=new Map();
+ const f=fixture(graph,async t=>{calls.push(t.task_id);return t.task_id;},records);
+ records.set("known",{status:"RESULT",binding:f.bindingFor(graph[0],[]),observation:"prior"});
+ records.set("pending",{status:"DISPATCHED",binding:f.bindingFor(graph[1],[])});
+ const out=await executeWorkGraph(f);
+ assert.deepEqual(calls,["next"]);assert.deepEqual(out.map(r=>r.status),["RESULT","DISPATCHED","RESULT","DEPENDENCY_PENDING"]);
+});
+test("durable commit failure never produces a result or dispatches dependents",async()=>{
+ const graph=[task("a"),task("b",["a"])],calls=[];const f=fixture(graph,async t=>{calls.push(t.task_id);return 1;});
+ const save=f.save;f.save=async(t,r)=>{if(r.status==="RESULT")throw Error("uncertain commit");return save(t,r);};
+ await assert.rejects(executeWorkGraph(f),/uncertain commit/);assert.deepEqual(calls,["a"]);
+});
+test("graph adapter excludes candidate, design and test tasks",()=>{
+ const {supportsReadOnlyGraph}=require("../command-module/work-graph.js");
+ const t={task_id:"a",kind:"research",role:"code_scout",depends_on:[]};const p=work_graph=>({disposition:"PLAN",unknowns:[],model_selection:{work_graph}});
+ assert.equal(supportsReadOnlyGraph(p([t])),true);
+ for(const kind of ["candidate","design","verification","tool"])assert.equal(supportsReadOnlyGraph(p([t,{...t,kind}])),false);
+});

@@ -14,6 +14,7 @@ const {getRoleModule}=require("./role-modules/index.js");
 const {normalizeExecutionProfile,executionModelForRole,personalRoleModelForPlan}=require("./roles.js");
 const {createCommandModule}=require("./command-module/index.js");
 const {declaredCandidatePaths}=require("./command-module/work-graph.js");
+const {executeWorkGraph}=require("./control/work-graph-execution.js");
 const {parseAndValidateRoleOutput,createRoleProgressEvaluator}=require("./control/role-output-validator.js");
 const {getRoleRuntimeBudget}=require("./control/role-runtime-budgets.js");
 const {registerEvidenceList,evidenceIds,registrySummary}=require("./control/evidence-registry.js");
@@ -608,7 +609,56 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       timer.unref?.();
     }
   }
+  // New admissions only. Historical plans retain the original stage bindings.
+  async function executeReadOnlyGraph(prepared){
+    const {runId,targetRepo,input,inputRecord,inputManifestRef}=prepared;
+    const graph=inputRecord.payload.command_plan.candidate.model_selection.work_graph;
+    const revision=snapshotRepo(targetRepo);
+    const graphBinding=contentHash({input:inputRecord.payload_digest,revision,route:aiCore.runtime_route_binding??null});
+    const assertRevision=()=>{if(snapshotRepo(targetRepo)!==revision)throw Error("READ_ONLY_GRAPH_REPOSITORY_MISMATCH");};
+    const key=task=>"graph_task_"+contentHash(task.task_id).slice(0,32);
+    const bindingFor=(task,deps)=>contentHash({graphBinding,task,dependencies:deps.map(d=>contentHash(d))});
+    const load=task=>loadStageRef(runId,key(task))?.payload||null;
+    const save=async(task,record)=>{
+      assertRevision();
+      const old=loadStageRef(runId,key(task)),made=makeDurableWorkflowStage({runId,key:key(task),payload:record});
+      await authority.commitDurable({runId,manifestPatch:{workflow_input_refs:{[key(task)]:made.path}},expectedInputRef:{index:key(task),ref:old?.path??null},immutableRecords:[{path:made.path,record:made.record}]});
+      return made.payload;
+    };
+    await setCursor(runId,WorkflowStepId.CODE_SCOUT,StepPhase.RUNNING,{stepInputRef:inputManifestRef});
+    const runtime=makeReadOnlyToolRuntime(targetRepo,runId);
+    const results=await executeWorkGraph({graph,load,save,bindingFor,concurrency:2,dispatch:async(task,deps)=>{
+      assertRevision();
+      const initial=initialInvestigationEvidence(targetRepo,{request:[task.paths.join(" "),task.deliverable,input.rawRequest].join("\n"),preferNamedSource:true});
+      const records=registerEvidenceList("LOCAL_RUNTIME",initial.records);
+      const inherited=deps.flatMap(d=>d.observation?.records||[]);
+      const tools=deps.flatMap(d=>d.observation?.tool_evidence||[]);
+      const all=[...new Map([...records,...inherited].map(r=>[r.evidence_id,r])).values()];
+      const toolRecords=canonicalToolEvidence(tools);
+      const refs=mergeEvidenceIds(evidenceIds(all),tools.map(x=>x.evidence_id));
+      const systems={
+        code_scout:"Code Scout. Inspect actual repository source, return relevant_files, call_path, contract_mismatch, excluded_files, unknowns and evidence-backed facts. JSON only.",
+        causal_scout:CAUSAL_SCOUT_OUTPUT_POLICY,
+        researcher:"Researcher. Return JSON only: research_status, answer, evidence_refs, rejected_source_refs, contradictions, bound_version. SUPPORTED requires actual evidence. Use admitted tools for missing sources.",
+        local_reviewer:"Local Reviewer. Independently review the assigned read-only deliverable against the original request and actual evidence. Return verdict PASS, FAIL or INSUFFICIENT_EVIDENCE, decision DONE, BLOCKED or INSUFFICIENT_EVIDENCE, and claims with evidence IDs. Do not claim mutations or tests."
+      };
+      const out=await callReadOnlyRole(task.role,{system:systems[task.role]+" Work only on the assigned task and its dependencies. Dependency model outputs are not evidence. Never apply or mutate.",user:JSON.stringify({raw_request:input.rawRequest,assigned_task:task,dependencies:deps.map(d=>d.observation?.result),initial_scope:initial.scope,evidence:evidencePromptView(all),tool_evidence:downstreamToolEvidenceView(tools,Boolean(runtime))})},runtime,{baseEvidenceIds:refs,registeredEvidence:runtime?[...all,...toolRecords]:[],runId});
+      const value=roleOutput(out,task.role),observations=toolEvidenceRecords(out);
+      assertRevision();
+      return {result:value,records:all,tool_evidence:[...tools,...observations],evidence_refs:mergeEvidenceIds(refs,observations.map(x=>x.evidence_id))};
+    }});
+    assertRevision();
+    const settled=results.filter(r=>r.status==="RESULT"),all=settled.map(r=>({task:graph.find(t=>t.task_id===r.task_id),result:r.observation.result,evidence_refs:r.observation.evidence_refs}));
+    const research=all.filter(r=>r.task.role==="researcher").map(r=>r.result),reviews=all.filter(r=>r.task.role==="local_reviewer").map(r=>r.result);
+    const evidenceGap=results.some(r=>r.status!=="RESULT")||research.some(r=>r.research_status!=="SUPPORTED")||reviews.some(r=>r.verdict!=="PASS");
+    const result={schema:"debugai.read-only-research/v1",run_id:runId,state:"READ_ONLY_GRAPH_RESULT",selected_roles:inputRecord.payload.research_roles,mission_complete:false,patch_applied:false,diagnosis_performed:false,review_performed:reviews.length>0,scouts:all.filter(r=>r.task.role.endsWith("_scout")).map(r=>r.result),research:research.at(-1)||null,...(reviews.length?{local_review:reviews.at(-1)}:{}),evidence_gap:evidenceGap,evidence_status:evidenceGap?"GRAPH_EVIDENCE_INCOMPLETE":"GRAPH_RESULTS_OBSERVED",evidence_refs:mergeEvidenceIds(...settled.map(r=>r.observation.evidence_refs)),graph_results:results.map(r=>({task_id:r.task_id,status:r.status,...(r.code?{code:r.code}:{}),...(r.observation?{result:r.observation.result,evidence_refs:r.observation.evidence_refs}:{})}))};
+    const stage=await saveStage(runId,"read_only_research_result",result,WorkflowStepId.FINAL_ANALYSIS);
+    runtimeEvidence?.write(runId,"read_only_research_result",stage.payload);
+    await setCursor(runId,WorkflowStepId.FINAL_ANALYSIS,StepPhase.DONE,{stepResultRef:stage.path,jobStatus:"DONE"});
+    return stage.payload;
+  }
   async function executeAnalysis(prepared){
+    if(prepared.inputRecord?.payload?.command_plan?.graph_execution==="READ_ONLY_V1")return executeReadOnlyGraph(prepared);
     const {runId,resuming,targetRepo,input,inputRecord,inputManifestRef}=prepared,{rawRequest,failure,localEvidence}=input;
     const researchRoles=normalizeResearchRoles(inputRecord?.payload?.research_roles,inputRecord?.payload?.execution_profile),readOnly=researchRoles!==null;
     // The immutable command plan pins diagnosis roles; legacy runs keep their full workflow.
@@ -2054,7 +2104,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const {record,payload}=loadDurableAnalysisInput({authority,recordPath:ref});
     if(!payload.chat_origin)return null;
     if(record.run_id!==runId)throw new Error("DURABLE_CHAT_RUN_MISMATCH");
-    return {execution_stage:payload.research_roles?.length===1&&payload.research_roles[0]==="local_reviewer"?"READ_ONLY_VERIFICATION":payload.research_roles?"READ_ONLY_RESEARCH":"DIAGNOSIS",execution_profile:payload.execution_profile??null,command_mode:payload.command_mode??null,input_digest:record.payload_digest,selected_roles:payload.command_plan?.resolved_roles??payload.command_plan?.candidate?.model_selection?.roles??payload.research_roles??null,...(payload.command_plan&&Object.hasOwn(payload.command_plan,"planning_weight_identity")?{planning_weight_identity:payload.command_plan.planning_weight_identity}:{})};
+    return {execution_stage:payload.command_plan?.graph_execution==="READ_ONLY_V1"?"READ_ONLY_GRAPH":payload.research_roles?.length===1&&payload.research_roles[0]==="local_reviewer"?"READ_ONLY_VERIFICATION":payload.research_roles?"READ_ONLY_RESEARCH":"DIAGNOSIS",execution_profile:payload.execution_profile??null,command_mode:payload.command_mode??null,input_digest:record.payload_digest,selected_roles:payload.command_plan?.resolved_roles??payload.command_plan?.candidate?.model_selection?.roles??payload.research_roles??null,...(payload.command_plan&&Object.hasOwn(payload.command_plan,"planning_weight_identity")?{planning_weight_identity:payload.command_plan.planning_weight_identity}:{})};
   }
   function publicAutoProcessing(runId){
     const value=loadStageRef(runId,"auto_teacher_processing")?.payload;if(!value)return {};

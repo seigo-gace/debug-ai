@@ -5,6 +5,8 @@ const {executionModelForRole}=require("../roles.js");
 const {coderWeightBindingFromStatus}=require("../command-module/teaching-weight-registry.js");
 const {createCommandModule,localTaskPacket,MODES,resolveDiagnosisRoles,selectResearchRoles}=require("../command-module/index.js");
 
+const {supportsReadOnlyGraph}=require("../command-module/work-graph.js");
+
 const BASELINE_COMMANDS=Object.freeze([
   {evidence_id:"host_health",command_id:"service.debug_ai_health",arguments:[]},
   {evidence_id:"host_runtime",command_id:"service.debug_ai_state",arguments:[]},
@@ -117,7 +119,7 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
     let answer=formatDevelopAnswer({instruction,evidence,decision,mode:commandMode,state:evaluated.state,reason:evaluated.reason});
     let accepted=null;
     const diagnosisRoles=resolveDiagnosisRoles(evaluated.selected_candidate);
-    const researchRoles=selectResearchRoles(evaluated.selected_candidate,{executionProfile}),executionStage=researchRoles?.length===1&&researchRoles[0]==="local_reviewer"?"READ_ONLY_VERIFICATION":researchRoles?"READ_ONLY_RESEARCH":"DIAGNOSIS";
+    const researchRoles=selectResearchRoles(evaluated.selected_candidate,{executionProfile}),graphExecution=executionProfile==="PERSONAL_DEVELOPMENT"&&researchRoles&&supportsReadOnlyGraph(evaluated.selected_candidate),executionStage=graphExecution?"READ_ONLY_GRAPH":researchRoles?.length===1&&researchRoles[0]==="local_reviewer"?"READ_ONLY_VERIFICATION":researchRoles?"READ_ONLY_RESEARCH":"DIAGNOSIS";
     if(targetRepo&&evaluated.selected_candidate&&(diagnosisRoles||researchRoles)){
       assertDevelopActive(signal,deadlineAt);
       // Query the authenticated owner only when the selected plan needs Coder.
@@ -131,12 +133,12 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
         coderBinding=coderWeightBindingFromStatus(await aiCore.readWeightStatus("coder",{signal}));
       }
       assertDevelopActive(signal,deadlineAt);
-      accepted=await workflow.startAnalysis({repo:targetRepo,rawRequest:instruction,executionProfile,localEvidence:evidence.map(value=>({kind:"chat_host_observation",value}))},{chatOrigin,commandMode,admissionSignal:signal,...(expectedRepositorySnapshotId?{expectedRepositorySnapshotId}:{}),commandPlan:{case_id:packet.case_id,planning_deadline_at:deadlineAt??null,candidate:evaluated.selected_candidate,planning_weight_identity:planningWeight,...(expanded?{resolved_roles:diagnosisRoles}:{}),...(needsCoder?{coder_weight_binding:coderBinding}:{})},...(researchRoles?{researchRoles}:{})});
+      accepted=await workflow.startAnalysis({repo:targetRepo,rawRequest:instruction,executionProfile,localEvidence:evidence.map(value=>({kind:"chat_host_observation",value}))},{chatOrigin,commandMode,admissionSignal:signal,...(expectedRepositorySnapshotId?{expectedRepositorySnapshotId}:{}),commandPlan:{case_id:packet.case_id,planning_deadline_at:deadlineAt??null,candidate:evaluated.selected_candidate,planning_weight_identity:planningWeight,...(graphExecution?{graph_execution:"READ_ONLY_V1"}:{}),...(expanded?{resolved_roles:diagnosisRoles}:{}),...(needsCoder?{coder_weight_binding:coderBinding}:{})},...(researchRoles?{researchRoles}:{})});
       if(accepted?.schema!=="debugai.run-accepted/v1"||typeof accepted.run_id!=="string"||!accepted.run_id||!["RUNNING","ALREADY_RUNNING","ALREADY_ACCEPTED"].includes(accepted.state))fail("CHAT_DEVELOP_RUN_RECEIPT_INVALID");
       const meta={command_mode:commandMode,run_id:accepted.run_id,workflow_state:accepted.state,execution_profile:executionProfile,execution_stage:executionStage,planning_weight_identity:planningWeight};
       if(onAccepted)await onAccepted(meta);
       if(expanded)answer+="\n\n必須依存役割を補完: "+diagnosisRoles.join(", ")+"。候補生成と独立検証・適用承認は分離します。";
-      answer+="\n\n既存Workflowの"+(executionStage==="READ_ONLY_VERIFICATION"?"読み取り検証受付: ":researchRoles?"読み取り調査受付: ":"診断受付: ")+accepted.run_id+" / "+accepted.state+"。元の依頼の完了ではありません。変更は既存承認経路で扱います。";
+      answer+="\n\n既存Workflowの"+(executionStage==="READ_ONLY_GRAPH"?"依存グラフ調査受付: ":executionStage==="READ_ONLY_VERIFICATION"?"読み取り検証受付: ":researchRoles?"読み取り調査受付: ":"診断受付: ")+accepted.run_id+" / "+accepted.state+"。元の依頼の完了ではありません。変更は既存承認経路で扱います。";
     }else if(targetRepo){
       if(executionProfile==="PERSONAL_DEVELOPMENT"&&decision.disposition==="NEEDS_EVIDENCE"){
         answer+="\n\n既存の証拠収集能力を考慮した再計画後も、実行前提が未解決です。Run未発行。";
