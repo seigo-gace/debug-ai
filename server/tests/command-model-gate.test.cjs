@@ -340,3 +340,9 @@ test("two-model specialist profile uses both physical cores independently; same 
     assert.equal(posts,1);
   }
  });
+
+test("personal Code Scout final grammar excludes further tool requests without dropping canonical fields",()=>{
+ const {personalFinalCodeScoutResponseFormat}=require("../adapters/command-model-gate.js");const schema=personalFinalCodeScoutResponseFormat().schema;
+ assert.equal(schema.additionalProperties,false);assert.equal(Object.hasOwn(schema.properties,"tool_requests"),false);
+ assert.deepEqual(schema.required,["relevant_files","call_path","excluded_files","unknowns","contract_mismatch"]);assert.ok(schema.properties.claims);assert.equal(schema.properties.contract_mismatch.anyOf[0].type,"null");
+});

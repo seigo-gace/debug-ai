@@ -4,7 +4,7 @@ const {performance}=require("node:perf_hooks");
 const {validateChat,executeChat,readStream,readInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode,reportedGateTokenBudget}=require("./chat-model-gate.js");
 const {Agent,fetch:undiciFetch}=require("undici");
 const {ROLES,PERSONAL_MODEL_IDS,PERSONAL_PLANNER,isPersonalModel,executionModelForRole}=require("../roles.js");
-const {normalizeCommandModelGates,validateRequest:validateCommandModelRequest,executeCommandModel,readTeacherReceipt:readCoreTeacherReceipt,readTeacherCoverage:readCoreTeacherCoverage}=require("./command-model-gate.js");
+const {PERSONAL_FINAL_CODE_SCOUT,normalizeCommandModelGates,validateRequest:validateCommandModelRequest,executeCommandModel,readTeacherReceipt:readCoreTeacherReceipt,readTeacherCoverage:readCoreTeacherCoverage}=require("./command-model-gate.js");
 const {compileInvocation}=require("../control/invocation-compiler.js");
 const {assessInputReservation,resolveCounterTarget}=require("../control/input-token-shadow.js");
 const {OUTPUT_HEADROOM_TOKENS,getModelOutputHardCeilingForRole}=require("../control/model-profiles.js");
@@ -578,7 +578,7 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
         const now=Date.now(),roleTimeoutMs=resolveEffectiveTimeoutMs(id,timeoutMs,{...opts,now});
         const deadlineAt=now+roleTimeoutMs;
         meta.observe?.({phase:"UPSTREAM_WAIT",dispatch_attempt:1});
-        const out=await executeCommandModel({model,spec,options:{system:invocation.system,user:runtimeControlWireUser(opts.user??"",opts.toolBudgetFinalRound),maxTokens,deadlineAt,signal:opts.signal,dataClass:"LOCAL_ONLY",thinkingOverride:opts.thinkingOverride,expectedWeightBinding:opts.expectedWeightBinding,...((model==="qwen35"||personalDevelopment)&&opts.outputEnvelope!=null?{outputEnvelope:opts.outputEnvelope}:{})},fetchImpl,apiKey,transport,timeoutMs:roleTimeoutMs,externalQualification:false,queueWaitMs:meta.queueWaitMs});
+        const out=await executeCommandModel({model,spec,options:{system:invocation.system,user:runtimeControlWireUser(opts.user??"",opts.toolBudgetFinalRound),maxTokens,deadlineAt,signal:opts.signal,dataClass:"LOCAL_ONLY",thinkingOverride:opts.thinkingOverride,expectedWeightBinding:opts.expectedWeightBinding,...((model==="qwen35"||personalDevelopment)&&opts.outputEnvelope!=null?{outputEnvelope:opts.outputEnvelope}:personalDevelopment&&id==="code_scout"&&opts.toolBudgetFinalRound===true?{outputEnvelope:PERSONAL_FINAL_CODE_SCOUT}:{})},fetchImpl,apiKey,transport,timeoutMs:roleTimeoutMs,externalQualification:false,queueWaitMs:meta.queueWaitMs});
         const actualMaxTokens=out.local_context_budget?.effective_max_tokens??maxTokens;
         return {...out,role:id,alias:ROLES[id].alias,model:spec.model_id,thinking:opts.thinkingOverride===true,provider:"ai-core-command-gate",attempts:1,control_plane:{selected_skill_ids:[...invocation.selected_skill_ids],skill_selection_mode:invocation.skill_selection_mode,role_contract_version:invocation.role_contract_version,output_schema:invocation.output_schema,guardrail_profile:invocation.guardrail_profile,max_tokens:actualMaxTokens,...(out.local_context_budget?{local_context_budget:out.local_context_budget}:{}),requested_max_tokens:budget.requested_max_tokens,context_limited:actualMaxTokens<budget.requested_max_tokens,tool_budget_final_round:opts.toolBudgetFinalRound===true}};
       }

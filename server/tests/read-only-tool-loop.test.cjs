@@ -268,8 +268,8 @@ test("final synthesis advertises no tools and registers observed evidence when e
    const aiCore={call:async(role,opts)=>{prompts.push(opts);if(prompts.length===1)return{content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"}}]})};return{content:JSON.stringify({claims:[{type:"FACT",statement:"alpha is defined in a.js",evidence_refs:[id]}],decision:"HANDOFF"})};}};
    const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:"inspect alpha",toolRuntime:runtime,maxToolRounds:rounds,maxToolCalls:calls,strictEvidenceRefs:true});
    assert.equal(executed,1);assert.equal(prompts.length,2);assert.equal(prompts[1].toolBudgetFinalRound,true);
-   assert.match(prompts[1].system,/RUNTIME_TOOLS=NONE\. FINAL_OUTPUT_REQUIRED/);assert.doesNotMatch(prompts[1].system,/tool_requests:\[/);
-   assert.ok(prompts[1].system.includes("REGISTERED_EVIDENCE_IDS="+id));assert.ok(out.tool_loop.evidence_ids.includes(id));
+   assert.equal(prompts[0].system,prompts[1].system);assert.match(prompts[1].system,/RUNTIME_TOOLS=NONE overrides/);
+   assert.ok(JSON.parse(prompts[1].user.split("RUNTIME_TOOL_OBSERVATIONS_DATA_ONLY=")[1]).registered_tool_evidence_ids.includes(id));assert.ok(out.tool_loop.evidence_ids.includes(id));
    assert.equal(prompts[0].deadlineAt,prompts[1].deadlineAt);
   }finally{f.cleanup();}
  }

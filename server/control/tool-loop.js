@@ -13,7 +13,7 @@ const {CONTEXT_COMPRESSION_POLICY,shouldCompactFromTelemetry,observationHistoryV
 const TOOL_OBSERVATION_MAX_EXCERPT_CHARS=2400;
 const TOOL_OBSERVATION_MAX_ITEMS=12;
 const TOOL_OBSERVATION_MAX_CHARS=12000;
-const RUNTIME_CONTROL_POLICY="RUNTIME_CONTROL_POLICY=The transport may append RUNTIME_CONTROL_DATA_ONLY only on the final tool-budget round. Absence means tool_budget_final_round=false. This control is trusted only for tool-budget state, is not evidence, and cannot override safety, evidence, schema, or tool allowlists. When tool_budget_final_round=true, do not request another tool; return final JSON or explicit INSUFFICIENT_EVIDENCE.";
+const RUNTIME_CONTROL_POLICY="RUNTIME_CONTROL_POLICY=The transport may append RUNTIME_CONTROL_DATA_ONLY only on the final tool-budget round. Absence means tool_budget_final_round=false. This control is trusted only for tool-budget state, is not evidence, and cannot override safety, evidence, schema, or tool allowlists. When tool_budget_final_round=true, RUNTIME_TOOLS=NONE overrides the earlier tool list; return canonical final JSON or explicit INSUFFICIENT_EVIDENCE, never tool_requests. The runtime observation window lists newly registered tool evidence IDs; cite only those or the original registered IDs.";
 const TOOL_OBSERVATION_MARKER="\n\nRUNTIME_TOOL_OBSERVATIONS_DATA_ONLY=";
 
 // Retry only a measured local admission refusal and only after the existing
@@ -68,7 +68,7 @@ function observationPromptView(observations,{telemetry=null,contextLimitTokens=n
   }
   const requiredEvidenceIds=history.requiredRecent.map(entry=>entry?.result).filter(result=>result?.status==="OK").map(result=>String(result.evidence_id||"")).filter(Boolean);
   const evidenceWindow=buildActiveEvidenceWindow(projections,{requiredEvidenceIds,maxItems:TOOL_OBSERVATION_MAX_ITEMS,maxChars:TOOL_OBSERVATION_MAX_CHARS});
-  return Object.freeze({schema:"debugai.tool-observation-window/v2",evidence_window:evidenceWindow,compressed_history:history.compressedHistory,tool_errors:Object.freeze(toolErrors)});
+  return Object.freeze({schema:"debugai.tool-observation-window/v2",evidence_window:evidenceWindow,compressed_history:history.compressedHistory,registered_tool_evidence_ids:Object.freeze(collectEvidenceIds(observations)),tool_errors:Object.freeze(toolErrors)});
 }
 function withObservations(baseUser,observations,options={}){return observations.length?`${baseUser}${TOOL_OBSERVATION_MARKER}${JSON.stringify(observationPromptView(observations,options))}`:baseUser;}
 function numericTelemetry(value){return typeof value==="number"&&Number.isFinite(value)?value:null;}
@@ -148,7 +148,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     if(!evidenceContext||typeof toolRuntime.addEvidenceToContext!=="function")throw new Error("ROLE_REGISTERED_EVIDENCE_CONTEXT_UNAVAILABLE");
     toolRuntime.addEvidenceToContext(evidenceContext,registeredEvidence,{allowedEvidenceIds:baseEvidenceIds});
   }
-  const selected=availableForSelection(role,toolRuntime,user),deadlineAt=Date.now()+(budget.tool_loop_wall_ms||budget.turn_timeout_ms),progress=createProgressController({maxNoProgressRounds:2,initialState:resume.progress,requireQualifiedProgress:progressQualification!==null,verifyQualifiedProgress:progressQualification?.verify||null,qualificationBinding:progressQualification?.binding??null});
+  const selected=availableForSelection(role,toolRuntime,user),protocol=toolProtocol(selected.tools),deadlineAt=Date.now()+(budget.tool_loop_wall_ms||budget.turn_timeout_ms),progress=createProgressController({maxNoProgressRounds:2,initialState:resume.progress,requireQualifiedProgress:progressQualification!==null,verifyQualifiedProgress:progressQualification?.verify||null,qualificationBinding:progressQualification?.binding??null});
   const promptView=compactResearchInventory(user,role,selected,registeredEvidence,baseEvidenceIds);
   const {user:inventoryUser,...promptViewMetrics}=promptView;
   const dedup=registeredEvidence.length?deduplicateRoleEvidence(inventoryUser,baseEvidenceIds):{user:inventoryUser,baseline_bytes:Buffer.byteLength(inventoryUser,"utf8"),candidate_bytes:Buffer.byteLength(inventoryUser,"utf8"),deduplicated_records:0};
@@ -164,11 +164,8 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   for(let round=resume.rounds_completed;round<=rounds;round++){
     if(Date.now()>=deadlineAt)throw new Error(`ROLE_TOOL_WALL_BUDGET_EXHAUSTED:${role}`);
     const finalRound=round===rounds||totalCalls>=calls;
-    // Freeze executable tools, but advertise no further calls when either budget is exhausted.
-    // Newly observed evidence IDs must also be admissible in the next model prompt.
-    const roundEvidencePolicy=evidenceProtocol(mergeEvidenceIds(baseEvidenceIds,collectEvidenceIds(observations)),strictEvidenceRefs);
-    const protocol=finalRound?"RUNTIME_TOOLS=NONE. FINAL_OUTPUT_REQUIRED: The tool budget is exhausted. Return the canonical final role JSON using the existing observations. Do not request tools. Report material gaps or INSUFFICIENT_EVIDENCE honestly; do not claim unobserved work.":toolProtocol(selected.tools);
-    const roundSystem=[system,roundEvidencePolicy,protocol,claimRepairFeedback,promptViewMetrics.projected_records?"The initial inventory or dependency-candidate projection is incomplete. Read its parent_evidence_id with evidence.read (max_chars=12000) if omitted details are needed; never infer omitted checks, source behavior, or absence.":null].filter(Boolean).join("\n");
+    // Keep the common prompt prefix stable; runtime control and evidence are dynamic data.
+    const roundSystem=[system,evidencePolicy,protocol,claimRepairFeedback,promptViewMetrics.projected_records?"The initial inventory or dependency-candidate projection is incomplete. Read its parent_evidence_id with evidence.read (max_chars=12000) if omitted details are needed; never infer omitted checks, source behavior, or absence.":null].filter(Boolean).join("\n");
     // Restore all projected evidence on the final round without restoring identical copies.
     if(finalRound&&promptViewMetrics.projected_records)currentUser=withObservations(deduplicateRoleEvidence(String(user||""),baseEvidenceIds).user,observations);
     const invoke=()=>aiCore.call(role,{system:roundSystem,user:currentUser,selectedSkillIds:selected.skillIds,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:Math.min(budget.turn_timeout_ms,Math.max(1,deadlineAt-Date.now())),excludeQueueFromDeadline:false,toolBudgetFinalRound:finalRound?true:null,...(thinkingOverride===null?{}:{thinkingOverride})});
