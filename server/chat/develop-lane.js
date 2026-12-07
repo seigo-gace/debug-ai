@@ -92,12 +92,16 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
   const executionProfile=aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"?"PERSONAL_DEVELOPMENT":"QWEN_CODER";
   const planner=aiCore.planning_model??"qwen35";
   assertDevelopActive(signal,deadlineAt);
+  if(executionProfile==="PERSONAL_DEVELOPMENT"&&targetRepo&&typeof workflow?.collectPlanningEvidence==="function"){
+    evidence.push(...await workflow.collectPlanningEvidence({repo:targetRepo,request:instruction,expectedRepositorySnapshotId}));
+    assertDevelopActive(signal,deadlineAt);
+  }
   const commandModule=targetRepo?{evaluate:workflow?.evaluateCommandModule}:createCommandModule({aiCore,standalone:true});
   if(typeof commandModule.evaluate!=="function"||(targetRepo&&typeof workflow?.startAnalysis!=="function"))fail("CHAT_DEVELOP_WORKFLOW_UNAVAILABLE");
   const packet=localTaskPacket({
     case_id:"chat_dev_"+crypto.randomBytes(8).toString("hex"),
-    instruction:instruction.trim(),
-    context:targetRepo?"Masterが対象Repoを明示した。既存Workflowの役割契約と必要な役割を選定する。診断実行と変更承認は区別する。":"Masterは Contabo上のDebugAIへ開発作業を依頼している。対象Repo未指定のため計画候補のみ。",
+    instruction:executionProfile==="PERSONAL_DEVELOPMENT"?instruction:instruction.trim(),
+    context:targetRepo?(executionProfile==="PERSONAL_DEVELOPMENT"?"Master指定の対象Repo。repo_planning_scopeは既存の読取Toolによる事前観測で、全体調査ではない。既存Workflowが必要な役割とToolを実行する。未取得のソースは調査作業として選定し、取得不能な前提とは区別する。変更承認は別工程。":"Masterが対象Repoを明示した。既存Workflowの役割契約と必要な役割を選定する。診断実行と変更承認は区別する。"):"Masterは Contabo上のDebugAIへ開発作業を依頼している。対象Repo未指定のため計画候補のみ。",
     evidence,
     data_class:"LOCAL_ONLY"
   });
@@ -134,6 +138,10 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
       if(expanded)answer+="\n\n必須依存役割を補完: "+diagnosisRoles.join(", ")+"。候補生成と独立検証・適用承認は分離します。";
       answer+="\n\n既存Workflowの"+(executionStage==="READ_ONLY_VERIFICATION"?"読み取り検証受付: ":researchRoles?"読み取り調査受付: ":"診断受付: ")+accepted.run_id+" / "+accepted.state+"。元の依頼の完了ではありません。変更は既存承認経路で扱います。";
     }else if(targetRepo){
+      if(executionProfile==="PERSONAL_DEVELOPMENT"&&decision.disposition==="NEEDS_EVIDENCE"){
+        answer+="\n\n既存の証拠収集能力を考慮した再計画後も、実行前提が未解決です。Run未発行。";
+        return {content:answer,model_id:"debugai-develop-lane",finish_reason:"stop",develop:{planning_weight_identity:planningWeight,command_mode:commandMode,state:"BLOCKED",reason:"PERSONAL_DEVELOPMENT_EVIDENCE_PENDING",evidence_ids:evidence.map(e=>e.evidence_id),candidate:decision}};
+      }
       answer+="\n\n選択された役割構成に対応する実行入口は未接続です。今回は計画候補のみで、代替の全役割実行はしていません。";
     }
     return {content:answer,model_id:"debugai-develop-lane",finish_reason:"stop",develop:{planning_weight_identity:planningWeight,command_mode:commandMode,state:evaluated.state,reason:evaluated.reason||null,evidence_ids:evidence.map(e=>e.evidence_id),...(accepted?{run_id:accepted.run_id,workflow_state:accepted.state,execution_profile:executionProfile,execution_stage:executionStage}:{})}};

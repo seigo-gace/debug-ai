@@ -354,6 +354,22 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       await logRuntime({run_id:runId,severity:payload.status==="FAIL"?"error":"info",kind:"server_command",...payload});
     }});
   }
+  // Reuse the existing safe local source observer before personal planning.
+  // Give the planner actual availability and digests, not duplicated source
+  // excerpts or an assertion of repository-wide coverage.
+  function collectPlanningEvidence({repo,request,expectedRepositorySnapshotId=null}={}){
+    if(!repoPolicy||typeof repoPolicy.assertRepo!=="function")throw Object.assign(new Error("PERSONAL_PLANNING_REPO_POLICY_REQUIRED"),{code:"PERSONAL_PLANNING_REPO_POLICY_REQUIRED"});
+    const target=repoPolicy.assertRepo(repo),revision=snapshotRepo(target);
+    const mismatch=()=>Object.assign(new Error("PERSONAL_DEVELOPMENT_REPOSITORY_REVISION_MISMATCH"),{code:"PERSONAL_DEVELOPMENT_REPOSITORY_REVISION_MISMATCH"});
+    if(expectedRepositorySnapshotId!==null&&revision!==expectedRepositorySnapshotId)throw mismatch();
+    let initial;
+    try{initial=initialInvestigationEvidence(target,{request});}
+    catch(error){initial={records:[],scope:{coverage:"PARTIAL",mode:"OPEN_INVESTIGATION",observation_error:String(error?.code||error?.message||"SOURCE_OBSERVATION_FAILED").split(":")[0]}};}
+    if(snapshotRepo(target)!==revision)throw mismatch();
+    const source=initial.records.filter(r=>r.kind==="initial_source").map(r=>({path:r.value.path,sha256:r.value.sha256,size:r.value.size,source_excerpt_available:true}));
+    const scope={schema:"debugai.personal-planning-scope/v1",repository_revision:revision,source_observations:source,coverage:"PARTIAL",scope:initial.scope,execution_capability:"existing_workflow_read_only_tools",source_contents:"collect_via_admitted_roles",claim_authority:"OBSERVATION_ONLY"};
+    return [{evidence_id:"repo_planning_scope",observation:JSON.stringify(scrub(scope))}];
+  }
   function executionBindingForRun(role,runId){
     if(!runId||!authority?.durableEnabled?.())return {executionModel:"legacy"};
     const ref=authority.loadDurable(runId)?.manifest?.workflow_input_refs?.analysis_input;
@@ -2104,6 +2120,6 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   }
   async function promote(asset){assertPromotable(asset);if(!tgserver)throw new Error("TGSERVER_ADAPTER_REQUIRED");return tgserver.promote(asset);}
   async function searchKnowledge(query,opts={}){if(!tgserver)throw new Error("TGSERVER_ADAPTER_REQUIRED");return tgserver.search(query,opts);}
-  return{commandModuleStatus:commandModule.status,evaluateCommandModule:commandModule.evaluate,continueRoleTask,continueDiagnoserTask,runAnalysis,startAnalysis,findChatAnalysis,resumeAnalysis,recoverStartup,processPendingAutoTeaching,pendingAutoTeachingCount,patchCandidate,continueChatPatch,chatPatchPreview,approveChatPatch,startCodegenBenchmark,codegenBenchmarkStatus,startInvestigationBenchmark,investigationBenchmarkStatus,startModelAbBenchmark,modelAbBenchmarkStatus,approveAndVerify,verifyReadOnly,status,inspect,promote,searchKnowledge};
+  return{commandModuleStatus:commandModule.status,evaluateCommandModule:commandModule.evaluate,collectPlanningEvidence,continueRoleTask,continueDiagnoserTask,runAnalysis,startAnalysis,findChatAnalysis,resumeAnalysis,recoverStartup,processPendingAutoTeaching,pendingAutoTeachingCount,patchCandidate,continueChatPatch,chatPatchPreview,approveChatPatch,startCodegenBenchmark,codegenBenchmarkStatus,startInvestigationBenchmark,investigationBenchmarkStatus,startModelAbBenchmark,modelAbBenchmarkStatus,approveAndVerify,verifyReadOnly,status,inspect,promote,searchKnowledge};
 }
 module.exports={candidateContractReviewStatus,claimValidationFailure,matchingScoutRefreshPin,observedAssertionFields,hypothesisFeedback,activeHypothesisMaterial,boundedHypothesisFeedback,createWorkflow,parseJson,roleOutput,toolEvidenceRecords,toolAudit,pickDiagnosisStatement,publicLocalEvidence,publicHypothesisReviewEvidence,makePublicHypothesisReviewPayload,addBoundedTestDependencyEvidence,dapFailureChecks,activeDapHint,dapHintProtocol,reviewStreamEvidence,reviewableVerificationCheck,failedCandidateEvidence,evidencePromptView,canonicalToolEvidence,downstreamToolEvidenceView,causalEvidencePromptView,codeScoutEvidencePromptView,localEvidenceProjectionShadow,repositorySnapshotId};

@@ -16,7 +16,7 @@ const ROLE_IDS=new Set(Object.keys(ROLES));
 const PLAN_FIELDS=["disposition","expected_decision","action_plan","model_selection","tool_selection","correction","verification","completion_criteria","evidence_refs","unknowns"];
 const PLAN_STRING_FIELDS=Object.freeze(["expected_decision","tool_selection","correction","verification","completion_criteria"]);
 const PERSONAL_PLAN_ENVELOPE="PERSONAL_COMMAND_PLAN_V1";
-const PERSONAL_PLAN_PROTOCOL="Every required text field (expected_decision, tool_selection, correction, verification, completion_criteria) must be a nonempty JSON string, never null, an array or an object. If a tool or change is not necessary, state why in the corresponding string. Preserve requested read-only restrictions; do not invent a correction or claim execution.";
+const PERSONAL_PLAN_PROTOCOL="Every required text field (expected_decision, tool_selection, correction, verification, completion_criteria) must be a nonempty JSON string, never null, an array or an object. If a tool or change is not necessary, state why in the corresponding string. Preserve requested read-only restrictions; do not invent a correction or claim execution. When the admitted repository planning scope is present, actual Workflow specialists can obtain missing repository facts: code_scout uses source.read/source.search and symbol.lookup; researcher selects admitted evidence, diagnoser evaluates causes, patch_engineer generates candidates only, local_reviewer verifies independently. Source contents not yet supplied are work to perform, not a missing capability. If available roles/tools can obtain the missing evidence, return PLAN, select the necessary roles and put the evidence acquisition in action_plan. Reserve NEEDS_EVIDENCE and unknowns for concrete prerequisites which the admitted runtime cannot obtain; do not pretend a missing observation is already known.";
 // Use the same existing llama.cpp JSON schema response format as role work items.
 // Syntax constraints are not an evidence or execution admission decision.
 function personalPlanResponseFormat(){
@@ -251,6 +251,13 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
     if(!student&&planner===PERSONAL_PLANNER&&mode==="QWEN_ONLY"&&!standalone&&input.data_class==="LOCAL_ONLY"&&failed?.error_code==="COMMAND_CANDIDATE_FIELD_INVALID"&&failed.validation_field){
       const correction=`The previous candidate was rejected: ${failed.validation_field} was ${failed.validation_type}. Re-evaluate the same original task. Return the complete required JSON object; ${failed.validation_field} must be a nonempty string, not an array, object, number, boolean or null. Preserve every requirement and do not invent evidence.`;
       student=await invoke(planner,null,correction);
+    }
+    // A repository observation may still be unknown before the admitted read
+    // tools execute. Re-evaluate that distinction using the original task.
+    // Do not synthesize PLAN, roles, evidence, or waive a real blocker.
+    if(student?.disposition==="NEEDS_EVIDENCE"&&planner===PERSONAL_PLANNER&&mode==="QWEN_ONLY"&&!standalone&&input.data_class==="LOCAL_ONLY"&&input.evidence.some(e=>e.evidence_id==="repo_planning_scope")&&calls.length===1){
+      const revised=await invoke(planner,null,"The previous decision requested evidence. Re-examine repo_planning_scope and the admitted Workflow capabilities. If the listed unknowns can be obtained by existing read-only specialists, select those roles and plan actual collection; only retain NEEDS_EVIDENCE for a specific unavailable prerequisite. Respect every original restriction, including no mutation; never invent a result.");
+      if(revised)student=revised;
     }
     if(mode==="QWEN_ONLY")return student?result("CANDIDATE_ONLY",student):result("BLOCKED",null,calls.at(-1)?.error_code);
     // A candidate PLAN (or lack of one) is not evidence that the local task

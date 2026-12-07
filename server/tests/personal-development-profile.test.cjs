@@ -89,3 +89,29 @@ test("personal command sends full typed plan grammar on first and repair attempt
   const opt={system:"test",user:"test",maxTokens:1024,deadlineAt:Date.now()+10000,dataClass:"LOCAL_ONLY",outputEnvelope:PERSONAL_PLAN_ENVELOPE};
   assert.throws(()=>validateRequest("qwen38",config().qwen38,opt,false),{code:"COMMAND_GATE_OUTPUT_ENVELOPE_INVALID"});assert.throws(()=>validateRequest("deepseek4b",config().deepseek4b,{...opt,dataClass:"SYNTHETIC_QUALIFICATION"},false),{code:"COMMAND_GATE_OUTPUT_ENVELOPE_INVALID"});
 });
+
+test("personal planning sees actual repository observation and delegates evidence instead of plan-only",async()=>{
+  const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),crypto=require("node:crypto");
+  const {createWorkflow}=require("../workflow.js"),{runDevelopTurn}=require("../chat/develop-lane.js");
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-planning-")),raw="module.exports={start(){},lookup(){}};\n",request="  Inspect server/entry.js with actual source evidence; no mutations.  ";
+  try{
+    fs.mkdirSync(path.join(root,"server"));fs.writeFileSync(path.join(root,"server","entry.js"),raw);
+    fs.writeFileSync(path.join(root,"package.json"),'{"name":"fixture","version":"1.0.0"}');
+    const calls=[],plan={disposition:"PLAN",expected_decision:"Read existing entry",action_plan:["Read source using code_scout"],model_selection:{roles:["code_scout"],policy:"read only"},tool_selection:"source.read",correction:"No changes requested",verification:"Read actual source",completion_criteria:"Return source evidence",evidence_refs:["repo_planning_scope"],unknowns:[]};
+    const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_thinking_max_tokens:2048,commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async(model,opts)=>{calls.push({model,...opts});return {content:JSON.stringify(calls.length===1?{...plan,disposition:"NEEDS_EVIDENCE",unknowns:["source contents not supplied"]}:plan)}}};
+    const workflow=createWorkflow({aiCore,repoPolicy:{assertRepo(p){assert.equal(p,root);return p;}},repositorySnapshot:()=>"fixture-revision"});
+    let admitted;
+    const result=await runDevelopTurn({aiCore,workflow:{...workflow,startAnalysis:async(input,internal)=>{admitted={input,internal};return {schema:"debugai.run-accepted/v1",run_id:"run_test",state:"RUNNING"};}},instruction:request,targetRepo:root,expectedRepositorySnapshotId:"fixture-revision",deadlineAt:Date.now()+10000,collectHostEvidence:false});
+    assert.equal(result.develop.run_id,"run_test");assert.equal(result.develop.execution_stage,"READ_ONLY_RESEARCH");assert.equal(calls.length,2);assert.equal(calls[0].user,calls[1].user);assert.equal(calls[0].deadlineAt,calls[1].deadlineAt);
+    const packet=JSON.parse(calls[0].user).task,scope=JSON.parse(packet.evidence.find(e=>e.evidence_id==="repo_planning_scope").observation);
+    assert.equal(packet.instruction,request);assert.equal(admitted.input.rawRequest,request);assert.deepEqual(admitted.internal.researchRoles,["code_scout"]);assert.equal(admitted.internal.expectedRepositorySnapshotId,"fixture-revision");
+    assert.equal(scope.repository_revision,"fixture-revision");assert.equal(scope.coverage,"PARTIAL");assert.ok(scope.source_observations.some(x=>x.path==="server/entry.js"&&x.sha256===crypto.createHash("sha256").update(raw).digest("hex")));assert.ok(!JSON.stringify(scope).includes(raw));
+    assert.throws(()=>workflow.collectPlanningEvidence({repo:root,request,expectedRepositorySnapshotId:"different"}),{code:"PERSONAL_DEVELOPMENT_REPOSITORY_REVISION_MISMATCH"});
+  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test("genuine missing prerequisite remains blocked, never fabricated as an admitted plan",async()=>{
+  const {runDevelopTurn}=require("../chat/develop-lane.js");
+  const plan={disposition:"NEEDS_EVIDENCE",expected_decision:"Need unavailable contract",action_plan:["Request external contract"],model_selection:{roles:[],policy:"No guessing"},tool_selection:"No admitted external contract source",correction:"No mutation",verification:"Verify contract if provided",completion_criteria:"Obtain contract",evidence_refs:[],unknowns:["Unprovided contract"]};
+  const result=await runDevelopTurn({aiCore:{active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b"},workflow:{evaluateCommandModule:async()=>({state:"CANDIDATE_ONLY",selected_candidate:plan,calls:[]}),collectPlanningEvidence:async()=>[{evidence_id:"repo_planning_scope",observation:"actual partial observation"}],startAnalysis:async()=>{throw Error("must not admit genuine blocker")}},instruction:"Inspect repository",targetRepo:"/workspace/debug-ai",deadlineAt:Date.now()+5000,collectHostEvidence:false});
+  assert.equal(result.develop.state,"BLOCKED");assert.equal(result.develop.reason,"PERSONAL_DEVELOPMENT_EVIDENCE_PENDING");assert.equal(result.develop.run_id,undefined);
+});
