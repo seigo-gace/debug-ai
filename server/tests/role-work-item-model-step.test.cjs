@@ -89,3 +89,22 @@ test("explicit large-artifact mode does not discard a validated result at 8KiB",
  const final=await continueWorkItem({runId:"big",role:"local_reviewer",workItemId:"large-review",inputBinding:"hash",store:makeRoleWorkItemDurableStore({authority:auth,runId:"big"}),executeStep,validateProgress:async()=>true,validateCompletion:async({result})=>result.verified===true,maxProgressBytes:null});
  assert.deepEqual(final.result,result);
 });
+
+test("repeated output exhaustion partitions actual verification records and synthesizes only after all scopes",async()=>{
+ const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
+ const {makeEvidenceRecord}=require("../control/evidence-registry.js");
+ const records=[makeEvidenceRecord("LOCAL_RUNTIME",{status:"PASS"}),makeEvidenceRecord("LOCAL_RUNTIME",{status:"FAIL"})],ids=records.map(x=>x.evidence_id),views=records.map(({integrity,...view})=>view);
+ const prompt={system:"review",user:JSON.stringify({task:{original_system:"Review exact tests",original_user:JSON.stringify({requirement_input:{raw_request:"keep contract"},verification_evidence:records}),completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"continue"},registered_evidence:views,registered_evidence_ids:ids})};
+ let calls=0;const scopes=[];
+ const invoke=makeReviewerContinuationInvoke(async p=>{
+  calls++;if(calls<=2)throw Object.assign(Error("limit"),{code:"AI_CORE_OUTPUT_TRUNCATED"});
+  const u=JSON.parse(p.user);
+  if(p.system.includes("REVIEW_SYNTHESIS")){assert.equal(u.scope_results.length,2);assert.equal(u.committed_claims.length,2);return{status:"COMPLETE",result:{verdict:"FAIL",decision:"DONE",claims:[]}};}
+  assert.match(p.system,/REVIEW_SCOPE:/);assert.equal(u.verification_evidence.length,1);assert.equal(u.requirement_input.raw_request,"keep contract");
+  const e=u.verification_evidence[0];scopes.push(e.evidence_id);
+  return{status:"COMPLETE",result:{verdict:e.payload.status,decision:"DONE",claims:[{type:"FACT",statement:e.payload.status+" observed",evidence_refs:[e.evidence_id]}]}};
+ },ids);
+ const first=await invoke(prompt,{previousProgress:{}});assert.equal(first.status,"CONTINUE");assert.equal(first.progress.review_scope.completed.length,1);
+ const second=await invoke(prompt,{previousProgress:first.progress});assert.equal(second.status,"CONTINUE");assert.equal(second.progress.review_scope.completed.length,2);
+ const final=await invoke(prompt,{previousProgress:second.progress});assert.equal(final.status,"COMPLETE");assert.equal(final.result.verdict,"FAIL");assert.equal(final.result.claims.length,2);assert.deepEqual(scopes,ids);
+});
