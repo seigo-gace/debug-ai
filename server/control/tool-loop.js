@@ -39,6 +39,12 @@ function stableJson(value){if(value===undefined)return '"__DEBUGAI_UNDEFINED__"'
 function toolFingerprint(tool,args){return `${tool}:${stableJson(args)}`;}
 function parseIntermediate(role,content){try{const parsed=parseJsonContent(content);if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw new Error("OBJECT_REQUIRED");return parsed;}catch(error){const e=new Error(`ROLE_OUTPUT_JSON_INVALID:${role}`);e.cause=error;throw e;}}
 function isOutputLimit(error){return error?.code==="COMMAND_GATE_INCOMPLETE_RESPONSE"&&error?.meta?.completion_kind==="OUTPUT_LIMIT"||error?.code==="AI_CORE_OUTPUT_TRUNCATED";}
+// Only an independently validated admission refusal is safe to repartition;
+// a transport timeout or unknown execution effect is not a context boundary.
+function isReviewContextLimit(error){
+  const m=error?.meta;
+  return error?.code==="AI_CORE_HTTP"&&m?.status===422&&m.dispatch_mode==="model_gates"&&m.upstream_reported_code==="LOCAL_CHAT_CONTEXT_INSUFFICIENT"&&!!require("../adapters/chat-model-gate.js").validateReportedTokenBudget(m.upstream_token_budget,m.upstream_reported_code);
+}
 function collectEvidenceIds(observations){const out=[];for(const observation of observations)for(const item of observation.results||[]){const result=item?.result;if(result?.status==="OK"){assertToolResultIntegrity(result);const id=result.evidence_id;if(typeof id==="string"&&id&&!out.includes(id))out.push(id);}}return out;}
 function mergeEvidenceIds(...groups){const out=[];for(const group of groups)for(const id of group||[]){const value=String(id||"");if(value&&!out.includes(value))out.push(value);}return out;}
 function cloneObservation(value){return JSON.parse(JSON.stringify(value));}
@@ -212,13 +218,13 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       if(smaller===null||Date.now()>=deadlineAt){
         // A confirmed output boundary is not an unknown tool effect. Preserve
         // completed observations; never treat unfinished model text as evidence.
-        if(isOutputLimit(error))error.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds});
+        if(isOutputLimit(error)||(windowed&&isReviewContextLimit(error)))error.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds});
         throw error;
       }
       capacityRetryUsed=true;
       llmTelemetry.push(error?.meta?.telemetry||null);
       currentUser=smaller;
-      try{last=await invoke();}catch(retryError){if(isOutputLimit(retryError))retryError.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds});throw retryError;}
+      try{last=await invoke();}catch(retryError){if(isOutputLimit(retryError)||(windowed&&isReviewContextLimit(retryError)))retryError.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds});throw retryError;}
     }
     llmTelemetry.push(last?.telemetry||null);
     const parsed=parseIntermediate(role,last.content),requests=requestList(parsed);
@@ -275,4 +281,4 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   }
   throw new Error(`ROLE_TOOL_LOOP_UNREACHABLE:${role}`);
 }
-module.exports={isOutputLimit,TOOL_OBSERVATION_MAX_EXCERPT_CHARS,TOOL_OBSERVATION_MAX_ITEMS,TOOL_OBSERVATION_MAX_CHARS,RUNTIME_CONTROL_POLICY,TOOL_OBSERVATION_MARKER,parseJsonContent,availableForSelection,toolProtocol,evidenceProtocol,toolFingerprint,collectEvidenceIds,mergeEvidenceIds,normalizeContinuationState,continuationSnapshot,observationPromptView,withObservations,numericTelemetry,telemetryKnownSum,summarizeAiTelemetry,compactResearchInventory,runRoleWithReadOnlyTools};
+module.exports={isOutputLimit,isReviewContextLimit,TOOL_OBSERVATION_MAX_EXCERPT_CHARS,TOOL_OBSERVATION_MAX_ITEMS,TOOL_OBSERVATION_MAX_CHARS,RUNTIME_CONTROL_POLICY,TOOL_OBSERVATION_MARKER,parseJsonContent,availableForSelection,toolProtocol,evidenceProtocol,toolFingerprint,collectEvidenceIds,mergeEvidenceIds,normalizeContinuationState,continuationSnapshot,observationPromptView,withObservations,numericTelemetry,telemetryKnownSum,summarizeAiTelemetry,compactResearchInventory,runRoleWithReadOnlyTools};

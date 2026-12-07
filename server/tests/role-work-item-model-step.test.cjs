@@ -143,3 +143,38 @@ test("one repeatedly exhausted record is reviewed in lossless pages and synthesi
  assert.equal(out.result.claims.length,pages.length);assert.equal(pages.at(-1).range.next_offset_chars,null);
  for(let i=1;i<pages.length;i++)assert.equal(pages[i-1].range.end_offset_chars,pages[i].range.offset_chars);
 });
+
+test("mixed admitted verification records and tool results survive context refusal, repeated exhaustion and scoped continuation",async()=>{
+ const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
+ const {makeEvidenceRecord,stableStringify}=require("../control/evidence-registry.js");
+ const {makeToolResult}=require("../control/read-only-tool-runtime-base.js");
+ const base=makeEvidenceRecord("LOCAL_RUNTIME",{status:"FAIL"}),{integrity,...view}=base;
+ const tool=makeToolResult("source.read",{path:"a.js",text:"x".repeat(6200)}),ids=[base.evidence_id,tool.evidence_id];
+ const error={schema:"debugai.tool-result/v1",status:"ERROR",error_code:"SOURCE_READ_FAILED"};
+ const observations=[{round:1,results:[{request:{tool:"source.read",reason:"inspect"},result:tool,reused:false,effect_id:null,work_unit_id:null},{request:{tool:"source.read",reason:"missing"},result:error}]}];
+ const prompt={system:"review",user:JSON.stringify({task:{original_system:"Review exact evidence",original_user:{requirement_input:{raw_request:"keep contract"},verification_evidence:{registered_evidence_refs:[ids[0]]}},completed_tool_observations:observations,registered_tool_evidence:[tool],continuation_instruction:"continue"},registered_evidence:[view],registered_evidence_ids:ids})};
+ const capacity=()=>Object.assign(Error("context"),{code:"AI_CORE_HTTP",meta:{status:422,dispatch_mode:"model_gates",upstream_reported_code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT",upstream_token_budget:{context_tokens:4096,input_tokens:4000,requested_max_tokens:1024,effective_max_tokens:0}}});
+ const limit=()=>Object.assign(Error("limit"),{code:"AI_CORE_OUTPUT_TRUNCATED"});
+ const pages=[];let calls=0;
+ const invoke=makeReviewerContinuationInvoke(async p=>{
+  calls++;const u=JSON.parse(p.user);
+  if(calls===1)throw capacity();
+  if(calls===2)throw limit();
+  const context=u.tool_observation_context;assert.deepEqual(context.registered_tool_evidence_refs,[ids[1]]);
+  assert.deepEqual(context.completed_tool_observations[0].results[0].result,{registered_evidence_ref:ids[1]});
+  assert.deepEqual(context.completed_tool_observations[0].results[1].result,error);
+  if(p.system.includes("REVIEW_SCOPE_PAGE:")){const e=u.verification_evidence[0];assert.equal(e.parent_evidence_id,ids[1]);assert.equal(e.parent_digest,tool.integrity.result_sha256);pages.push(e);return{status:"COMPLETE",result:{verdict:"UNKNOWN",decision:"DONE",claims:[{type:"FACT",statement:"Inspected tool page "+e.range.offset_chars,evidence_refs:[ids[1]]}]}};}
+  if(p.system.includes("REVIEW_RECORD_SYNTHESIS"))return{status:"COMPLETE",result:{verdict:"UNKNOWN",decision:"DONE",claims:[]}};
+  if(p.system.includes("REVIEW_SYNTHESIS:")){assert.equal(u.scope_results.length,2);return{status:"COMPLETE",result:{verdict:"FAIL",decision:"DONE",claims:[]}};}
+  assert.match(p.system,/REVIEW_SCOPE:/);const e=u.verification_evidence[0];if(e.evidence_id===ids[1])throw capacity();return{status:"COMPLETE",result:{verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Failed check",evidence_refs:[ids[0]]}]}};
+ },ids);
+ let previousProgress={},out;for(let n=0;n<20;n++){out=await invoke(prompt,{previousProgress:structuredClone(previousProgress)});if(out.status==="COMPLETE")break;assert.equal(out.status,"CONTINUE");previousProgress=out.progress;}
+ assert.equal(out.status,"COMPLETE");assert.equal(out.result.verdict,"FAIL");assert.ok(pages.length>1);
+ assert.equal(pages.map(x=>x.excerpt).join(""),stableStringify(tool));assert.equal(out.result.claims.length,1+pages.length);
+});
+test("unverified context error is not retried as an admission refusal",async()=>{
+ const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
+ let calls=0;const error=Object.assign(Error("unknown context"),{code:"AI_CORE_HTTP",meta:{status:422,dispatch_mode:"model_gates",upstream_reported_code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT"}});
+ const invoke=makeReviewerContinuationInvoke(async()=>{calls++;throw error;},[]);
+ await assert.rejects(invoke({system:"review",user:"{}"},{previousProgress:{}}),e=>e===error);assert.equal(calls,1);
+});
