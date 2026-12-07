@@ -117,6 +117,19 @@ test("read-only R7 reviews existing hash-bound candidate and never applies it to
   assert.equal(change.payload.value.candidate_id,candidate.id);assert.equal(change.payload.value.candidate_hash,candidate.candidate_hash);assert.match(change.payload.value.diff,/module.exports=3/);assert.ok(failed);reviewed=true;
   return {content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"The actual candidate fails the existing unit test.",evidence_refs:[change.evidence_id,scope.evidence_id,failed.evidence_id]}]})};
  }}});
+ // A correct candidate hash is insufficient if the execution receipt is not from admitted isolation or its claimed delta is altered.
+ for(const mutate of [
+  r=>({...r,isolation:{backend:"unbound"}}),
+  r=>({...r,snapshot_qualification:"NOT_VERIFIED"}),
+  r=>({...r,pass:false}),
+  r=>({...r,candidate_snapshot:{...r.candidate_snapshot,changed_paths:[]}})
+ ]){
+  const invalidLane=createSandboxVerificationLane({jobRoot,wait:async({jobId})=>{
+   const req=JSON.parse(fs.readFileSync(path.join(jobRoot,"jobs",jobId,"request.json")));
+   return mutate({schema:"debugai.sandbox-result/v1",job_id:jobId,action:req.action,code:0,pass:true,timed_out:false,snapshot:req.source_snapshot,candidate_snapshot:req.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED",snapshot_qualification:"MATERIALIZED_ENTRIES_MATCH",isolation:{backend:"sidecar+landlock+seccomp"}});
+  }});
+  await assert.rejects(()=>invalidLane.collectCandidate(candidate),/SANDBOX_CANDIDATE_RESULT_BINDING_INVALID/);
+ }
  const ref={id:candidate.id,candidate_hash:candidate.candidate_hash};
  await assert.rejects(()=>workflow.verifyReadOnly({repo:f.repo,task:"review candidate",candidateRef:{...ref,candidate_hash:"0".repeat(64)}}),/REVIEW_CANDIDATE_BINDING_MISMATCH/);
  assert.equal(commands,0);
