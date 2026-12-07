@@ -132,3 +132,16 @@ test("personal mixed read-only plan is durably admitted without diagnosis or pat
   assert.throws(()=>normalizeAnalysisInput({...opts,researchRoles:["code_scout","patch_engineer"]}),/READ_ONLY_ROLE_SELECTION_INVALID/);
   assert.throws(()=>normalizeAnalysisInput({...opts,commandPlan:null}),/READ_ONLY_VERIFICATION_PLAN_REQUIRED/);
 });
+
+test("all six personal role modules dispatch through the exact existing physical role mapping",async()=>{
+  const {getRoleModule}=require("../role-modules/index.js"),calls=[];
+  const core={active_role_profile:"PERSONAL_DEVELOPMENT",callRoleModel:async(role,model,options)=>{calls.push({role,model,options});return {content:"{}"};}};
+  for(const [role,model] of Object.entries(ROLE_EXECUTION_PROFILES.PERSONAL_DEVELOPMENT)){
+    await getRoleModule(role).execution.invokeDirect({aiCore:core,executionModel:model,system:"existing role",user:"test"});
+    assert.equal(calls.at(-1).role,role);assert.equal(calls.at(-1).model,model);
+    assert.throws(()=>getRoleModule(role).execution.invokeDirect({aiCore:core,executionModel:"coder",system:"test",user:"test"}),/ROLE_MODEL_NOT_ADMITTED/);
+    assert.throws(()=>getRoleModule(role).execution.invokeDirect({aiCore:core,executionModel:"dasd4b",system:"test",user:"test"}),/ROLE_MODEL_NOT_ADMITTED/);
+    assert.throws(()=>getRoleModule(role).execution.invokeDirect({aiCore:{...core,active_role_profile:"QWEN_CODER"},executionModel:model,system:"test",user:"test"}),/ROLE_MODEL_NOT_ADMITTED/);
+  }
+  assert.equal(calls.length,6);
+});

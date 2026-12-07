@@ -2,7 +2,7 @@
 
 // The six logical role modules share the existing Tool Loop, AI Core Adapter,
 // Role contracts and RunAuthority. No per-role process, model or scheduler.
-const {ROLES}=require("../roles.js");
+const {ROLES,isPersonalModel,executionModelForRole}=require("../roles.js");
 const {ROLE_CONTRACTS}=require("../control/role-contracts.js");
 const {ROLE_SEMANTIC_RULES}=require("../control/role-output-validator.js");
 const {getRoleRuntimeBudget}=require("../control/role-runtime-budgets.js");
@@ -22,7 +22,9 @@ function bindModel(aiCore,role,model="legacy",expectedWeightIdentity=null,expect
     validateInferenceWeightIdentity(expectedWeightIdentity,model,expectedWeightIdentity.model_id,expectedWeightIdentity.binding_digest);
   }
   if(model==="legacy")return aiCore;
-  if(!["coder","qwen35","qwen35_teaching"].includes(model)||typeof aiCore?.callRoleModel!=="function")throw new Error("ROLE_MODEL_NOT_ADMITTED");
+  const personal=aiCore?.active_role_profile==="PERSONAL_DEVELOPMENT";
+  const admitted=personal?isPersonalModel(model)&&model===executionModelForRole(role,"PERSONAL_DEVELOPMENT"):["coder","qwen35","qwen35_teaching"].includes(model);
+  if(!admitted||typeof aiCore?.callRoleModel!=="function")throw new Error("ROLE_MODEL_NOT_ADMITTED");
   return Object.freeze({...aiCore,call:(id,options)=>{
     if(id!==role)throw new Error("ROLE_MODEL_BINDING_MISMATCH");
     if(coderPinned){
