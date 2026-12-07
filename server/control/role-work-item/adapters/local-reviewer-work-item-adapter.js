@@ -4,7 +4,7 @@ const {ContinuationError}=require("../continuation.js");
 const {isOutputLimit,isReviewContextLimit}=require("../../tool-loop.js");
 const {assertToolResultIntegrity,normalizeRegisteredEvidence}=require("../../read-only-tool-runtime.js");
 const isReviewLimit=error=>isOutputLimit(error)||isReviewContextLimit(error);
-const {parseAndValidateRoleOutput}=require("../../role-output-validator.js");
+const {parseAndValidateRoleOutput,validateEvidenceBindings}=require("../../role-output-validator.js");
 const {stableStringify}=require("../../evidence-registry.js");
 const {createHash}=require("node:crypto");
 const {makeEvidenceProjection,DEFAULT_MAX_EXCERPT_CHARS}=require("../../evidence-projection.js");
@@ -67,7 +67,24 @@ function verificationScopes(prompt,ids){
 function refsForClaims(claims){
   return [...new Set(claims.flatMap(c=>[...(c.evidence_refs??[]),...(c.counter_evidence_refs??[])]))];
 }
-function makeReviewerContinuationInvoke(invoke,ids){
+function makeReviewerContinuationInvoke(callModel,ids){
+  // Invalid references are not evidence. Reuse the same exact work item and
+  // admitted scope once for model-side correction, never rewrite a claim.
+  async function invoke(packet,ctx){
+    let allowed=ids;
+    try{const refs=JSON.parse(packet.user).registered_evidence_ids;if(Array.isArray(refs)&&refs.every(id=>ids.includes(id)))allowed=refs;}catch{}
+    const bindingErrors=output=>{
+      if(output?.status==="COMPLETE")return validateEvidenceBindings(output.result,{availableEvidenceIds:allowed,strictEvidenceRefs:true});
+      if(output?.status==="CONTINUE")return validateEvidenceBindings({claims:output.progress?.completed_claims,evidence_refs:output.progress?.evidence_refs},{availableEvidenceIds:allowed,strictEvidenceRefs:true});
+      return [];
+    };
+    let output=await callModel(packet,ctx);
+    if(bindingErrors(output).length){
+      output=await callModel({...packet,system:packet.system+"\nVALIDATION_FEEDBACK_NOT_EVIDENCE=ROLE_CLAIM_BINDING_INVALID. Reassess the same work and observations, using only these exact admitted evidence IDs: "+JSON.stringify(allowed)+". Preserve all material claims, contradictions, and uncertainty. Unsupported statements must remain UNKNOWN; never invent a reference or grant PASS to satisfy validation."},ctx);
+      if(bindingErrors(output).length)throw new ContinuationError("ROLE_CLAIM_BINDING_INVALID");
+    }
+    return output;
+  }
   return async(prompt,ctx)=>{
     let output,scopeState=null;
     const prior=validatedClaims(ctx.previousProgress?.completed_claims??[],ids);

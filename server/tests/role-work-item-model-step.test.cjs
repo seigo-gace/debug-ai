@@ -203,3 +203,12 @@ test("repeated final synthesis exhaustion folds every saved finding across resto
  assert.deepEqual(seen,[...completed.map(value=>({kind:"review_outcome",value})),...claims.map(value=>({kind:"committed_claim",value}))]);
  assert.deepEqual(out.result.claims,[...claims,...newClaims]);
 });
+
+
+test("review continuation corrects invalid evidence binding without accepting or rewriting it",async()=>{
+ const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
+ const id="EVI_allowed",claim={type:"FACT",statement:"observed failure",evidence_refs:[id]},calls=[];
+ const invoke=makeReviewerContinuationInvoke(async p=>{calls.push(p);return {status:"COMPLETE",result:{verdict:"FAIL",decision:"DONE",claims:[calls.length===1?{...claim,evidence_refs:["EVI_invalid"]}:claim]}};},[id]);
+ const prompt={system:"review",user:JSON.stringify({registered_evidence_ids:[id]})};
+ const out=await invoke(prompt,{previousProgress:{}});assert.equal(calls.length,2);assert.equal(calls[1].user,prompt.user);assert.match(calls[1].system,/ROLE_CLAIM_BINDING_INVALID/);assert.deepEqual(out.result.claims,[claim]);assert.equal(out.result.verdict,"FAIL");
+});

@@ -461,3 +461,17 @@ test("Scout may retain an honest unknown or a supported normal null without forc
   }
  }finally{f.cleanup();}
 });
+
+
+test("reviewer evidence-binding correction uses only admitted IDs and never replays tools",async()=>{
+  const f=fixture();try{
+    const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+    const id="EVI_verified",invalid={verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"check failed",evidence_refs:["EVI_unknown"]}]};
+    const valid={...invalid,claims:[{...invalid.claims[0],evidence_refs:[id]}]};
+    const calls=[],aiCore={call:async(role,opts)=>{calls.push(opts);return {content:JSON.stringify(calls.length===1?invalid:valid)};}};
+    const out=await runRoleWithReadOnlyTools({aiCore,role:"local_reviewer",user:"x",toolRuntime:runtime,baseEvidenceIds:[id],strictEvidenceRefs:true,maxToolRounds:1});
+    assert.equal(calls.length,2);assert.match(calls[1].system,/ROLE_CLAIM_BINDING_INVALID/);assert.match(calls[1].system,/EVI_verified/);assert.equal(calls[1].toolBudgetFinalRound,true);
+    assert.equal(out.tool_loop.total_calls,0);assert.deepEqual(out.validated_output,valid);
+    let n=0;await assert.rejects(()=>runRoleWithReadOnlyTools({aiCore:{call:async()=>{n++;return {content:JSON.stringify(invalid)};}},role:"local_reviewer",user:"x",toolRuntime:runtime,baseEvidenceIds:[id],strictEvidenceRefs:true,maxToolRounds:1}),/ROLE_CLAIM_BINDING_INVALID/);assert.equal(n,2);
+  }finally{f.cleanup();}
+});
