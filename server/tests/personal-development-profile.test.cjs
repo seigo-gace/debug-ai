@@ -72,3 +72,20 @@ test("personal rejected plan never generates free-text fallback or admits a run"
   const result=await runDevelopTurn({aiCore:{active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",callChatModel:async()=>{throw Error("fallback not allowed")}},workflow:{evaluateCommandModule:async()=>({state:"BLOCKED",reason:"COMMAND_CANDIDATE_FIELD_INVALID",calls:[{model:"deepseek4b",error_code:"COMMAND_CANDIDATE_FIELD_INVALID",validation_field:"verification",validation_type:"array"}]}),startAnalysis:async()=>{throw Error("must not admit invalid plan")}},instruction:"Read repository",targetRepo:"/workspace/debug-ai",deadlineAt:Date.now()+5000,collectHostEvidence:false});
   assert.equal(result.develop.state,"BLOCKED");assert.equal(result.develop.reason,"COMMAND_CANDIDATE_FIELD_INVALID");assert.equal(result.develop.run_id,undefined);assert.equal(result.develop.validation_diagnostics[0].field,"verification");
 });
+
+
+test("personal command sends full typed plan grammar on first and repair attempts; null remains invalid",async()=>{
+  const {PERSONAL_PLAN_ENVELOPE,personalPlanResponseFormat,validateCandidate}=require("../command-module/index.js");
+  const {validateRequest}=require("../adapters/command-model-gate.js");
+  const calls=[];const plan={disposition:"PLAN",expected_decision:"inspect source",action_plan:["read"],model_selection:{roles:["code_scout"],policy:"local"},tool_selection:"read only",correction:"no change requested",verification:"source evidence",completion_criteria:"cite actual source",evidence_refs:[],unknowns:[]};
+  const packet=localTaskPacket({case_id:"typed_plan",instruction:"Read only; no changes",context:"",evidence:[],data_class:"LOCAL_ONLY"});
+  for(const field of ["tool_selection","correction"]){assert.throws(()=>validateCandidate(JSON.stringify({...plan,[field]:null}),packet),e=>e.code==="COMMAND_CANDIDATE_FIELD_INVALID"&&e.validation_field===field);}
+  const fetchImpl=async(url,o)=>{if(o.method==="GET")return {ok:true,status:200,text:async()=>JSON.stringify({object:"list",data:[{object:"model",id:PERSONAL_MODEL_IDS.deepseek4b}]})};const body=JSON.parse(o.body);calls.push(body);return {ok:true,status:200,text:async()=>JSON.stringify({model:PERSONAL_MODEL_IDS.deepseek4b,choices:[{finish_reason:"stop",message:{content:JSON.stringify(calls.length===1?{...plan,tool_selection:null}:plan)}}],usage:{prompt_tokens:12,completion_tokens:10,total_tokens:22}})};};
+  const adapter=createAiCoreAdapter({baseUrl:"http://127.0.0.1:18187",apiKey:"test",dispatchMode:"model_gates",commandModelGates:config(),personalDevelopment:true,runtimeContextTokens:8192,dispatcher:{},fetchImpl});
+  const out=await createCommandModule({aiCore:adapter}).evaluate({packet,deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024},mode:"QWEN_ONLY"});
+  assert.equal(out.state,"CANDIDATE_ONLY");assert.deepEqual(out.selected_candidate,plan);assert.equal(calls.length,2);
+  for(const body of calls){assert.deepEqual(body.response_format,personalPlanResponseFormat());assert.deepEqual(Object.keys(body.response_format.schema.properties).sort(),Object.keys(plan).sort());assert.deepEqual(body.response_format.schema.required.slice().sort(),Object.keys(plan).sort());assert.equal(body.response_format.schema.properties.tool_selection.type,"string");assert.equal(body.response_format.schema.properties.correction.type,"string");assert.equal(body.response_format.schema.additionalProperties,false);assert.match(body.messages[0].content,/never null/);}
+  assert.equal(calls[0].messages[1].content,calls[1].messages[1].content);
+  const opt={system:"test",user:"test",maxTokens:1024,deadlineAt:Date.now()+10000,dataClass:"LOCAL_ONLY",outputEnvelope:PERSONAL_PLAN_ENVELOPE};
+  assert.throws(()=>validateRequest("qwen38",config().qwen38,opt,false),{code:"COMMAND_GATE_OUTPUT_ENVELOPE_INVALID"});assert.throws(()=>validateRequest("deepseek4b",config().deepseek4b,{...opt,dataClass:"SYNTHETIC_QUALIFICATION"},false),{code:"COMMAND_GATE_OUTPUT_ENVELOPE_INVALID"});
+});

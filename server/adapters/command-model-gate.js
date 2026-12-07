@@ -6,7 +6,8 @@
 const {performance}=require("node:perf_hooks");
 const {readInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,readGateErrorCode}=require("./chat-model-gate.js");
 const {WORK_ITEM_ENVELOPE,workItemResponseFormat}=require("../control/invocation-compiler.js");
-const {PERSONAL_MODEL_IDS,PERSONAL_MODEL_PORTS,isPersonalModel}=require("../roles.js");
+const {PERSONAL_MODEL_IDS,PERSONAL_MODEL_PORTS,PERSONAL_PLANNER,isPersonalModel}=require("../roles.js");
+const {PERSONAL_PLAN_ENVELOPE,personalPlanResponseFormat}=require("../command-module/index.js");
 const NAMES=new Set(["qwen35","qwen35_teaching","deepseek",...Object.keys(PERSONAL_MODEL_IDS)]);
 const localModel=model=>model==="qwen35"||isPersonalModel(model);
 const QWEN_MODEL="/models/Qwen3.5-4B-Q4_K_M.gguf";
@@ -55,7 +56,7 @@ async function boundedJson(response,limit){
 }
 function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dataClass,thinkingOverride,outputEnvelope}={},externalQualification){
   if(!spec)reject("COMMAND_MODEL_NOT_CONFIGURED");
-  if(outputEnvelope!=null&&(!localModel(model)||outputEnvelope!==WORK_ITEM_ENVELOPE))reject("COMMAND_GATE_OUTPUT_ENVELOPE_INVALID");
+  if(outputEnvelope!=null&&!((localModel(model)&&outputEnvelope===WORK_ITEM_ENVELOPE)||(model===PERSONAL_PLANNER&&dataClass==="LOCAL_ONLY"&&outputEnvelope===PERSONAL_PLAN_ENVELOPE)))reject("COMMAND_GATE_OUTPUT_ENVELOPE_INVALID");
   if(model==="deepseek"&&(!externalQualification||dataClass!=="SYNTHETIC_QUALIFICATION"))reject("COMMAND_EXTERNAL_DATA_NOT_ADMITTED");
   if(thinkingOverride!==undefined&&(typeof thinkingOverride!=="boolean"||model==="deepseek"))reject("COMMAND_THINKING_OPTION_INVALID");
   if(!["LOCAL_ONLY","SYNTHETIC_QUALIFICATION"].includes(dataClass))reject("COMMAND_DATA_CLASS_INVALID");
@@ -108,7 +109,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     const identity=await boundedJson(identityResponse,16384);
     if(identity?.object!=="list"||!Array.isArray(identity.data)||identity.data.length!==1||identity.data[0]?.object!=="model"||identity.data[0]?.id!==spec.model_id)reject("COMMAND_GATE_IDENTITY_MISMATCH");
     if(abort.aborted||Date.now()>=deadlineAt)reject(signal?.aborted?"COMMAND_CANCELLED":"COMMAND_DEADLINE_EXPIRED");
-    const body={model:spec.model_id,messages:[{role:"system",content:system},{role:"user",content:user}],max_tokens:maxTokens,temperature:0,stream:false,response_format:options.outputEnvelope===WORK_ITEM_ENVELOPE?workItemResponseFormat():{type:"json_object"}};
+    const body={model:spec.model_id,messages:[{role:"system",content:system},{role:"user",content:user}],max_tokens:maxTokens,temperature:0,stream:false,response_format:options.outputEnvelope===WORK_ITEM_ENVELOPE?workItemResponseFormat():options.outputEnvelope===PERSONAL_PLAN_ENVELOPE?personalPlanResponseFormat():{type:"json_object"}};
     // Qwen candidate template is known from the current GGUF qualification
     // design. Do not assume the external provider accepts llama.cpp settings.
     if(localModel(model)||model==="qwen35_teaching")body.chat_template_kwargs={enable_thinking:options.thinkingOverride===true};
