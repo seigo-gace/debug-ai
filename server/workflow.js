@@ -2,7 +2,7 @@
 const crypto=require("node:crypto");
 const path=require("node:path");
 const {assertAbsentPatchPath,assertCandidateIntegrity}=require("../orchestrator/patch-core.js");
-const {sameIsolatedChange,qualifiedCandidateFailures}=require("./control/sandbox-patch-candidate.js");
+const {isolatedOperations,sameIsolatedChange,qualifiedCandidateFailures}=require("./control/sandbox-patch-candidate.js");
 const {contentHash,stableStringify,WorkflowStepId,StepPhase}=require("../orchestrator/durable-contracts.js");
 const {buildDownstreamInputBundle}=require("../orchestrator/role-result.js");
 const {assertPromotable}=require("./asset-promotion.js");
@@ -740,7 +740,11 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
             assertPatchRequirements(packet,{operations:value.operations,repositoryRevision:revision,sourceHashes:patchPacketSource(targetRepo,task.paths).preconditionHashes,availableEvidenceIds:refs});
             // The preflight is pure; persisting an accepted candidate is a
             // separate effect and is never replayed by the correction loop.
-            return patchService.create({repo:targetRepo,selectedPaths:task.paths,task:input.rawRequest,result:value,patchPacket:packet,stage:"personal-development-graph",persist:false});
+            const candidate=patchService.create({repo:targetRepo,selectedPaths:task.paths,task:input.rawRequest,result:value,patchPacket:packet,stage:"personal-development-graph",persist:false});
+            // A syntactically valid edit can normalize to no actual change. Use
+            // the existing Sandbox materialization validation before persistence.
+            if(candidate.schema==="patch-candidate/v1")isolatedOperations(candidate);
+            return candidate;
           },
           observeRejected:entry=>runtimeEvidence?.write(runId,"candidate_preflight_rejected",entry)
         });
@@ -1436,7 +1440,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         if(graphRepair&&Array.isArray(result.operations)&&result.operations.some(op=>!selectedPaths.includes(op?.path)))throw Error("GRAPH_CANDIDATE_SCOPE_INVALID");
         assertPatchRequirements(patchPacket,{operations:result.operations||[],repositoryRevision:snapshotRepo(targetRepo),sourceHashes:patchPacketSource(targetRepo,selectedPaths).preconditionHashes,availableEvidenceIds:availableEvidenceIds()});
         const candidate=patchService.create({repo:targetRepo,selectedPaths,task,result,patchPacket,persist:false,stage});
-        if(previousCandidate&&sameIsolatedChange(candidate,previousCandidate))throw Error("PATCH_CANDIDATE_NO_DELTA");
+        if(previousCandidate){if(sameIsolatedChange(candidate,previousCandidate))throw Error("PATCH_CANDIDATE_NO_DELTA");}
+        else if(sandboxVerification?.collectCandidate&&candidate.schema==="patch-candidate/v1")isolatedOperations(candidate);
         return candidate;
       },
       observeRejected:entry=>runtimeEvidence?.write(runId,"candidate_preflight_rejected",{...entry,...(previousCandidate?{previous_candidate_id:previousCandidate.id}:{})})

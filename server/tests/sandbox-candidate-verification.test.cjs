@@ -378,3 +378,19 @@ test("exhausted identical repairs do not store or retest failed candidates",asyn
  assert.equal(records.filter(x=>x.type==="candidate_preflight_rejected"&&x.payload.code==="PATCH_CANDIDATE_NO_DELTA").length,3);
  assert.ok(records.some(x=>x.type==="syntax_refix_result"&&x.payload.status==="NO_CANDIDATE_DELTA"));
 });
+
+test("no-effect replacement is corrected before registration and Sandbox execution",async t=>{
+ const f=fixture(t),{createWorkflow}=require("../workflow.js"),{PatchService}=require("../patch-service.js"),records=[],inputs=[];
+ const service=new PatchService({runtimeRoot:path.join(f.root,"runtime")});
+ const evidence={write:(run,type,payload)=>records.push({type,payload}),list:(_run,{types})=>records.filter(x=>types.includes(x.type))};
+ let checks=0;const wf=createWorkflow({patchService:service,runtimeEvidence:evidence,sandboxVerification:{collectCandidate:async c=>{
+  checks++;assert.equal(require("../control/sandbox-patch-candidate.js").isolatedOperations(c).operations[0].content_utf8,"module.exports=2;\n");
+  return {status:"FINAL_VALID",checks:[{kind:"deterministic_sandbox_check",check_type:"SYNTAX",status:"PASS",executed:true,timed_out:false,sandbox:{backend:"sidecar+landlock+seccomp"},patch_candidate_id:c.id,patch_candidate_hash:c.candidate_hash}]};
+ }},aiCore:{call:async(_role,input)=>{inputs.push(JSON.parse(input.user));return{content:JSON.stringify({operations:[{type:"replace",path:"value.js",old:"module.exports=1;",new:inputs.length===1?"module.exports=1;":"module.exports=2;"}]})};}}});
+ const out=await wf.patchCandidate({runId:"no_effect_preflight",analysis:{diagnosis:{public_statement:"value"},external_hypothesis_review:{json:{verdict:"PASS"}},evidence_registry:{evidence_ids:[]}},repo:f.repo,selectedPaths:["value.js"],task:"repair value"});
+ assert.equal(inputs.length,2);assert.equal(checks,1);assert.equal(fs.readdirSync(service.candidates).length,1);
+ assert.equal(inputs[1].candidate_validation_feedback.code,"SANDBOX_PATCH_NO_EFFECT");
+ assert.equal(out.candidate_verification.status,"FINAL_VALID");
+ assert.equal(records.filter(x=>x.type==="candidate_preflight_rejected"&&x.payload.code==="SANDBOX_PATCH_NO_EFFECT").length,1);
+ assert.equal(fs.readFileSync(path.join(f.repo,"value.js"),"utf8"),"module.exports=1;\n");
+});
