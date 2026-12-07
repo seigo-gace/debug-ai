@@ -91,7 +91,12 @@ test("read-only verification rejects mismatched job, action, source and material
   r=>({...r,snapshot:{manifest:{...r.snapshot.manifest,digest:"0".repeat(64)}}}),
   r=>({...r,snapshot_qualification:"NOT_VERIFIED"}),
   r=>({...r,isolation:{backend:"unbound"}}),
-  r=>({...r,candidate_snapshot:{manifest:r.snapshot.manifest}})
+  r=>({...r,candidate_snapshot:{manifest:r.snapshot.manifest}}),
+  r=>({...r,code:1,pass:true}),
+  r=>({...r,code:0,pass:false}),
+  r=>({...r,timed_out:true,pass:true}),
+  r=>({...r,timed_out:undefined}),
+  r=>({...r,code:"0"})
  ]){
   let job;const lane=createSandboxVerificationLane({prepare:input=>(job=preparedJob(input,"JOB_1")),wait:async()=>mutate({schema:"debugai.sandbox-result/v1",job_id:job.job_id,action:"package.test",...resultBinding(job),code:0,pass:true,timed_out:false,isolation:{backend:"sidecar+landlock+seccomp"}})});
   await assert.rejects(()=>lane.collect(repo),/SANDBOX_READ_ONLY_RESULT_BINDING_INVALID|SANDBOX_SNAPSHOT_MANIFEST_INVALID/);
