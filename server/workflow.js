@@ -468,7 +468,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         typeof progress.remaining_work==="string"&&progress.remaining_work.trim());
     }
     const continueViaRole=ROLE_WORK_ITEM_ADAPTERS[role]||continueRoleWorkItem;
-    return continueViaRole({authority,runId,role,workItemId,inputBinding:boundTask,maxStepsPerCall,maxTotalSteps,signal,
+    return continueViaRole({authority,runId,role,workItemId,inputBinding:boundTask,maxStepsPerCall,maxTotalSteps:role==="local_reviewer"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"?null:maxTotalSteps,signal,
       buildStepPrompt:async({step,previousProgress})=>({
         // Keep fixed task/evidence/criteria ahead of changing step/progress for
         // backend prefix reuse. Cache is never a semantic completion authority.

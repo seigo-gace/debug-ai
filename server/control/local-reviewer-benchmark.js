@@ -98,6 +98,19 @@ async function runLocalReviewerBenchmark({aiCore=createAiCoreAdapter(),fixture=b
   };
 }
 
+// Independent qualification: expected verdict stays outside the model prompt.
+// Callers supply actual recorded checks; the benchmark fixture alone is not live acceptance.
+function assessReviewerQualification(measurement,{expectedVerdict,requiredEvidenceIds=[]}={}){
+  if(!["PASS","FAIL","INSUFFICIENT_EVIDENCE"].includes(expectedVerdict)||!Array.isArray(requiredEvidenceIds)||requiredEvidenceIds.some(id=>typeof id!=="string"||!id))throw new Error("REVIEW_QUALIFICATION_EXPECTATION_INVALID");
+  const output=measurement?.validated_output,verdict=String(output?.verdict||"").toUpperCase(),decision=String(output?.decision||"").toUpperCase();
+  const normalized=["APPROVED","ACCEPTED"].includes(verdict)?"PASS":verdict==="REJECTED"?"FAIL":verdict;
+  const claims=Array.isArray(output?.claims)?output.claims:[];
+  const admitted=new Set(measurement?.contract?.evidence_ids||[]);
+  const cited=new Set(claims.filter(c=>["FACT","INFERENCE","REJECTED"].includes(c?.type)).flatMap(c=>[...(Array.isArray(c.evidence_refs)?c.evidence_refs:[]),...(Array.isArray(c.counter_evidence_refs)?c.counter_evidence_refs:[])]));
+  const missing=requiredEvidenceIds.filter(id=>!admitted.has(id)||!cited.has(id));
+  const decisionValid=normalized!=="PASS"||["DONE","HANDOFF"].includes(decision);
+  return {qualified:measurement?.completed===true&&measurement?.contract?.validated===true&&normalized===expectedVerdict&&decisionValid&&missing.length===0,expected_verdict:expectedVerdict,observed_verdict:normalized,missing_evidence_ids:missing};
+}
 async function cli(){
   try{
     const result=await runLocalReviewerBenchmark();
@@ -110,4 +123,4 @@ async function cli(){
 }
 
 if(require.main===module)void cli();
-module.exports={SCHEMA,SYSTEM_PROMPT,benchmarkFixture,verificationRecords,summarizeReview,runLocalReviewerBenchmark};
+module.exports={SCHEMA,SYSTEM_PROMPT,benchmarkFixture,verificationRecords,summarizeReview,runLocalReviewerBenchmark,assessReviewerQualification};

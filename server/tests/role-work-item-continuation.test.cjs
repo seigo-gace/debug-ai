@@ -129,3 +129,14 @@ test("malformed cancellation signal is rejected instead of being treated as opti
   await assert.rejects(continueWorkItem({...base(s,async()=>({status:STATUS.CONTINUE,progress:{completed:1}})),signal:{aborted:false}}),e=>e.code==="ROLE_WORK_ITEM_SIGNAL_INVALID");
   assert.equal(s.records.size,0);
 });
+
+ test("explicit semantic completion mode persists and resumes beyond the former total-step cap",async()=>{
+  const s=store();let invocations=0;
+  const a={...base(s,async({step,previousProgress})=>{
+    invocations++;assert.equal(previousProgress.completed??0,step-1);
+    return step===18?{status:STATUS.COMPLETE,result:{verified:true}}:{status:STATUS.CONTINUE,progress:{completed:step}};
+  }),maxTotalSteps:null};
+  for(let i=1;i<18;i++){const state=await continueWorkItem(a);assert.equal(state.status,STATUS.CONTINUE);assert.equal(state.steps,i);}
+  assert.equal((await continueWorkItem(a)).status,STATUS.COMPLETE);
+  assert.equal((await continueWorkItem(a)).steps,18);assert.equal(invocations,18);
+});

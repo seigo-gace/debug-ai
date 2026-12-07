@@ -95,3 +95,14 @@ test("Local Reviewer benchmark rejects missing canonical decision",async()=>{
   const aiCore={call:async()=>({content:JSON.stringify({verdict:"PASS",claims:[]}),control_plane:{effective_timeout_ms:600000,selected_skill_ids:[]}})};
   await assert.rejects(()=>runLocalReviewerBenchmark({aiCore}),/ROLE_REVIEW_DECISION_REQUIRED:local_reviewer/);
 });
+
+ test("independent reviewer oracle rejects false PASS and missing failure evidence",async()=>{
+  const {assessReviewerQualification}=require("../control/local-reviewer-benchmark.js");
+  const fixture=benchmarkFixture();fixture.checks[0]={...fixture.checks[0],status:"FAIL",code:1,exit_code:1,stdout:"",stderr:"assertion failed"};
+  const id=verificationRecords(fixture)[0].evidence_id;
+  const measure=async(verdict,refs)=>runLocalReviewerBenchmark({fixture,aiCore:{call:async()=>({content:JSON.stringify({verdict,decision:"DONE",claims:[{type:"FACT",statement:"observed check",evidence_refs:refs}]})})}});
+  const expected={expectedVerdict:"FAIL",requiredEvidenceIds:[id]};
+  assert.equal(assessReviewerQualification(await measure("PASS",[id]),expected).qualified,false);
+  assert.equal(assessReviewerQualification(await measure("FAIL",[verificationRecords(fixture)[1].evidence_id]),expected).qualified,false);
+  assert.equal(assessReviewerQualification(await measure("FAIL",[id]),expected).qualified,true);
+});

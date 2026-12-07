@@ -63,7 +63,9 @@ async function continueWorkItem({
     throw new ContinuationError("DURABLE_STORE_REQUIRED");
   if(typeof executeStep!=="function"||typeof validateProgress!=="function"||typeof validateCompletion!=="function")
     throw new ContinuationError("ROLE_CALLBACKS_REQUIRED");
-  for(const [name,value] of Object.entries({maxStepsPerCall,maxTotalSteps,maxProgressBytes}))
+  // A caller may explicitly use semantic completion rather than a total-step cap.
+  // Individual calls, cancellation, durable revisions and no-progress validation remain bounded.
+  for(const [name,value] of Object.entries({maxStepsPerCall,maxProgressBytes,...(maxTotalSteps===null?{}:{maxTotalSteps})}))
     if(!Number.isSafeInteger(value)||value<1)throw new ContinuationError("INVALID_LIMIT_"+name);
   let state=await store.load(key);
   assertNotCancelled();
@@ -82,7 +84,7 @@ async function continueWorkItem({
   if(state.status!==STATUS.CONTINUE)return state;
   for(let i=0;i<maxStepsPerCall;i++){
     assertNotCancelled();
-    if(state.steps>=maxTotalSteps){
+    if(maxTotalSteps!==null&&state.steps>=maxTotalSteps){
       const blocked={...state,revision:state.revision+1,status:STATUS.BLOCKED,reason:"TOTAL_STEP_BUDGET_EXHAUSTED"};
       assertNotCancelled();
       await store.commit(key,state.revision,blocked);
