@@ -42,3 +42,18 @@ test("unknown effect remains pending while independent work continues",async()=>
  const out=await executeWorkGraph(f);assert.deepEqual(calls,["unknown","ok"]);assert.deepEqual(out.map(r=>r.status),["DISPATCHED","RESULT","DEPENDENCY_PENDING"]);
  await executeWorkGraph(f);assert.deepEqual(calls,["unknown","ok"]);
 });
+
+test("general graph connects candidate and actual verification without manufacturing a diagnosis",()=>{
+ const {supportsDevelopmentGraph}=require("../command-module/work-graph.js");
+ const task=(task_id,kind,role,depends_on=[],paths=[])=>({task_id,kind,role,depends_on,paths});
+ const graph=[task("design","design","researcher"),task("build","candidate","patch_engineer",["design"],["src/new.cjs"]),task("verify","verification","tool",["build"]),task("review","review","local_reviewer",["verify"])];
+ const p=work_graph=>({disposition:"PLAN",unknowns:[],model_selection:{roles:["researcher","patch_engineer","local_reviewer"],work_graph}});
+ assert.equal(supportsDevelopmentGraph(p(graph)),true);
+ assert.equal(supportsDevelopmentGraph(p([graph[0],graph[1],{...graph[2],depends_on:[]},graph[3]])),false);
+ assert.equal(supportsDevelopmentGraph(p([graph[0],{...graph[1],paths:[]},graph[2],graph[3]])),false);
+ assert.equal(supportsDevelopmentGraph(p([{...graph[0],kind:"diagnosis",role:"diagnoser"},...graph.slice(1)])),false);
+ const {makePatchPacket,assertPatchPacket}=require("../control/runtime-packets.js");
+ const packet=makePatchPacket({runId:"run",developmentRef:"plan",repositoryRevision:"revision",paths:["src/new.cjs"],requirementInput:{verbatim_request:"Create CLI",specification:null}});
+ assert.equal(packet.payload.basis_kind,"DEVELOPMENT_PLAN");assert.equal(packet.payload.diagnosis_ref,undefined);assert.equal(assertPatchPacket(packet),true);
+ assert.throws(()=>makePatchPacket({runId:"run",developmentRef:"plan",diagnosisRef:"fake",repositoryRevision:"revision",paths:["src/new.cjs"]}),/BASIS_CONFLICT/);
+});

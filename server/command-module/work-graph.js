@@ -47,4 +47,18 @@ function supportsReadOnlyGraph(decision){
   return decision?.disposition==="PLAN"&&Array.isArray(decision.unknowns)&&!decision.unknowns.length&&Array.isArray(graph)&&graph.length>0&&
     graph.every(t=>t.kind==="research"&&["code_scout","causal_scout","researcher"].includes(t.role)||t.kind==="review"&&t.role==="local_reviewer"&&t.depends_on.length>0)&&graph.some(t=>t.kind==="research")&&Array.isArray(decision.model_selection.roles)&&decision.model_selection.roles.every(role=>graph.some(t=>t.role===role));
 }
-module.exports={validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph};
+// Initial general development adapter: one isolated candidate on the pinned
+// snapshot, deterministic verification and independent review. The existing
+// fault-diagnosis route remains responsible for requests containing diagnosis.
+function supportsDevelopmentGraph(decision){
+  const graph=decision?.model_selection?.work_graph,roles=decision?.model_selection?.roles;
+  if(decision?.disposition!=="PLAN"||!Array.isArray(decision.unknowns)||decision.unknowns.length||!Array.isArray(graph)||!Array.isArray(roles))return false;
+  if(!graph.every(t=>t.kind==="research"&&["code_scout","researcher"].includes(t.role)||t.kind==="design"&&t.role==="researcher"||t.kind==="candidate"&&t.role==="patch_engineer"&&t.paths.length>0||t.kind==="verification"&&t.role==="tool"||t.kind==="review"&&t.role==="local_reviewer"))return false;
+  if(!roles.every(role=>graph.some(t=>t.role===role)))return false;
+  const candidates=graph.filter(t=>t.kind==="candidate"),checks=graph.filter(t=>t.kind==="verification"),reviews=graph.filter(t=>t.kind==="review");
+  if(candidates.length!==1||!checks.length||!reviews.length)return false;
+  const candidate=candidates[0],byId=new Map(graph.map(t=>[t.task_id,t]));
+  const ancestors=task=>{const found=new Set();function visit(id){if(found.has(id))return;found.add(id);for(const d of byId.get(id)?.depends_on||[])visit(d);}for(const id of task.depends_on)visit(id);return found;};
+  return checks.every(t=>ancestors(t).has(candidate.task_id))&&reviews.every(t=>checks.some(c=>ancestors(t).has(c.task_id)))&&checks.every(c=>reviews.some(t=>ancestors(t).has(c.task_id)));
+}
+module.exports={validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};

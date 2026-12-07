@@ -6,7 +6,7 @@ const {normalizeExecutionProfile,executionModelForRole,ROLE_EXECUTION_PROFILES}=
 const {normalizeCoderWeightBinding}=require("../command-module/teaching-weight-registry.js");
 const {validateInferenceWeightIdentity}=require("../adapters/chat-model-gate.js");
 const {validateCandidate,admitsDiagnosis,resolveDiagnosisRoles,selectResearchRoles,READ_ONLY_RESEARCH_ROLES}=require("../command-module/index.js");
-const {supportsReadOnlyGraph}=require("../command-module/work-graph.js");
+const {supportsReadOnlyGraph,supportsDevelopmentGraph}=require("../command-module/work-graph.js");
 
 function safeId(value,label){const v=String(value||"");if(!/^[A-Za-z0-9_-]{1,200}$/.test(v))throw new Error(`${label}_INVALID`);return v;}
 function workflowInputPath(runId,workflowDataId){return `durable/workflow-data/${safeId(runId,"RUN_ID")}/${safeId(workflowDataId,"WORKFLOW_DATA_ID")}.json`;}
@@ -34,12 +34,13 @@ function normalizeCommandPlan(value,{localEvidence,selected,profile,origin,route
   if(Object.hasOwn(value,"resolved_roles")&&
      (selected||!resolved||JSON.stringify(value.resolved_roles)!==JSON.stringify(resolved)||
       JSON.stringify(resolved)===JSON.stringify(candidate.model_selection.roles)))throw new Error("DURABLE_COMMAND_ROLE_PLAN_MISMATCH");
-  if(selected?(!research||JSON.stringify(normalizeResearchRoles(research,profile))!==JSON.stringify(selected)):!(resolved||admitsDiagnosis(candidate)))throw new Error("DURABLE_COMMAND_ROLE_PLAN_MISMATCH");
+  const general=value.graph_execution==="DEVELOPMENT_V1"&&profile==="PERSONAL_DEVELOPMENT"&&!selected&&!resolved&&supportsDevelopmentGraph(candidate);
+  if(!general&&(selected?(!research||JSON.stringify(normalizeResearchRoles(research,profile))!==JSON.stringify(selected)):!(resolved||admitsDiagnosis(candidate))))throw new Error("DURABLE_COMMAND_ROLE_PLAN_MISMATCH");
   // Legacy plans retain their original bytes. New plans explicitly bind the
   // authenticated Qwen inference observation, including an unverified null.
   const bound={case_id:value.case_id,planning_deadline_at:value.planning_deadline_at,candidate,...(resolved?{resolved_roles:resolved}:{})};
   if(Object.hasOwn(value,"graph_execution")){
-    if(value.graph_execution!=="READ_ONLY_V1"||profile!=="PERSONAL_DEVELOPMENT"||!selected||!supportsReadOnlyGraph(candidate)||resolved)throw new Error("DURABLE_GRAPH_EXECUTION_NOT_ADMITTED");
+    if(!general&&(value.graph_execution!=="READ_ONLY_V1"||profile!=="PERSONAL_DEVELOPMENT"||!selected||!supportsReadOnlyGraph(candidate)||resolved))throw new Error("DURABLE_GRAPH_EXECUTION_NOT_ADMITTED");
     bound.graph_execution=value.graph_execution;
   }
   if(Object.hasOwn(value,"planning_weight_identity")){

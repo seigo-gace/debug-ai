@@ -610,13 +610,13 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     }
   }
   // New admissions only. Historical plans retain the original stage bindings.
-  async function executeReadOnlyGraph(prepared){
+  async function executePlannedGraph(prepared){
     const {runId,targetRepo,input,inputRecord,inputManifestRef}=prepared;
-    const graph=inputRecord.payload.command_plan.candidate.model_selection.work_graph;
+    const plan=inputRecord.payload.command_plan,graph=plan.candidate.model_selection.work_graph,general=plan.graph_execution==="DEVELOPMENT_V1";
     const revision=snapshotRepo(targetRepo);
     const pinned=authority.loadDurable(runId).manifest.snapshot_refs?.repository_snapshot_id;
     if(pinned&&pinned!==revision)throw Error("READ_ONLY_GRAPH_REPOSITORY_MISMATCH");
-    const graphBinding=contentHash({input:inputRecord.payload_digest,revision,route:aiCore.runtime_route_binding??null,implementation:localStageBinding({repo:targetRepo,repoSnapshotId:revision,inputDigest:inputRecord.payload_digest,workflowPolicy:"READ_ONLY_GRAPH_V1"})});
+    const graphBinding=contentHash({input:inputRecord.payload_digest,revision,route:aiCore.runtime_route_binding??null,implementation:localStageBinding({repo:targetRepo,repoSnapshotId:revision,inputDigest:inputRecord.payload_digest,workflowPolicy:plan.graph_execution})});
     const assertRevision=()=>{if(snapshotRepo(targetRepo)!==revision)throw Error("READ_ONLY_GRAPH_REPOSITORY_MISMATCH");};
     const key=task=>"graph_task_"+contentHash(task.task_id).slice(0,32);
     const bindingFor=(task,deps)=>contentHash({graphBinding,task,dependencies:deps.map(d=>contentHash(d))});
@@ -649,11 +649,34 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const all=[...new Map([...records,...inherited].map(r=>[r.evidence_id,r])).values()];
       const toolRecords=canonicalToolEvidence(tools);
       const refs=mergeEvidenceIds(evidenceIds(all),tools.map(x=>x.evidence_id));
+      if(general&&task.kind==="candidate"){
+        if(!patchService||!sandboxVerification)throw Error("GRAPH_CANDIDATE_EXECUTION_NOT_CONNECTED");
+        const source=patchPacketSource(targetRepo,task.paths);
+        const packet=makePatchPacket({runId,developmentRef:"development_"+contentHash({input:inputRecord.payload_digest,task}),repositoryRevision:revision,paths:task.paths,sourceExcerpts:source.sourceExcerpts,preconditionHashes:source.preconditionHashes,prohibitedPaths:source.prohibitedPaths,reproductionSummary:{status:"NOT_REQUESTED_NEW_DEVELOPMENT"},testInventory:verificationInventory(targetRepo).checks,evidenceRefs:refs,requirementInput:{verbatim_request:input.rawRequest,verbatim_task:task.deliverable,verbatim_context:{graph_task:task,dependency_results:deps.map(d=>d.observation?.result)},specification:null}});
+        runtimeEvidence?.write(runId,"patch_packet",packet);
+        const out=await callReadOnlyRole("patch_engineer",{system:"Generate the isolated candidate for the new development or feature requirements; no reproduced bug is required. Follow the exact selected paths and existing public contract. Produce candidate-only operations; never apply, deploy or publish. Preserve existing test oracle. Do not claim a test has executed.",user:JSON.stringify({patch_packet:packet})},runtime,{baseEvidenceIds:refs,registeredEvidence:runtime?[...all,...toolRecords]:[],runId});
+        const value=roleOutput(out,"patch_engineer");
+        assertRevision();
+        assertPatchRequirements(packet,{operations:value.operations,repositoryRevision:revision,sourceHashes:patchPacketSource(targetRepo,task.paths).preconditionHashes,availableEvidenceIds:refs});
+        const candidate=patchService.create({repo:targetRepo,selectedPaths:task.paths,task:input.rawRequest,result:value,patchPacket:packet,stage:"personal-development-graph"});
+        const proof=registerEvidenceList("LOCAL_RUNTIME",[{kind:"isolated_candidate_change",value:failedCandidateEvidence(candidate).value}]);
+        return {result:{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,files:candidate.files,patch_applied:false},records:proof,tool_evidence:toolEvidenceRecords(out),evidence_refs:mergeEvidenceIds(refs,evidenceIds(proof))};
+      }
+      if(general&&task.kind==="verification"){
+        const receipt=[...ancestors.values()].map(x=>x.result).find(x=>x?.candidate_id&&x?.candidate_hash&&!x?.verification);
+        if(!receipt||!patchService||!sandboxVerification)throw Error("GRAPH_VERIFICATION_CANDIDATE_REQUIRED");
+        const candidate=patchService.load(receipt.candidate_id);
+        if(candidate.candidate_hash!==receipt.candidate_hash||candidate.repo!==targetRepo||candidate.requirement_binding?.payload?.run_id!==runId)throw Error("GRAPH_CANDIDATE_BINDING_MISMATCH");
+        const verification=await verifyCandidateBeforeApproval(runId,candidate);
+        assertRevision();
+        const proof=registerEvidenceList("LOCAL_RUNTIME",(verification.checks||[]).map(reviewableVerificationCheck));
+        return {result:{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,verification:{status:verification.status,checks:(verification.checks||[]).map(reviewableVerificationCheck)},patch_applied:false},records:proof,tool_evidence:[],evidence_refs:mergeEvidenceIds(refs,evidenceIds(proof))};
+      }
       const systems={
         code_scout:"Code Scout. Inspect actual repository source, return relevant_files, call_path, contract_mismatch, excluded_files, unknowns and evidence-backed facts. JSON only.",
         causal_scout:CAUSAL_SCOUT_OUTPUT_POLICY,
         researcher:"Researcher. Return JSON only: research_status, answer, evidence_refs, rejected_source_refs, contradictions, bound_version. SUPPORTED requires actual evidence. Use admitted tools for missing sources.",
-        local_reviewer:"Local Reviewer. Independently review the assigned read-only deliverable against the original request and actual evidence. Return verdict PASS, FAIL or INSUFFICIENT_EVIDENCE, decision DONE, BLOCKED or INSUFFICIENT_EVIDENCE, and claims with evidence IDs. Do not claim mutations or tests."
+        local_reviewer:general?"Local Reviewer. Independently review the exact candidate change and actual executed Sandbox checks against the original requirements. A green check does not prove untested requirements. Cite actual candidate and test evidence IDs; report unknowns. Return verdict PASS, FAIL or INSUFFICIENT_EVIDENCE, decision DONE, BLOCKED or INSUFFICIENT_EVIDENCE, claims array. Never apply.":"Local Reviewer. Independently review the assigned read-only deliverable against the original request and actual evidence. Return verdict PASS, FAIL or INSUFFICIENT_EVIDENCE, decision DONE, BLOCKED or INSUFFICIENT_EVIDENCE, and claims with evidence IDs. Do not claim mutations or tests."
       };
       let out;
       try{out=await callReadOnlyRole(task.role,{system:systems[task.role]+" Work only on the assigned task and its dependencies. Dependency model outputs are not evidence. Never apply or mutate.",user:JSON.stringify({raw_request:input.rawRequest,assigned_task:task,dependencies:deps.map(d=>d.observation?.result),initial_scope:initial.scope,evidence:evidencePromptView(all),tool_evidence:downstreamToolEvidenceView(tools,Boolean(runtime))})},runtime,{baseEvidenceIds:refs,registeredEvidence:runtime?[...all,...toolRecords]:[],runId});}
@@ -668,13 +691,16 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const evidenceGap=results.some(r=>r.status!=="RESULT")||research.some(r=>r.research_status!=="SUPPORTED")||reviews.some(r=>r.verdict!=="PASS");
     const result={schema:"debugai.read-only-research/v1",run_id:runId,state:"READ_ONLY_GRAPH_RESULT",selected_roles:inputRecord.payload.research_roles,mission_complete:false,patch_applied:false,diagnosis_performed:false,review_performed:reviews.length>0,scouts:all.filter(r=>r.task.role.endsWith("_scout")).map(r=>r.result),research:research.at(-1)||null,...(reviews.length?{local_review:reviews.at(-1)}:{}),evidence_gap:evidenceGap,evidence_status:evidenceGap?"GRAPH_EVIDENCE_INCOMPLETE":"GRAPH_RESULTS_OBSERVED",evidence_refs:mergeEvidenceIds(...settled.map(r=>r.observation.evidence_refs)),graph_results:results.map(r=>({task_id:r.task_id,status:r.status,...(r.code?{code:r.code}:{}),...(r.observation?{result:r.observation.result,evidence_refs:r.observation.evidence_refs}:{})}))};
     const pending=results.some(r=>r.status==="DISPATCHED");
-    const stage=await saveStage(runId,"read_only_research_result",{...result,pending_reconciliation:pending},WorkflowStepId.FINAL_ANALYSIS);
-    runtimeEvidence?.write(runId,"read_only_research_result",stage.payload);
+    const candidate=all.find(r=>r.task.kind==="candidate")?.result??null,checks=all.filter(r=>r.task.kind==="verification").map(r=>r.result.verification);
+    const verified=general&&!!candidate&&results.every(r=>r.status==="RESULT")&&checks.length>0&&checks.every(v=>v.status==="FINAL_VALID"&&v.checks.length>0&&v.checks.every(c=>c.executed===true&&c.status==="PASS"&&!c.timed_out))&&reviews.length>0&&reviews.every(r=>r.verdict==="PASS"&&r.decision==="DONE"&&r.claims?.length>0);
+    const final=general?{schema:"debugai.development-graph/v1",run_id:runId,state:verified?"CANDIDATE_TESTS_AND_REVIEW_OBSERVED":"DEVELOPMENT_GRAPH_INCOMPLETE",candidate,graph_results:result.graph_results,mission_complete:false,patch_applied:false,pending_reconciliation:pending}: {...result,pending_reconciliation:pending};
+    const stage=await saveStage(runId,general?"development_graph_result":"read_only_research_result",final,WorkflowStepId.FINAL_ANALYSIS);
+    runtimeEvidence?.write(runId,general?"development_graph_result":"read_only_research_result",stage.payload);
     await setCursor(runId,WorkflowStepId.FINAL_ANALYSIS,pending?StepPhase.BLOCKED:StepPhase.DONE,{stepResultRef:stage.path,jobStatus:pending?"BLOCKED":"DONE"});
     return stage.payload;
   }
   async function executeAnalysis(prepared){
-    if(prepared.inputRecord?.payload?.command_plan?.graph_execution==="READ_ONLY_V1")return executeReadOnlyGraph(prepared);
+    if(["READ_ONLY_V1","DEVELOPMENT_V1"].includes(prepared.inputRecord?.payload?.command_plan?.graph_execution))return executePlannedGraph(prepared);
     const {runId,resuming,targetRepo,input,inputRecord,inputManifestRef}=prepared,{rawRequest,failure,localEvidence}=input;
     const researchRoles=normalizeResearchRoles(inputRecord?.payload?.research_roles,inputRecord?.payload?.execution_profile),readOnly=researchRoles!==null;
     // The immutable command plan pins diagnosis roles; legacy runs keep their full workflow.
@@ -2120,14 +2146,14 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const {record,payload}=loadDurableAnalysisInput({authority,recordPath:ref});
     if(!payload.chat_origin)return null;
     if(record.run_id!==runId)throw new Error("DURABLE_CHAT_RUN_MISMATCH");
-    return {execution_stage:payload.command_plan?.graph_execution==="READ_ONLY_V1"?"READ_ONLY_GRAPH":payload.research_roles?.length===1&&payload.research_roles[0]==="local_reviewer"?"READ_ONLY_VERIFICATION":payload.research_roles?"READ_ONLY_RESEARCH":"DIAGNOSIS",execution_profile:payload.execution_profile??null,command_mode:payload.command_mode??null,input_digest:record.payload_digest,selected_roles:payload.command_plan?.resolved_roles??payload.command_plan?.candidate?.model_selection?.roles??payload.research_roles??null,...(payload.command_plan&&Object.hasOwn(payload.command_plan,"planning_weight_identity")?{planning_weight_identity:payload.command_plan.planning_weight_identity}:{})};
+    return {execution_stage:payload.command_plan?.graph_execution==="DEVELOPMENT_V1"?"DEVELOPMENT_GRAPH":payload.command_plan?.graph_execution==="READ_ONLY_V1"?"READ_ONLY_GRAPH":payload.research_roles?.length===1&&payload.research_roles[0]==="local_reviewer"?"READ_ONLY_VERIFICATION":payload.research_roles?"READ_ONLY_RESEARCH":"DIAGNOSIS",execution_profile:payload.execution_profile??null,command_mode:payload.command_mode??null,input_digest:record.payload_digest,selected_roles:payload.command_plan?.resolved_roles??payload.command_plan?.candidate?.model_selection?.roles??payload.research_roles??null,...(payload.command_plan&&Object.hasOwn(payload.command_plan,"planning_weight_identity")?{planning_weight_identity:payload.command_plan.planning_weight_identity}:{})};
   }
   function publicAutoProcessing(runId){
     const value=loadStageRef(runId,"auto_teacher_processing")?.payload;if(!value)return {};
     const {guidance,...result}=value.result||{};
     return {...value,result};
   }
-  function status(runId){if(!authority)throw new Error("RUN_AUTHORITY_REQUIRED");const run=authority.load(runId),durable=durableStatus(runId),auto=durable?autoAssessment(runId):null,research=durable?loadStageRef(runId,"read_only_research_result")?.payload:null,chatBinding=durable?chatExecutionBinding(runId):null,chatPatch=chatBinding?chatPatchStatus(runId):null;return{schema:"debugai.run-status/v1",run_id:run.run_id,state:run.state,project_id:run.project_id,project_dir:run.project_dir,created_at:run.created_at,updated_at:run.updated_at,durable,...(auto?{auto_assessment:{...auto,...(loadStageRef(runId,"auto_teacher_need")?.payload?{teacher_need:{...loadStageRef(runId,"auto_teacher_need").payload,...publicAutoProcessing(runId),recovery_result:loadStageRef(runId,"auto_teacher_recovery_result")?.payload??null}}:{})}}:{}),...(research?{read_only_research:research}:{}),...(chatBinding?.execution_stage==="READ_ONLY_VERIFICATION"?{read_only_verification:loadStageRef(runId,"read_only_verification_result")?.payload??null}:{}),...(chatBinding?{chat_execution:{...chatBinding,...(chatPatch?{patch_continuation:chatPatch}:{})}}:{})};}
+  function status(runId){if(!authority)throw new Error("RUN_AUTHORITY_REQUIRED");const run=authority.load(runId),durable=durableStatus(runId),auto=durable?autoAssessment(runId):null,research=durable?loadStageRef(runId,"read_only_research_result")?.payload:null,chatBinding=durable?chatExecutionBinding(runId):null,chatPatch=chatBinding?chatPatchStatus(runId):null;return{schema:"debugai.run-status/v1",run_id:run.run_id,state:run.state,project_id:run.project_id,project_dir:run.project_dir,created_at:run.created_at,updated_at:run.updated_at,durable,...(auto?{auto_assessment:{...auto,...(loadStageRef(runId,"auto_teacher_need")?.payload?{teacher_need:{...loadStageRef(runId,"auto_teacher_need").payload,...publicAutoProcessing(runId),recovery_result:loadStageRef(runId,"auto_teacher_recovery_result")?.payload??null}}:{})}}:{}),...(research?{read_only_research:research}:{}),...(chatBinding?.execution_stage==="DEVELOPMENT_GRAPH"?{development_graph:loadStageRef(runId,"development_graph_result")?.payload??null}:{}),...(chatBinding?.execution_stage==="READ_ONLY_VERIFICATION"?{read_only_verification:loadStageRef(runId,"read_only_verification_result")?.payload??null}:{}),...(chatBinding?{chat_execution:{...chatBinding,...(chatPatch?{patch_continuation:chatPatch}:{})}}:{})};}
   function inspect(runId){const run=status(runId),durable=run.durable;if(!runtimeEvidence)return{schema:"debugai.run-inspection/v1",run,durable,artifacts:{}};const records=runtimeEvidence.list(runId,{types:["analysis","workflow_progress","ai_invocation","tool_invocation","execution_failure","stage_reuse","patch_packet","patch_candidate","candidate_verification","verification","server_command","refix_attempt","refix_analysis","refix_failure","refix_escalation","review_packet","completion_gate","codegen_benchmark"],limit:16}),artifacts={};for(const record of records)if(!artifacts[record.type])artifacts[record.type]=record;if([WorkflowStepId.CODE_SCOUT,WorkflowStepId.CAUSAL_SCOUT].includes(durable?.workflow_cursor?.step_id)){const cursor=durable.workflow_cursor,progress=runtimeEvidence.list(runId,{types:["workflow_progress"],limit:16}).find(record=>record.payload?.step===cursor.step_id&&record.payload?.phase===cursor.step_phase);if(progress)artifacts.workflow_progress=progress;}return{schema:"debugai.run-inspection/v1",run,durable,artifacts};}
   function normalizeCodegenBenchmarkInput(input={}){
     if(!authority)throw new Error("RUN_AUTHORITY_REQUIRED");

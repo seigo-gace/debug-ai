@@ -41,6 +41,7 @@ function makeRequirementContract(input,payload){
 function assertPatchPacket(packet){
   if(!packet||!["debugai.patch-packet/v1","debugai.patch-packet/v2"].includes(packet.schema)||!packet.payload)throw new Error("PATCH_PACKET_SCHEMA_INVALID");
   if(contentHash({schema:packet.schema,payload:packet.payload})!==packet.packet_digest)throw new Error("PATCH_PACKET_DIGEST_MISMATCH");
+  if(packet.payload.basis_kind==="DEVELOPMENT_PLAN"&&(!packet.payload.development_ref||Object.hasOwn(packet.payload,"diagnosis_ref")))throw new Error("PATCH_PACKET_BASIS_CONFLICT");
   const contract=packet.payload.requirement_contract;
   if(packet.schema==="debugai.patch-packet/v1"){if(contract!==undefined)throw new Error("PATCH_PACKET_VERSION_MISMATCH");return true;}
   if(!contract)throw new Error("REQUIREMENT_CONTRACT_REQUIRED");
@@ -58,10 +59,10 @@ function assertPatchRequirements(packet,{operations=[],repositoryRevision=null,s
   return true;
 }
 
-function makePatchPacket({runId,diagnosisRef,repositoryRevision,paths=[],sourceExcerpts=[],preconditionHashes={},reproductionSummary={},testInventory=[],invariants=[],prohibitedPaths=[],evidenceRefs=[],requirementInput=undefined,previousPatchPacket=null}={}){
+function makePatchPacket({runId,diagnosisRef,developmentRef=null,repositoryRevision,paths=[],sourceExcerpts=[],preconditionHashes={},reproductionSummary={},testInventory=[],invariants=[],prohibitedPaths=[],evidenceRefs=[],requirementInput=undefined,previousPatchPacket=null}={}){
   const payload={
     run_id:nonEmpty(runId,"PATCH_PACKET_RUN_ID"),
-    diagnosis_ref:nonEmpty(diagnosisRef,"PATCH_PACKET_DIAGNOSIS_REF"),
+    ...(developmentRef===null?{diagnosis_ref:nonEmpty(diagnosisRef,"PATCH_PACKET_DIAGNOSIS_REF")}:{development_ref:nonEmpty(developmentRef,"PATCH_PACKET_DEVELOPMENT_REF"),basis_kind:"DEVELOPMENT_PLAN"}),
     repository_revision:nonEmpty(repositoryRevision,"PATCH_PACKET_REPOSITORY_REVISION"),
     paths:Object.freeze(uniqueStrings(paths)),
     source_excerpts:Object.freeze(Array.isArray(sourceExcerpts)?sourceExcerpts.map(item=>Object.freeze({...object(item)})):[]),
@@ -72,6 +73,7 @@ function makePatchPacket({runId,diagnosisRef,repositoryRevision,paths=[],sourceE
     prohibited_paths:Object.freeze(uniqueStrings(prohibitedPaths)),
     evidence_refs:Object.freeze(uniqueStrings(evidenceRefs))
   };
+  if(developmentRef!==null&&diagnosisRef!==undefined&&diagnosisRef!==null)throw new Error("PATCH_PACKET_BASIS_CONFLICT");
   if(payload.paths.length===0)throw new Error("PATCH_PACKET_PATHS_REQUIRED");
   for(const selectedPath of payload.paths){
     const rel=path.posix.normalize(selectedPath.replace(/\\/g,"/"));
