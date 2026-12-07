@@ -64,5 +64,7 @@ test("actual prompt view uses one traversal at both context pressure levels",()=
    assert.equal(view.compressed_history.historical_total,4);
    assert.equal(view.compressed_history.retained_refs.length,4);
    assert.ok(view.evidence_window.items.length>=5);
+   assert.equal(view.registered_tool_evidence_ids.length,9);
+   assert.equal(new Set(view.registered_tool_evidence_ids).size,9);
  }
 });

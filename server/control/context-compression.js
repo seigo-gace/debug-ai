@@ -107,13 +107,13 @@ function compressedHistorySummary(observations,options={}){
 // All three prompt views derive from one invocation-local observation snapshot.
 // Required evidence and default compressed history must remain independent of
 // the expanded detail window; the canonical durable observations are unchanged.
-function observationHistoryView(observations,{recentFull=CONTEXT_COMPRESSION_POLICY.recent_tool_results_full}={}){
+function observationHistoryView(observations,{recentFull=CONTEXT_COMPRESSION_POLICY.recent_tool_results_full,includeAllEntries=false}={}){
   assertRecentFull(recentFull);
   const entries=flattenObservations(observations);
   const requiredFull=CONTEXT_COMPRESSION_POLICY.recent_tool_results_full;
   const required=partitionEntries(entries,requiredFull,CONTEXT_COMPRESSION_POLICY.retained_historical_refs);
   const recent=recentFull===requiredFull?required.recent:Object.freeze(entries.slice(-recentFull));
-  return Object.freeze({recent,requiredRecent:required.recent,compressedHistory:summaryFromPartition(required)});
+  return Object.freeze({recent,requiredRecent:required.recent,compressedHistory:summaryFromPartition(required),...(includeAllEntries?{allEntries:Object.freeze(entries)}:{})});
 }
 
 module.exports={CONTEXT_COMPRESSION_POLICY,finiteNumber,shouldCompactFromTelemetry,compactScalar,structuralHints,flattenObservations,compactHistoricalResult,partitionToolHistory,compressedHistorySummary,observationHistoryView};

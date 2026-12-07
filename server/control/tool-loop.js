@@ -56,7 +56,7 @@ async function callHook(hooks,name,payload){const fn=hooks?.[name];if(typeof fn!
 function observationPromptView(observations,{telemetry=null,contextLimitTokens=null}={}){
   const autoCompact=shouldCompactFromTelemetry(telemetry,{contextLimitTokens});
   const detailLimit=autoCompact?CONTEXT_COMPRESSION_POLICY.recent_tool_results_full:TOOL_OBSERVATION_MAX_ITEMS;
-  const history=observationHistoryView(observations,{recentFull:detailLimit});
+  const history=observationHistoryView(observations,{recentFull:detailLimit,includeAllEntries:true});
   const projections=[],toolErrors=[];
   for(const entry of history.recent){
     const result=entry?.result,tool=String(entry?.tool||"");
@@ -68,7 +68,7 @@ function observationPromptView(observations,{telemetry=null,contextLimitTokens=n
   }
   const requiredEvidenceIds=history.requiredRecent.map(entry=>entry?.result).filter(result=>result?.status==="OK").map(result=>String(result.evidence_id||"")).filter(Boolean);
   const evidenceWindow=buildActiveEvidenceWindow(projections,{requiredEvidenceIds,maxItems:TOOL_OBSERVATION_MAX_ITEMS,maxChars:TOOL_OBSERVATION_MAX_CHARS});
-  return Object.freeze({schema:"debugai.tool-observation-window/v2",evidence_window:evidenceWindow,compressed_history:history.compressedHistory,registered_tool_evidence_ids:Object.freeze(collectEvidenceIds(observations)),tool_errors:Object.freeze(toolErrors)});
+  return Object.freeze({schema:"debugai.tool-observation-window/v2",evidence_window:evidenceWindow,compressed_history:history.compressedHistory,registered_tool_evidence_ids:Object.freeze(collectEvidenceIds([{results:history.allEntries.map(entry=>entry.item)}])),tool_errors:Object.freeze(toolErrors)});
 }
 function withObservations(baseUser,observations,options={}){return observations.length?`${baseUser}${TOOL_OBSERVATION_MARKER}${JSON.stringify(observationPromptView(observations,options))}`:baseUser;}
 function numericTelemetry(value){return typeof value==="number"&&Number.isFinite(value)?value:null;}
