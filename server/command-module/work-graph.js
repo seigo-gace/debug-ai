@@ -1,0 +1,33 @@
+"use strict";
+// A plan contract only: the existing Workflow remains the execution owner.
+const KINDS=Object.freeze(["research","design","diagnosis","candidate","verification","review","tool"]);
+const FIELDS=["task_id","kind","role","depends_on","paths","deliverable","verification","acceptance_ids"];
+const id=v=>typeof v==="string"&&/^[A-Za-z0-9_-]+$/.test(v);
+const nonempty=v=>typeof v==="string"&&Boolean(v.trim());
+const uniqueStrings=(v,check=nonempty)=>Array.isArray(v)&&v.every(check)&&new Set(v).size===v.length;
+const safePath=v=>nonempty(v)&&!v.startsWith("/")&&!v.includes("\\")&&!v.includes("\0")&&!v.split("/").some(p=>p===".."||p==="."||p==="");
+function fail(code){throw Object.assign(new Error(code),{code});}
+function validateWorkGraph(graph,roles,disposition){
+  if(!Array.isArray(graph)||(disposition==="PLAN"&&!graph.length))fail("PERSONAL_WORK_GRAPH_INVALID");
+  const byId=new Map();
+  for(const t of graph){
+    if(!t||typeof t!=="object"||Array.isArray(t)||Object.keys(t).sort().join("|")!==[...FIELDS].sort().join("|")||!id(t.task_id)||byId.has(t.task_id)||!KINDS.includes(t.kind)||!(roles.includes(t.role)||t.role==="tool")||!uniqueStrings(t.depends_on,id)||!uniqueStrings(t.paths,safePath)||!nonempty(t.deliverable)||!nonempty(t.verification)||!uniqueStrings(t.acceptance_ids,id)||!t.acceptance_ids.length)fail("PERSONAL_WORK_TASK_INVALID");
+    if((t.kind==="candidate"&&t.role!=="patch_engineer")||(t.kind==="diagnosis"&&t.role!=="diagnoser")||(t.kind==="review"&&t.role!=="local_reviewer"))fail("PERSONAL_WORK_TASK_ROLE_MISMATCH");
+    byId.set(t.task_id,t);
+  }
+  const ready=[];const counts=new Map();const dependents=new Map();
+  for(const t of graph){counts.set(t.task_id,t.depends_on.length);if(!t.depends_on.length)ready.push(t.task_id);for(const dep of t.depends_on){if(!byId.has(dep))fail("PERSONAL_WORK_DEPENDENCY_UNKNOWN");if(!dependents.has(dep))dependents.set(dep,[]);dependents.get(dep).push(t.task_id);}}
+  let visited=0;while(ready.length){const current=ready.pop();visited++;for(const next of dependents.get(current)||[]){const count=counts.get(next)-1;counts.set(next,count);if(count===0)ready.push(next);}}
+  if(visited!==graph.length)fail("PERSONAL_WORK_DEPENDENCY_CYCLE");
+  return graph;
+}
+function workGraphSchema(roleIds){
+  const str={type:"string"},strings={type:"array",items:str};
+  return {type:"array",items:{type:"object",properties:{task_id:str,kind:{type:"string",enum:[...KINDS]},role:{type:"string",enum:[...roleIds,"tool"]},depends_on:strings,paths:strings,deliverable:str,verification:str,acceptance_ids:strings},required:[...FIELDS],additionalProperties:false}};
+}
+// Historical plans did not have a graph. Keep their replay contract unchanged.
+function permitsReadOnlyResearch(decision){
+  const graph=decision?.model_selection?.work_graph;
+  return graph===undefined||graph.every(t=>t.kind==="research"||t.kind==="review"||t.kind==="verification"&&t.role==="local_reviewer");
+}
+module.exports={validateWorkGraph,workGraphSchema,permitsReadOnlyResearch};
