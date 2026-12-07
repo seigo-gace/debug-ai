@@ -259,3 +259,18 @@ test("diagnoser final-round status correction preserves tool and deadline bounda
   assert.equal(tool.calls.length,2);
  }finally{f.cleanup();}
 });
+
+test("final synthesis advertises no tools and registers observed evidence when either budget is spent",async()=>{
+ for(const [rounds,calls] of [[1,8],[3,1]]){
+  const f=fixture();try{
+   const base=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});let executed=0,id=null;const prompts=[];
+   const runtime={...base,execute:async input=>{executed++;const v=await base.execute(input);id=v.evidence_id;return v;}};
+   const aiCore={call:async(role,opts)=>{prompts.push(opts);if(prompts.length===1)return{content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"}}]})};return{content:JSON.stringify({claims:[{type:"FACT",statement:"alpha is defined in a.js",evidence_refs:[id]}],decision:"HANDOFF"})};}};
+   const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:"inspect alpha",toolRuntime:runtime,maxToolRounds:rounds,maxToolCalls:calls,strictEvidenceRefs:true});
+   assert.equal(executed,1);assert.equal(prompts.length,2);assert.equal(prompts[1].toolBudgetFinalRound,true);
+   assert.match(prompts[1].system,/RUNTIME_TOOLS=NONE\. FINAL_OUTPUT_REQUIRED/);assert.doesNotMatch(prompts[1].system,/tool_requests:\[/);
+   assert.ok(prompts[1].system.includes("REGISTERED_EVIDENCE_IDS="+id));assert.ok(out.tool_loop.evidence_ids.includes(id));
+   assert.equal(prompts[0].deadlineAt,prompts[1].deadlineAt);
+  }finally{f.cleanup();}
+ }
+});

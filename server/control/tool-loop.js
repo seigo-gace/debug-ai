@@ -148,7 +148,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     if(!evidenceContext||typeof toolRuntime.addEvidenceToContext!=="function")throw new Error("ROLE_REGISTERED_EVIDENCE_CONTEXT_UNAVAILABLE");
     toolRuntime.addEvidenceToContext(evidenceContext,registeredEvidence,{allowedEvidenceIds:baseEvidenceIds});
   }
-  const selected=availableForSelection(role,toolRuntime,user),protocol=toolProtocol(selected.tools),deadlineAt=Date.now()+(budget.tool_loop_wall_ms||budget.turn_timeout_ms),progress=createProgressController({maxNoProgressRounds:2,initialState:resume.progress,requireQualifiedProgress:progressQualification!==null,verifyQualifiedProgress:progressQualification?.verify||null,qualificationBinding:progressQualification?.binding??null});
+  const selected=availableForSelection(role,toolRuntime,user),deadlineAt=Date.now()+(budget.tool_loop_wall_ms||budget.turn_timeout_ms),progress=createProgressController({maxNoProgressRounds:2,initialState:resume.progress,requireQualifiedProgress:progressQualification!==null,verifyQualifiedProgress:progressQualification?.verify||null,qualificationBinding:progressQualification?.binding??null});
   const promptView=compactResearchInventory(user,role,selected,registeredEvidence,baseEvidenceIds);
   const {user:inventoryUser,...promptViewMetrics}=promptView;
   const dedup=registeredEvidence.length?deduplicateRoleEvidence(inventoryUser,baseEvidenceIds):{user:inventoryUser,baseline_bytes:Buffer.byteLength(inventoryUser,"utf8"),candidate_bytes:Buffer.byteLength(inventoryUser,"utf8"),deduplicated_records:0};
@@ -163,8 +163,12 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   qualifyObservations();
   for(let round=resume.rounds_completed;round<=rounds;round++){
     if(Date.now()>=deadlineAt)throw new Error(`ROLE_TOOL_WALL_BUDGET_EXHAUSTED:${role}`);
-    const finalRound=round===rounds;
-    const roundSystem=[system,evidencePolicy,protocol,claimRepairFeedback,promptViewMetrics.projected_records?"The initial inventory or dependency-candidate projection is incomplete. Read its parent_evidence_id with evidence.read (max_chars=12000) if omitted details are needed; never infer omitted checks, source behavior, or absence.":null].filter(Boolean).join("\n");
+    const finalRound=round===rounds||totalCalls>=calls;
+    // Freeze executable tools, but advertise no further calls when either budget is exhausted.
+    // Newly observed evidence IDs must also be admissible in the next model prompt.
+    const roundEvidencePolicy=evidenceProtocol(mergeEvidenceIds(baseEvidenceIds,collectEvidenceIds(observations)),strictEvidenceRefs);
+    const protocol=finalRound?"RUNTIME_TOOLS=NONE. FINAL_OUTPUT_REQUIRED: The tool budget is exhausted. Return the canonical final role JSON using the existing observations. Do not request tools. Report material gaps or INSUFFICIENT_EVIDENCE honestly; do not claim unobserved work.":toolProtocol(selected.tools);
+    const roundSystem=[system,roundEvidencePolicy,protocol,claimRepairFeedback,promptViewMetrics.projected_records?"The initial inventory or dependency-candidate projection is incomplete. Read its parent_evidence_id with evidence.read (max_chars=12000) if omitted details are needed; never infer omitted checks, source behavior, or absence.":null].filter(Boolean).join("\n");
     // Restore all projected evidence on the final round without restoring identical copies.
     if(finalRound&&promptViewMetrics.projected_records)currentUser=withObservations(deduplicateRoleEvidence(String(user||""),baseEvidenceIds).user,observations);
     const invoke=()=>aiCore.call(role,{system:roundSystem,user:currentUser,selectedSkillIds:selected.skillIds,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:Math.min(budget.turn_timeout_ms,Math.max(1,deadlineAt-Date.now())),excludeQueueFromDeadline:false,toolBudgetFinalRound:finalRound?true:null,...(thinkingOverride===null?{}:{thinkingOverride})});
