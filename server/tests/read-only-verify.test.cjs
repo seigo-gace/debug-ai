@@ -104,7 +104,11 @@ test("read-only R7 reviews existing hash-bound candidate and never applies it to
  const lane=createSandboxVerificationLane({jobRoot,wait:async({jobId})=>{
   const jobDir=path.join(jobRoot,"jobs",jobId),req=JSON.parse(fs.readFileSync(path.join(jobDir,"request.json"))),cwd=path.join(jobDir,"repo");
   const args=req.action==="package.test"?["--test","value.test.cjs"]:["--check","value.js"];
-  const actual=spawnSync(process.execPath,args,{cwd,encoding:"utf8"});commands++;
+  // A nested node --test must not inherit the parent runner marker: Node otherwise exits 0 without executing any tests.
+   const {NODE_TEST_CONTEXT,...env}=process.env;
+   const actual=spawnSync(process.execPath,args,{cwd,encoding:"utf8",env});commands++;
+   assert.ifError(actual.error);assert.equal(actual.signal,null);assert.ok(Number.isInteger(actual.status));
+   if(req.action==="package.test"){assert.equal(actual.status,1);assert.match(actual.stdout,/ERR_ASSERTION|AssertionError/);}
   // Real Node subprocess; mocked Sidecar transport identity for this regression.
   return {schema:"debugai.sandbox-result/v1",job_id:jobId,action:req.action,code:actual.status,pass:actual.status===0,timed_out:false,stdout:actual.stdout,stderr:actual.stderr,snapshot:req.source_snapshot,candidate_snapshot:req.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED",snapshot_qualification:"MATERIALIZED_ENTRIES_MATCH",isolation:{backend:"sidecar+landlock+seccomp"}};
  }});
@@ -117,5 +121,5 @@ test("read-only R7 reviews existing hash-bound candidate and never applies it to
  await assert.rejects(()=>workflow.verifyReadOnly({repo:f.repo,task:"review candidate",candidateRef:{...ref,candidate_hash:"0".repeat(64)}}),/REVIEW_CANDIDATE_BINDING_MISMATCH/);
  assert.equal(commands,0);
  const out=await workflow.verifyReadOnly({repo:f.repo,task:"review candidate",candidateRef:ref});
- assert.ok(reviewed);assert.equal(out.verdict,"FAIL");assert.equal(out.local_review.verdict,"FAIL");assert.equal(out.review_evidence.coverage.complete,true);assert.equal(out.candidate_ref.id,candidate.id);assert.ok(commands>=2);assert.equal(out.patch_applied,false);assert.equal(fs.readFileSync(path.join(f.repo,"value.js"),"utf8"),"module.exports=2;\n");
+ assert.ok(reviewed,`review invocation failed: ${out.local_review_error??"no reviewer receipt"}`);assert.equal(out.verdict,"FAIL");assert.equal(out.local_review.verdict,"FAIL");assert.equal(out.review_evidence.coverage.complete,true);assert.equal(out.candidate_ref.id,candidate.id);assert.ok(commands>=2);assert.equal(out.patch_applied,false);assert.equal(fs.readFileSync(path.join(f.repo,"value.js"),"utf8"),"module.exports=2;\n");
 });
