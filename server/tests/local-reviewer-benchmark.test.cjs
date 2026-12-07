@@ -126,3 +126,16 @@ test("personal corpus CLI selects the existing explicit local physical model con
  assert.throws(()=>createPersonalReviewerBenchmarkAdapter({env:{...env,DEBUG_AI_CORE_CONTEXT_TOKENS:"unknown"},createAdapter}),/REVIEW_PERSONAL_CONTEXT_REQUIRED/);
  assert.equal(calls,1);
 });
+
+test("review input distinguishes the desired contract from observed candidate source",async()=>{
+ const {executeCorpusReviewCases}=require("../control/local-reviewer-benchmark.js");
+ const c=executeCorpusReviewCases("L1-02").find(x=>x.variant==="false_green");
+ const out=await runLocalReviewerBenchmark({fixture:c.fixture,aiCore:{call:async(role,opts)=>{
+  const input=JSON.parse(opts.user);assert.equal(input.requirement_input.raw_request,c.fixture.candidate.contract);
+  const source=input.verification_evidence.find(x=>x.payload.kind==="observed_candidate_source");
+  assert.deepEqual(source.payload.value.files,c.fixture.candidate.files);assert.equal(Object.hasOwn(source.payload.value,"contract"),false);
+  const failed=input.verification_evidence.find(x=>x.payload.status==="FAIL");
+  return {content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Actual holdout failed",evidence_refs:[failed.evidence_id]}]})};
+ }}});
+ assert.equal(out.review.verdict,"FAIL");
+});
