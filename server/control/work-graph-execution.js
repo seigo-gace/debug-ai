@@ -2,6 +2,15 @@
 // Generic action/observation loop. The owning Workflow supplies the graph,
 // durable observation port, admitted execution port and effect policy.
 // No extra scheduler, provider, state database or completion authority.
+// Preserve registered validation failure categories even for ordinary Error
+// objects. Do not expose arbitrary exception messages, paths or model output.
+const FAILURE_CATEGORY=/^(?:PATCH_(?:OPERATION(?:S)?_[A-Z_]+|REPLACE_[A-Z_]+|CREATE_[A-Z_]+|WRITE_[A-Z_]+|DELETE_[A-Z_]+|PATH_[A-Z_]+|PROTECTED_PATH|SYMLINK_ESCAPE|TARGET_NOT_FILE|BINARY_TARGET|REQUEST_HASH_INVALID|STAGE_REQUIRED|CANDIDATE_[A-Z_]+|PRECONDITION_CHANGED|PACKET_[A-Z_]+)|REQUIREMENT_[A-Z_]+|ROLE_(?:OUTPUT|CLAIM|SEMANTIC|COMPLETION)_[A-Z_]+|GRAPH_[A-Z_]+|CODE_SCOUT_[A-Z_]+)$/;
+function taskFailureCode(error){
+  const explicit=typeof error?.code==="string"?error.code.split(":")[0]:"";
+  if(/^[A-Z][A-Z0-9_]{0,79}$/.test(explicit))return explicit;
+  const category=typeof error?.message==="string"?error.message.split(":")[0]:"";
+  return category.length<=80&&FAILURE_CATEGORY.test(category)?category:"TASK_EXECUTION_FAILED";
+}
 async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency=2}){
   if(!Array.isArray(graph)||typeof load!=="function"||typeof save!=="function"||typeof dispatch!=="function"||typeof bindingFor!=="function"||!Number.isSafeInteger(concurrency)||concurrency<1)throw Error("WORK_GRAPH_PORT_INVALID");
   const byId=new Map(graph.map(t=>[t.task_id,t]));
@@ -35,7 +44,7 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
         // Execution with unknown effect is not a confirmed failure. The
         // adapter must reconcile it by the original identity before replay.
         if(error?.outcome_unknown===true)return;
-        await persist(task,{status:"FAILED",binding,code:String(error?.code||"TASK_EXECUTION_FAILED").split(":")[0]});return;
+        await persist(task,{status:"FAILED",binding,code:taskFailureCode(error)});return;
       }
       await persist(task,{status:"RESULT",binding,observation});
     })().catch(error=>{fatal??=error;}).finally(()=>active.delete(task.task_id));

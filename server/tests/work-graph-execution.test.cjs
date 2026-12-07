@@ -57,3 +57,10 @@ test("general graph connects candidate and actual verification without manufactu
  assert.equal(packet.payload.basis_kind,"DEVELOPMENT_PLAN");assert.equal(packet.payload.diagnosis_ref,undefined);assert.equal(assertPatchPacket(packet),true);
  assert.throws(()=>makePatchPacket({runId:"run",developmentRef:"plan",diagnosisRef:"fake",repositoryRevision:"revision",paths:["src/new.cjs"]}),/BASIS_CONFLICT/);
 });
+
+
+test("graph retains known plain candidate validation failures but not arbitrary messages",async()=>{
+ const graph=[task("candidate"),task("independent"),task("verify",["candidate"]),task("unknown")];
+ const out=await executeWorkGraph(fixture(graph,async t=>{if(t.task_id==="candidate")throw Error("PATCH_REPLACE_MATCH_COUNT:src/private.cjs:0");if(t.task_id==="unknown")throw Error("private free-form detail");return "ok";}));
+ assert.equal(out[0].code,"PATCH_REPLACE_MATCH_COUNT");assert.equal(out[1].status,"RESULT");assert.equal(out[2].status,"DEPENDENCY_PENDING");assert.equal(out[3].code,"TASK_EXECUTION_FAILED");assert.ok(!JSON.stringify(out).includes("private"));
+});
