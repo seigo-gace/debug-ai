@@ -330,7 +330,7 @@ test("direct Scout preserves the caller's complete contract and reuses successfu
    n++;assert.match(opts.system,/entire contract verbatim/);
    if(n===1)return{content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"},reason:"inspect source"}]})};
    if(n===2)return{content:JSON.stringify(wrong)};
-   assert.match(opts.system,/CODE_SCOUT_CONTRACT_QUOTE_REQUIRED/);return{content:JSON.stringify(correct)};
+   assert.match(opts.system,/CODE_SCOUT_CONTRACT_QUOTE_REQUIRED/);assert.match(opts.system,/RUNTIME_TOOLS=NONE/);assert.equal(opts.toolBudgetFinalRound,true);return{content:JSON.stringify(correct)};
   }};
   const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:JSON.stringify({task:{task:"inspect alpha",contract}}),toolRuntime:runtime,requireSourceRead:true,expectedContract:contract});
   assert.equal(n,3);assert.equal(out.tool_loop.total_calls,1);assert.equal(out.validated_output.contract_mismatch.expected,contract);
@@ -387,17 +387,17 @@ test("direct Scout can correct only a proven final-round contract quote without 
   const contract="Return the full value; preserve the original API; retain every required clause.";
   const wrong={relevant_files:["a.js"],call_path:["a.js:alpha"],contract_mismatch:{file:"a.js",expected:"Return the full value",observed:"function alpha(){ return b(); }"},excluded_files:[],unknowns:[]};
   const correct={...wrong,contract_mismatch:{...wrong.contract_mismatch,expected:contract}};
-  function trial(finalResult,firstResult=wrong){
+  function trial(finalResult,firstResult=wrong,maxToolRounds=1){
    const calls=[];
    const aiCore={call:async(role,opts)=>{
     calls.push(opts);
     if(calls.length===1)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"}}]})};
     if(calls.length===2)return {content:JSON.stringify(firstResult)};
     assert.equal(opts.toolBudgetFinalRound,true);assert.equal(opts.deadlineAt,calls[1].deadlineAt);
-    assert.match(opts.system,/CODE_SCOUT_CONTRACT_QUOTE_REQUIRED/);
+    assert.match(opts.system,/CODE_SCOUT_CONTRACT_QUOTE_REQUIRED/);assert.match(opts.system,/RUNTIME_TOOLS=NONE/);
     return {content:JSON.stringify(finalResult)};
    }};
-   const result=runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:JSON.stringify({task:{contract}}),toolRuntime:runtime,requireSourceRead:true,expectedContract:contract,maxToolRounds:1});
+   const result=runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:JSON.stringify({task:{contract}}),toolRuntime:runtime,requireSourceRead:true,expectedContract:contract,maxToolRounds});
    return {result,calls};
   }
   const ok=trial(correct);const out=await ok.result;
@@ -406,5 +406,9 @@ test("direct Scout can correct only a proven final-round contract quote without 
   const deleted=trial({...correct,contract_mismatch:null});await assert.rejects(deleted.result,/CODE_SCOUT_CORRECTION_MISMATCH_REQUIRED/);assert.equal(deleted.calls.length,3);
   const unproven=trial(correct,{...wrong,contract_mismatch:{...wrong.contract_mismatch,observed:"invented source"}});await assert.rejects(unproven.result,/CODE_SCOUT_CONTRACT_QUOTE_REQUIRED/);assert.equal(unproven.calls.length,2);
   const toolAgain=trial({tool_requests:[{tool:"source.read",arguments:{path:"a.js"}}]});await assert.rejects(toolAgain.result,/ROLE_TOOL_LOOP_LIVELOCK/);assert.equal(toolAgain.calls.length,3);
+  const early=trial(correct,wrong,3);const earlyOut=await early.result;assert.equal(early.calls.length,3);assert.equal(earlyOut.tool_loop.total_calls,1);assert.deepEqual(earlyOut.validated_output,correct);
+  const earlyRepeat=trial(wrong,wrong,3);await assert.rejects(earlyRepeat.result,/CODE_SCOUT_CONTRACT_QUOTE_REQUIRED/);assert.equal(earlyRepeat.calls.length,3);
+  const earlyDelete=trial({...correct,contract_mismatch:null},wrong,3);await assert.rejects(earlyDelete.result,/CODE_SCOUT_CORRECTION_MISMATCH_REQUIRED/);assert.equal(earlyDelete.calls.length,3);
+  const earlyRead=trial({tool_requests:[{tool:"source.read",arguments:{path:"a.js"}}]},wrong,3);await assert.rejects(earlyRead.result,/ROLE_TOOL_LOOP_LIVELOCK/);assert.equal(earlyRead.calls.length,3);
  }finally{f.cleanup();}
 });

@@ -194,7 +194,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   const {user:baseUser,...dedupMetrics}=dedup;
   let currentUser=withObservations(baseUser,resume.observations),totalCalls=resume.total_calls;
   const observations=resume.observations,seenToolCalls=new Set(resume.seen_tool_fingerprints),completedWorkIds=new Set(resume.completed_work_ids),completedEffectIds=new Set(resume.completed_effect_ids),llmTelemetry=[],inMemoryToolResults=new Map(),qualifiedProgressIds=new Set();
-  let capacityRetryUsed=false,claimRepairUsed=false,scoutFinalQuoteRepairUsed=false,researchAcquisitionRetryUsed=false,claimRepairFeedback=null,last=null,toolWallMs=0,toolCallsExecutedCurrent=0,toolCallsReusedCurrent=0;
+  let capacityRetryUsed=false,claimRepairUsed=false,scoutQuoteSynthesisOnly=false,researchAcquisitionRetryUsed=false,claimRepairFeedback=null,last=null,toolWallMs=0,toolCallsExecutedCurrent=0,toolCallsReusedCurrent=0;
   function qualifyObservations(){
     if(typeof progressQualification?.qualifyResult!=="function")return;
     for(const observation of observations)for(const item of observation.results||[])for(const id of progressQualification.qualifyResult({result:item.result,effectId:item.effect_id}))qualifiedProgressIds.add(id);
@@ -228,9 +228,9 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       }
     }
     if(wallExpired)throw new Error(`ROLE_TOOL_WALL_BUDGET_EXHAUSTED:${role}`);
-    const finalRound=boundary||quoteOnly;
+    const finalRound=boundary||quoteOnly||scoutQuoteSynthesisOnly;
     // Keep the common prompt prefix stable; runtime control and evidence are dynamic data.
-    const roundSystem=[system,evidencePolicy,protocol,claimRepairFeedback,promptViewMetrics.projected_records?"The initial inventory or dependency-candidate projection is incomplete. Read its parent_evidence_id with evidence.read (max_chars=12000) if omitted details are needed; never infer omitted checks, source behavior, or absence.":null].filter(Boolean).join("\n");
+    const roundSystem=[system,evidencePolicy,scoutQuoteSynthesisOnly?toolProtocol([]):protocol,claimRepairFeedback,promptViewMetrics.projected_records?"The initial inventory or dependency-candidate projection is incomplete. Read its parent_evidence_id with evidence.read (max_chars=12000) if omitted details are needed; never infer omitted checks, source behavior, or absence.":null].filter(Boolean).join("\n");
     // Restore all projected evidence on the final round without restoring identical copies.
     if(finalRound&&promptViewMetrics.projected_records)currentUser=withObservations(deduplicateRoleEvidence(String(user||""),baseEvidenceIds).user,observations);
     const invoke=()=>aiCore.call(role,{system:roundSystem,user:currentUser,selectedSkillIds:selected.skillIds,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:Math.min(budget.turn_timeout_ms,Math.max(1,deadlineAt-Date.now())),excludeQueueFromDeadline:false,toolBudgetFinalRound:finalRound?true:null,...(thinkingOverride===null?{}:{thinkingOverride})});
@@ -270,11 +270,12 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
         continue;
       }
       if(requireSourceRead&&expectedContract!==null&&validated.contract_mismatch&&validated.contract_mismatch.expected!==expectedContract){
-        // Reuse one final synthesis opportunity only when the mismatch already
-        // has actual source proof. No new reads, tool allowance or wall deadline.
-        if(finalRound){
-          if(claimRepairUsed||Date.now()>=deadlineAt||!scoutSourceProof(validated,observations))throw new Error("CODE_SCOUT_CONTRACT_QUOTE_REQUIRED");
-          claimRepairUsed=true;scoutFinalQuoteRepairUsed=true;round--;
+        // If the source quote is already observed, correct only the caller's
+        // contract quote; do not reopen the tool loop at an earlier round.
+        const observed=scoutSourceProof(validated,observations);
+        if(claimRepairUsed||Date.now()>=deadlineAt||(finalRound&&!observed))throw new Error("CODE_SCOUT_CONTRACT_QUOTE_REQUIRED");
+        if(observed){
+          claimRepairUsed=true;scoutQuoteSynthesisOnly=true;round--;
         }
         claimRepairFeedback="CODE_SCOUT_CONTRACT_QUOTE_REQUIRED: Copy the exact complete task.contract into contract_mismatch.expected. Reassess unsupported unknowns using the existing requirement and source observations. Do not repeat completed reads.";
         continue;
@@ -286,7 +287,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
         claimRepairFeedback="RESEARCH_ACQUISITION_REQUIRED: No evidence tool has been attempted. Check the original task and admitted tools. If relevant evidence can be obtained, request the exact necessary source or evidence now; otherwise retain INSUFFICIENT_EVIDENCE. An external search gap does not prohibit local source.read. Never invent evidence or use an unrelated or prohibited tool.";
         continue;
       }
-      if((quoteOnly||scoutFinalQuoteRepairUsed)&&!validated.contract_mismatch)throw new Error("CODE_SCOUT_CORRECTION_MISMATCH_REQUIRED");
+      if((quoteOnly||scoutQuoteSynthesisOnly)&&!validated.contract_mismatch)throw new Error("CODE_SCOUT_CORRECTION_MISMATCH_REQUIRED");
       if(requireSourceRead&&!scoutSourceProof(validated,observations,expectedContract)){
         if(finalRound)throw new Error("CODE_SCOUT_SOURCE_PROOF_REQUIRED");
         claimRepairFeedback="CODE_SCOUT_SOURCE_PROOF_REQUIRED: The final answer has no matching actual source.read evidence or exact observed quote. Request the missing source through the existing tool, then return the complete result; never invent an observation.";
