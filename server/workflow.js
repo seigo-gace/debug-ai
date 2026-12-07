@@ -725,7 +725,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         assertPatchRequirements(packet,{operations:value.operations,repositoryRevision:revision,sourceHashes:patchPacketSource(targetRepo,task.paths).preconditionHashes,availableEvidenceIds:refs});
         const candidate=patchService.create({repo:targetRepo,selectedPaths:task.paths,task:input.rawRequest,result:value,patchPacket:packet,stage:"personal-development-graph"});
         const proof=registerEvidenceList("LOCAL_RUNTIME",[{kind:"isolated_candidate_change",value:failedCandidateEvidence(candidate).value}]);
-        return {result:{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,files:candidate.files,patch_applied:false},patch_packet:packet,records:proof,tool_evidence:toolEvidenceRecords(out),evidence_refs:mergeEvidenceIds(refs,evidenceIds(proof))};
+        return {result:{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,files:candidate.files,patch_applied:false},patch_packet:packet,records:[...records,...proof],tool_evidence:toolEvidenceRecords(out),evidence_refs:mergeEvidenceIds(refs,evidenceIds(proof))};
       }
       if(general&&task.kind==="verification"){
         const ancestor=[...ancestors.values()].find(x=>x.result?.candidate_id&&x.result?.candidate_hash&&!x.result?.verification);
@@ -759,9 +759,9 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
               assertRevision();
               const candidate=generated.candidate,checked=generated.candidateVerification,history=generated.graph_refix_history||[];
               const priorEvidence=history.flatMap(x=>[...x.failed_checks,...(x.failed_candidate?[x.failed_candidate]:[])]);
-              const finalEvidence=[...(history.length?[failedCandidateEvidence(candidate)]:[]),...(checked.checks||[]).map(reviewableVerificationCheck)];
+              const finalEvidence=[...(history.length?[{kind:"isolated_candidate_change",value:failedCandidateEvidence(candidate).value}]:[]),...(checked.checks||[]).map(reviewableVerificationCheck)];
               const proof=registerEvidenceList("LOCAL_RUNTIME",[...priorEvidence,...finalEvidence]);
-              return {result:{initial_candidate_id:original.id,initial_candidate_hash:original.candidate_hash,candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,files:candidate.files,verification:{status:checked.status,checks:(checked.checks||[]).map(reviewableVerificationCheck)},refix_history:history,patch_applied:false},records:proof,tool_evidence:[],evidence_refs:mergeEvidenceIds(refs,evidenceIds(proof))};
+              return {result:{initial_candidate_id:original.id,initial_candidate_hash:original.candidate_hash,candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,files:candidate.files,verification:{status:checked.status,checks:(checked.checks||[]).map(reviewableVerificationCheck)},refix_history:history.map(({failed_checks,failed_candidate,...entry})=>entry),patch_applied:false},records:proof,tool_evidence:[],evidence_refs:mergeEvidenceIds(refs,evidenceIds(proof))};
             })());
           }
         }
