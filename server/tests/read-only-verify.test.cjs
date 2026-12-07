@@ -113,7 +113,8 @@ test("read-only R7 reviews existing hash-bound candidate and never applies it to
   return {schema:"debugai.sandbox-result/v1",job_id:jobId,action:req.action,code:actual.status,pass:actual.status===0,timed_out:false,stdout:actual.stdout,stderr:actual.stderr,snapshot:req.source_snapshot,candidate_snapshot:req.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED",snapshot_qualification:"MATERIALIZED_ENTRIES_MATCH",isolation:{backend:"sidecar+landlock+seccomp"}};
  }});
  const workflow=createWorkflow({repoPolicy,patchService,sandboxVerification:lane,aiCore:{call:async(_role,options)=>{
-  const evidence=JSON.parse(options.user).verification_evidence,change=evidence.find(x=>x.payload?.kind==="isolated_candidate_change"),scope=evidence.find(x=>x.payload?.kind==="file_change_scope"),failed=evidence.find(x=>x.payload?.status==="FAIL");
+  const packet=JSON.parse(options.user),evidence=packet.verification_evidence,change=evidence.find(x=>x.payload?.kind==="isolated_candidate_change"),scope=evidence.find(x=>x.payload?.kind==="file_change_scope"),failed=evidence.find(x=>x.payload?.status==="FAIL");
+  assert.deepEqual(packet.requirement_input,{raw_request:scope.payload.value.task,evidence_id:scope.evidence_id});assert.equal(packet.review_reference_index[0].evidence_id,scope.evidence_id);assert.match(options.system,/historical candidate requirement_contract may be null/);
   assert.equal(change.payload.value.candidate_id,candidate.id);assert.equal(change.payload.value.candidate_hash,candidate.candidate_hash);assert.match(change.payload.value.diff,/module.exports=3/);assert.ok(failed);reviewed=true;
   return {content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"The actual candidate fails the existing unit test.",evidence_refs:[change.evidence_id,scope.evidence_id,failed.evidence_id]}]})};
  }}});
