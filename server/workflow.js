@@ -1421,7 +1421,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     runtimeEvidence?.write(runId,"candidate_verification",result);
     return result;
   }
-  async function prepareReadOnlyPatchCandidate({runId,system,input,toolRuntime,baseEvidenceIds,registeredEvidence=[],targetRepo,selectedPaths,task,patchPacket,stage,persist=true,previousCandidateId=null,graphRepair=false}){
+  async function prepareReadOnlyPatchCandidate({runId,system,input,toolRuntime,baseEvidenceIds,registeredEvidence=[],targetRepo,selectedPaths,task,patchPacket,stage,persist=true,previousCandidateId=null,graphRepair=false,availableEvidenceIds=()=>baseEvidenceIds}){
     const priorTools=new Map();
     const prepared=await prepareGraphCandidate({
       maxCorrections:MAX_AUTOMATIC_REFIX_ATTEMPTS,
@@ -1434,7 +1434,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       prepare:out=>{
         const result=roleOutput(out,"patch_engineer");
         if(graphRepair&&Array.isArray(result.operations)&&result.operations.some(op=>!selectedPaths.includes(op?.path)))throw Error("GRAPH_CANDIDATE_SCOPE_INVALID");
-        assertPatchRequirements(patchPacket,{operations:result.operations||[],repositoryRevision:snapshotRepo(targetRepo),sourceHashes:patchPacketSource(targetRepo,selectedPaths).preconditionHashes,availableEvidenceIds:baseEvidenceIds});
+        assertPatchRequirements(patchPacket,{operations:result.operations||[],repositoryRevision:snapshotRepo(targetRepo),sourceHashes:patchPacketSource(targetRepo,selectedPaths).preconditionHashes,availableEvidenceIds:availableEvidenceIds()});
         return patchService.create({repo:targetRepo,selectedPaths,task,result,patchPacket,persist:false,stage});
       },
       observeRejected:entry=>runtimeEvidence?.write(runId,"candidate_preflight_rejected",{...entry,...(previousCandidateId?{previous_candidate_id:previousCandidateId}:{})})
@@ -1486,14 +1486,14 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     }else{
       const system="Patch Engineer. Candidate only. Read the original task and context from patch_packet.payload.requirement_contract.input. Prefer existing standard library or repository functions to custom code. Check every explicit requirement. Trace normal and error paths through callers and callees: if a mutation becomes a returned value, verify callers actually consume it and repeated operations preserve state. If prior code failed, change the failing behavior, not metadata. Preserve the requirement contract; missing fields and semantic verification remain UNKNOWN. Never apply. JSON only.",input=patchCandidatePrompt(patchPacket,analysis.diagnosis);
       if(typeof patchService?.persistCandidate==="function"){
-        const prepared=await prepareReadOnlyPatchCandidate({runId,system,input,toolRuntime:patchToolRuntime,baseEvidenceIds:refs,targetRepo,selectedPaths,task,patchPacket,stage,persist});
+        const prepared=await prepareReadOnlyPatchCandidate({runId,system,input,toolRuntime:patchToolRuntime,baseEvidenceIds:refs,targetRepo,selectedPaths,task,patchPacket,stage,persist,availableEvidenceIds:()=>patchPacketEvidenceRefs(analysis)});
         out=prepared.output;preparedCandidate=prepared.candidate;
       }else out=await callReadOnlyRole("patch_engineer",{system,user:JSON.stringify(input)},patchToolRuntime,{baseEvidenceIds:refs,strictEvidenceRefs:true,runId});
     }
     let candidate=preparedCandidate;
     if(candidate===null){
       const candidateResult=roleOutput(out,"patch_engineer");
-      assertPatchRequirements(patchPacket,{operations:candidateResult.operations||[],repositoryRevision:snapshotRepo(targetRepo),sourceHashes:patchPacketSource(targetRepo,selectedPaths).preconditionHashes,availableEvidenceIds:refs});
+      assertPatchRequirements(patchPacket,{operations:candidateResult.operations||[],repositoryRevision:snapshotRepo(targetRepo),sourceHashes:patchPacketSource(targetRepo,selectedPaths).preconditionHashes,availableEvidenceIds:patchPacketEvidenceRefs(analysis)});
       candidate=patchService?patchService.create({repo:targetRepo,selectedPaths,task,result:candidateResult,patchPacket,persist,stage}):{...candidateResult,requirement_binding:patchPacket};
     }
     const patchEngineerRuntime={telemetry:out?.tool_loop?.telemetry||out?.tool_loop?.progress?.runtime_telemetry||null,selected_skill_ids:[...(out?.tool_loop?.selected_skill_ids||out?.control_plane?.selected_skill_ids||[])]};
