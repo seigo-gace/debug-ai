@@ -165,7 +165,8 @@ async function runDirectReviewerBenchmark({runDir,requestId}={}){
   const repoPolicy=new RepoPolicy(),root=repoPolicy.assertRepo(runDir),repo=path.join(root,"direct-review-target"),runtimeRoot=path.join(root,"direct-review-runtime");
   const c=select("L1-02"),fixture={...payload(c,{reference:true}),"src/index.cjs":"module.exports=a=>a.length?a[a.length-1]:null;","holdout.cjs":payload(c,{reference:true,holdout:true})["reproduce.cjs"]};
   fixture["package.json"]=JSON.stringify({...JSON.parse(fixture["package.json"]),scripts:{test:"node reproduce.cjs && node holdout.cjs"}})+"\n";
-  writeNew(repo,fixture);repoPolicy.assertRepo(repo);exactFixture(repo,fixture);fs.mkdirSync(runtimeRoot,{mode:0o700});
+  const {"holdout.cjs":holdout,...publicFixture}=fixture;
+  writeNew(repo,publicFixture);fs.writeFileSync(path.join(repo,"holdout.cjs"),holdout,{flag:"wx",mode:0o644});repoPolicy.assertRepo(repo);exactFixture(repo,fixture);fs.mkdirSync(runtimeRoot,{mode:0o700});
   const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});
   let server;
   try{
