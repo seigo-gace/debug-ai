@@ -412,3 +412,17 @@ test("direct Scout can correct only a proven final-round contract quote without 
   const earlyRead=trial({tool_requests:[{tool:"source.read",arguments:{path:"a.js"}}]},wrong,3);await assert.rejects(earlyRead.result,/ROLE_TOOL_LOOP_LIVELOCK/);assert.equal(earlyRead.calls.length,3);
  }finally{f.cleanup();}
 });
+
+ test("personal direct Scout requests tools-only until actual source read, then preserves final contract",async()=>{
+ const f=fixture();try{
+  const {SCOUT_ACQUIRE_ENVELOPE,compileInvocation}=require("../control/invocation-compiler.js");
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const contract="Preserve the complete caller requirement.";const answer={relevant_files:["a.js"],call_path:["a.js:alpha"],contract_mismatch:{file:"a.js",expected:contract,observed:"function alpha(){ return b(); }"},excluded_files:[],unknowns:[]};
+  let n=0;const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(role,opts)=>{
+   n++;if(n===1){assert.equal(opts.outputEnvelope,SCOUT_ACQUIRE_ENVELOPE);const compiled=compileInvocation(role,{task:opts.user,extraSystem:opts.system,outputEnvelope:opts.outputEnvelope});assert.match(compiled.system,/SOURCE_ACQUISITION_PHASE/);assert.doesNotMatch(compiled.system,/OUTPUT_FIELDS=relevant_files/);return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"},reason:"read actual source"}]})};}
+   assert.equal(opts.outputEnvelope,undefined);return {content:JSON.stringify(answer)};
+  }};
+  const result=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:JSON.stringify({task:{contract}}),toolRuntime:runtime,requireSourceRead:true,expectedContract:contract});assert.equal(n,2);assert.equal(result.tool_loop.total_calls,1);assert.deepEqual(result.validated_output,answer);
+  assert.throws(()=>compileInvocation("local_reviewer",{outputEnvelope:SCOUT_ACQUIRE_ENVELOPE}),/INVOCATION_OUTPUT_ENVELOPE_INVALID/);
+ }finally{f.cleanup();}
+});

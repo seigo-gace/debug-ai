@@ -1,5 +1,5 @@
 "use strict";
-const {selectSkills}=require("./invocation-compiler.js");
+const {selectSkills,SCOUT_ACQUIRE_ENVELOPE}=require("./invocation-compiler.js");
 const {getRoleContract}=require("./role-contracts.js");
 const {assertToolResultIntegrity,evidenceProjection}=require("./read-only-tool-runtime.js");
 const {assertEvidenceRecord}=require("./evidence-registry.js");
@@ -233,7 +233,8 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     const roundSystem=[system,evidencePolicy,scoutQuoteSynthesisOnly?toolProtocol([]):protocol,claimRepairFeedback,promptViewMetrics.projected_records?"The initial inventory or dependency-candidate projection is incomplete. Read its parent_evidence_id with evidence.read (max_chars=12000) if omitted details are needed; never infer omitted checks, source behavior, or absence.":null].filter(Boolean).join("\n");
     // Restore all projected evidence on the final round without restoring identical copies.
     if(finalRound&&promptViewMetrics.projected_records)currentUser=withObservations(deduplicateRoleEvidence(String(user||""),baseEvidenceIds).user,observations);
-    const invoke=()=>aiCore.call(role,{system:roundSystem,user:currentUser,selectedSkillIds:selected.skillIds,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:Math.min(budget.turn_timeout_ms,Math.max(1,deadlineAt-Date.now())),excludeQueueFromDeadline:false,toolBudgetFinalRound:finalRound?true:null,...(thinkingOverride===null?{}:{thinkingOverride})});
+    const acquiring=requireSourceRead&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!finalRound&&!observations.some(o=>(o.results||[]).some(i=>i.result?.status==="OK"&&i.result.tool==="source.read"&&typeof i.result.data?.content==="string"));
+    const invoke=()=>aiCore.call(role,{...(acquiring?{outputEnvelope:SCOUT_ACQUIRE_ENVELOPE}:{}),system:roundSystem,user:currentUser,selectedSkillIds:selected.skillIds,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:Math.min(budget.turn_timeout_ms,Math.max(1,deadlineAt-Date.now())),excludeQueueFromDeadline:false,toolBudgetFinalRound:finalRound?true:null,...(thinkingOverride===null?{}:{thinkingOverride})});
     try{last=await invoke();}catch(error){
       const smaller=contextPressureRetryUser(error,baseUser,currentUser,observations,{finalRound,used:capacityRetryUsed});
       if(smaller===null||Date.now()>=deadlineAt){
