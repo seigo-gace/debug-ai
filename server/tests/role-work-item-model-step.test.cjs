@@ -108,3 +108,11 @@ test("repeated output exhaustion partitions actual verification records and synt
  const second=await invoke(prompt,{previousProgress:first.progress});assert.equal(second.status,"CONTINUE");assert.equal(second.progress.review_scope.completed.length,2);
  const final=await invoke(prompt,{previousProgress:second.progress});assert.equal(final.status,"COMPLETE");assert.equal(final.result.verdict,"FAIL");assert.equal(final.result.claims.length,2);assert.deepEqual(scopes,ids);
 });
+
+test("scope synthesis cannot turn an observed failure into a case-varied positive verdict",async()=>{
+ const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");const {makeEvidenceRecord}=require("../control/evidence-registry.js");
+ const record=makeEvidenceRecord("LOCAL_RUNTIME",{status:"FAIL"}),{integrity,...view}=record,id=record.evidence_id,claim={type:"FACT",statement:"test failed",evidence_refs:[id]};
+ const p={system:"review",user:JSON.stringify({task:{original_system:"Review",original_user:JSON.stringify({verification_evidence:[record]}),completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"continue"},registered_evidence:[view],registered_evidence_ids:[id]})};
+ const invoke=makeReviewerContinuationInvoke(async()=>({status:"COMPLETE",result:{verdict:" pass ",decision:"DONE",claims:[]}}),[id]);
+ await assert.rejects(invoke(p,{previousProgress:{completed_claims:[claim],evidence_refs:[id],review_scope:{completed:[{evidence_id:id,verdict:"FAIL"}]}}}),{code:"REVIEW_SCOPE_VERDICT_CONTRADICTION"});
+});

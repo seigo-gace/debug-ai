@@ -63,7 +63,7 @@ function makeReviewerContinuationInvoke(invoke,ids){
         // All source records have been individually inspected. Reuse their
         // persisted findings rather than forcing regeneration of every claim.
         const synthesis=await invoke({...original,system:original.system+"\nREVIEW_SYNTHESIS: Every listed scope has been individually reviewed. Decide the OVERALL verdict against the original requirement and committed findings. Do not repeat committed claims. If evidence is insufficient, state that explicitly; never turn a failed scope into a positive overall verdict.",user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,scope_results:done,committed_claims:prior,registered_evidence_ids:ordered})},ctx);
-        if(synthesis?.status==="COMPLETE"&&["PASS","APPROVED","ACCEPTED"].includes(synthesis.result?.verdict)&&done.some(x=>["FAIL","REJECTED","BLOCKED"].includes(x.verdict)))
+        if(synthesis?.status==="COMPLETE"&&["PASS","APPROVED","ACCEPTED"].includes(String(synthesis.result?.verdict||"").trim().toUpperCase())&&done.some(x=>["FAIL","REJECTED","BLOCKED"].includes(x.verdict)))
           throw new ContinuationError("REVIEW_SCOPE_VERDICT_CONTRADICTION");
         return synthesis;
       }
@@ -73,7 +73,7 @@ function makeReviewerContinuationInvoke(invoke,ids){
         const result=parseAndValidateRoleOutput("local_reviewer",response.result,{availableEvidenceIds:[id],strictEvidenceRefs:true,roleSemantics:"enforce"});
         const claims=validatedClaims(result.claims,[id]);
         if(!refsForClaims([...priorForScope,...claims]).includes(id))throw new ContinuationError("REVIEW_SCOPE_EVIDENCE_REQUIRED");
-        scopeState={completed:[...done,{evidence_id:id,verdict:result.verdict}]};
+        scopeState={completed:[...done,{evidence_id:id,verdict:String(result.verdict).trim().toUpperCase()}]};
         return {status:"CONTINUE",progress:{completed_claims:claims,evidence_refs:[id],remaining_work:scopeState.completed.length===ordered.length?"Synthesize overall review":"Review remaining evidence records"}};
       }
       if(response?.status==="CONTINUE"){
