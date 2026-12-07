@@ -414,6 +414,27 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       }
     }
     if(checkpoint.payload.binding!==binding||checkpoint.payload.reason!=="OUTPUT_LIMIT")throw Error("ROLE_OUTPUT_CONTINUATION_BINDING_MISMATCH");
+    // Continue the existing admitted tool session if a reviewer actually collected evidence
+    // before hitting the output boundary. Never replay the original unrestricted request.
+    const resumeBudget=getRoleRuntimeBudget(role);
+    const canResumeTools=()=>role==="local_reviewer"&&toolRuntime&&checkpoint.payload.state?.observations?.length>0&&
+      checkpoint.payload.state.rounds_completed<resumeBudget.max_tool_rounds&&checkpoint.payload.state.total_calls<resumeBudget.max_tool_calls&&checkpoint.payload.tool_recovery_exhausted!==true;
+    const persistRecovery=async(state,exhausted=false)=>{
+      const made=makeDurableWorkflowStage({runId,key,payload:{binding,reason:"OUTPUT_LIMIT",state,tool_recovery_exhausted:exhausted}});
+      if(made.path===checkpoint.path)return;
+      await authority.commitDurable({runId,expectedInputRef:{index:key,ref:checkpoint.path},manifestPatch:{workflow_input_refs:{[key]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});
+      checkpoint=made;
+    };
+    while(canResumeTools()){
+      const before=checkpoint.payload.state,priorIds=collectEvidenceIds(before.observations);
+      try{return await getRoleModule(role).execution.invokeReadOnly({aiCore:adapter,...route,system:system+"\\nREVIEW_TOOL_RECOVERY: Preserve completed observations. Request only missing decisive evidence with admitted read-only tools, then return the canonical review. Do not repeat completed review prose or already satisfied tool requests.",user:recoveryPrompt(runId,role,user),toolRuntime:observeToolCalls({toolRuntime,runId,runtimeEvidence,onEvent:logRuntime}),baseEvidenceIds,registeredEvidence,strictEvidenceRefs,continuationState:before,durableHooks:{...durableHooks,onRoundCommitted:async info=>{await durableHooks?.onRoundCommitted?.(info);await persistRecovery(info.continuationState);}},progressQualification,thinkingOverride});}
+      catch(error){
+        if(!isOutputLimit(error))throw error;
+        const next=error.roleContinuationState??checkpoint.payload.state;
+        const added=collectEvidenceIds(next.observations).some(id=>!priorIds.includes(id));
+        await persistRecovery(next,!added);
+      }
+    }
     const state=checkpoint.payload.state,observations=state?.observations||[];
     const toolRefs=collectEvidenceIds(observations),refs=mergeEvidenceIds(baseEvidenceIds,toolRefs);
     // All original requirements and completed observations remain available.

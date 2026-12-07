@@ -113,3 +113,19 @@ test("real durable effect hooks prevent redispatch across a fresh Tool Loop atte
     assert.ok(out.tool_loop.continuation_state.completed_effect_ids.length>=1);
   }finally{f.cleanup();}
 });
+
+test("personal reviewer output boundary reuses exact committed read-only tool result and reads missing evidence",async()=>{
+ const f=fixture();try{
+ const {makeEvidenceRecord}=require("../control/evidence-registry.js");const recs=[makeEvidenceRecord("LOCAL_RUNTIME",{status:"FAIL"}),makeEvidenceRecord("LOCAL_RUNTIME",{status:"PASS"})],ids=recs.map(x=>x.evidence_id);
+ const base=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});let executed=0,n=0,captured=null;
+ const runtime={...base,execute:async input=>{executed++;return base.execute(input);}};
+ const shared={role:"local_reviewer",user:JSON.stringify({verification_evidence:recs}),toolRuntime:runtime,baseEvidenceIds:ids,registeredEvidence:recs,strictEvidenceRefs:true};
+ const request=id=>({tool:"evidence.read",arguments:{evidence_id:id},reason:"inspect evidence"});
+ const aiCore1={active_role_profile:"PERSONAL_DEVELOPMENT",call:async()=>{if(++n===1)return{content:JSON.stringify({tool_requests:[request(ids[0])]})};throw Object.assign(Error("limit"),{code:"AI_CORE_OUTPUT_TRUNCATED"});}};
+ try{await runRoleWithReadOnlyTools({...shared,aiCore:aiCore1});assert.fail("expected output limit");}catch(error){assert.equal(error.code,"AI_CORE_OUTPUT_TRUNCATED");captured=error.roleContinuationState;}
+ assert.equal(executed,1);assert.ok(captured.observations[0].results[0].request_fingerprint);
+ let m=0;const aiCore2={active_role_profile:"PERSONAL_DEVELOPMENT",call:async()=>++m===1?{content:JSON.stringify({tool_requests:[request(ids[0]),request(ids[1])]})}:{content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Recorded failure",evidence_refs:[ids[0]]}]})}};
+ const result=await runRoleWithReadOnlyTools({...shared,aiCore:aiCore2,continuationState:captured});
+ assert.equal(executed,2);assert.equal(result.tool_loop.total_calls,2);assert.equal(result.tool_loop.observations[1].results[0].reused,true);assert.equal(result.tool_loop.observations[1].results[1].reused,false);assert.equal(result.validated_output.verdict,"FAIL");
+ }finally{f.cleanup();}
+});
