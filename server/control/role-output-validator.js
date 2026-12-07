@@ -295,4 +295,23 @@ function createRoleProgressEvaluator({role,criteria,evidenceRecords=[]}={}){
   }};
   return {qualifyProgress,validateCompletion,assessCompletion,restoreCompletionMarkers,toolQualification,criteria:JSON.parse(JSON.stringify(fixed)),binding};
 }
-module.exports={ROLE_SEMANTIC_RULES,REVIEW_VERDICT,parseJsonContent,validateEvidenceBindings,validateRequiredRoleShape,evaluateRoleSemantics,attachSemanticShadow,getSemanticShadow,parseAndValidateRoleOutput,ROLE_PROGRESS_KINDS,createRoleProgressEvaluator};
+// Citation coverage is an auditable property of a review, not an oracle
+// for semantic correctness or a grant of application/completion authority.
+function assessReviewerEvidenceCoverage(review,records=[],toolEvidenceIds=[]){
+  const {evidenceIds}=require("./evidence-registry.js");
+  const admitted=[...new Set([...evidenceIds(records),...toolEvidenceIds])];
+  const allowed=new Set(admitted);
+  const raw=String(review?.verdict||"").trim().toUpperCase();
+  const verdict=["APPROVED","ACCEPTED"].includes(raw)?"PASS":raw==="REJECTED"?"FAIL":raw;
+  const checks=records.filter(r=>r.payload?.kind==="deterministic_sandbox_check");
+  const scope=records.filter(r=>["file_change_scope","isolated_candidate_change"].includes(r.payload?.kind));
+  const failed=checks.filter(r=>r.payload.status==="FAIL");
+  const required=evidenceIds([...scope,...(verdict==="FAIL"&&failed.length?failed:checks)]);
+  const cited=[...new Set(array(review?.claims).filter(c=>["FACT","INFERENCE","REJECTED"].includes(c?.type)&&typeof c.statement==="string"&&c.statement.trim()).flatMap(c=>[...array(c.evidence_refs),...array(c.counter_evidence_refs)]))];
+  const missing=required.filter(id=>!cited.includes(id));
+  const unknown=cited.filter(id=>!allowed.has(id));
+  const consistent=verdict!=="PASS"||failed.length===0;
+  return {verdict,required_evidence_ids:required,cited_evidence_ids:cited,missing_evidence_ids:missing,unknown_evidence_ids:unknown,deterministic_consistency:consistent,complete:["PASS","FAIL"].includes(verdict)&&scope.length>0&&missing.length===0&&unknown.length===0&&consistent};
+}
+
+module.exports={assessReviewerEvidenceCoverage,ROLE_SEMANTIC_RULES,REVIEW_VERDICT,parseJsonContent,validateEvidenceBindings,validateRequiredRoleShape,evaluateRoleSemantics,attachSemanticShadow,getSemanticShadow,parseAndValidateRoleOutput,ROLE_PROGRESS_KINDS,createRoleProgressEvaluator};

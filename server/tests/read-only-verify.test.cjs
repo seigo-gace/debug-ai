@@ -84,3 +84,38 @@ test("independent review cannot fall back to an unbound legacy route",async t=>{
   assert.equal(h.prepared.length,0);
   await assert.rejects(h.workflow.verifyReadOnly({repo:f.repo},{boundRunId:run.run_id,reviewRunId:run.run_id}),/VERIFICATION_REVIEW_BINDING_CONFLICT/);
 });
+
+test("R7 evidence coverage distinguishes actual cited checks, unsupported self-assessment and contradictory green claims",()=>{
+ const {registerEvidenceList}=require("../control/evidence-registry.js"),{assessReviewerEvidenceCoverage}=require("../control/role-output-validator.js");
+ const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"deterministic_sandbox_check",status:"PASS",name:"lint"},{kind:"deterministic_sandbox_check",status:"FAIL",name:"test"},{kind:"file_change_scope",value:{task:"preserve behavior"}},{kind:"isolated_candidate_change",value:{candidate_id:"patch_fixture"}}]);
+ const ids=records.map(x=>x.evidence_id),review=(verdict,refs)=>({verdict,decision:"DONE",claims:refs.length?[{type:"FACT",statement:"actual evidence",evidence_refs:refs}]:[]});
+ assert.equal(assessReviewerEvidenceCoverage(review("PASS",[]),records).complete,false);
+ const falseGreen=assessReviewerEvidenceCoverage(review("PASS",ids),records);assert.equal(falseGreen.complete,false);assert.equal(falseGreen.deterministic_consistency,false);
+ assert.equal(assessReviewerEvidenceCoverage(review("FAIL",[ids[1],ids[2],ids[3]]),records).complete,true);
+ assert.equal(assessReviewerEvidenceCoverage(review("FAIL",[ids[1],ids[2]]),records).complete,false);
+ assert.equal(assessReviewerEvidenceCoverage(review("FAIL",[ids[1],ids[2],ids[3],"EVI_fake"]),records).complete,false);
+});
+test("read-only R7 reviews existing hash-bound candidate and never applies it to baseline",async t=>{
+ const f=fixture();t.after(f.cleanup);
+ const {PatchService}=require("../patch-service.js"),{spawnSync}=require("node:child_process"),{prepareSandboxJob}=require("../control/sandbox-runtime.js");
+ const repoPolicy=new RepoPolicy({workspaceRoot:f.workspace,allowlist:"repo"}),patchService=new PatchService({runtimeRoot:f.runtimeRoot,repoPolicy});
+ const candidate=patchService.create({repo:f.repo,selectedPaths:["value.js"],task:"change return value",result:{operations:[{type:"replace",path:"value.js",old:"module.exports=2;",new:"module.exports=3;"}]}});
+ const jobRoot=path.join(f.workspace,"jobs");let commands=0,reviewed=false;
+ const lane=createSandboxVerificationLane({jobRoot,wait:async({jobId})=>{
+  const jobDir=path.join(jobRoot,"jobs",jobId),req=JSON.parse(fs.readFileSync(path.join(jobDir,"request.json"))),cwd=path.join(jobDir,"repo");
+  const args=req.action==="package.test"?["--test","value.test.cjs"]:["--check","value.js"];
+  const actual=spawnSync(process.execPath,args,{cwd,encoding:"utf8"});commands++;
+  // Real Node subprocess; mocked Sidecar transport identity for this regression.
+  return {schema:"debugai.sandbox-result/v1",job_id:jobId,action:req.action,code:actual.status,pass:actual.status===0,timed_out:false,stdout:actual.stdout,stderr:actual.stderr,snapshot:req.source_snapshot,candidate_snapshot:req.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED",snapshot_qualification:"MATERIALIZED_ENTRIES_MATCH",isolation:{backend:"sidecar+landlock+seccomp"}};
+ }});
+ const workflow=createWorkflow({repoPolicy,patchService,sandboxVerification:lane,aiCore:{call:async(_role,options)=>{
+  const evidence=JSON.parse(options.user).verification_evidence,change=evidence.find(x=>x.payload?.kind==="isolated_candidate_change"),scope=evidence.find(x=>x.payload?.kind==="file_change_scope"),failed=evidence.find(x=>x.payload?.status==="FAIL");
+  assert.equal(change.payload.value.candidate_id,candidate.id);assert.equal(change.payload.value.candidate_hash,candidate.candidate_hash);assert.match(change.payload.value.diff,/module.exports=3/);assert.ok(failed);reviewed=true;
+  return {content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"The actual candidate fails the existing unit test.",evidence_refs:[change.evidence_id,scope.evidence_id,failed.evidence_id]}]})};
+ }}});
+ const ref={id:candidate.id,candidate_hash:candidate.candidate_hash};
+ await assert.rejects(()=>workflow.verifyReadOnly({repo:f.repo,task:"review candidate",candidateRef:{...ref,candidate_hash:"0".repeat(64)}}),/REVIEW_CANDIDATE_BINDING_MISMATCH/);
+ assert.equal(commands,0);
+ const out=await workflow.verifyReadOnly({repo:f.repo,task:"review candidate",candidateRef:ref});
+ assert.ok(reviewed);assert.equal(out.verdict,"FAIL");assert.equal(out.local_review.verdict,"FAIL");assert.equal(out.review_evidence.coverage.complete,true);assert.equal(out.candidate_ref.id,candidate.id);assert.ok(commands>=2);assert.equal(out.patch_applied,false);assert.equal(fs.readFileSync(path.join(f.repo,"value.js"),"utf8"),"module.exports=2;\n");
+});

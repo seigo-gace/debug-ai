@@ -15,7 +15,7 @@ const {normalizeExecutionProfile,executionModelForRole,personalRoleModelForPlan}
 const {createCommandModule}=require("./command-module/index.js");
 const {declaredCandidatePaths}=require("./command-module/work-graph.js");
 const {executeWorkGraph,prepareGraphCandidate}=require("./control/work-graph-execution.js");
-const {parseAndValidateRoleOutput,createRoleProgressEvaluator}=require("./control/role-output-validator.js");
+const {parseAndValidateRoleOutput,createRoleProgressEvaluator,assessReviewerEvidenceCoverage}=require("./control/role-output-validator.js");
 const {getRoleRuntimeBudget}=require("./control/role-runtime-budgets.js");
 const {registerEvidenceList,evidenceIds,registrySummary}=require("./control/evidence-registry.js");
 const {runResearcherContinuation}=require("./control/researcher-continuation.js");
@@ -2073,7 +2073,19 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   function resolveVerificationRepo(repo){if(!repoPolicy)throw new Error("VERIFY_REPO_POLICY_REQUIRED");return repoPolicy.assertRepo(repo);}
   function verificationScope(repo,selectedPaths){const paths=[...new Set((Array.isArray(selectedPaths)?selectedPaths:[]).map(String).filter(Boolean))];const files=paths.map(rel=>{const item=readText(repo,rel,{maxChars:1});return{path:item.path,sha256:item.sha256,size:item.size};});return{mode:files.length?"FILES":"REPOSITORY",files};}
   function verificationInventory(repo){try{return testInventory(repo);}catch(error){if(String(error?.message||error).includes("READ_FILE_NOT_FOUND:package.json"))return{package_json:null,package_manager:null,checks:[]};throw error;}}
-  function verificationVerdict(deterministic,localReview,localReviewError,invariants){if(invariants.pass!==true)return "FAIL";const checks=Array.isArray(deterministic?.checks)?deterministic.checks:[];if(checks.some(check=>check.status==="FAIL"))return"FAIL";if(deterministic?.status!=="FINAL_VALID"||checks.length===0)return"INSUFFICIENT_EVIDENCE";const local=String(localReview?.verdict||localReview?.decision||"").toUpperCase();if(local==="FAIL"||local==="REJECTED"||local==="BLOCKED")return"FAIL";if(localReviewError||!checks.every(check=>check.status==="PASS"))return"UNKNOWN";if(local==="PASS"||local==="APPROVED"||local==="ACCEPTED")return"PASS";return"UNKNOWN";}
+  function verificationVerdict(deterministic,localReview,localReviewError,invariants,coverage=null){
+    if(invariants.pass!==true)return "FAIL";
+    const checks=Array.isArray(deterministic?.checks)?deterministic.checks:[];
+    if(checks.some(check=>check.status==="FAIL"))return "FAIL";
+    if(deterministic?.status!=="FINAL_VALID"||checks.length===0)return "INSUFFICIENT_EVIDENCE";
+    const local=String(localReview?.verdict||localReview?.decision||"").trim().toUpperCase();
+    if(coverage&&!coverage.complete)return "INSUFFICIENT_EVIDENCE";
+    if(local==="FAIL"||local==="REJECTED"||local==="BLOCKED")return "FAIL";
+    if(localReviewError||!checks.every(check=>check.status==="PASS"))return "UNKNOWN";
+    if(coverage&&!checks.every(check=>check.configured===true&&check.executed===true&&check.exit_code===0&&check.timed_out===false&&check.sandbox?.backend==="sidecar+landlock+seccomp"))return "INSUFFICIENT_EVIDENCE";
+    if(["PASS","APPROVED","ACCEPTED"].includes(local))return "PASS";
+    return local==="INSUFFICIENT_EVIDENCE"?"INSUFFICIENT_EVIDENCE":"UNKNOWN";
+  }
   async function verifyReadOnly({repo,selectedPaths=[],changeScope=[],task="",candidateRef=null}={}, {boundRunId=null,reviewRunId=null}={}){
     if(boundRunId&&reviewRunId)throw new Error("VERIFICATION_REVIEW_BINDING_CONFLICT");
     if(!sandboxVerification)throw new Error("SANDBOX_VERIFICATION_REQUIRED");
@@ -2118,7 +2130,44 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(candidate&&(deterministic.patch_candidate_id!==candidate.id||deterministic.patch_candidate_hash!==candidate.candidate_hash))throw new Error("REVIEW_CANDIDATE_VERIFICATION_BINDING_MISMATCH");
     let invariants=checkSource();
     if(boundRunId&&!saved){const made=makeDurableWorkflowStage({runId:boundRunId,key:evidenceKey,payload:{binding:evidenceBinding,deterministic,invariants}});await authority.commitDurable({runId:boundRunId,expectedInputRef:{index:evidenceKey,ref:null},manifestPatch:{workflow_input_refs:{[evidenceKey]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});saved=made;}
-    if(saved&&saved.payload.invariants.pass!==true)invariants=saved.payload.invariants;const reviewerChecks=deterministic.checks.map(reviewableVerificationCheck);const records=registerEvidenceList("LOCAL_RUNTIME",[...reviewerChecks,{kind:"test_inventory",value:inventory},{kind:"file_change_scope",value:{selected_paths:scopeBefore.files.map(x=>x.path),change_scope:Array.isArray(changeScope)?changeScope.map(String):[],task:String(task||"")}},{kind:"invariants",value:invariants},...(candidateEvidence?[candidateEvidence]:[])]),ids=evidenceIds(records);let local_review=null,local_review_error=null;try{if(!invariants.pass)throw new Error("READ_ONLY_SOURCE_INVARIANT_FAILED");const review=boundRunId?await callReadOnlyRole("local_reviewer",{system:"Local Reviewer. Independently review the original task, exact source or isolated candidate change, and actual deterministic checks. Distinguish baseline source from candidate operations. Use source tools for missing evidence. A passing test is not proof of an untested requirement. Return concrete supported findings and cite registered evidence IDs. JSON only. Never claim patch application.",user:JSON.stringify({requirement_input:{raw_request:task},verification_evidence:evidencePromptView(records)})},makeReadOnlyToolRuntime(targetRepo,verificationId),{baseEvidenceIds:ids,registeredEvidence:records,runId:boundRunId}):await getRoleModule("local_reviewer").execution.invokeReadOnly({aiCore:reviewBinding?observeAiCalls({aiCore,runId:verificationId,runtimeEvidence,onEvent:logRuntime}):aiCore,...(reviewBinding||{}),system:"Local Reviewer. Independently review the original task, exact source or isolated candidate change, and actual deterministic checks. Distinguish baseline source from candidate operations. JSON only. Never claim patch application.",user:JSON.stringify({requirement_input:{raw_request:task},verification_evidence:records}),toolRuntime:makeReadOnlyToolRuntime(targetRepo,verificationId),baseEvidenceIds:ids,strictEvidenceRefs:true});local_review=roleOutput(review,"local_reviewer");}catch(error){if(boundRunId&&(isOutputLimit(error)||isRoleWorkItemPending(error?.code)))throw error;local_review_error=String(error?.code||error?.message||"LOCAL_REVIEW_UNAVAILABLE").split(":")[0];}invariants=checkSource();const verdict=verificationVerdict(deterministic,local_review,local_review_error,invariants),result={schema:"debugai.verify-result/v1",verification_id:verificationId,read_only:true,patch_applied:false,repo:targetRepo,scope:{mode:scopeBefore.mode,files:scopeBefore.files,change_scope:Array.isArray(changeScope)?changeScope.map(String):[]},test_inventory:inventory,deterministic_verification:deterministic,invariants,local_review,local_review_error,verdict,...(candidate?{candidate_ref:{id:candidate.id,candidate_hash:candidate.candidate_hash,diff_hash:candidate.diff_hash,files:candidate.files}}:{})};runtimeEvidence?.write(verificationId,"read_only_verification",result);await logRuntime({run_id:verificationId,severity:verdict==="PASS"?"info":verdict==="FAIL"?"error":"warn",kind:"read_only_verification",verdict,check_count:deterministic.checks.length,patch_applied:false});return result;}
+    // Retain the first observed invariant failure through the final readback.
+    if(saved&&saved.payload.invariants.pass!==true){
+      for(const failure of saved.payload.invariants.failures||[])failures.add(failure);
+      if(!failures.size)failures.add("READ_ONLY_PREVIOUS_INVARIANT_FAILURE");
+      invariants=checkSource();
+    }
+    const reviewerChecks=deterministic.checks.map(reviewableVerificationCheck);
+    const records=registerEvidenceList("LOCAL_RUNTIME",[
+      ...reviewerChecks,{kind:"test_inventory",value:inventory},
+      {kind:"file_change_scope",value:{selected_paths:scopeBefore.files.map(x=>x.path),change_scope:Array.isArray(changeScope)?changeScope.map(String):[],task:String(task||"")}},
+      {kind:"invariants",value:invariants},...(candidateEvidence?[candidateEvidence]:[])
+    ]),ids=evidenceIds(records);
+    const personalReview=aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
+    const prompt="Local Reviewer. Independently review the original task, exact source or isolated candidate change, and actual deterministic checks. Distinguish baseline source from candidate operations. Use source tools for missing evidence. A passing test is not proof of an untested requirement. Return concrete supported findings and cite registered evidence IDs. For PASS cite the requirement/scope, candidate change if present, and each actual check; for FAIL cite the requirement/scope, candidate change if present and failed checks. If evidence is missing return INSUFFICIENT_EVIDENCE. JSON only. Never claim patch application.";
+    const user=JSON.stringify({requirement_input:{raw_request:task},verification_evidence:evidencePromptView(records)});
+    let local_review=null,local_review_error=null,observedTools=[];
+    try{
+      if(!invariants.pass)throw new Error("READ_ONLY_SOURCE_INVARIANT_FAILED");
+      const review=boundRunId?await callReadOnlyRole("local_reviewer",{system:prompt,user},makeReadOnlyToolRuntime(targetRepo,verificationId),{baseEvidenceIds:ids,registeredEvidence:records,runId:boundRunId}):
+        await getRoleModule("local_reviewer").execution.invokeReadOnly({aiCore:reviewBinding?observeAiCalls({aiCore,runId:verificationId,runtimeEvidence,onEvent:logRuntime}):aiCore,...(reviewBinding||{}),system:prompt,user:JSON.stringify({requirement_input:{raw_request:task},verification_evidence:records}),toolRuntime:makeReadOnlyToolRuntime(targetRepo,verificationId),baseEvidenceIds:ids,registeredEvidence:records,strictEvidenceRefs:true});
+      local_review=roleOutput(review,"local_reviewer");
+      observedTools=toolEvidenceRecords(review);
+    }catch(error){
+      if(boundRunId&&(isOutputLimit(error)||isRoleWorkItemPending(error?.code)))throw error;
+      local_review_error=String(error?.code||error?.message||"LOCAL_REVIEW_UNAVAILABLE").split(":")[0];
+    }
+    invariants=checkSource();
+    const coverage=assessReviewerEvidenceCoverage(local_review,records,observedTools.map(x=>x.evidence_id));
+    const verdict=verificationVerdict(deterministic,local_review,local_review_error,invariants,personalReview?coverage:null);
+    const result={schema:"debugai.verify-result/v1",verification_id:verificationId,read_only:true,patch_applied:false,repo:targetRepo,
+      scope:{mode:scopeBefore.mode,files:scopeBefore.files,change_scope:Array.isArray(changeScope)?changeScope.map(String):[]},
+      test_inventory:inventory,deterministic_verification:deterministic,invariants,local_review,local_review_error,verdict,
+      review_evidence:{coverage,records,tool_records:canonicalToolEvidence(observedTools)},
+      ...(candidate?{candidate_ref:{id:candidate.id,candidate_hash:candidate.candidate_hash,diff_hash:candidate.diff_hash,files:candidate.files}}:{})};
+    runtimeEvidence?.write(verificationId,"read_only_verification",result);
+    await logRuntime({run_id:verificationId,severity:verdict==="PASS"?"info":verdict==="FAIL"?"error":"warn",kind:"read_only_verification",verdict,check_count:deterministic.checks.length,patch_applied:false});
+    return result;
+  }
   function invocationStatus(runId){
     const latest=new Map();for(const record of runtimeEvidence?.list?.(runId,{types:["ai_invocation","tool_invocation"],limit:96})||[]){const value=record.payload;if(value?.invocation_id){const previous=latest.get(value.invocation_id);if(!previous||Number(value.event_sequence||0)>Number(previous.event_sequence||0))latest.set(value.invocation_id,value);}}
     return [...latest.values()].slice(0,8);

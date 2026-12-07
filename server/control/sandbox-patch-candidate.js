@@ -56,7 +56,7 @@ function parseDirectReviewRequest(raw){
  if(!input||typeof input!=="object"||Array.isArray(input)||!Object.keys(input).some(k=>["task","paths","candidate_id","candidate_hash"].includes(k)))return {task:raw,selectedPaths:[]};
  const invalid=()=>{throw Object.assign(Error("PERSONAL_REVIEW_TARGET_INVALID"),{code:"PERSONAL_REVIEW_TARGET_INVALID"});};
  if(Object.keys(input).some(k=>!["task","paths","candidate_id","candidate_hash"].includes(k))||typeof input.task!=="string"||!input.task.trim())invalid();
- const paths=input.paths??[];
+ const paths=input.paths===undefined?[]:input.paths;
  if(!Array.isArray(paths)||paths.some(p=>typeof p!=="string"||!p||p.includes("\\")||path.posix.isAbsolute(p)||/^[A-Za-z]:/.test(p)||p.split("/").some(x=>!x||x==="."||x==="..")))invalid();
  const candidate=input.candidate_id!==undefined||input.candidate_hash!==undefined;
  if(candidate&&(typeof input.candidate_id!=="string"||!/^patch_[a-f0-9]{24}$/.test(input.candidate_id)||typeof input.candidate_hash!=="string"||!/^[a-f0-9]{64}$/.test(input.candidate_hash)))invalid();
