@@ -110,7 +110,7 @@ test("explicit reviewer delegation never invokes the planner and retains UUID ro
  workflow.startAnalysis=async (args,internal)=>{n++;assert.equal(args.rawRequest,input.request);assert.deepEqual(internal.researchRoles,["local_reviewer"]);assert.equal(internal.expectedRepositorySnapshotId,"git_fixture");accepted={origin:internal.chatOrigin,run_id:"review_a",state:"RUNNING"};return accepted;};
  workflow.findChatAnalysis=origin=>JSON.stringify(accepted?.origin)===JSON.stringify(origin)?accepted:null;
  await api.start(direct);await new Promise(r=>setImmediate(r));assert.equal((await api.lookup(direct)).run_id,"review_a");assert.equal(n,1);assert.equal(calls.length,0);
- await assert.rejects(api.start(input),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});await assert.rejects(api.start({...direct,role:"patch_engineer"}),{code:"PERSONAL_DEVELOPMENT_REQUEST_INVALID"});
+ await assert.rejects(api.start(input),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});await assert.rejects(api.start({...direct,role:"patch_engineer"}),{code:"PERSONAL_PATCH_SCOPE_REQUIRED"});
  assert.equal(authority.personalDevelopmentRequests()[0].role,"local_reviewer");await makeApi().recoverPending();assert.equal(n,1);
 });
 
@@ -119,10 +119,37 @@ test("explicit Code Scout delegation reuses the read-only analysis route without
  const direct={...input,role:"code_scout"};let accepted=null,n=0;
  workflow.startAnalysis=async(args,internal)=>{n++;assert.equal(args.rawRequest,input.request);assert.deepEqual(internal.researchRoles,["code_scout"]);assert.deepEqual(internal.commandPlan.candidate.model_selection.roles,["code_scout"]);assert.equal(internal.expectedRepositorySnapshotId,"git_fixture");accepted={origin:internal.chatOrigin,run_id:"scout_a",state:"RUNNING"};return accepted;};
  workflow.findChatAnalysis=origin=>JSON.stringify(accepted?.origin)===JSON.stringify(origin)?accepted:null;
- assert.deepEqual(api.capabilities().direct_roles,["local_reviewer","code_scout"]);
+ assert.deepEqual(api.capabilities().direct_roles,["local_reviewer","code_scout","patch_engineer"]);
  await api.start(direct);await new Promise(r=>setImmediate(r));assert.equal((await api.lookup(direct)).run_id,"scout_a");
  assert.equal(n,1);assert.equal(calls.length,0);
  await assert.rejects(api.lookup({...direct,role:"local_reviewer"}),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});
  assert.equal(authority.personalDevelopmentRequests()[0].role,"code_scout");
  await makeApi().recoverPending();assert.equal(n,1);
+});
+
+
+test("explicit Patch Engineer uses the existing candidate, Sandbox and R7 graph without planner or apply",async()=>{
+ const {api,workflow,calls,makeApi,authority}=fixture();
+ const direct={...input,role:"patch_engineer",request:JSON.stringify({task:"Correct the exported value",paths:["src/index.cjs"]})};
+ let accepted=null,n=0;
+ workflow.startAnalysis=async(args,internal)=>{
+   n++;assert.equal(args.rawRequest,direct.request);assert.equal(internal.researchRoles,undefined);
+   assert.equal(internal.expectedRepositorySnapshotId,"git_fixture");
+   assert.equal(internal.commandPlan.graph_execution,"DEVELOPMENT_V1");
+   const plan=internal.commandPlan.candidate;
+   assert.deepEqual(plan.model_selection.roles,["patch_engineer","local_reviewer"]);
+   assert.deepEqual(plan.model_selection.work_graph.map(t=>[t.kind,t.role,t.depends_on]),[["candidate","patch_engineer",[]],["verification","tool",["candidate"]],["review","local_reviewer",["verify"]]]);
+   assert.deepEqual(plan.model_selection.work_graph[0].paths,["src/index.cjs"]);
+   assert.equal(require("../command-module/work-graph.js").supportsDevelopmentGraph(plan),true);
+   assert.match(plan.correction,/never apply/);
+   accepted={origin:internal.chatOrigin,run_id:"patch_a",state:"RUNNING"};return accepted;
+ };
+ workflow.findChatAnalysis=origin=>JSON.stringify(accepted?.origin)===JSON.stringify(origin)?accepted:null;
+ await api.start(direct);await new Promise(r=>setImmediate(r));
+ assert.equal((await api.lookup(direct)).run_id,"patch_a");assert.equal(n,1);assert.equal(calls.length,0);
+ await makeApi().recoverPending();assert.equal(n,1);
+ assert.equal(authority.personalDevelopmentRequests()[0].request,direct.request);
+ await assert.rejects(api.start({...direct,request:JSON.stringify({task:"Different",paths:["src/index.cjs"]})}),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});
+ await assert.rejects(api.start({...direct,request:JSON.stringify({task:"Change",paths:["../outside"]})}),{code:"PERSONAL_WORK_TASK_INVALID"});
+ await assert.rejects(api.start({...direct,request:JSON.stringify({task:"Change",paths:[]})}),{code:"PERSONAL_PATCH_SCOPE_REQUIRED"});
 });

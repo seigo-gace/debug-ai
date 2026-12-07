@@ -4,9 +4,27 @@
 const crypto=require("node:crypto");
 const {runDevelopTurn}=require("./chat/develop-lane.js");
 const {PERSONAL_MODEL_IDS,PERSONAL_PLANNER,PERSONAL_DIRECT_ROLES,ROLE_EXECUTION_PROFILES}=require("./roles.js");
+const {validateCandidate}=require("./command-module/index.js");
+const {supportsDevelopmentGraph}=require("./command-module/work-graph.js");
 const hash=v=>crypto.createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 function fail(code){throw Object.assign(Error(code),{code});}
+// Direct candidate generation uses the existing isolated graph. The caller
+// specifies the exact task and repository-relative edit scope within the
+// original request string, so the current immutable UUID binding is sufficient.
+function directPatchPlan(raw){
+  let input;try{input=JSON.parse(raw);}catch{fail("PERSONAL_PATCH_SCOPE_REQUIRED");}
+  if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).sort().join("|")!=="paths|task"||typeof input.task!=="string"||!input.task.trim()||!Array.isArray(input.paths)||!input.paths.length)fail("PERSONAL_PATCH_SCOPE_REQUIRED");
+  const task=(task_id,kind,role,depends_on,deliverable,verification)=>({task_id,kind,role,depends_on,paths:input.paths,deliverable,verification,acceptance_ids:["A1"]});
+  const candidate={disposition:"PLAN",expected_decision:"Explicit caller-selected isolated candidate, deterministic tests and independent review",action_plan:["Generate scoped candidate","Run existing isolated checks","Review actual candidate and test evidence independently"],model_selection:{roles:["patch_engineer","local_reviewer"],policy:"Explicit caller selection; existing verification and independent reviewer; no planner inference",work_graph:[
+    task("candidate","candidate","patch_engineer",[],input.task,"Original requirement and selected paths"),
+    task("verify","verification","tool",["candidate"],"Execute existing configured checks on the candidate in Sandbox","Actual exit status and test receipts"),
+    task("review","review","local_reviewer",["verify"],"Independently review candidate and executed checks against original requirement","Evidence-backed verdict")
+  ]},tool_selection:"Existing candidate service and isolated Sandbox",correction:"Candidate only; never apply",verification:"Actual configured checks and independent Local Reviewer",completion_criteria:input.task,evidence_refs:[],unknowns:[]};
+  validateCandidate(JSON.stringify(candidate),{evidence:[]},{personal:true});
+  if(!supportsDevelopmentGraph(candidate))fail("PERSONAL_PATCH_SCOPE_REQUIRED");
+  return candidate;
+}
 function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,develop=runDevelopTurn}={}){
   if(aiCore?.active_role_profile!=="PERSONAL_DEVELOPMENT")return null;
   if(!workflow||typeof workflow.findChatAnalysis!=="function"||!repoPolicy||["bindPersonalDevelopmentRequest","personalDevelopmentRequests","personalDevelopmentOutcome","assertPersonalDevelopmentRevision"].some(key=>typeof authority?.[key]!=="function"))fail("PERSONAL_DEVELOPMENT_API_CONFIG_INVALID");
@@ -20,8 +38,9 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
       (input.role!==undefined&&!PERSONAL_DIRECT_ROLES.includes(input.role))||typeof input.request_id!=="string"||!UUID.test(input.request_id)||typeof input.request!=="string"||!input.request.trim()||typeof input.repo!=="string"||!input.repo.trim())fail("PERSONAL_DEVELOPMENT_REQUEST_INVALID");
     const repo=repoPolicy.assertRepo(input.repo),request=input.request.trim();
     const role=input.role??null;
+    const patchPlan=role==="patch_engineer"?directPatchPlan(input.request):null;
     const origin={chat_id:input.request_id,turn_id:hash(role?[repo,request,role]:[repo,request]).slice(0,36)};
-    return {repo,request,rawRequest:input.request,role,origin,id:input.request_id,key:hash(origin)};
+    return {repo,request,rawRequest:input.request,role,patchPlan,origin,id:input.request_id,key:hash(origin)};
   }
   function bind(task,claim=false){return authority.bindPersonalDevelopmentRequest({requestId:task.id,repo:task.repo,rawRequest:task.rawRequest,role:task.role,claim});}
   function receipt(task,found){
@@ -66,6 +85,11 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
         const found=await workflow.findChatAnalysis(task.origin);
         if(found){remember(task.key,receipt(task,found));return;}
         const expectedRepositorySnapshotId=authority.assertPersonalDevelopmentRevision(binding);
+        if(task.patchPlan){
+          const accepted=await workflow.startAnalysis({repo:task.repo,rawRequest:task.rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},{chatOrigin:task.origin,commandMode:"QWEN_ONLY",commandPlan:{case_id:"chat_dev_"+hash(task.origin).slice(0,16),planning_deadline_at:null,candidate:task.patchPlan,graph_execution:"DEVELOPMENT_V1"},expectedRepositorySnapshotId});
+          remember(task.key,{schema:"debugai.personal-development/v1",request_id:task.id,state:accepted.state,run_id:accepted.run_id,execution_profile:"PERSONAL_DEVELOPMENT",complete:false});
+          return;
+        }
         if(PERSONAL_DIRECT_ROLES.includes(task.role)){
           // Explicit parent-selected read-only role, not a generated planner decision.
           // The same admitted analysis workflow owns execution and recovery.
