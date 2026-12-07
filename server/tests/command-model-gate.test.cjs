@@ -360,3 +360,21 @@ test("personal reviewer grammar permits evidence requests but final output retai
  assert.deepEqual(normal.anyOf[1].required,["tool_requests"]);
  assert.equal(normal.anyOf[1].properties.tool_requests.items.properties.arguments.additionalProperties,true);
 });
+
+test("local command context refusal preserves only validated matching capacity for Reviewer continuation without transport replay",async()=>{
+  const {isReviewContextLimit}=require("../control/tool-loop.js");
+  const budget={context_tokens:8192,input_tokens:8100,requested_max_tokens:512,effective_max_tokens:0};
+  for(const [status,token_budget,valid] of [[422,budget,true],[422,{...budget,requested_max_tokens:256},false],[422,{...budget,effective_max_tokens:1},false],[422,{...budget,input_tokens:100},false],[400,budget,false],[422,null,false]]){
+    let posts=0;
+    const ai=adapter(async(_,o)=>{if(o.method==="GET")return identity(QWEN_MODEL);posts++;return new Response(JSON.stringify({error:{code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT",message:"private diagnostic text"},token_budget}),{status});});
+    await assert.rejects(()=>ai.callCommandModel("qwen35",opts()),error=>{
+      assert.equal(error.code,"COMMAND_GATE_INFERENCE_HTTP");
+      assert.equal(error.meta.dispatch_mode,"model_gates");
+      assert.deepEqual(error.meta.upstream_token_budget,valid?budget:null);
+      assert.equal(isReviewContextLimit(error),valid);
+      assert.ok(!JSON.stringify(error).includes("private diagnostic text"));return true;
+    });
+    assert.equal(posts,1);
+  }
+  assert.equal(isReviewContextLimit({code:"COMMAND_GATE_TRANSPORT_FAILED",meta:{status:422,dispatch_mode:"model_gates",upstream_reported_code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT",upstream_token_budget:budget}}),false);
+});

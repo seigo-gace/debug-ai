@@ -4,7 +4,7 @@
 // existing credential, transport and shared dispatch queue; no direct provider
 // request, new queue, model lifecycle or external key is owned here.
 const {performance}=require("node:perf_hooks");
-const {readInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,readGateErrorCode}=require("./chat-model-gate.js");
+const {readInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,readGateErrorDiagnostics}=require("./chat-model-gate.js");
 const {WORK_ITEM_ENVELOPE,SCOUT_ACQUIRE_ENVELOPE,workItemResponseFormat}=require("../control/invocation-compiler.js");
 const {PERSONAL_MODEL_IDS,PERSONAL_MODEL_PORTS,PERSONAL_PLANNER,isPersonalModel}=require("../roles.js");
 const {PERSONAL_PLAN_ENVELOPE,personalPlanResponseFormat}=require("../command-module/index.js");
@@ -160,9 +160,10 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
         response=await fetchImpl(spec.origin+"/v1/chat/completions",{method:"POST",headers:{...requestHeaders},body:serialized,dispatcher:transport,signal:abort,redirect:"error"});
         if(response?.ok&&response.status===200)break;
         if(model==="deepseek"){await response?.body?.cancel?.();reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null});}
-        const code=await readGateErrorCode(response);
+        const diagnostic=await readGateErrorDiagnostics(response),code=diagnostic.code;
+        const measured=localModel(model)&&response?.status===422&&diagnostic.token_budget?.requested_max_tokens===maxTokens?diagnostic.token_budget:null;
         const eligible=localModel(model)&&response?.status===429&&code==="ADMISSION_DEADLINE_EXPIRED"&&waitMs>0&&!abort.aborted&&admissionDeadline-Date.now()>1000;
-        if(!eligible)reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null,upstream_reported_code:code});
+        if(!eligible)reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null,upstream_reported_code:code,...(localModel(model)?{dispatch_mode:"model_gates",upstream_token_budget:measured}:{})});
         // Keep one original role deadline and one existing adapter queue slot.
         // Do not spin on a fast denial or create a new background worker.
         try{await require("node:timers/promises").setTimeout(Math.min(250,Math.max(1,admissionDeadline-Date.now()-1000)),undefined,{signal:abort});}

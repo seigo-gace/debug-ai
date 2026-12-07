@@ -43,7 +43,7 @@ function isOutputLimit(error){return error?.code==="COMMAND_GATE_INCOMPLETE_RESP
 // a transport timeout or unknown execution effect is not a context boundary.
 function isReviewContextLimit(error){
   const m=error?.meta;
-  return error?.code==="AI_CORE_HTTP"&&m?.status===422&&m.dispatch_mode==="model_gates"&&m.upstream_reported_code==="LOCAL_CHAT_CONTEXT_INSUFFICIENT"&&!!require("../adapters/chat-model-gate.js").validateReportedTokenBudget(m.upstream_token_budget,m.upstream_reported_code);
+  return ["AI_CORE_HTTP","COMMAND_GATE_INFERENCE_HTTP"].includes(error?.code)&&m?.status===422&&m.dispatch_mode==="model_gates"&&m.upstream_reported_code==="LOCAL_CHAT_CONTEXT_INSUFFICIENT"&&!!require("../adapters/chat-model-gate.js").validateReportedTokenBudget(m.upstream_token_budget,m.upstream_reported_code);
 }
 function scoutSourceProof(value,observations,expectedContract=null){
   const reads=observations.flatMap(o=>o.results||[]).map(i=>i.result).filter(r=>r?.status==="OK"&&r.tool==="source.read"&&typeof r.data?.path==="string"&&typeof r.data?.content==="string");

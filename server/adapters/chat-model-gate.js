@@ -58,19 +58,23 @@ function reportedGateTokenBudget(body,code){
   if(typeof body!=="string"||Buffer.byteLength(body,"utf8")>1024||reportedGateErrorCode(body)!==code)return null;
   try{return validateReportedTokenBudget(JSON.parse(body)?.token_budget,code);}catch{return null;}
 }
-async function readGateErrorCode(response){
-  // Read at most the diagnostic envelope; never retain an upstream message.
+async function readGateErrorDiagnostics(response){
+  // Read at most the existing diagnostic envelope; never retain an upstream message.
+  const empty={code:null,token_budget:null};
   try{
     const declared=response?.headers?.get?.("content-length");
-    if(declared!=null&&Number(declared)>1024){await response.body?.cancel?.();return null;}
+    if(declared!=null&&Number(declared)>1024){await response.body?.cancel?.();return empty;}
+    let raw;
     if(response?.body&&typeof response.body[Symbol.asyncIterator]==="function"){
       const chunks=[];let bytes=0;
-      for await(const part of response.body){const b=Buffer.from(part);bytes+=b.length;if(bytes>1024)return null;chunks.push(b);}
-      return reportedGateErrorCode(Buffer.concat(chunks).toString("utf8"));
-    }
-    return reportedGateErrorCode(await response?.text?.());
-  }catch{return null;}
+      for await(const part of response.body){const buf=Buffer.from(part);bytes+=buf.length;if(bytes>1024)return empty;chunks.push(buf);}
+      raw=Buffer.concat(chunks).toString("utf8");
+    }else raw=await response?.text?.();
+    const code=reportedGateErrorCode(raw);
+    return {code,token_budget:reportedGateTokenBudget(raw,code)};
+  }catch{return empty;}
 }
+async function readGateErrorCode(response){return (await readGateErrorDiagnostics(response)).code;}
 function fail(code,meta){const e=new Error(code);e.code=code;if(meta)e.meta=meta;throw e;}
 function validateChat(spec,options){
   if(!spec)fail("CHAT_MODEL_NOT_CONFIGURED");
@@ -201,4 +205,4 @@ async function executeChat({spec,model="qwen35",options,fetchImpl,apiKey,transpo
   if(signal.aborted)fail("CHAT_CANCELLED");
   return {content:choice.message.content,model_id:result.model,...(weightIdentity?{weight_identity:weightIdentity}:{}),...(localBudget?{local_context_budget:localBudget}:{}),finish_reason:choice.finish_reason,queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
 }
-module.exports={validateChat,executeChat,readStream,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode,readGateErrorCode,reportedGateTokenBudget,validateReportedTokenBudget};
+module.exports={validateChat,executeChat,readStream,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode,readGateErrorCode,readGateErrorDiagnostics,reportedGateTokenBudget,validateReportedTokenBudget};
