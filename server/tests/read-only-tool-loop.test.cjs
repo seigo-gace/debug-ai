@@ -173,6 +173,20 @@ test("local reviewer corrects contradictory verdict without granting unsupported
 });
 
 
+test("R7 verdict conflict on the final tool round uses one synthesis-only correction",async()=>{
+ const f=fixture();try{
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const invalid={verdict:"PASS",decision:"BLOCKED",claims:[]},valid={verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Actual check failed",evidence_refs:["EVI_failed"]}]};
+  const calls=[],aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{
+   calls.push(opts);
+   if(calls.length===1)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"src/a.js"},reason:"Inspect source"}]})};
+   return {content:JSON.stringify(calls.length===2?invalid:valid)};
+  }};
+  const out=await runRoleWithReadOnlyTools({aiCore,role:"local_reviewer",user:"review",toolRuntime:runtime,baseEvidenceIds:["EVI_failed"],strictEvidenceRefs:true,maxToolRounds:1});
+  assert.equal(calls.length,3);assert.equal(calls[1].toolBudgetFinalRound,true);assert.equal(calls[2].toolBudgetFinalRound,true);assert.match(calls[2].system,/ROLE_REVIEW_VERDICT_DECISION_CONFLICT/);assert.equal(out.tool_loop.total_calls,1);assert.deepEqual(out.validated_output,valid);
+ }finally{f.cleanup();}
+});
+
 test("researcher corrects observed contradiction array shape once with no validator relaxation",async()=>{
   const f=fixture();try{
     const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
