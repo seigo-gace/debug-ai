@@ -179,7 +179,7 @@ test("R7 verdict conflict on the final tool round uses one synthesis-only correc
   const invalid={verdict:"PASS",decision:"BLOCKED",claims:[]},valid={verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Actual check failed",evidence_refs:["EVI_failed"]}]};
   const calls=[],aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{
    calls.push(opts);
-   if(calls.length===1)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"src/a.js"},reason:"Inspect source"}]})};
+   if(calls.length===1)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"},reason:"Inspect source"}]})};
    return {content:JSON.stringify(calls.length===2?invalid:valid)};
   }};
   const out=await runRoleWithReadOnlyTools({aiCore,role:"local_reviewer",user:"review",toolRuntime:runtime,baseEvidenceIds:["EVI_failed"],strictEvidenceRefs:true,maxToolRounds:1});
