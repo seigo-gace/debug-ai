@@ -67,13 +67,13 @@ const CORRECTABLE_CANDIDATE_CODES=new Set(["PATCH_OPERATIONS_REQUIRED","PATCH_OP
 function candidateCorrectionCode(error,stage){
   if(error?.outcome_unknown===true)return null;
   const m=String(error?.message||"");
-  if(stage==="generate"){
+  if(stage==="generate"||stage==="prepare"){
     if(/^ROLE_(?:OUTPUT_JSON_INVALID|OUTPUT_OBJECT_REQUIRED|CLAIM_BINDING_INVALID|CLAIM_EVIDENCE_INVALID):patch_engineer(?::|$)/.test(m))return m.split(":")[0];
     if(/^ROLE_SEMANTIC_INVALID:patch_engineer:/.test(m)){
       const reasons=m.split(":patch_engineer:")[1].split("|");
       if(reasons.length&&reasons.every(r=>/^(?:ROLE_FIELD_(?:REQUIRED|INVALID):operations|PATCH_OPERATION_(?:OBJECT_REQUIRED|TYPE_INVALID|PATH_REQUIRED|CONTENT_STRING_REQUIRED|REPLACEMENT_INVALID):[0-9]+|PATCH_SUMMARY_STRING_REQUIRED)$/.test(r)))return "ROLE_SEMANTIC_INVALID";
     }
-    return null;
+    if(stage==="generate")return null;
   }
   const code=taskFailureCode(error);
   return CORRECTABLE_CANDIDATE_CODES.has(code)?code:null;

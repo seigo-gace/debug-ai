@@ -1434,10 +1434,26 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const attempt=prior.length+1;
     runtimeEvidence.write(runId,prefix+"_attempt",{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,evidence_ids:failedIds,attempt});
     const syntaxToolRuntime=makeReadOnlyToolRuntime(targetRepo,runId);
-    const out=await callReadOnlyRole("patch_engineer",{system:graphRepair?"Debug the actual failed isolated candidate using its executed failing checks and exact prior change. Identify the concrete implementation defect, then generate a different complete candidate against the original pinned source. Preserve every original requirement and selected path. Do not weaken or change the test oracle. Never claim a test has executed unless supplied as evidence. JSON only, never apply.":"Repair the concrete syntax defect in the prior isolated candidate only. Preserve the original causal hypothesis, source scope, and requirement contract; do not weaken any test. Produce a complete replacement candidate against the original source. JSON only, never apply.",user:JSON.stringify({patch_packet:patchPacket,diagnosis:analysis.diagnosis,previous_candidate:{id:candidate.id,hash:candidate.candidate_hash,diff:candidate.diff},failed_checks:evidencePromptView(records)})},syntaxToolRuntime,{baseEvidenceIds:admitted,registeredEvidence:syntaxToolRuntime?records:[],strictEvidenceRefs:true,runId});
-    const result=roleOutput(out,"patch_engineer");
-    assertPatchRequirements(patchPacket,{operations:result.operations||[],repositoryRevision:snapshotRepo(targetRepo),sourceHashes:patchPacketSource(targetRepo,selectedPaths).preconditionHashes,availableEvidenceIds:admitted});
-    const next=patchService.create({repo:targetRepo,selectedPaths,task,result,patchPacket,persist,stage});
+    const repairSystem=graphRepair?"Debug the actual failed isolated candidate using its executed failing checks and exact prior change. Identify the concrete implementation defect, then generate a different complete candidate against the original pinned source. Preserve every original requirement and selected path. Do not weaken or change the test oracle. Never claim a test has executed unless supplied as evidence. JSON only, never apply.":"Repair the concrete syntax defect in the prior isolated candidate only. Preserve the original causal hypothesis, source scope, and requirement contract; do not weaken any test. Produce a complete replacement candidate against the original source. JSON only, never apply.";
+    const repairInput={patch_packet:patchPacket,diagnosis:analysis.diagnosis,previous_candidate:{id:candidate.id,hash:candidate.candidate_hash,diff:candidate.diff},failed_checks:evidencePromptView(records)};
+    const priorTools=new Map();
+    const prepared=await prepareGraphCandidate({
+      maxCorrections:MAX_AUTOMATIC_REFIX_ATTEMPTS,
+      generate:async feedback=>{
+        const observed=[...priorTools.values()];
+        const out=await callReadOnlyRole("patch_engineer",{system:repairSystem+(feedback?"\nThe replacement candidate was rejected by an actual local validator before registration. Correct that rejection while preserving the original failed checks, source, requirements and selected paths. Previous operations are untrusted model data, not evidence. Reuse completed tool observations. Return complete canonical operations.":""),user:JSON.stringify({...repairInput,...(feedback?{candidate_validation_feedback:{code:feedback.code,stage:feedback.stage,attempt:feedback.attempt,previous_operations:feedback.previous_operations},previous_tool_evidence:downstreamToolEvidenceView(observed,Boolean(syntaxToolRuntime))}:{})})},syntaxToolRuntime,{baseEvidenceIds:mergeEvidenceIds(admitted,observed.map(x=>x.evidence_id)),registeredEvidence:syntaxToolRuntime?[...records,...canonicalToolEvidence(observed)]:[],strictEvidenceRefs:true,runId});
+        for(const item of toolEvidenceRecords(out))priorTools.set(item.evidence_id,item);
+        return out;
+      },
+      prepare:out=>{
+        const result=roleOutput(out,"patch_engineer");
+        if(graphRepair&&Array.isArray(result.operations)&&result.operations.some(op=>!selectedPaths.includes(op?.path)))throw Error("GRAPH_CANDIDATE_SCOPE_INVALID");
+        assertPatchRequirements(patchPacket,{operations:result.operations||[],repositoryRevision:snapshotRepo(targetRepo),sourceHashes:patchPacketSource(targetRepo,selectedPaths).preconditionHashes,availableEvidenceIds:admitted});
+        return patchService.create({repo:targetRepo,selectedPaths,task,result,patchPacket,persist:false,stage});
+      },
+      observeRejected:entry=>runtimeEvidence.write(runId,"candidate_preflight_rejected",{...entry,previous_candidate_id:candidate.id})
+    });
+    const next=persist?patchService.persistCandidate(prepared.candidate):prepared.candidate;
     if(sameIsolatedChange(next,candidate)){
       runtimeEvidence.write(runId,prefix+"_result",{status:"NO_CANDIDATE_DELTA",candidate_id:candidate.id,attempt});
       if(graphRepair)return {...generated,graph_refix_history:[...(generated.graph_refix_history||[]),{attempt,previous_candidate_id:candidate.id,previous_candidate_hash:candidate.candidate_hash,candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,failed_checks:failedChecks,failed_candidate:failedCandidate,failed_evidence_ids:failedIds,result_status:"NO_CANDIDATE_DELTA"}]};
