@@ -378,3 +378,16 @@ test("local command context refusal preserves only validated matching capacity f
   }
   assert.equal(isReviewContextLimit({code:"COMMAND_GATE_TRANSPORT_FAILED",meta:{status:422,dispatch_mode:"model_gates",upstream_reported_code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT",upstream_token_budget:budget}}),false);
 });
+
+
+test("personal role admission uses the existing separate queue allowance without changing legacy deadlines",async()=>{
+ const {executeCommandModel}=require("../adapters/command-model-gate.js"),{PERSONAL_MODEL_IDS}=require("../roles.js");
+ const model="mimo9b",id=PERSONAL_MODEL_IDS[model],spec={origin:"http://127.0.0.1:18189",model_id:id,max_output_tokens:2048,runtime_context_tokens:8192};
+ let posts=0;const bodies=[];
+ const result=await executeCommandModel({model,spec,options:{...options,dataClass:"LOCAL_ONLY",deadlineAt:Date.now()+1300},apiKey:"fixture",timeoutMs:1300,externalQualification:false,gateAdmissionBudgetMs:1800,fetchImpl:async(_,o)=>{
+ if(o.method==="GET")return identity(id);bodies.push(o.body);if(++posts===1){await new Promise(r=>setTimeout(r,350));return json({error:{code:"ADMISSION_DEADLINE_EXPIRED"}},429);}return answer(id);}});
+ assert.equal(posts,2);assert.equal(bodies[0],bodies[1]);assert.ok(result.telemetry.queue_wait_ms>=350);assert.equal(result.model_id,id);
+ for(const body of [{error:{code:"ADMISSION_DEADLINE_EXPIRED",message:"unverified"}},{error:{code:"LOCAL_CHAT_UPSTREAM_REJECTED"}}]){
+ let n=0;await assert.rejects(()=>executeCommandModel({model,spec,options:{...options,dataClass:"LOCAL_ONLY",deadlineAt:Date.now()+1300},apiKey:"fixture",timeoutMs:1300,externalQualification:false,gateAdmissionBudgetMs:1800,fetchImpl:async(_,o)=>{if(o.method==="GET")return identity(id);n++;return json(body,429);}}),e=>e.code==="COMMAND_GATE_INFERENCE_HTTP");assert.equal(n,1);
+ }
+});

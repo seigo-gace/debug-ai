@@ -107,12 +107,16 @@ async function readTeacherReceipt({spec,effectId,fetchImpl,apiKey,transport,sign
   return validateTeacherReceipt(await boundedJson(response,16384),effectId);
 }
 function number(value){return typeof value==="number"&&Number.isFinite(value)&&value>=0?value:null;}
-async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transport,timeoutMs,externalQualification,queueWaitMs=0}){
+async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transport,timeoutMs,externalQualification,queueWaitMs=0,gateAdmissionBudgetMs=0}){
   validateRequest(model,spec,options,externalQualification);
-  const {system,user,maxTokens,deadlineAt,signal}=options,started=performance.now();
+  const {system,user,maxTokens,signal}=options,started=performance.now();
+  let {deadlineAt}=options;
+  if(!Number.isSafeInteger(gateAdmissionBudgetMs)||gateAdmissionBudgetMs<0||(gateAdmissionBudgetMs>0&&(!isPersonalModel(model)||options.dataClass!=="LOCAL_ONLY")))reject("COMMAND_GATE_ADMISSION_BUDGET_INVALID");
+  let extraAdmission=gateAdmissionBudgetMs,attemptTimeoutSignal=null,confirmedGateWaitMs=0;
   const remaining=Math.min(timeoutMs,deadlineAt-Date.now());
   if(remaining<=0)reject("COMMAND_DEADLINE_EXPIRED");
-  const deadlineSignal=AbortSignal.timeout(Math.max(1,Math.floor(remaining)));
+  const hardDeadline=Date.now()+remaining+extraAdmission;
+  const deadlineSignal=AbortSignal.timeout(Math.max(1,Math.floor(remaining+extraAdmission)));
   const abort=signal?AbortSignal.any([signal,deadlineSignal]):deadlineSignal;
   const headers={authorization:"Bearer "+apiKey,"content-type":"application/json",accept:"application/json"};
   let dispatched=false;
@@ -129,9 +133,9 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     const requestHeaders={...headers,"X-AI-Core-Client":"debug-ai"};
     // Local inference joins the existing bounded admission queue before dispatch.
     // Keep the original absolute deadline; never replay an ambiguous POST.
-    const admissionDeadline=Date.now()+Math.min(remaining,deadlineAt-Date.now());
+    const admissionDeadline=()=>Math.min(hardDeadline,deadlineAt+extraAdmission);
     const updateAdmissionWindow=()=>{
-      const waitMs=Math.min(30000,Math.max(0,Math.floor(admissionDeadline-Date.now())-1000));
+      const waitMs=Math.min(30000,Math.max(0,Math.floor(admissionDeadline()-Date.now())-1000));
       if(waitMs>0)requestHeaders["X-AI-Core-Wait-Ms"]=String(waitMs);
       else delete requestHeaders["X-AI-Core-Wait-Ms"];
       return waitMs;
@@ -157,18 +161,27 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
         // before backend dispatch. All other failures retain the existing
         // unknown-outcome/no-replay behavior (including paid requests).
         const waitMs=localModel(model)?updateAdmissionWindow():0;
-        response=await fetchImpl(spec.origin+"/v1/chat/completions",{method:"POST",headers:{...requestHeaders},body:serialized,dispatcher:transport,signal:abort,redirect:"error"});
-        if(response?.ok&&response.status===200)break;
+        const attemptStarted=Date.now();
+        const attemptDeadline=Math.min(hardDeadline,deadlineAt+Math.min(waitMs,extraAdmission));
+        if(attemptDeadline<=attemptStarted)reject("COMMAND_DEADLINE_EXPIRED");
+        attemptTimeoutSignal=AbortSignal.timeout(Math.max(1,attemptDeadline-attemptStarted));
+        const attemptSignal=AbortSignal.any([abort,attemptTimeoutSignal]);
+        response=await fetchImpl(spec.origin+"/v1/chat/completions",{method:"POST",headers:{...requestHeaders},body:serialized,dispatcher:transport,signal:attemptSignal,redirect:"error"});
+        if(response?.ok&&response.status===200){deadlineAt=attemptDeadline;break;}
         if(model==="deepseek"){await response?.body?.cancel?.();reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null});}
         const diagnostic=await readGateErrorDiagnostics(response),code=diagnostic.code;
         const measured=localModel(model)&&response?.status===422&&diagnostic.token_budget?.requested_max_tokens===maxTokens?diagnostic.token_budget:null;
-        const eligible=localModel(model)&&response?.status===429&&code==="ADMISSION_DEADLINE_EXPIRED"&&waitMs>0&&!abort.aborted&&admissionDeadline-Date.now()>1000;
+        const eligible=localModel(model)&&response?.status===429&&diagnostic.confirmed_admission===true&&waitMs>0&&!abort.aborted&&admissionDeadline()-Date.now()>1000;
         if(!eligible)reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null,upstream_reported_code:code,...(localModel(model)?{dispatch_mode:"model_gates",upstream_token_budget:measured}:{})});
-        // Keep one original role deadline and one existing adapter queue slot.
-        // Do not spin on a fast denial or create a new background worker.
-        try{await require("node:timers/promises").setTimeout(Math.min(250,Math.max(1,admissionDeadline-Date.now()-1000)),undefined,{signal:abort});}
+        // Only an exact pre-dispatch refusal may debit the existing queue
+        // allowance. A successful, cancelled or ambiguous POST is never replayed.
+        // The original aggregate wall boundary remains fixed.
+        const transfer=()=>{const spent=Math.min(extraAdmission,Math.max(0,Date.now()-attemptStarted-transferred));transferred+=spent;extraAdmission-=spent;deadlineAt+=spent;confirmedGateWaitMs+=spent;};
+        let transferred=0;transfer();
+        try{await require("node:timers/promises").setTimeout(Math.min(250,Math.max(1,admissionDeadline()-Date.now()-1000)),undefined,{signal:abort});}
         catch(error){throw error;}
-        if(abort.aborted||admissionDeadline-Date.now()<=1000)reject("COMMAND_DEADLINE_EXPIRED");
+        transfer();
+        if(abort.aborted||admissionDeadline()-Date.now()<=1000)reject("COMMAND_DEADLINE_EXPIRED");
       }
       if(localModel(model)){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);localBudget=readLocalTokenBudget(response,maxTokens);}catch(error){await response.body?.cancel?.();reject(error.code||"INFERENCE_WEIGHT_IDENTITY_INVALID");}}
       envelope=await boundedJson(response,2*1024*1024);
@@ -194,7 +207,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     const teacherReceipt=model==="deepseek"&&options.effectId?validateTeacherReceipt(envelope.teacher_receipt,options.effectId,{generation:envelope.id,requireSettled:true}):null;
     const choice=envelope.choices[0],content=choice?.message?.content,usage=envelope.usage;
     const elapsed=Math.max(0,Math.floor(performance.now()-started));
-    const telemetry={queue_wait_ms:queueWaitMs,upstream_request_wall_ms:elapsed,role_wall_ms:queueWaitMs+elapsed,prompt_tokens:number(usage?.prompt_tokens),completion_tokens:number(usage?.completion_tokens),total_tokens:number(usage?.total_tokens),cost:teacherReceipt?teacherReceipt.charge_units/1e12:number(usage?.cost)};
+    const telemetry={queue_wait_ms:queueWaitMs+confirmedGateWaitMs,upstream_request_wall_ms:Math.max(0,elapsed-confirmedGateWaitMs),role_wall_ms:queueWaitMs+elapsed,prompt_tokens:number(usage?.prompt_tokens),completion_tokens:number(usage?.completion_tokens),total_tokens:number(usage?.total_tokens),cost:teacherReceipt?teacherReceipt.charge_units/1e12:number(usage?.cost)};
     if(choice?.finish_reason!=="stop"||typeof content!=="string"||!content.trim()||choice?.message?.tool_calls?.length){
       const completion_kind=choice?.finish_reason==="length"?"OUTPUT_LIMIT":choice?.message?.tool_calls?.length?"UNEXPECTED_TOOL_CALL":typeof content!=="string"||!content.trim()?(typeof choice?.message?.reasoning_content==="string"&&choice.message.reasoning_content.trim()?"REASONING_ONLY":"EMPTY_FINAL"):"OTHER_FINISH";
       reject("COMMAND_GATE_INCOMPLETE_RESPONSE",{telemetry,completion_kind,...(localBudget?{local_context_budget:localBudget}:{})});
@@ -204,7 +217,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     // No automatic retry after a paid/ambiguous request, and no upstream
     // response body, credentials or raw reasoning exposed to the caller.
     if(error instanceof CommandGateError)throw error;
-    reject(signal?.aborted?"COMMAND_CANCELLED":deadlineSignal.aborted?"COMMAND_DEADLINE_EXPIRED":"COMMAND_GATE_TRANSPORT_FAILED",{dispatch_started:dispatched});
+    reject(signal?.aborted?"COMMAND_CANCELLED":(deadlineSignal.aborted||attemptTimeoutSignal?.aborted)?"COMMAND_DEADLINE_EXPIRED":"COMMAND_GATE_TRANSPORT_FAILED",{dispatch_started:dispatched});
   }
 }
 module.exports={PERSONAL_REVIEWER,PERSONAL_FINAL_REVIEWER,personalReviewerResponseFormat,PERSONAL_FINAL_CODE_SCOUT,personalFinalCodeScoutResponseFormat,QWEN_MODEL,normalizeCommandModelGates,validateRequest,executeCommandModel,validateTeacherReceipt,readTeacherReceipt,readTeacherCoverage};

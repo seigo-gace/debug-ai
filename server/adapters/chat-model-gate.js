@@ -60,7 +60,7 @@ function reportedGateTokenBudget(body,code){
 }
 async function readGateErrorDiagnostics(response){
   // Read at most the existing diagnostic envelope; never retain an upstream message.
-  const empty={code:null,token_budget:null};
+  const empty={code:null,token_budget:null,confirmed_admission:false};
   try{
     const declared=response?.headers?.get?.("content-length");
     if(declared!=null&&Number(declared)>1024){await response.body?.cancel?.();return empty;}
@@ -71,7 +71,9 @@ async function readGateErrorDiagnostics(response){
       raw=Buffer.concat(chunks).toString("utf8");
     }else raw=await response?.text?.();
     const code=reportedGateErrorCode(raw);
-    return {code,token_budget:reportedGateTokenBudget(raw,code)};
+    const parsed=JSON.parse(raw);
+    const confirmed_admission=code==="ADMISSION_DEADLINE_EXPIRED"&&parsed&&typeof parsed==="object"&&Object.keys(parsed).length===1&&parsed.error&&typeof parsed.error==="object"&&Object.keys(parsed.error).length===1&&parsed.error.code===code;
+    return {code,token_budget:reportedGateTokenBudget(raw,code),confirmed_admission:Boolean(confirmed_admission)};
   }catch{return empty;}
 }
 async function readGateErrorCode(response){return (await readGateErrorDiagnostics(response)).code;}
