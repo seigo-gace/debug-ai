@@ -609,3 +609,13 @@ test("durable claim failure keeps safe validator subtype and blocks unsupported 
   assert.equal(saved.code,"ROLE_CLAIM_EVIDENCE_INVALID");assert.deepEqual(saved.claim_validation,{role:"causal_scout",reasons:["FACT_EVIDENCE_REQUIRED:0"]});
   assert.deepEqual(events.find(e=>e.type==="execution_failure").payload.claim_validation,saved.claim_validation);
 });
+
+for(const externalConfigured of [false,true])test("personal hypothesis review uses local physical reviewer, external configured="+externalConfigured,async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-personal-review-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");t.after(()=>fs.rmSync(root,{recursive:true,force:true}));initializeRepo(repo);
+  const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),calls={},inputs=[],base=fakeAi(calls,inputs);let externalCalls=0;const localModels=[];
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,payload)=>{if(role==="local_reviewer"){localModels.push(model);return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[]})};}return base.call(role,payload);}};
+  const externalReview=externalConfigured?{hypothesis:async()=>{externalCalls++;throw Error("EXTERNAL_CALL_FORBIDDEN");}}:undefined;
+  const authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io}),workflow=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture",externalReview});
+  const result=await workflow.runAnalysis({repo,rawRequest:"diagnose fixture",failure:{message:"fixture failure"}});
+  assert.equal(result.state,"HYPOTHESIS_APPROVED");assert.equal(result.external_hypothesis_review,null);assert.equal(result.local_hypothesis_review.json.verdict,"PASS");assert.deepEqual(localModels,["qwen38"]);assert.equal(externalCalls,0);
+});

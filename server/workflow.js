@@ -900,7 +900,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           return assertHorizontalStageComplete("local_reviewer",stage);
         }
         return roleOutput(await callReadOnlyRole("local_reviewer",{system:"REVIEW_PHASE=HYPOTHESIS\nLocal Reviewer. Review the diagnosed hypothesis from fresh context using supplied evidence. Return the existing review contract: verdict PASS, FAIL or INSUFFICIENT_EVIDENCE, decision DONE, BLOCKED or INSUFFICIENT_EVIDENCE, and claims array. Preserve evidence gaps. JSON only. Never apply.",user:JSON.stringify({hypothesis,diagnosis:diagnosisValue,requirement_input:scrub({raw_request:rawRequest,specification:failure?.requirements??null}),evidence:evidencePromptView(lrEvidence)})},toolRuntime,{baseEvidenceIds:lrBase,registeredEvidence:toolRuntime?[...localRecords,...knowledgeRecords,...officialRecords,...canonicalToolEvidence([...scoutToolEvidence,...researchToolEvidence,...diagnosisTools])]:[],runId}),"local_reviewer");
-      });
+      },{localOnly:inputRecord?.payload?.execution_profile==="PERSONAL_DEVELOPMENT"});
     }
     let externalStage=durable?loadStageRef(runId,"external_review"):null,external,localHypothesis=null;
     if(context.adaptive_local){
