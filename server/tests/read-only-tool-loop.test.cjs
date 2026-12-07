@@ -298,3 +298,23 @@ test("model evidence observation cursor advances by visible characters rather th
  const view=observationPromptView([{round:1,results:[{request:{tool:"evidence.read"},result}]}]);
  const item=view.evidence_window.items[0];assert.equal(item.parent_evidence_id,result.evidence_id);assert.equal(item.range.parent_evidence_id,record.evidence_id);assert.equal(item.range.parent_digest,record.integrity.content_sha256);assert.equal(item.range.parent_evidence_kind,"EVIDENCE_RECORD:LOCAL_RUNTIME");assert.equal(item.range.parent_source,"LOCAL_RUNTIME");assert.equal(item.range.parent_claim_support_status,"UNKNOWN");assert.equal(item.range.offset_chars,200);assert.equal(item.range.end_offset_chars,200+item.excerpt.length);assert.equal(item.range.next_offset_chars,item.range.end_offset_chars);assert.equal(item.excerpt,page.excerpt.slice(0,item.excerpt.length));assert.equal(item.projection_completeness,"PARTIAL");assert.ok(item.range.next_offset_chars<page.range.next_offset_chars);
 });
+
+
+test("direct Code Scout corrects a premature final result using an actual source read",async()=>{
+  const f=fixture();try{
+    const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+    const result={relevant_files:["a.js"],call_path:["a.js:alpha"],contract_mismatch:{file:"a.js",expected:"alpha returns x",observed:"function alpha(){ return b(); }"},excluded_files:[],unknowns:[]};
+    let n=0;
+    const aiCore={call:async(role,opts)=>{
+      n++;
+      if(n===2){assert.match(opts.system,/CODE_SCOUT_SOURCE_PROOF_REQUIRED/);return{content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"},reason:"inspect actual implementation"}]})};}
+      return{content:JSON.stringify(result)};
+    }};
+    const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:"inspect alpha",toolRuntime:runtime,requireSourceRead:true});
+    assert.equal(n,3);assert.equal(out.tool_loop.total_calls,1);
+    assert.equal(out.validated_output.contract_mismatch.observed,result.contract_mismatch.observed);
+    const noRead={call:async()=>({content:JSON.stringify(result)})};
+    await assert.rejects(()=>runRoleWithReadOnlyTools({aiCore:noRead,role:"code_scout",user:"inspect alpha",toolRuntime:runtime,requireSourceRead:true,maxToolRounds:1}),/CODE_SCOUT_SOURCE_PROOF_REQUIRED/);
+    await assert.rejects(()=>runRoleWithReadOnlyTools({aiCore:noRead,role:"code_scout",requireSourceRead:true}),/CODE_SCOUT_SOURCE_TOOL_REQUIRED/);
+  }finally{f.cleanup();}
+});
