@@ -1,7 +1,7 @@
 "use strict";
 const fs=require("node:fs");
 const path=require("node:path");
-const {prepareSandboxJob,waitSandboxResult,snapshotInventory}=require("./sandbox-runtime.js");
+const {prepareSandboxJob,waitSandboxResult,snapshotInventory,assertSnapshotManifest}=require("./sandbox-runtime.js");
 
 const {isolatedOperations,preparePatchCandidateSandboxJob}=require("./sandbox-patch-candidate.js");
 
@@ -72,10 +72,21 @@ function createSandboxVerificationLane({jobRoot=process.env.DEBUG_AI_SANDBOX_JOB
   async function collect(repo){
     if(!repo)return {status:"NOT_CONFIGURED",checks:[]};
     const checks=configuredChecks(repo);if(!checks.length)return {status:"NOT_CONFIGURED",checks:[]};
-    const out=[];
+    const out=[];let sourceDigest=null;
     for(const check of checks){
-      const job=prepare({sourceRepo:repo,jobRoot,action:check.action,args:{},timeoutMs:check.timeout_ms});
+      const job=prepare({sourceRepo:repo,jobRoot,action:check.action,args:{},timeoutMs:check.timeout_ms,requiredPaths:["package.json"]});
+      const expected=assertSnapshotManifest(job.request?.source_snapshot?.manifest);
+      // Every receipt must belong to the exact source snapshot and command.
+      // A different job's green result is not proof of this repository.
       const result=await wait({jobRoot,jobId:job.job_id,timeoutMs:check.timeout_ms+15000});
+      if(result?.schema!=="debugai.sandbox-result/v1"||result.job_id!==job.job_id||result.action!==check.action||
+        result.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||
+        result.isolation?.backend!=="sidecar+landlock+seccomp"||result.candidate_snapshot||
+        assertSnapshotManifest(result.snapshot?.manifest).digest!==expected.digest)
+        throw new Error("SANDBOX_READ_ONLY_RESULT_BINDING_INVALID");
+      if(sourceDigest!==null&&sourceDigest!==expected.digest)
+        return {status:"NOT_CONFIGURED",reason:"SANDBOX_READ_ONLY_SOURCE_CHANGED_BETWEEN_CHECKS",checks:out};
+      sourceDigest=expected.digest;
       out.push(toEvidence(result,check));
     }
     return {status:out.some(check=>check.status!=="PASS")?"FINAL_INVALID":"FINAL_VALID",checks:out};

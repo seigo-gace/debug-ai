@@ -12,6 +12,7 @@ const {RepoPolicy}=require("../repo-policy.js");
 const {RunAuthority}=require("../run-authority.js");
 const {RuntimeEvidenceStore}=require("../runtime-evidence.js");
 const {createSandboxVerificationLane}=require("../control/sandbox-verification.js");
+const {snapshotInventory}=require("../control/sandbox-runtime.js");
 
 function fixture(scripts={lint:"node --check value.js",test:"node --test value.test.cjs",build:"node --check value.js"}){
   const workspace=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-verify-workspace-")),repo=path.join(workspace,"repo"),runtimeRoot=path.join(workspace,"runtime");
@@ -23,8 +24,8 @@ function workflowFor(f,{failedAction=null,stdoutByAction={},aiCall=null,onSandbo
   const prepared=[];
   const sandboxVerification=createSandboxVerificationLane({
     jobRoot:"/sandbox-jobs",
-    prepare(input){prepared.push(input);return{job_id:`JOB_${prepared.length}`};},
-    async wait({jobId}){const action=prepared[Number(jobId.slice(4))-1].action,pass=action!==failedAction;if(onSandboxWait)await onSandboxWait(action);return{job_id:jobId,action,command:`fixture:${action}`,code:pass?0:1,pass,timed_out:false,duration_ms:4,stdout:stdoutByAction[action]??(pass?"ok":""),stderr:pass?"":"failed",isolation:{backend:"sidecar+landlock+seccomp",network:"DENY",workspace_mount:"ABSENT",secret_mounts:"ABSENT",docker_socket:"ABSENT"}};}
+    prepare(input){const job={job_id:`JOB_${prepared.length+1}`,request:{source_snapshot:{manifest:snapshotInventory(input.sourceRepo,{requiredPaths:input.requiredPaths})}}};prepared.push({...input,job});return job;},
+    async wait({jobId}){const action=prepared[Number(jobId.slice(4))-1].action,pass=action!==failedAction;if(onSandboxWait)await onSandboxWait(action);return{schema:"debugai.sandbox-result/v1",job_id:jobId,action,snapshot:prepared[Number(jobId.slice(4))-1].job.request.source_snapshot,snapshot_qualification:"MATERIALIZED_ENTRIES_MATCH",command:`fixture:${action}`,code:pass?0:1,pass,timed_out:false,duration_ms:4,stdout:stdoutByAction[action]??(pass?"ok":""),stderr:pass?"":"failed",isolation:{backend:"sidecar+landlock+seccomp",network:"DENY",workspace_mount:"ABSENT",secret_mounts:"ABSENT",docker_socket:"ABSENT"}};}
   });
   const repoPolicy=new RepoPolicy({workspaceRoot:f.workspace,allowlist:"repo"}),authority=new RunAuthority({runtimeRoot:f.runtimeRoot,repoPolicy}),runtimeEvidence=new RuntimeEvidenceStore(path.join(f.runtimeRoot,"evidence"));let patchCalls=0;
   const workflow=createWorkflow({aiCore:{call:async(role,options)=>{assert.equal(role,"local_reviewer");if(aiCall)return aiCall(role,options);return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[]})};}},sandboxVerification,repoPolicy,authority,runtimeEvidence,patchService:{create(){patchCalls++;throw new Error("PATCH_CREATE_FORBIDDEN");},apply(){patchCalls++;throw new Error("PATCH_APPLY_FORBIDDEN");}}});
