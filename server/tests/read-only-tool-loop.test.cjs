@@ -162,7 +162,7 @@ test("local reviewer corrects contradictory verdict without granting unsupported
     const valid={verdict:"INSUFFICIENT_EVIDENCE",decision:"INSUFFICIENT_EVIDENCE",claims:[{type:"UNKNOWN",statement:"independent evidence unavailable"}]};
     const aiCore={call:async(role,opts)=>{calls.push(opts);return {content:JSON.stringify(calls.length===1?invalid:valid)};}};
     const out=await runRoleWithReadOnlyTools({aiCore,role:"local_reviewer",user:"x",toolRuntime:runtime,strictEvidenceRefs:true,maxToolRounds:1});
-    assert.match(calls[0].system,/REVIEW_OUTPUT_CONTRACT/);
+    assert.match(calls[0].system,/REVIEW_OUTPUT_CONTRACT/);assert.match(calls[0].system,/A test of one input does not establish the result of another input/);assert.match(calls[0].system,/resolve it against the evidence before returning PASS/);
     assert.match(calls[1].system,/ROLE_REVIEW_VERDICT_DECISION_CONFLICT/);
     assert.equal(calls.length,2);assert.equal(out.tool_loop.total_calls,0);assert.deepEqual(out.validated_output,valid);
     let failedCalls=0;
