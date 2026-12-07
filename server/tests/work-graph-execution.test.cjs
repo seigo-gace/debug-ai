@@ -78,3 +78,16 @@ test("candidate correction never replays unknown effects, authority changes or r
  }
  let calls=0;await assert.rejects(()=>prepareGraphCandidate({maxCorrections:1,generate:()=>{calls++;throw Error("ROLE_CLAIM_BINDING_INVALID:patch_engineer:EVIDENCE_REF_UNKNOWN");},prepare:()=>assert.fail("invalid output"),observeRejected:()=>{}}),/ROLE_CLAIM_BINDING_INVALID/);assert.equal(calls,2);
 });
+
+test("known candidate plan and snapshot rejections retain only categories and do not auto retry",async()=>{
+ const {prepareGraphCandidate}=require("../control/work-graph-execution.js");
+ const codes=["ROLLBACK_PLAN_PRECONDITION_MISSING","PATCH_PLAN_BINDING_TAMPERED","REPOSITORY_SNAPSHOT_SYMLINK_TRAVERSAL"];
+ const graph=codes.map(task_id=>task(task_id));
+ const out=await executeWorkGraph(fixture(graph,async t=>{throw Error(t.task_id+":private-detail");}));
+ assert.deepEqual(out.map(r=>r.code),codes);assert.ok(!JSON.stringify(out).includes("private-detail"));
+ for(const code of codes){
+  let calls=0;
+  await assert.rejects(()=>prepareGraphCandidate({maxCorrections:2,generate:()=>{calls++;return {};},prepare:()=>{throw Error(code+":private-detail");},observeRejected:()=>assert.fail("unsafe retry")}),new RegExp(code));
+  assert.equal(calls,1);
+ }
+});

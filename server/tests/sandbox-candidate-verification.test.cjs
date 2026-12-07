@@ -317,3 +317,19 @@ test("an actual failed isolated candidate can correct a rejected replacement bef
  assert.equal(rejected[0].payload.previous_candidate_id,result.syntax_refix.previous_candidate_id);
  assert.equal(fs.readFileSync(path.join(f.repo,"value.js"),"utf8"),"module.exports=1;\n");
 });
+
+test("direct isolated candidate corrects confirmed registration rejection without persisting it",async t=>{
+ const f=fixture(t),{createWorkflow}=require("../workflow.js"),{PatchService}=require("../patch-service.js"),records=[],roles=[];
+ const service=new PatchService({runtimeRoot:path.join(f.root,"runtime")});
+ const evidence={write:(run,type,payload)=>records.push({type,payload}),list:(_run,{types})=>records.filter(x=>types.includes(x.type))};
+ let checks=0,persists=0;const originalPersist=service.persistCandidate.bind(service);
+ service.persistCandidate=c=>{persists++;return originalPersist(c);};
+ const wf=createWorkflow({patchService:service,runtimeEvidence:evidence,sandboxVerification:{collectCandidate:async c=>{
+  checks++;return {status:"FINAL_VALID",checks:[{kind:"deterministic_sandbox_check",check_type:"SYNTAX",status:"PASS",executed:true,timed_out:false,sandbox:{backend:"sidecar+landlock+seccomp"},patch_candidate_id:c.id,patch_candidate_hash:c.candidate_hash}]};
+ }},aiCore:{call:async role=>{roles.push(role);return{content:JSON.stringify({operations:[{type:"replace",path:"value.js",old:roles.length===1?"missing original text":"module.exports=1;",new:"module.exports=2;"}]})};}}});
+ const result=await wf.patchCandidate({runId:"direct_rejected_candidate",analysis:{diagnosis:{public_statement:"value"},external_hypothesis_review:{json:{verdict:"PASS"}},evidence_registry:{evidence_ids:[]}},repo:f.repo,selectedPaths:["value.js"],task:"repair value"});
+ assert.deepEqual(roles,["patch_engineer","patch_engineer"]);assert.equal(checks,1);assert.equal(persists,1);
+ assert.equal(result.candidate_verification.status,"FINAL_VALID");
+ assert.equal(records.filter(x=>x.type==="candidate_preflight_rejected"&&x.payload.code==="PATCH_REPLACE_MATCH_COUNT").length,1);
+ assert.equal(fs.readFileSync(path.join(f.repo,"value.js"),"utf8"),"module.exports=1;\n");
+});

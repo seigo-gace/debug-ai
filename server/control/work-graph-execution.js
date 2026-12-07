@@ -5,11 +5,14 @@
 // Preserve registered validation failure categories even for ordinary Error
 // objects. Do not expose arbitrary exception messages, paths or model output.
 const FAILURE_CATEGORY=/^(?:PATCH_(?:OPERATION(?:S)?_[A-Z_]+|REPLACE_[A-Z_]+|CREATE_[A-Z_]+|WRITE_[A-Z_]+|DELETE_[A-Z_]+|PATH_[A-Z_]+|PROTECTED_PATH|SYMLINK_ESCAPE|TARGET_NOT_FILE|BINARY_TARGET|REQUEST_HASH_INVALID|STAGE_REQUIRED|CANDIDATE_[A-Z_]+|PRECONDITION_CHANGED|PACKET_[A-Z_]+)|REQUIREMENT_[A-Z_]+|ROLE_(?:OUTPUT|CLAIM|SEMANTIC|COMPLETION)_[A-Z_]+|GRAPH_[A-Z_]+|CODE_SCOUT_[A-Z_]+)$/;
+// Known local candidate-construction/plan/snapshot errors are observable
+// but never correctable by model retry merely because they are classified.
+const CANDIDATE_FAILURE_CODES=new Set(["VERIFICATION_PLAN_INVENTORY_INVALID","VERIFICATION_PLAN_COMMAND_REQUIRED","VERIFICATION_PLAN_SCHEMA_INVALID","VERIFICATION_PLAN_TAMPERED","VERIFICATION_PLAN_RESULTS_INVALID","ROLLBACK_PLAN_INPUT_INVALID","ROLLBACK_PLAN_PRECONDITION_MISSING","ROLLBACK_PLAN_SCHEMA_INVALID","ROLLBACK_PLAN_TAMPERED","PATCH_PLAN_CANDIDATE_INVALID","PATCH_PLAN_BINDING_TAMPERED","REPOSITORY_SNAPSHOT_PATH_TRAVERSAL","REPOSITORY_SNAPSHOT_UNSUPPORTED_FILE","REPOSITORY_SNAPSHOT_ROOT_UNSAFE","REPOSITORY_SNAPSHOT_GIT_MARKER_UNSAFE","REPOSITORY_SNAPSHOT_FILE_LIMIT_EXCEEDED","REPOSITORY_SNAPSHOT_BYTE_LIMIT_EXCEEDED","REPOSITORY_SNAPSHOT_DIRECTORY_TRAVERSAL","REPOSITORY_SNAPSHOT_SYMLINK_TRAVERSAL"]);
 function taskFailureCode(error){
   const explicit=typeof error?.code==="string"?error.code.split(":")[0]:"";
   if(/^[A-Z][A-Z0-9_]{0,79}$/.test(explicit))return explicit;
   const category=typeof error?.message==="string"?error.message.split(":")[0]:"";
-  return category.length<=80&&FAILURE_CATEGORY.test(category)?category:"TASK_EXECUTION_FAILED";
+  return category.length<=80&&(FAILURE_CATEGORY.test(category)||CANDIDATE_FAILURE_CODES.has(category))?category:"TASK_EXECUTION_FAILED";
 }
 async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency=2}){
   if(!Array.isArray(graph)||typeof load!=="function"||typeof save!=="function"||typeof dispatch!=="function"||typeof bindingFor!=="function"||!Number.isSafeInteger(concurrency)||concurrency<1)throw Error("WORK_GRAPH_PORT_INVALID");
