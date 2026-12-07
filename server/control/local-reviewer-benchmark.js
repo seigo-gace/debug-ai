@@ -157,8 +157,9 @@ function createPersonalReviewerBenchmarkAdapter({env=process.env,createAdapter=c
 }
 async function cli(){
   try{
-    const caseId=process.argv[2];
-    if(caseId){const aiCore=createPersonalReviewerBenchmarkAdapter();const results=[];for(const c of executeCorpusReviewCases(caseId)){try{const measurement=await runLocalReviewerBenchmark({aiCore,fixture:c.fixture});results.push({case_id:c.case_id,variant:c.variant,measurement,qualification:assessReviewerQualification(measurement,c)});}catch(error){results.push({case_id:c.case_id,variant:c.variant,expected_verdict:c.expectedVerdict,error_code:String(error?.code||error?.message||error).split(":")[0],qualification:{qualified:false}});}}process.stdout.write(JSON.stringify(results,null,2)+"\n");if(!results.every(x=>x.qualification.qualified))process.exitCode=1;return;}
+    const caseId=process.argv[2],variant=process.argv[3];
+    if(variant!==undefined&&(!caseId||!["candidate","reference","false_green"].includes(variant)))throw Error("REVIEW_CORPUS_VARIANT_INVALID");
+    if(caseId){const aiCore=createPersonalReviewerBenchmarkAdapter();const results=[],cases=executeCorpusReviewCases(caseId).filter(c=>variant===undefined||c.variant===variant);if(!cases.length)throw Error("REVIEW_CORPUS_VARIANT_UNAVAILABLE");for(const c of cases){try{const measurement=await runLocalReviewerBenchmark({aiCore,fixture:c.fixture});results.push({case_id:c.case_id,variant:c.variant,measurement,qualification:assessReviewerQualification(measurement,c)});}catch(error){results.push({case_id:c.case_id,variant:c.variant,expected_verdict:c.expectedVerdict,error_code:String(error?.code||error?.message||error).split(":")[0],qualification:{qualified:false}});}}process.stdout.write(JSON.stringify(results,null,2)+"\n");if(!results.every(x=>x.qualification.qualified))process.exitCode=1;return;}
     const result=await runLocalReviewerBenchmark();
     process.stdout.write(`${JSON.stringify(result,null,2)}\n`);
   }catch(error){

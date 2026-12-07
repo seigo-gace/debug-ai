@@ -13,6 +13,8 @@ test("Local Reviewer invocation requires canonical verdict decision claims field
   assert.match(compiled.system,/Do not use claim, status, support, review_state, final_review_state, or material_claims as substitutes/);
   assert.match(compiled.system,/snapshot completeness NOT_VERIFIED is an unknown coverage state/);
   assert.match(compiled.system,/nonzero exit is not a successful check/);
+  assert.match(compiled.system,/passing public test establishes only that test's asserted cases/);
+  assert.match(compiled.system,/never describe the candidate as satisfying the whole contract/);
 });
 
 test("Local Reviewer benchmark uses fresh no-tool strict-evidence production path",async()=>{
