@@ -2071,6 +2071,18 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     return result;
   }
   function resolveVerificationRepo(repo){if(!repoPolicy)throw new Error("VERIFY_REPO_POLICY_REQUIRED");return repoPolicy.assertRepo(repo);}
+  function citedSourceComplete(file,observations,citedIds){
+    const reads=observations.filter(o=>o.tool==='source.read'&&o.data?.path===file.path&&o.data?.sha256===file.sha256&&typeof o.data?.content==='string'&&citedIds.includes(o.evidence_id)).map(o=>o.data);
+    const exact=text=>Buffer.byteLength(text,'utf8')===file.size&&crypto.createHash('sha256').update(text,'utf8').digest('hex')===file.sha256;
+    if(reads.some(r=>r.truncated===false&&(r.offset_chars??0)===0&&exact(r.content)))return true;
+    const totals=new Set(reads.filter(r=>Number.isSafeInteger(r.source_length_chars)).map(r=>r.source_length_chars));
+    if(totals.size!==1)return false;
+    const total=[...totals][0];
+    const pages=reads.filter(r=>Number.isSafeInteger(r.offset_chars)&&r.offset_chars>=0&&r.source_length_chars===total&&r.offset_chars+r.content.length<=total&&r.next_offset_chars===(r.offset_chars+r.content.length<total?r.offset_chars+r.content.length:null)).sort((a,b)=>a.offset_chars-b.offset_chars);
+    let assembled='';
+    for(const page of pages){const start=page.offset_chars;if(start>assembled.length)return false;const overlap=Math.min(assembled.length-start,page.content.length);if(assembled.slice(start,start+overlap)!==page.content.slice(0,overlap))return false;assembled+=page.content.slice(overlap);}
+    return assembled.length===total&&exact(assembled);
+  }
   function verificationScope(repo,selectedPaths){const paths=[...new Set((Array.isArray(selectedPaths)?selectedPaths:[]).map(String).filter(Boolean))];const files=paths.map(rel=>{const item=readText(repo,rel,{maxChars:1});return{path:item.path,sha256:item.sha256,size:item.size};});return{mode:files.length?"FILES":"REPOSITORY",files};}
   function verificationInventory(repo){try{return testInventory(repo);}catch(error){if(String(error?.message||error).includes("READ_FILE_NOT_FOUND:package.json"))return{package_json:null,package_manager:null,checks:[]};throw error;}}
   function verificationVerdict(deterministic,localReview,localReviewError,invariants,coverage=null){
@@ -2144,7 +2156,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     ]),ids=evidenceIds(records);
     const personalReview=aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
     const sourceTargets=scopeBefore.files.filter(file=>!candidate?.files.includes(file.path));
-    const prompt="Local Reviewer. Independently review the original task, exact source or isolated candidate change, and actual deterministic checks. Distinguish baseline source from candidate operations. Use source tools for missing evidence. A passing test is not proof of an untested requirement. Return concrete supported findings and cite registered evidence IDs. For PASS cite the requirement/scope, candidate change if present, and each actual check; for FAIL cite the requirement/scope, candidate change if present and failed checks. If evidence is missing return INSUFFICIENT_EVIDENCE. JSON only. Never claim patch application."+(sourceTargets.length?" Inspect the selected baseline files not covered by the candidate diff using source.read; cite their actual source observations for PASS. A path or hash alone is not inspected code.":"");
+    const prompt="Local Reviewer. Independently review the original task, exact source or isolated candidate change, and actual deterministic checks. Distinguish baseline source from candidate operations. Use source tools for missing evidence. A passing test is not proof of an untested requirement. Return concrete supported findings and cite registered evidence IDs. For PASS cite the requirement/scope, candidate change if present, and each actual check; for FAIL cite the requirement/scope, candidate change if present and failed checks. If evidence is missing return INSUFFICIENT_EVIDENCE. JSON only. Never claim patch application."+(sourceTargets.length?" Inspect the selected baseline files not covered by the candidate diff using source.read; cite their actual source observations for PASS. A path or hash alone is not inspected code. Read the entire selected file, using source.read offset_chars starting at 0 and subsequent next_offset_chars when paginated, and cite all required pages. Partial reads do not establish complete file coverage.":"");
     const reviewReferences=records.filter(r=>["file_change_scope","isolated_candidate_change","deterministic_sandbox_check"].includes(r.payload?.kind)).map(r=>({evidence_id:r.evidence_id,kind:r.payload.kind,...(r.payload.name?{check:r.payload.name,status:r.payload.status}:{})}));
     const user=JSON.stringify({requirement_input:{raw_request:task},review_reference_index:reviewReferences,verification_evidence:evidencePromptView(records)});
     let local_review=null,local_review_error=null,observedTools=[];
@@ -2160,7 +2172,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     }
     invariants=checkSource();
     const coverage=assessReviewerEvidenceCoverage(local_review,records,observedTools.map(x=>x.evidence_id));
-    const missingSourcePaths=sourceTargets.filter(file=>!observedTools.some(o=>o.tool==="source.read"&&o.data?.path===file.path&&o.data?.sha256===file.sha256&&typeof o.data?.content==="string"&&coverage.cited_evidence_ids.includes(o.evidence_id))).map(file=>file.path);
+    const missingSourcePaths=sourceTargets.filter(file=>!citedSourceComplete(file,observedTools,coverage.cited_evidence_ids)).map(file=>file.path);
     coverage.missing_source_paths=missingSourcePaths;
     if(coverage.verdict==="PASS"&&missingSourcePaths.length)coverage.complete=false;
     const verdict=verificationVerdict(deterministic,local_review,local_review_error,invariants,personalReview?coverage:null);
