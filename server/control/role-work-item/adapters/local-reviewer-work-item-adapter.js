@@ -42,6 +42,10 @@ function verificationScopes(prompt,ids){
     }else return null;
     if(!selected.length||selected.some(record=>!record||!ids.includes(record.evidence_id))||
       new Set(selected.map(x=>x.evidence_id)).size!==selected.length)return null;
+    if(original.requirement_input&&Object.hasOwn(original.requirement_input,"evidence_id")){
+      const requirement=selected.find(r=>r.evidence_id===original.requirement_input.evidence_id&&r.payload?.kind==="file_change_scope");
+      if(!requirement||requirement.payload.value?.task!==original.requirement_input.raw_request)return null;
+    }
     // The reference index is a redundant navigation view, never a new evidence source.
     if(Object.hasOwn(original,"review_reference_index")){
       const expected=selected.filter(r=>["file_change_scope","isolated_candidate_change","deterministic_sandbox_check"].includes(r.payload?.kind)).map(r=>({evidence_id:r.evidence_id,kind:r.payload.kind,...(r.payload.name?{check:r.payload.name,status:r.payload.status}:{})}));
