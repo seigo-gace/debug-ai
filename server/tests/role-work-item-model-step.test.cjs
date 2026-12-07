@@ -82,6 +82,16 @@ test("reviewer continuation never retries unknown effect or accepts unregistered
   const bad=makeReviewerContinuationInvoke(async()=>({status:"CONTINUE",progress:{completed_claims:[{type:"FACT",statement:"fabricated",evidence_refs:["EVI_bad"]}],evidence_refs:[],remaining_work:"more"}}),[]);
   await assert.rejects(bad({system:"review"},{previousProgress:{}}),/ROLE_CLAIM_BINDING_INVALID/);
 });
+test("R7 continuation repairs a verdict decision conflict without discarding saved findings",async()=>{
+ const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
+ const id="EVI_failed",claim={type:"FACT",statement:"Independent check failed",evidence_refs:[id]},invalid={status:"COMPLETE",result:{verdict:"PASS",decision:"BLOCKED",claims:[claim]}},valid={status:"COMPLETE",result:{verdict:"FAIL",decision:"DONE",claims:[claim]}};
+ const prompt={system:"review",user:"same original evidence"},ctx={previousProgress:{completed_claims:[claim],evidence_refs:[id]}};
+ const calls=[];const invoke=makeReviewerContinuationInvoke(async(p,c)=>{calls.push(p);assert.equal(p.user,prompt.user);assert.equal(c,ctx);return calls.length===1?invalid:valid;},[id]);
+ const result=await invoke(prompt,ctx);assert.equal(calls.length,2);assert.match(calls[1].system,/ROLE_REVIEW_VERDICT_DECISION_CONFLICT/);assert.deepEqual(result,valid);
+ let attempts=0;const bad=makeReviewerContinuationInvoke(async()=>{attempts++;return invalid;},[id]);
+ await assert.rejects(bad(prompt,ctx),{code:"ROLE_REVIEW_VERDICT_DECISION_CONFLICT"});assert.equal(attempts,2);
+});
+
 test("explicit large-artifact mode does not discard a validated result at 8KiB",async()=>{
  const result={text:"x".repeat(16000),verified:true};
  const executeStep=makeModelStepExecutor({buildPrompt:async()=>({}),callModel:async()=>({status:"COMPLETE",result}),validateIntermediate:async()=>true,validateFinal:async()=>true,maxStepResponseBytes:null});
