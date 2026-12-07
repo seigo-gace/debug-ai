@@ -853,3 +853,27 @@ test("direct Code Scout uses pinned repository evidence, MiMo and actual read-on
  assert.equal(out.state,"READ_ONLY_RESULT_UNVERIFIED",JSON.stringify(out));assert.equal(out.complete,false);assert.equal(calls,2);assert.deepEqual(out.run_status.read_only_research.selected_roles,["code_scout"]);assert.deepEqual(out.run_status.read_only_research.scouts[0].relevant_files,["a.js"]);assert.equal(fs.readFileSync(path.join(repo,"a.js"),"utf8"),"module.exports=42;\n");
  const restored=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});await restored.recoverPending();assert.equal((await restored.lookup(req)).run_id,out.run_id);assert.equal(calls,2);
 });
+
+
+test("personal direct Code Scout preserves the full contract without legacy 400-token or three-item prompt limits",async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-direct-scout-contract-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));initializeRepo(repo);
+  const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io});
+  const contract="Return 43; preserve the original public API; retain empty-input behavior; retain errors; preserve every applicable requirement.";
+  const rawRequest=JSON.stringify({task:"Inspect the actual implementation and trace its contract mismatch without mutation.",contract}),calls=[];
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","mimo9b","qwen38","dasd4b"]}),call:async()=>{throw Error("UNEXPECTED_LEGACY_CALL");},callRoleModel:async(role,model,opts)=>{
+    assert.equal(role,"code_scout");assert.equal(model,"mimo9b");calls.push(opts);
+    assert.doesNotMatch(opts.system,/under 400 tokens|at most 3 items per array/);
+    assert.match(opts.system,/Preserve every material implementation path/);
+    assert.match(opts.system,/entire contract verbatim/);
+    if(calls.length===1){assert.deepEqual(JSON.parse(opts.user).task,JSON.parse(rawRequest));return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"}}]})};}
+    assert.match(opts.user,/module\.exports=42/);
+    return {content:JSON.stringify({relevant_files:["a.js"],call_path:["a.js:module.exports"],contract_mismatch:{file:"a.js",expected:contract,observed:"module.exports=42;"},excluded_files:[],unknowns:[]})};
+  }};
+  const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture"});
+  const crypto=require("node:crypto"),accepted=await workflow.startAnalysis({repo,rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},{chatOrigin:{chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["code_scout"]});
+  let status;for(let i=0;i<200;i++){status=workflow.status(accepted.run_id);if(["DONE","BLOCKED","FAILED","RETRY_WAIT"].includes(status.durable.job_status))break;await new Promise(resolve=>setTimeout(resolve,10));}
+  assert.equal(status.durable.job_status,"DONE",status.durable.last_execution_error);
+  assert.deepEqual(status.read_only_research.selected_roles,["code_scout"]);assert.equal(status.read_only_research.scouts[0].contract_mismatch.expected,contract);
+  assert.equal(status.read_only_research.patch_applied,false);assert.equal(calls.length,2);assert.equal(fs.readFileSync(path.join(repo,"a.js"),"utf8"),"module.exports=42;\n");
+});
