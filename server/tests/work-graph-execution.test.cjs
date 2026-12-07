@@ -31,7 +31,14 @@ test("durable commit failure never produces a result or dispatches dependents",a
 });
 test("graph adapter excludes candidate, design and test tasks",()=>{
  const {supportsReadOnlyGraph}=require("../command-module/work-graph.js");
- const t={task_id:"a",kind:"research",role:"code_scout",depends_on:[]};const p=work_graph=>({disposition:"PLAN",unknowns:[],model_selection:{work_graph}});
+ const t={task_id:"a",kind:"research",role:"code_scout",depends_on:[]};const p=work_graph=>({disposition:"PLAN",unknowns:[],model_selection:{work_graph,roles:["code_scout"]}});
  assert.equal(supportsReadOnlyGraph(p([t])),true);
  for(const kind of ["candidate","design","verification","tool"])assert.equal(supportsReadOnlyGraph(p([t,{...t,kind}])),false);
+});
+
+test("unknown effect remains pending while independent work continues",async()=>{
+ const graph=[task("unknown"),task("ok"),task("dependent",["unknown"])],calls=[];
+ const f=fixture(graph,async t=>{calls.push(t.task_id);if(t.task_id==="unknown")throw Object.assign(Error("timeout"),{outcome_unknown:true});return 1;});
+ const out=await executeWorkGraph(f);assert.deepEqual(calls,["unknown","ok"]);assert.deepEqual(out.map(r=>r.status),["DISPATCHED","RESULT","DEPENDENCY_PENDING"]);
+ await executeWorkGraph(f);assert.deepEqual(calls,["unknown","ok"]);
 });

@@ -614,7 +614,9 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const {runId,targetRepo,input,inputRecord,inputManifestRef}=prepared;
     const graph=inputRecord.payload.command_plan.candidate.model_selection.work_graph;
     const revision=snapshotRepo(targetRepo);
-    const graphBinding=contentHash({input:inputRecord.payload_digest,revision,route:aiCore.runtime_route_binding??null});
+    const pinned=authority.loadDurable(runId).manifest.snapshot_refs?.repository_snapshot_id;
+    if(pinned&&pinned!==revision)throw Error("READ_ONLY_GRAPH_REPOSITORY_MISMATCH");
+    const graphBinding=contentHash({input:inputRecord.payload_digest,revision,route:aiCore.runtime_route_binding??null,implementation:localStageBinding({repo:targetRepo,repoSnapshotId:revision,inputDigest:inputRecord.payload_digest,workflowPolicy:"READ_ONLY_GRAPH_V1"})});
     const assertRevision=()=>{if(snapshotRepo(targetRepo)!==revision)throw Error("READ_ONLY_GRAPH_REPOSITORY_MISMATCH");};
     const key=task=>"graph_task_"+contentHash(task.task_id).slice(0,32);
     const bindingFor=(task,deps)=>contentHash({graphBinding,task,dependencies:deps.map(d=>contentHash(d))});
@@ -642,7 +644,9 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         researcher:"Researcher. Return JSON only: research_status, answer, evidence_refs, rejected_source_refs, contradictions, bound_version. SUPPORTED requires actual evidence. Use admitted tools for missing sources.",
         local_reviewer:"Local Reviewer. Independently review the assigned read-only deliverable against the original request and actual evidence. Return verdict PASS, FAIL or INSUFFICIENT_EVIDENCE, decision DONE, BLOCKED or INSUFFICIENT_EVIDENCE, and claims with evidence IDs. Do not claim mutations or tests."
       };
-      const out=await callReadOnlyRole(task.role,{system:systems[task.role]+" Work only on the assigned task and its dependencies. Dependency model outputs are not evidence. Never apply or mutate.",user:JSON.stringify({raw_request:input.rawRequest,assigned_task:task,dependencies:deps.map(d=>d.observation?.result),initial_scope:initial.scope,evidence:evidencePromptView(all),tool_evidence:downstreamToolEvidenceView(tools,Boolean(runtime))})},runtime,{baseEvidenceIds:refs,registeredEvidence:runtime?[...all,...toolRecords]:[],runId});
+      let out;
+      try{out=await callReadOnlyRole(task.role,{system:systems[task.role]+" Work only on the assigned task and its dependencies. Dependency model outputs are not evidence. Never apply or mutate.",user:JSON.stringify({raw_request:input.rawRequest,assigned_task:task,dependencies:deps.map(d=>d.observation?.result),initial_scope:initial.scope,evidence:evidencePromptView(all),tool_evidence:downstreamToolEvidenceView(tools,Boolean(runtime))})},runtime,{baseEvidenceIds:refs,registeredEvidence:runtime?[...all,...toolRecords]:[],runId});}
+      catch(error){if(/TIMEOUT|DEADLINE|NETWORK|OUTCOME_UNKNOWN|EPOCH_FENCED|CANCELLED/i.test(String(error?.code||error?.message||"")))error.outcome_unknown=true;throw error;}
       const value=roleOutput(out,task.role),observations=toolEvidenceRecords(out);
       assertRevision();
       return {result:value,records:all,tool_evidence:[...tools,...observations],evidence_refs:mergeEvidenceIds(refs,observations.map(x=>x.evidence_id))};
@@ -652,9 +656,10 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const research=all.filter(r=>r.task.role==="researcher").map(r=>r.result),reviews=all.filter(r=>r.task.role==="local_reviewer").map(r=>r.result);
     const evidenceGap=results.some(r=>r.status!=="RESULT")||research.some(r=>r.research_status!=="SUPPORTED")||reviews.some(r=>r.verdict!=="PASS");
     const result={schema:"debugai.read-only-research/v1",run_id:runId,state:"READ_ONLY_GRAPH_RESULT",selected_roles:inputRecord.payload.research_roles,mission_complete:false,patch_applied:false,diagnosis_performed:false,review_performed:reviews.length>0,scouts:all.filter(r=>r.task.role.endsWith("_scout")).map(r=>r.result),research:research.at(-1)||null,...(reviews.length?{local_review:reviews.at(-1)}:{}),evidence_gap:evidenceGap,evidence_status:evidenceGap?"GRAPH_EVIDENCE_INCOMPLETE":"GRAPH_RESULTS_OBSERVED",evidence_refs:mergeEvidenceIds(...settled.map(r=>r.observation.evidence_refs)),graph_results:results.map(r=>({task_id:r.task_id,status:r.status,...(r.code?{code:r.code}:{}),...(r.observation?{result:r.observation.result,evidence_refs:r.observation.evidence_refs}:{})}))};
-    const stage=await saveStage(runId,"read_only_research_result",result,WorkflowStepId.FINAL_ANALYSIS);
+    const pending=results.some(r=>r.status==="DISPATCHED");
+    const stage=await saveStage(runId,"read_only_research_result",{...result,pending_reconciliation:pending},WorkflowStepId.FINAL_ANALYSIS);
     runtimeEvidence?.write(runId,"read_only_research_result",stage.payload);
-    await setCursor(runId,WorkflowStepId.FINAL_ANALYSIS,StepPhase.DONE,{stepResultRef:stage.path,jobStatus:"DONE"});
+    await setCursor(runId,WorkflowStepId.FINAL_ANALYSIS,pending?StepPhase.BLOCKED:StepPhase.DONE,{stepResultRef:stage.path,jobStatus:pending?"BLOCKED":"DONE"});
     return stage.payload;
   }
   async function executeAnalysis(prepared){

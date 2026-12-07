@@ -31,6 +31,9 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     const settled=found.durable?.job_status==="DONE"&&found.durable?.active_in_process===false;
     const research=found.read_only_research,verification=found.read_only_verification?.verification;
     let readOnlyOutcome=null;
+    if(found.durable?.job_status==="BLOCKED"&&found.durable?.active_in_process===false&&research?.schema==="debugai.read-only-research/v1"&&research.run_id===found.run_id&&research.pending_reconciliation===true){
+      return {schema:"debugai.personal-development/v1",request_id:task.id,state:"READ_ONLY_GRAPH_RECONCILIATION_REQUIRED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:false,execution_finished:false,followup_required:true};
+    }
     if(settled&&research?.schema==="debugai.read-only-research/v1"&&research.run_id===found.run_id){
       readOnlyOutcome=research.evidence_gap===true||research.research?.research_status==="INSUFFICIENT_EVIDENCE"||research.local_review?.verdict==="INSUFFICIENT_EVIDENCE"?"READ_ONLY_INSUFFICIENT_EVIDENCE":"READ_ONLY_RESULT_UNVERIFIED";
     }else if(settled&&found.read_only_verification?.schema==="debugai.chat-read-only-verification/v1"&&found.read_only_verification.run_id===found.run_id&&verification?.schema==="debugai.verify-result/v1"){
