@@ -103,7 +103,7 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
   });
   const evaluated=await commandModule.evaluate({
     packet,mode:commandMode,
-    maxTokensByModel:planner==="qwen35"?{qwen35:1024,deepseek:512}:{[planner]:1024},
+    maxTokensByModel:planner==="qwen35"?{qwen35:1024,deepseek:512}:{[planner]:executionProfile==="PERSONAL_DEVELOPMENT"&&Number.isSafeInteger(aiCore.local_thinking_max_tokens)&&aiCore.local_thinking_max_tokens>0?aiCore.local_thinking_max_tokens:1024},
     deadlineAt,signal
   });
   assertDevelopActive(signal,deadlineAt);

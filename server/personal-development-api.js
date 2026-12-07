@@ -20,9 +20,9 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
       typeof input.request_id!=="string"||!UUID.test(input.request_id)||typeof input.request!=="string"||!input.request.trim()||typeof input.repo!=="string"||!input.repo.trim())fail("PERSONAL_DEVELOPMENT_REQUEST_INVALID");
     const repo=repoPolicy.assertRepo(input.repo),request=input.request.trim();
     const origin={chat_id:input.request_id,turn_id:hash([repo,request]).slice(0,36)};
-    return {repo,request,origin,id:input.request_id,key:hash(origin)};
+    return {repo,request,rawRequest:input.request,origin,id:input.request_id,key:hash(origin)};
   }
-  function bind(task,claim=false){return authority.bindPersonalDevelopmentRequest({requestId:task.id,repo:task.repo,rawRequest:task.request,claim});}
+  function bind(task,claim=false){return authority.bindPersonalDevelopmentRequest({requestId:task.id,repo:task.repo,rawRequest:task.rawRequest,claim});}
   function receipt(task,found){return {schema:"debugai.personal-development/v1",request_id:task.id,state:found.state??"ACCEPTED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:false};}
   function capabilities(){return {schema:"debugai.personal-development-capabilities/v1",profile:"PERSONAL_DEVELOPMENT",planner:PERSONAL_PLANNER,models:Object.keys(PERSONAL_MODEL_IDS),roles:ROLE_EXECUTION_PROFILES.PERSONAL_DEVELOPMENT,transport:"local_api",external_teacher:false,continuation:"existing_run_authority",patch_apply:"existing_approval_required"};}
   async function lookup(input){

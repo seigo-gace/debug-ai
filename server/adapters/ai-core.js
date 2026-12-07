@@ -28,11 +28,15 @@ function normalizeRuntimeContextTokens(value){
   if(!Number.isSafeInteger(tokens)||tokens<=OUTPUT_HEADROOM_TOKENS)throw new AiCoreError("AI_CORE_RUNTIME_CONTEXT_INVALID","Qualified AI Core context must be an integer larger than reserved output headroom",{runtime_context_tokens:value,output_headroom_tokens:OUTPUT_HEADROOM_TOKENS});
   return tokens;
 }
-function resolveEffectiveMaxTokens(role,requestedMaxTokens,{runtimeContextTokens=null,requireRuntimeContextQualification=false}={}){
+function resolveEffectiveMaxTokens(role,requestedMaxTokens,{runtimeContextTokens=null,requireRuntimeContextQualification=false,physicalModelSpec=null}={}){
   if(!ROLES[role])throw new AiCoreError("ROLE_INVALID",`Unknown DebugAI role: ${role}`);
   if(!Number.isInteger(requestedMaxTokens)||requestedMaxTokens<1)throw new AiCoreError("AI_CORE_MAX_TOKENS_INVALID",`Invalid maxTokens for ${role}`,{role,max_tokens:requestedMaxTokens});
-  const modelCeiling=getModelOutputHardCeilingForRole(role);
-  if(requestedMaxTokens>modelCeiling)throw new AiCoreError("AI_CORE_MAX_TOKENS_EXCEEDS_MODEL_CEILING",`Requested output exceeds model-native safety ceiling for ${role}`,{role,requested_max_tokens:requestedMaxTokens,model_output_hard_ceiling_tokens:modelCeiling});
+  // For a qualified personal Gate, the configured physical model is the
+  // authority. Legacy role-labelled model ceilings must not reject its budget.
+  if(physicalModelSpec!==null&&(!Number.isSafeInteger(physicalModelSpec.max_output_tokens)||physicalModelSpec.max_output_tokens<1||!Number.isSafeInteger(physicalModelSpec.runtime_context_tokens)||physicalModelSpec.max_output_tokens>=physicalModelSpec.runtime_context_tokens||physicalModelSpec.runtime_context_tokens!==runtimeContextTokens))
+    throw new AiCoreError("AI_CORE_PHYSICAL_MODEL_BUDGET_INVALID","Invalid physical model Gate budget",{role});
+  const modelCeiling=physicalModelSpec===null?getModelOutputHardCeilingForRole(role):physicalModelSpec.max_output_tokens;
+  if(physicalModelSpec===null&&requestedMaxTokens>modelCeiling)throw new AiCoreError("AI_CORE_MAX_TOKENS_EXCEEDS_MODEL_CEILING",`Requested output exceeds model-native safety ceiling for ${role}`,{role,requested_max_tokens:requestedMaxTokens,model_output_hard_ceiling_tokens:modelCeiling});
   const runtimeContext=normalizeRuntimeContextTokens(runtimeContextTokens);
   if(requireRuntimeContextQualification&&runtimeContext===null)throw new AiCoreError("AI_CORE_RUNTIME_CONTEXT_UNQUALIFIED",`AI Core runtime context is not qualified for ${role}`,{role,requested_max_tokens:requestedMaxTokens,model_output_hard_ceiling_tokens:modelCeiling});
   if(runtimeContext===null)return Object.freeze({requested_max_tokens:requestedMaxTokens,effective_max_tokens:requestedMaxTokens,model_output_hard_ceiling_tokens:modelCeiling,runtime_context_tokens:null,runtime_output_ceiling_tokens:null,runtime_context_qualified:false,context_limited:false});
@@ -567,7 +571,7 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
     return queuedCall(role,{...options,scoutBatchId:null},{
       dispatchModel:model,selectedModel:spec.model_id,
       executeCandidate:async(id,opts,meta)=>{
-        const budget=resolveEffectiveMaxTokens(id,opts.maxTokens??1024,{runtimeContextTokens:spec.runtime_context_tokens,requireRuntimeContextQualification:true});
+        const budget=resolveEffectiveMaxTokens(id,opts.maxTokens??1024,{runtimeContextTokens:spec.runtime_context_tokens,requireRuntimeContextQualification:true,...(personalDevelopment?{physicalModelSpec:spec}:{})});
         if((opts.responseFormat!==undefined&&opts.responseFormat!=="json_object")||(opts.temperature!==undefined&&opts.temperature!==0)||opts.topP!=null||opts.topK!=null||(opts.thinkingOverride!==undefined&&typeof opts.thinkingOverride!=="boolean"))throw new AiCoreError("ROLE_MODEL_OPTIONS_NOT_QUALIFIED","Candidate Gate does not support requested role options");
         const invocation=compileInvocation(id,{task:opts.user??"",extraSystem:opts.system??"",selectedSkillIds:opts.selectedSkillIds??null,outputEnvelope:opts.outputEnvelope??null});
         const maxTokens=Math.min(budget.effective_max_tokens,spec.max_output_tokens);

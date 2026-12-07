@@ -19,6 +19,7 @@ test("local API shares accepted identity and suppresses duplicate planning",asyn
  assert.equal((await api.start(input)).state,"PLANNING");
  await assert.rejects(api.start({...input,request:"different"}),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});
  await assert.rejects(api.lookup({...input,request:"different"}),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});
+ await assert.rejects(api.start({...input,request:input.request+" "}),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});
  release();await new Promise(resolve=>setImmediate(resolve));
  assert.equal((await api.start(input)).run_id,"run_a");assert.equal((await api.lookup(input)).run_id,"run_a");
  assert.equal(calls.length,1);assert.equal(calls[0].collectHostEvidence,false);assert.equal(calls[0].targetRepo,input.repo);
