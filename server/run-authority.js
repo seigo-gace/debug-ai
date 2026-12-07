@@ -50,6 +50,27 @@ class RunAuthority{
   transition(runOrId,next){const run=typeof runOrId==="string"?this.load(runOrId):runOrId;return this.machine.transition(run,next);}
   durableEnabled(){return this.commitProtocol!==null;}
   _requireDurable(){if(!this.commitProtocol)throw new Error("DURABLE_AUTHORITY_NOT_CONFIGURED");return this.commitProtocol;}
+  // Reserve the transport UUID before planning using the existing durable writer.
+  bindPersonalDevelopmentRequest({requestId,repo,rawRequest,claim=false}={}){
+    if(typeof requestId!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(requestId)||typeof rawRequest!=="string"||!rawRequest.trim())
+      throw chatOriginError("PERSONAL_DEVELOPMENT_REQUEST_INVALID");
+    const projectDir=this.repoPolicy?this.repoPolicy.assertRepo(repo):path.resolve(repo);
+    const request=C.makeRequest({raw:rawRequest}),schema="debugai.personal-development-request/v1";
+    const recordPath=`durable/personal-development-request/${requestId}.json`;
+    const prior=this.readDurableRecord(recordPath,{expectedSchema:schema,allowMissing:true});
+    if(prior){
+      if(prior.schema!==schema||prior.request_id!==requestId||typeof prior.project_dir!=="string"||!/^[a-f0-9]{64}$/.test(prior.request_hash||""))
+        throw chatOriginError("PERSONAL_DEVELOPMENT_RECEIPT_INVALID");
+      if(prior.project_dir!==projectDir||prior.request_hash!==request.request_hash)
+        throw chatOriginError("PERSONAL_DEVELOPMENT_REQUEST_CONFLICT");
+      return prior;
+    }
+    if(!claim)return null;
+    this.store.saveRequest(request);
+    const record={schema,request_id:requestId,project_dir:projectDir,request_hash:request.request_hash};
+    this._requireDurable().io.writeImmutableRecord(recordPath,record);
+    return record;
+  }
   reserveDurableCommitId(){this._requireDurable();return makeCommitId();}
   readDurableRecord(recordPath,{expectedSchema=null,allowMissing=false}={}){return this._requireDurable().readRecord(recordPath,{expectedSchema,allowMissing});}
   listDurableRunRecords(runId,{maxEntries=100000}={}){const protocol=this._requireDurable(),id=String(runId||"");if(!id)throw new Error("RUN_ID_REQUIRED");const out=[];for(const file of protocol.io.listFiles("durable",{allowMissing:true,maxEntries})){const record=protocol.io.readRecord(file.relative);if(record&&typeof record==="object"&&record.run_id===id)out.push({path:file.relative,record,byte_length:file.byte_length,mtime_ms:file.mtime_ms});}return out.sort((a,b)=>a.path.localeCompare(b.path));}

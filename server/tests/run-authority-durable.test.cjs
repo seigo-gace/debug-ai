@@ -107,3 +107,19 @@ test("startup scan fails closed before claiming an incompatible workflow version
     assert.match(scan.incompatible[0].error,/incompatible workflow_version=999/);
   }finally{fs.rmSync(runtimeRoot,{recursive:true,force:true});}
 });
+
+test("personal request identity survives authority recreation and rejects conflicting reuse",()=>{
+  const runtimeRoot=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-personal-receipt-"));
+  try{
+    const io=new FakeDurableIo(),input={requestId:"11111111-1111-4111-8111-111111111111",repo:runtimeRoot,rawRequest:"inspect"};
+    const first=new RunAuthority({runtimeRoot,durableIo:io});
+    assert.equal(first.bindPersonalDevelopmentRequest(input),null);
+    const record=first.bindPersonalDevelopmentRequest({...input,claim:true});
+    const recovered=new RunAuthority({runtimeRoot,durableIo:io});
+    assert.deepEqual(recovered.bindPersonalDevelopmentRequest(input),record);
+    assert.deepEqual(recovered.bindPersonalDevelopmentRequest({...input,claim:true}),record);
+    assert.throws(()=>recovered.bindPersonalDevelopmentRequest({...input,rawRequest:"modify",claim:true}),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});
+    assert.throws(()=>recovered.bindPersonalDevelopmentRequest({...input,repo:path.dirname(runtimeRoot)}),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});
+    assert.equal(recovered.store.loadRequest(record.request_hash).raw,"inspect");
+  }finally{fs.rmSync(runtimeRoot,{recursive:true,force:true});}
+});

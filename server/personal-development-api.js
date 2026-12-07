@@ -7,9 +7,9 @@ const {PERSONAL_MODEL_IDS,PERSONAL_PLANNER,ROLE_EXECUTION_PROFILES}=require("./r
 const hash=v=>crypto.createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 function fail(code){throw Object.assign(Error(code),{code});}
-function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,develop=runDevelopTurn}={}){
+function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,develop=runDevelopTurn}={}){
   if(aiCore?.active_role_profile!=="PERSONAL_DEVELOPMENT")return null;
-  if(!workflow||typeof workflow.findChatAnalysis!=="function"||!repoPolicy)fail("PERSONAL_DEVELOPMENT_API_CONFIG_INVALID");
+  if(!workflow||typeof workflow.findChatAnalysis!=="function"||!repoPolicy||typeof authority?.bindPersonalDevelopmentRequest!=="function")fail("PERSONAL_DEVELOPMENT_API_CONFIG_INVALID");
   const pending=new Map();
   // Only pre-admission transport receipts. Accepted runs remain exclusively
   // owned by the existing durable RunAuthority. Bound inactive receipts.
@@ -22,14 +22,15 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,develop=runDev
     const origin={chat_id:input.request_id,turn_id:hash([repo,request]).slice(0,36)};
     return {repo,request,origin,id:input.request_id,key:hash(origin)};
   }
+  function bind(task,claim=false){return authority.bindPersonalDevelopmentRequest({requestId:task.id,repo:task.repo,rawRequest:task.request,claim});}
   function receipt(task,found){return {schema:"debugai.personal-development/v1",request_id:task.id,state:found.state??"ACCEPTED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:false};}
   function capabilities(){return {schema:"debugai.personal-development-capabilities/v1",profile:"PERSONAL_DEVELOPMENT",planner:PERSONAL_PLANNER,models:Object.keys(PERSONAL_MODEL_IDS),roles:ROLE_EXECUTION_PROFILES.PERSONAL_DEVELOPMENT,transport:"local_api",external_teacher:false,continuation:"existing_run_authority",patch_apply:"existing_approval_required"};}
   async function lookup(input){
-    const task=normalize(input),found=await workflow.findChatAnalysis(task.origin);
+    const task=normalize(input);bind(task);const found=await workflow.findChatAnalysis(task.origin);
     return found?receipt(task,found):outcomes.get(task.key)??{schema:"debugai.personal-development/v1",request_id:task.id,state:pending.has(task.key)?"PLANNING":"NO_ACCEPTED_RUN",run_id:null,complete:false};
   }
   async function start(input){
-    const task=normalize(input);
+    const task=normalize(input);bind(task);
     const planning={schema:"debugai.personal-development/v1",request_id:task.id,state:"PLANNING",run_id:null,complete:false};
     if(pending.has(task.key))return planning;
     if(outcomes.has(task.key))return outcomes.get(task.key);
@@ -47,6 +48,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,develop=runDev
     // Return promptly to MCP/HTTP; the existing workflow runs autonomously
     // after plan admission. Never start a duplicate on transport timeout.
     if(pending.size>=16)fail("PERSONAL_DEVELOPMENT_PLANNING_BUSY");
+    bind(task,true);
     const promise=operation();pending.set(task.key,promise);
     void promise.finally(()=>{if(pending.get(task.key)===promise)pending.delete(task.key);}).catch(()=>{});
     return planning;

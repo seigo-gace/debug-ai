@@ -105,7 +105,7 @@ const chat=chatEnabled?createChatHandler({aiCore,runtimeRoot,workflow,repoPolicy
 const chatPort=chatAccess?envInt("DEBUG_AI_CHAT_PORT",18788,{min:1024,max:65535}):null;
 if(chatAccess&&chatPort===port)throw new Error("CHAT_PORT_CONFLICT");
 const chatServer=chatAccess?http.createServer(async(req,res)=>{try{const url=new URL(req.url,"http://chat.local");if(!await chat(req,res,url)){res.writeHead(404);res.end();}}catch{if(!res.headersSent)res.writeHead(500);res.end();}}):null;
-const personalDevelopmentApi=require("./personal-development-api.js").createPersonalDevelopmentApi({aiCore,workflow,repoPolicy});
+const personalDevelopmentApi=require("./personal-development-api.js").createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority});
 if(personalDevelopmentApi&&host!=="127.0.0.1")throw Error("PERSONAL_DEVELOPMENT_LOOPBACK_REQUIRED");
 const server=createServer({workflow,gitOps,githubCommand:serverCommand,serverCommand,host,port,chat:chatAccess?null:chat,personalDevelopmentApi});
 let shuttingDown=false,rotationTimer=null,archiveTimer=null,archiveSweepRunning=false,autoTeachingTimer=null,autoTeachingSweepRunning=false;

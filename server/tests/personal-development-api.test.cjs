@@ -5,10 +5,11 @@ const {createServer}=require("../http.js");
 const {once}=require("node:events");
 const input={request_id:"11111111-1111-4111-8111-111111111111",repo:"/workspace/debug-ai",request:"Inspect source and verify."};
 function fixture(){
- const accepted=new Map(),calls=[];let release;
+ const accepted=new Map(),bindings=new Map(),calls=[];let release;
  const gate=new Promise(resolve=>{release=resolve;});
  const workflow={findChatAnalysis:origin=>accepted.get(JSON.stringify(origin))??null};
- const api=createPersonalDevelopmentApi({aiCore:{active_role_profile:"PERSONAL_DEVELOPMENT"},workflow,repoPolicy:{assertRepo:p=>{assert.equal(p,input.repo);return p}},develop:async args=>{calls.push(args);await gate;accepted.set(JSON.stringify(args.chatOrigin),{run_id:"run_a",state:"RUNNING"});return {content:"plan",develop:{run_id:"run_a",workflow_state:"RUNNING"}}}});
+ const authority={bindPersonalDevelopmentRequest({requestId,repo,rawRequest,claim}){const key=JSON.stringify([repo,rawRequest]),prior=bindings.get(requestId);if(prior&&prior!==key)throw Object.assign(Error("PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});if(claim)bindings.set(requestId,key);return prior;}};
+ const api=createPersonalDevelopmentApi({authority,aiCore:{active_role_profile:"PERSONAL_DEVELOPMENT"},workflow,repoPolicy:{assertRepo:p=>{assert.equal(p,input.repo);return p}},develop:async args=>{calls.push(args);await gate;accepted.set(JSON.stringify(args.chatOrigin),{run_id:"run_a",state:"RUNNING"});return {content:"plan",develop:{run_id:"run_a",workflow_state:"RUNNING"}}}});
  return {api,calls,release,workflow};
 }
 test("local API shares accepted identity and suppresses duplicate planning",async()=>{
@@ -16,6 +17,8 @@ test("local API shares accepted identity and suppresses duplicate planning",asyn
  assert.equal(first.state,"PLANNING");
  assert.equal((await api.lookup(input)).state,"PLANNING");
  assert.equal((await api.start(input)).state,"PLANNING");
+ await assert.rejects(api.start({...input,request:"different"}),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});
+ await assert.rejects(api.lookup({...input,request:"different"}),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});
  release();await new Promise(resolve=>setImmediate(resolve));
  assert.equal((await api.start(input)).run_id,"run_a");assert.equal((await api.lookup(input)).run_id,"run_a");
  assert.equal(calls.length,1);assert.equal(calls[0].collectHostEvidence,false);assert.equal(calls[0].targetRepo,input.repo);
@@ -28,9 +31,10 @@ test("actual HTTP transport exposes the same API only for personal profile",asyn
  const url="http://127.0.0.1:"+server.address().port;
  const caps=await (await fetch(url+"/v1/develop/capabilities")).json();
  assert.equal(caps.planner,"deepseek4b");assert.equal(Object.keys(caps.roles).length,6);
- const post=(route)=>fetch(url+"/v1/develop/"+route,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(input)});
+ const post=(route,body=input)=>fetch(url+"/v1/develop/"+route,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
  const start=await post("start");assert.equal(start.status,202);assert.equal((await start.json()).state,"PLANNING");
  assert.equal((await (await post("lookup")).json()).run_id,"run_a");
+ const conflict=await post("start",{...input,request:"different"});assert.equal(conflict.status,409);assert.equal((await conflict.json()).code,"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT");
  }finally{await new Promise(r=>server.close(r));}
  assert.equal(createPersonalDevelopmentApi({aiCore:{active_role_profile:"QWEN_CODER"}}),null);
 });
