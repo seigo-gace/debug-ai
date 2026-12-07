@@ -219,6 +219,28 @@ function initialInvestigationEvidence(repo,{request="",failure=null,checks=[],pr
     try{const source=readText(repo,name,{maxChars:named.has(name)?namedLimit:3000});records.push({kind:"initial_source",value:source});}
     catch(error){unavailable.push({path:name,reason:String(error?.message||"SOURCE_UNAVAILABLE").split(":")[0]});}
   }
+  // A missing explicitly named source is not a repository-wide absence result.
+  // Reuse bounded source inventory and package entry evidence.
+  if(preferNamedSource&&unavailable.some(item=>named.has(item.path)&&item.reason==="READ_FILE_NOT_FOUND")){
+    const coverage={directory_errors:0,file_limit_reached:false};
+    const files=walkFiles(repo,{coverage});
+    const missing=unavailable.filter(item=>named.has(item.path)&&item.reason==="READ_FILE_NOT_FOUND");
+    const matches=files.filter(rel=>missing.some(item=>path.posix.basename(rel)===path.posix.basename(item.path)));
+    const entryPoints=[];
+    if(inventory){
+      try{
+        const manifest=JSON.parse(readText(repo,"package.json",{maxChars:1024*1024}).content);
+        for(const value of [manifest.main,...(typeof manifest.bin==="string"?[manifest.bin]:Object.values(manifest.bin||{}))]){
+          if(typeof value==="string"&&value)entryPoints.push(value);
+        }
+      }catch{}
+    }
+    const existing=new Set(records.filter(item=>item.kind==="initial_source").map(item=>item.value.path));
+    for(const rel of [...new Set([...matches,...entryPoints])].slice(0,4)){
+      try{const source=readText(repo,rel,{maxChars:3000});if(!existing.has(source.path)){records.push({kind:"initial_source",value:source});existing.add(source.path);}}catch{}
+    }
+    records.push({kind:"initial_named_source_fallback",value:{missing_paths:missing.map(item=>item.path),basename_candidates:matches,package_entry_points:entryPoints,discovered_files:files.length,coverage:"PARTIAL",file_limit_reached:coverage.file_limit_reached,directory_errors:coverage.directory_errors,repository_absence_proven:false}});
+  }
   const stackLocations=observedStackLocations(repo,checks);
   for(const frame of stackLocations){
     // If a full matching source is already in the packet, transfer only its

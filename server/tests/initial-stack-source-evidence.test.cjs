@@ -19,3 +19,17 @@ test("python stack records preserve original line and never open outside source"
  const check={executed:true,status:"FAIL",stderr:'  File "main.py", line 2, in <module>\n  File "/tmp/elsewhere.py", line 1, in <module>',sandbox:{backend:"sidecar+landlock+seccomp",job_id:"JOB_"+"b".repeat(24)}};
  const frames=observedStackLocations(repo,[check]);assert.equal(frames.length,1);assert.equal(frames[0].line,2);assert.equal(frames[0].column,null);
 });
+test("missing named source discovers bounded alternate location and package entry evidence",t=>{
+ const repo=fs.mkdtempSync(path.join(os.tmpdir(),"debug-named-fallback-"));t.after(()=>fs.rmSync(repo,{recursive:true,force:true}));
+ fs.mkdirSync(path.join(repo,"src"));fs.mkdirSync(path.join(repo,"secrets"));
+ fs.writeFileSync(path.join(repo,"src/api.js"),"exports.accept=()=>true;\n");
+ fs.writeFileSync(path.join(repo,"src/index.js"),"require('./api');\n");
+ fs.writeFileSync(path.join(repo,"secrets/api.js"),"private\n");
+ fs.writeFileSync(path.join(repo,"package.json"),JSON.stringify({main:"src/index.js"}));
+ const result=initialInvestigationEvidence(repo,{request:"inspect server/api.js",preferNamedSource:true});
+ assert.equal(result.scope.unavailable[0].reason,"READ_FILE_NOT_FOUND");
+ assert.deepEqual(result.scope.source_paths,["src/api.js","src/index.js"]);
+ const fallback=result.records.find(r=>r.kind==="initial_named_source_fallback").value;
+ assert.deepEqual(fallback.basename_candidates,["src/api.js"]);assert.equal(fallback.repository_absence_proven,false);
+ assert.equal(result.scope.coverage,"PARTIAL");assert.ok(!JSON.stringify(result).includes("private"));
+});
