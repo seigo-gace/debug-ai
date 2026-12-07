@@ -49,3 +49,18 @@ test("startup intake recovery reuses accepted run and schedules unadmitted reque
  const recovered=makeApi();await recovered.recoverPending();
  assert.equal((await recovered.lookup(input)).run_id,"run_a");assert.equal(calls.length,1);
 });
+
+test("same UUID start reads current accepted status rather than stale planning receipt",async()=>{
+ const {api,calls,release,workflow}=fixture();
+ const starts=await Promise.all([api.start(input),api.start(input)]);
+ assert.deepEqual(starts.map(x=>x.state),["PLANNING","PLANNING"]);
+ release();await new Promise(resolve=>setImmediate(resolve));
+ const found=workflow.findChatAnalysis;
+ workflow.findChatAnalysis=origin=>{const value=found(origin);return value?{...value,state:"AWAITING_APPROVAL"}:null;};
+ assert.equal((await api.lookup(input)).state,"AWAITING_APPROVAL");
+ const retry=await api.start(input);
+ assert.equal(retry.state,"AWAITING_APPROVAL");
+ assert.equal(retry.run_id,"run_a");
+ assert.equal(retry.complete,false);
+ assert.equal(calls.length,1);
+});

@@ -32,6 +32,9 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
   async function start(input){
     const task=normalize(input);bind(task);
     const planning={schema:"debugai.personal-development/v1",request_id:task.id,state:"PLANNING",run_id:null,complete:false};
+    // Accepted RunAuthority state takes precedence over transport receipts.
+    const accepted=await workflow.findChatAnalysis(task.origin);
+    if(accepted)return receipt(task,accepted);
     if(pending.has(task.key))return planning;
     if(outcomes.has(task.key))return outcomes.get(task.key);
     const previous=authority.personalDevelopmentOutcome(task.id);
