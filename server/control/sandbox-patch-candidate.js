@@ -41,4 +41,12 @@ function sameIsolatedChange(a,b){
  const normalized=c=>isolatedOperations(c).operations.slice().sort((x,y)=>x.path<y.path?-1:x.path>y.path?1:0);
  return JSON.stringify(normalized(a))===JSON.stringify(normalized(b));
 }
-module.exports={isolatedOperations,preparePatchCandidateSandboxJob,sameIsolatedChange};
+// Only real failed commands from the exact materialized candidate may
+// drive a graph repair. Transport errors, missing checks and timeouts
+// are not evidence of an implementation defect.
+function qualifiedCandidateFailures(candidate,verification){
+ if(!candidate?.id||!candidate?.candidate_hash||verification?.status!=="FINAL_INVALID"||verification.patch_candidate_id!==candidate.id||verification.patch_candidate_hash!==candidate.candidate_hash)return [];
+ const failed=(verification.checks||[]).filter(c=>c.status==="FAIL");
+ return failed.length&&failed.every(c=>["SYNTAX","LINT","TYPECHECK","UNIT","BUILD"].includes(c.check_type)&&c.executed===true&&c.timed_out===false&&Number.isInteger(c.exit_code)&&c.exit_code>0&&c.sandbox?.backend==="sidecar+landlock+seccomp"&&c.candidate_construction==="MATERIALIZED_VERIFIED"&&c.patch_candidate_id===candidate.id&&c.patch_candidate_hash===candidate.candidate_hash)?failed:[];
+}
+module.exports={isolatedOperations,preparePatchCandidateSandboxJob,sameIsolatedChange,qualifiedCandidateFailures};

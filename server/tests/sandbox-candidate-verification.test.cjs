@@ -282,3 +282,18 @@ test("public candidate contract review requires evidence of both contract and ac
  assert.equal(status({verdict:"PASS",decision:"DONE",claims:[]},ids),"UNKNOWN");
  assert.equal(status({verdict:"PASS",decision:"DONE",claims:[claim]},ids),"REVIEW_PASS_NOT_INDEPENDENT_TEST");
 });
+
+
+test("graph refix admission uses actual candidate-bound syntax and functional failures, never missing or unrelated evidence",()=>{
+ const {qualifiedCandidateFailures}=require("../control/sandbox-patch-candidate.js");
+ const candidate={id:"patch_1",candidate_hash:"hash_1"};
+ const failure={status:"FAIL",check_type:"UNIT",executed:true,timed_out:false,exit_code:1,sandbox:{backend:"sidecar+landlock+seccomp"},candidate_construction:"MATERIALIZED_VERIFIED",patch_candidate_id:candidate.id,patch_candidate_hash:candidate.candidate_hash};
+ const verification={status:"FINAL_INVALID",patch_candidate_id:candidate.id,patch_candidate_hash:candidate.candidate_hash,checks:[failure]};
+ assert.deepEqual(qualifiedCandidateFailures(candidate,verification),[failure]);
+ assert.equal(qualifiedCandidateFailures(candidate,{...verification,checks:[{...failure,check_type:"SYNTAX"}]}).length,1);
+ for(const change of [{timed_out:true},{executed:false},{exit_code:0},{patch_candidate_id:"other"},{patch_candidate_hash:"other"},{candidate_construction:"NOT_CONFIGURED"},{sandbox:{backend:"fixture"}},{check_type:"UNKNOWN"}]){
+  assert.deepEqual(qualifiedCandidateFailures(candidate,{...verification,checks:[{...failure,...change}]}),[]);
+ }
+ assert.deepEqual(qualifiedCandidateFailures(candidate,{...verification,status:"NOT_CONFIGURED"}),[]);
+ assert.deepEqual(qualifiedCandidateFailures(candidate,{...verification,patch_candidate_hash:"other"}),[]);
+});

@@ -2,7 +2,7 @@
 const crypto=require("node:crypto");
 const path=require("node:path");
 const {assertAbsentPatchPath,assertCandidateIntegrity}=require("../orchestrator/patch-core.js");
-const {sameIsolatedChange}=require("./control/sandbox-patch-candidate.js");
+const {sameIsolatedChange,qualifiedCandidateFailures}=require("./control/sandbox-patch-candidate.js");
 const {contentHash,stableStringify,WorkflowStepId,StepPhase}=require("../orchestrator/durable-contracts.js");
 const {buildDownstreamInputBundle}=require("../orchestrator/role-result.js");
 const {assertPromotable}=require("./asset-promotion.js");
@@ -689,6 +689,11 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     };
     await setCursor(runId,WorkflowStepId.CODE_SCOUT,StepPhase.RUNNING,{stepInputRef:inputManifestRef});
     const runtime=makeReadOnlyToolRuntime(targetRepo,runId);
+    // All verification tasks use the same full configured Sandbox inventory.
+    // Share its result for the one candidate chain, including a completed durable
+    // sibling result on resume; never replay an unresolved execution effect.
+    const graphVerification=new Map();
+    const recoveredVerification=general?graph.filter(t=>t.kind==="verification").map(load).filter(Boolean):[];
     const results=await executeWorkGraph({graph,load,save,bindingFor,concurrency:2,dispatch:async(task,deps)=>{
       assertRevision();
       const initial=initialInvestigationEvidence(targetRepo,{request:[task.paths.join(" "),task.deliverable,input.rawRequest].join("\n"),preferNamedSource:true});
@@ -720,23 +725,56 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         assertPatchRequirements(packet,{operations:value.operations,repositoryRevision:revision,sourceHashes:patchPacketSource(targetRepo,task.paths).preconditionHashes,availableEvidenceIds:refs});
         const candidate=patchService.create({repo:targetRepo,selectedPaths:task.paths,task:input.rawRequest,result:value,patchPacket:packet,stage:"personal-development-graph"});
         const proof=registerEvidenceList("LOCAL_RUNTIME",[{kind:"isolated_candidate_change",value:failedCandidateEvidence(candidate).value}]);
-        return {result:{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,files:candidate.files,patch_applied:false},records:proof,tool_evidence:toolEvidenceRecords(out),evidence_refs:mergeEvidenceIds(refs,evidenceIds(proof))};
+        return {result:{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,files:candidate.files,patch_applied:false},patch_packet:packet,records:proof,tool_evidence:toolEvidenceRecords(out),evidence_refs:mergeEvidenceIds(refs,evidenceIds(proof))};
       }
       if(general&&task.kind==="verification"){
-        const receipt=[...ancestors.values()].map(x=>x.result).find(x=>x?.candidate_id&&x?.candidate_hash&&!x?.verification);
+        const ancestor=[...ancestors.values()].find(x=>x.result?.candidate_id&&x.result?.candidate_hash&&!x.result?.verification);
+        const receipt=ancestor?.result;
         if(!receipt||!patchService||!sandboxVerification)throw Error("GRAPH_VERIFICATION_CANDIDATE_REQUIRED");
-        const candidate=patchService.load(receipt.candidate_id);
-        if(candidate.candidate_hash!==receipt.candidate_hash||candidate.repo!==targetRepo||candidate.requirement_binding?.payload?.run_id!==runId)throw Error("GRAPH_CANDIDATE_BINDING_MISMATCH");
-        const verification=await verifyCandidateBeforeApproval(runId,candidate);
-        assertRevision();
-        const proof=registerEvidenceList("LOCAL_RUNTIME",(verification.checks||[]).map(reviewableVerificationCheck));
-        return {result:{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,verification:{status:verification.status,checks:(verification.checks||[]).map(reviewableVerificationCheck)},patch_applied:false},records:proof,tool_evidence:[],evidence_refs:mergeEvidenceIds(refs,evidenceIds(proof))};
+        const original=patchService.load(receipt.candidate_id);
+        if(original.candidate_hash!==receipt.candidate_hash||original.repo!==targetRepo||original.requirement_binding?.payload?.run_id!==runId)throw Error("GRAPH_CANDIDATE_BINDING_MISMATCH");
+        const packet=ancestor.patch_packet;
+        if(!graphVerification.has(original.candidate_hash)){
+          const prior=recoveredVerification.find(r=>r.status==="RESULT"&&r.observation?.result?.initial_candidate_id===original.id&&r.observation?.result?.initial_candidate_hash===original.candidate_hash);
+          if(prior){
+            const result=prior.observation.result,final=patchService.load(result.candidate_id);
+            if(final.candidate_hash!==result.candidate_hash||final.repo!==targetRepo||final.requirement_binding?.payload?.run_id!==runId)throw Error("GRAPH_CANDIDATE_BINDING_MISMATCH");
+            graphVerification.set(original.candidate_hash,Promise.resolve(prior.observation));
+          }else if(recoveredVerification.some(r=>r.status==="DISPATCHED")){
+            throw Object.assign(Error("GRAPH_VERIFICATION_OUTCOME_UNKNOWN"),{outcome_unknown:true});
+          }else{
+            graphVerification.set(original.candidate_hash,(async()=>{
+              const verification=await verifyCandidateBeforeApproval(runId,original);
+              let generated={targetRepo,refs,patchPacket:packet,candidate:original,candidateVerification:verification,graph_refix_history:[]};
+              // Reuse the existing isolated candidate repair path. Only actual
+              // candidate-bound failures trigger R6; no fixture answers, no apply.
+              if(packet){
+                assertPatchRequirements(packet,{repositoryRevision:revision,sourceHashes:patchPacketSource(targetRepo,packet.payload.paths).preconditionHashes,availableEvidenceIds:refs});
+                for(let i=0;i<MAX_AUTOMATIC_REFIX_ATTEMPTS&&generated.candidateVerification.status==="FINAL_INVALID";i++){
+                  const old=generated;
+                  generated=await repairIsolatedSyntax({runId,analysis:{diagnosis:null},selectedPaths:packet.payload.paths,task:input.rawRequest,generated,stage:"personal-development-graph-refix",graphRepair:true});
+                  if(generated.candidate.id===old.candidate.id)break;
+                }
+              }
+              assertRevision();
+              const candidate=generated.candidate,checked=generated.candidateVerification,history=generated.graph_refix_history||[];
+              const priorEvidence=history.flatMap(x=>[...x.failed_checks,...(x.failed_candidate?[x.failed_candidate]:[])]);
+              const finalEvidence=[...(history.length?[failedCandidateEvidence(candidate)]:[]),...(checked.checks||[]).map(reviewableVerificationCheck)];
+              const proof=registerEvidenceList("LOCAL_RUNTIME",[...priorEvidence,...finalEvidence]);
+              return {result:{initial_candidate_id:original.id,initial_candidate_hash:original.candidate_hash,candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,files:candidate.files,verification:{status:checked.status,checks:(checked.checks||[]).map(reviewableVerificationCheck)},refix_history:history,patch_applied:false},records:proof,tool_evidence:[],evidence_refs:mergeEvidenceIds(refs,evidenceIds(proof))};
+            })());
+          }
+        }
+        let observed;
+        try{observed=await graphVerification.get(original.candidate_hash);}
+        catch(error){if(/TIMEOUT|DEADLINE|NETWORK|OUTCOME_UNKNOWN|EPOCH_FENCED|CANCELLED/i.test(String(error?.code||error?.message||"")))error.outcome_unknown=true;throw error;}
+        return {...observed,evidence_refs:mergeEvidenceIds(refs,observed.evidence_refs)};
       }
       const systems={
         code_scout:"Code Scout. Inspect actual repository source, return relevant_files, call_path, contract_mismatch, excluded_files, unknowns and evidence-backed facts. JSON only.",
         causal_scout:CAUSAL_SCOUT_OUTPUT_POLICY,
         researcher:"Researcher. Return JSON only: research_status, answer, evidence_refs, rejected_source_refs, contradictions, bound_version. SUPPORTED requires actual evidence. Use admitted tools for missing sources.",
-        local_reviewer:general?"Local Reviewer. Independently review the exact candidate change and actual executed Sandbox checks against the original requirements. A green check does not prove untested requirements. Read the exact candidate operations and evaluate the original contract, including empty and boundary inputs where applicable. Do not infer a different runtime value solely from an intermediate index or expression. Label untested behavior as inference or unknown unless the supplied source and language semantics establish it. Cite actual candidate and test evidence IDs; report unknowns. Return verdict PASS, FAIL or INSUFFICIENT_EVIDENCE, decision DONE, BLOCKED or INSUFFICIENT_EVIDENCE, claims array. Never apply.":"Local Reviewer. Independently review the assigned read-only deliverable against the original request and actual evidence. Return verdict PASS, FAIL or INSUFFICIENT_EVIDENCE, decision DONE, BLOCKED or INSUFFICIENT_EVIDENCE, and claims with evidence IDs. Do not claim mutations or tests."
+        local_reviewer:general?"Local Reviewer. Independently review the exact candidate change and actual executed Sandbox checks against the original requirements. A green check does not prove untested requirements. Read the exact candidate operations and evaluate the original contract, including empty and boundary inputs where applicable. If verification has a refix_history, evaluate only the final candidate_id and candidate_hash against its final checks; previous failed candidate changes and their test results are historical debugging evidence, not current behavior. Do not infer a different runtime value solely from an intermediate index or expression. Label untested behavior as inference or unknown unless the supplied source and language semantics establish it. Cite actual candidate and test evidence IDs; report unknowns. Return verdict PASS, FAIL or INSUFFICIENT_EVIDENCE, decision DONE, BLOCKED or INSUFFICIENT_EVIDENCE, claims array. Never apply.":"Local Reviewer. Independently review the assigned read-only deliverable against the original request and actual evidence. Return verdict PASS, FAIL or INSUFFICIENT_EVIDENCE, decision DONE, BLOCKED or INSUFFICIENT_EVIDENCE, and claims with evidence IDs. Do not claim mutations or tests."
       };
       let out;
       try{out=await callReadOnlyRole(task.role,{system:systems[task.role]+" Work only on the assigned task and its dependencies. Dependency model outputs are not evidence. Never apply or mutate.",user:JSON.stringify({raw_request:input.rawRequest,assigned_task:task,dependencies:deps.map(d=>d.observation?.result),initial_scope:initial.scope,evidence:evidencePromptView(all),tool_evidence:downstreamToolEvidenceView(tools,Boolean(runtime))})},runtime,{baseEvidenceIds:refs,registeredEvidence:runtime?[...all,...toolRecords]:[],runId});}
@@ -751,8 +789,12 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const evidenceGap=results.some(r=>r.status!=="RESULT")||research.some(r=>r.research_status!=="SUPPORTED")||reviews.some(r=>r.verdict!=="PASS");
     const result={schema:"debugai.read-only-research/v1",run_id:runId,state:"READ_ONLY_GRAPH_RESULT",selected_roles:inputRecord.payload.research_roles,mission_complete:false,patch_applied:false,diagnosis_performed:false,review_performed:reviews.length>0,scouts:all.filter(r=>r.task.role.endsWith("_scout")).map(r=>r.result),research:research.at(-1)||null,...(reviews.length?{local_review:reviews.at(-1)}:{}),evidence_gap:evidenceGap,evidence_status:evidenceGap?"GRAPH_EVIDENCE_INCOMPLETE":"GRAPH_RESULTS_OBSERVED",evidence_refs:mergeEvidenceIds(...settled.map(r=>r.observation.evidence_refs)),graph_results:results.map(r=>({task_id:r.task_id,status:r.status,...(r.code?{code:r.code}:{}),...(r.observation?{result:r.observation.result,evidence_refs:r.observation.evidence_refs}:{})}))};
     const pending=results.some(r=>r.status==="DISPATCHED");
-    const candidate=all.find(r=>r.task.kind==="candidate")?.result??null,checks=all.filter(r=>r.task.kind==="verification").map(r=>r.result.verification);
-    const verified=general&&developmentGraphCandidateObserved({candidate,evidenceGap,checks,reviews});
+    const originalCandidate=all.find(r=>r.task.kind==="candidate")?.result??null,verifiedReceipts=all.filter(r=>r.task.kind==="verification").map(r=>r.result);
+    const lastCandidate=verifiedReceipts[0]||null;
+    const candidate=originalCandidate&&lastCandidate?{...originalCandidate,candidate_id:lastCandidate.candidate_id,candidate_hash:lastCandidate.candidate_hash,files:lastCandidate.files,initial_candidate_id:originalCandidate.candidate_id,initial_candidate_hash:originalCandidate.candidate_hash}:originalCandidate;
+    const checks=verifiedReceipts.map(r=>r.verification);
+    const candidateBound=Boolean(originalCandidate&&lastCandidate&&verifiedReceipts.every(r=>r.initial_candidate_id===originalCandidate.candidate_id&&r.initial_candidate_hash===originalCandidate.candidate_hash&&r.candidate_id===candidate.candidate_id&&r.candidate_hash===candidate.candidate_hash&&r.verification?.checks?.every(x=>x.patch_candidate_id===candidate.candidate_id&&x.patch_candidate_hash===candidate.candidate_hash)));
+    const verified=general&&candidateBound&&developmentGraphCandidateObserved({candidate,evidenceGap,checks,reviews});
     const final=general?{schema:"debugai.development-graph/v1",run_id:runId,state:verified?"CANDIDATE_TESTS_AND_REVIEW_OBSERVED":"DEVELOPMENT_GRAPH_INCOMPLETE",candidate,graph_results:result.graph_results,mission_complete:false,patch_applied:false,pending_reconciliation:pending}: {...result,pending_reconciliation:pending};
     const stage=await saveStage(runId,general?"development_graph_result":"read_only_research_result",final,WorkflowStepId.FINAL_ANALYSIS);
     runtimeEvidence?.write(runId,general?"development_graph_result":"read_only_research_result",stage.payload);
@@ -1358,27 +1400,32 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     runtimeEvidence?.write(runId,"candidate_verification",result);
     return result;
   }
-  async function repairIsolatedSyntax({runId,analysis,selectedPaths,task,generated,persist=true,stage="debug-repair"}){
+  async function repairIsolatedSyntax({runId,analysis,selectedPaths,task,generated,persist=true,stage="debug-repair",graphRepair=false}){
     const {targetRepo,refs,patchPacket,candidate,candidateVerification}=generated;
     if(candidateVerification.status!=="FINAL_INVALID"||!runtimeEvidence?.list||!runtimeEvidence?.write||!patchService?.create)return generated;
-    const failures=(candidateVerification.checks||[]).filter(c=>c.status==="FAIL");
-    if(!failures.length||failures.some(c=>c.check_type!=="SYNTAX"||c.executed!==true||c.timed_out||c.sandbox?.backend!=="sidecar+landlock+seccomp"||c.patch_candidate_id!==candidate.id||c.patch_candidate_hash!==candidate.candidate_hash))return generated;
-    const prior=runtimeEvidence.list(runId,{types:["syntax_refix_attempt"],limit:128});
-    if(prior.length)return generated;
-    const records=registerEvidenceList("LOCAL_RUNTIME",failures.map(reviewableVerificationCheck)),failedIds=evidenceIds(records),admitted=mergeEvidenceIds(refs,failedIds);
-    runtimeEvidence.write(runId,"syntax_refix_attempt",{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,evidence_ids:failedIds,attempt:1});
+    const failures=graphRepair?qualifiedCandidateFailures(candidate,candidateVerification):(candidateVerification.checks||[]).filter(c=>c.status==="FAIL");
+    if(!failures.length||!graphRepair&&failures.some(c=>c.check_type!=="SYNTAX"||c.executed!==true||c.timed_out||c.sandbox?.backend!=="sidecar+landlock+seccomp"||c.patch_candidate_id!==candidate.id||c.patch_candidate_hash!==candidate.candidate_hash))return generated;
+    const prefix=graphRepair?"graph_candidate_refix":"syntax_refix";
+    const prior=runtimeEvidence.list(runId,{types:[prefix+"_attempt"],limit:128});
+    if(prior.length>=(graphRepair?MAX_AUTOMATIC_REFIX_ATTEMPTS:1))return generated;
+    const failedChecks=failures.map(reviewableVerificationCheck),failedCandidate=graphRepair?failedCandidateEvidence(candidate):null;
+    const records=registerEvidenceList("LOCAL_RUNTIME",[...failedChecks,...(failedCandidate?[failedCandidate]:[])]),failedIds=evidenceIds(records),admitted=mergeEvidenceIds(refs,failedIds);
+    const attempt=prior.length+1;
+    runtimeEvidence.write(runId,prefix+"_attempt",{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,evidence_ids:failedIds,attempt});
     const syntaxToolRuntime=makeReadOnlyToolRuntime(targetRepo,runId);
-    const out=await callReadOnlyRole("patch_engineer",{system:"Repair the concrete syntax defect in the prior isolated candidate only. Preserve the original causal hypothesis, source scope, and requirement contract; do not weaken any test. Produce a complete replacement candidate against the original source. JSON only, never apply.",user:JSON.stringify({patch_packet:patchPacket,diagnosis:analysis.diagnosis,previous_candidate:{id:candidate.id,hash:candidate.candidate_hash,diff:candidate.diff},failed_checks:evidencePromptView(records)})},syntaxToolRuntime,{baseEvidenceIds:admitted,registeredEvidence:syntaxToolRuntime?records:[],strictEvidenceRefs:true,runId});
+    const out=await callReadOnlyRole("patch_engineer",{system:graphRepair?"Debug the actual failed isolated candidate using its executed failing checks and exact prior change. Identify the concrete implementation defect, then generate a different complete candidate against the original pinned source. Preserve every original requirement and selected path. Do not weaken or change the test oracle. Never claim a test has executed unless supplied as evidence. JSON only, never apply.":"Repair the concrete syntax defect in the prior isolated candidate only. Preserve the original causal hypothesis, source scope, and requirement contract; do not weaken any test. Produce a complete replacement candidate against the original source. JSON only, never apply.",user:JSON.stringify({patch_packet:patchPacket,diagnosis:analysis.diagnosis,previous_candidate:{id:candidate.id,hash:candidate.candidate_hash,diff:candidate.diff},failed_checks:evidencePromptView(records)})},syntaxToolRuntime,{baseEvidenceIds:admitted,registeredEvidence:syntaxToolRuntime?records:[],strictEvidenceRefs:true,runId});
     const result=roleOutput(out,"patch_engineer");
     assertPatchRequirements(patchPacket,{operations:result.operations||[],repositoryRevision:snapshotRepo(targetRepo),sourceHashes:patchPacketSource(targetRepo,selectedPaths).preconditionHashes,availableEvidenceIds:admitted});
     const next=patchService.create({repo:targetRepo,selectedPaths,task,result,patchPacket,persist,stage});
     if(sameIsolatedChange(next,candidate)){
-      runtimeEvidence.write(runId,"syntax_refix_result",{status:"NO_CANDIDATE_DELTA",candidate_id:candidate.id});
+      runtimeEvidence.write(runId,prefix+"_result",{status:"NO_CANDIDATE_DELTA",candidate_id:candidate.id,attempt});
+      if(graphRepair)return {...generated,graph_refix_history:[...(generated.graph_refix_history||[]),{attempt,previous_candidate_id:candidate.id,previous_candidate_hash:candidate.candidate_hash,candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,failed_checks:failedChecks,failed_candidate:failedCandidate,failed_evidence_ids:failedIds,result_status:"NO_CANDIDATE_DELTA"}]};
       return generated;
     }
     const checked=await verifyCandidateBeforeApproval(runId,next);
-    const retry={attempt:1,previous_candidate_id:candidate.id,candidate_id:next.id,failed_evidence_ids:failedIds,result_status:checked.status};
-    runtimeEvidence.write(runId,"syntax_refix_result",retry);
+    const retry={attempt,previous_candidate_id:candidate.id,candidate_id:next.id,failed_evidence_ids:failedIds,result_status:checked.status};
+    runtimeEvidence.write(runId,prefix+"_result",retry);
+    if(graphRepair)return {...generated,refs:admitted,candidate:next,candidateVerification:checked,graph_refix_history:[...(generated.graph_refix_history||[]),{...retry,previous_candidate_hash:candidate.candidate_hash,candidate_hash:next.candidate_hash,failed_checks:failedChecks,failed_candidate:failedCandidate}]};
     return {...generated,candidate:next,candidateVerification:checked,syntax_refix:retry};
   }
   async function generateIsolatedCandidate({runId,analysis,repo,selectedPaths,context,task,persist=true,stage="debug-repair"}){
