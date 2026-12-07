@@ -10,7 +10,9 @@ test("Local Reviewer invocation requires canonical verdict decision claims field
   assert.match(compiled.system,/OUTPUT_FIELDS=verdict,decision,claims/);
   assert.match(compiled.system,/type field exactly equal to one of FACT, INFERENCE, HYPOTHESIS, UNKNOWN, REJECTED/);
   assert.match(compiled.system,/INSUFFICIENT_EVIDENCE is a decision\/verdict state, not a claim type/);
-  assert.match(compiled.system,/Do not use claim, status, support, review_state, final_review_state, or material_claims as substitutes/);\n  assert.match(compiled.system,/snapshot completeness NOT_VERIFIED is an unknown coverage state/);\n  assert.match(compiled.system,/nonzero exit is not a successful check/);
+  assert.match(compiled.system,/Do not use claim, status, support, review_state, final_review_state, or material_claims as substitutes/);
+  assert.match(compiled.system,/snapshot completeness NOT_VERIFIED is an unknown coverage state/);
+  assert.match(compiled.system,/nonzero exit is not a successful check/);
 });
 
 test("Local Reviewer benchmark uses fresh no-tool strict-evidence production path",async()=>{
