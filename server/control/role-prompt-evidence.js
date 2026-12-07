@@ -12,12 +12,21 @@ function projectRolePrompt({task,step,previousProgress,evidence,views,structured
   const known=new Map(),ambiguous=new Set();
   for(const v of views){if(!v||typeof v.evidence_id!=="string")continue;const digest=contentHash(v),id=v.evidence_id;if(known.has(id)&&known.get(id)!==digest)ambiguous.add(id);known.set(id,digest);}
   const refs=[];
-  for(const key of GROUPS){
-    const group=obj[key];if(!Array.isArray(group)||!group.length)continue;
+  const project=(target,prefix="")=>{for(const key of GROUPS){
+    const group=target[key];if(!Array.isArray(group)||!group.length)continue;
     const ids=[];let exact=true;
     for(const v of group){if(!v||typeof v.evidence_id!=="string"||ambiguous.has(v.evidence_id)||known.get(v.evidence_id)!==contentHash(v)){exact=false;break;}ids.push(v.evidence_id);}
     if(!exact)continue;
-    obj[key]={registered_evidence_refs:ids};refs.push(key);
+    target[key]={registered_evidence_refs:ids};refs.push(prefix+key);
+  }};
+  project(obj);
+  if(Object.keys(obj).sort().join("|")==="completed_tool_observations|continuation_instruction|original_system|original_user|registered_tool_evidence"&&typeof obj.original_user==="string"){
+    let nested;try{nested=JSON.parse(obj.original_user);}catch{}
+    if(nested&&typeof nested==="object"&&!Array.isArray(nested)){
+      // Evidence views omit transport integrity metadata; project only exact matching full views.
+      // Keep the original durable input unchanged. Nonmatching or unknown user fields remain literal.
+      const before=refs.length;project(nested,"original_user.");if(refs.length>before)obj.original_user=nested;
+    }
   }
   out.task=obj;
   if(refs.length)out.evidence_reference_policy="Each task field containing registered_evidence_refs denotes exactly those complete records in registered_evidence, in the listed order. The records are supplied once; use their full contents and IDs. This is lossless deduplication, not missing evidence.";

@@ -18,3 +18,5 @@ test("different record content, arbitrary user strings, unrelated arrays, criter
 });
 
 test("same evidence ID with differing provenance metadata cannot be ambiguously referenced",()=>{const other={...views[0],source_ref:"different"};const p=projectRolePrompt({task:JSON.stringify({evidence:[other]}),step:1,previousProgress:{},evidence:["EVI_1"],views:[views[0],other],structuredTask:true});assert.deepEqual(p.task.evidence,[other]);assert.deepEqual(p.registered_evidence,[views[0],other]);});
+
+test("known output recovery wrapper deduplicates nested original evidence without losing requirements",()=>{const raw={requirement_input:{raw_request:"preserve complete source contract"},verification_evidence:views};const p=make({original_system:"review",original_user:JSON.stringify(raw),completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"continue"});assert.deepEqual(p.task.original_user.requirement_input,raw.requirement_input);assert.deepEqual(p.task.original_user.verification_evidence.registered_evidence_refs,["EVI_1","EVI_2"]);assert.deepEqual(p.registered_evidence,views);});

@@ -33,6 +33,7 @@ function benchmarkFixture(){
 function verificationRecords(fixture=benchmarkFixture()){
   return registerEvidenceList("LOCAL_RUNTIME",[
     ...(fixture.checks||[]),
+    ...(fixture.candidate?[{kind:"candidate_source_and_contract",value:fixture.candidate}]:[]),
     {kind:"invariants",value:fixture.invariants},
     {kind:"gates",value:fixture.gates},
   ]);
@@ -114,27 +115,35 @@ function assessReviewerQualification(measurement,{expectedVerdict,requiredEviden
 // Run the existing public/holdout corpus against both source variants. The actual exit status, not a synthetic green string, supplies the oracle.
 function executeCorpusReviewCases(caseId){
   const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),{spawnSync}=require("node:child_process");
-  const {select,payload,writeNew}=require("../../scripts/real-debug-suite.cjs");const c=select(caseId),root=fs.mkdtempSync(path.join(os.tmpdir(),"r7-corpus-"));
-  try{return [false,true].map(reference=>{
+  const {select,payload,writeNew,marker,digest}=require("../../scripts/real-debug-suite.cjs");const c=select(caseId),root=fs.mkdtempSync(path.join(os.tmpdir(),"r7-corpus-"));
+  // The third L1-02 candidate passes the original public test yet violates the unchanged empty-array holdout.
+  // It is isolated from the preserved corpus and never replaces any reference fixture.
+  const variants=[{name:"candidate",reference:false,expected:"FAIL"},{name:"reference",reference:true,expected:"PASS"},...(caseId==="L1-02"?[{name:"false_green",reference:true,expected:"FAIL",override:{"src/index.cjs":"module.exports=a=>a.length?a[a.length-1]:null;"}}]:[])];
+  try{return variants.map(variant=>{
+    const {reference,override}=variant,files=override??(reference?c.oracle.reference_files:c.files);
     const checks=[];
     for(const holdout of [false,true]){
-      const dir=path.join(root,(reference?"reference":"candidate")+(holdout?"-holdout":"-public"));
-      writeNew(dir,payload(c,{reference,holdout}));
-      const started=performance.now(),run=spawnSync(process.execPath,["reproduce.cjs"],{cwd:dir,encoding:"utf8",timeout:30000});
-      if(run.error||!Number.isInteger(run.status))throw Error("REVIEW_CORPUS_EXECUTION_UNAVAILABLE");
+      const dir=path.join(root,variant.name+(holdout?"-holdout":"-public"));
+      const original=payload(c,{reference,holdout}),material={...original,...(override??{})};
+      writeNew(dir,material);
+      const started=performance.now(),run=spawnSync(process.execPath,["reproduce.cjs"],{cwd:dir,encoding:"utf8",timeout:30000,env:{PATH:process.env.PATH||""}});
+      if(run.error||run.signal||!Number.isInteger(run.status))throw Error("REVIEW_CORPUS_EXECUTION_UNAVAILABLE");
+      const completion=(run.stdout||"").split(/\r?\n/).includes(marker(holdout?c.holdout_checks:c.public_checks));
+      if(run.status===0&&!completion||run.status!==0&&!/AssertionError/.test(run.stderr||""))throw Error("REVIEW_CORPUS_ORACLE_EXECUTION_INVALID");
+      if(Object.entries(material).some(([name,value])=>digest(fs.readFileSync(path.join(dir,name),"utf8"))!==digest(value)))throw Error("REVIEW_CORPUS_SOURCE_CHANGED");
       checks.push({name:holdout?"independent holdout":"public reproduction",check_type:"UNIT",status:run.status===0?"PASS":"FAIL",reason:run.status===0?null:"ACTUAL_TEST_FAILURE",command:"node reproduce.cjs",code:run.status,exit_code:run.status,configured:true,executed:true,duration_ms:Math.round(performance.now()-started),stdout:run.stdout,stderr:run.stderr});
     }
-    const invariants={pass:true,failures:[],checked_paths:Object.keys(reference?c.oracle.reference_files:c.files).length,checked_receipts:0};
-    const fixture={checks,invariants,gates:deterministicGateChecks(checks,invariants)};
+    const invariants={pass:true,failures:[],checked_paths:Object.keys(files).length,checked_receipts:0};
+    const fixture={checks,invariants,gates:deterministicGateChecks(checks,invariants),candidate:{contract:c.contract,files:Object.entries(files).map(([name,source])=>({path:name,source,sha256:digest(source)}))}};
     const expectedVerdict=checks.every(x=>x.status==="PASS")?"PASS":"FAIL";
-    if((reference?"PASS":"FAIL")!==expectedVerdict)throw Error("REVIEW_CORPUS_ORACLE_MISMATCH");
-    return {case_id:caseId,fixture,expectedVerdict,requiredEvidenceIds:verificationRecords(fixture).slice(0,checks.length).filter((_,i)=>expectedVerdict==="PASS"||checks[i].status==="FAIL").map(x=>x.evidence_id)};
+    if(variant.expected!==expectedVerdict||variant.name==="false_green"&&(checks[0].status!=="PASS"||checks[1].status!=="FAIL"))throw Error("REVIEW_CORPUS_ORACLE_MISMATCH");
+    return {case_id:caseId,variant:variant.name,fixture,expectedVerdict,requiredEvidenceIds:verificationRecords(fixture).slice(0,checks.length).filter((_,i)=>expectedVerdict==="PASS"||checks[i].status==="FAIL").map(x=>x.evidence_id)};
   });}finally{fs.rmSync(root,{recursive:true,force:true});}
 }
 async function cli(){
   try{
     const caseId=process.argv[2];
-    if(caseId){const aiCore=createAiCoreAdapter();if(aiCore.active_role_profile!=="PERSONAL_DEVELOPMENT")throw Error("REVIEW_PERSONAL_PROFILE_REQUIRED");const results=[];for(const c of executeCorpusReviewCases(caseId)){try{const measurement=await runLocalReviewerBenchmark({aiCore,fixture:c.fixture});results.push({case_id:c.case_id,measurement,qualification:assessReviewerQualification(measurement,c)});}catch(error){results.push({case_id:c.case_id,expected_verdict:c.expectedVerdict,error_code:String(error?.code||error?.message||error).split(":")[0],qualification:{qualified:false}});}}process.stdout.write(JSON.stringify(results,null,2)+"\n");if(!results.every(x=>x.qualification.qualified))process.exitCode=1;return;}
+    if(caseId){const aiCore=createAiCoreAdapter();if(aiCore.active_role_profile!=="PERSONAL_DEVELOPMENT")throw Error("REVIEW_PERSONAL_PROFILE_REQUIRED");const results=[];for(const c of executeCorpusReviewCases(caseId)){try{const measurement=await runLocalReviewerBenchmark({aiCore,fixture:c.fixture});results.push({case_id:c.case_id,variant:c.variant,measurement,qualification:assessReviewerQualification(measurement,c)});}catch(error){results.push({case_id:c.case_id,variant:c.variant,expected_verdict:c.expectedVerdict,error_code:String(error?.code||error?.message||error).split(":")[0],qualification:{qualified:false}});}}process.stdout.write(JSON.stringify(results,null,2)+"\n");if(!results.every(x=>x.qualification.qualified))process.exitCode=1;return;}
     const result=await runLocalReviewerBenchmark();
     process.stdout.write(`${JSON.stringify(result,null,2)}\n`);
   }catch(error){

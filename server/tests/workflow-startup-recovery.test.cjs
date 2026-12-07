@@ -772,3 +772,17 @@ test("personal reviewer output boundary continues the same durable work item rat
  const work=Object.entries(refs).find(([k])=>k.startsWith("role_work_item_"));assert.ok(work);
  const saved=authority.readDurableRecord(work[1]);assert.equal(saved.steps,2);assert.equal(saved.status,"COMPLETE");assert.deepEqual(saved.result.claims,[{type:"UNKNOWN",statement:"Inspected source report lacks sufficient evidence"}]);
 });
+
+test("direct personal reviewer admission uses actual durable identity and never calls the planner",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{createPersonalDevelopmentApi}=require("../personal-development-api.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-direct-review-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});let checks=0,calls=[];
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{calls.push([role,model]);assert.equal(role,"local_reviewer");assert.equal(model,"qwen38");assert.match(opts.user,/original contract/);return {content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[]})};}};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,sandboxVerification:{collect:async()=>{checks++;return{status:"FINAL_INVALID",checks:[{status:"FAIL",action:"package.test",pass:false}]};}}});
+ const api=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});
+ const req={request_id:randomUUID(),repo,request:"Review the original contract without mutation",role:"local_reviewer"};
+ await api.start(req);let out;for(let i=0;i<400;i++){out=await api.lookup(req);if(out.execution_finished===true)break;await new Promise(r=>setTimeout(r,10));}
+ assert.equal(out.state,"READ_ONLY_VERIFICATION_FAILED");assert.equal(out.run_status.read_only_verification.verification.local_review.verdict,"FAIL");assert.equal(out.complete,false);assert.equal(checks,1);assert.deepEqual(calls,[["local_reviewer","qwen38"]]);
+ const restored=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});await restored.recoverPending();assert.equal((await restored.lookup(req)).run_id,out.run_id);assert.equal(checks,1);await assert.rejects(restored.lookup({request_id:req.request_id,repo,request:req.request}),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});
+});
