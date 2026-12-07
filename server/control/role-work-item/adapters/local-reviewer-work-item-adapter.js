@@ -4,6 +4,9 @@ const {ContinuationError}=require("../continuation.js");
 const {isOutputLimit}=require("../../tool-loop.js");
 const {parseAndValidateRoleOutput}=require("../../role-output-validator.js");
 const {stableStringify}=require("../../evidence-registry.js");
+const {createHash}=require("node:crypto");
+const {makeEvidenceProjection,DEFAULT_MAX_EXCERPT_CHARS}=require("../../evidence-projection.js");
+const REVIEW_VERDICTS=new Set(["PASS","FAIL","UNKNOWN","INSUFFICIENT_EVIDENCE","BLOCKED","APPROVED","REJECTED","ACCEPTED"]);
 
 const CLAIM_PROTOCOL="For a long review, output CONTINUE with progress.completed_claims containing only newly completed canonical claims, progress.evidence_refs and progress.remaining_work. A checkpoint must add a distinct material claim grounded in admitted evidence, not just a promise or a rewording. Preserve uncertainty. On COMPLETE return verdict, decision and claims for the remaining work; the runtime preserves previously committed claims. Reconcile material contradictions before choosing the overall verdict. Do not repeat the prior claims solely to reconstruct the JSON.";
 function uniqueClaims(claims){
@@ -51,24 +54,102 @@ function makeReviewerContinuationInvoke(invoke,ids){
     const original={...prompt,system:prompt.system+"\n"+CLAIM_PROTOCOL};
     const scope=verificationScopes(prompt,ids);
     const restored=ctx.previousProgress?.review_scope;
+    // An output boundary may require a narrower response, not omission of
+    // evidence or regeneration of the committed claims. Keep the original input.
+    async function synthesize(packet){
+      try{return await invoke(packet,ctx);}
+      catch(error){
+        if(!isOutputLimit(error))throw error;
+        return invoke({...packet,system:packet.system+"\nREVIEW_SYNTHESIS_OUTPUT_RECOVERY: Return only the required verdict and decision, with claims:[] unless an indispensable NEW contradiction must be recorded. The runtime retains all committed claims. If more analysis remains, return a small CONTINUE with one new evidence-bound finding. Do not omit uncertainty or promote a failure."},ctx);
+      }
+    }
+    function rejectPositiveContradiction(response,outcomes){
+      if(response?.status==="COMPLETE"&&["PASS","APPROVED","ACCEPTED"].includes(String(response.result?.verdict||"").trim().toUpperCase())&&outcomes.some(x=>["FAIL","REJECTED","BLOCKED"].includes(x.verdict)))
+        throw new ContinuationError("REVIEW_SCOPE_VERDICT_CONTRADICTION");
+    }
+    async function pagedRecord(next,done,priorForScope){
+      const id=next.evidence_id,content=stableStringify(next.payload);
+      const digest=createHash("sha256").update(stableStringify({source_type:next.source_type,payload:next.payload}),"utf8").digest("hex");
+      if(id!=="EVI_"+digest.slice(0,24))throw new ContinuationError("REVIEW_SCOPE_EVIDENCE_BINDING_INVALID");
+      const initialSize=Math.min(DEFAULT_MAX_EXCERPT_CHARS,Math.max(1,Math.floor(content.length/2)));
+      let page=restored?.page??{evidence_id:id,content_sha256:digest,outcomes:[],max_chars:initialSize,claim_start:null};
+      if(page.evidence_id!==id||page.content_sha256!==digest||!Array.isArray(page.outcomes)||
+        !Number.isSafeInteger(page.max_chars)||page.max_chars<1||page.max_chars>DEFAULT_MAX_EXCERPT_CHARS||
+        (page.claim_start!==null&&(!Number.isSafeInteger(page.claim_start)||page.claim_start<0||page.claim_start>prior.length)))
+        throw new ContinuationError("REVIEW_SCOPE_PAGE_CHECKPOINT_INVALID");
+      let offset=0;
+      for(const outcome of page.outcomes){
+        if(outcome.offset_chars!==offset||!Number.isSafeInteger(outcome.end_offset_chars)||outcome.end_offset_chars<=offset||outcome.end_offset_chars>content.length||!REVIEW_VERDICTS.has(outcome.verdict))
+          throw new ContinuationError("REVIEW_SCOPE_PAGE_CHECKPOINT_INVALID");
+        offset=outcome.end_offset_chars;
+      }
+      scopeState={completed:done,page};
+      if(offset===content.length){
+        const response=await synthesize({...original,system:original.system+"\nREVIEW_RECORD_SYNTHESIS: All pages of this one record have been inspected. Reconcile the page findings against the original requirement. Return this record's verdict, NOT the overall review. Do not repeat committed claims.",user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,evidence_id:id,content_sha256:digest,page_results:page.outcomes,committed_claims:priorForScope,registered_evidence_ids:[id]})});
+        rejectPositiveContradiction(response,page.outcomes);
+        if(response?.status!=="COMPLETE"){
+          if(response?.status==="CONTINUE")validatedClaims(response.progress?.completed_claims,[id]);
+          return response;
+        }
+        const result=parseAndValidateRoleOutput("local_reviewer",response.result,{availableEvidenceIds:[id],strictEvidenceRefs:true,roleSemantics:"enforce"});
+        const claims=validatedClaims(result.claims,[id]);
+        if(!refsForClaims([...priorForScope,...claims]).includes(id))throw new ContinuationError("REVIEW_SCOPE_EVIDENCE_REQUIRED");
+        scopeState={completed:[...done,{evidence_id:id,verdict:String(result.verdict).trim().toUpperCase()}]};
+        return {status:"CONTINUE",progress:{completed_claims:claims,evidence_refs:[id],remaining_work:"Review remaining records or synthesize overall review"}};
+      }
+      // The existing projection contract provides lossless UTF-16 offsets.
+      // Reduce only the active page after a confirmed output limit; no source
+      // bytes, previous findings or original requirements are discarded.
+      let size=page.max_chars,claimStart=page.claim_start??prior.length,response,end;
+      while(true){
+        end=Math.min(content.length,offset+size);
+        if(end<content.length&&/[\uD800-\uDBFF]/.test(content[end-1])&&/[\uDC00-\uDFFF]/.test(content[end]))end=end>offset+1?end-1:end+1;
+        const partial=offset>0||end<content.length;
+        const projection=makeEvidenceProjection({parentEvidenceId:id,parentDigest:digest,evidenceKind:next.source_type,source:next.source_ref,content,maxExcerptChars:end-offset,offsetChars:offset,range:{unit:"UTF16_CODE_UNITS",offset_chars:offset,end_offset_chars:end,next_offset_chars:end<content.length?end:null},provenanceStatus:"VERIFIED",projectionCompleteness:partial?"PARTIAL":"COMPLETE",omittedCount:partial?1:0,omissionReason:partial?"REVIEW_RECORD_PAGE":null});
+        try{
+          response=await invoke({...original,system:original.system+"\nREVIEW_SCOPE_PAGE: Inspect exactly the visible page of the original registered record. COMPLETE means only this page is inspected, never the whole record or review. Cite the original evidence ID; do not infer missing text. Preserve one material finding or an explicit evidence-bound statement of no finding in this visible page. If more output is necessary return CONTINUE with one new finding.",user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,verification_evidence:[projection],registered_evidence_ids:[id],previous_page_claims:prior.slice(claimStart).filter(c=>refsForClaims([c]).includes(id))})},ctx);
+          break;
+        }catch(error){
+          if(!isOutputLimit(error)||size<=1||end-offset<=1)throw error;
+          size=Math.max(1,Math.floor(size/2));claimStart=prior.length;
+        }
+      }
+      page={...page,max_chars:size,claim_start:claimStart};
+      scopeState={completed:done,page};
+      if(response?.status==="COMPLETE"){
+        const result=parseAndValidateRoleOutput("local_reviewer",response.result,{availableEvidenceIds:[id],strictEvidenceRefs:true,roleSemantics:"enforce"});
+        const claims=validatedClaims(result.claims,[id]);
+        if(!refsForClaims([...prior.slice(claimStart),...claims]).includes(id))throw new ContinuationError("REVIEW_SCOPE_EVIDENCE_REQUIRED");
+        scopeState={completed:done,page:{...page,claim_start:null,outcomes:[...page.outcomes,{offset_chars:offset,end_offset_chars:end,verdict:String(result.verdict).trim().toUpperCase()}]}};
+        return {status:"CONTINUE",progress:{completed_claims:claims,evidence_refs:[id],remaining_work:end===content.length?"Synthesize this record":"Review next evidence page"}};
+      }
+      if(response?.status==="CONTINUE"){
+        const p=response.progress;
+        if(!Array.isArray(p?.evidence_refs)||p.evidence_refs.some(ref=>ref!==id))throw new ContinuationError("REVIEW_SCOPE_PROGRESS_INVALID");
+        validatedClaims(p.completed_claims,[id]);
+      }
+      return response;
+    }
     async function scopedStep(){
       if(!scope)throw new ContinuationError("REVIEW_SCOPE_INPUT_UNAVAILABLE");
       const ordered=scope.records.map(x=>x.evidence_id),done=restored?.completed??[];
       if(!Array.isArray(done)||new Set(done.map(x=>x.evidence_id)).size!==done.length||
-        done.some(x=>!ordered.includes(x.evidence_id)||!["PASS","FAIL","UNKNOWN","INSUFFICIENT_EVIDENCE","BLOCKED","APPROVED","REJECTED","ACCEPTED"].includes(x.verdict)))
+        done.some(x=>!ordered.includes(x.evidence_id)||!REVIEW_VERDICTS.has(x.verdict)))
         throw new ContinuationError("REVIEW_SCOPE_CHECKPOINT_INVALID");
       scopeState={completed:done};
       const next=scope.records.find(record=>!done.some(x=>x.evidence_id===record.evidence_id));
       if(!next){
         // All source records have been individually inspected. Reuse their
         // persisted findings rather than forcing regeneration of every claim.
-        const synthesis=await invoke({...original,system:original.system+"\nREVIEW_SYNTHESIS: Every listed scope has been individually reviewed. Decide the OVERALL verdict against the original requirement and committed findings. Do not repeat committed claims. If evidence is insufficient, state that explicitly; never turn a failed scope into a positive overall verdict.",user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,scope_results:done,committed_claims:prior,registered_evidence_ids:ordered})},ctx);
-        if(synthesis?.status==="COMPLETE"&&["PASS","APPROVED","ACCEPTED"].includes(String(synthesis.result?.verdict||"").trim().toUpperCase())&&done.some(x=>["FAIL","REJECTED","BLOCKED"].includes(x.verdict)))
-          throw new ContinuationError("REVIEW_SCOPE_VERDICT_CONTRADICTION");
+        const synthesis=await synthesize({...original,system:original.system+"\nREVIEW_SYNTHESIS: Every listed scope has been individually reviewed. Decide the OVERALL verdict against the original requirement and committed findings. Do not repeat committed claims. If evidence is insufficient, state that explicitly; never turn a failed scope into a positive overall verdict.",user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,scope_results:done,committed_claims:prior,registered_evidence_ids:ordered})});
+        rejectPositiveContradiction(synthesis,done);
         return synthesis;
       }
       const id=next.evidence_id,priorForScope=prior.filter(c=>refsForClaims([c]).includes(id));
-      const response=await invoke({...original,system:original.system+"\nREVIEW_SCOPE: Inspect only the supplied evidence record against the original requirement. COMPLETE means this individual record is reviewed, NOT the overall work item. Cite its exact evidence ID. A scoped PASS must not assert overall completion.",user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,verification_evidence:[next],registered_evidence_ids:[id],previous_scope_claims:priorForScope})},ctx);
+      if(restored?.page)return pagedRecord(next,done,priorForScope);
+      let response;
+      try{response=await invoke({...original,system:original.system+"\nREVIEW_SCOPE: Inspect only the supplied evidence record against the original requirement. COMPLETE means this individual record is reviewed, NOT the overall work item. Cite its exact evidence ID. A scoped PASS must not assert overall completion.",user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,verification_evidence:[next],registered_evidence_ids:[id],previous_scope_claims:priorForScope})},ctx);}
+      catch(error){if(!isOutputLimit(error))throw error;return pagedRecord(next,done,priorForScope);}
       if(response?.status==="COMPLETE"){
         const result=parseAndValidateRoleOutput("local_reviewer",response.result,{availableEvidenceIds:[id],strictEvidenceRefs:true,roleSemantics:"enforce"});
         const claims=validatedClaims(result.claims,[id]);
@@ -96,7 +177,7 @@ function makeReviewerContinuationInvoke(invoke,ids){
       const progress=output.progress;
       if(!progress||!Array.isArray(progress.completed_claims)||!Array.isArray(progress.evidence_refs))throw new ContinuationError("REVIEW_PROGRESS_CLAIMS_REQUIRED");
       const claims=validatedClaims(progress.completed_claims,ids),all=uniqueClaims([...prior,...claims]);
-      const newScope=(scopeState?.completed?.length??0)>(restored?.completed?.length??0);
+      const newScope=(scopeState?.completed?.length??0)>(restored?.completed?.length??0)||(scopeState?.page?.outcomes?.length??0)>(restored?.page?.outcomes?.length??0);
       if(all.length<=prior.length&&!newScope)throw new ContinuationError("NO_SEMANTIC_PROGRESS");
       const refs=[...new Set([...(ctx.previousProgress?.evidence_refs??[]),...progress.evidence_refs,...refsForClaims(all)])];
       const {review_scope:untrustedScope,...remaining}=progress;

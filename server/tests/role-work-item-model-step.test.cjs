@@ -116,3 +116,30 @@ test("scope synthesis cannot turn an observed failure into a case-varied positiv
  const invoke=makeReviewerContinuationInvoke(async()=>({status:"COMPLETE",result:{verdict:" pass ",decision:"DONE",claims:[]}}),[id]);
  await assert.rejects(invoke(p,{previousProgress:{completed_claims:[claim],evidence_refs:[id],review_scope:{completed:[{evidence_id:id,verdict:"FAIL"}]}}}),{code:"REVIEW_SCOPE_VERDICT_CONTRADICTION"});
 });
+
+test("one repeatedly exhausted record is reviewed in lossless pages and synthesis retries without losing claims",async()=>{
+ const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
+ const {makeEvidenceRecord,stableStringify}=require("../control/evidence-registry.js");
+ const record=makeEvidenceRecord("LOCAL_RUNTIME",{output:"a".repeat(2390)+"日本語😀"+"z".repeat(3900),status:"FAIL"}),{integrity,...view}=record,id=record.evidence_id;
+ const prompt={system:"review",user:JSON.stringify({task:{original_system:"Review the check",original_user:JSON.stringify({requirement_input:{raw_request:"keep full original"},verification_evidence:[record]}),completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"continue"},registered_evidence:[view],registered_evidence_ids:[id]})};
+ const limit=()=>Object.assign(Error("limit"),{code:"AI_CORE_OUTPUT_TRUNCATED"});
+ let calls=0,synthesisRetries=0,pageRetries=0;const pages=[];
+ const invoke=makeReviewerContinuationInvoke(async p=>{
+   calls++;const u=JSON.parse(p.user);
+   if(p.system.includes("REVIEW_SCOPE_PAGE:")){
+     const e=u.verification_evidence[0];assert.equal(e.parent_evidence_id,id);assert.equal(e.parent_digest,integrity.content_sha256);
+     if(!pageRetries++){throw limit();}
+     pages.push(e);return {status:"COMPLETE",result:{verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Reviewed page "+e.range.offset_chars,evidence_refs:[id]}]}};
+   }
+   if(p.system.includes("REVIEW_RECORD_SYNTHESIS")||p.system.includes("REVIEW_SYNTHESIS:")){
+     if(!p.system.includes("REVIEW_SYNTHESIS_OUTPUT_RECOVERY"))throw limit();
+     synthesisRetries++;return {status:"COMPLETE",result:{verdict:"FAIL",decision:"DONE",claims:[]}};
+   }
+   throw limit();
+ },[id]);
+ let previousProgress={},out;for(let i=0;i<30;i++){out=await invoke(prompt,{previousProgress:structuredClone(previousProgress)});if(out.status==="COMPLETE")break;assert.equal(out.status,"CONTINUE");previousProgress=out.progress;}
+ assert.equal(out.status,"COMPLETE");assert.equal(out.result.verdict,"FAIL");assert.equal(synthesisRetries,2);assert.ok(pages.length>3);
+ assert.equal(pages.map(x=>x.excerpt).join(""),stableStringify(record.payload));
+ assert.equal(out.result.claims.length,pages.length);assert.equal(pages.at(-1).range.next_offset_chars,null);
+ for(let i=1;i<pages.length;i++)assert.equal(pages[i-1].range.end_offset_chars,pages[i].range.offset_chars);
+});
