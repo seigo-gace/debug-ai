@@ -291,3 +291,10 @@ test("named read-only source is observed directly and bounded source offsets pre
   await assert.rejects(()=>read({path:"../outside",offset_chars:0}),/READ_PATH_INVALID/);
  }finally{f.cleanup();}
 });
+
+test("model evidence observation cursor advances by visible characters rather than hidden page size",()=>{
+ const {makeEvidenceRecord}=require("../control/evidence-registry.js"),{evidenceProjection,makeToolResult}=require("../control/read-only-tool-runtime-base.js"),{observationPromptView}=require("../control/tool-loop.js");
+ const record=makeEvidenceRecord("LOCAL_RUNTIME",{observation:"x".repeat(8000)}),page=evidenceProjection(record,{maxChars:6000,offsetChars:200}),result=makeToolResult("evidence.read",page);
+ const view=observationPromptView([{round:1,results:[{request:{tool:"evidence.read"},result}]}]);
+ const item=view.evidence_window.items[0];assert.equal(item.parent_evidence_id,result.evidence_id);assert.equal(item.range.parent_evidence_id,record.evidence_id);assert.equal(item.range.parent_digest,record.integrity.content_sha256);assert.equal(item.range.offset_chars,200);assert.equal(item.range.end_offset_chars,200+item.excerpt.length);assert.equal(item.range.next_offset_chars,item.range.end_offset_chars);assert.equal(item.excerpt,page.excerpt.slice(0,item.excerpt.length));assert.equal(item.projection_completeness,"PARTIAL");assert.ok(item.range.next_offset_chars<page.range.next_offset_chars);
+});

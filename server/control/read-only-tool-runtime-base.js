@@ -331,16 +331,23 @@ function normalizeRegisteredEvidence(record){
   if(record.evidence_id&&toolRecord.evidence_id!==record.evidence_id)throw new Error(`EVIDENCE_VIEW_ID_MISMATCH:${String(record.evidence_id)}`);
   assertToolResultIntegrity(toolRecord);return toolRecord;
 }
-function evidenceProjection(record,{maxChars=6000}={}){
+function evidenceProjection(record,{maxChars=6000,offsetChars=undefined}={}){
   const bounded=Math.max(500,Math.min(12000,Number(maxChars)||6000));
+  const page=content=>{
+    const offset=offsetChars===undefined?0:offsetChars;
+    if(!Number.isSafeInteger(offset)||offset<0||offset>=content.length&&offset!==0)throw Error("EVIDENCE_READ_OFFSET_INVALID");
+    const end=Math.min(content.length,offset+bounded);
+    const truncated=offset>0||end<content.length;
+    return {truncated,options:offsetChars===undefined?{}:{offsetChars:offset,range:{unit:"UTF16_CODE_UNITS",offset_chars:offset,end_offset_chars:end,next_offset_chars:end<content.length?end:null}}};
+  };
   if(record.schema==="debugai.evidence-record/v1"){
-    const content=stableStringify({source_type:record.source_type,source_ref:record.source_ref,payload:record.payload}),truncated=content.length>bounded;
-    return makeEvidenceProjection({parentEvidenceId:record.evidence_id,parentDigest:record.integrity.content_sha256,evidenceKind:`EVIDENCE_RECORD:${record.source_type}`,source:record.source_ref||record.source_type,content,maxExcerptChars:bounded,provenanceStatus:"VERIFIED",applicabilityStatus:"UNKNOWN",executionStatus:"NOT_APPLICABLE",observedOutcome:"UNKNOWN",claimSupportStatus:"UNKNOWN",projectionCompleteness:truncated?"PARTIAL":"COMPLETE",omittedCount:truncated?1:0,omissionReason:truncated?"BOUNDED_EVIDENCE_READ":null});
+    const content=stableStringify({source_type:record.source_type,source_ref:record.source_ref,payload:record.payload}),{truncated,options}=page(content);
+    return makeEvidenceProjection({parentEvidenceId:record.evidence_id,parentDigest:record.integrity.content_sha256,evidenceKind:`EVIDENCE_RECORD:${record.source_type}`,source:record.source_ref||record.source_type,content,maxExcerptChars:bounded,...options,provenanceStatus:"VERIFIED",applicabilityStatus:"UNKNOWN",executionStatus:"NOT_APPLICABLE",observedOutcome:"UNKNOWN",claimSupportStatus:"UNKNOWN",projectionCompleteness:truncated?"PARTIAL":"COMPLETE",omittedCount:truncated?1:0,omissionReason:truncated?"BOUNDED_EVIDENCE_READ":null});
   }
   const coverage=record.integrity?.search_coverage||null;
   const coverageHeader=coverage?JSON.stringify({search_coverage:{state:coverage.state,scope:coverage.scope,repository_absence_proven:false,inspected_files:coverage.inspected_files,discovered_files:coverage.discovered_files,max_files:coverage.max_files,match_limit:coverage.match_limit,max_content_chars:coverage.max_content_chars,file_limit_reached:coverage.file_limit_reached,match_limit_reached:coverage.match_limit_reached,read_errors:coverage.read_errors,directory_errors:coverage.directory_errors,truncated_files:coverage.truncated_files}})+"\n":"";
-  const content=coverageHeader+stableStringify({tool:record.tool,data:record.data,...(coverage?{search_coverage:coverage}:{})}),truncated=content.length>bounded;
-  return makeEvidenceProjection({parentEvidenceId:record.evidence_id,parentDigest:record.integrity.result_sha256,evidenceKind:`TOOL_RESULT:${record.tool}`,source:record.tool,content,maxExcerptChars:bounded,provenanceStatus:"VERIFIED",applicabilityStatus:"UNKNOWN",executionStatus:"EXECUTED",observedOutcome:"UNKNOWN",claimSupportStatus:"UNKNOWN",projectionCompleteness:truncated?"PARTIAL":"COMPLETE",omittedCount:truncated?1:0,omissionReason:truncated?"BOUNDED_EVIDENCE_READ":null});
+  const content=coverageHeader+stableStringify({tool:record.tool,data:record.data,...(coverage?{search_coverage:coverage}:{})}),{truncated,options}=page(content);
+  return makeEvidenceProjection({parentEvidenceId:record.evidence_id,parentDigest:record.integrity.result_sha256,evidenceKind:`TOOL_RESULT:${record.tool}`,source:record.tool,content,maxExcerptChars:bounded,...options,provenanceStatus:"VERIFIED",applicabilityStatus:"UNKNOWN",executionStatus:"EXECUTED",observedOutcome:"UNKNOWN",claimSupportStatus:"UNKNOWN",projectionCompleteness:truncated?"PARTIAL":"COMPLETE",omittedCount:truncated?1:0,omissionReason:truncated?"BOUNDED_EVIDENCE_READ":null});
 }
 function evidenceViewCandidates(value,{limit=256,maxDepth=12}={}){
   let root=value;if(typeof root==="string"){try{root=JSON.parse(root);}catch{return[];}}
@@ -387,7 +394,7 @@ function createReadOnlyToolRuntime({repo,repoPolicy=new RepoPolicy(),tgserver=nu
       const id=String(args.evidence_id||"").trim();if(!id)throw new Error("EVIDENCE_READ_ID_REQUIRED");
       if(!evidenceContext||evidenceContext[EVIDENCE_CONTEXT]!==true)throw new Error("EVIDENCE_READ_CONTEXT_REQUIRED");
       const record=evidenceContext.records.get(id);if(!record)throw new Error(`EVIDENCE_READ_NOT_REGISTERED:${id}`);
-      data=evidenceProjection(record,{maxChars:args.max_chars});
+      data=evidenceProjection(record,{maxChars:args.max_chars,offsetChars:args.offset_chars??0});
     }
     else if(tool==="knowledge.search"){if(!tgserver)throw new Error("TGSERVER_TOOL_NOT_CONFIGURED");data=await tgserver.search(String(args.query||""),{});}
     else if(tool==="authority.search"){if(!evidenceSearch)throw new Error("EVIDENCE_SEARCH_TOOL_NOT_CONFIGURED");data=await evidenceSearch.search({query:String(args.query||""),topics:Array.isArray(args.topics)?args.topics:[],limit:Math.max(1,Math.min(12,Number(args.limit)||6))});}

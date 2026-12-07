@@ -89,7 +89,7 @@ function createReadOnlyToolRuntime(options={}){
   async function execute({role,selectedSkillIds,tool,arguments:args={},evidenceContext=null}={}){
     if(!AVAILABLE_TOOLS.includes(tool))throw new Error(`TOOL_IMPLEMENTATION_UNAVAILABLE:${tool}`);
     if(!EXTENDED_TOOL_SET.has(tool)){
-      if(tool==="evidence.read"&&evidenceContext){const record=extraMap(evidenceContext).get(String(args.evidence_id||""));if(record){admit({role,selectedSkillIds,tool});const data=base.evidenceProjection(record,{maxChars:args.max_chars}),result=makeToolResult(tool,data);assertToolResultIntegrity(result);base.addEvidenceToContext(evidenceContext,[result]);return result;}}
+      if(tool==="evidence.read"&&evidenceContext){const record=extraMap(evidenceContext).get(String(args.evidence_id||""));if(record){admit({role,selectedSkillIds,tool});const data=base.evidenceProjection(record,{maxChars:args.max_chars,offsetChars:args.offset_chars??0}),result=makeToolResult(tool,data);assertToolResultIntegrity(result);base.addEvidenceToContext(evidenceContext,[result]);return result;}}
       return runtime.execute({role,selectedSkillIds,tool,arguments:args,evidenceContext});
     }
     admit({role,selectedSkillIds,tool});
