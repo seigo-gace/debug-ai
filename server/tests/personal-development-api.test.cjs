@@ -5,12 +5,12 @@ const {createServer}=require("../http.js");
 const {once}=require("node:events");
 const input={request_id:"11111111-1111-4111-8111-111111111111",repo:"/workspace/debug-ai",request:"Inspect source and verify."};
 function fixture(){
- const accepted=new Map(),bindings=new Map(),calls=[];let release;
+ const accepted=new Map(),bindings=new Map(),outcomes=new Map(),calls=[];let release;
  const gate=new Promise(resolve=>{release=resolve;});
  const workflow={findChatAnalysis:origin=>accepted.get(JSON.stringify(origin))??null};
- const authority={bindPersonalDevelopmentRequest({requestId,repo,rawRequest,claim}){const key=JSON.stringify([repo,rawRequest]),prior=bindings.get(requestId);if(prior&&prior!==key)throw Object.assign(Error("PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});if(claim)bindings.set(requestId,key);return prior;}};
- const api=createPersonalDevelopmentApi({authority,aiCore:{active_role_profile:"PERSONAL_DEVELOPMENT"},workflow,repoPolicy:{assertRepo:p=>{assert.equal(p,input.repo);return p}},develop:async args=>{calls.push(args);await gate;accepted.set(JSON.stringify(args.chatOrigin),{run_id:"run_a",state:"RUNNING"});return {content:"plan",develop:{run_id:"run_a",workflow_state:"RUNNING"}}}});
- return {api,calls,release,workflow};
+ const authority={bindPersonalDevelopmentRequest({requestId,repo,rawRequest,claim}){const key=JSON.stringify([repo,rawRequest]),prior=bindings.get(requestId);if(prior&&prior.key!==key)throw Object.assign(Error("PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});if(claim&&!prior)bindings.set(requestId,{key,request_id:requestId,repo,request:rawRequest});return bindings.get(requestId)??null;},personalDevelopmentRequests:()=>[...bindings.values()].map(({key,...input})=>input),personalDevelopmentOutcome(id,value=null){if(value)outcomes.set(id,value);return outcomes.get(id)??null;},assertPersonalDevelopmentRevision:()=>"git_fixture"};
+ const makeApi=()=>createPersonalDevelopmentApi({authority,aiCore:{active_role_profile:"PERSONAL_DEVELOPMENT"},workflow,repoPolicy:{assertRepo:p=>{assert.equal(p,input.repo);return p}},develop:async args=>{calls.push(args);await gate;accepted.set(JSON.stringify(args.chatOrigin),{run_id:"run_a",state:"RUNNING"});return {content:"plan",develop:{run_id:"run_a",workflow_state:"RUNNING"}}}});
+ return {api:makeApi(),calls,release,workflow,makeApi,authority};
 }
 test("local API shares accepted identity and suppresses duplicate planning",async()=>{
  const {api,calls,release}=fixture();const first=await api.start(input);
@@ -38,4 +38,14 @@ test("actual HTTP transport exposes the same API only for personal profile",asyn
  const conflict=await post("start",{...input,request:"different"});assert.equal(conflict.status,409);assert.equal((await conflict.json()).code,"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT");
  }finally{await new Promise(r=>server.close(r));}
  assert.equal(createPersonalDevelopmentApi({aiCore:{active_role_profile:"QWEN_CODER"}}),null);
+});
+
+test("startup intake recovery reuses accepted run and schedules unadmitted request",async()=>{
+ const {api,calls,release,makeApi,authority}=fixture();
+ authority.bindPersonalDevelopmentRequest({requestId:input.request_id,repo:input.repo,rawRequest:input.request,claim:true});
+ await api.recoverPending();await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(calls.length,1);assert.equal(calls[0].expectedRepositorySnapshotId,"git_fixture");
+ release();await new Promise(resolve=>setImmediate(resolve));
+ const recovered=makeApi();await recovered.recoverPending();
+ assert.equal((await recovered.lookup(input)).run_id,"run_a");assert.equal(calls.length,1);
 });

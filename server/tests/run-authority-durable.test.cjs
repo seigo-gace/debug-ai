@@ -11,6 +11,7 @@ class FakeDurableIo{
   readRecord(key,{allowMissing=false}={}){if(!this.records.has(key)){if(allowMissing)return null;throw new Error(`MISSING:${key}`);}return structuredClone(this.records.get(key));}
   writeImmutableRecord(key,record){if(this.records.has(key)){const prior=JSON.stringify(this.records.get(key)),next=JSON.stringify(record);if(prior!==next)throw new Error(`IMMUTABLE_CONFLICT:${key}`);return;}this.records.set(key,structuredClone(record));}
   replaceRecord(key,record){this.records.set(key,structuredClone(record));}
+  listFiles(prefix){return [...this.records.keys()].filter(key=>key.startsWith(prefix+"/")).map(relative=>({relative}));}
 }
 
 test("RunAuthority owns durable commit protocol without replacing legacy state machine",async()=>{
@@ -111,15 +112,23 @@ test("startup scan fails closed before claiming an incompatible workflow version
 test("personal request identity survives authority recreation and rejects conflicting reuse",()=>{
   const runtimeRoot=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-personal-receipt-"));
   try{
-    const io=new FakeDurableIo(),input={requestId:"11111111-1111-4111-8111-111111111111",repo:runtimeRoot,rawRequest:"inspect"};
-    const first=new RunAuthority({runtimeRoot,durableIo:io});
+    const io=new FakeDurableIo(),repo=path.join(runtimeRoot,"repo");fs.mkdirSync(repo);fs.writeFileSync(path.join(repo,"source.js"),"const a=1;");
+    const repoPolicy={assertRepo:p=>path.resolve(p)},input={requestId:"11111111-1111-4111-8111-111111111111",repo,rawRequest:"inspect"};
+    const first=new RunAuthority({runtimeRoot,durableIo:io,repoPolicy});
     assert.equal(first.bindPersonalDevelopmentRequest(input),null);
     const record=first.bindPersonalDevelopmentRequest({...input,claim:true});
-    const recovered=new RunAuthority({runtimeRoot,durableIo:io});
+    const recovered=new RunAuthority({runtimeRoot,durableIo:io,repoPolicy});
     assert.deepEqual(recovered.bindPersonalDevelopmentRequest(input),record);
     assert.deepEqual(recovered.bindPersonalDevelopmentRequest({...input,claim:true}),record);
     assert.throws(()=>recovered.bindPersonalDevelopmentRequest({...input,rawRequest:"modify",claim:true}),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});
     assert.throws(()=>recovered.bindPersonalDevelopmentRequest({...input,repo:path.dirname(runtimeRoot)}),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});
     assert.equal(recovered.store.loadRequest(record.request_hash).raw,"inspect");
+    assert.deepEqual(recovered.personalDevelopmentRequests(),[{request_id:input.requestId,repo,request:"inspect"}]);
+    assert.equal(recovered.assertPersonalDevelopmentRevision(record),record.repository_snapshot_id);
+    fs.writeFileSync(path.join(repo,"source.js"),"const a=2;");
+    assert.throws(()=>recovered.assertPersonalDevelopmentRevision(record),{code:"PERSONAL_DEVELOPMENT_REPOSITORY_REVISION_MISMATCH"});
+    const outcome={request_id:input.requestId,run_id:null,complete:false,state:"PLAN_ONLY"};
+    recovered.personalDevelopmentOutcome(input.requestId,outcome);
+    assert.deepEqual(first.personalDevelopmentOutcome(input.requestId),outcome);
   }finally{fs.rmSync(runtimeRoot,{recursive:true,force:true});}
 });

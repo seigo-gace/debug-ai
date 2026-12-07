@@ -498,7 +498,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   }
   async function getOfficialEvidence(query){if(!evidenceSearch)return{official:[],evidenceGap:false,evidenceStatus:"NOT_CONFIGURED"};try{return{official:await evidenceSearch.search({query}),evidenceGap:false,evidenceStatus:"FINAL_VALID"};}catch(e){if(e?.code==="EVIDENCE_SEARCH_NOT_FINAL")return{official:[],evidenceGap:true,evidenceStatus:String(e?.meta?.status||"NOT_FINAL")};throw e;}}
   const chatAcceptanceTails=new Map();
-  async function prepareAnalysis({runId=null,rawRequest="",failure=null,localEvidence=[],repo=null,projectId=null,executionProfile=undefined}={}, {chatOrigin=null,commandMode=null,researchRoles=null,commandPlan=null,admissionSignal=null,codegenBenchmark=false}={}){
+  async function prepareAnalysis({runId=null,rawRequest="",failure=null,localEvidence=[],repo=null,projectId=null,executionProfile=undefined}={}, {chatOrigin=null,commandMode=null,researchRoles=null,commandPlan=null,admissionSignal=null,codegenBenchmark=false,expectedRepositorySnapshotId=null}={}){
     const profile=normalizeExecutionProfile(executionProfile??(!runId?aiCore.active_role_profile:null)),origin=normalizeChatOrigin(chatOrigin),selected=normalizeResearchRoles(researchRoles);
     if(selected&&(!profile||!origin||runId||failure!==null))throw new Error("READ_ONLY_ROLE_SELECTION_NOT_ADMITTED");
     if(origin&&(runId||!authority?.durableEnabled?.()))throw new Error("CHAT_ORIGIN_NOT_ADMITTED");
@@ -521,6 +521,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         const deadline=commandPlan?.planning_deadline_at;
         if(deadline!=null&&Date.now()>=deadline)throw Object.assign(new Error("CHAT_DEADLINE_EXPIRED"),{code:"CHAT_DEADLINE_EXPIRED"});
       }
+      if(expectedRepositorySnapshotId!==null&&(!origin||profile!=="PERSONAL_DEVELOPMENT"||!authority.durableEnabled?.()||snapshotRepo(repo)!==expectedRepositorySnapshotId))throw Object.assign(new Error("PERSONAL_DEVELOPMENT_REPOSITORY_REVISION_MISMATCH"),{code:"PERSONAL_DEVELOPMENT_REPOSITORY_REVISION_MISMATCH"});
       const masterRequest=String(rawRequest||failure?.message||failure?.summary||"");
       authRun=authority.start({rawRequest:masterRequest,repo,projectId});runId=authRun.run_id;
       authority.transition(authRun,"PARSED");authority.transition(authRun,"CONTEXT_READY");authority.transition(authRun,"VERIFYING");authority.transition(authRun,"FAILED");authority.transition(authRun,"RESOLVING");
@@ -528,7 +529,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(!authority.durableEnabled?.())return{runId,authRun,resuming,targetRepo:authRun.project_dir,input:{rawRequest:String(rawRequest||""),failure,localEvidence},inputRecord:null,inputManifestRef:null};
     if(!resuming){
       const made=makeDurableAnalysisInput({runId,rawRequest:String(rawRequest||failure?.message||failure?.summary||""),failure,localEvidence,executionProfile:profile,executionRouteBinding,researchRoles:selected,chatOrigin:origin,commandMode,commandPlan});
-      if(origin){await authority.initializeDurable(authRun,{initialAnalysisInput:made});authority.retainChatOrigin(runId);}
+      if(origin){await authority.initializeDurable(authRun,{initialAnalysisInput:made,...(expectedRepositorySnapshotId?{repositorySnapshotId:expectedRepositorySnapshotId,requireRepositoryBinding:true}:{})});authority.retainChatOrigin(runId);}
       else{await authority.initializeDurable(authRun);await authority.commitDurable({runId,manifestPatch:{job:{status:"RUNNING"},...(codegenBenchmark?{policy_refs:{codegen_benchmark_only:true}}:{}),workflow_input_refs:{analysis_input:made.path},workflow_cursor:{step_id:WorkflowStepId.DETERMINISTIC_VERIFY,step_phase:StepPhase.PENDING,step_input_ref:made.path,step_result_ref:null}},runStatePatch:{job_status:"RUNNING"},immutableRecords:[{path:made.path,record:made.record}]});}
       inputRecord=made.record;inputManifestRef=made.path;
       return{runId,authRun,resuming,targetRepo:authRun.project_dir,input:{rawRequest:made.payload.raw_request,failure:made.payload.failure,localEvidence:made.payload.local_evidence},inputRecord,inputManifestRef};

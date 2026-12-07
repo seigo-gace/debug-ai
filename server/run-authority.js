@@ -67,9 +67,43 @@ class RunAuthority{
     }
     if(!claim)return null;
     this.store.saveRequest(request);
-    const record={schema,request_id:requestId,project_dir:projectDir,request_hash:request.request_hash};
+    const snapshot=repositorySnapshotId(projectDir,{allowMissingGitMarker:Boolean(this.repoPolicy)});
+    const record={schema,request_id:requestId,project_dir:projectDir,request_hash:request.request_hash,repository_snapshot_id:snapshot};
     this._requireDurable().io.writeImmutableRecord(recordPath,record);
     return record;
+  }
+  // Reuse the same protected durable writer and original request store.
+  personalDevelopmentRequests(){
+    const io=this._requireDurable().io;
+    return io.listFiles("durable/personal-development-request",{allowMissing:true}).map(file=>{
+      const record=io.readRecord(file.relative,{expectedSchema:"debugai.personal-development-request/v1"});
+      const original=this.store.loadRequest(record.request_hash);
+      if(!original||original.request_hash!==record.request_hash||file.relative!==`durable/personal-development-request/${record.request_id}.json`)
+        throw chatOriginError("PERSONAL_DEVELOPMENT_RECEIPT_INVALID");
+      return {request_id:record.request_id,repo:record.project_dir,request:original.raw};
+    });
+  }
+  assertPersonalDevelopmentRevision(record){
+    if(!record?.repository_snapshot_id)throw chatOriginError("PERSONAL_DEVELOPMENT_RECEIPT_REVISION_UNBOUND");
+    const current=repositorySnapshotId(record.project_dir,{allowMissingGitMarker:Boolean(this.repoPolicy)});
+    if(current!==record.repository_snapshot_id)throw chatOriginError("PERSONAL_DEVELOPMENT_REPOSITORY_REVISION_MISMATCH");
+    return current;
+  }
+  personalDevelopmentOutcome(requestId,outcome=null){
+    if(typeof requestId!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(requestId))
+      throw chatOriginError("PERSONAL_DEVELOPMENT_REQUEST_INVALID");
+    const schema="debugai.personal-development-outcome/v1",recordPath=`durable/personal-development-outcome/${requestId}.json`;
+    const prior=this.readDurableRecord(recordPath,{expectedSchema:schema,allowMissing:true});
+    if(prior){
+      if(prior.request_id!==requestId||prior.outcome?.request_id!==requestId||prior.outcome?.run_id!==null||prior.outcome?.complete!==false)
+        throw chatOriginError("PERSONAL_DEVELOPMENT_RECEIPT_INVALID");
+      return prior.outcome;
+    }
+    if(outcome===null)return null;
+    if(outcome.request_id!==requestId||outcome.run_id!==null||outcome.complete!==false)
+      throw chatOriginError("PERSONAL_DEVELOPMENT_RECEIPT_INVALID");
+    this._requireDurable().io.writeImmutableRecord(recordPath,{schema,request_id:requestId,outcome});
+    return outcome;
   }
   reserveDurableCommitId(){this._requireDurable();return makeCommitId();}
   readDurableRecord(recordPath,{expectedSchema=null,allowMissing=false}={}){return this._requireDurable().readRecord(recordPath,{expectedSchema,allowMissing});}
