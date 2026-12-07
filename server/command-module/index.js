@@ -4,7 +4,7 @@
 // Tool Loop, Sandbox, independent review and Strict Completion own execution.
 const {ROLES,PERSONAL_PLANNER,PERSONAL_SPECIALIST_MODELS,isPersonalModel}=require("../roles.js");
 const {contentHash}=require("../../orchestrator/durable-contracts.js");
-const {validateWorkGraph,workGraphSchema,permitsReadOnlyResearch}=require("./work-graph.js");
+const {validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification}=require("./work-graph.js");
 
 const VERSION="debugai.command-module/v1";
 const MODES=Object.freeze(["QWEN_ONLY","DEEPSEEK_ONLY","COOPERATIVE","AUTO"]);
@@ -313,8 +313,11 @@ function resolveDiagnosisRoles(decision){
   return [...DIAGNOSIS_ROLES,"patch_engineer"].filter(role=>resolved.has(role));
 }
 function selectResearchRoles(decision,{executionProfile=null}={}){
+  if(decision?.disposition==="PLAN"&&Array.isArray(decision.unknowns)&&decision.unknowns.length===0&&decision.model_selection?.roles?.length===1&&decision.model_selection.roles[0]==="local_reviewer"){
+    if(executionProfile==="PERSONAL_DEVELOPMENT"&&!permitsReadOnlyVerification(decision))return null;
+    return ["local_reviewer"];
+  }
   if(executionProfile==="PERSONAL_DEVELOPMENT"&&!permitsReadOnlyResearch(decision))return null;
-  if(decision?.disposition==="PLAN"&&Array.isArray(decision.unknowns)&&decision.unknowns.length===0&&decision.model_selection?.roles?.length===1&&decision.model_selection.roles[0]==="local_reviewer")return ["local_reviewer"];
 
   const roles=decision?.model_selection?.roles;
   const allowed=executionProfile==="PERSONAL_DEVELOPMENT"?[...READ_ONLY_RESEARCH_ROLES,"local_reviewer"]:READ_ONLY_RESEARCH_ROLES;

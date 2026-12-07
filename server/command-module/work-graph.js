@@ -30,4 +30,9 @@ function permitsReadOnlyResearch(decision){
   const graph=decision?.model_selection?.work_graph;
   return graph===undefined||graph.every(t=>t.kind==="research"||t.kind==="review"||t.kind==="verification"&&t.role==="local_reviewer");
 }
-module.exports={validateWorkGraph,workGraphSchema,permitsReadOnlyResearch};
+// Existing standalone verification executes the deterministic suite and a local review.
+function permitsReadOnlyVerification(decision){
+  const graph=decision?.model_selection?.work_graph;
+  return graph===undefined||(graph.some(t=>t.kind==="verification")&&graph.every(t=>t.kind==="verification"&&["tool","local_reviewer"].includes(t.role)||t.kind==="review"&&t.role==="local_reviewer"));
+}
+module.exports={validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification};

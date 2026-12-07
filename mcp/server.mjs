@@ -201,7 +201,7 @@ export function createDebugAIMcpServer({ execute = defaultExecute, env = process
   }, invoke('debugai_gitops_status'));
 
   server.registerTool('debugai_develop', {
-    description: 'Delegate development to the local command planner and selected existing roles. Use a fresh UUID per task; start returns promptly, then lookup with identical request/repo/UUID until an accepted run or explicit plan-only/failure state. Once accepted, use debugai_status/wait/inspect and existing guarded candidate/verify tools on the exact run_id. PLAN_ONLY or PLANNING is not completion. Never resubmit as a new task on timeout.',
+    description: 'Delegate development to the local command planner and selected existing roles. Use a fresh UUID per task; start returns promptly, then lookup with identical request/repo/UUID until an accepted run or explicit plan-only/failure state. Once accepted, use debugai_status/wait/inspect and existing guarded candidate/verify tools on the exact run_id. PLAN_ONLY or PLANNING is not completion. A settled READ_ONLY_* outcome describes the actual stage result; followup_required means the original mission is not accepted. Do not poll a finished read-only stage as active or automatically start a replacement run. Never resubmit as a new task on timeout.',
     inputSchema: z.strictObject({operation:z.enum(['start','lookup']).optional(),request_id:z.string().uuid(),request:z.string().min(1),repo:repoSchema}),
   }, invoke('debugai_develop'));
   return server;

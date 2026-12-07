@@ -85,3 +85,22 @@ test("blocked personal planning stays explicit failure rather than PLAN_ONLY",as
  assert.equal((await api.start(input)).state,"PLANNING");await new Promise(resolve=>setImmediate(resolve));
  const out=await api.lookup(input);assert.equal(out.state,"PLANNING_FAILED_OR_UNCERTAIN");assert.equal(out.error_code,"COMMAND_CANDIDATE_FIELD_INVALID");assert.equal(out.run_id,null);assert.equal(out.complete,false);
 });
+
+test("settled read-only result is explicit, does not create a new run or claim mission completion",async()=>{
+ const {api,calls,release,workflow}=fixture();
+ await api.start(input);release();await new Promise(resolve=>setImmediate(resolve));
+ const find=workflow.findChatAnalysis;let active=true,gap=true;
+ workflow.findChatAnalysis=origin=>{const run=find(origin);return run?{...run,state:"RESOLVING",durable:{job_status:"DONE",active_in_process:active},read_only_research:{schema:"debugai.read-only-research/v1",run_id:run.run_id,evidence_gap:gap,research:{research_status:gap?"INSUFFICIENT_EVIDENCE":"SUPPORTED"}}}:null;};
+ assert.equal((await api.lookup(input)).state,"RESOLVING");
+ active=false;
+ const result=await api.lookup(input);assert.equal(result.state,"READ_ONLY_INSUFFICIENT_EVIDENCE");assert.equal(result.execution_finished,true);assert.equal(result.followup_required,true);assert.equal(result.complete,false);assert.equal(result.run_status.state,"RESOLVING");
+ gap=false;assert.equal((await api.start(input)).state,"READ_ONLY_RESULT_UNVERIFIED");
+ assert.equal(calls.length,1);
+});
+test("read-only test verdict is reported without granting mission or apply authority",async()=>{
+ const {api,release,workflow}=fixture();await api.start(input);release();await new Promise(resolve=>setImmediate(resolve));
+ const find=workflow.findChatAnalysis;let verdict="FAIL";
+ workflow.findChatAnalysis=origin=>{const run=find(origin);return run?{...run,state:"RESOLVING",durable:{job_status:"DONE",active_in_process:false},read_only_verification:{schema:"debugai.chat-read-only-verification/v1",run_id:run.run_id,verification:{schema:"debugai.verify-result/v1",verdict}}}:null;};
+ assert.equal((await api.lookup(input)).state,"READ_ONLY_VERIFICATION_FAILED");
+ verdict="PASS";const out=await api.lookup(input);assert.equal(out.state,"READ_ONLY_VERIFICATION_PASSED");assert.equal(out.complete,false);assert.equal(out.execution_finished,true);
+});

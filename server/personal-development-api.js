@@ -23,7 +23,21 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     return {repo,request,rawRequest:input.request,origin,id:input.request_id,key:hash(origin)};
   }
   function bind(task,claim=false){return authority.bindPersonalDevelopmentRequest({requestId:task.id,repo:task.repo,rawRequest:task.rawRequest,claim});}
-  function receipt(task,found){return {schema:"debugai.personal-development/v1",request_id:task.id,state:found.state??"ACCEPTED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:found.state==="COMPLETE"&&found.chat_execution?.patch_continuation?.mission_complete===true};}
+  function receipt(task,found){
+    // A completed read-only stage is not necessarily an accepted mission.
+    // Preserve the authoritative state, expose the actual terminal result to
+    // clients and do not treat a stopped investigation as an active run.
+    const complete=found.state==="COMPLETE"&&found.chat_execution?.patch_continuation?.mission_complete===true;
+    const settled=found.durable?.job_status==="DONE"&&found.durable?.active_in_process===false;
+    const research=found.read_only_research,verification=found.read_only_verification?.verification;
+    let readOnlyOutcome=null;
+    if(settled&&research?.schema==="debugai.read-only-research/v1"&&research.run_id===found.run_id){
+      readOnlyOutcome=research.evidence_gap===true||research.research?.research_status==="INSUFFICIENT_EVIDENCE"||research.local_review?.verdict==="INSUFFICIENT_EVIDENCE"?"READ_ONLY_INSUFFICIENT_EVIDENCE":"READ_ONLY_RESULT_UNVERIFIED";
+    }else if(settled&&found.read_only_verification?.schema==="debugai.chat-read-only-verification/v1"&&found.read_only_verification.run_id===found.run_id&&verification?.schema==="debugai.verify-result/v1"){
+      readOnlyOutcome=verification.verdict==="FAIL"?"READ_ONLY_VERIFICATION_FAILED":verification.verdict==="PASS"?"READ_ONLY_VERIFICATION_PASSED":"READ_ONLY_INSUFFICIENT_EVIDENCE";
+    }
+    return {schema:"debugai.personal-development/v1",request_id:task.id,state:readOnlyOutcome??found.state??"ACCEPTED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete,...(readOnlyOutcome?{execution_finished:true,followup_required:!complete}:{})};
+  }
   function capabilities(){return {schema:"debugai.personal-development-capabilities/v1",profile:"PERSONAL_DEVELOPMENT",planner:PERSONAL_PLANNER,models:Object.keys(PERSONAL_MODEL_IDS),roles:ROLE_EXECUTION_PROFILES.PERSONAL_DEVELOPMENT,transport:"local_api",external_teacher:false,continuation:"existing_run_authority",patch_apply:"existing_approval_required"};}
   async function lookup(input){
     const task=normalize(input);bind(task);const found=await workflow.findChatAnalysis(task.origin);

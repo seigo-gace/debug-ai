@@ -19,3 +19,15 @@ test("existing durable candidate validation and routing keep graph and candidate
   assert.deepEqual(selectResearchRoles(research,{executionProfile:"PERSONAL_DEVELOPMENT"}),["code_scout"]);
   assert.throws(()=>validateCandidate(JSON.stringify(p),{evidence:[]}),{code:"COMMAND_MODEL_SELECTION_INVALID"});
 });
+
+test("existing standalone test verification accepts tool execution but never routes candidate or review-only work to tests",()=>{
+  const {selectResearchRoles}=require("../command-module/index.js");
+  const plan=work_graph=>({disposition:"PLAN",unknowns:[],model_selection:{roles:["local_reviewer"],work_graph}});
+  const opts={executionProfile:"PERSONAL_DEVELOPMENT"};
+  const verification=task("test","verification","tool");
+  const review=task("review","review","local_reviewer",["test"]);
+  assert.deepEqual(selectResearchRoles(plan([verification,review]),opts),["local_reviewer"]);
+  assert.equal(selectResearchRoles(plan([review]),opts),null);
+  assert.equal(selectResearchRoles(plan([verification,{...graph[2]}]),opts),null);
+  assert.equal(selectResearchRoles(plan([graph[0],verification]),opts),null);
+});
