@@ -119,7 +119,7 @@ test("explicit Code Scout delegation reuses the read-only analysis route without
  const direct={...input,role:"code_scout"};let accepted=null,n=0;
  workflow.startAnalysis=async(args,internal)=>{n++;assert.equal(args.rawRequest,input.request);assert.deepEqual(internal.researchRoles,["code_scout"]);assert.deepEqual(internal.commandPlan.candidate.model_selection.roles,["code_scout"]);assert.equal(internal.expectedRepositorySnapshotId,"git_fixture");accepted={origin:internal.chatOrigin,run_id:"scout_a",state:"RUNNING"};return accepted;};
  workflow.findChatAnalysis=origin=>JSON.stringify(accepted?.origin)===JSON.stringify(origin)?accepted:null;
- assert.deepEqual(api.capabilities().direct_roles,["local_reviewer","code_scout","patch_engineer"]);
+ assert.deepEqual(api.capabilities().direct_roles,["local_reviewer","code_scout","patch_engineer","diagnoser","researcher","causal_scout"]);
  await api.start(direct);await new Promise(r=>setImmediate(r));assert.equal((await api.lookup(direct)).run_id,"scout_a");
  assert.equal(n,1);assert.equal(calls.length,0);
  await assert.rejects(api.lookup({...direct,role:"local_reviewer"}),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});
@@ -153,3 +153,23 @@ test("explicit Patch Engineer uses the existing candidate, Sandbox and R7 graph 
  await assert.rejects(api.start({...direct,request:JSON.stringify({task:"Change",paths:["../outside"]})}),{code:"PERSONAL_WORK_TASK_INVALID"});
  await assert.rejects(api.start({...direct,request:JSON.stringify({task:"Change",paths:[]})}),{code:"PERSONAL_PATCH_SCOPE_REQUIRED"});
 });
+
+
+test("direct diagnosis reuses reproduction, Scout and independent R7 and cannot admit patch continuation",async()=>{
+ const {api,workflow,calls,makeApi}=fixture();const direct={...input,role:"diagnoser"};let accepted=null,n=0,settled=false,reproduced=false;
+ workflow.startAnalysis=async(args,internal)=>{n++;assert.equal(args.failure.message,input.request);assert.equal(args.rawRequest,input.request);assert.equal(internal.researchRoles,undefined);assert.deepEqual(internal.commandPlan.candidate.model_selection.roles,["code_scout","diagnoser","local_reviewer"]);assert.equal(require("../command-module/index.js").admitsDiagnosis(internal.commandPlan.candidate),true);assert.match(internal.commandPlan.candidate.correction,/without generating or applying a patch/);accepted={origin:internal.chatOrigin,run_id:"diagnosis_a",state:"RESOLVING"};return accepted;};
+ workflow.findChatAnalysis=origin=>JSON.stringify(accepted?.origin)===JSON.stringify(origin)?{...accepted,durable:{job_status:settled?"DONE":"RUNNING",active_in_process:!settled},diagnosis_result:settled?{run_id:accepted.run_id,state:"HYPOTHESIS_APPROVED",deterministic_verification:{checks:[{status:reproduced?"FAIL":"PASS",executed:true,sandbox:{backend:"sidecar+landlock+seccomp"}}]},local_hypothesis_review:{json:{verdict:"PASS"}}}:null}:null;
+ await api.start(direct);await new Promise(r=>setImmediate(r));assert.equal((await api.lookup(direct)).run_id,"diagnosis_a");assert.equal(calls.length,0);
+ settled=true;assert.equal((await api.lookup(direct)).state,"DIAGNOSIS_UNVERIFIED");reproduced=true;
+ const result=await api.lookup(direct);assert.equal(result.state,"DIAGNOSIS_REVIEWED");assert.equal(result.execution_finished,true);assert.equal(result.complete,false);
+ await makeApi().recoverPending();assert.equal(n,1);
+});
+for(const role of ["researcher","causal_scout"]){
+ test("direct "+role+" uses only its existing read-only route and durable request identity",async()=>{
+  const {api,workflow,calls,makeApi}=fixture();const direct={...input,role};let accepted=null,n=0;
+  workflow.startAnalysis=async(args,internal)=>{n++;assert.deepEqual(internal.researchRoles,[role]);assert.deepEqual(internal.commandPlan.candidate.model_selection.roles,[role]);assert.equal(args.failure,undefined);assert.equal(internal.commandPlan.candidate.correction,"No mutation");accepted={origin:internal.chatOrigin,run_id:"read_a",state:"RUNNING"};return accepted;};
+  workflow.findChatAnalysis=origin=>JSON.stringify(accepted?.origin)===JSON.stringify(origin)?accepted:null;
+  await api.start(direct);await new Promise(r=>setImmediate(r));assert.equal((await api.lookup(direct)).run_id,"read_a");assert.equal(calls.length,0);
+  await makeApi().recoverPending();assert.equal(n,1);
+ });
+}

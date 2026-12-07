@@ -17,7 +17,7 @@ const PERSONAL_MODEL_IDS=Object.freeze({
 const PERSONAL_MODEL_PORTS=Object.freeze({deepseek4b:18187,qwen38:18188,mimo9b:18189,dasd4b:18190});
 const PERSONAL_PLANNER="deepseek4b";
 // Explicit caller-selected roles connected to the existing workflow.
-const PERSONAL_DIRECT_ROLES=Object.freeze(["local_reviewer","code_scout","patch_engineer"]);
+const PERSONAL_DIRECT_ROLES=Object.freeze(["local_reviewer","code_scout","patch_engineer","diagnoser","researcher","causal_scout"]);
 const isPersonalModel=model=>Object.hasOwn(PERSONAL_MODEL_IDS,model);
 const ROLE_EXECUTION_PROFILES=Object.freeze({PERSONAL_DEVELOPMENT:Object.freeze({
   code_scout:"mimo9b",causal_scout:"deepseek4b",researcher:"qwen38",
