@@ -14,7 +14,7 @@ function makeModelStepExecutor({
 }={}){
   if([callModel,buildPrompt,validateIntermediate,validateFinal].some(fn=>typeof fn!=="function"))
     throw new ContinuationError("MODEL_STEP_PORTS_REQUIRED");
-  if(!Number.isSafeInteger(maxStepResponseBytes)||maxStepResponseBytes<1)
+  if(maxStepResponseBytes!==null&&(!Number.isSafeInteger(maxStepResponseBytes)||maxStepResponseBytes<1))
     throw new ContinuationError("MODEL_STEP_LIMIT_INVALID");
   return async function executeStep(ctx){
     const prompt=await buildPrompt(ctx);
@@ -25,7 +25,7 @@ function makeModelStepExecutor({
     if(!value||typeof value!=="object"||Array.isArray(value))
       throw new ContinuationError("MODEL_STEP_INVALID");
     const encoded=JSON.stringify(value);
-    if(!encoded||Buffer.byteLength(encoded,"utf8")>maxStepResponseBytes)
+    if(!encoded||(maxStepResponseBytes!==null&&Buffer.byteLength(encoded,"utf8")>maxStepResponseBytes))
       throw new ContinuationError("MODEL_STEP_RESPONSE_TOO_LARGE");
     if(value.status===STATUS.CONTINUE){
       if(!value.progress||typeof value.progress!=="object"||Array.isArray(value.progress))

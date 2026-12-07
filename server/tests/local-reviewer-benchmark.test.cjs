@@ -99,6 +99,7 @@ test("Local Reviewer benchmark rejects missing canonical decision",async()=>{
  test("independent reviewer oracle rejects false PASS and missing failure evidence",async()=>{
   const {assessReviewerQualification}=require("../control/local-reviewer-benchmark.js");
   const fixture=benchmarkFixture();fixture.checks[0]={...fixture.checks[0],status:"FAIL",code:1,exit_code:1,stdout:"",stderr:"assertion failed"};
+  fixture.gates=require("../../orchestrator/verify-core.js").deterministicGateChecks(fixture.checks,fixture.invariants);
   const id=verificationRecords(fixture)[0].evidence_id;
   const measure=async(verdict,refs)=>runLocalReviewerBenchmark({fixture,aiCore:{call:async()=>({content:JSON.stringify({verdict,decision:"DONE",claims:[{type:"FACT",statement:"observed check",evidence_refs:refs}]})})}});
   const expected={expectedVerdict:"FAIL",requiredEvidenceIds:[id]};

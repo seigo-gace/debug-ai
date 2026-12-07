@@ -32,7 +32,7 @@ function assertResult(value){
 }
 function boundedJSON(value,limit,code){
   const encoded=JSON.stringify(value);
-  if(typeof encoded!=="string"||Buffer.byteLength(encoded,"utf8")>limit)
+  if(typeof encoded!=="string"||(limit!==null&&Buffer.byteLength(encoded,"utf8")>limit))
     throw new ContinuationError(code);
   return JSON.parse(encoded);
 }
@@ -65,7 +65,7 @@ async function continueWorkItem({
     throw new ContinuationError("ROLE_CALLBACKS_REQUIRED");
   // A caller may explicitly use semantic completion rather than a total-step cap.
   // Individual calls, cancellation, durable revisions and no-progress validation remain bounded.
-  for(const [name,value] of Object.entries({maxStepsPerCall,maxProgressBytes,...(maxTotalSteps===null?{}:{maxTotalSteps})}))
+  for(const [name,value] of Object.entries({maxStepsPerCall,...(maxProgressBytes===null?{}:{maxProgressBytes}),...(maxTotalSteps===null?{}:{maxTotalSteps})}))
     if(!Number.isSafeInteger(value)||value<1)throw new ContinuationError("INVALID_LIMIT_"+name);
   let state=await store.load(key);
   assertNotCancelled();
