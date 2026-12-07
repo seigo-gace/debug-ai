@@ -49,4 +49,18 @@ function qualifiedCandidateFailures(candidate,verification){
  const failed=(verification.checks||[]).filter(c=>c.status==="FAIL");
  return failed.length&&failed.every(c=>["SYNTAX","LINT","TYPECHECK","UNIT","BUILD"].includes(c.check_type)&&c.executed===true&&c.timed_out===false&&Number.isInteger(c.exit_code)&&c.exit_code>0&&c.sandbox?.backend==="sidecar+landlock+seccomp"&&c.candidate_construction==="MATERIALIZED_VERIFIED"&&c.patch_candidate_id===candidate.id&&c.patch_candidate_hash===candidate.candidate_hash)?failed:[];
 }
-module.exports={isolatedOperations,preparePatchCandidateSandboxJob,sameIsolatedChange,qualifiedCandidateFailures};
+// Existing request string remains the immutable UUID input. A caller may
+// specify a review target without starting the planner or applying a patch.
+function parseDirectReviewRequest(raw){
+ let input;try{input=JSON.parse(raw);}catch{return {task:raw,selectedPaths:[]};}
+ if(!input||typeof input!=="object"||Array.isArray(input)||!Object.keys(input).some(k=>["task","paths","candidate_id","candidate_hash"].includes(k)))return {task:raw,selectedPaths:[]};
+ const invalid=()=>{throw Object.assign(Error("PERSONAL_REVIEW_TARGET_INVALID"),{code:"PERSONAL_REVIEW_TARGET_INVALID"});};
+ if(Object.keys(input).some(k=>!["task","paths","candidate_id","candidate_hash"].includes(k))||typeof input.task!=="string"||!input.task.trim())invalid();
+ const paths=input.paths??[];
+ if(!Array.isArray(paths)||paths.some(p=>typeof p!=="string"||!p||p.includes("\\")||path.posix.isAbsolute(p)||/^[A-Za-z]:/.test(p)||p.split("/").some(x=>!x||x==="."||x==="..")))invalid();
+ const candidate=input.candidate_id!==undefined||input.candidate_hash!==undefined;
+ if(candidate&&(typeof input.candidate_id!=="string"||!/^patch_[a-f0-9]{24}$/.test(input.candidate_id)||typeof input.candidate_hash!=="string"||!/^[a-f0-9]{64}$/.test(input.candidate_hash)))invalid();
+ return {task:input.task,selectedPaths:[...new Set(paths)],...(candidate?{candidateRef:{id:input.candidate_id,candidate_hash:input.candidate_hash}}:{})};
+}
+
+module.exports={isolatedOperations,preparePatchCandidateSandboxJob,sameIsolatedChange,qualifiedCandidateFailures,parseDirectReviewRequest};

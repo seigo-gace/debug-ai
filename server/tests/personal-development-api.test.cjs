@@ -173,3 +173,19 @@ for(const role of ["researcher","causal_scout"]){
   await makeApi().recoverPending();assert.equal(n,1);
  });
 }
+
+test("explicit R7 requests carry exact selected paths or a hash-bound existing candidate without invoking the planner",async()=>{
+ const {api,workflow,calls}=fixture();
+ const {parseDirectReviewRequest}=require("../control/sandbox-patch-candidate.js");
+ const id="patch_"+"a".repeat(24),candidate_hash="b".repeat(64),request=JSON.stringify({task:"Review the exact candidate",candidate_id:id,candidate_hash,paths:["src/a.js"]});
+ const direct={...input,role:"local_reviewer",request};let accepted=null;
+ workflow.startAnalysis=async(args,internal)=>{assert.equal(args.rawRequest,request);assert.deepEqual(internal.researchRoles,["local_reviewer"]);accepted={origin:internal.chatOrigin,run_id:"candidate_review_a",state:"RUNNING"};return accepted;};
+ workflow.findChatAnalysis=origin=>JSON.stringify(accepted?.origin)===JSON.stringify(origin)?accepted:null;
+ assert.deepEqual(parseDirectReviewRequest(request),{task:"Review the exact candidate",selectedPaths:["src/a.js"],candidateRef:{id,candidate_hash}});
+ assert.deepEqual(parseDirectReviewRequest("Review current source"),{task:"Review current source",selectedPaths:[]});
+ await api.start(direct);await new Promise(r=>setImmediate(r));assert.equal((await api.lookup(direct)).run_id,"candidate_review_a");assert.equal(calls.length,0);
+ assert.equal(api.capabilities().direct_review_request.candidate_effect,"isolated verification only");
+ for(const invalid of [{task:"review",candidate_id:id},{task:"review",candidate_id:"../other",candidate_hash},{task:"review",paths:["../outside"]},{task:"review",paths:["/etc/passwd"]},{task:"review",paths:["a\\b"]}]){
+  await assert.rejects(api.start({...direct,request:JSON.stringify(invalid)}),{code:"PERSONAL_REVIEW_TARGET_INVALID"});
+ }
+});

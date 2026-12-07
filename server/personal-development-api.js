@@ -6,6 +6,7 @@ const {runDevelopTurn}=require("./chat/develop-lane.js");
 const {PERSONAL_MODEL_IDS,PERSONAL_PLANNER,PERSONAL_DIRECT_ROLES,ROLE_EXECUTION_PROFILES}=require("./roles.js");
 const {validateCandidate}=require("./command-module/index.js");
 const {supportsDevelopmentGraph}=require("./command-module/work-graph.js");
+const {parseDirectReviewRequest}=require("./control/sandbox-patch-candidate.js");
 const hash=v=>crypto.createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 function fail(code){throw Object.assign(Error(code),{code});}
@@ -39,6 +40,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     const repo=repoPolicy.assertRepo(input.repo),request=input.request.trim();
     const role=input.role??null;
     const patchPlan=role==="patch_engineer"?directPatchPlan(input.request):null;
+    if(role==="local_reviewer")parseDirectReviewRequest(input.request);
     const origin={chat_id:input.request_id,turn_id:hash(role?[repo,request,role]:[repo,request]).slice(0,36)};
     return {repo,request,rawRequest:input.request,role,patchPlan,origin,id:input.request_id,key:hash(origin)};
   }
@@ -69,7 +71,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     }
     return {schema:"debugai.personal-development/v1",request_id:task.id,state:readOnlyOutcome??found.state??"ACCEPTED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete,...(readOnlyOutcome?{execution_finished:true,followup_required:!complete}:{})};
   }
-  function capabilities(){return {schema:"debugai.personal-development-capabilities/v1",profile:"PERSONAL_DEVELOPMENT",planner:PERSONAL_PLANNER,models:Object.keys(PERSONAL_MODEL_IDS),roles:ROLE_EXECUTION_PROFILES.PERSONAL_DEVELOPMENT,transport:"local_api",direct_roles:[...PERSONAL_DIRECT_ROLES],external_teacher:false,continuation:"existing_run_authority",patch_apply:"existing_approval_required"};}
+  function capabilities(){return {schema:"debugai.personal-development-capabilities/v1",profile:"PERSONAL_DEVELOPMENT",planner:PERSONAL_PLANNER,models:Object.keys(PERSONAL_MODEL_IDS),roles:ROLE_EXECUTION_PROFILES.PERSONAL_DEVELOPMENT,transport:"local_api",direct_roles:[...PERSONAL_DIRECT_ROLES],direct_review_request:{plain_text:true,structured:{task:"string",paths:"optional repository-relative paths",candidate_id:"optional existing candidate ID",candidate_hash:"required with candidate_id"},candidate_effect:"isolated verification only"},external_teacher:false,continuation:"existing_run_authority",patch_apply:"existing_approval_required"};}
   async function lookup(input){
     const task=normalize(input);bind(task);const found=await workflow.findChatAnalysis(task.origin);
     return found?receipt(task,found):outcomes.get(task.key)??authority.personalDevelopmentOutcome(task.id)??{schema:"debugai.personal-development/v1",request_id:task.id,state:pending.has(task.key)?"PLANNING":"NO_ACCEPTED_RUN",run_id:null,complete:false};
