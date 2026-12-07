@@ -173,6 +173,23 @@ test("R7 cannot pass from a truncated selected source but accepts cited contiguo
  const partial=await run(false);assert.equal(partial.verdict,"INSUFFICIENT_EVIDENCE");assert.equal(partial.review_evidence.coverage.complete,false);assert.deepEqual(partial.review_evidence.coverage.missing_source_paths,["value.js"]);
  const full=await run(true);assert.equal(full.local_review_error,null);assert.equal(full.verdict,"PASS");assert.equal(full.review_evidence.coverage.complete,true);assert.deepEqual(full.review_evidence.coverage.missing_source_paths,[]);
 });
+test("R7 plain source review resolves named files and reports missing source instead of false green",async t=>{
+ const f=fixture();t.after(f.cleanup);
+ const {TOOL_OBSERVATION_MARKER}=require("../control/tool-loop.js");
+ function result(base,refs=[]){return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"FACT",statement:"Review findings",evidence_refs:[...base.verification_evidence.filter(x=>["file_change_scope","deterministic_sandbox_check"].includes(x.payload?.kind)).map(x=>x.evidence_id),...refs]}]})};}
+ const skip=workflowFor(f,{personal:true,aiCall:async(_role,o)=>result(JSON.parse(o.user))});
+ const unseen=await skip.workflow.verifyReadOnly({repo:f.repo,task:"Review value.js."});
+ assert.equal(unseen.verdict,"INSUFFICIENT_EVIDENCE");assert.deepEqual(unseen.review_evidence.coverage.missing_source_paths,["value.js"]);
+ const miss=await skip.workflow.verifyReadOnly({repo:f.repo,task:"Review missing.js"});
+ assert.equal(miss.verdict,"INSUFFICIENT_EVIDENCE");assert.deepEqual(miss.scope.unavailable_paths,[{path:"missing.js",reason:"READ_FILE_NOT_FOUND"}]);
+ const inspected=workflowFor(f,{personal:true,aiCall:async(_role,o)=>{
+  const [base,observations]=o.user.split(TOOL_OBSERVATION_MARKER);
+  if(!observations)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"value.js",max_chars:1200},reason:"Inspect named source"}]})};
+  return result(JSON.parse(base),JSON.parse(observations).registered_tool_evidence_ids);
+ }});
+ const reviewed=await inspected.workflow.verifyReadOnly({repo:f.repo,task:"Review value.js."});
+ assert.equal(reviewed.verdict,"PASS");assert.deepEqual(reviewed.scope.files.map(x=>x.path),["value.js"]);assert.equal(reviewed.review_evidence.coverage.complete,true);
+});
 test("R7 timeout is not evidence of a defective implementation",async t=>{
  const f=fixture();t.after(f.cleanup);const h=workflowFor(f,{timedOutAction:"package.test"});
  const out=await h.workflow.verifyReadOnly({repo:f.repo});assert.equal(out.deterministic_verification.status,"FINAL_INVALID");
