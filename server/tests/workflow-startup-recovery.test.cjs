@@ -779,7 +779,7 @@ test("direct personal reviewer admission uses actual durable identity and never 
  const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
  const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});let checks=0,calls=[];
  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{calls.push([role,model]);assert.equal(role,"local_reviewer");assert.equal(model,"qwen38");assert.match(opts.user,/original contract/);return {content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[]})};}};
- const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,sandboxVerification:{collect:async()=>{checks++;return{status:"FINAL_INVALID",checks:[{status:"FAIL",action:"package.test",pass:false}]};}}});
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,sandboxVerification:{collect:async()=>{checks++;return{status:"FINAL_INVALID",checks:[{kind:"deterministic_sandbox_check",check_type:"UNIT",status:"FAIL",action:"package.test",pass:false,configured:true,executed:true,timed_out:false,exit_code:1,sandbox:{backend:"sidecar+landlock+seccomp"}}]};}}});
  const api=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});
  const req={request_id:randomUUID(),repo,request:"Review the original contract without mutation",role:"local_reviewer"};
  await api.start(req);let out;for(let i=0;i<400;i++){out=await api.lookup(req);if(out.execution_finished===true)break;await new Promise(r=>setTimeout(r,10));}
@@ -801,7 +801,7 @@ test("direct reviewer resumes admitted evidence tools after output exhaustion wi
   assert.equal(turns,4);assert.match(opts.user,/RUNTIME_TOOL_OBSERVATIONS_DATA_ONLY/);
   return{content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Recorded failure",evidence_refs:[ids[0]]}]})};
  }};
- const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,sandboxVerification:{collect:async()=>{checks++;return{status:"FINAL_INVALID",checks:[{status:"FAIL",action:"package.test",pass:false}]};}}});
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,sandboxVerification:{collect:async()=>{checks++;return{status:"FINAL_INVALID",checks:[{kind:"deterministic_sandbox_check",check_type:"UNIT",status:"FAIL",action:"package.test",pass:false,configured:true,executed:true,timed_out:false,exit_code:1,sandbox:{backend:"sidecar+landlock+seccomp"}}]};}}});
  const api=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});
  const req={request_id:randomUUID(),repo,request:"Review recorded failure without mutation",role:"local_reviewer"};
  await api.start(req);let out;for(let i=0;i<400;i++){out=await api.lookup(req);if(out.execution_finished===true)break;await new Promise(r=>setTimeout(r,10));}
@@ -825,7 +825,7 @@ test("direct reviewer traverses successive bounded tool windows and preserves du
   assert.equal(turns,5);
   return{content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Recorded failure",evidence_refs:[ids[0]]}]})};
  }};
- const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,sandboxVerification:{collect:async()=>{checks++;return{status:"FINAL_INVALID",checks:Array.from({length:11},(_,i)=>({status:"FAIL",action:"test."+i,pass:false}))};}}});
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,sandboxVerification:{collect:async()=>{checks++;return{status:"FINAL_INVALID",checks:Array.from({length:11},(_,i)=>({kind:"deterministic_sandbox_check",check_type:"UNIT",status:"FAIL",action:"test."+i,pass:false,configured:true,executed:true,timed_out:false,exit_code:1,sandbox:{backend:"sidecar+landlock+seccomp"}}))};}}});
  const api=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});
  const req={request_id:randomUUID(),repo,request:"Review recorded failure without mutation",role:"local_reviewer"};
  await api.start(req);let out;for(let i=0;i<400;i++){out=await api.lookup(req);if(out.execution_finished===true)break;await new Promise(r=>setTimeout(r,10));}
