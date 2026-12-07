@@ -66,7 +66,7 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
 }
 // Correct only confirmed model-output or pure candidate-construction rejections.
 // Never retry a transport error, authority violation or unknown persistence effect.
-const CORRECTABLE_CANDIDATE_CODES=new Set(["PATCH_OPERATIONS_REQUIRED","PATCH_OPERATION_INVALID","PATCH_OPERATION_TYPE_INVALID","PATCH_REPLACE_TARGET_MISSING","PATCH_REPLACE_OLD_EMPTY","PATCH_REPLACE_MATCH_COUNT","PATCH_CREATE_TARGET_EXISTS","PATCH_OPERATION_V1_WRITE_FORBIDDEN","GRAPH_CANDIDATE_SCOPE_INVALID"]);
+const CORRECTABLE_CANDIDATE_CODES=new Set(["PATCH_OPERATIONS_REQUIRED","PATCH_OPERATION_INVALID","PATCH_OPERATION_TYPE_INVALID","PATCH_REPLACE_TARGET_MISSING","PATCH_REPLACE_OLD_EMPTY","PATCH_REPLACE_MATCH_COUNT","PATCH_CREATE_TARGET_EXISTS","PATCH_OPERATION_V1_WRITE_FORBIDDEN","GRAPH_CANDIDATE_SCOPE_INVALID","PATCH_CANDIDATE_NO_DELTA"]);
 function candidateCorrectionCode(error,stage){
   if(error?.outcome_unknown===true)return null;
   const m=String(error?.message||"");

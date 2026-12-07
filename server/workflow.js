@@ -1421,7 +1421,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     runtimeEvidence?.write(runId,"candidate_verification",result);
     return result;
   }
-  async function prepareReadOnlyPatchCandidate({runId,system,input,toolRuntime,baseEvidenceIds,registeredEvidence=[],targetRepo,selectedPaths,task,patchPacket,stage,persist=true,previousCandidateId=null,graphRepair=false,availableEvidenceIds=()=>baseEvidenceIds}){
+  async function prepareReadOnlyPatchCandidate({runId,system,input,toolRuntime,baseEvidenceIds,registeredEvidence=[],targetRepo,selectedPaths,task,patchPacket,stage,persist=true,previousCandidate=null,graphRepair=false,availableEvidenceIds=()=>baseEvidenceIds}){
     const priorTools=new Map();
     const prepared=await prepareGraphCandidate({
       maxCorrections:MAX_AUTOMATIC_REFIX_ATTEMPTS,
@@ -1435,9 +1435,11 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         const result=roleOutput(out,"patch_engineer");
         if(graphRepair&&Array.isArray(result.operations)&&result.operations.some(op=>!selectedPaths.includes(op?.path)))throw Error("GRAPH_CANDIDATE_SCOPE_INVALID");
         assertPatchRequirements(patchPacket,{operations:result.operations||[],repositoryRevision:snapshotRepo(targetRepo),sourceHashes:patchPacketSource(targetRepo,selectedPaths).preconditionHashes,availableEvidenceIds:availableEvidenceIds()});
-        return patchService.create({repo:targetRepo,selectedPaths,task,result,patchPacket,persist:false,stage});
+        const candidate=patchService.create({repo:targetRepo,selectedPaths,task,result,patchPacket,persist:false,stage});
+        if(previousCandidate&&sameIsolatedChange(candidate,previousCandidate))throw Error("PATCH_CANDIDATE_NO_DELTA");
+        return candidate;
       },
-      observeRejected:entry=>runtimeEvidence?.write(runId,"candidate_preflight_rejected",{...entry,...(previousCandidateId?{previous_candidate_id:previousCandidateId}:{})})
+      observeRejected:entry=>runtimeEvidence?.write(runId,"candidate_preflight_rejected",{...entry,...(previousCandidate?{previous_candidate_id:previousCandidate.id}:{})})
     });
     const candidate=persist?patchService.persistCandidate(prepared.candidate):prepared.candidate;
     return {...prepared,candidate};
@@ -1457,9 +1459,12 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const syntaxToolRuntime=makeReadOnlyToolRuntime(targetRepo,runId);
     const repairSystem=graphRepair?"Debug the actual failed isolated candidate using its executed failing checks and exact prior change. Identify the concrete implementation defect, then generate a different complete candidate against the original pinned source. Preserve every original requirement and selected path. Do not weaken or change the test oracle. Never claim a test has executed unless supplied as evidence. JSON only, never apply.":"Repair the concrete syntax defect in the prior isolated candidate only. Preserve the original causal hypothesis, source scope, and requirement contract; do not weaken any test. Produce a complete replacement candidate against the original source. JSON only, never apply.";
     const repairInput={patch_packet:patchPacket,diagnosis:analysis.diagnosis,previous_candidate:{id:candidate.id,hash:candidate.candidate_hash,diff:candidate.diff},failed_checks:evidencePromptView(records)};
-    const prepared=await prepareReadOnlyPatchCandidate({runId,system:repairSystem,input:repairInput,toolRuntime:syntaxToolRuntime,baseEvidenceIds:admitted,registeredEvidence:records,targetRepo,selectedPaths,task,patchPacket,stage,persist,previousCandidateId:candidate.id,graphRepair});
-    const next=prepared.candidate;
-    if(sameIsolatedChange(next,candidate)){
+    let next;
+    try{
+      const prepared=await prepareReadOnlyPatchCandidate({runId,system:repairSystem,input:repairInput,toolRuntime:syntaxToolRuntime,baseEvidenceIds:admitted,registeredEvidence:records,targetRepo,selectedPaths,task,patchPacket,stage,persist,previousCandidate:candidate,graphRepair});
+      next=prepared.candidate;
+    }catch(error){
+      if(error?.outcome_unknown===true||error?.message!=="PATCH_CANDIDATE_NO_DELTA")throw error;
       runtimeEvidence.write(runId,prefix+"_result",{status:"NO_CANDIDATE_DELTA",candidate_id:candidate.id,attempt});
       if(graphRepair)return {...generated,graph_refix_history:[...(generated.graph_refix_history||[]),{attempt,previous_candidate_id:candidate.id,previous_candidate_hash:candidate.candidate_hash,candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,failed_checks:failedChecks,failed_candidate:failedCandidate,failed_evidence_ids:failedIds,result_status:"NO_CANDIDATE_DELTA"}]};
       return generated;
@@ -1820,7 +1825,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         const refixToolRuntime=makeReadOnlyToolRuntime(targetRepo,runId);
         let next;
         if(typeof patchService.persistCandidate==="function"){
-          const prepared=await prepareReadOnlyPatchCandidate({runId,system,input,toolRuntime:refixToolRuntime,baseEvidenceIds:freshIds,targetRepo,selectedPaths,task,patchPacket:retryPacket,stage:"debug-preapproval-refix",previousCandidateId:candidate.id});
+          const prepared=await prepareReadOnlyPatchCandidate({runId,system,input,toolRuntime:refixToolRuntime,baseEvidenceIds:freshIds,targetRepo,selectedPaths,task,patchPacket:retryPacket,stage:"debug-preapproval-refix",previousCandidate:candidate});
           next=prepared.candidate;
         }else{
           const patch=roleOutput(await callReadOnlyRole("patch_engineer",{system,user:JSON.stringify(input)},refixToolRuntime,{baseEvidenceIds:freshIds,strictEvidenceRefs:true,runId}),"patch_engineer");

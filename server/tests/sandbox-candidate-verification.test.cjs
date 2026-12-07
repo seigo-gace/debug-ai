@@ -333,3 +333,46 @@ test("direct isolated candidate corrects confirmed registration rejection withou
  assert.equal(records.filter(x=>x.type==="candidate_preflight_rejected"&&x.payload.code==="PATCH_REPLACE_MATCH_COUNT").length,1);
  assert.equal(fs.readFileSync(path.join(f.repo,"value.js"),"utf8"),"module.exports=1;\n");
 });
+
+test("same failed change is rejected before persistence and corrected before actual isolated Node checks",async t=>{
+ const cp=require("node:child_process"),{createWorkflow}=require("../workflow.js"),{PatchService}=require("../patch-service.js");
+ const f=fixture(t),records=[],roles=[],inputs=[],service=new PatchService({runtimeRoot:path.join(f.root,"runtime")});
+ const broken="module.exports=(";
+ fs.writeFileSync(path.join(f.repo,"value.test.cjs"),"const assert=require('node:assert/strict');assert.equal(require('./value.js'),2);\n");
+ const jobs=path.join(f.root,"jobs"),requests=[];
+ const lane=createSandboxVerificationLane({jobRoot:jobs,wait:async({jobId})=>{
+  const dir=path.join(jobs,"jobs",jobId),request=JSON.parse(fs.readFileSync(path.join(dir,"request.json")));requests.push(request.action);
+  const args=request.action==="package.test"?["--test","value.test.cjs"]:["--check","value.js"];
+  const proc=cp.spawnSync(process.execPath,args,{cwd:path.join(dir,"repo"),encoding:"utf8",timeout:15000});
+  return {schema:"debugai.sandbox-result/v1",job_id:jobId,action:request.action,pass:proc.status===0,code:proc.status??1,stdout:proc.stdout||"",stderr:proc.stderr||"",snapshot:request.source_snapshot,candidate_snapshot:request.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED"};
+ }});
+ const evidence={write:(run,type,payload)=>records.push({type,payload}),list:(_run,{types})=>records.filter(x=>types.includes(x.type))};
+ const wf=createWorkflow({patchService:service,runtimeEvidence:evidence,sandboxVerification:lane,aiCore:{call:async(role,input)=>{
+  roles.push(role);inputs.push(JSON.parse(input.user));
+  return{content:JSON.stringify({operations:[{type:"replace",path:"value.js",old:"module.exports=1;",new:roles.length<=2?broken:"module.exports=2;"}]})};
+ }}});
+ const result=await wf.patchCandidate({runId:"syntax_retry_same_delta",analysis:{diagnosis:{public_statement:"value"},external_hypothesis_review:{json:{verdict:"PASS"}},evidence_registry:{evidence_ids:[]}},repo:f.repo,selectedPaths:["value.js"],task:"repair value"});
+ assert.deepEqual(roles,["patch_engineer","patch_engineer","patch_engineer"]);
+ assert.equal(inputs[2].candidate_validation_feedback.code,"PATCH_CANDIDATE_NO_DELTA");
+ assert.equal(result.candidate_verification.status,"FINAL_VALID");
+ assert.equal(result.candidate_verification.checks.find(x=>x.check_type==="UNIT").status,"PASS");
+ assert.equal(fs.readdirSync(service.candidates).length,2);
+ assert.equal(requests.filter(x=>x==="node.check").length,2);
+ assert.equal(records.filter(x=>x.type==="candidate_preflight_rejected"&&x.payload.code==="PATCH_CANDIDATE_NO_DELTA").length,1);
+ assert.equal(fs.readFileSync(path.join(f.repo,"value.js"),"utf8"),"module.exports=1;\n");
+ assert.match(fs.readFileSync(path.join(f.repo,"value.test.cjs"),"utf8"),/require\('\.\/value\.js'\),2/);
+});
+test("exhausted identical repairs do not store or retest failed candidates",async t=>{
+ const f=fixture(t),{createWorkflow}=require("../workflow.js"),{PatchService}=require("../patch-service.js"),records=[];
+ const service=new PatchService({runtimeRoot:path.join(f.root,"runtime")});
+ const evidence={write:(run,type,payload)=>records.push({type,payload}),list:(_run,{types})=>records.filter(x=>types.includes(x.type))};
+ let calls=0,checks=0;
+ const wf=createWorkflow({patchService:service,runtimeEvidence:evidence,sandboxVerification:{collectCandidate:async c=>{
+  checks++;return {status:"FINAL_INVALID",checks:[{kind:"deterministic_sandbox_check",check_type:"SYNTAX",status:"FAIL",executed:true,timed_out:false,stderr:"SyntaxError",sandbox:{backend:"sidecar+landlock+seccomp"},patch_candidate_id:c.id,patch_candidate_hash:c.candidate_hash}]};
+ }},aiCore:{call:async()=>{calls++;return{content:JSON.stringify({operations:[{type:"replace",path:"value.js",old:"module.exports=1;",new:"module.exports=("}]})};}}});
+ const result=await wf.patchCandidate({runId:"syntax_retry_same_delta_exhausted",analysis:{diagnosis:{public_statement:"value"},external_hypothesis_review:{json:{verdict:"PASS"}},evidence_registry:{evidence_ids:[]}},repo:f.repo,selectedPaths:["value.js"],task:"repair value"});
+ assert.equal(calls,4);assert.equal(checks,1);assert.equal(fs.readdirSync(service.candidates).length,1);
+ assert.equal(result.candidate_verification.status,"FINAL_INVALID");
+ assert.equal(records.filter(x=>x.type==="candidate_preflight_rejected"&&x.payload.code==="PATCH_CANDIDATE_NO_DELTA").length,3);
+ assert.ok(records.some(x=>x.type==="syntax_refix_result"&&x.payload.status==="NO_CANDIDATE_DELTA"));
+});
