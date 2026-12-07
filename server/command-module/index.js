@@ -197,11 +197,12 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
       if(!Number.isSafeInteger(maxTokensByModel[model]))return "COMMAND_OUTPUT_BUDGET_REQUIRED";
       return null;
     };
-    async function invoke(model,peer=null){
+    async function invoke(model,peer=null,correction=null){
       const blocked=admission(model);
       if(blocked){calls.push({model,status:"NOT_RUN",error_code:blocked,output:null,telemetry:telemetry(null)});return null;}
       let response;
-      const system=standalone?(peer?STANDALONE_PEER_SYSTEM:STANDALONE_SYSTEM):(peer?PEER_SYSTEM:SYSTEM);
+      const baseSystem=standalone?(peer?STANDALONE_PEER_SYSTEM:STANDALONE_SYSTEM):(peer?PEER_SYSTEM:SYSTEM);
+      const system=correction?baseSystem+"\n"+correction:baseSystem;
       const user=JSON.stringify(peer?{task:input,student_candidate:peer}:{task:input});
       const provenance=()=>standalone?{model_id:typeof response?.model_id==="string"?response.model_id:null,prompt_digest:contentHash({system,user}),...(response?.teacher_receipt?{teacher_receipt:response.teacher_receipt}:{} )}:{};
       try{
@@ -215,7 +216,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
         calls.push({model,status:"CANDIDATE_VALID",output,output_digest:contentHash(output),telemetry:telemetry(response.telemetry),...provenance(),...(response.weight_identity?{weight_identity:response.weight_identity}:{})});
         return output;
       }catch(error){
-        const diagnostic=standalone&&error?.code==="COMMAND_CANDIDATE_FIELD_INVALID"&&
+        const diagnostic=(standalone||planner===PERSONAL_PLANNER)&&error?.code==="COMMAND_CANDIDATE_FIELD_INVALID"&&
           ["expected_decision","tool_selection","correction","verification","completion_criteria"].includes(error.validation_field)&&
           ["null","array","empty_string","object","number","boolean","undefined"].includes(error.validation_type)?
           {validation_field:error.validation_field,validation_type:error.validation_type}:{};
@@ -233,7 +234,14 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
       const teacher=await invoke("deepseek");
       return teacher?result("CANDIDATE_ONLY",teacher):result("BLOCKED",null,calls.at(-1)?.error_code);
     }
-    const student=await invoke(planner);
+    let student=await invoke(planner);
+    // Repair a rejected local structured plan using the same input and deadline.
+    // Never relax validation or dispatch an external teacher on a failed plan.
+    const failed=calls.at(-1);
+    if(!student&&planner===PERSONAL_PLANNER&&mode==="QWEN_ONLY"&&!standalone&&input.data_class==="LOCAL_ONLY"&&failed?.error_code==="COMMAND_CANDIDATE_FIELD_INVALID"&&failed.validation_field){
+      const correction=`The previous candidate was rejected: ${failed.validation_field} was ${failed.validation_type}. Re-evaluate the same original task. Return the complete required JSON object; ${failed.validation_field} must be a nonempty string, not an array, object, number, boolean or null. Preserve every requirement and do not invent evidence.`;
+      student=await invoke(planner,null,correction);
+    }
     if(mode==="QWEN_ONLY")return student?result("CANDIDATE_ONLY",student):result("BLOCKED",null,calls.at(-1)?.error_code);
     // A candidate PLAN (or lack of one) is not evidence that the local task
     // succeeded or failed. AUTO's first phase is always local. Actual workflow

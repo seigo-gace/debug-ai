@@ -4,12 +4,12 @@ const {createPersonalDevelopmentApi}=require("../personal-development-api.js");
 const {createServer}=require("../http.js");
 const {once}=require("node:events");
 const input={request_id:"11111111-1111-4111-8111-111111111111",repo:"/workspace/debug-ai",request:"Inspect source and verify."};
-function fixture(){
+function fixture(developOverride=null){
  const accepted=new Map(),bindings=new Map(),outcomes=new Map(),calls=[];let release;
  const gate=new Promise(resolve=>{release=resolve;});
  const workflow={findChatAnalysis:origin=>accepted.get(JSON.stringify(origin))??null};
  const authority={bindPersonalDevelopmentRequest({requestId,repo,rawRequest,claim}){const key=JSON.stringify([repo,rawRequest]),prior=bindings.get(requestId);if(prior&&prior.key!==key)throw Object.assign(Error("PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});if(claim&&!prior)bindings.set(requestId,{key,request_id:requestId,repo,request:rawRequest});return bindings.get(requestId)??null;},personalDevelopmentRequests:()=>[...bindings.values()].map(({key,...input})=>input),personalDevelopmentOutcome(id,value=null){if(value)outcomes.set(id,value);return outcomes.get(id)??null;},assertPersonalDevelopmentRevision:()=>"git_fixture"};
- const makeApi=()=>createPersonalDevelopmentApi({authority,aiCore:{active_role_profile:"PERSONAL_DEVELOPMENT"},workflow,repoPolicy:{assertRepo:p=>{assert.equal(p,input.repo);return p}},develop:async args=>{calls.push(args);await gate;accepted.set(JSON.stringify(args.chatOrigin),{run_id:"run_a",state:"RUNNING"});return {content:"plan",develop:{run_id:"run_a",workflow_state:"RUNNING"}}}});
+ const makeApi=()=>createPersonalDevelopmentApi({authority,aiCore:{active_role_profile:"PERSONAL_DEVELOPMENT"},workflow,repoPolicy:{assertRepo:p=>{assert.equal(p,input.repo);return p}},develop:developOverride??(async args=>{calls.push(args);await gate;accepted.set(JSON.stringify(args.chatOrigin),{run_id:"run_a",state:"RUNNING"});return {content:"plan",develop:{run_id:"run_a",workflow_state:"RUNNING"}}})});
  return {api:makeApi(),calls,release,workflow,makeApi,authority};
 }
 test("local API shares accepted identity and suppresses duplicate planning",async()=>{
@@ -78,4 +78,10 @@ test("completion receipt requires existing strict mission completion evidence",a
  state="WAITING_APPROVAL";
  assert.equal((await api.start(input)).complete,false);
  assert.equal(calls.length,1);
+});
+
+test("blocked personal planning stays explicit failure rather than PLAN_ONLY",async()=>{
+ const {api}=fixture(async()=>({content:"invalid candidate",develop:{state:"BLOCKED",reason:"COMMAND_CANDIDATE_FIELD_INVALID"}}));
+ assert.equal((await api.start(input)).state,"PLANNING");await new Promise(resolve=>setImmediate(resolve));
+ const out=await api.lookup(input);assert.equal(out.state,"PLANNING_FAILED_OR_UNCERTAIN");assert.equal(out.error_code,"COMMAND_CANDIDATE_FIELD_INVALID");assert.equal(out.run_id,null);assert.equal(out.complete,false);
 });

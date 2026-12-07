@@ -138,6 +138,12 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
     }
     return {content:answer,model_id:"debugai-develop-lane",finish_reason:"stop",develop:{planning_weight_identity:planningWeight,command_mode:commandMode,state:evaluated.state,reason:evaluated.reason||null,evidence_ids:evidence.map(e=>e.evidence_id),...(accepted?{run_id:accepted.run_id,workflow_state:accepted.state,execution_profile:executionProfile,execution_stage:executionStage}:{})}};
   }
+  if(executionProfile==="PERSONAL_DEVELOPMENT"&&targetRepo){
+    // A free-text fallback cannot admit a durable workflow. Preserve the real
+    // failure and bounded validator diagnostics instead of generating a plan-only answer.
+    const validation_diagnostics=(evaluated.calls||[]).filter(c=>c.validation_field).map(c=>({model:c.model,error_code:c.error_code,field:c.validation_field,type:c.validation_type}));
+    return {content:"開発計画の構造化出力が受理されませんでした。実行未開始: "+String(evaluated.reason||evaluated.state),model_id:"debugai-develop-lane",finish_reason:"stop",develop:{planning_weight_identity:planningWeight,command_mode:commandMode,state:evaluated.state,reason:evaluated.reason||null,evidence_ids:evidence.map(e=>e.evidence_id),validation_diagnostics}};
+  }
   const observation=evidence.map(item=>"["+item.evidence_id+"]\n"+item.observation).join("\n\n");
   const messages=[{role:"user",content:"以下はContaboホストの読み取り専用観測と未確定状態です。\n\n"+observation+"\n\nMasterの依頼:\n"+instruction.trim()+"\n\n観測を根拠に、次に実行すべき具体的な調査・変更手順を日本語で提案してください。未実行の作業を完了扱いにしないでください。"}];
   assertDevelopActive(signal,deadlineAt);

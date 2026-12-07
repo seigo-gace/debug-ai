@@ -58,3 +58,17 @@ test("personal profile refuses retired coder route before any upstream dispatch"
   const adapter=createAiCoreAdapter({baseUrl:"http://127.0.0.1:18187",apiKey:"test",dispatchMode:"model_gates",commandModelGates:config(),personalDevelopment:true,runtimeContextTokens:8192,dispatcher:{},fetchImpl:async()=>{throw Error("unexpected upstream request");}});
   await assert.rejects(adapter.callRoleModel("code_scout","coder"),{code:"ROLE_MODEL_NOT_ADMITTED"});
 });
+
+test("personal planner repairs rejected field with original task and deadline",async()=>{
+  const calls=[];const plan={disposition:"PLAN",expected_decision:"inspect source",action_plan:["inspect"],model_selection:{roles:["code_scout"],policy:"local"},tool_selection:"read",correction:"no change",verification:"verify source",completion_criteria:"evidence",evidence_refs:[],unknowns:[]};
+  const aiCore={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async(model,opts)=>{calls.push({model,...opts});return {content:JSON.stringify(calls.length===1?{...plan,verification:["not a string"]}:plan)};}};
+  const packet=localTaskPacket({case_id:"local_repair",instruction:"Inspect the exact original request",context:"repo",evidence:[],data_class:"LOCAL_ONLY"}),deadlineAt=Date.now()+5000;
+  const out=await createCommandModule({aiCore}).evaluate({packet,deadlineAt,maxTokensByModel:{deepseek4b:1024},mode:"QWEN_ONLY"});
+  assert.equal(out.state,"CANDIDATE_ONLY");assert.equal(out.calls[0].error_code,"COMMAND_CANDIDATE_FIELD_INVALID");assert.equal(out.calls[0].validation_field,"verification");assert.equal(out.calls[0].validation_type,"array");assert.equal(out.calls[0].output,null);assert.equal(out.calls[1].status,"CANDIDATE_VALID");assert.deepEqual(out.selected_candidate,plan);
+  assert.equal(calls.length,2);assert.equal(calls[0].user,calls[1].user);assert.equal(calls[0].deadlineAt,calls[1].deadlineAt);assert.equal(calls[1].model,"deepseek4b");assert.match(calls[1].system,/verification was array/);assert.ok(!calls[1].system.includes("not a string"));
+});
+test("personal rejected plan never generates free-text fallback or admits a run",async()=>{
+  const {runDevelopTurn}=require("../chat/develop-lane.js");
+  const result=await runDevelopTurn({aiCore:{active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",callChatModel:async()=>{throw Error("fallback not allowed")}},workflow:{evaluateCommandModule:async()=>({state:"BLOCKED",reason:"COMMAND_CANDIDATE_FIELD_INVALID",calls:[{model:"deepseek4b",error_code:"COMMAND_CANDIDATE_FIELD_INVALID",validation_field:"verification",validation_type:"array"}]}),startAnalysis:async()=>{throw Error("must not admit invalid plan")}},instruction:"Read repository",targetRepo:"/workspace/debug-ai",deadlineAt:Date.now()+5000,collectHostEvidence:false});
+  assert.equal(result.develop.state,"BLOCKED");assert.equal(result.develop.reason,"COMMAND_CANDIDATE_FIELD_INVALID");assert.equal(result.develop.run_id,undefined);assert.equal(result.develop.validation_diagnostics[0].field,"verification");
+});
