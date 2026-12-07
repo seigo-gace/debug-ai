@@ -69,7 +69,7 @@ function observationPromptView(observations,{telemetry=null,contextLimitTokens=n
         // original parent identity and continuation cursor, not an offset
         // into a second serialization of the page metadata.
         const start=page.range.offset_chars,end=start+Math.min(page.excerpt.length,TOOL_OBSERVATION_MAX_EXCERPT_CHARS),total=page.original_chars,partial=start>0||end<total;
-        const range={unit:"UTF16_CODE_UNITS",parent_evidence_id:page.parent_evidence_id,parent_digest:page.parent_digest,offset_chars:start,end_offset_chars:end,next_offset_chars:end<total?end:null,original_chars:total};
+        const range={unit:"UTF16_CODE_UNITS",parent_evidence_id:page.parent_evidence_id,parent_digest:page.parent_digest,parent_evidence_kind:page.evidence_kind,parent_source:page.source,parent_provenance_status:page.provenance_status,parent_applicability_status:page.applicability_status,parent_execution_status:page.execution_status,parent_observed_outcome:page.observed_outcome,parent_claim_support_status:page.claim_support_status,offset_chars:start,end_offset_chars:end,next_offset_chars:end<total?end:null,original_chars:total};
         projections.push(makeEvidenceProjection({parentEvidenceId:result.evidence_id,parentDigest:result.integrity.result_sha256,evidenceKind:"TOOL_RESULT:evidence.read",source:"evidence.read",range,content:page.excerpt,maxExcerptChars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS,provenanceStatus:"VERIFIED",applicabilityStatus:"UNKNOWN",executionStatus:"EXECUTED",observedOutcome:"UNKNOWN",claimSupportStatus:"UNKNOWN",projectionCompleteness:partial?"PARTIAL":"COMPLETE",omittedCount:partial?1:0,omissionReason:partial?"BOUNDED_EVIDENCE_PAGE":null}));
         continue;
       }
