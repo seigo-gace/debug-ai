@@ -338,3 +338,25 @@ test("direct Scout preserves the caller's complete contract and reuses successfu
   assert.equal(require("../control/tool-loop.js").scoutSourceProof(correct,out.tool_loop.observations,contract),true);
  }finally{f.cleanup();}
 });
+
+
+test("resumed Scout quote correction uses verified previous reads without replaying tools",async()=>{
+ const f=fixture();try{
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const wrong={relevant_files:["a.js"],call_path:["a.js:alpha"],contract_mismatch:{file:"a.js",expected:"Return a string",observed:"function alpha(){ return b(); }"},excluded_files:[],unknowns:[]};
+  const contract="Return a string; preserve the original API; retain the full value.";
+  const correct={...wrong,contract_mismatch:{...wrong.contract_mismatch,expected:contract}};
+  let n=0;const initial={call:async()=>({content:JSON.stringify(++n===1?{tool_requests:[{tool:"source.read",arguments:{path:"a.js"}}]}:wrong)})};
+  const old=await runRoleWithReadOnlyTools({aiCore:initial,role:"code_scout",user:"inspect alpha",toolRuntime:runtime,requireSourceRead:true});
+  const continuationState=old.tool_loop.continuation_state;
+  let calls=0;const aiCore={call:async(role,opts)=>{
+   assert.equal(opts.toolBudgetFinalRound,true);assert.match(opts.system,/CODE_SCOUT_RESUMED_QUOTE_CORRECTION/);assert.match(opts.system,/RUNTIME_TOOLS=NONE/);
+   return {content:JSON.stringify(++calls===1?wrong:correct)};
+  }};
+  const args={aiCore,role:"code_scout",user:JSON.stringify({task:{contract},previous_result:wrong}),toolRuntime:runtime,requireSourceRead:true,expectedContract:contract,continuationState,scoutQuoteCorrection:wrong};
+  const out=await runRoleWithReadOnlyTools(args);
+  assert.equal(calls,2);assert.equal(out.tool_loop.total_calls,old.tool_loop.total_calls);assert.deepEqual(out.tool_loop.observations,old.tool_loop.observations);assert.deepEqual(out.validated_output,correct);
+  await assert.rejects(()=>runRoleWithReadOnlyTools({...args,scoutQuoteCorrection:{...wrong,contract_mismatch:{...wrong.contract_mismatch,observed:"invented code"}}}),/CODE_SCOUT_CORRECTION_BINDING_INVALID/);
+  await assert.rejects(()=>runRoleWithReadOnlyTools({...args,aiCore:{call:async()=>({content:JSON.stringify({...correct,contract_mismatch:null})})}}),/CODE_SCOUT_CORRECTION_MISMATCH_REQUIRED/);
+ }finally{f.cleanup();}
+});
