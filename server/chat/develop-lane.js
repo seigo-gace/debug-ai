@@ -117,7 +117,7 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
     let answer=formatDevelopAnswer({instruction,evidence,decision,mode:commandMode,state:evaluated.state,reason:evaluated.reason});
     let accepted=null;
     const diagnosisRoles=resolveDiagnosisRoles(evaluated.selected_candidate);
-    const researchRoles=selectResearchRoles(evaluated.selected_candidate),executionStage=researchRoles?.includes("local_reviewer")?"READ_ONLY_VERIFICATION":researchRoles?"READ_ONLY_RESEARCH":"DIAGNOSIS";
+    const researchRoles=selectResearchRoles(evaluated.selected_candidate,{executionProfile}),executionStage=researchRoles?.length===1&&researchRoles[0]==="local_reviewer"?"READ_ONLY_VERIFICATION":researchRoles?"READ_ONLY_RESEARCH":"DIAGNOSIS";
     if(targetRepo&&evaluated.selected_candidate&&(diagnosisRoles||researchRoles)){
       assertDevelopActive(signal,deadlineAt);
       // Query the authenticated owner only when the selected plan needs Coder.
@@ -141,6 +141,10 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
       if(executionProfile==="PERSONAL_DEVELOPMENT"&&decision.disposition==="NEEDS_EVIDENCE"){
         answer+="\n\n既存の証拠収集能力を考慮した再計画後も、実行前提が未解決です。Run未発行。";
         return {content:answer,model_id:"debugai-develop-lane",finish_reason:"stop",develop:{planning_weight_identity:planningWeight,command_mode:commandMode,state:"BLOCKED",reason:"PERSONAL_DEVELOPMENT_EVIDENCE_PENDING",evidence_ids:evidence.map(e=>e.evidence_id),candidate:decision}};
+      }
+      if(executionProfile==="PERSONAL_DEVELOPMENT"&&decision.disposition==="PLAN"&&decision.model_selection.roles.length){
+        answer+="\n\n選択役割の実行入口が未接続です。Run未発行。";
+        return {content:answer,model_id:"debugai-develop-lane",finish_reason:"stop",develop:{planning_weight_identity:planningWeight,command_mode:commandMode,state:"BLOCKED",reason:"PERSONAL_DEVELOPMENT_EXECUTION_ROUTE_UNSUPPORTED",evidence_ids:evidence.map(e=>e.evidence_id),candidate:decision}};
       }
       answer+="\n\n選択された役割構成に対応する実行入口は未接続です。今回は計画候補のみで、代替の全役割実行はしていません。";
     }

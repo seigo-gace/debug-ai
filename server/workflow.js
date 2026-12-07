@@ -515,7 +515,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   async function getOfficialEvidence(query){if(!evidenceSearch)return{official:[],evidenceGap:false,evidenceStatus:"NOT_CONFIGURED"};try{return{official:await evidenceSearch.search({query}),evidenceGap:false,evidenceStatus:"FINAL_VALID"};}catch(e){if(e?.code==="EVIDENCE_SEARCH_NOT_FINAL")return{official:[],evidenceGap:true,evidenceStatus:String(e?.meta?.status||"NOT_FINAL")};throw e;}}
   const chatAcceptanceTails=new Map();
   async function prepareAnalysis({runId=null,rawRequest="",failure=null,localEvidence=[],repo=null,projectId=null,executionProfile=undefined}={}, {chatOrigin=null,commandMode=null,researchRoles=null,commandPlan=null,admissionSignal=null,codegenBenchmark=false,expectedRepositorySnapshotId=null}={}){
-    const profile=normalizeExecutionProfile(executionProfile??(!runId?aiCore.active_role_profile:null)),origin=normalizeChatOrigin(chatOrigin),selected=normalizeResearchRoles(researchRoles);
+    const profile=normalizeExecutionProfile(executionProfile??(!runId?aiCore.active_role_profile:null)),origin=normalizeChatOrigin(chatOrigin),selected=normalizeResearchRoles(researchRoles,profile);
     if(selected&&(!profile||!origin||runId||failure!==null))throw new Error("READ_ONLY_ROLE_SELECTION_NOT_ADMITTED");
     if(origin&&(runId||!authority?.durableEnabled?.()))throw new Error("CHAT_ORIGIN_NOT_ADMITTED");
     if(runId&&executionProfile!==undefined)throw new Error("ROLE_EXECUTION_PROFILE_RESUME_OVERRIDE_FORBIDDEN");
@@ -602,13 +602,13 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   }
   async function executeAnalysis(prepared){
     const {runId,resuming,targetRepo,input,inputRecord,inputManifestRef}=prepared,{rawRequest,failure,localEvidence}=input;
-    const researchRoles=normalizeResearchRoles(inputRecord?.payload?.research_roles),readOnly=researchRoles!==null;
+    const researchRoles=normalizeResearchRoles(inputRecord?.payload?.research_roles,inputRecord?.payload?.execution_profile),readOnly=researchRoles!==null;
     // The immutable command plan pins diagnosis roles; legacy runs keep their full workflow.
     const diagnosisRoles=readOnly?null:(inputRecord?.payload?.command_plan?.resolved_roles??inputRecord?.payload?.command_plan?.candidate?.model_selection?.roles??null);
     const investigationRoles=readOnly?researchRoles:diagnosisRoles;
     const needsInvestigation=role=>investigationRoles===null||investigationRoles.includes(role);
     const partialDiagnosis=diagnosisRoles!==null&&["code_scout","causal_scout","researcher"].some(role=>!needsInvestigation(role));
-    if(researchRoles?.includes("local_reviewer")){
+    if(researchRoles?.length===1&&researchRoles[0]==="local_reviewer"){
       const revision=snapshotRepo(targetRepo),inputDigest=inputRecord.payload_digest;
       let stage=loadStageRef(runId,"read_only_verification_result");
       if(stage){
@@ -852,7 +852,22 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     }else{await logProgress(runId,WorkflowStepId.RESEARCHER,StepPhase.RUNNING);research=await callReadOnlyRole("researcher",{system:["Researcher. Select decisive evidence. Return JSON only with exactly these top-level keys: research_status, answer, evidence_refs, rejected_source_refs, contradictions, bound_version. research_status must be SUPPORTED, CONTRADICTORY_EVIDENCE, or INSUFFICIENT_EVIDENCE. Keep answer concise without truncating decisive findings; use at most 3 focused items per array, and cite registered evidence IDs for supported conclusions. Keep contradictions and evidence gaps explicit. Use only registered evidence IDs. If evidence_gap is true, do not treat official evidence as confirmed; local evidence remains available and must be evaluated on its own merits.",hintProtocol].filter(Boolean).join("\n"),user:JSON.stringify({task:rawRequest,failure,localEvidence:evidencePromptView(localRecords),dap_hint:dapHint,scouts:scoutJson,scout_tool_evidence:downstreamToolEvidenceView(scoutToolEvidence,Boolean(toolRuntime)),knownKnowledge:evidencePromptView(knowledgeRecords),official:evidencePromptView(officialRecords),evidence_gap:evidenceGap,evidence_status:evidenceStatus,evidence_gap_scope:"official_evidence_search"})},toolRuntime,{baseEvidenceIds:researchBase,registeredEvidence:toolRuntime?[...localRecords,...knowledgeRecords,...officialRecords,...canonicalToolEvidence(scoutToolEvidence)]:[],runId});researchJson=roleOutput(research,"researcher");researchToolEvidence=toolEvidenceRecords(research);await logProgress(runId,WorkflowStepId.RESEARCHER,StepPhase.DONE);}
     if(readOnly){
       if(snapshotRepo(targetRepo)!==context.repo_snapshot_id)throw new Error("READ_ONLY_RESEARCH_REPO_MISMATCH");
-      const result={schema:"debugai.read-only-research/v1",run_id:runId,state:"READ_ONLY_RESEARCH_RESULT",selected_roles:researchRoles,mission_complete:false,patch_applied:false,diagnosis_performed:false,review_performed:false,scouts:scoutJson,research:researchJson,evidence_status:evidenceStatus,evidence_gap:evidenceGap,evidence_refs:mergeEvidenceIds(researchBase,researchContinuation?.final_role_result?.evidence_refs||[],researchToolEvidence.map(x=>x.evidence_id)),tool_audit:context.scout_tool_audit||{},research_role_result_id:researchContinuation?.final_role_result?.role_result_id||null};
+      const base=mergeEvidenceIds(researchBase,researchContinuation?.final_role_result?.evidence_refs||[],researchToolEvidence.map(x=>x.evidence_id));
+      let review=null;
+      if(researchRoles.includes("local_reviewer")){
+        const records=[...localRecords,...knowledgeRecords,...officialRecords,...scoutToolEvidence,...researchToolEvidence];
+        const reviewBinding=contentHash({input_digest:inputRecord.payload_digest,repo_snapshot:context.repo_snapshot_id,scouts:scoutJson,research:researchJson,evidence_refs:base});
+        let reviewStage=loadStageRef(runId,"read_only_research_review");
+        if(reviewStage&&reviewStage.payload.input_binding!==reviewBinding)throw new Error("READ_ONLY_RESEARCH_REVIEW_BINDING_MISMATCH");
+        if(!reviewStage){
+          await setCursor(runId,WorkflowStepId.EXTERNAL_REVIEW,StepPhase.RUNNING,{stepInputRef:contextStage.path});
+          const out=await callReadOnlyRole("local_reviewer",{system:"Local Reviewer. Independently review the actual read-only investigation against the original request and registered evidence. Return the existing review contract: verdict PASS, FAIL or INSUFFICIENT_EVIDENCE, decision DONE, BLOCKED or INSUFFICIENT_EVIDENCE, and claims array. Distinguish observations from hypotheses and partial search from exhaustive absence. Cite actual evidence IDs. Do not claim tests or mutations. JSON only. Never apply.",user:JSON.stringify({requirement_input:{raw_request:rawRequest},scouts:scoutJson,research:researchJson,evidence:evidencePromptView(records)})},toolRuntime,{baseEvidenceIds:base,registeredEvidence:toolRuntime?[...localRecords,...knowledgeRecords,...officialRecords,...canonicalToolEvidence([...scoutToolEvidence,...researchToolEvidence])]:[],runId});
+          if(snapshotRepo(targetRepo)!==context.repo_snapshot_id)throw new Error("READ_ONLY_RESEARCH_REPO_MISMATCH");
+          reviewStage=await saveStage(runId,"read_only_research_review",{input_binding:reviewBinding,result:roleOutput(out,"local_reviewer"),tool_evidence:toolEvidenceRecords(out),tool_audit:toolAudit(out)},WorkflowStepId.FINAL_ANALYSIS);
+        }
+        review=reviewStage.payload;
+      }
+      const result={schema:"debugai.read-only-research/v1",run_id:runId,state:"READ_ONLY_RESEARCH_RESULT",selected_roles:researchRoles,mission_complete:false,patch_applied:false,diagnosis_performed:false,review_performed:review!==null,scouts:scoutJson,research:researchJson,evidence_status:evidenceStatus,evidence_gap:evidenceGap,evidence_refs:mergeEvidenceIds(base,(review?.tool_evidence||[]).map(x=>x.evidence_id)),tool_audit:context.scout_tool_audit||{},research_role_result_id:researchContinuation?.final_role_result?.role_result_id||null,...(review?{local_review:review.result,review_tool_audit:review.tool_audit}:{})};
       let stage=loadStageRef(runId,"read_only_research_result");
       if(stage&&contentHash(stage.payload)!==contentHash(scrub(result)))throw new Error("READ_ONLY_RESEARCH_RESULT_MISMATCH");
       if(!stage)stage=await saveStage(runId,"read_only_research_result",result,WorkflowStepId.FINAL_ANALYSIS);
@@ -1991,7 +2006,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const {record,payload}=loadDurableAnalysisInput({authority,recordPath:ref});
     if(!payload.chat_origin)return null;
     if(record.run_id!==runId)throw new Error("DURABLE_CHAT_RUN_MISMATCH");
-    return {execution_stage:payload.research_roles?.includes("local_reviewer")?"READ_ONLY_VERIFICATION":payload.research_roles?"READ_ONLY_RESEARCH":"DIAGNOSIS",execution_profile:payload.execution_profile??null,command_mode:payload.command_mode??null,input_digest:record.payload_digest,selected_roles:payload.command_plan?.resolved_roles??payload.command_plan?.candidate?.model_selection?.roles??payload.research_roles??null,...(payload.command_plan&&Object.hasOwn(payload.command_plan,"planning_weight_identity")?{planning_weight_identity:payload.command_plan.planning_weight_identity}:{})};
+    return {execution_stage:payload.research_roles?.length===1&&payload.research_roles[0]==="local_reviewer"?"READ_ONLY_VERIFICATION":payload.research_roles?"READ_ONLY_RESEARCH":"DIAGNOSIS",execution_profile:payload.execution_profile??null,command_mode:payload.command_mode??null,input_digest:record.payload_digest,selected_roles:payload.command_plan?.resolved_roles??payload.command_plan?.candidate?.model_selection?.roles??payload.research_roles??null,...(payload.command_plan&&Object.hasOwn(payload.command_plan,"planning_weight_identity")?{planning_weight_identity:payload.command_plan.planning_weight_identity}:{})};
   }
   function publicAutoProcessing(runId){
     const value=loadStageRef(runId,"auto_teacher_processing")?.payload;if(!value)return {};

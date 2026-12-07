@@ -15,11 +15,12 @@ function normalizeChatOrigin(value=null){
   if(typeof value!=="object"||Array.isArray(value)||Object.keys(value).sort().join("|")!=="chat_id|turn_id"||typeof value.chat_id!=="string"||typeof value.turn_id!=="string"||!id.test(value.chat_id)||!id.test(value.turn_id))throw new Error("DURABLE_CHAT_ORIGIN_INVALID");
   return {chat_id:value.chat_id,turn_id:value.turn_id};
 }
-function normalizeResearchRoles(value=null){
+function normalizeResearchRoles(value=null,profile=null){
   if(value===null||value===undefined)return null;
   if(Array.isArray(value)&&value.length===1&&value[0]==="local_reviewer")return ["local_reviewer"];
-  if(!Array.isArray(value)||!value.length||value.length>READ_ONLY_RESEARCH_ROLES.length||new Set(value).size!==value.length||value.some(x=>!READ_ONLY_RESEARCH_ROLES.includes(x)))throw new Error("READ_ONLY_ROLE_SELECTION_INVALID");
-  return READ_ONLY_RESEARCH_ROLES.filter(role=>value.includes(role));
+  const allowed=profile==="PERSONAL_DEVELOPMENT"?[...READ_ONLY_RESEARCH_ROLES,"local_reviewer"]:READ_ONLY_RESEARCH_ROLES;
+  if(!Array.isArray(value)||!value.length||value.length>allowed.length||new Set(value).size!==value.length||value.some(x=>!allowed.includes(x)))throw new Error("READ_ONLY_ROLE_SELECTION_INVALID");
+  return allowed.filter(role=>value.includes(role));
 }
 function normalizeCommandPlan(value,{localEvidence,selected,profile,origin,routeBinding,commandMode}){
   if(value===null)return null;
@@ -27,12 +28,12 @@ function normalizeCommandPlan(value,{localEvidence,selected,profile,origin,route
   const evidence=localEvidence.filter(item=>item?.kind==="chat_host_observation").map(item=>item.value);
   if(evidence.some(item=>!item||typeof item.evidence_id!=="string"||typeof item.observation!=="string")||new Set(evidence.map(item=>item.evidence_id)).size!==evidence.length)throw new Error("DURABLE_COMMAND_EVIDENCE_INVALID");
   const candidate=validateCandidate(JSON.stringify(value.candidate),{evidence});
-  const research=selectResearchRoles(candidate);
+  const research=selectResearchRoles(candidate,{executionProfile:profile});
   const resolved=Object.hasOwn(value,"resolved_roles")?resolveDiagnosisRoles(candidate):null;
   if(Object.hasOwn(value,"resolved_roles")&&
      (selected||!resolved||JSON.stringify(value.resolved_roles)!==JSON.stringify(resolved)||
       JSON.stringify(resolved)===JSON.stringify(candidate.model_selection.roles)))throw new Error("DURABLE_COMMAND_ROLE_PLAN_MISMATCH");
-  if(selected?(!research||JSON.stringify(normalizeResearchRoles(research))!==JSON.stringify(selected)):!(resolved||admitsDiagnosis(candidate)))throw new Error("DURABLE_COMMAND_ROLE_PLAN_MISMATCH");
+  if(selected?(!research||JSON.stringify(normalizeResearchRoles(research,profile))!==JSON.stringify(selected)):!(resolved||admitsDiagnosis(candidate)))throw new Error("DURABLE_COMMAND_ROLE_PLAN_MISMATCH");
   // Legacy plans retain their original bytes. New plans explicitly bind the
   // authenticated Qwen inference observation, including an unverified null.
   const bound={case_id:value.case_id,planning_deadline_at:value.planning_deadline_at,candidate,...(resolved?{resolved_roles:resolved}:{})};
@@ -50,7 +51,7 @@ function normalizeCommandPlan(value,{localEvidence,selected,profile,origin,route
   return bound;
 }
 function normalizeAnalysisInput({rawRequest="",failure=null,localEvidence=[],executionProfile=null,executionRouteBinding=null,researchRoles=null,chatOrigin=null,commandMode=null,commandPlan=null}={}){
-  const profile=normalizeExecutionProfile(executionProfile),origin=normalizeChatOrigin(chatOrigin),selected=normalizeResearchRoles(researchRoles);
+  const profile=normalizeExecutionProfile(executionProfile),origin=normalizeChatOrigin(chatOrigin),selected=normalizeResearchRoles(researchRoles,profile);
   if(selected?.includes("local_reviewer")&&commandPlan===null)throw new Error("READ_ONLY_VERIFICATION_PLAN_REQUIRED");
   if(selected&&(!profile||!origin||!executionRouteBinding||failure!==null))throw new Error("READ_ONLY_ROLE_SELECTION_NOT_ADMITTED");
   if(executionRouteBinding!==null&&(!profile||typeof executionRouteBinding!=="string"||!/^[a-f0-9]{64}$/.test(executionRouteBinding)))throw new Error("ROLE_EXECUTION_ROUTE_BINDING_INVALID");

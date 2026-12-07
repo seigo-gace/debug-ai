@@ -115,3 +115,20 @@ test("genuine missing prerequisite remains blocked, never fabricated as an admit
   const result=await runDevelopTurn({aiCore:{active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b"},workflow:{evaluateCommandModule:async()=>({state:"CANDIDATE_ONLY",selected_candidate:plan,calls:[]}),collectPlanningEvidence:async()=>[{evidence_id:"repo_planning_scope",observation:"actual partial observation"}],startAnalysis:async()=>{throw Error("must not admit genuine blocker")}},instruction:"Inspect repository",targetRepo:"/workspace/debug-ai",deadlineAt:Date.now()+5000,collectHostEvidence:false});
   assert.equal(result.develop.state,"BLOCKED");assert.equal(result.develop.reason,"PERSONAL_DEVELOPMENT_EVIDENCE_PENDING");assert.equal(result.develop.run_id,undefined);
 });
+
+test("personal mixed read-only plan is durably admitted without diagnosis or patch privileges",async()=>{
+  const {selectResearchRoles}=require("../command-module/index.js"),{normalizeAnalysisInput,makeDurableAnalysisInput,loadDurableAnalysisInput}=require("../control/durable-workflow-input.js"),{runDevelopTurn}=require("../chat/develop-lane.js"),crypto=require("node:crypto");
+  const plan={disposition:"PLAN",expected_decision:"Inspect and independently review",action_plan:["Inspect source","Review evidence"],model_selection:{roles:["local_reviewer","code_scout"],policy:"read only"},tool_selection:"source.read",correction:"No mutation",verification:"Review evidence",completion_criteria:"Return grounded findings",evidence_refs:[],unknowns:[]};
+  assert.equal(selectResearchRoles(plan),null);
+  assert.deepEqual(selectResearchRoles(plan,{executionProfile:"PERSONAL_DEVELOPMENT"}),plan.model_selection.roles);
+  let admitted;
+  const origin={chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()};
+  const out=await runDevelopTurn({aiCore:{active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b"},workflow:{evaluateCommandModule:async()=>({state:"CANDIDATE_ONLY",selected_candidate:plan,calls:[]}),startAnalysis:async(input,internal)=>{admitted={input,internal};return{schema:"debugai.run-accepted/v1",run_id:"read-review",state:"RUNNING"};}},instruction:"Inspect repository and review evidence",targetRepo:"/workspace/debug-ai",chatOrigin:origin,deadlineAt:Date.now()+5000,collectHostEvidence:false});
+  assert.equal(out.develop.execution_stage,"READ_ONLY_RESEARCH");
+  const opts={rawRequest:admitted.input.rawRequest,executionProfile:"PERSONAL_DEVELOPMENT",executionRouteBinding:"a".repeat(64),chatOrigin:origin,commandMode:admitted.internal.commandMode,commandPlan:admitted.internal.commandPlan,researchRoles:admitted.internal.researchRoles};
+  const made=makeDurableAnalysisInput({...opts,runId:"read-review"});
+  assert.deepEqual(loadDurableAnalysisInput({authority:{readDurableRecord:()=>made.record},recordPath:made.path}).payload.research_roles,["code_scout","local_reviewer"]);
+  assert.throws(()=>normalizeAnalysisInput({...opts,executionProfile:"QWEN_CODER"}),/READ_ONLY_ROLE_SELECTION_INVALID/);
+  assert.throws(()=>normalizeAnalysisInput({...opts,researchRoles:["code_scout","patch_engineer"]}),/READ_ONLY_ROLE_SELECTION_INVALID/);
+  assert.throws(()=>normalizeAnalysisInput({...opts,commandPlan:null}),/READ_ONLY_VERIFICATION_PLAN_REQUIRED/);
+});
