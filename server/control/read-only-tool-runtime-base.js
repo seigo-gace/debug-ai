@@ -47,10 +47,14 @@ function resolveSafeFile(repo,rel){
   const st=fs.statSync(real);if(!st.isFile())throw new Error(`READ_NOT_FILE:${safe}`);
   return {safe,full:real,st};
 }
-function readText(repo,rel,{maxChars=12000}={}){
+function readText(repo,rel,{maxChars=12000,offsetChars=null}={}){
   const {safe,full,st}=resolveSafeFile(repo,rel);if(st.size>1024*1024)throw new Error(`READ_FILE_TOO_LARGE:${safe}`);
   const raw=fs.readFileSync(full);if(raw.includes(0))throw new Error(`READ_BINARY_FILE:${safe}`);
-  const text=raw.toString("utf8");return {path:safe,sha256:sha256(raw),size:raw.length,content:text.slice(0,maxChars),truncated:text.length>maxChars};
+  const text=raw.toString("utf8");
+  if(offsetChars===null)return {path:safe,sha256:sha256(raw),size:raw.length,content:text.slice(0,maxChars),truncated:text.length>maxChars};
+  if(!Number.isSafeInteger(offsetChars)||offsetChars<0||offsetChars>text.length)throw new Error("READ_SOURCE_OFFSET_INVALID");
+  const end=Math.min(text.length,offsetChars+maxChars);
+  return {path:safe,sha256:sha256(raw),size:raw.length,content:text.slice(offsetChars,end),truncated:offsetChars>0||end<text.length,offset_chars:offsetChars,next_offset_chars:end<text.length?end:null,source_length_chars:text.length};
 }
 function walkFiles(repo,{maxFiles=500,coverage=null}={}){
   const out=[];const stack=[repo];
@@ -198,7 +202,7 @@ function observedStackLocations(repo,checks,{maxFrames=8,jobRoot=process.env.DEB
   }
   return frames;
 }
-function initialInvestigationEvidence(repo,{request="",failure=null,checks=[]}={}){
+function initialInvestigationEvidence(repo,{request="",failure=null,checks=[],preferNamedSource=false}={}){
   const explicit=[...(Array.isArray(failure?.source_paths)?failure.source_paths:[]),...(Array.isArray(failure?.test_paths)?failure.test_paths:[])];
   const mentioned=String(request||failure?.message||"").match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php)\b/g)||[];
   const records=[],unavailable=[];let inventory=null;
@@ -206,8 +210,13 @@ function initialInvestigationEvidence(repo,{request="",failure=null,checks=[]}={
   catch(error){if(!String(error?.message||"").startsWith("READ_FILE_NOT_FOUND:"))throw error;}
   const configuredTest=inventory?.checks?.find(item=>item.name==="test"&&item.configured);
   const testPaths=String(configuredTest?.command||"").match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py)\b/g)||[];
-  for(const name of [...new Set([...explicit,...mentioned,...testPaths].map(String))].slice(0,4)){
-    try{const source=readText(repo,name,{maxChars:3000});records.push({kind:"initial_source",value:source});}
+  const named=new Set(mentioned.map(String)),paths=[...new Set([...explicit,...mentioned,...testPaths].map(String))].slice(0,4);
+  const namedCount=paths.filter(name=>named.has(name)).length;
+  // Named read-only work uses the existing bounded source reader directly,
+  // not a repository-wide search for a file that the request already names.
+  const namedLimit=preferNamedSource&&namedCount?Math.floor(12000/namedCount):3000;
+  for(const name of paths){
+    try{const source=readText(repo,name,{maxChars:named.has(name)?namedLimit:3000});records.push({kind:"initial_source",value:source});}
     catch(error){unavailable.push({path:name,reason:String(error?.message||"SOURCE_UNAVAILABLE").split(":")[0]});}
   }
   const stackLocations=observedStackLocations(repo,checks);
@@ -347,7 +356,7 @@ function createReadOnlyToolRuntime({repo,repoPolicy=new RepoPolicy(),tgserver=nu
   async function execute({role,selectedSkillIds,tool,arguments:args={},evidenceContext=null}={}){
     if(!AVAILABLE_TOOLS.includes(tool))throw new Error(`TOOL_IMPLEMENTATION_UNAVAILABLE:${tool}`);admit({role,selectedSkillIds,tool});
     let data,searchCoverage=null;
-    if(tool==="source.read")data=readText(root,args.path,{maxChars:Math.max(500,Math.min(20000,Number(args.max_chars)||12000))});
+    if(tool==="source.read")data=readText(root,args.path,{maxChars:Math.max(500,Math.min(20000,Number(args.max_chars)||12000)),offsetChars:Object.hasOwn(args,"offset_chars")?args.offset_chars:null});
     else if(tool==="source.search"){searchCoverage={};data=searchSource(root,args.query,{limit:Math.max(1,Math.min(20,Number(args.limit)||12)),maxFiles:Math.max(50,Math.min(1000,Number(args.max_files)||500)),coverage:searchCoverage});}
     else if(tool==="symbol.lookup")data=await symbolLookup(root,args,{lspFactory:lspFactory||((options)=>new TypeScript7LspClient(options))});
     else if(tool==="dependency.map")data=localDependencyMap(root,args.path);

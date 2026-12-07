@@ -274,3 +274,20 @@ test("final synthesis advertises no tools and registers observed evidence when e
   }finally{f.cleanup();}
  }
 });
+
+test("named read-only source is observed directly and bounded source offsets preserve full-file identity",async()=>{
+ const f=fixture();try{
+  const {initialInvestigationEvidence}=require("../control/read-only-tool-runtime.js");
+  const raw="/*"+"x".repeat(3600)+"*/\nfunction lookup(){return 1;}\n";fs.writeFileSync(path.join(f.repo,"named.js"),raw);
+  const scope=initialInvestigationEvidence(f.repo,{request:"Inspect named.js",preferNamedSource:true}),named=scope.records.find(x=>x.kind==="initial_source"&&x.value.path==="named.js").value;
+  assert.equal(named.content,raw);assert.equal(named.truncated,false);assert.equal(scope.scope.coverage,"PARTIAL");
+  const original=initialInvestigationEvidence(f.repo,{request:"Inspect named.js"}).records.find(x=>x.kind==="initial_source"&&x.value.path==="named.js").value;
+  assert.equal(original.content.length,3000);assert.equal(original.truncated,true);
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const read=arguments_=>runtime.execute({role:"code_scout",selectedSkillIds:["failure-scope-reduction"],tool:"source.read",arguments:arguments_});
+  const result=await read({path:"named.js",max_chars:1200,offset_chars:3500});
+  assert.equal(result.data.content,raw.slice(3500));assert.equal(result.data.sha256,named.sha256);assert.equal(result.data.next_offset_chars,null);assert.equal(result.data.offset_chars,3500);assert.match(result.data.content,/function lookup/);
+  await assert.rejects(()=>read({path:"named.js",offset_chars:-1}),/READ_SOURCE_OFFSET_INVALID/);
+  await assert.rejects(()=>read({path:"../outside",offset_chars:0}),/READ_PATH_INVALID/);
+ }finally{f.cleanup();}
+});
