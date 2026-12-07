@@ -42,6 +42,17 @@ function executionModelForRole(role,profile=null){
   const selected=normalizeExecutionProfile(profile);
   return selected?ROLE_EXECUTION_PROFILES[selected][role]:"legacy";
 }
+// The fourth (cold) model is reserved for difficult planner decisions in
+// PERSONAL_DEVELOPMENT. Specialist alternatives must be explicit and resident.
+const PERSONAL_SPECIALIST_MODELS=Object.freeze(["deepseek4b","qwen38","mimo9b"]);
+function personalRoleModelForPlan(role,profile,plan){
+  const preferred=executionModelForRole(role,profile);
+  if(profile!=="PERSONAL_DEVELOPMENT")return preferred;
+  const selection=plan?.model_selection?.role_models?.find(item=>item.role===role);
+  if(!selection)return preferred;
+  if(!PERSONAL_SPECIALIST_MODELS.includes(selection.model)||!plan.model_selection.roles.includes(role))throw new Error("PERSONAL_ROLE_MODEL_SELECTION_INVALID");
+  return selection.model;
+}
 const EXTERNAL_REVIEW_POINTS=Object.freeze(["hypothesis","final"]);
 function assertRoleContract(){
   const keys=Object.keys(ROLES);
@@ -51,4 +62,4 @@ function assertRoleContract(){
   if(EXTERNAL_REVIEW_POINTS.join(",")!=="hypothesis,final") throw new Error("EXTERNAL_REVIEW_BOUNDARY_INVALID");
   return true;
 }
-module.exports={ROLES,PERSONAL_MODEL_IDS,PERSONAL_MODEL_PORTS,PERSONAL_PLANNER,isPersonalModel,ROLE_EXECUTION_PROFILES,normalizeExecutionProfile,executionModelForRole,EXTERNAL_REVIEW_POINTS,assertRoleContract};
+module.exports={ROLES,PERSONAL_MODEL_IDS,PERSONAL_MODEL_PORTS,PERSONAL_PLANNER,PERSONAL_SPECIALIST_MODELS,personalRoleModelForPlan,isPersonalModel,ROLE_EXECUTION_PROFILES,normalizeExecutionProfile,executionModelForRole,EXTERNAL_REVIEW_POINTS,assertRoleContract};

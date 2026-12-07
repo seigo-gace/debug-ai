@@ -11,7 +11,7 @@ const {makeEvidenceProjection}=require("./control/evidence-projection.js");
 const {mergeEvidenceIds}=require("./control/tool-loop.js");
 const {localDiagnosisAdmission,acceptedLocalDiagnosisDispositions}=require("./control/role-disposition.js");
 const {getRoleModule}=require("./role-modules/index.js");
-const {normalizeExecutionProfile,executionModelForRole}=require("./roles.js");
+const {normalizeExecutionProfile,executionModelForRole,personalRoleModelForPlan}=require("./roles.js");
 const {createCommandModule}=require("./command-module/index.js");
 const {parseAndValidateRoleOutput,createRoleProgressEvaluator}=require("./control/role-output-validator.js");
 const {getRoleRuntimeBudget}=require("./control/role-runtime-budgets.js");
@@ -376,10 +376,11 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(!ref)return {executionModel:"legacy"}; // Existing separately admitted work-item routes.
     const {payload}=loadDurableAnalysisInput({authority,recordPath:ref});
     assertExecutionRouteBinding(payload,aiCore.local_role_route_binding);
-    const executionModel=executionModelForRole(role,payload.execution_profile);
+    const executionModel=personalRoleModelForPlan(role,payload.execution_profile,payload.command_plan?.candidate);
+    const preferredModel=executionModelForRole(role,payload.execution_profile);
     if(executionModel==="legacy"&&["QWEN_CODER","PERSONAL_DEVELOPMENT"].includes(aiCore.active_role_profile))throw Object.assign(new Error("LEGACY_ROLE_PROFILE_RETIRED"),{code:"LEGACY_ROLE_PROFILE_RETIRED"});
     const identity=payload.command_plan?.planning_weight_identity;
-    return {executionModel,...(executionModel==="qwen35"&&identity!=null?{expectedWeightIdentity:identity}:{}),
+    return {executionModel,...(payload.execution_profile==="PERSONAL_DEVELOPMENT"&&executionModel!==preferredModel?{personalModelOverride:executionModel}:{}),...(executionModel==="qwen35"&&identity!=null?{expectedWeightIdentity:identity}:{}),
       ...(executionModel==="coder"&&Object.hasOwn(payload.command_plan||{},"coder_weight_binding")?{expectedCoderBinding:payload.command_plan.coder_weight_binding}:{})};
   }
   function executionModelForRun(role,runId){return executionBindingForRun(role,runId).executionModel;}

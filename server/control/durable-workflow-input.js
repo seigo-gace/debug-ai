@@ -27,7 +27,7 @@ function normalizeCommandPlan(value,{localEvidence,selected,profile,origin,route
   if(!profile||!origin||!routeBinding||!commandMode||!value||typeof value!=="object"||Array.isArray(value)||!["candidate|case_id|planning_deadline_at","candidate|case_id|planning_deadline_at|planning_weight_identity","candidate|case_id|coder_weight_binding|planning_deadline_at|planning_weight_identity"].includes(Object.keys(value).filter(k=>k!=="resolved_roles").sort().join("|"))||typeof value.case_id!=="string"||!/^chat_dev_[a-f0-9]{16}$/.test(value.case_id)||!(value.planning_deadline_at===null||Number.isSafeInteger(value.planning_deadline_at)&&value.planning_deadline_at>0))throw new Error("DURABLE_COMMAND_PLAN_INVALID");
   const evidence=localEvidence.filter(item=>item?.kind==="chat_host_observation").map(item=>item.value);
   if(evidence.some(item=>!item||typeof item.evidence_id!=="string"||typeof item.observation!=="string")||new Set(evidence.map(item=>item.evidence_id)).size!==evidence.length)throw new Error("DURABLE_COMMAND_EVIDENCE_INVALID");
-  const candidate=validateCandidate(JSON.stringify(value.candidate),{evidence});
+  const candidate=validateCandidate(JSON.stringify(value.candidate),{evidence},{personal:profile==="PERSONAL_DEVELOPMENT"});
   const research=selectResearchRoles(candidate,{executionProfile:profile});
   const resolved=Object.hasOwn(value,"resolved_roles")?resolveDiagnosisRoles(candidate):null;
   if(Object.hasOwn(value,"resolved_roles")&&

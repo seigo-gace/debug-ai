@@ -2,7 +2,7 @@
 
 // Logical decision module only. Existing Workflow, RunAuthority, role modules,
 // Tool Loop, Sandbox, independent review and Strict Completion own execution.
-const {ROLES,PERSONAL_PLANNER,isPersonalModel}=require("../roles.js");
+const {ROLES,PERSONAL_PLANNER,PERSONAL_SPECIALIST_MODELS,isPersonalModel}=require("../roles.js");
 const {contentHash}=require("../../orchestrator/durable-contracts.js");
 
 const VERSION="debugai.command-module/v1";
@@ -16,12 +16,12 @@ const ROLE_IDS=new Set(Object.keys(ROLES));
 const PLAN_FIELDS=["disposition","expected_decision","action_plan","model_selection","tool_selection","correction","verification","completion_criteria","evidence_refs","unknowns"];
 const PLAN_STRING_FIELDS=Object.freeze(["expected_decision","tool_selection","correction","verification","completion_criteria"]);
 const PERSONAL_PLAN_ENVELOPE="PERSONAL_COMMAND_PLAN_V1";
-const PERSONAL_PLAN_PROTOCOL="Every required text field (expected_decision, tool_selection, correction, verification, completion_criteria) must be a nonempty JSON string, never null, an array or an object. If a tool or change is not necessary, state why in the corresponding string. Preserve requested read-only restrictions; do not invent a correction or claim execution. For repository inspection, inventory, architecture or source-evidence research without a requested fault diagnosis, use code_scout and/or researcher, optionally local_reviewer. Do not select diagnoser or patch_engineer for such work: the diagnosis route performs deterministic reproduction/testing. Only request tests when required by the original task. For actual debugging retain diagnoser and the needed independent review; select patch_engineer for requested changes. When the admitted repository planning scope is present, actual Workflow specialists can obtain missing repository facts: code_scout uses source.read/source.search and symbol.lookup; researcher selects admitted evidence, diagnoser evaluates causes, patch_engineer generates candidates only, local_reviewer verifies independently. Source contents not yet supplied are work to perform, not a missing capability. If available roles/tools can obtain the missing evidence, return PLAN, select the necessary roles and put the evidence acquisition in action_plan. Reserve NEEDS_EVIDENCE and unknowns for concrete prerequisites which the admitted runtime cannot obtain; do not pretend a missing observation is already known.";
+const PERSONAL_PLAN_PROTOCOL="Every required text field (expected_decision, tool_selection, correction, verification, completion_criteria) must be a nonempty JSON string, never null, an array or an object. If a tool or change is not necessary, state why in the corresponding string. Preserve requested read-only restrictions; do not invent a correction or claim execution. For repository inspection, inventory, architecture or source-evidence research without a requested fault diagnosis, use code_scout and/or researcher, optionally local_reviewer. Do not select diagnoser or patch_engineer for such work: the diagnosis route performs deterministic reproduction/testing. Only request tests when required by the original task. For actual debugging retain diagnoser and the needed independent review; select patch_engineer for requested changes. For this personal profile the optional model_selection.role_models array may explicitly select a resident physical model (deepseek4b, qwen38, mimo9b) for an already selected specialist role, using objects with role and model strings; omit it to retain preferred assignments. DASD is reserved for difficult planner decisions, not routine role dispatch. Never select a retired or external model. When the admitted repository planning scope is present, actual Workflow specialists can obtain missing repository facts: code_scout uses source.read/source.search and symbol.lookup; researcher selects admitted evidence, diagnoser evaluates causes, patch_engineer generates candidates only, local_reviewer verifies independently. Source contents not yet supplied are work to perform, not a missing capability. If available roles/tools can obtain the missing evidence, return PLAN, select the necessary roles and put the evidence acquisition in action_plan. Reserve NEEDS_EVIDENCE and unknowns for concrete prerequisites which the admitted runtime cannot obtain; do not pretend a missing observation is already known.";
 // Use the same existing llama.cpp JSON schema response format as role work items.
 // Syntax constraints are not an evidence or execution admission decision.
 function personalPlanResponseFormat(){
   const str={type:"string"};const strings={type:"array",items:str};
-  return {type:"json_object",schema:{type:"object",properties:{disposition:{type:"string",enum:[...DISPOSITIONS]},...Object.fromEntries(PLAN_STRING_FIELDS.map(field=>[field,str])),action_plan:strings,model_selection:{type:"object",properties:{roles:{type:"array",items:{type:"string",enum:[...ROLE_IDS]}},policy:str},required:["roles","policy"],additionalProperties:false},evidence_refs:strings,unknowns:strings},required:[...PLAN_FIELDS],additionalProperties:false}};
+  return {type:"json_object",schema:{type:"object",properties:{disposition:{type:"string",enum:[...DISPOSITIONS]},...Object.fromEntries(PLAN_STRING_FIELDS.map(field=>[field,str])),action_plan:strings,model_selection:{type:"object",properties:{roles:{type:"array",items:{type:"string",enum:[...ROLE_IDS]}},policy:str,role_models:{type:"array",items:{type:"object",properties:{role:{type:"string",enum:[...ROLE_IDS]},model:{type:"string",enum:[...PERSONAL_SPECIALIST_MODELS]}},required:["role","model"],additionalProperties:false}}},required:["roles","policy"],additionalProperties:false},evidence_refs:strings,unknowns:strings},required:[...PLAN_FIELDS],additionalProperties:false}};
 }
 const SYSTEM=[
   "You are the DebugAI command module. Produce a candidate decision, not an executed action.",
@@ -106,7 +106,7 @@ function refs(value,allowed,code){
   if(out.some(x=>!allowed.has(x)))fail(code);
   return out;
 }
-function validateCandidate(content,packet,{peer=false}={}){
+function validateCandidate(content,packet,{peer=false,personal=false}={}){
   let obj;
   try{obj=JSON.parse(content);}catch{fail("COMMAND_CANDIDATE_JSON_INVALID");}
   exact(obj,peer?[...PLAN_FIELDS,"peer_assessment"]:PLAN_FIELDS,"COMMAND_CANDIDATE_SCHEMA_INVALID");
@@ -121,10 +121,12 @@ function validateCandidate(content,packet,{peer=false}={}){
     }
   }
   strings(obj.action_plan,"COMMAND_ACTION_PLAN_INVALID",{nonempty:obj.disposition==="PLAN"});
-  exact(obj.model_selection,["roles","policy"],"COMMAND_MODEL_SELECTION_INVALID");
+  const explicitModels=Object.hasOwn(obj.model_selection||{},"role_models");
+  exact(obj.model_selection,personal&&explicitModels?["roles","policy","role_models"]:["roles","policy"],"COMMAND_MODEL_SELECTION_INVALID");
   const roles=strings(obj.model_selection.roles,"COMMAND_ROLE_SELECTION_INVALID",{unique:true});
   if(roles.some(role=>!ROLE_IDS.has(role)))fail("COMMAND_ROLE_SELECTION_INVALID");
   str(obj.model_selection.policy,"COMMAND_MODEL_SELECTION_INVALID");
+  if(explicitModels){const selections=obj.model_selection.role_models;if(!personal||!Array.isArray(selections))fail("PERSONAL_ROLE_MODEL_SELECTION_INVALID");const seen=new Set();for(const entry of selections){exact(entry,["role","model"],"PERSONAL_ROLE_MODEL_SELECTION_INVALID");if(!roles.includes(entry.role)||seen.has(entry.role)||!PERSONAL_SPECIALIST_MODELS.includes(entry.model))fail("PERSONAL_ROLE_MODEL_SELECTION_INVALID");seen.add(entry.role);}}
   const allowed=new Set(packet.evidence.map(item=>item.evidence_id));
   refs(obj.evidence_refs,allowed,"COMMAND_UNREGISTERED_EVIDENCE");
   strings(obj.unknowns,"COMMAND_UNKNOWNS_INVALID",{nonempty:obj.disposition!=="PLAN"});
@@ -222,7 +224,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
         });
         if(signal?.aborted)fail("COMMAND_CANCELLED");
         if(Date.now()>=deadlineAt)fail("COMMAND_DEADLINE_EXPIRED");
-        const output=validateCandidate(response.content,input,{peer:Boolean(peer)});
+        const output=validateCandidate(response.content,input,{peer:Boolean(peer),personal:personalPlan});
         calls.push({model,status:"CANDIDATE_VALID",output,output_digest:contentHash(output),telemetry:telemetry(response.telemetry),...provenance(),...(response.weight_identity?{weight_identity:response.weight_identity}:{})});
         return output;
       }catch(error){

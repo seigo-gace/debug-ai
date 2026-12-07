@@ -2,7 +2,7 @@
 
 // The six logical role modules share the existing Tool Loop, AI Core Adapter,
 // Role contracts and RunAuthority. No per-role process, model or scheduler.
-const {ROLES,isPersonalModel,executionModelForRole}=require("../roles.js");
+const {ROLES,isPersonalModel,executionModelForRole,PERSONAL_SPECIALIST_MODELS}=require("../roles.js");
 const {ROLE_CONTRACTS}=require("../control/role-contracts.js");
 const {ROLE_SEMANTIC_RULES}=require("../control/role-output-validator.js");
 const {getRoleRuntimeBudget}=require("../control/role-runtime-budgets.js");
@@ -11,7 +11,7 @@ const {WORK_ITEM_ENVELOPE}=require("../control/invocation-compiler.js");
 
 const {validateInferenceWeightIdentity}=require("../adapters/chat-model-gate.js");
 
-function bindModel(aiCore,role,model="legacy",expectedWeightIdentity=null,expectedCoderBinding=undefined){
+function bindModel(aiCore,role,model="legacy",expectedWeightIdentity=null,expectedCoderBinding=undefined,personalModelOverride=null){
   const coderPinned=expectedCoderBinding!==undefined;
   if(coderPinned){
     if(model!=="coder"||expectedWeightIdentity!==null)throw new Error("ROLE_WEIGHT_BINDING_INVALID");
@@ -23,7 +23,8 @@ function bindModel(aiCore,role,model="legacy",expectedWeightIdentity=null,expect
   }
   if(model==="legacy")return aiCore;
   const personal=aiCore?.active_role_profile==="PERSONAL_DEVELOPMENT";
-  const admitted=personal?isPersonalModel(model)&&model===executionModelForRole(role,"PERSONAL_DEVELOPMENT"):["coder","qwen35","qwen35_teaching"].includes(model);
+  if(personalModelOverride!==null&&(!personal||personalModelOverride!==model||!PERSONAL_SPECIALIST_MODELS.includes(model)))throw new Error("ROLE_MODEL_NOT_ADMITTED");
+  const admitted=personal?isPersonalModel(model)&&model===(personalModelOverride??executionModelForRole(role,"PERSONAL_DEVELOPMENT")):["coder","qwen35","qwen35_teaching"].includes(model);
   if(!admitted||typeof aiCore?.callRoleModel!=="function")throw new Error("ROLE_MODEL_NOT_ADMITTED");
   return Object.freeze({...aiCore,call:(id,options)=>{
     if(id!==role)throw new Error("ROLE_MODEL_BINDING_MISMATCH");
@@ -53,11 +54,11 @@ function roleModule(role){
   const budget=getRoleRuntimeBudget(role);
   const execution=Object.freeze({
     // Keep the current verified Tool, Evidence, Skill, progress and budget owner.
-    invokeReadOnly:options=>runRoleWithReadOnlyTools({...options,aiCore:bindModel(options.aiCore,role,options.executionModel,options.expectedWeightIdentity,options.expectedCoderBinding),role}),
+    invokeReadOnly:options=>runRoleWithReadOnlyTools({...options,aiCore:bindModel(options.aiCore,role,options.executionModel,options.expectedWeightIdentity,options.expectedCoderBinding,options.personalModelOverride),role}),
     // Existing adapter owns the single slot. Queue time must not consume the
     // separately qualified turn allowance; their sum is bounded by the existing
     // role wall budget. No additional dispatch slot or output allowance.
-    invokeDirect:({aiCore,system,user,signal=null,executionModel="legacy",expectedWeightIdentity=null,expectedCoderBinding=undefined})=>bindModel(aiCore,role,executionModel,expectedWeightIdentity,expectedCoderBinding).call(role,{
+    invokeDirect:({aiCore,system,user,signal=null,executionModel="legacy",expectedWeightIdentity=null,expectedCoderBinding=undefined,personalModelOverride=null})=>bindModel(aiCore,role,executionModel,expectedWeightIdentity,expectedCoderBinding,personalModelOverride).call(role,{
       system,user,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,
       outputEnvelope:WORK_ITEM_ENVELOPE,
       queueTimeoutMs:Math.max(1,budget.tool_loop_wall_ms-budget.turn_timeout_ms),

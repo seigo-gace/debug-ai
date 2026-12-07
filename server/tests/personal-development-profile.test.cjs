@@ -145,3 +145,21 @@ test("all six personal role modules dispatch through the exact existing physical
   }
   assert.equal(calls.length,6);
 });
+
+test("personal plan pins an explicit resident role-model selection and rejects implicit or retired routes",async()=>{
+ const {validateCandidate}=require("../command-module/index.js"),{personalRoleModelForPlan}=require("../roles.js"),{getRoleModule}=require("../role-modules/index.js");
+ const {makeDurableAnalysisInput,loadDurableAnalysisInput}=require("../control/durable-workflow-input.js");
+ const {randomUUID}=require("node:crypto"),packet={evidence:[]};
+ const plan={disposition:"PLAN",expected_decision:"inspect source",action_plan:["read"],model_selection:{roles:["code_scout"],policy:"explicit resident alternate",role_models:[{role:"code_scout",model:"qwen38"}]},tool_selection:"source.read",correction:"none",verification:"actual source",completion_criteria:"evidence",evidence_refs:[],unknowns:[]};
+ assert.deepEqual(validateCandidate(JSON.stringify(plan),packet,{personal:true}),plan);
+ assert.throws(()=>validateCandidate(JSON.stringify(plan),packet),/COMMAND_MODEL_SELECTION_INVALID/);
+ for(const entries of [[{role:"code_scout",model:"coder"}],[{role:"code_scout",model:"dasd4b"}],[{role:"researcher",model:"qwen38"}],[{role:"code_scout",model:"qwen38"},{role:"code_scout",model:"deepseek4b"}]])assert.throws(()=>validateCandidate(JSON.stringify({...plan,model_selection:{...plan.model_selection,role_models:entries}}),packet,{personal:true}),/PERSONAL_ROLE_MODEL_SELECTION_INVALID/);
+ const made=makeDurableAnalysisInput({runId:"explicit-model",rawRequest:"inspect source",executionProfile:"PERSONAL_DEVELOPMENT",executionRouteBinding:"a".repeat(64),chatOrigin:{chat_id:randomUUID(),turn_id:randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["code_scout"],commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:null,candidate:plan}});
+ const loaded=loadDurableAnalysisInput({authority:{readDurableRecord:()=>made.record},recordPath:made.path}).payload;
+ const model=personalRoleModelForPlan("code_scout",loaded.execution_profile,loaded.command_plan.candidate);
+ assert.equal(model,"qwen38");assert.equal(personalRoleModelForPlan("local_reviewer",loaded.execution_profile,loaded.command_plan.candidate),"qwen38");assert.equal(personalRoleModelForPlan("code_scout","PERSONAL_DEVELOPMENT",null),"mimo9b");
+ const calls=[],core={active_role_profile:"PERSONAL_DEVELOPMENT",callRoleModel:async(role,physical)=>{calls.push([role,physical]);return{content:"{}"};}},opts={aiCore:core,system:"inspect",user:"fixture",executionModel:model};
+ assert.throws(()=>getRoleModule("code_scout").execution.invokeDirect(opts),/ROLE_MODEL_NOT_ADMITTED/);
+ await getRoleModule("code_scout").execution.invokeDirect({...opts,personalModelOverride:model});assert.deepEqual(calls,[["code_scout","qwen38"]]);
+ assert.throws(()=>getRoleModule("code_scout").execution.invokeDirect({...opts,executionModel:"dasd4b",personalModelOverride:"dasd4b"}),/ROLE_MODEL_NOT_ADMITTED/);
+});
