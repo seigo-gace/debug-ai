@@ -194,7 +194,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   const {user:baseUser,...dedupMetrics}=dedup;
   let currentUser=withObservations(baseUser,resume.observations),totalCalls=resume.total_calls;
   const observations=resume.observations,seenToolCalls=new Set(resume.seen_tool_fingerprints),completedWorkIds=new Set(resume.completed_work_ids),completedEffectIds=new Set(resume.completed_effect_ids),llmTelemetry=[],inMemoryToolResults=new Map(),qualifiedProgressIds=new Set();
-  let capacityRetryUsed=false,claimRepairUsed=false,researchAcquisitionRetryUsed=false,claimRepairFeedback=null,last=null,toolWallMs=0,toolCallsExecutedCurrent=0,toolCallsReusedCurrent=0;
+  let capacityRetryUsed=false,claimRepairUsed=false,scoutFinalQuoteRepairUsed=false,researchAcquisitionRetryUsed=false,claimRepairFeedback=null,last=null,toolWallMs=0,toolCallsExecutedCurrent=0,toolCallsReusedCurrent=0;
   function qualifyObservations(){
     if(typeof progressQualification?.qualifyResult!=="function")return;
     for(const observation of observations)for(const item of observation.results||[])for(const id of progressQualification.qualifyResult({result:item.result,effectId:item.effect_id}))qualifiedProgressIds.add(id);
@@ -270,8 +270,12 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
         continue;
       }
       if(requireSourceRead&&expectedContract!==null&&validated.contract_mismatch&&validated.contract_mismatch.expected!==expectedContract){
-        if(finalRound&&(!quoteOnly||claimRepairUsed||Date.now()>=deadlineAt))throw new Error("CODE_SCOUT_CONTRACT_QUOTE_REQUIRED");
-        if(quoteOnly){claimRepairUsed=true;round--;}
+        // Reuse one final synthesis opportunity only when the mismatch already
+        // has actual source proof. No new reads, tool allowance or wall deadline.
+        if(finalRound){
+          if(claimRepairUsed||Date.now()>=deadlineAt||!scoutSourceProof(validated,observations))throw new Error("CODE_SCOUT_CONTRACT_QUOTE_REQUIRED");
+          claimRepairUsed=true;scoutFinalQuoteRepairUsed=true;round--;
+        }
         claimRepairFeedback="CODE_SCOUT_CONTRACT_QUOTE_REQUIRED: Copy the exact complete task.contract into contract_mismatch.expected. Reassess unsupported unknowns using the existing requirement and source observations. Do not repeat completed reads.";
         continue;
       }
@@ -282,7 +286,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
         claimRepairFeedback="RESEARCH_ACQUISITION_REQUIRED: No evidence tool has been attempted. Check the original task and admitted tools. If relevant evidence can be obtained, request the exact necessary source or evidence now; otherwise retain INSUFFICIENT_EVIDENCE. An external search gap does not prohibit local source.read. Never invent evidence or use an unrelated or prohibited tool.";
         continue;
       }
-      if(quoteOnly&&!validated.contract_mismatch)throw new Error("CODE_SCOUT_CORRECTION_MISMATCH_REQUIRED");
+      if((quoteOnly||scoutFinalQuoteRepairUsed)&&!validated.contract_mismatch)throw new Error("CODE_SCOUT_CORRECTION_MISMATCH_REQUIRED");
       if(requireSourceRead&&!scoutSourceProof(validated,observations,expectedContract)){
         if(finalRound)throw new Error("CODE_SCOUT_SOURCE_PROOF_REQUIRED");
         claimRepairFeedback="CODE_SCOUT_SOURCE_PROOF_REQUIRED: The final answer has no matching actual source.read evidence or exact observed quote. Request the missing source through the existing tool, then return the complete result; never invent an observation.";
