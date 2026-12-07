@@ -2114,7 +2114,17 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     }
     // Candidate-created paths do not exist in the owning baseline. Keep
     // their identity in candidate evidence; never read or apply them there.
-    const paths=candidate?[...new Set([...selectedPaths,...candidate.files])].filter(rel=>!candidate.preconditions.some(p=>p.path===rel&&p.exists===false)):selectedPaths;
+    const personalReview=aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
+    // Plain requests may explicitly name a repository-relative source file.
+    // Resolve those names using the existing protected reader; never silently
+    // turn a missing requested file into a successful repository-wide review.
+    const namedPaths=personalReview&&!candidate&&!selectedPaths.length?[...new Set(String(task||"").match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php|json|ya?ml|toml|css|html|md)(?![A-Za-z0-9_/-]|\.[A-Za-z0-9_])/gi)||[])]:[];
+    const inferredPaths=[],unavailablePaths=[];
+    for(const name of namedPaths){
+      try{const item=readText(targetRepo,name,{maxChars:1});inferredPaths.push(item.path);}
+      catch(error){unavailablePaths.push({path:name,reason:String(error?.message||"SOURCE_UNAVAILABLE").split(":")[0]});}
+    }
+    const paths=candidate?[...new Set([...selectedPaths,...candidate.files])].filter(rel=>!candidate.preconditions.some(p=>p.path===rel&&p.exists===false)):selectedPaths.length?selectedPaths:inferredPaths;
     const scopeBefore=verificationScope(targetRepo,paths),inventory=verificationInventory(targetRepo);
     // The existing bounded source-tree identity covers unselected and untracked
     // source paths. A selected-file list is a reporting scope, not a permission
@@ -2151,12 +2161,11 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const reviewerChecks=deterministic.checks.map(reviewableVerificationCheck);
     const records=registerEvidenceList("LOCAL_RUNTIME",[
       ...reviewerChecks,{kind:"test_inventory",value:inventory},
-      {kind:"file_change_scope",value:{selected_paths:scopeBefore.files.map(x=>x.path),change_scope:Array.isArray(changeScope)?changeScope.map(String):[],task:String(task||"")}},
+      {kind:"file_change_scope",value:{selected_paths:scopeBefore.files.map(x=>x.path),change_scope:Array.isArray(changeScope)?changeScope.map(String):[],task:String(task||""),...(unavailablePaths.length?{unavailable_paths:unavailablePaths}:{})}},
       {kind:"invariants",value:invariants},...(candidateEvidence?[candidateEvidence]:[])
     ]),ids=evidenceIds(records);
-    const personalReview=aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
     const sourceTargets=scopeBefore.files.filter(file=>!candidate?.files.includes(file.path));
-    const prompt="Local Reviewer. Independently review the original task, exact source or isolated candidate change, and actual deterministic checks. Distinguish baseline source from candidate operations. Use source tools for missing evidence. A passing test is not proof of an untested requirement. Compare the exact before and after expressions with the requirement. Report observed check results as FACT; label static behavior analysis INFERENCE and state uncertainty if not established. Do not assert exceptions, runtime values, or results of unexecuted lint/typecheck from a syntax check or a general green result. Focus on material findings without speculation. Cite registered evidence IDs. For PASS cite the requirement/scope, candidate change if present, and each actual check; for FAIL cite the requirement/scope, candidate change if present and failed checks. If evidence is missing return INSUFFICIENT_EVIDENCE. JSON only. Never claim patch application."+(sourceTargets.length?" Inspect the selected baseline files not covered by the candidate diff using source.read; cite their actual source observations for PASS. A path or hash alone is not inspected code. Read the entire selected file, using source.read offset_chars starting at 0 and subsequent next_offset_chars when paginated, and cite all required pages. Partial reads do not establish complete file coverage.":"");
+    const prompt="Local Reviewer. Independently review the original task, exact source or isolated candidate change, and actual deterministic checks. Distinguish baseline source from candidate operations. Use source tools for missing evidence. A passing test is not proof of an untested requirement. Compare the exact before and after expressions with the requirement. Report observed check results as FACT; label static behavior analysis INFERENCE and state uncertainty if not established. Do not assert exceptions, runtime values, or results of unexecuted lint/typecheck from a syntax check or a general green result. Focus on material findings without speculation. Cite registered evidence IDs. For PASS cite the requirement/scope, candidate change if present, and each actual check; for FAIL cite the requirement/scope, candidate change if present and failed checks. If evidence or requested source is unavailable return INSUFFICIENT_EVIDENCE. JSON only. Never claim patch application."+(sourceTargets.length?" Inspect the selected baseline files not covered by the candidate diff using source.read; cite their actual source observations for PASS. A path or hash alone is not inspected code. Read the entire selected file, using source.read offset_chars starting at 0 and subsequent next_offset_chars when paginated, and cite all required pages. Partial reads do not establish complete file coverage.":"");
     const reviewReferences=records.filter(r=>["file_change_scope","isolated_candidate_change","deterministic_sandbox_check"].includes(r.payload?.kind)).map(r=>({evidence_id:r.evidence_id,kind:r.payload.kind,...(r.payload.name?{check:r.payload.name,status:r.payload.status}:{})}));
     const user=JSON.stringify({requirement_input:{raw_request:task},review_reference_index:reviewReferences,verification_evidence:evidencePromptView(records)});
     let local_review=null,local_review_error=null,observedTools=[];
@@ -2173,11 +2182,11 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     invariants=checkSource();
     const coverage=assessReviewerEvidenceCoverage(local_review,records,observedTools.map(x=>x.evidence_id));
     const missingSourcePaths=sourceTargets.filter(file=>!citedSourceComplete(file,observedTools,coverage.cited_evidence_ids)).map(file=>file.path);
-    coverage.missing_source_paths=missingSourcePaths;
-    if(coverage.verdict==="PASS"&&missingSourcePaths.length)coverage.complete=false;
+    coverage.missing_source_paths=[...new Set([...missingSourcePaths,...unavailablePaths.map(x=>x.path)])];
+    if(coverage.verdict==="PASS"&&coverage.missing_source_paths.length)coverage.complete=false;
     const verdict=verificationVerdict(deterministic,local_review,local_review_error,invariants,personalReview?coverage:null);
     const result={schema:"debugai.verify-result/v1",verification_id:verificationId,read_only:true,patch_applied:false,repo:targetRepo,
-      scope:{mode:scopeBefore.mode,files:scopeBefore.files,change_scope:Array.isArray(changeScope)?changeScope.map(String):[]},
+      scope:{mode:scopeBefore.mode,files:scopeBefore.files,change_scope:Array.isArray(changeScope)?changeScope.map(String):[],...(unavailablePaths.length?{unavailable_paths:unavailablePaths}:{})},
       test_inventory:inventory,deterministic_verification:deterministic,invariants,local_review,local_review_error,verdict,
       review_evidence:{coverage,records,tool_records:canonicalToolEvidence(observedTools)},
       ...(candidate?{candidate_ref:{id:candidate.id,candidate_hash:candidate.candidate_hash,diff_hash:candidate.diff_hash,files:candidate.files}}:{})};
