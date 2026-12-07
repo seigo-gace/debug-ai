@@ -2076,7 +2076,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   function verificationVerdict(deterministic,localReview,localReviewError,invariants,coverage=null){
     if(invariants.pass!==true)return "FAIL";
     const checks=Array.isArray(deterministic?.checks)?deterministic.checks:[];
-    if(checks.some(check=>check.status==="FAIL"))return "FAIL";
+    if(checks.some(check=>check.status==="FAIL"&&check.executed===true&&check.timed_out===false&&Number.isInteger(check.exit_code)&&check.exit_code>0))return "FAIL";
     if(deterministic?.status!=="FINAL_VALID"||checks.length===0)return "INSUFFICIENT_EVIDENCE";
     const local=String(localReview?.verdict||localReview?.decision||"").trim().toUpperCase();
     if(coverage&&!coverage.complete)return "INSUFFICIENT_EVIDENCE";
@@ -2143,7 +2143,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       {kind:"invariants",value:invariants},...(candidateEvidence?[candidateEvidence]:[])
     ]),ids=evidenceIds(records);
     const personalReview=aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
-    const prompt="Local Reviewer. Independently review the original task, exact source or isolated candidate change, and actual deterministic checks. Distinguish baseline source from candidate operations. Use source tools for missing evidence. A passing test is not proof of an untested requirement. Return concrete supported findings and cite registered evidence IDs. For PASS cite the requirement/scope, candidate change if present, and each actual check; for FAIL cite the requirement/scope, candidate change if present and failed checks. If evidence is missing return INSUFFICIENT_EVIDENCE. JSON only. Never claim patch application.";
+    const sourceTargets=scopeBefore.files.filter(file=>!candidate?.files.includes(file.path));
+    const prompt="Local Reviewer. Independently review the original task, exact source or isolated candidate change, and actual deterministic checks. Distinguish baseline source from candidate operations. Use source tools for missing evidence. A passing test is not proof of an untested requirement. Return concrete supported findings and cite registered evidence IDs. For PASS cite the requirement/scope, candidate change if present, and each actual check; for FAIL cite the requirement/scope, candidate change if present and failed checks. If evidence is missing return INSUFFICIENT_EVIDENCE. JSON only. Never claim patch application."+(sourceTargets.length?" Inspect the selected baseline files not covered by the candidate diff using source.read; cite their actual source observations for PASS. A path or hash alone is not inspected code.":"");
     const user=JSON.stringify({requirement_input:{raw_request:task},verification_evidence:evidencePromptView(records)});
     let local_review=null,local_review_error=null,observedTools=[];
     try{
@@ -2158,6 +2159,9 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     }
     invariants=checkSource();
     const coverage=assessReviewerEvidenceCoverage(local_review,records,observedTools.map(x=>x.evidence_id));
+    const missingSourcePaths=sourceTargets.filter(file=>!observedTools.some(o=>o.tool==="source.read"&&o.data?.path===file.path&&o.data?.sha256===file.sha256&&typeof o.data?.content==="string"&&coverage.cited_evidence_ids.includes(o.evidence_id))).map(file=>file.path);
+    coverage.missing_source_paths=missingSourcePaths;
+    if(coverage.verdict==="PASS"&&missingSourcePaths.length)coverage.complete=false;
     const verdict=verificationVerdict(deterministic,local_review,local_review_error,invariants,personalReview?coverage:null);
     const result={schema:"debugai.verify-result/v1",verification_id:verificationId,read_only:true,patch_applied:false,repo:targetRepo,
       scope:{mode:scopeBefore.mode,files:scopeBefore.files,change_scope:Array.isArray(changeScope)?changeScope.map(String):[]},

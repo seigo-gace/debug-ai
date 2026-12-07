@@ -20,12 +20,12 @@ function fixture(scripts={lint:"node --check value.js",test:"node --test value.t
   return{workspace,repo,runtimeRoot,cleanup:()=>fs.rmSync(workspace,{recursive:true,force:true})};
 }
 
-function workflowFor(f,{failedAction=null,stdoutByAction={},aiCall=null,onSandboxWait=null}={}){
+function workflowFor(f,{failedAction=null,timedOutAction=null,stdoutByAction={},aiCall=null,onSandboxWait=null}={}){
   const prepared=[];
   const sandboxVerification=createSandboxVerificationLane({
     jobRoot:"/sandbox-jobs",
     prepare(input){const job={job_id:`JOB_${prepared.length+1}`,request:{source_snapshot:{manifest:snapshotInventory(input.sourceRepo,{requiredPaths:input.requiredPaths})}}};prepared.push({...input,job});return job;},
-    async wait({jobId}){const action=prepared[Number(jobId.slice(4))-1].action,pass=action!==failedAction;if(onSandboxWait)await onSandboxWait(action);return{schema:"debugai.sandbox-result/v1",job_id:jobId,action,snapshot:prepared[Number(jobId.slice(4))-1].job.request.source_snapshot,snapshot_qualification:"MATERIALIZED_ENTRIES_MATCH",command:`fixture:${action}`,code:pass?0:1,pass,timed_out:false,duration_ms:4,stdout:stdoutByAction[action]??(pass?"ok":""),stderr:pass?"":"failed",isolation:{backend:"sidecar+landlock+seccomp",network:"DENY",workspace_mount:"ABSENT",secret_mounts:"ABSENT",docker_socket:"ABSENT"}};}
+    async wait({jobId}){const action=prepared[Number(jobId.slice(4))-1].action,pass=action!==failedAction&&action!==timedOutAction;if(onSandboxWait)await onSandboxWait(action);return{schema:"debugai.sandbox-result/v1",job_id:jobId,action,snapshot:prepared[Number(jobId.slice(4))-1].job.request.source_snapshot,snapshot_qualification:"MATERIALIZED_ENTRIES_MATCH",command:`fixture:${action}`,code:pass?0:1,pass,timed_out:action===timedOutAction,duration_ms:4,stdout:stdoutByAction[action]??(pass?"ok":""),stderr:pass?"":"failed",isolation:{backend:"sidecar+landlock+seccomp",network:"DENY",workspace_mount:"ABSENT",secret_mounts:"ABSENT",docker_socket:"ABSENT"}};}
   });
   const repoPolicy=new RepoPolicy({workspaceRoot:f.workspace,allowlist:"repo"}),authority=new RunAuthority({runtimeRoot:f.runtimeRoot,repoPolicy}),runtimeEvidence=new RuntimeEvidenceStore(path.join(f.runtimeRoot,"evidence"));let patchCalls=0;
   const workflow=createWorkflow({aiCore:{call:async(role,options)=>{assert.equal(role,"local_reviewer");if(aiCall)return aiCall(role,options);return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[]})};}},sandboxVerification,repoPolicy,authority,runtimeEvidence,patchService:{create(){patchCalls++;throw new Error("PATCH_CREATE_FORBIDDEN");},apply(){patchCalls++;throw new Error("PATCH_APPLY_FORBIDDEN");}}});
@@ -135,4 +135,30 @@ test("read-only R7 reviews existing hash-bound candidate and never applies it to
  assert.equal(commands,0);
  const out=await workflow.verifyReadOnly({repo:f.repo,task:"review candidate",candidateRef:ref});
  assert.ok(reviewed,`review invocation failed: ${out.local_review_error??"no reviewer receipt"}`);assert.equal(out.verdict,"FAIL");assert.equal(out.local_review.verdict,"FAIL");assert.equal(out.review_evidence.coverage.complete,true);assert.equal(out.candidate_ref.id,candidate.id);assert.ok(commands>=2);assert.equal(out.patch_applied,false);assert.equal(fs.readFileSync(path.join(f.repo,"value.js"),"utf8"),"module.exports=2;\n");
+});
+
+test("R7 selected source must be inspected and cited, not just a matching file scope",async t=>{
+ const f=fixture();t.after(f.cleanup);
+ const {TOOL_OBSERVATION_MARKER}=require("../control/tool-loop.js");
+ const request={repo:f.repo,selectedPaths:["value.js"],task:"review value.js behavior"};
+ function response(evidence,refs=[]){return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"FACT",statement:"The selected source and recorded checks support the review.",evidence_refs:[...evidence.filter(x=>x.payload?.kind==="file_change_scope"||x.payload?.kind==="deterministic_sandbox_check").map(x=>x.evidence_id),...refs]}]})};}
+ const skipped=workflowFor(f,{aiCall:async(_role,o)=>response(JSON.parse(o.user).verification_evidence)});
+ const unsupported=await skipped.workflow.verifyReadOnly(request);
+ assert.equal(unsupported.review_evidence.coverage.complete,false);assert.deepEqual(unsupported.review_evidence.coverage.missing_source_paths,["value.js"]);
+ const inspected=workflowFor(f,{aiCall:async(_role,o)=>{
+  const [base,observations]=o.user.split(TOOL_OBSERVATION_MARKER);
+  if(!observations)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"value.js",max_chars:1200},reason:"Inspect selected source"}]})};
+  const data=JSON.parse(observations);assert.match(observations,/module.exports=2/);
+  return response(JSON.parse(base).verification_evidence,data.registered_tool_evidence_ids);
+ }});
+ const result=await inspected.workflow.verifyReadOnly(request);
+ assert.equal(result.local_review_error,null);assert.equal(result.review_evidence.coverage.complete,true);assert.deepEqual(result.review_evidence.coverage.missing_source_paths,[]);
+ assert.equal(result.review_evidence.tool_records.find(x=>x.tool==="source.read").data.content,"module.exports=2;\n");
+ assert.equal(result.patch_applied,false);
+});
+test("R7 timeout is not evidence of a defective implementation",async t=>{
+ const f=fixture();t.after(f.cleanup);const h=workflowFor(f,{timedOutAction:"package.test"});
+ const out=await h.workflow.verifyReadOnly({repo:f.repo});assert.equal(out.deterministic_verification.status,"FINAL_INVALID");
+ assert.equal(out.deterministic_verification.checks.find(x=>x.check_type==="UNIT").timed_out,true);
+ assert.equal(out.verdict,"INSUFFICIENT_EVIDENCE");assert.equal(out.patch_applied,false);
 });
