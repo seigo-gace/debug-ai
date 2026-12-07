@@ -831,4 +831,6 @@ test("direct reviewer traverses successive bounded tool windows and preserves du
  await api.start(req);let out;for(let i=0;i<400;i++){out=await api.lookup(req);if(out.execution_finished===true)break;await new Promise(r=>setTimeout(r,10));}
  assert.equal(out.state,"READ_ONLY_VERIFICATION_FAILED");assert.equal(out.run_status.read_only_verification.verification.local_review.verdict,"FAIL");assert.equal(out.run_status.read_only_verification.verification.local_review_error,null);assert.equal(checks,1);assert.equal(turns,5);
  const refs=authority.loadDurable(out.run_id).manifest.workflow_input_refs;const ref=Object.entries(refs).find(([k])=>k.startsWith("role_limit_"));assert.ok(ref);const saved=authority.readDurableRecord(ref[1]);assert.equal(saved.payload.state.total_calls,11);assert.equal(saved.payload.state.observations.length,4);assert.equal(saved.payload.state.rounds_completed,4);
+ assert.equal(saved.payload.state.completed_effect_ids.length,11);
+ for(const effectId of saved.payload.state.completed_effect_ids){const effect=authority.readDurableRecord("durable/effect-ledger/"+effectId+".json");assert.equal(effect.status,"SUCCEEDED");assert.equal(effect.run_id,out.run_id);const result=authority.readDurableRecord(effect.result_ref);assert.equal(result.evidence_id,effect.tool_result_identity);}
 });
