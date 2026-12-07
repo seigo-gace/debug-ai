@@ -42,12 +42,12 @@ function isOutputLimit(error){return error?.code==="COMMAND_GATE_INCOMPLETE_RESP
 function collectEvidenceIds(observations){const out=[];for(const observation of observations)for(const item of observation.results||[]){const result=item?.result;if(result?.status==="OK"){assertToolResultIntegrity(result);const id=result.evidence_id;if(typeof id==="string"&&id&&!out.includes(id))out.push(id);}}return out;}
 function mergeEvidenceIds(...groups){const out=[];for(const group of groups)for(const id of group||[]){const value=String(id||"");if(value&&!out.includes(value))out.push(value);}return out;}
 function cloneObservation(value){return JSON.parse(JSON.stringify(value));}
-function normalizeContinuationState(state){
+function normalizeContinuationState(state,{allowWindowContinuation=false}={}){
   if(state===null||state===undefined)return {rounds_completed:0,total_calls:0,observations:[],seen_tool_fingerprints:[],progress:null,completed_work_ids:[],completed_effect_ids:[]};
   if(typeof state!=="object"||Array.isArray(state))throw new Error("ROLE_TOOL_CONTINUATION_INVALID");
   const roundsCompleted=Number(state.rounds_completed??0),totalCalls=Number(state.total_calls??0);
-  if(!Number.isInteger(roundsCompleted)||roundsCompleted<0||roundsCompleted>3)throw new Error("ROLE_TOOL_CONTINUATION_ROUNDS_INVALID");
-  if(!Number.isInteger(totalCalls)||totalCalls<0||totalCalls>8)throw new Error("ROLE_TOOL_CONTINUATION_CALLS_INVALID");
+  if(!Number.isInteger(roundsCompleted)||roundsCompleted<0||!Number.isSafeInteger(roundsCompleted)||(!allowWindowContinuation&&roundsCompleted>3))throw new Error("ROLE_TOOL_CONTINUATION_ROUNDS_INVALID");
+  if(!Number.isInteger(totalCalls)||totalCalls<0||!Number.isSafeInteger(totalCalls)||(!allowWindowContinuation&&totalCalls>8))throw new Error("ROLE_TOOL_CONTINUATION_CALLS_INVALID");
   if(!Array.isArray(state.observations)||!Array.isArray(state.seen_tool_fingerprints))throw new Error("ROLE_TOOL_CONTINUATION_ARRAY_INVALID");
   const observations=state.observations.map(cloneObservation),seen=[...new Set(state.seen_tool_fingerprints.map(String).filter(Boolean))];
   return {rounds_completed:roundsCompleted,total_calls:totalCalls,observations,seen_tool_fingerprints:seen,progress:state.progress&&typeof state.progress==="object"?cloneObservation(state.progress):null,completed_work_ids:[...new Set((state.completed_work_ids||[]).map(String).filter(Boolean))],completed_effect_ids:[...new Set((state.completed_effect_ids||[]).map(String).filter(Boolean))]};
@@ -132,7 +132,7 @@ function compactResearchInventory(user,role,selected,registeredEvidence,baseEvid
 
 const {deduplicateRoleEvidence}=require("./role-prompt-evidence.js");
 
-async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRuntime=null,maxToolRounds=null,maxToolCalls=null,baseEvidenceIds=[],registeredEvidence=[],strictEvidenceRefs=false,continuationState=null,durableHooks=null,progressQualification=null,thinkingOverride=null}={}){
+async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRuntime=null,maxToolRounds=null,maxToolCalls=null,baseEvidenceIds=[],registeredEvidence=[],strictEvidenceRefs=false,continuationState=null,durableHooks=null,progressQualification=null,thinkingOverride=null,allowWindowContinuation=false}={}){
   if(!Array.isArray(registeredEvidence))throw new Error("ROLE_REGISTERED_EVIDENCE_INVALID");
   if(progressQualification!==null&&(typeof progressQualification!=="object"||typeof progressQualification.verify!=="function"))throw new Error("ROLE_PROGRESS_QUALIFICATION_INVALID");
   if(!aiCore||typeof aiCore.call!=="function")throw new Error("AI_CORE_CALL_REQUIRED");
@@ -151,9 +151,10 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   const rounds=maxToolRounds===null?budget.max_tool_rounds:maxToolRounds,calls=maxToolCalls===null?budget.max_tool_calls:maxToolCalls;
   if(!Number.isInteger(rounds)||rounds<1||rounds>3)throw new Error("TOOL_ROUNDS_INVALID");
   if(!Number.isInteger(calls)||calls<1||calls>8)throw new Error("TOOL_CALL_BUDGET_INVALID");
-  const resume=normalizeContinuationState(continuationState);
-  if(resume.rounds_completed>rounds)throw new Error("ROLE_TOOL_CONTINUATION_EXCEEDS_ROUND_BUDGET");
-  if(resume.total_calls>calls)throw new Error("ROLE_TOOL_CONTINUATION_EXCEEDS_CALL_BUDGET");
+  const windowed=allowWindowContinuation===true&&role==="local_reviewer"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&typeof durableHooks?.onRoundCommitted==="function";
+  const resume=normalizeContinuationState(continuationState,{allowWindowContinuation:windowed});
+  if(!windowed&&resume.rounds_completed>rounds)throw new Error("ROLE_TOOL_CONTINUATION_EXCEEDS_ROUND_BUDGET");
+  if(!windowed&&resume.total_calls>calls)throw new Error("ROLE_TOOL_CONTINUATION_EXCEEDS_CALL_BUDGET");
   const evidenceContext=typeof toolRuntime.createEvidenceContext==="function"?toolRuntime.createEvidenceContext({user,baseEvidenceIds,observations:resume.observations}):null;
   if(registeredEvidence.length){
     if(!evidenceContext||typeof toolRuntime.addEvidenceToContext!=="function")throw new Error("ROLE_REGISTERED_EVIDENCE_CONTEXT_UNAVAILABLE");
@@ -182,9 +183,25 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     inMemoryToolResults.set(fingerprint,{result,effect_id:item.effect_id||null,work_unit_id:item.work_unit_id||null});
   }
   qualifyObservations();
-  for(let round=resume.rounds_completed;round<=rounds;round++){
-    if(Date.now()>=deadlineAt)throw new Error(`ROLE_TOOL_WALL_BUDGET_EXHAUSTED:${role}`);
-    const finalRound=round===rounds||totalCalls>=calls;
+  const roundEnd=(windowed?resume.rounds_completed:0)+rounds,callStart=windowed?resume.total_calls:0;
+  const initialEvidence=new Set(collectEvidenceIds(resume.observations));
+  const initialQualified=new Set(resume.progress?.qualified_progress_ids||[]);
+  for(let round=resume.rounds_completed;round<=roundEnd;round++){
+    const boundary=round===roundEnd||totalCalls-callStart>=calls;
+    const wallExpired=Date.now()>=deadlineAt;
+    // A bounded invocation is not the semantic end of an admitted review.
+    // Advance only after actual new evidence (and qualified progress, when required).
+    if(windowed&&(boundary||wallExpired)&&round>resume.rounds_completed){
+      const snapshot=progress.snapshot();
+      const advanced=collectEvidenceIds(observations).some(id=>!initialEvidence.has(id))&&(!progressQualification||snapshot.qualified_progress_ids.some(id=>!initialQualified.has(id)));
+      if(advanced&&!snapshot.no_progress_rounds){
+        const error=Object.assign(new Error("ROLE_TOOL_WINDOW_CONTINUE"),{code:"ROLE_TOOL_WINDOW_CONTINUE"});
+        error.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds});
+        throw error;
+      }
+    }
+    if(wallExpired)throw new Error(`ROLE_TOOL_WALL_BUDGET_EXHAUSTED:${role}`);
+    const finalRound=boundary;
     // Keep the common prompt prefix stable; runtime control and evidence are dynamic data.
     const roundSystem=[system,evidencePolicy,protocol,claimRepairFeedback,promptViewMetrics.projected_records?"The initial inventory or dependency-candidate projection is incomplete. Read its parent_evidence_id with evidence.read (max_chars=12000) if omitted details are needed; never infer omitted checks, source behavior, or absence.":null].filter(Boolean).join("\n");
     // Restore all projected evidence on the final round without restoring identical copies.
@@ -230,7 +247,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       return {...last,validated_output:validated,tool_loop:{rounds:round,total_calls:totalCalls,observations,evidence_ids:available,tool_evidence_ids:toolEvidenceIds,base_evidence_ids:mergeEvidenceIds(baseEvidenceIds),progress:{...progress.snapshot(),runtime_telemetry:telemetry},parse_status:"FINAL",selected_skill_ids:[...selected.skillIds],continuation_state:state,telemetry}};
     }
     if(finalRound)throw new Error(`ROLE_TOOL_LOOP_LIVELOCK:${role}`);
-    const remaining=calls-totalCalls;if(remaining<=0)throw new Error(`ROLE_TOOL_CALL_BUDGET_EXHAUSTED:${role}`);
+    const remaining=calls-(totalCalls-callStart);if(remaining<=0)throw new Error(`ROLE_TOOL_CALL_BUDGET_EXHAUSTED:${role}`);
     const bounded=requests.slice(0,Math.min(3,remaining)),results=[];
     for(const req of bounded){
       if(!req||typeof req!=="object"||Array.isArray(req))throw new Error(`ROLE_TOOL_REQUEST_INVALID:${role}`);

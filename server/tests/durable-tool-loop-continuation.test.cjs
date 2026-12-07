@@ -129,3 +129,23 @@ test("personal reviewer output boundary reuses exact committed read-only tool re
  assert.equal(executed,2);assert.equal(result.tool_loop.total_calls,2);assert.equal(result.tool_loop.observations[1].results[0].reused,true);assert.equal(result.tool_loop.observations[1].results[1].reused,false);assert.equal(result.validated_output.verdict,"FAIL");
  }finally{f.cleanup();}
 });
+
+
+test("personal reviewer continues across three-round and eight-call windows without replay or losing evidence",async()=>{
+ const f=fixture();try{
+ const {makeEvidenceRecord}=require("../control/evidence-registry.js");
+ const recs=Array.from({length:11},(_,i)=>makeEvidenceRecord("LOCAL_RUNTIME",{index:i,status:"FAIL"})),ids=recs.map(x=>x.evidence_id);
+ const base=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});let executed=0,turn=0,committed=null,state=null,boundaries=0;
+ const runtime={...base,execute:async input=>{executed++;return base.execute(input);}};
+ const request=id=>({tool:"evidence.read",arguments:{evidence_id:id},reason:"inspect evidence"});
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async()=>{
+   if(turn<11){const next=ids.slice(turn,turn+3);turn+=next.length;return {content:JSON.stringify({tool_requests:next.map(request)})};}
+   return {content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Recorded failure",evidence_refs:[ids[0],ids[10]]}]})};
+ }};
+ // Request batches are at most two so every requested observation fits a window.
+ aiCore.call=async()=>{if(turn<11){const next=ids.slice(turn,turn+2);turn+=next.length;return {content:JSON.stringify({tool_requests:next.map(request)})};}return {content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Recorded failure",evidence_refs:[ids[0],ids[10]]}]})};};
+ const shared={aiCore,role:"local_reviewer",user:JSON.stringify({verification_evidence:recs}),toolRuntime:runtime,baseEvidenceIds:ids,registeredEvidence:recs,strictEvidenceRefs:true,allowWindowContinuation:true,maxToolRounds:3,maxToolCalls:8,durableHooks:{onRoundCommitted:async({continuationState})=>{committed=structuredClone(continuationState);}}};
+ let result;for(let i=0;i<5;i++){try{result=await runRoleWithReadOnlyTools({...shared,continuationState:state});break;}catch(error){assert.equal(error.code,"ROLE_TOOL_WINDOW_CONTINUE");assert.deepEqual(error.roleContinuationState,committed);state=structuredClone(committed);boundaries++;}}
+ assert.ok(result);assert.equal(boundaries,2);assert.equal(executed,11);assert.equal(result.tool_loop.total_calls,11);assert.equal(result.tool_loop.observations.length,6);assert.equal(result.validated_output.verdict,"FAIL");assert.equal(result.tool_loop.tool_evidence_ids.length,11);
+ }finally{f.cleanup();}
+});
