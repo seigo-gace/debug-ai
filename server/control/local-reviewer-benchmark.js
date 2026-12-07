@@ -140,10 +140,25 @@ function executeCorpusReviewCases(caseId){
     return {case_id:caseId,variant:variant.name,fixture,expectedVerdict,requiredEvidenceIds:verificationRecords(fixture).slice(0,checks.length).filter((_,i)=>expectedVerdict==="PASS"||checks[i].status==="FAIL").map(x=>x.evidence_id)};
   });}finally{fs.rmSync(root,{recursive:true,force:true});}
 }
+// The explicit personal corpus CLI must bind the same configured local Gates
+// as the service. The adapter's default is deliberately legacy; never infer a
+// personal profile or silently use a legacy/external model for qualification.
+function createPersonalReviewerBenchmarkAdapter({env=process.env,createAdapter=createAiCoreAdapter}={}){
+  if(env.DEBUG_AI_PERSONAL_DEVELOPMENT!=="true"||env.DEBUG_AI_CHAT_ENABLED!=="true"||env.DEBUG_AI_CORE_GATE_DISPATCH_MODE!=="model_gates"||
+    ![undefined,"false"].includes(env.DEBUG_AI_COMMAND_EXTERNAL_QUALIFICATION)||
+    ![undefined,"false"].includes(env.DEBUG_AI_CORE_INPUT_TOKEN_SHADOW))
+    throw Error("REVIEW_PERSONAL_PROFILE_REQUIRED");
+  const context=Number(env.DEBUG_AI_CORE_CONTEXT_TOKENS);
+  if(!Number.isSafeInteger(context)||context<1001||context>1048576)throw Error("REVIEW_PERSONAL_CONTEXT_REQUIRED");
+  const gates=JSON.parse(env.DEBUG_AI_COMMAND_MODEL_GATES||"{}");
+  const adapter=createAdapter({baseUrl:env.DEBUG_AI_CORE_URL,apiKey:env.AI_CORE_API_KEY,runtimeContextTokens:context,requireRuntimeContextQualification:true,dispatchMode:"model_gates",commandModelGates:gates,commandExternalQualification:false,personalDevelopment:true});
+  if(adapter.active_role_profile!=="PERSONAL_DEVELOPMENT")throw Error("REVIEW_PERSONAL_PROFILE_REQUIRED");
+  return adapter;
+}
 async function cli(){
   try{
     const caseId=process.argv[2];
-    if(caseId){const aiCore=createAiCoreAdapter();if(aiCore.active_role_profile!=="PERSONAL_DEVELOPMENT")throw Error("REVIEW_PERSONAL_PROFILE_REQUIRED");const results=[];for(const c of executeCorpusReviewCases(caseId)){try{const measurement=await runLocalReviewerBenchmark({aiCore,fixture:c.fixture});results.push({case_id:c.case_id,variant:c.variant,measurement,qualification:assessReviewerQualification(measurement,c)});}catch(error){results.push({case_id:c.case_id,variant:c.variant,expected_verdict:c.expectedVerdict,error_code:String(error?.code||error?.message||error).split(":")[0],qualification:{qualified:false}});}}process.stdout.write(JSON.stringify(results,null,2)+"\n");if(!results.every(x=>x.qualification.qualified))process.exitCode=1;return;}
+    if(caseId){const aiCore=createPersonalReviewerBenchmarkAdapter();const results=[];for(const c of executeCorpusReviewCases(caseId)){try{const measurement=await runLocalReviewerBenchmark({aiCore,fixture:c.fixture});results.push({case_id:c.case_id,variant:c.variant,measurement,qualification:assessReviewerQualification(measurement,c)});}catch(error){results.push({case_id:c.case_id,variant:c.variant,expected_verdict:c.expectedVerdict,error_code:String(error?.code||error?.message||error).split(":")[0],qualification:{qualified:false}});}}process.stdout.write(JSON.stringify(results,null,2)+"\n");if(!results.every(x=>x.qualification.qualified))process.exitCode=1;return;}
     const result=await runLocalReviewerBenchmark();
     process.stdout.write(`${JSON.stringify(result,null,2)}\n`);
   }catch(error){
@@ -154,4 +169,4 @@ async function cli(){
 }
 
 if(require.main===module)void cli();
-module.exports={SCHEMA,SYSTEM_PROMPT,benchmarkFixture,verificationRecords,summarizeReview,runLocalReviewerBenchmark,assessReviewerQualification,executeCorpusReviewCases};
+module.exports={SCHEMA,SYSTEM_PROMPT,benchmarkFixture,verificationRecords,summarizeReview,runLocalReviewerBenchmark,assessReviewerQualification,executeCorpusReviewCases,createPersonalReviewerBenchmarkAdapter};

@@ -113,3 +113,14 @@ test("Local Reviewer benchmark rejects missing canonical decision",async()=>{
 test("existing corpus produces actual failing and passing candidate checks without exposing oracle labels to the model",()=>{
  const {executeCorpusReviewCases}=require("../control/local-reviewer-benchmark.js");const cases=executeCorpusReviewCases("L1-02");assert.deepEqual(cases.map(c=>c.expectedVerdict),["FAIL","PASS","FAIL"]);assert.ok(cases[0].fixture.checks.some(c=>c.executed&&c.exit_code!==0));assert.ok(cases[1].fixture.checks.every(c=>c.executed&&c.exit_code===0));assert.ok(cases.every(c=>c.requiredEvidenceIds.length>0));assert.deepEqual(cases[2].fixture.checks.map(x=>x.status),["PASS","FAIL"]);assert.ok(cases.every(c=>c.fixture.candidate.files[0].sha256.length===64));
 });
+
+test("personal corpus CLI selects the existing explicit local physical model configuration",()=>{
+ const {createPersonalReviewerBenchmarkAdapter}=require("../control/local-reviewer-benchmark.js");
+ const env={DEBUG_AI_PERSONAL_DEVELOPMENT:"true",DEBUG_AI_CHAT_ENABLED:"true",DEBUG_AI_CORE_GATE_DISPATCH_MODE:"model_gates",DEBUG_AI_COMMAND_EXTERNAL_QUALIFICATION:"false",DEBUG_AI_CORE_CONTEXT_TOKENS:"8192",DEBUG_AI_CORE_URL:"http://127.0.0.1:18184",AI_CORE_API_KEY:"fixture-only",DEBUG_AI_COMMAND_MODEL_GATES:JSON.stringify({deepseek4b:{fixture:1},qwen38:{fixture:2},mimo9b:{fixture:3},dasd4b:{fixture:4}})};
+ let calls=0;const createAdapter=options=>{calls++;assert.equal(options.personalDevelopment,true);assert.equal(options.commandExternalQualification,false);assert.equal(options.dispatchMode,"model_gates");assert.equal(options.runtimeContextTokens,8192);assert.equal(options.requireRuntimeContextQualification,true);assert.deepEqual(options.commandModelGates,JSON.parse(env.DEBUG_AI_COMMAND_MODEL_GATES));assert.equal(options.apiKey,"fixture-only");return {active_role_profile:"PERSONAL_DEVELOPMENT"};};
+ assert.equal(createPersonalReviewerBenchmarkAdapter({env,createAdapter}).active_role_profile,"PERSONAL_DEVELOPMENT");
+ for(const patch of [{DEBUG_AI_PERSONAL_DEVELOPMENT:"false"},{DEBUG_AI_COMMAND_EXTERNAL_QUALIFICATION:"true"},{DEBUG_AI_CORE_GATE_DISPATCH_MODE:"legacy"},{DEBUG_AI_CORE_INPUT_TOKEN_SHADOW:"true"},{DEBUG_AI_CHAT_ENABLED:"false"}])
+   assert.throws(()=>createPersonalReviewerBenchmarkAdapter({env:{...env,...patch},createAdapter}),/REVIEW_PERSONAL_PROFILE_REQUIRED/);
+ assert.throws(()=>createPersonalReviewerBenchmarkAdapter({env:{...env,DEBUG_AI_CORE_CONTEXT_TOKENS:"unknown"},createAdapter}),/REVIEW_PERSONAL_CONTEXT_REQUIRED/);
+ assert.equal(calls,1);
+});
