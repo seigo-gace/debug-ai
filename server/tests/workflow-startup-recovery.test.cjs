@@ -619,3 +619,31 @@ for(const externalConfigured of [false,true])test("personal hypothesis review us
   const result=await workflow.runAnalysis({repo,rawRequest:"diagnose fixture",failure:{message:"fixture failure"}});
   assert.equal(result.state,"HYPOTHESIS_APPROVED");assert.equal(result.external_hypothesis_review,null);assert.equal(result.local_hypothesis_review.json.verdict,"PASS");assert.deepEqual(localModels,["qwen38"]);assert.equal(externalCalls,0);
 });
+
+test("explicit personal missing-review recovery reuses same run and prior evidence; denies stale or duplicate recovery",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{makeDurableWorkflowStage}=require("../control/durable-workflow-stage.js");
+ const crypto=require("node:crypto"),root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-review-recover-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ const calls=[],base=fakeAi({},[]);let revision="git_fixture";
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,payload)=>{calls.push([role,model]);if(role==="local_reviewer")return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[]})};return base.call(role,payload);}};
+ const w=createWorkflow({authority,repoPolicy:policy,aiCore,repositorySnapshot:()=>revision});
+ const candidate={disposition:"PLAN",expected_decision:"diagnose",action_plan:["inspect","diagnose","review"],model_selection:{roles:["code_scout","diagnoser","local_reviewer"],policy:"necessary"},tool_selection:"existing",correction:"none",verification:"review",completion_criteria:"evidence",evidence_refs:[],unknowns:[]};
+ const accepted=await w.startAnalysis({repo,rawRequest:"diagnose fixture",executionProfile:"PERSONAL_DEVELOPMENT"},{chatOrigin:{chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()},commandMode:"QWEN_ONLY",commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:Date.now()+60000,candidate}});
+ const runId=accepted.run_id;
+ async function done(){for(let i=0;i<400;i++){const live=authority.loadDurable(runId);if(live.state.job_status==="DONE"&&!w.status(runId).durable.active_in_process)return live;await new Promise(r=>setTimeout(r,10));}assert.fail(JSON.stringify(w.status(runId)));}
+ let live=await done();const refs=live.manifest.workflow_input_refs;
+ // Reconstruct the older durable terminal outcome with the real stage writer.
+ // All immutable diagnosis and context records remain unchanged.
+ const final=authority.readDurableRecord(refs.chat_final_analysis),prior=final.payload;
+ const empty=makeDurableWorkflowStage({runId,key:"external_review",payload:{external:null,local_hypothesis_review:null}});
+ const old=makeDurableWorkflowStage({runId,key:"chat_final_analysis",payload:{...prior,analysis:{...prior.analysis,state:"AWAITING_EXTERNAL_HYPOTHESIS_REVIEW",external_hypothesis_review:null,local_hypothesis_review:null}}});
+ await authority.commitDurable({runId,manifestPatch:{workflow_input_refs:{external_review:empty.path,chat_final_analysis:old.path},workflow_cursor:{step_result_ref:old.path}},immutableRecords:[{path:empty.path,record:empty.record},{path:old.path,record:old.record}]});
+ live=authority.loadDurable(runId);const recovery={failure_code:"PERSONAL_LOCAL_REVIEW_NOT_DISPATCHED",expected_step:"FINAL_ANALYSIS",expected_generation:live.state.generation};
+ await assert.rejects(w.resumeAnalysis({runId,recovery:{...recovery,expected_generation:recovery.expected_generation-1}}),/PERSONAL_REVIEW_RECOVERY_STATE_MISMATCH/);
+ revision="git_other";await assert.rejects(w.resumeAnalysis({runId,recovery}),/PERSONAL_REVIEW_CONTEXT_BINDING_MISMATCH/);revision="git_fixture";
+ const before=calls.length;assert.equal((await w.resumeAnalysis({runId,recovery})).run_id,runId);live=await done();
+ assert.deepEqual(calls.slice(before),[["local_reviewer","qwen38"]]);assert.equal(live.manifest.workflow_input_refs.diagnosis,refs.diagnosis);assert.equal(live.manifest.workflow_input_refs.research_context,refs.research_context);
+ assert.equal(live.manifest.policy_refs.personal_missing_review_recovery.previous_final_ref,old.path);assert.equal(authority.listRunIds().length,1);
+ await assert.rejects(w.resumeAnalysis({runId,recovery:{...recovery,expected_generation:live.state.generation}}),/PERSONAL_REVIEW_RECOVERY_STATE_MISMATCH/);
+});

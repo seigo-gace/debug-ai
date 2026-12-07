@@ -626,7 +626,12 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const binding=durable?localStageBinding({repo:targetRepo,repoSnapshotId:snapshotRepo(targetRepo),inputDigest:inputRecord.payload_digest,runtimeContextTokens:aiCore.runtime_context_tokens??null,runtimeRouteBinding:aiCore.runtime_route_binding??null,workflowPolicy:adaptiveLocalDiagnosis?"LOCAL_DIAGNOSIS_CANDIDATE_V1":null}):null;
     let contextStage=durable?loadStageRef(runId,"research_context"):null,context,scouts=null;
     if(contextStage&&!reusableLocalStage(contextStage,binding)){
-      if(durable&&loadStageRef(runId,"scout_input_context")){
+      const reviewRecovery=durable?authority.loadDurable(runId).manifest.policy_refs?.personal_missing_review_recovery:null;
+      if(reviewRecovery?.context_ref===contextStage.path){
+        if(!binding||contextStage.payload.reuse_binding!==binding)throw new Error("PERSONAL_REVIEW_CONTEXT_BINDING_MISMATCH");
+        // The explicit recovery only completes a missing review of historical
+        // evidence; it does not assert a new reproduction or verification.
+      }else if(durable&&loadStageRef(runId,"scout_input_context")){
         if(!binding||contextStage.payload.reuse_binding!==binding)throw new Error("RESEARCH_CONTEXT_BINDING_MISMATCH");
         // Same-run historical context is not a fresh verification. Do not
         // replace it merely because the model took over 30 minutes.
@@ -1050,6 +1055,39 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       if(!authority?.durableEnabled?.())throw new Error("BLOCKED_RECOVERY_DURABLE_REQUIRED");
       const loaded=authority.loadDurable(runId),cursor=loaded.manifest.workflow_cursor;
       if(loaded.manifest.cancellation!==null||loaded.state.job_status==="CANCELLED")throw new Error("RUN_CANCELLED");
+      if(recovery.failure_code==="PERSONAL_LOCAL_REVIEW_NOT_DISPATCHED"){
+        const refs=loaded.manifest.workflow_input_refs||{},policy=loaded.manifest.policy_refs||{};
+        if(loaded.state.job_status!=="DONE"||cursor.step_id!==WorkflowStepId.FINAL_ANALYSIS||cursor.step_phase!==StepPhase.DONE||
+           activeRuns.has(runId)||recovery.expected_step!==cursor.step_id||recovery.expected_generation!==loaded.state.generation||
+           policy.personal_missing_review_recovery||policy.archive_receipt_ref||refs.chat_patch_intent||refs.chat_patch_approval_intent||
+           refs.hypothesis_feedback_attempt||refs.hypothesis_feedback_outcome)
+          throw new Error("PERSONAL_REVIEW_RECOVERY_STATE_MISMATCH");
+        const input=refs.analysis_input?loadDurableAnalysisInput({authority,recordPath:refs.analysis_input}):null;
+        const context=loadStageRef(runId,"research_context"),diagnosis=loadStageRef(runId,"diagnosis"),
+          review=loadStageRef(runId,"external_review"),final=loadStageRef(runId,"chat_final_analysis");
+        if(!input||input.record.run_id!==runId||input.payload.execution_profile!=="PERSONAL_DEVELOPMENT"||
+           !input.payload.chat_origin||input.payload.research_roles!=null||
+           aiCore.active_role_profile!=="PERSONAL_DEVELOPMENT"||!context||context.payload.adaptive_local||!diagnosis||
+           analysisReviewBlockReason(diagnosis.payload.diagnosis)||!review||review.payload.external!==null||
+           review.payload.local_hypothesis_review!==null||!final||final.payload.input_digest!==input.record.payload_digest||
+           final.payload.analysis?.state!=="AWAITING_EXTERNAL_HYPOTHESIS_REVIEW"||
+           final.payload.analysis?.external_hypothesis_review!==null||final.payload.analysis?.local_hypothesis_review!==null||
+           cursor.step_result_ref!==final.path)
+          throw new Error("PERSONAL_REVIEW_RECOVERY_EVIDENCE_DENIED");
+        assertExecutionRouteBinding(input.payload,aiCore.local_role_route_binding);
+        const repo=loaded.state.project_dir,revision=snapshotRepo(repo),binding=localStageBinding({repo,repoSnapshotId:revision,
+          inputDigest:input.record.payload_digest,runtimeContextTokens:aiCore.runtime_context_tokens??null,
+          runtimeRouteBinding:aiCore.runtime_route_binding??null,workflowPolicy:adaptiveLocalDiagnosis?"LOCAL_DIAGNOSIS_CANDIDATE_V1":null});
+        if(context.payload.repo_snapshot_id!==revision||final.payload.repository_revision!==revision||
+           context.payload.reuse_binding!==binding)throw new Error("PERSONAL_REVIEW_CONTEXT_BINDING_MISMATCH");
+        const pin={from_generation:loaded.state.generation,context_ref:context.path,diagnosis_ref:diagnosis.path,
+          previous_review_ref:review.path,previous_final_ref:final.path,repository_revision:revision,input_digest:input.record.payload_digest};
+        await authority.bumpDurableEpoch({runId,expectedGeneration:loaded.state.generation,
+          manifestPatch:{job:{status:"RUNNING"},workflow_input_refs:{external_review:null,chat_final_analysis:null},
+            workflow_cursor:{step_id:WorkflowStepId.EXTERNAL_REVIEW,step_phase:StepPhase.PENDING,step_result_ref:null,active_role_execution_id:null},
+            policy_refs:{personal_missing_review_recovery:pin}},runStatePatch:{job_status:"RUNNING"}});
+        return startAnalysis({runId});
+      }
       const causal=cursor.step_id===WorkflowStepId.CAUSAL_SCOUT;
       const codeScout=cursor.step_id===WorkflowStepId.CODE_SCOUT;
       const refreshStep=cursor.step_id===WorkflowStepId.DETERMINISTIC_VERIFY;
