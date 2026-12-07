@@ -633,8 +633,19 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       assertRevision();
       const initial=initialInvestigationEvidence(targetRepo,{request:[task.paths.join(" "),task.deliverable,input.rawRequest].join("\n"),preferNamedSource:true});
       const records=registerEvidenceList("LOCAL_RUNTIME",initial.records);
-      const inherited=deps.flatMap(d=>d.observation?.records||[]);
-      const tools=deps.flatMap(d=>d.observation?.tool_evidence||[]);
+      // Only own observations are stored on each task. Resolve ancestor
+      // evidence by the same graph IDs instead of copying full source trees.
+      const ancestors=new Map();
+      function collect(id){
+        if(ancestors.has(id))return;
+        const node=graph.find(t=>t.task_id===id),saved=load(node);
+        if(!saved||saved.status!=="RESULT")throw Error("READ_ONLY_GRAPH_DEPENDENCY_RESULT_MISSING");
+        ancestors.set(id,saved.observation);
+        for(const prior of node.depends_on)collect(prior);
+      }
+      for(const id of task.depends_on)collect(id);
+      const inherited=[...ancestors.values()].flatMap(d=>d.records||[]);
+      const tools=[...new Map([...ancestors.values()].flatMap(d=>d.tool_evidence||[]).map(r=>[r.evidence_id,r])).values()];
       const all=[...new Map([...records,...inherited].map(r=>[r.evidence_id,r])).values()];
       const toolRecords=canonicalToolEvidence(tools);
       const refs=mergeEvidenceIds(evidenceIds(all),tools.map(x=>x.evidence_id));
@@ -649,7 +660,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       catch(error){if(/TIMEOUT|DEADLINE|NETWORK|OUTCOME_UNKNOWN|EPOCH_FENCED|CANCELLED/i.test(String(error?.code||error?.message||"")))error.outcome_unknown=true;throw error;}
       const value=roleOutput(out,task.role),observations=toolEvidenceRecords(out);
       assertRevision();
-      return {result:value,records:all,tool_evidence:[...tools,...observations],evidence_refs:mergeEvidenceIds(refs,observations.map(x=>x.evidence_id))};
+      return {result:value,records,tool_evidence:observations,evidence_refs:mergeEvidenceIds(refs,observations.map(x=>x.evidence_id))};
     }});
     assertRevision();
     const settled=results.filter(r=>r.status==="RESULT"),all=settled.map(r=>({task:graph.find(t=>t.task_id===r.task_id),result:r.observation.result,evidence_refs:r.observation.evidence_refs}));

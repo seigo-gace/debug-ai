@@ -654,3 +654,40 @@ test("chat candidate receipt cannot promote a rejected or unsettled candidate me
  for(const state of ["ESCALATION_REQUIRED","RESOLVING","FAILED",null])assert.equal(chatCandidateReceiptStatus(state,"FINAL_VALID"),"CANDIDATE_NOT_QUALIFIED");
  assert.equal(chatCandidateReceiptStatus("WAITING_APPROVAL","FINAL_INVALID"),"CANDIDATE_NOT_QUALIFIED");
 });
+
+test("new personal read-only graph dispatches distinct real repository tasks through existing durable role adapters",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js");
+ const {RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-live-graph-fixture-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+ initializeRepo(repo);fs.writeFileSync(path.join(repo,"b.js"),"module.exports=7;\n");fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ const calls=[],seen=[];
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+  const p=JSON.parse(opts.user),task=p.assigned_task;
+  calls.push(task.task_id);seen.push({task:task.task_id,model,dependencies:p.dependencies});
+  if(role==="code_scout")return {content:JSON.stringify({relevant_files:task.paths,call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};
+  assert.equal(role,"local_reviewer");assert.equal(p.dependencies.length,2);
+  return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[]})};
+ }};
+ const w=createWorkflow({aiCore,authority,repoPolicy:policy,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot),repositorySnapshot:()=>"git_graph_fixture"});
+ const task=(task_id,kind,role,paths,depends_on=[])=>({task_id,kind,role,paths,depends_on,deliverable:"Inspect "+paths.join(" "),verification:"actual source",acceptance_ids:["source"]});
+ const graph=[task("a","research","code_scout",["a.js"]),task("b","research","code_scout",["b.js"]),task("review","review","local_reviewer",[],["a","b"])];
+ const plan={disposition:"PLAN",expected_decision:"Read two modules",action_plan:["Inspect independently","Review both"],model_selection:{roles:["code_scout","local_reviewer"],policy:"read only",work_graph:graph},tool_selection:"source.read",correction:"none",verification:"evidence",completion_criteria:"source facts",evidence_refs:[],unknowns:[]};
+ const input={repo,rawRequest:"Read a.js and b.js and review evidence; no changes.",executionProfile:"PERSONAL_DEVELOPMENT"};
+ const opts={chatOrigin:{chat_id:randomUUID(),turn_id:randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["code_scout","local_reviewer"],commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:null,candidate:plan,graph_execution:"READ_ONLY_V1"}};
+ const accepted=await w.startAnalysis(input,opts);
+ for(let i=0;i<400;i++){const status=w.status(accepted.run_id);if(["DONE","BLOCKED"].includes(status.durable.job_status)&&!status.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
+ const status=w.status(accepted.run_id);
+ assert.equal(status.durable.job_status,"DONE",JSON.stringify(status.durable));
+ assert.equal(status.chat_execution.execution_stage,"READ_ONLY_GRAPH");
+ assert.deepEqual(calls.slice(0,2).sort(),["a","b"]);assert.equal(calls.at(-1),"review");
+ assert.equal(seen.at(-1).model,"qwen38");assert.deepEqual(seen.at(-1).dependencies.map(x=>x.relevant_files[0]),["a.js","b.js"]);
+ assert.deepEqual(status.read_only_research.graph_results.map(x=>x.status),["RESULT","RESULT","RESULT"]);
+ assert.equal(status.read_only_research.mission_complete,false);
+ assert.equal(status.read_only_research.patch_applied,false);
+ assert.equal(Object.keys(authority.loadDurable(accepted.run_id).manifest.workflow_input_refs).filter(k=>k.startsWith("graph_task_")).length,3);
+ assert.equal((await w.startAnalysis(input,opts)).run_id,accepted.run_id);assert.equal(calls.length,3);
+ assert.equal(fs.readFileSync(path.join(repo,"a.js"),"utf8"),"module.exports=42;\n");
+ assert.equal(fs.readFileSync(path.join(repo,"b.js"),"utf8"),"module.exports=7;\n");
+});
