@@ -346,3 +346,17 @@ test("personal Code Scout final grammar excludes further tool requests without d
  assert.equal(schema.additionalProperties,false);assert.equal(Object.hasOwn(schema.properties,"tool_requests"),false);
  assert.deepEqual(schema.required,["relevant_files","call_path","excluded_files","unknowns","contract_mismatch"]);assert.ok(schema.properties.claims);assert.equal(schema.properties.contract_mismatch.anyOf[0].type,"null");
 });
+
+test("personal reviewer grammar permits evidence requests but final output retains all canonical claims",()=>{
+ const {personalReviewerResponseFormat}=require("../adapters/command-model-gate.js");
+ const normal=personalReviewerResponseFormat().schema,final=personalReviewerResponseFormat(true).schema;
+ assert.equal(normal.anyOf.length,2);assert.deepEqual(normal.anyOf[0],final);
+ assert.deepEqual(final.required,["verdict","decision","claims"]);assert.equal(final.additionalProperties,false);
+ assert.equal(Object.hasOwn(final.properties,"tool_requests"),false);
+ assert.ok(final.properties.claims.items.properties.evidence_refs);
+ assert.ok(final.properties.claims.items.properties.counter_evidence_refs);
+ assert.ok(final.properties.claims.items.properties.falsification_condition);
+ assert.equal(Object.hasOwn(final.properties.claims,"maxItems"),false);
+ assert.deepEqual(normal.anyOf[1].required,["tool_requests"]);
+ assert.equal(normal.anyOf[1].properties.tool_requests.items.properties.arguments.additionalProperties,true);
+});
