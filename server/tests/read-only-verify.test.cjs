@@ -20,7 +20,7 @@ function fixture(scripts={lint:"node --check value.js",test:"node --test value.t
   return{workspace,repo,runtimeRoot,cleanup:()=>fs.rmSync(workspace,{recursive:true,force:true})};
 }
 
-function workflowFor(f,{failedAction=null,timedOutAction=null,stdoutByAction={},aiCall=null,onSandboxWait=null}={}){
+function workflowFor(f,{failedAction=null,timedOutAction=null,stdoutByAction={},aiCall=null,onSandboxWait=null,personal=false}={}){
   const prepared=[];
   const sandboxVerification=createSandboxVerificationLane({
     jobRoot:"/sandbox-jobs",
@@ -28,7 +28,7 @@ function workflowFor(f,{failedAction=null,timedOutAction=null,stdoutByAction={},
     async wait({jobId}){const action=prepared[Number(jobId.slice(4))-1].action,pass=action!==failedAction&&action!==timedOutAction;if(onSandboxWait)await onSandboxWait(action);return{schema:"debugai.sandbox-result/v1",job_id:jobId,action,snapshot:prepared[Number(jobId.slice(4))-1].job.request.source_snapshot,snapshot_qualification:"MATERIALIZED_ENTRIES_MATCH",command:`fixture:${action}`,code:pass?0:1,pass,timed_out:action===timedOutAction,duration_ms:4,stdout:stdoutByAction[action]??(pass?"ok":""),stderr:pass?"":"failed",isolation:{backend:"sidecar+landlock+seccomp",network:"DENY",workspace_mount:"ABSENT",secret_mounts:"ABSENT",docker_socket:"ABSENT"}};}
   });
   const repoPolicy=new RepoPolicy({workspaceRoot:f.workspace,allowlist:"repo"}),authority=new RunAuthority({runtimeRoot:f.runtimeRoot,repoPolicy}),runtimeEvidence=new RuntimeEvidenceStore(path.join(f.runtimeRoot,"evidence"));let patchCalls=0;
-  const workflow=createWorkflow({aiCore:{call:async(role,options)=>{assert.equal(role,"local_reviewer");if(aiCall)return aiCall(role,options);return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[]})};}},sandboxVerification,repoPolicy,authority,runtimeEvidence,patchService:{create(){patchCalls++;throw new Error("PATCH_CREATE_FORBIDDEN");},apply(){patchCalls++;throw new Error("PATCH_APPLY_FORBIDDEN");}}});
+  const workflow=createWorkflow({aiCore:{...(personal?{active_role_profile:"PERSONAL_DEVELOPMENT"}:{}),call:async(role,options)=>{assert.equal(role,"local_reviewer");if(aiCall)return aiCall(role,options);return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[]})};}},sandboxVerification,repoPolicy,authority,runtimeEvidence,patchService:{create(){patchCalls++;throw new Error("PATCH_CREATE_FORBIDDEN");},apply(){patchCalls++;throw new Error("PATCH_APPLY_FORBIDDEN");}}});
   return{workflow,authority,runtimeEvidence,prepared,getPatchCalls:()=>patchCalls};
 }
 
@@ -162,7 +162,7 @@ test("R7 cannot pass from a truncated selected source but accepts cited contiguo
  const {TOOL_OBSERVATION_MARKER}=require("../control/tool-loop.js");
  const request={repo:f.repo,selectedPaths:["value.js"],task:"review value.js behavior"};
  async function run(paged){
-  const w=workflowFor(f,{aiCall:async(_role,o)=>{
+  const w=workflowFor(f,{personal:true,aiCall:async(_role,o)=>{
    const [base,observations]=o.user.split(TOOL_OBSERVATION_MARKER);
    if(!observations)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"value.js",max_chars:500,offset_chars:0},reason:"Inspect source"},...(paged?[{tool:"source.read",arguments:{path:"value.js",max_chars:500,offset_chars:500},reason:"Inspect remaining source"}]:[])]})};
    const data=JSON.parse(observations),evidence=JSON.parse(base).verification_evidence;
@@ -170,8 +170,8 @@ test("R7 cannot pass from a truncated selected source but accepts cited contiguo
   }});
   return w.workflow.verifyReadOnly(request);
  }
- const partial=await run(false);assert.equal(partial.verdict,"INSUFFICIENT_EVIDENCE");assert.deepEqual(partial.review_evidence.coverage.missing_source_paths,["value.js"]);
- const full=await run(true);assert.equal(full.local_review_error,null);assert.equal(full.verdict,"PASS");assert.deepEqual(full.review_evidence.coverage.missing_source_paths,[]);
+ const partial=await run(false);assert.equal(partial.verdict,"INSUFFICIENT_EVIDENCE");assert.equal(partial.review_evidence.coverage.complete,false);assert.deepEqual(partial.review_evidence.coverage.missing_source_paths,["value.js"]);
+ const full=await run(true);assert.equal(full.local_review_error,null);assert.equal(full.verdict,"PASS");assert.equal(full.review_evidence.coverage.complete,true);assert.deepEqual(full.review_evidence.coverage.missing_source_paths,[]);
 });
 test("R7 timeout is not evidence of a defective implementation",async t=>{
  const f=fixture();t.after(f.cleanup);const h=workflowFor(f,{timedOutAction:"package.test"});
