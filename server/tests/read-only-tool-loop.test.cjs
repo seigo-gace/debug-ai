@@ -318,3 +318,23 @@ test("direct Code Scout corrects a premature final result using an actual source
     await assert.rejects(()=>runRoleWithReadOnlyTools({aiCore:noRead,role:"code_scout",requireSourceRead:true}),/CODE_SCOUT_SOURCE_TOOL_REQUIRED/);
   }finally{f.cleanup();}
 });
+
+
+test("direct Scout preserves the caller's complete contract and reuses successful source observations for quote correction",async()=>{
+ const f=fixture();try{
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const contract="Return a string; preserve the original API; retain the full value.";
+  const wrong={relevant_files:["a.js"],call_path:["a.js:alpha"],contract_mismatch:{file:"a.js",expected:"Return a string",observed:"function alpha(){ return b(); }"},excluded_files:[],unknowns:[]};
+  const correct={...wrong,contract_mismatch:{...wrong.contract_mismatch,expected:contract}};
+  let n=0;const aiCore={call:async(role,opts)=>{
+   n++;assert.match(opts.system,/entire contract verbatim/);
+   if(n===1)return{content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"},reason:"inspect source"}]})};
+   if(n===2)return{content:JSON.stringify(wrong)};
+   assert.match(opts.system,/CODE_SCOUT_CONTRACT_QUOTE_REQUIRED/);return{content:JSON.stringify(correct)};
+  }};
+  const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:JSON.stringify({task:{task:"inspect alpha",contract}}),toolRuntime:runtime,requireSourceRead:true,expectedContract:contract});
+  assert.equal(n,3);assert.equal(out.tool_loop.total_calls,1);assert.equal(out.validated_output.contract_mismatch.expected,contract);
+  assert.equal(require("../control/tool-loop.js").scoutSourceProof(wrong,out.tool_loop.observations,contract),false);
+  assert.equal(require("../control/tool-loop.js").scoutSourceProof(correct,out.tool_loop.observations,contract),true);
+ }finally{f.cleanup();}
+});

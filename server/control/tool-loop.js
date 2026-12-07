@@ -45,12 +45,12 @@ function isReviewContextLimit(error){
   const m=error?.meta;
   return error?.code==="AI_CORE_HTTP"&&m?.status===422&&m.dispatch_mode==="model_gates"&&m.upstream_reported_code==="LOCAL_CHAT_CONTEXT_INSUFFICIENT"&&!!require("../adapters/chat-model-gate.js").validateReportedTokenBudget(m.upstream_token_budget,m.upstream_reported_code);
 }
-function scoutSourceProof(value,observations){
+function scoutSourceProof(value,observations,expectedContract=null){
   const reads=observations.flatMap(o=>o.results||[]).map(i=>i.result).filter(r=>r?.status==="OK"&&r.tool==="source.read"&&typeof r.data?.path==="string"&&typeof r.data?.content==="string");
   for(const r of reads)assertToolResultIntegrity(r);
   const files=Array.isArray(value?.relevant_files)?value.relevant_files:[],mismatch=value?.contract_mismatch;
   if(!reads.some(r=>files.includes(r.data.path)))return false;
-  return !mismatch||(files.includes(mismatch.file)&&typeof mismatch.observed==="string"&&mismatch.observed.length>0&&reads.some(r=>r.data.path===mismatch.file&&r.data.content.includes(mismatch.observed)));
+  return !mismatch||((expectedContract===null||mismatch.expected===expectedContract)&&files.includes(mismatch.file)&&typeof mismatch.observed==="string"&&mismatch.observed.length>0&&reads.some(r=>r.data.path===mismatch.file&&r.data.content.includes(mismatch.observed)));
 }
 function collectEvidenceIds(observations){const out=[];for(const observation of observations)for(const item of observation.results||[]){const result=item?.result;if(result?.status==="OK"){assertToolResultIntegrity(result);const id=result.evidence_id;if(typeof id==="string"&&id&&!out.includes(id))out.push(id);}}return out;}
 function mergeEvidenceIds(...groups){const out=[];for(const group of groups)for(const id of group||[]){const value=String(id||"");if(value&&!out.includes(value))out.push(value);}return out;}
@@ -145,13 +145,15 @@ function compactResearchInventory(user,role,selected,registeredEvidence,baseEvid
 
 const {deduplicateRoleEvidence}=require("./role-prompt-evidence.js");
 
-async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRuntime=null,maxToolRounds=null,maxToolCalls=null,baseEvidenceIds=[],registeredEvidence=[],strictEvidenceRefs=false,continuationState=null,durableHooks=null,progressQualification=null,thinkingOverride=null,allowWindowContinuation=false,requireSourceRead=false}={}){
+async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRuntime=null,maxToolRounds=null,maxToolCalls=null,baseEvidenceIds=[],registeredEvidence=[],strictEvidenceRefs=false,continuationState=null,durableHooks=null,progressQualification=null,thinkingOverride=null,allowWindowContinuation=false,requireSourceRead=false,expectedContract=null}={}){
   if(!Array.isArray(registeredEvidence))throw new Error("ROLE_REGISTERED_EVIDENCE_INVALID");
   if(progressQualification!==null&&(typeof progressQualification!=="object"||typeof progressQualification.verify!=="function"))throw new Error("ROLE_PROGRESS_QUALIFICATION_INVALID");
   if(!aiCore||typeof aiCore.call!=="function")throw new Error("AI_CORE_CALL_REQUIRED");
   const budget=getRoleRuntimeBudget(role),evidencePolicy=evidenceProtocol(baseEvidenceIds,strictEvidenceRefs);
   if(role==="researcher")system=[system,"RESEARCH_OUTPUT_CONTRACT: contradictions, evidence_refs and rejected_source_refs must be arrays of nonempty strings; use [] when there are none. Describe each observed contradiction as one concise string. Do not place objects, null, or a scalar string in these arrays. Do not invent evidence or omit actual contradictions to satisfy the contract."].filter(Boolean).join("\n");
   if(role==="local_reviewer")system=[system,"REVIEW_OUTPUT_CONTRACT: Return both verdict and decision, plus claims. A positive verdict PASS, APPROVED or ACCEPTED requires decision DONE or HANDOFF and supporting evidence. If review is blocked or evidence is insufficient, do not report a positive verdict; use FAIL or INSUFFICIENT_EVIDENCE as supported. Never convert a failed or unsupported review into PASS merely to satisfy the output format."].filter(Boolean).join("\n");
+  if(expectedContract!==null&&(!requireSourceRead||typeof expectedContract!=="string"||!expectedContract.trim()))throw new Error("CODE_SCOUT_CONTRACT_BINDING_INVALID");
+  if(expectedContract!==null)system=[system,"The caller supplied an exact applicable requirement in task.contract. Copy that entire contract verbatim into contract_mismatch.expected if a mismatch is supported. Do not shorten or paraphrase it. If no mismatch exists, return null. Resolve unknowns from the actual requirement and source."].join("\n");
   if(requireSourceRead&&(role!=="code_scout"||!toolRuntime))throw new Error("CODE_SCOUT_SOURCE_TOOL_REQUIRED");
   if(!toolRuntime){
     if(registeredEvidence.length)throw new Error("ROLE_REGISTERED_EVIDENCE_CONTEXT_UNAVAILABLE");
@@ -257,7 +259,12 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
         if(finalRound&&diagnosisStatus)round--;
         continue;
       }
-      if(requireSourceRead&&!scoutSourceProof(validated,observations)){
+      if(requireSourceRead&&expectedContract!==null&&validated.contract_mismatch&&validated.contract_mismatch.expected!==expectedContract){
+        if(finalRound)throw new Error("CODE_SCOUT_CONTRACT_QUOTE_REQUIRED");
+        claimRepairFeedback="CODE_SCOUT_CONTRACT_QUOTE_REQUIRED: Copy the exact complete task.contract into contract_mismatch.expected. Reassess unsupported unknowns using the existing requirement and source observations. Do not repeat completed reads.";
+        continue;
+      }
+      if(requireSourceRead&&!scoutSourceProof(validated,observations,expectedContract)){
         if(finalRound)throw new Error("CODE_SCOUT_SOURCE_PROOF_REQUIRED");
         claimRepairFeedback="CODE_SCOUT_SOURCE_PROOF_REQUIRED: The final answer has no matching actual source.read evidence or exact observed quote. Request the missing source through the existing tool, then return the complete result; never invent an observation.";
         continue;
