@@ -752,7 +752,7 @@ test("personal reviewer output boundary continues the same durable work item rat
    if(opts.outputEnvelope!=="ROLE_WORK_ITEM_V1"){calls.push("limit");throw Object.assign(Error("COMMAND_GATE_INCOMPLETE_RESPONSE"),{code:"COMMAND_GATE_INCOMPLETE_RESPONSE",meta:{completion_kind:"OUTPUT_LIMIT"}});}
    const input=JSON.parse(opts.user);
    assert.match(JSON.stringify(input),/original_user/);
-   if(!calls.includes("continue")){calls.push("continue");return{content:JSON.stringify({status:"CONTINUE",progress:{evidence_refs:[],remaining_work:"Finish review",findings:["Inspected source"]}})};}
+   if(!calls.includes("continue")){calls.push("continue");return{content:JSON.stringify({status:"CONTINUE",progress:{evidence_refs:[],remaining_work:"Finish review",completed_claims:[{type:"UNKNOWN",statement:"Inspected source report lacks sufficient evidence"}]}})};}
    calls.push("complete");assert.match(JSON.stringify(input),/Inspected source/);
    return{content:JSON.stringify({status:"COMPLETE",result:{verdict:"INSUFFICIENT_EVIDENCE",decision:"INSUFFICIENT_EVIDENCE",claims:[]}})};
  }};
@@ -770,5 +770,5 @@ test("personal reviewer output boundary continues the same durable work item rat
  const refs=authority.loadDurable(accepted.run_id).manifest.workflow_input_refs;
  assert.equal(Object.keys(refs).filter(k=>k.startsWith("role_limit_")).length,1);
  const work=Object.entries(refs).find(([k])=>k.startsWith("role_work_item_"));assert.ok(work);
- const saved=authority.readDurableRecord(work[1]);assert.equal(saved.steps,2);assert.equal(saved.status,"COMPLETE");
+ const saved=authority.readDurableRecord(work[1]);assert.equal(saved.steps,2);assert.equal(saved.status,"COMPLETE");assert.deepEqual(saved.result.claims,[{type:"UNKNOWN",statement:"Inspected source report lacks sufficient evidence"}]);
 });

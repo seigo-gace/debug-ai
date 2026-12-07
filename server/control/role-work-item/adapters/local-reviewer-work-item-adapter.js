@@ -10,6 +10,7 @@ function uniqueClaims(claims){
   const seen=new Set();return claims.filter(c=>{const k=stableStringify(c);if(seen.has(k))return false;seen.add(k);return true;});
 }
 function validatedClaims(claims,ids){
+  if(!Array.isArray(claims)||claims.some(c=>!c||typeof c.statement!=="string"||!c.statement.trim()))throw new ContinuationError("REVIEW_CLAIM_STATEMENT_REQUIRED");
   return parseAndValidateRoleOutput("local_reviewer",{verdict:"UNKNOWN",decision:"CONTINUE",claims},{availableEvidenceIds:ids,strictEvidenceRefs:true,roleSemantics:"enforce"}).claims;
 }
 function makeReviewerContinuationInvoke(invoke,ids){
@@ -26,7 +27,7 @@ function makeReviewerContinuationInvoke(invoke,ids){
     const prior=ctx.previousProgress?.completed_claims??[];
     if(output?.status==="CONTINUE"){
       const progress=output.progress;
-      if(!progress||!Array.isArray(progress.completed_claims))throw new ContinuationError("REVIEW_PROGRESS_CLAIMS_REQUIRED");
+      if(!progress||!Array.isArray(progress.completed_claims)||!Array.isArray(progress.evidence_refs))throw new ContinuationError("REVIEW_PROGRESS_CLAIMS_REQUIRED");
       const claims=validatedClaims(progress.completed_claims,ids);
       const all=uniqueClaims([...validatedClaims(prior,ids),...claims]);
       if(all.length<=prior.length)throw new ContinuationError("NO_SEMANTIC_PROGRESS");
