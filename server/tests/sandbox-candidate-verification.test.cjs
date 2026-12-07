@@ -344,7 +344,9 @@ test("same failed change is rejected before persistence and corrected before act
   const dir=path.join(jobs,"jobs",jobId),request=JSON.parse(fs.readFileSync(path.join(dir,"request.json")));requests.push(request.action);
   const args=request.action==="package.test"?["--test","value.test.cjs"]:["--check","value.js"];
   const proc=cp.spawnSync(process.execPath,args,{cwd:path.join(dir,"repo"),encoding:"utf8",timeout:15000});
-  return {schema:"debugai.sandbox-result/v1",job_id:jobId,action:request.action,pass:proc.status===0,code:proc.status??1,stdout:proc.stdout||"",stderr:proc.stderr||"",snapshot:request.source_snapshot,candidate_snapshot:request.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED"};
+  // This injected sidecar response exercises the admitted evidence contract.
+  // The Node subprocess is real; production Landlock/seccomp isolation is tested separately.
+  return {schema:"debugai.sandbox-result/v1",job_id:jobId,action:request.action,pass:proc.status===0,code:proc.status??1,timed_out:proc.error?.code==="ETIMEDOUT",stdout:proc.stdout||"",stderr:proc.stderr||"",snapshot:request.source_snapshot,candidate_snapshot:request.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED",isolation:{backend:"sidecar+landlock+seccomp"}};
  }});
  const evidence={write:(run,type,payload)=>records.push({type,payload}),list:(_run,{types})=>records.filter(x=>types.includes(x.type))};
  const wf=createWorkflow({patchService:service,runtimeEvidence:evidence,sandboxVerification:lane,aiCore:{call:async(role,input)=>{
