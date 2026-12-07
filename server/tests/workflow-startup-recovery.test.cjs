@@ -647,3 +647,10 @@ test("explicit personal missing-review recovery reuses same run and prior eviden
  assert.equal(live.manifest.policy_refs.personal_missing_review_recovery.previous_final_ref,old.path);assert.equal(authority.listRunIds().length,1);
  await assert.rejects(w.resumeAnalysis({runId,recovery:{...recovery,expected_generation:live.state.generation}}),/PERSONAL_REVIEW_RECOVERY_STATE_MISMATCH/);
 });
+
+test("chat candidate receipt cannot promote a rejected or unsettled candidate merely because sandbox checks are green",()=>{
+ const {chatCandidateReceiptStatus}=require("../workflow.js");
+ assert.equal(chatCandidateReceiptStatus("WAITING_APPROVAL","FINAL_VALID"),"WAITING_APPROVAL");
+ for(const state of ["ESCALATION_REQUIRED","RESOLVING","FAILED",null])assert.equal(chatCandidateReceiptStatus(state,"FINAL_VALID"),"CANDIDATE_NOT_QUALIFIED");
+ assert.equal(chatCandidateReceiptStatus("WAITING_APPROVAL","FINAL_INVALID"),"CANDIDATE_NOT_QUALIFIED");
+});

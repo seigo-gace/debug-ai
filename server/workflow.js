@@ -13,6 +13,7 @@ const {localDiagnosisAdmission,acceptedLocalDiagnosisDispositions}=require("./co
 const {getRoleModule}=require("./role-modules/index.js");
 const {normalizeExecutionProfile,executionModelForRole,personalRoleModelForPlan}=require("./roles.js");
 const {createCommandModule}=require("./command-module/index.js");
+const {declaredCandidatePaths}=require("./command-module/work-graph.js");
 const {parseAndValidateRoleOutput,createRoleProgressEvaluator}=require("./control/role-output-validator.js");
 const {getRoleRuntimeBudget}=require("./control/role-runtime-budgets.js");
 const {registerEvidenceList,evidenceIds,registrySummary}=require("./control/evidence-registry.js");
@@ -43,6 +44,12 @@ const {runModelAbBenchmark,qualifyVariantForRuntime}=require("./control/model-ab
 const CAUSAL_SCOUT_OUTPUT_POLICY="Causal Scout. Return JSON only. Final output requires a top-level claims array. Every claims[] item requires type and statement. FACT and INFERENCE each require a nonempty evidence_refs array of actual registered evidence IDs supporting that statement. If support is absent, use UNKNOWN and describe the missing observation; never invent an ID or present an unsupported observation as FACT. Causal candidates must use type HYPOTHESIS and a concrete falsification_condition; cite only registered evidence_refs when available. A falsification condition must name an observation that contradicts the hypothesis, rather than one that supports it. Keep proposed observations within existing read-only tools and security restrictions; never propose relaxing seccomp or other safety controls. Use type UNKNOWN for unresolved evidence gaps instead of inventing a cause, and retain rejected hypotheses with their counter_evidence_refs. An empty claims array is valid when no supported candidate or material unknown remains. Never emit confirmed_root_cause or patch/apply/deploy operations. Tool-request rounds use the existing tool_requests protocol; the claims requirement applies to final output.";
 
 const MAX_AUTOMATIC_REFIX_ATTEMPTS=2;
+
+// A green sandbox is necessary but not sufficient: independent review may
+// have rejected the candidate, and recovery must retain the authority state.
+function chatCandidateReceiptStatus(state,verification){
+  return state==="WAITING_APPROVAL"&&verification==="FINAL_VALID"?"WAITING_APPROVAL":"CANDIDATE_NOT_QUALIFIED";
+}
 
 // Persist only the validator's fixed vocabulary and numeric claim indexes.
 // Never retain arbitrary model text, evidence content, or upstream bodies.
@@ -1282,7 +1289,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(final?.payload?.analysis?.state!=="HYPOTHESIS_APPROVED")return null;
     return {state,manifest,input,final};
   }
-  function chatPatchScope(runId,analysis,repo){
+  function chatPatchScope(runId,analysis,repo,decision){
     const context=loadStageRef(runId,"research_context")?.payload||{};
     const diagnosis=loadStageRef(runId,"diagnosis")?.payload||{};
     const source=new Map();
@@ -1300,12 +1307,14 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     }
     let proposed=[...new Set((analysis.scouts||[]).flatMap(s=>Array.isArray(s?.relevant_files)?s.relevant_files:[]))];
     const excluded=new Set((analysis.scouts||[]).flatMap(s=>Array.isArray(s?.excluded_files)?s.excluded_files:[]));
+    const declared=declaredCandidatePaths(decision);
+    if(declared)proposed=proposed.filter(rel=>declared.includes(rel));
     // An empty Scout proposal cannot authorize a checkout-wide change.
     // Recover only a single explicitly named existing source whose initial
     // bytes are cited by the reviewed active diagnosis. All existing path,
     // snapshot, candidate, Sandbox and approval checks still apply.
     if(!proposed.length){
-      const named=[...new Set(String(analysis.requirement_input?.raw_request||"").match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php)\b/g)||[])];
+      const named=[...new Set(String(analysis.requirement_input?.raw_request||"").match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php)\b/g)||[])].filter(rel=>!declared||declared.includes(rel));
       const active=(analysis.diagnosis?.hypotheses||[]).filter(h=>h?.status==="HYPOTHESIS");
       if(named.length===1&&active.length===1){
         const rel=named[0],refs=new Set(active[0].evidence_refs||[]);
@@ -1356,7 +1365,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
             contentHash([...candidate.requirement_binding.payload.paths].sort())!==contentHash([...intent.selected_paths].sort()))
             throw new Error("CHAT_PATCH_RECOVERY_BINDING_MISMATCH");
           return saveChatPatchRecord(runId,"chat_patch_result",{intent_digest:pending.record.payload_digest,
-            status:proof.status==="FINAL_VALID"?"WAITING_APPROVAL":"CANDIDATE_NOT_QUALIFIED",
+            status:chatCandidateReceiptStatus(authority.load(runId).state,proof.status),
             candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,verification_status:proof.status,
             recovered:true,patch_applied:false});
         }
@@ -1364,7 +1373,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       }
       if(authority.load(runId).state!=="RESOLVING")return {status:"PATCH_STATE_NOT_ADMITTED",patch_applied:false};
       let scope;
-      try{scope=chatPatchScope(runId,analysis,repo);}catch(error){
+      try{scope=chatPatchScope(runId,analysis,repo,input.payload.command_plan?.candidate);}catch(error){
         return saveChatPatchRecord(runId,"chat_patch_result",{status:String(error?.message||"CHAT_PATCH_SOURCE_SCOPE_UNRESOLVED").split(":")[0],patch_applied:false});
       }
       if(!patchService||!sandboxVerification)return {status:"CHAT_PATCH_EXECUTION_NOT_CONNECTED",patch_applied:false};
@@ -1377,7 +1386,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         contentHash(out.candidate.requirement_binding?.payload?.precondition_hashes)!==contentHash(scope.source_hashes)||
         out.candidate.preconditions.some(p=>!scope.paths.includes(p.path)||(p.exists?scope.source_hashes[p.path]!==p.sha256:!scope.absent_paths.includes(p.path))))throw new Error("CHAT_PATCH_RECEIPT_INVALID");
       return saveChatPatchRecord(runId,"chat_patch_result",{intent_digest:intent.record.payload_digest,
-        status:out.candidate_verification?.status==="FINAL_VALID"?"WAITING_APPROVAL":"CANDIDATE_NOT_QUALIFIED",
+        status:chatCandidateReceiptStatus(out.state,out.candidate_verification?.status),
         candidate_id:out.candidate.id,candidate_hash:out.candidate.candidate_hash,
         verification_status:out.candidate_verification?.status||"NOT_VERIFIED",recovered:false,patch_applied:false});
     })();
@@ -2176,4 +2185,4 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   async function searchKnowledge(query,opts={}){if(!tgserver)throw new Error("TGSERVER_ADAPTER_REQUIRED");return tgserver.search(query,opts);}
   return{commandModuleStatus:commandModule.status,evaluateCommandModule:commandModule.evaluate,collectPlanningEvidence,continueRoleTask,continueDiagnoserTask,runAnalysis,startAnalysis,findChatAnalysis,resumeAnalysis,recoverStartup,processPendingAutoTeaching,pendingAutoTeachingCount,patchCandidate,continueChatPatch,chatPatchPreview,approveChatPatch,startCodegenBenchmark,codegenBenchmarkStatus,startInvestigationBenchmark,investigationBenchmarkStatus,startModelAbBenchmark,modelAbBenchmarkStatus,approveAndVerify,verifyReadOnly,status,inspect,promote,searchKnowledge};
 }
-module.exports={candidateContractReviewStatus,claimValidationFailure,matchingScoutRefreshPin,observedAssertionFields,hypothesisFeedback,activeHypothesisMaterial,boundedHypothesisFeedback,createWorkflow,parseJson,roleOutput,toolEvidenceRecords,toolAudit,pickDiagnosisStatement,publicLocalEvidence,publicHypothesisReviewEvidence,makePublicHypothesisReviewPayload,addBoundedTestDependencyEvidence,dapFailureChecks,activeDapHint,dapHintProtocol,reviewStreamEvidence,reviewableVerificationCheck,failedCandidateEvidence,evidencePromptView,canonicalToolEvidence,downstreamToolEvidenceView,causalEvidencePromptView,codeScoutEvidencePromptView,localEvidenceProjectionShadow,repositorySnapshotId};
+module.exports={chatCandidateReceiptStatus,candidateContractReviewStatus,claimValidationFailure,matchingScoutRefreshPin,observedAssertionFields,hypothesisFeedback,activeHypothesisMaterial,boundedHypothesisFeedback,createWorkflow,parseJson,roleOutput,toolEvidenceRecords,toolAudit,pickDiagnosisStatement,publicLocalEvidence,publicHypothesisReviewEvidence,makePublicHypothesisReviewPayload,addBoundedTestDependencyEvidence,dapFailureChecks,activeDapHint,dapHintProtocol,reviewStreamEvidence,reviewableVerificationCheck,failedCandidateEvidence,evidencePromptView,canonicalToolEvidence,downstreamToolEvidenceView,causalEvidencePromptView,codeScoutEvidencePromptView,localEvidenceProjectionShadow,repositorySnapshotId};

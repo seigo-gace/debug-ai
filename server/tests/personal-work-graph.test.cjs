@@ -31,3 +31,12 @@ test("existing standalone test verification accepts tool execution but never rou
   assert.equal(selectResearchRoles(plan([verification,{...graph[2]}]),opts),null);
   assert.equal(selectResearchRoles(plan([graph[0],verification]),opts),null);
 });
+
+test("candidate paths constrain write proposals without inventing scope for legacy or unresolved plans",()=>{
+  const {declaredCandidatePaths}=require("../command-module/work-graph.js");
+  const decision=work_graph=>({model_selection:{work_graph}});
+  assert.deepEqual(declaredCandidatePaths(decision([graph[0],{...graph[2],paths:["src/core.cjs"]}])),["src/core.cjs"]);
+  assert.equal(declaredCandidatePaths(decision([{...graph[2],paths:[]}])),null);
+  assert.equal(declaredCandidatePaths({model_selection:{roles}}),null);
+  assert.equal(declaredCandidatePaths(decision([graph[0]])),null);
+});

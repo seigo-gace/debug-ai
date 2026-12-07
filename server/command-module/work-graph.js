@@ -35,4 +35,9 @@ function permitsReadOnlyVerification(decision){
   const graph=decision?.model_selection?.work_graph;
   return graph===undefined||(graph.some(t=>t.kind==="verification")&&graph.every(t=>t.kind==="verification"&&["tool","local_reviewer"].includes(t.role)||t.kind==="review"&&t.role==="local_reviewer"));
 }
-module.exports={validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification};
+// A fully specified candidate scope constrains writes, but is never source evidence.
+function declaredCandidatePaths(decision){
+  const tasks=decision?.model_selection?.work_graph?.filter(t=>t.kind==="candidate")||[];
+  return tasks.length&&tasks.every(t=>t.paths.length)?[...new Set(tasks.flatMap(t=>t.paths))]:null;
+}
+module.exports={validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths};
