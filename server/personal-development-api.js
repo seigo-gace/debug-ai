@@ -23,7 +23,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     return {repo,request,rawRequest:input.request,origin,id:input.request_id,key:hash(origin)};
   }
   function bind(task,claim=false){return authority.bindPersonalDevelopmentRequest({requestId:task.id,repo:task.repo,rawRequest:task.rawRequest,claim});}
-  function receipt(task,found){return {schema:"debugai.personal-development/v1",request_id:task.id,state:found.state??"ACCEPTED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:false};}
+  function receipt(task,found){return {schema:"debugai.personal-development/v1",request_id:task.id,state:found.state??"ACCEPTED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:found.state==="COMPLETE"&&found.chat_execution?.patch_continuation?.mission_complete===true};}
   function capabilities(){return {schema:"debugai.personal-development-capabilities/v1",profile:"PERSONAL_DEVELOPMENT",planner:PERSONAL_PLANNER,models:Object.keys(PERSONAL_MODEL_IDS),roles:ROLE_EXECUTION_PROFILES.PERSONAL_DEVELOPMENT,transport:"local_api",external_teacher:false,continuation:"existing_run_authority",patch_apply:"existing_approval_required"};}
   async function lookup(input){
     const task=normalize(input);bind(task);const found=await workflow.findChatAnalysis(task.origin);

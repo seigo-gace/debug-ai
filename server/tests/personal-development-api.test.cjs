@@ -56,11 +56,26 @@ test("same UUID start reads current accepted status rather than stale planning r
  assert.deepEqual(starts.map(x=>x.state),["PLANNING","PLANNING"]);
  release();await new Promise(resolve=>setImmediate(resolve));
  const found=workflow.findChatAnalysis;
- workflow.findChatAnalysis=origin=>{const value=found(origin);return value?{...value,state:"AWAITING_APPROVAL"}:null;};
- assert.equal((await api.lookup(input)).state,"AWAITING_APPROVAL");
+ workflow.findChatAnalysis=origin=>{const value=found(origin);return value?{...value,state:"WAITING_APPROVAL"}:null;};
+ assert.equal((await api.lookup(input)).state,"WAITING_APPROVAL");
  const retry=await api.start(input);
- assert.equal(retry.state,"AWAITING_APPROVAL");
+ assert.equal(retry.state,"WAITING_APPROVAL");
  assert.equal(retry.run_id,"run_a");
  assert.equal(retry.complete,false);
+ assert.equal(calls.length,1);
+});
+
+test("completion receipt requires existing strict mission completion evidence",async()=>{
+ const {api,calls,release,workflow}=fixture();
+ await api.start(input);release();await new Promise(resolve=>setImmediate(resolve));
+ const find=workflow.findChatAnalysis;let state="COMPLETE",proof=false;
+ workflow.findChatAnalysis=origin=>{const run=find(origin);return run?{...run,state,chat_execution:{patch_continuation:{mission_complete:proof}}}:null;};
+ assert.equal((await api.lookup(input)).complete,false);
+ assert.equal((await api.start(input)).complete,false);
+ proof=true;
+ assert.equal((await api.lookup(input)).complete,true);
+ assert.equal((await api.start(input)).complete,true);
+ state="WAITING_APPROVAL";
+ assert.equal((await api.start(input)).complete,false);
  assert.equal(calls.length,1);
 });
