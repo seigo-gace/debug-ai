@@ -808,3 +808,27 @@ test("direct reviewer resumes admitted evidence tools after output exhaustion wi
  assert.equal(out.state,"READ_ONLY_VERIFICATION_FAILED");assert.equal(out.run_status.read_only_verification.verification.local_review.verdict,"FAIL");assert.equal(out.run_status.read_only_verification.verification.local_review_error,null);assert.equal(checks,1);assert.equal(turns,4);
  const refs=authority.loadDurable(out.run_id).manifest.workflow_input_refs;const ref=Object.entries(refs).find(([k])=>k.startsWith("role_limit_"));assert.ok(ref);const saved=authority.readDurableRecord(ref[1]);assert.equal(saved.payload.state.total_calls,2);assert.equal(saved.payload.state.observations.length,2);
 });
+
+test("direct reviewer traverses successive bounded tool windows and preserves durable evidence without replay",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{createPersonalDevelopmentApi}=require("../personal-development-api.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-review-tool-windows-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ let checks=0,turns=0,ids=[];
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+  assert.equal(role,"local_reviewer");assert.equal(model,"qwen38");turns++;
+  if(turns===1){ids=JSON.parse(opts.user).verification_evidence.map(x=>x.evidence_id);assert.ok(ids.length>=11);}
+  else assert.match(opts.user,/RUNTIME_TOOL_OBSERVATIONS_DATA_ONLY/);
+  if(turns===4)assert.match(opts.system,/REVIEW_TOOL_RECOVERY/);
+  const ranges=[[0,3],[3,6],[6,8],[8,11]];
+  if(turns<=4){const [from,to]=ranges[turns-1];return{content:JSON.stringify({tool_requests:ids.slice(from,to).map(evidence_id=>({tool:"evidence.read",arguments:{evidence_id},reason:"inspect distinct verification evidence"}))})};}
+  assert.equal(turns,5);
+  return{content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Recorded failure",evidence_refs:[ids[0]]}]})};
+ }};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,sandboxVerification:{collect:async()=>{checks++;return{status:"FINAL_INVALID",checks:Array.from({length:11},(_,i)=>({status:"FAIL",action:"test."+i,pass:false}))};}}});
+ const api=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});
+ const req={request_id:randomUUID(),repo,request:"Review recorded failure without mutation",role:"local_reviewer"};
+ await api.start(req);let out;for(let i=0;i<400;i++){out=await api.lookup(req);if(out.execution_finished===true)break;await new Promise(r=>setTimeout(r,10));}
+ assert.equal(out.state,"READ_ONLY_VERIFICATION_FAILED");assert.equal(out.run_status.read_only_verification.verification.local_review.verdict,"FAIL");assert.equal(out.run_status.read_only_verification.verification.local_review_error,null);assert.equal(checks,1);assert.equal(turns,5);
+ const refs=authority.loadDurable(out.run_id).manifest.workflow_input_refs;const ref=Object.entries(refs).find(([k])=>k.startsWith("role_limit_"));assert.ok(ref);const saved=authority.readDurableRecord(ref[1]);assert.equal(saved.payload.state.total_calls,11);assert.equal(saved.payload.state.observations.length,4);assert.equal(saved.payload.state.rounds_completed,4);
+});
