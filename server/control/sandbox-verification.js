@@ -82,6 +82,7 @@ function createSandboxVerificationLane({jobRoot=process.env.DEBUG_AI_SANDBOX_JOB
       if(result?.schema!=="debugai.sandbox-result/v1"||result.job_id!==job.job_id||result.action!==check.action||
         result.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||
         result.isolation?.backend!=="sidecar+landlock+seccomp"||result.candidate_snapshot||
+        !Number.isInteger(result.code)||typeof result.timed_out!=="boolean"||result.pass!==(result.code===0&&!result.timed_out)||
         assertSnapshotManifest(result.snapshot?.manifest).digest!==expected.digest)
         throw new Error("SANDBOX_READ_ONLY_RESULT_BINDING_INVALID");
       if(sourceDigest!==null&&sourceDigest!==expected.digest)
