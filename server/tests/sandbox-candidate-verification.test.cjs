@@ -15,7 +15,7 @@ test("candidate verification stages actual edited code; baseline success cannot 
  const lane=createSandboxVerificationLane({jobRoot:path.join(f.root,"jobs"),wait:async({jobId})=>{
   const dir=path.join(f.root,"jobs","jobs",jobId),request=JSON.parse(fs.readFileSync(path.join(dir,"request.json")));requests.push(request);
   assert.equal(fs.readFileSync(path.join(dir,"repo/value.js"),"utf8"),"module.exports=2;\n");
-  return{schema:"debugai.sandbox-result/v1",job_id:jobId,action:request.action,pass:request.action!=="package.test",code:request.action==="package.test"?1:0,snapshot:request.source_snapshot,candidate_snapshot:request.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED"};
+  return{schema:"debugai.sandbox-result/v1",job_id:jobId,action:request.action,pass:request.action!=="package.test",code:request.action==="package.test"?1:0,snapshot:request.source_snapshot,candidate_snapshot:request.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED",snapshot_qualification:"MATERIALIZED_ENTRIES_MATCH",timed_out:false,isolation:{backend:"sidecar+landlock+seccomp"}};
  }});
  const result=await lane.collectCandidate(f.candidate);
  assert.equal(result.status,"FINAL_INVALID");assert.equal(result.checks.length,4);assert.equal(result.checks[2].status,"FAIL");
@@ -62,7 +62,7 @@ test("holdout preserves source edits beside unchanged configs and ordinary confi
  const candidate=patch.preparePatchCandidate({repo:f.repo,selectedPaths:["configuration.js"],task:"ordinary source edit",requestHash:"1".repeat(64),stage:"debug",result:{operations:[{type:"replace",path:"configuration.js",old:"module.exports=1;",new:"module.exports=2;"}]}});
  const lane=createSandboxVerificationLane({jobRoot:path.join(f.root,"jobs"),wait:async({jobId})=>{
   const request=JSON.parse(fs.readFileSync(path.join(f.root,"jobs","jobs",jobId,"request.json")));
-  return{schema:"debugai.sandbox-result/v1",job_id:jobId,action:request.action,pass:true,code:0,snapshot:request.source_snapshot,candidate_snapshot:request.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED"};
+  return{schema:"debugai.sandbox-result/v1",job_id:jobId,action:request.action,pass:true,code:0,snapshot:request.source_snapshot,candidate_snapshot:request.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED",snapshot_qualification:"MATERIALIZED_ENTRIES_MATCH",timed_out:false,isolation:{backend:"sidecar+landlock+seccomp"}};
  }});
  const result=await lane.collectCandidate(candidate);assert.equal(result.status,"FINAL_VALID");assert.equal(result.checks.length,4);assert.equal(result.semantic_verification,"UNKNOWN");
 });
@@ -93,7 +93,7 @@ test("ordinary application edits beside unchanged package-manager locks are stil
  for(const file of ["pnpm-lock.yaml",".npmrc","bunfig.toml"])fs.writeFileSync(path.join(f.repo,file),"untouched\\n");
  const lane=createSandboxVerificationLane({jobRoot:path.join(f.root,"jobs"),wait:async({jobId})=>{
   const request=JSON.parse(fs.readFileSync(path.join(f.root,"jobs","jobs",jobId,"request.json")));
-  return{schema:"debugai.sandbox-result/v1",job_id:jobId,action:request.action,pass:true,code:0,snapshot:request.source_snapshot,candidate_snapshot:request.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED"};
+  return{schema:"debugai.sandbox-result/v1",job_id:jobId,action:request.action,pass:true,code:0,snapshot:request.source_snapshot,candidate_snapshot:request.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED",snapshot_qualification:"MATERIALIZED_ENTRIES_MATCH",timed_out:false,isolation:{backend:"sidecar+landlock+seccomp"}};
  }});
  const result=await lane.collectCandidate(f.candidate);
  assert.equal(result.status,"FINAL_VALID");assert.equal(result.checks.length,4);
@@ -104,7 +104,7 @@ test("independent unedited source drift during check invalidates otherwise bound
  const f=fixture(t),lane=createSandboxVerificationLane({jobRoot:path.join(f.root,"jobs"),wait:async({jobId})=>{
   const request=JSON.parse(fs.readFileSync(path.join(f.root,"jobs","jobs",jobId,"request.json")));
   fs.writeFileSync(path.join(f.repo,"unrelated.js"),"module.exports=7;\n");
-  return{schema:"debugai.sandbox-result/v1",job_id:jobId,action:request.action,pass:true,code:0,snapshot:request.source_snapshot,candidate_snapshot:request.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED"};
+  return{schema:"debugai.sandbox-result/v1",job_id:jobId,action:request.action,pass:true,code:0,snapshot:request.source_snapshot,candidate_snapshot:request.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED",snapshot_qualification:"MATERIALIZED_ENTRIES_MATCH",timed_out:false,isolation:{backend:"sidecar+landlock+seccomp"}};
  }});
  await assert.rejects(()=>lane.collectCandidate(f.candidate),/SOURCE_CHANGED_DURING_CHECK/);
 });
@@ -194,7 +194,7 @@ test("real last-element defect candidate remains failing until a repaired candid
      assert.match(required,/items\.length-1|items\.length/);
      assert.equal(fs.existsSync(path.join(staged,"count.test.cjs")),true);
    }
-   return{schema:"debugai.sandbox-result/v1",job_id:jobId,action:request.action,pass:proc.status===0,code:proc.status??1,stdout:proc.stdout||"",stderr:proc.stderr||"",snapshot:request.source_snapshot,candidate_snapshot:request.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED"};
+   return{schema:"debugai.sandbox-result/v1",job_id:jobId,action:request.action,pass:proc.status===0,code:proc.status??1,stdout:proc.stdout||"",stderr:proc.stderr||"",snapshot:request.source_snapshot,candidate_snapshot:request.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED",snapshot_qualification:"MATERIALIZED_ENTRIES_MATCH",timed_out:false,isolation:{backend:"sidecar+landlock+seccomp"}};
  }});
  const brokenCandidate=make(broken.replace("count=0","count=0 "));
  const failed=await lane.collectCandidate(brokenCandidate);
@@ -222,7 +222,7 @@ test("real last-element defect refix crosses PatchService and staged Sandbox wit
    const request=JSON.parse(fs.readFileSync(path.join(jobs,"jobs",jobId,"request.json"))),staged=path.join(jobs,"jobs",jobId,"repo");
    const args=request.action==="package.test"?["-e","const a=require('node:assert/strict'),f=require('./count.js').countActive;a.equal(f([]),0);a.equal(f([true]),1);a.equal(f([false,true]),1);a.equal(f([true,true]),2);a.equal(f([1,true]),1);"]:["--check","count.js"];
    const proc=cp.spawnSync(process.execPath,args,{cwd:staged,encoding:"utf8",timeout:15000});
-   return{schema:"debugai.sandbox-result/v1",job_id:jobId,action:request.action,pass:proc.status===0,code:proc.status??1,stdout:proc.stdout||"",stderr:proc.stderr||"",snapshot:request.source_snapshot,candidate_snapshot:request.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED"};
+   return{schema:"debugai.sandbox-result/v1",job_id:jobId,action:request.action,pass:proc.status===0,code:proc.status??1,stdout:proc.stdout||"",stderr:proc.stderr||"",snapshot:request.source_snapshot,candidate_snapshot:request.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED",snapshot_qualification:"MATERIALIZED_ENTRIES_MATCH",timed_out:false,isolation:{backend:"sidecar+landlock+seccomp"}};
  }});
  const evidence={write(_run,type,payload){records.push({type,payload});},list(_run,{types}={}){return records.filter(x=>!types||types.includes(x.type)).map(x=>({type:x.type,payload:x.payload}));}};
  const workflow=createWorkflow({patchService:new PatchService({runtimeRoot:path.join(root,"runtime")}),runtimeEvidence:evidence,sandboxVerification,externalReview:{hypothesis:async()=>({provider:"fixture-only",json:{verdict:"PASS"}})},aiCore:{async call(role){
@@ -254,7 +254,7 @@ test("failed candidate syntax prerequisite records unexecuted checks instead of 
  const f=fixture(t),requests=[];
  const lane=createSandboxVerificationLane({jobRoot:path.join(f.root,"jobs"),wait:async({jobId})=>{
   const request=JSON.parse(fs.readFileSync(path.join(f.root,"jobs","jobs",jobId,"request.json")));requests.push(request);
-  return {schema:"debugai.sandbox-result/v1",job_id:jobId,action:request.action,pass:false,code:1,snapshot:request.source_snapshot,candidate_snapshot:request.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED"};
+  return {schema:"debugai.sandbox-result/v1",job_id:jobId,action:request.action,pass:false,code:1,snapshot:request.source_snapshot,candidate_snapshot:request.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED",snapshot_qualification:"MATERIALIZED_ENTRIES_MATCH",timed_out:false,isolation:{backend:"sidecar+landlock+seccomp"}};
  }});
  const result=await lane.collectCandidate(f.candidate);
  assert.equal(result.status,"FINAL_INVALID");assert.deepEqual(requests.map(x=>x.action),["node.check"]);
@@ -346,7 +346,7 @@ test("same failed change is rejected before persistence and corrected before act
   const proc=cp.spawnSync(process.execPath,args,{cwd:path.join(dir,"repo"),encoding:"utf8",timeout:15000});
   // This injected sidecar response exercises the admitted evidence contract.
   // The Node subprocess is real; production Landlock/seccomp isolation is tested separately.
-  return {schema:"debugai.sandbox-result/v1",job_id:jobId,action:request.action,pass:proc.status===0,code:proc.status??1,timed_out:proc.error?.code==="ETIMEDOUT",stdout:proc.stdout||"",stderr:proc.stderr||"",snapshot:request.source_snapshot,candidate_snapshot:request.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED",isolation:{backend:"sidecar+landlock+seccomp"}};
+  return {schema:"debugai.sandbox-result/v1",job_id:jobId,action:request.action,pass:proc.status===0,code:proc.status??1,timed_out:proc.error?.code==="ETIMEDOUT",stdout:proc.stdout||"",stderr:proc.stderr||"",snapshot:request.source_snapshot,candidate_snapshot:request.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED",snapshot_qualification:"MATERIALIZED_ENTRIES_MATCH",isolation:{backend:"sidecar+landlock+seccomp"}};
  }});
  const evidence={write:(run,type,payload)=>records.push({type,payload}),list:(_run,{types})=>records.filter(x=>types.includes(x.type))};
  const wf=createWorkflow({patchService:service,runtimeEvidence:evidence,sandboxVerification:lane,aiCore:{call:async(role,input)=>{
