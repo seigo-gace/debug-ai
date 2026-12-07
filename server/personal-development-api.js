@@ -16,13 +16,14 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
   const outcomes=new Map();
   function remember(key,value){if(value.run_id===null)authority.personalDevelopmentOutcome(value.request_id,value);outcomes.set(key,value);while(outcomes.size>128)outcomes.delete(outcomes.keys().next().value);}
   function normalize(input){
-    if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).some(k=>!["request_id","request","repo"].includes(k))||
-      typeof input.request_id!=="string"||!UUID.test(input.request_id)||typeof input.request!=="string"||!input.request.trim()||typeof input.repo!=="string"||!input.repo.trim())fail("PERSONAL_DEVELOPMENT_REQUEST_INVALID");
+    if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).some(k=>!["request_id","request","repo","role"].includes(k))||
+      (input.role!==undefined&&input.role!=="local_reviewer")||typeof input.request_id!=="string"||!UUID.test(input.request_id)||typeof input.request!=="string"||!input.request.trim()||typeof input.repo!=="string"||!input.repo.trim())fail("PERSONAL_DEVELOPMENT_REQUEST_INVALID");
     const repo=repoPolicy.assertRepo(input.repo),request=input.request.trim();
-    const origin={chat_id:input.request_id,turn_id:hash([repo,request]).slice(0,36)};
-    return {repo,request,rawRequest:input.request,origin,id:input.request_id,key:hash(origin)};
+    const role=input.role??null;
+    const origin={chat_id:input.request_id,turn_id:hash(role?[repo,request,role]:[repo,request]).slice(0,36)};
+    return {repo,request,rawRequest:input.request,role,origin,id:input.request_id,key:hash(origin)};
   }
-  function bind(task,claim=false){return authority.bindPersonalDevelopmentRequest({requestId:task.id,repo:task.repo,rawRequest:task.rawRequest,claim});}
+  function bind(task,claim=false){return authority.bindPersonalDevelopmentRequest({requestId:task.id,repo:task.repo,rawRequest:task.rawRequest,role:task.role,claim});}
   function receipt(task,found){
     // A completed read-only stage is not necessarily an accepted mission.
     // Preserve the authoritative state, expose the actual terminal result to
@@ -43,7 +44,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     }
     return {schema:"debugai.personal-development/v1",request_id:task.id,state:readOnlyOutcome??found.state??"ACCEPTED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete,...(readOnlyOutcome?{execution_finished:true,followup_required:!complete}:{})};
   }
-  function capabilities(){return {schema:"debugai.personal-development-capabilities/v1",profile:"PERSONAL_DEVELOPMENT",planner:PERSONAL_PLANNER,models:Object.keys(PERSONAL_MODEL_IDS),roles:ROLE_EXECUTION_PROFILES.PERSONAL_DEVELOPMENT,transport:"local_api",external_teacher:false,continuation:"existing_run_authority",patch_apply:"existing_approval_required"};}
+  function capabilities(){return {schema:"debugai.personal-development-capabilities/v1",profile:"PERSONAL_DEVELOPMENT",planner:PERSONAL_PLANNER,models:Object.keys(PERSONAL_MODEL_IDS),roles:ROLE_EXECUTION_PROFILES.PERSONAL_DEVELOPMENT,transport:"local_api",direct_roles:["local_reviewer"],external_teacher:false,continuation:"existing_run_authority",patch_apply:"existing_approval_required"};}
   async function lookup(input){
     const task=normalize(input);bind(task);const found=await workflow.findChatAnalysis(task.origin);
     return found?receipt(task,found):outcomes.get(task.key)??authority.personalDevelopmentOutcome(task.id)??{schema:"debugai.personal-development/v1",request_id:task.id,state:pending.has(task.key)?"PLANNING":"NO_ACCEPTED_RUN",run_id:null,complete:false};
@@ -65,6 +66,14 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
         const found=await workflow.findChatAnalysis(task.origin);
         if(found){remember(task.key,receipt(task,found));return;}
         const expectedRepositorySnapshotId=authority.assertPersonalDevelopmentRevision(binding);
+        if(task.role==="local_reviewer"){
+          // Explicit parent-selected read-only role, not a generated planner decision.
+          // The same admitted analysis workflow owns execution and recovery.
+          const candidate={disposition:"PLAN",expected_decision:"Explicit parent-selected independent read-only verification",action_plan:["Execute configured checks in the existing sandbox","Review actual results against the original request"],model_selection:{roles:["local_reviewer"],policy:"Explicit caller selection; no planner inference"},tool_selection:"Existing sandbox verification and read-only evidence tools",correction:"No mutation",verification:"Actual configured checks and independent evidence review",completion_criteria:"Return evidence-backed reviewer verdict without applying changes",evidence_refs:[],unknowns:[]};
+          const accepted=await workflow.startAnalysis({repo:task.repo,rawRequest:task.rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},{chatOrigin:task.origin,commandMode:"QWEN_ONLY",researchRoles:["local_reviewer"],commandPlan:{case_id:"chat_dev_"+hash(task.origin).slice(0,16),planning_deadline_at:null,candidate},expectedRepositorySnapshotId});
+          remember(task.key,{schema:"debugai.personal-development/v1",request_id:task.id,state:accepted.state,run_id:accepted.run_id,execution_profile:"PERSONAL_DEVELOPMENT",complete:false});
+          return;
+        }
         const result=await develop({aiCore,workflow,instruction:task.rawRequest,targetRepo:task.repo,chatOrigin:task.origin,commandMode:"QWEN_ONLY",deadlineAt:Date.now()+600000,collectHostEvidence:false,expectedRepositorySnapshotId});
         remember(task.key,{schema:"debugai.personal-development/v1",request_id:task.id,state:result.develop?.workflow_state??(result.develop?.state==="BLOCKED"?"PLANNING_FAILED_OR_UNCERTAIN":"PLAN_ONLY"),run_id:result.develop?.run_id??null,...(result.develop?.state==="BLOCKED"?{error_code:result.develop.reason||"PERSONAL_DEVELOPMENT_PLANNING_FAILED"}:{}),plan:result.content,development:result.develop,execution_profile:"PERSONAL_DEVELOPMENT",complete:false});
       }catch(error){

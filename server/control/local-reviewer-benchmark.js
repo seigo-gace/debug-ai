@@ -111,8 +111,30 @@ function assessReviewerQualification(measurement,{expectedVerdict,requiredEviden
   const decisionValid=normalized!=="PASS"||["DONE","HANDOFF"].includes(decision);
   return {qualified:measurement?.completed===true&&measurement?.contract?.validated===true&&normalized===expectedVerdict&&decisionValid&&missing.length===0,expected_verdict:expectedVerdict,observed_verdict:normalized,missing_evidence_ids:missing};
 }
+// Run the existing public/holdout corpus against both source variants. The actual exit status, not a synthetic green string, supplies the oracle.
+function executeCorpusReviewCases(caseId){
+  const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),{spawnSync}=require("node:child_process");
+  const {select,payload,writeNew}=require("../../scripts/real-debug-suite.cjs");const c=select(caseId),root=fs.mkdtempSync(path.join(os.tmpdir(),"r7-corpus-"));
+  try{return [false,true].map(reference=>{
+    const checks=[];
+    for(const holdout of [false,true]){
+      const dir=path.join(root,(reference?"reference":"candidate")+(holdout?"-holdout":"-public"));
+      writeNew(dir,payload(c,{reference,holdout}));
+      const started=performance.now(),run=spawnSync(process.execPath,["reproduce.cjs"],{cwd:dir,encoding:"utf8",timeout:30000});
+      if(run.error||!Number.isInteger(run.status))throw Error("REVIEW_CORPUS_EXECUTION_UNAVAILABLE");
+      checks.push({name:holdout?"independent holdout":"public reproduction",check_type:"UNIT",status:run.status===0?"PASS":"FAIL",reason:run.status===0?null:"ACTUAL_TEST_FAILURE",command:"node reproduce.cjs",code:run.status,exit_code:run.status,configured:true,executed:true,duration_ms:Math.round(performance.now()-started),stdout:run.stdout,stderr:run.stderr});
+    }
+    const invariants={pass:true,failures:[],checked_paths:Object.keys(reference?c.oracle.reference_files:c.files).length,checked_receipts:0};
+    const fixture={checks,invariants,gates:deterministicGateChecks(checks,invariants)};
+    const expectedVerdict=checks.every(x=>x.status==="PASS")?"PASS":"FAIL";
+    if((reference?"PASS":"FAIL")!==expectedVerdict)throw Error("REVIEW_CORPUS_ORACLE_MISMATCH");
+    return {case_id:caseId,fixture,expectedVerdict,requiredEvidenceIds:verificationRecords(fixture).slice(0,checks.length).filter((_,i)=>expectedVerdict==="PASS"||checks[i].status==="FAIL").map(x=>x.evidence_id)};
+  });}finally{fs.rmSync(root,{recursive:true,force:true});}
+}
 async function cli(){
   try{
+    const caseId=process.argv[2];
+    if(caseId){const aiCore=createAiCoreAdapter();if(aiCore.active_role_profile!=="PERSONAL_DEVELOPMENT")throw Error("REVIEW_PERSONAL_PROFILE_REQUIRED");const results=[];for(const c of executeCorpusReviewCases(caseId)){try{const measurement=await runLocalReviewerBenchmark({aiCore,fixture:c.fixture});results.push({case_id:c.case_id,measurement,qualification:assessReviewerQualification(measurement,c)});}catch(error){results.push({case_id:c.case_id,expected_verdict:c.expectedVerdict,error_code:String(error?.code||error?.message||error).split(":")[0],qualification:{qualified:false}});}}process.stdout.write(JSON.stringify(results,null,2)+"\n");if(!results.every(x=>x.qualification.qualified))process.exitCode=1;return;}
     const result=await runLocalReviewerBenchmark();
     process.stdout.write(`${JSON.stringify(result,null,2)}\n`);
   }catch(error){
@@ -123,4 +145,4 @@ async function cli(){
 }
 
 if(require.main===module)void cli();
-module.exports={SCHEMA,SYSTEM_PROMPT,benchmarkFixture,verificationRecords,summarizeReview,runLocalReviewerBenchmark,assessReviewerQualification};
+module.exports={SCHEMA,SYSTEM_PROMPT,benchmarkFixture,verificationRecords,summarizeReview,runLocalReviewerBenchmark,assessReviewerQualification,executeCorpusReviewCases};

@@ -8,7 +8,7 @@ function fixture(developOverride=null){
  const accepted=new Map(),bindings=new Map(),outcomes=new Map(),calls=[];let release;
  const gate=new Promise(resolve=>{release=resolve;});
  const workflow={findChatAnalysis:origin=>accepted.get(JSON.stringify(origin))??null};
- const authority={bindPersonalDevelopmentRequest({requestId,repo,rawRequest,claim}){const key=JSON.stringify([repo,rawRequest]),prior=bindings.get(requestId);if(prior&&prior.key!==key)throw Object.assign(Error("PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});if(claim&&!prior)bindings.set(requestId,{key,request_id:requestId,repo,request:rawRequest});return bindings.get(requestId)??null;},personalDevelopmentRequests:()=>[...bindings.values()].map(({key,...input})=>input),personalDevelopmentOutcome(id,value=null){if(value)outcomes.set(id,value);return outcomes.get(id)??null;},assertPersonalDevelopmentRevision:()=>"git_fixture"};
+ const authority={bindPersonalDevelopmentRequest({requestId,repo,rawRequest,role=null,claim}){const key=JSON.stringify([repo,rawRequest,role]),prior=bindings.get(requestId);if(prior&&prior.key!==key)throw Object.assign(Error("PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});if(claim&&!prior)bindings.set(requestId,{key,request_id:requestId,repo,request:rawRequest,...(role?{role}:{})});return bindings.get(requestId)??null;},personalDevelopmentRequests:()=>[...bindings.values()].map(({key,...input})=>input),personalDevelopmentOutcome(id,value=null){if(value)outcomes.set(id,value);return outcomes.get(id)??null;},assertPersonalDevelopmentRevision:()=>"git_fixture"};
  const makeApi=()=>createPersonalDevelopmentApi({authority,aiCore:{active_role_profile:"PERSONAL_DEVELOPMENT"},workflow,repoPolicy:{assertRepo:p=>{assert.equal(p,input.repo);return p}},develop:developOverride??(async args=>{calls.push(args);await gate;accepted.set(JSON.stringify(args.chatOrigin),{run_id:"run_a",state:"RUNNING"});return {content:"plan",develop:{run_id:"run_a",workflow_state:"RUNNING"}}})});
  return {api:makeApi(),calls,release,workflow,makeApi,authority};
 }
@@ -103,4 +103,13 @@ test("read-only test verdict is reported without granting mission or apply autho
  workflow.findChatAnalysis=origin=>{const run=find(origin);return run?{...run,state:"RESOLVING",durable:{job_status:"DONE",active_in_process:false},read_only_verification:{schema:"debugai.chat-read-only-verification/v1",run_id:run.run_id,verification:{schema:"debugai.verify-result/v1",verdict}}}:null;};
  assert.equal((await api.lookup(input)).state,"READ_ONLY_VERIFICATION_FAILED");
  verdict="PASS";const out=await api.lookup(input);assert.equal(out.state,"READ_ONLY_VERIFICATION_PASSED");assert.equal(out.complete,false);assert.equal(out.execution_finished,true);
+});
+
+test("explicit reviewer delegation never invokes the planner and retains UUID role binding",async()=>{
+ const {api,workflow,calls,makeApi,authority}=fixture();const direct={...input,role:"local_reviewer"};let accepted=null,n=0;
+ workflow.startAnalysis=async (args,internal)=>{n++;assert.equal(args.rawRequest,input.request);assert.deepEqual(internal.researchRoles,["local_reviewer"]);assert.equal(internal.expectedRepositorySnapshotId,"git_fixture");accepted={origin:internal.chatOrigin,run_id:"review_a",state:"RUNNING"};return accepted;};
+ workflow.findChatAnalysis=origin=>JSON.stringify(accepted?.origin)===JSON.stringify(origin)?accepted:null;
+ await api.start(direct);await new Promise(r=>setImmediate(r));assert.equal((await api.lookup(direct)).run_id,"review_a");assert.equal(n,1);assert.equal(calls.length,0);
+ await assert.rejects(api.start(input),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});await assert.rejects(api.start({...direct,role:"patch_engineer"}),{code:"PERSONAL_DEVELOPMENT_REQUEST_INVALID"});
+ assert.equal(authority.personalDevelopmentRequests()[0].role,"local_reviewer");await makeApi().recoverPending();assert.equal(n,1);
 });

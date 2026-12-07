@@ -51,8 +51,8 @@ class RunAuthority{
   durableEnabled(){return this.commitProtocol!==null;}
   _requireDurable(){if(!this.commitProtocol)throw new Error("DURABLE_AUTHORITY_NOT_CONFIGURED");return this.commitProtocol;}
   // Reserve the transport UUID before planning using the existing durable writer.
-  bindPersonalDevelopmentRequest({requestId,repo,rawRequest,claim=false}={}){
-    if(typeof requestId!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(requestId)||typeof rawRequest!=="string"||!rawRequest.trim())
+  bindPersonalDevelopmentRequest({requestId,repo,rawRequest,role=null,claim=false}={}){
+    if((role!==null&&role!=="local_reviewer")||typeof requestId!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(requestId)||typeof rawRequest!=="string"||!rawRequest.trim())
       throw chatOriginError("PERSONAL_DEVELOPMENT_REQUEST_INVALID");
     const projectDir=this.repoPolicy?this.repoPolicy.assertRepo(repo):path.resolve(repo);
     const request=C.makeRequest({raw:rawRequest}),schema="debugai.personal-development-request/v1";
@@ -61,14 +61,14 @@ class RunAuthority{
     if(prior){
       if(prior.schema!==schema||prior.request_id!==requestId||typeof prior.project_dir!=="string"||!/^[a-f0-9]{64}$/.test(prior.request_hash||""))
         throw chatOriginError("PERSONAL_DEVELOPMENT_RECEIPT_INVALID");
-      if(prior.project_dir!==projectDir||prior.request_hash!==request.request_hash)
+      if(prior.project_dir!==projectDir||prior.request_hash!==request.request_hash||(prior.role??null)!==role)
         throw chatOriginError("PERSONAL_DEVELOPMENT_REQUEST_CONFLICT");
       return prior;
     }
     if(!claim)return null;
     this.store.saveRequest(request);
     const snapshot=repositorySnapshotId(projectDir,{allowMissingGitMarker:Boolean(this.repoPolicy)});
-    const record={schema,request_id:requestId,project_dir:projectDir,request_hash:request.request_hash,repository_snapshot_id:snapshot};
+    const record={schema,request_id:requestId,project_dir:projectDir,request_hash:request.request_hash,repository_snapshot_id:snapshot,...(role===null?{}:{role})};
     this._requireDurable().io.writeImmutableRecord(recordPath,record);
     return record;
   }
@@ -80,7 +80,7 @@ class RunAuthority{
       const original=this.store.loadRequest(record.request_hash);
       if(!original||original.request_hash!==record.request_hash||file.relative!==`durable/personal-development-request/${record.request_id}.json`)
         throw chatOriginError("PERSONAL_DEVELOPMENT_RECEIPT_INVALID");
-      return {request_id:record.request_id,repo:record.project_dir,request:original.raw};
+      return {request_id:record.request_id,repo:record.project_dir,request:original.raw,...(record.role===undefined?{}:{role:record.role})};
     });
   }
   assertPersonalDevelopmentRevision(record){

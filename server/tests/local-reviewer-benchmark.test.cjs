@@ -107,3 +107,7 @@ test("Local Reviewer benchmark rejects missing canonical decision",async()=>{
   assert.equal(assessReviewerQualification(await measure("FAIL",[verificationRecords(fixture)[1].evidence_id]),expected).qualified,false);
   assert.equal(assessReviewerQualification(await measure("FAIL",[id]),expected).qualified,true);
 });
+
+test("existing corpus produces actual failing and passing candidate checks without exposing oracle labels to the model",()=>{
+ const {executeCorpusReviewCases}=require("../control/local-reviewer-benchmark.js");const cases=executeCorpusReviewCases("L1-02");assert.deepEqual(cases.map(c=>c.expectedVerdict),["FAIL","PASS"]);assert.ok(cases[0].fixture.checks.some(c=>c.executed&&c.exit_code!==0));assert.ok(cases[1].fixture.checks.every(c=>c.executed&&c.exit_code===0));assert.ok(cases.every(c=>c.requiredEvidenceIds.length>0));
+});
