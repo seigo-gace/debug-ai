@@ -178,3 +178,28 @@ test("unverified context error is not retried as an admission refusal",async()=>
  const invoke=makeReviewerContinuationInvoke(async()=>{calls++;throw error;},[]);
  await assert.rejects(invoke({system:"review",user:"{}"},{previousProgress:{}}),e=>e===error);assert.equal(calls,1);
 });
+
+test("repeated final synthesis exhaustion folds every saved finding across restored work-item checkpoints",async()=>{
+ const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
+ const {makeEvidenceRecord}=require("../control/evidence-registry.js");
+ const records=Array.from({length:4},(_,i)=>makeEvidenceRecord("LOCAL_RUNTIME",{index:i,status:i===1?"FAIL":"PASS"})),ids=records.map(x=>x.evidence_id),views=records.map(({integrity,...view})=>view);
+ const claims=ids.flatMap((id,i)=>Array.from({length:3},(_,j)=>({type:"FACT",statement:"Original finding "+i+"/"+j,evidence_refs:[id]})));
+ const completed=ids.map((evidence_id,i)=>({evidence_id,verdict:i===1?"FAIL":"PASS"}));
+ const prompt={system:"review",user:JSON.stringify({task:{original_system:"Review exact tests",original_user:JSON.stringify({requirement_input:{raw_request:"keep all requirements"},verification_evidence:records}),completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"continue"},registered_evidence:views,registered_evidence_ids:ids})};
+ const limit=()=>Object.assign(Error("limit"),{code:"AI_CORE_OUTPUT_TRUNCATED"});
+ let initialCalls=0,groupCalls=0;const seen=[],newClaims=[];
+ const invoke=makeReviewerContinuationInvoke(async p=>{
+  if(!p.system.includes("REVIEW_SYNTHESIS_PARTITION:")){initialCalls++;throw limit();}
+  const u=JSON.parse(p.user),r=u.synthesis_range;assert.equal(u.requirement_input.raw_request,"keep all requirements");
+  if(r.end-r.start>3)throw limit();
+  assert.equal(r.start,seen.length);seen.push(...u.findings_to_incorporate);groupCalls++;
+  const failure=u.previous_synthesis?.verdict==="FAIL"||u.findings_to_incorporate.some(x=>x.kind==="review_outcome"&&x.value.verdict==="FAIL");
+  const claim={type:"FACT",statement:"Synthesis group "+r.start,evidence_refs:[ids[0]]};newClaims.push(claim);
+  return{status:"COMPLETE",result:{verdict:failure?"FAIL":"PASS",decision:"DONE",claims:[claim]}};
+ },ids);
+ let previousProgress={completed_claims:claims,evidence_refs:ids,review_scope:{completed}},out;
+ for(let n=0;n<20;n++){out=await invoke(prompt,{previousProgress:structuredClone(previousProgress)});if(out.status==="COMPLETE")break;assert.equal(out.status,"CONTINUE");previousProgress=out.progress;assert.deepEqual(previousProgress.completed_claims,claims);}
+ assert.equal(out.status,"COMPLETE");assert.equal(out.result.verdict,"FAIL");assert.equal(initialCalls,2);assert.ok(groupCalls>3);
+ assert.deepEqual(seen,[...completed.map(value=>({kind:"review_outcome",value})),...claims.map(value=>({kind:"committed_claim",value}))]);
+ assert.deepEqual(out.result.claims,[...claims,...newClaims]);
+});

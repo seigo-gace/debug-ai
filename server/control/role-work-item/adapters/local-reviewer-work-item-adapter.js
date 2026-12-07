@@ -78,11 +78,57 @@ function makeReviewerContinuationInvoke(invoke,ids){
     // An output boundary may require a narrower response, not omission of
     // evidence or regeneration of the committed claims. Keep the original input.
     async function synthesize(packet){
-      try{return await invoke(packet,ctx);}
-      catch(error){
-        if(!isReviewLimit(error))throw error;
-        return invoke({...packet,system:packet.system+"\nREVIEW_SYNTHESIS_OUTPUT_RECOVERY: Return only the required verdict and decision, with claims:[] unless an indispensable NEW contradiction must be recorded. The runtime retains all committed claims. If more analysis remains, return a small CONTINUE with one new evidence-bound finding. Do not omit uncertainty or promote a failure."},ctx);
+      if(!restored?.synthesis){
+        try{return await invoke(packet,ctx);}
+        catch(error){
+          if(!isReviewLimit(error))throw error;
+          try{return await invoke({...packet,system:packet.system+"\nREVIEW_SYNTHESIS_OUTPUT_RECOVERY: Return only the required verdict and decision, with claims:[] unless an indispensable NEW contradiction must be recorded. The runtime retains all committed claims. If more analysis remains, return a small CONTINUE with one new evidence-bound finding. Do not omit uncertainty or promote a failure."},ctx);}
+          catch(retryError){if(!isReviewLimit(retryError))throw retryError;}
+        }
       }
+      // Repeated capacity failure: fold the complete, immutable findings in
+      // order, using the existing work-item checkpoint. Never claim that a
+      // partial fold is the final result. All original and newly found
+      // material claims remain in the final artifact.
+      const input=JSON.parse(packet.user),{scope_results,page_results,committed_claims,...fixed}=input;
+      const allowed=input.registered_evidence_ids;
+      if(!Array.isArray(allowed)||allowed.some(id=>!ids.includes(id))||!Array.isArray(committed_claims))
+        throw new ContinuationError("REVIEW_SYNTHESIS_INPUT_INVALID");
+      const units=[...(scope_results??page_results??[]).map(value=>({kind:"review_outcome",value})),...committed_claims.map(value=>({kind:"committed_claim",value}))];
+      if(!units.length)throw new ContinuationError("REVIEW_SYNTHESIS_INPUT_UNAVAILABLE");
+      const binding=createHash("sha256").update(stableStringify(input),"utf8").digest("hex");
+      let state=restored?.synthesis??{binding,cursor:0,batch_size:Math.max(1,Math.floor(units.length/2)),carry:null,findings:[],pending:[]};
+      if(state.binding!==binding||!Number.isSafeInteger(state.cursor)||state.cursor<0||state.cursor>=units.length||
+        !Number.isSafeInteger(state.batch_size)||state.batch_size<1||state.batch_size>units.length)
+        throw new ContinuationError("REVIEW_SYNTHESIS_CHECKPOINT_INVALID");
+      const findings=validatedClaims(state.findings,allowed),pending=validatedClaims(state.pending,allowed);
+      if(state.carry!==null)parseAndValidateRoleOutput("local_reviewer",state.carry,{availableEvidenceIds:allowed,strictEvidenceRefs:true,roleSemantics:"enforce"});
+      if((state.cursor===0)!==(state.carry===null))throw new ContinuationError("REVIEW_SYNTHESIS_CHECKPOINT_INVALID");
+      let size=state.batch_size,response,end;
+      while(true){
+        end=Math.min(units.length,state.cursor+size);
+        try{
+          response=await invoke({...packet,system:packet.system+"\nREVIEW_SYNTHESIS_PARTITION: Reconcile the prior accumulated conclusion with this exact next group of saved findings against the unchanged requirement. COMPLETE means this group is incorporated, not the entire review unless no groups remain. Return the cumulative verdict, decision and concise material findings or unresolved contradictions needed by the next group. Do not reproduce already saved raw claims. Preserve any new material finding in canonical claims with admitted evidence. A prior decisive failure cannot become a positive verdict. If more analysis of this group is necessary return CONTINUE with distinct material findings.",user:JSON.stringify({...fixed,synthesis_range:{start:state.cursor,end,total:units.length},previous_synthesis:state.carry,previous_group_findings:pending,findings_to_incorporate:units.slice(state.cursor,end)})},ctx);
+          break;
+        }catch(error){
+          if(!isReviewLimit(error)||size<=1||end-state.cursor<=1)throw error;
+          size=Math.max(1,Math.floor(size/2));
+        }
+      }
+      if(response?.status==="CONTINUE"){
+        const fresh=uniqueClaims([...pending,...validatedClaims(response.progress?.completed_claims,allowed)]);
+        if(fresh.length<=pending.length)throw new ContinuationError("NO_SEMANTIC_PROGRESS");
+        scopeState={...scopeState,synthesis:{...state,batch_size:size,pending:fresh}};
+        return {status:"CONTINUE",progress:{completed_claims:[],evidence_refs:refsForClaims(fresh),remaining_work:"Continue the current synthesis group"}};
+      }
+      if(response?.status!=="COMPLETE")return response;
+      const result=parseAndValidateRoleOutput("local_reviewer",response.result,{availableEvidenceIds:allowed,strictEvidenceRefs:true,roleSemantics:"enforce"});
+      const claims=validatedClaims(result.claims,allowed);
+      rejectPositiveContradiction(response,[...(state.carry?[state.carry]:[]),...units.slice(state.cursor,end).filter(x=>x.kind==="review_outcome").map(x=>x.value)]);
+      const all=uniqueClaims([...findings,...pending,...claims]);
+      if(end===units.length)return {status:"COMPLETE",result:{...result,claims:all}};
+      scopeState={...scopeState,synthesis:{binding,cursor:end,batch_size:size,carry:{...result,verdict:String(result.verdict).trim().toUpperCase(),claims:uniqueClaims([...pending,...claims])},findings:all,pending:[]}};
+      return {status:"CONTINUE",progress:{completed_claims:[],evidence_refs:refsForClaims(all),remaining_work:"Incorporate the remaining saved synthesis groups"}};
     }
     function rejectPositiveContradiction(response,outcomes){
       if(response?.status==="COMPLETE"&&["PASS","APPROVED","ACCEPTED"].includes(String(response.result?.verdict||"").trim().toUpperCase())&&outcomes.some(x=>["FAIL","REJECTED","BLOCKED"].includes(x.verdict)))
@@ -199,7 +245,7 @@ function makeReviewerContinuationInvoke(invoke,ids){
       const progress=output.progress;
       if(!progress||!Array.isArray(progress.completed_claims)||!Array.isArray(progress.evidence_refs))throw new ContinuationError("REVIEW_PROGRESS_CLAIMS_REQUIRED");
       const claims=validatedClaims(progress.completed_claims,ids),all=uniqueClaims([...prior,...claims]);
-      const newScope=(scopeState?.completed?.length??0)>(restored?.completed?.length??0)||(scopeState?.page?.outcomes?.length??0)>(restored?.page?.outcomes?.length??0);
+      const newScope=(scopeState?.completed?.length??0)>(restored?.completed?.length??0)||(scopeState?.page?.outcomes?.length??0)>(restored?.page?.outcomes?.length??0)||(scopeState?.synthesis?.cursor??0)>(restored?.synthesis?.cursor??0)||(scopeState?.synthesis?.pending?.length??0)>(restored?.synthesis?.pending?.length??0);
       if(all.length<=prior.length&&!newScope)throw new ContinuationError("NO_SEMANTIC_PROGRESS");
       const refs=[...new Set([...(ctx.previousProgress?.evidence_refs??[]),...progress.evidence_refs,...refsForClaims(all)])];
       const {review_scope:untrustedScope,...remaining}=progress;
