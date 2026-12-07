@@ -156,6 +156,23 @@ test("R7 selected source must be inspected and cited, not just a matching file s
  assert.equal(result.review_evidence.tool_records.find(x=>x.tool==="source.read").data.content,"module.exports=2;\n");
  assert.equal(result.patch_applied,false);
 });
+test("R7 cannot pass from a truncated selected source but accepts cited contiguous pages",async t=>{
+ const f=fixture();t.after(f.cleanup);
+ fs.appendFileSync(path.join(f.repo,"value.js"),"// "+"x".repeat(800)+"\n");
+ const {TOOL_OBSERVATION_MARKER}=require("../control/tool-loop.js");
+ const request={repo:f.repo,selectedPaths:["value.js"],task:"review value.js behavior"};
+ async function run(paged){
+  const w=workflowFor(f,{aiCall:async(_role,o)=>{
+   const [base,observations]=o.user.split(TOOL_OBSERVATION_MARKER);
+   if(!observations)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"value.js",max_chars:500,offset_chars:0},reason:"Inspect source"},...(paged?[{tool:"source.read",arguments:{path:"value.js",max_chars:500,offset_chars:500},reason:"Inspect remaining source"}]:[])]})};
+   const data=JSON.parse(observations),evidence=JSON.parse(base).verification_evidence;
+   return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"FACT",statement:"Review the source and checks.",evidence_refs:[...evidence.filter(x=>["file_change_scope","deterministic_sandbox_check"].includes(x.payload?.kind)).map(x=>x.evidence_id),...data.registered_tool_evidence_ids]}]})};
+  }});
+  return w.workflow.verifyReadOnly(request);
+ }
+ const partial=await run(false);assert.equal(partial.verdict,"INSUFFICIENT_EVIDENCE");assert.deepEqual(partial.review_evidence.coverage.missing_source_paths,["value.js"]);
+ const full=await run(true);assert.equal(full.local_review_error,null);assert.equal(full.verdict,"PASS");assert.deepEqual(full.review_evidence.coverage.missing_source_paths,[]);
+});
 test("R7 timeout is not evidence of a defective implementation",async t=>{
  const f=fixture();t.after(f.cleanup);const h=workflowFor(f,{timedOutAction:"package.test"});
  const out=await h.workflow.verifyReadOnly({repo:f.repo});assert.equal(out.deterministic_verification.status,"FINAL_INVALID");
