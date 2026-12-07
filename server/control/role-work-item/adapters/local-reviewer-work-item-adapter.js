@@ -26,7 +26,7 @@ function verificationScopes(prompt,ids){
     if(!task||Object.keys(task).sort().join("|")!=="completed_tool_observations|continuation_instruction|original_system|original_user|registered_tool_evidence"||
       !Array.isArray(task.completed_tool_observations)||!Array.isArray(task.registered_tool_evidence))return null;
     const original=typeof task.original_user==="string"?JSON.parse(task.original_user):task.original_user;
-    if(!original||Object.keys(original).some(k=>!["requirement_input","verification_evidence"].includes(k)))return null;
+    if(!original||Object.keys(original).some(k=>!["requirement_input","verification_evidence","review_reference_index"].includes(k)))return null;
     const views=packet.registered_evidence;
     if(!Array.isArray(views)||!views.length)return null;
     const lookup=new Map(views.map(record=>[record.evidence_id,record]));
@@ -42,6 +42,11 @@ function verificationScopes(prompt,ids){
     }else return null;
     if(!selected.length||selected.some(record=>!record||!ids.includes(record.evidence_id))||
       new Set(selected.map(x=>x.evidence_id)).size!==selected.length)return null;
+    // The reference index is a redundant navigation view, never a new evidence source.
+    if(Object.hasOwn(original,"review_reference_index")){
+      const expected=selected.filter(r=>["file_change_scope","isolated_candidate_change","deterministic_sandbox_check"].includes(r.payload?.kind)).map(r=>({evidence_id:r.evidence_id,kind:r.payload.kind,...(r.payload.name?{check:r.payload.name,status:r.payload.status}:{})}));
+      if(!Array.isArray(original.review_reference_index)||stableStringify(original.review_reference_index)!==stableStringify(expected))return null;
+    }
     const all=new Map(selected.map(r=>[r.evidence_id,r]));
     for(const record of selected)normalizeRegisteredEvidence(record);
     function admitTool(record){
