@@ -360,3 +360,22 @@ test("resumed Scout quote correction uses verified previous reads without replay
   await assert.rejects(()=>runRoleWithReadOnlyTools({...args,aiCore:{call:async()=>({content:JSON.stringify({...correct,contract_mismatch:null})})}}),/CODE_SCOUT_CORRECTION_MISMATCH_REQUIRED/);
  }finally{f.cleanup();}
 });
+
+
+test("personal Researcher gets one evidence acquisition opportunity instead of prematurely ending",async()=>{
+ const f=fixture();try{
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const insufficient={research_status:"INSUFFICIENT_EVIDENCE",answer:"UNKNOWN",evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null};
+  let n=0;const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(role,opts)=>{
+    n++;assert.match(opts.system,/RESEARCH_LOCAL_SOURCE_POLICY/);
+    if(n===1)return {content:JSON.stringify(insufficient)};
+    if(n===2){assert.match(opts.system,/RESEARCH_ACQUISITION_REQUIRED/);return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"}}]})};}
+    return {content:JSON.stringify(insufficient)};
+  }};
+  const out=await runRoleWithReadOnlyTools({aiCore,role:"researcher",user:JSON.stringify({task:"Read a.js using actual source.read",evidence_gap:true}),toolRuntime:runtime,strictEvidenceRefs:true});
+  assert.equal(n,3);assert.equal(out.tool_loop.total_calls,1);assert.equal(out.tool_loop.observations[0].results[0].result.status,"OK");assert.equal(out.validated_output.research_status,"INSUFFICIENT_EVIDENCE");
+  let emptyCalls=0;const empty={active_role_profile:"PERSONAL_DEVELOPMENT",call:async()=>{emptyCalls++;return {content:JSON.stringify(insufficient)};}};
+  const emptyOut=await runRoleWithReadOnlyTools({aiCore:empty,role:"researcher",user:"Research evidence",toolRuntime:runtime});
+  assert.equal(emptyCalls,2);assert.equal(emptyOut.tool_loop.total_calls,0);assert.equal(emptyOut.validated_output.research_status,"INSUFFICIENT_EVIDENCE");
+ }finally{f.cleanup();}
+});

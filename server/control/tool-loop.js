@@ -186,13 +186,15 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   }
   const selected=availableForSelection(role,toolRuntime,user),protocol=quoteOnly?toolProtocol([]):toolProtocol(selected.tools,requireSourceRead),deadlineAt=Date.now()+(budget.tool_loop_wall_ms||budget.turn_timeout_ms),progress=createProgressController({maxNoProgressRounds:2,initialState:resume.progress,requireQualifiedProgress:progressQualification!==null,verifyQualifiedProgress:progressQualification?.verify||null,qualificationBinding:progressQualification?.binding??null});
   if(requireSourceRead&&!selected.tools.includes("source.read"))throw new Error("CODE_SCOUT_SOURCE_TOOL_REQUIRED");
+  const personalResearch=role==="researcher"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
+  if(personalResearch&&selected.tools.includes("source.read"))system=[system,"RESEARCH_LOCAL_SOURCE_POLICY: If the original request requires reading named repository documents, assertions or version files, use the admitted source.read tool for those exact sources before concluding that evidence is insufficient. A gap in official/external search is not a gap in locally accessible sources. Inspect the requested source text, cite actual returned IDs, preserve the full requested statements and distinguish observed claims from inferences. Do not access prohibited or unrelated sources."].join("\n");
   const promptView=compactResearchInventory(user,role,selected,registeredEvidence,baseEvidenceIds);
   const {user:inventoryUser,...promptViewMetrics}=promptView;
   const dedup=registeredEvidence.length?deduplicateRoleEvidence(inventoryUser,baseEvidenceIds):{user:inventoryUser,baseline_bytes:Buffer.byteLength(inventoryUser,"utf8"),candidate_bytes:Buffer.byteLength(inventoryUser,"utf8"),deduplicated_records:0};
   const {user:baseUser,...dedupMetrics}=dedup;
   let currentUser=withObservations(baseUser,resume.observations),totalCalls=resume.total_calls;
   const observations=resume.observations,seenToolCalls=new Set(resume.seen_tool_fingerprints),completedWorkIds=new Set(resume.completed_work_ids),completedEffectIds=new Set(resume.completed_effect_ids),llmTelemetry=[],inMemoryToolResults=new Map(),qualifiedProgressIds=new Set();
-  let capacityRetryUsed=false,claimRepairUsed=false,claimRepairFeedback=null,last=null,toolWallMs=0,toolCallsExecutedCurrent=0,toolCallsReusedCurrent=0;
+  let capacityRetryUsed=false,claimRepairUsed=false,researchAcquisitionRetryUsed=false,claimRepairFeedback=null,last=null,toolWallMs=0,toolCallsExecutedCurrent=0,toolCallsReusedCurrent=0;
   function qualifyObservations(){
     if(typeof progressQualification?.qualifyResult!=="function")return;
     for(const observation of observations)for(const item of observation.results||[])for(const id of progressQualification.qualifyResult({result:item.result,effectId:item.effect_id}))qualifiedProgressIds.add(id);
@@ -271,6 +273,13 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
         if(finalRound&&(!quoteOnly||claimRepairUsed||Date.now()>=deadlineAt))throw new Error("CODE_SCOUT_CONTRACT_QUOTE_REQUIRED");
         if(quoteOnly){claimRepairUsed=true;round--;}
         claimRepairFeedback="CODE_SCOUT_CONTRACT_QUOTE_REQUIRED: Copy the exact complete task.contract into contract_mismatch.expected. Reassess unsupported unknowns using the existing requirement and source observations. Do not repeat completed reads.";
+        continue;
+      }
+      // Do not terminate a personal research request before trying available evidence.
+      // An honest insufficiency remains valid after the bounded acquisition opportunity.
+      if(personalResearch&&!finalRound&&!researchAcquisitionRetryUsed&&validated.research_status==="INSUFFICIENT_EVIDENCE"&&observations.length===0&&selected.tools.length){
+        researchAcquisitionRetryUsed=true;
+        claimRepairFeedback="RESEARCH_ACQUISITION_REQUIRED: No evidence tool has been attempted. Check the original task and admitted tools. If relevant evidence can be obtained, request the exact necessary source or evidence now; otherwise retain INSUFFICIENT_EVIDENCE. An external search gap does not prohibit local source.read. Never invent evidence or use an unrelated or prohibited tool.";
         continue;
       }
       if(quoteOnly&&!validated.contract_mismatch)throw new Error("CODE_SCOUT_CORRECTION_MISMATCH_REQUIRED");
