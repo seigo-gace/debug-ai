@@ -2145,12 +2145,13 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const personalReview=aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
     const sourceTargets=scopeBefore.files.filter(file=>!candidate?.files.includes(file.path));
     const prompt="Local Reviewer. Independently review the original task, exact source or isolated candidate change, and actual deterministic checks. Distinguish baseline source from candidate operations. Use source tools for missing evidence. A passing test is not proof of an untested requirement. Return concrete supported findings and cite registered evidence IDs. For PASS cite the requirement/scope, candidate change if present, and each actual check; for FAIL cite the requirement/scope, candidate change if present and failed checks. If evidence is missing return INSUFFICIENT_EVIDENCE. JSON only. Never claim patch application."+(sourceTargets.length?" Inspect the selected baseline files not covered by the candidate diff using source.read; cite their actual source observations for PASS. A path or hash alone is not inspected code.":"");
-    const user=JSON.stringify({requirement_input:{raw_request:task},verification_evidence:evidencePromptView(records)});
+    const reviewReferences=records.filter(r=>["file_change_scope","isolated_candidate_change","deterministic_sandbox_check"].includes(r.payload?.kind)).map(r=>({evidence_id:r.evidence_id,kind:r.payload.kind,...(r.payload.name?{check:r.payload.name,status:r.payload.status}:{})}));
+    const user=JSON.stringify({requirement_input:{raw_request:task},review_reference_index:reviewReferences,verification_evidence:evidencePromptView(records)});
     let local_review=null,local_review_error=null,observedTools=[];
     try{
       if(!invariants.pass)throw new Error("READ_ONLY_SOURCE_INVARIANT_FAILED");
       const review=boundRunId?await callReadOnlyRole("local_reviewer",{system:prompt,user},makeReadOnlyToolRuntime(targetRepo,verificationId),{baseEvidenceIds:ids,registeredEvidence:records,runId:boundRunId}):
-        await getRoleModule("local_reviewer").execution.invokeReadOnly({aiCore:reviewBinding?observeAiCalls({aiCore,runId:verificationId,runtimeEvidence,onEvent:logRuntime}):aiCore,...(reviewBinding||{}),system:prompt,user:JSON.stringify({requirement_input:{raw_request:task},verification_evidence:records}),toolRuntime:makeReadOnlyToolRuntime(targetRepo,verificationId),baseEvidenceIds:ids,registeredEvidence:records,strictEvidenceRefs:true});
+        await getRoleModule("local_reviewer").execution.invokeReadOnly({aiCore:reviewBinding?observeAiCalls({aiCore,runId:verificationId,runtimeEvidence,onEvent:logRuntime}):aiCore,...(reviewBinding||{}),system:prompt,user:JSON.stringify({requirement_input:{raw_request:task},review_reference_index:reviewReferences,verification_evidence:records}),toolRuntime:makeReadOnlyToolRuntime(targetRepo,verificationId),baseEvidenceIds:ids,registeredEvidence:records,strictEvidenceRefs:true});
       local_review=roleOutput(review,"local_reviewer");
       observedTools=toolEvidenceRecords(review);
     }catch(error){

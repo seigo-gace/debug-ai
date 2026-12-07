@@ -475,3 +475,19 @@ test("reviewer evidence-binding correction uses only admitted IDs and never repl
     let n=0;await assert.rejects(()=>runRoleWithReadOnlyTools({aiCore:{call:async()=>{n++;return {content:JSON.stringify(invalid)};}},role:"local_reviewer",user:"x",toolRuntime:runtime,baseEvidenceIds:[id],strictEvidenceRefs:true,maxToolRounds:1}),/ROLE_CLAIM_BINDING_INVALID/);assert.equal(n,2);
   }finally{f.cleanup();}
 });
+
+test("personal direct reviewer recovers omitted requirement citation without repeating a check or tool",async()=>{
+ const f=fixture();try{
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const {registerEvidenceList,evidenceIds}=require("../control/evidence-registry.js"),{assessReviewerEvidenceCoverage}=require("../control/role-output-validator.js");
+  const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"file_change_scope",value:{task:"return last item"}},{kind:"isolated_candidate_change",value:{diff:"+return a[a.length-1]"}},{kind:"deterministic_sandbox_check",name:"sandbox:test",status:"PASS"}]),ids=evidenceIds(records);
+  const incomplete={verdict:"PASS",decision:"DONE",claims:[{type:"FACT",statement:"Exact candidate and test observed",evidence_refs:ids.slice(1)}]};
+  const complete={...incomplete,claims:[...incomplete.claims,{type:"INFERENCE",statement:"The change meets the stated requirement",evidence_refs:ids}]};
+  for(const corrected of [complete,incomplete]){
+   const calls=[],aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{calls.push(opts);return {content:JSON.stringify(calls.length===1?incomplete:corrected)};}};
+   const out=await runRoleWithReadOnlyTools({aiCore,role:"local_reviewer",user:JSON.stringify({verification_evidence:records}),toolRuntime:runtime,baseEvidenceIds:ids,registeredEvidence:records,strictEvidenceRefs:true,maxToolRounds:1});
+   assert.equal(calls.length,2);assert.match(calls[1].system,/REVIEW_EVIDENCE_COVERAGE_INCOMPLETE/);assert.ok(calls[1].system.includes(ids[0]));assert.match(calls[1].user,/RUNTIME_PRIOR_REVIEW_DATA_ONLY/);assert.equal(calls[1].toolBudgetFinalRound,true);assert.equal(out.tool_loop.total_calls,0);
+   assert.deepEqual(out.validated_output,corrected);assert.equal(assessReviewerEvidenceCoverage(out.validated_output,records).complete,corrected===complete);
+  }
+ }finally{f.cleanup();}
+});

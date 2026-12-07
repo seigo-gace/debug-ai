@@ -799,7 +799,7 @@ test("direct reviewer resumes admitted evidence tools after output exhaustion wi
   if(turns===2)throw Object.assign(Error("COMMAND_GATE_INCOMPLETE_RESPONSE"),{code:"COMMAND_GATE_INCOMPLETE_RESPONSE",meta:{completion_kind:"OUTPUT_LIMIT"}});
   if(turns===3){assert.match(opts.system,/REVIEW_TOOL_RECOVERY/);assert.match(opts.user,/RUNTIME_TOOL_OBSERVATIONS_DATA_ONLY/);return{content:JSON.stringify({tool_requests:[{tool:"evidence.read",arguments:{evidence_id:ids[1]},reason:"inspect inventory"}]})};}
   assert.equal(turns,4);assert.match(opts.user,/RUNTIME_TOOL_OBSERVATIONS_DATA_ONLY/);
-  return{content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Recorded failure",evidence_refs:[ids[0]]}]})};
+  return{content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Recorded failure and original review scope",evidence_refs:ids}]})};
  }};
  const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,sandboxVerification:{collect:async()=>{checks++;return{status:"FINAL_INVALID",checks:[{kind:"deterministic_sandbox_check",check_type:"UNIT",status:"FAIL",action:"package.test",pass:false,configured:true,executed:true,timed_out:false,exit_code:1,sandbox:{backend:"sidecar+landlock+seccomp"}}]};}}});
  const api=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});
@@ -823,7 +823,7 @@ test("direct reviewer traverses successive bounded tool windows and preserves du
   const ranges=[[0,3],[3,6],[6,8],[8,11]];
   if(turns<=4){const [from,to]=ranges[turns-1];return{content:JSON.stringify({tool_requests:ids.slice(from,to).map(evidence_id=>({tool:"evidence.read",arguments:{evidence_id},reason:"inspect distinct verification evidence"}))})};}
   assert.equal(turns,5);
-  return{content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Recorded failure",evidence_refs:[ids[0]]}]})};
+  return{content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Recorded failure and original review scope",evidence_refs:ids}]})};
  }};
  const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,sandboxVerification:{collect:async()=>{checks++;return{status:"FINAL_INVALID",checks:Array.from({length:11},(_,i)=>({kind:"deterministic_sandbox_check",check_type:"UNIT",status:"FAIL",action:"test."+i,pass:false,configured:true,executed:true,timed_out:false,exit_code:1,sandbox:{backend:"sidecar+landlock+seccomp"}}))};}}});
  const api=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});

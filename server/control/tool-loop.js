@@ -3,7 +3,7 @@ const {selectSkills,SCOUT_ACQUIRE_ENVELOPE}=require("./invocation-compiler.js");
 const {getRoleContract}=require("./role-contracts.js");
 const {assertToolResultIntegrity,evidenceProjection}=require("./read-only-tool-runtime.js");
 const {assertEvidenceRecord}=require("./evidence-registry.js");
-const {parseAndValidateRoleOutput}=require("./role-output-validator.js");
+const {parseAndValidateRoleOutput,assessReviewerEvidenceCoverage}=require("./role-output-validator.js");
 const {getRoleRuntimeBudget}=require("./role-runtime-budgets.js");
 const {createProgressController}=require("./progress-controller.js");
 const {makeEvidenceProjection}=require("./evidence-projection.js");
@@ -303,6 +303,19 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
         if(finalRound)throw new Error("CODE_SCOUT_SOURCE_PROOF_REQUIRED");
         claimRepairFeedback="CODE_SCOUT_SOURCE_PROOF_REQUIRED: The final answer has no matching actual source.read evidence or exact observed quote. Request the missing source through the existing tool, then return the complete result; never invent an observation.";
         continue;
+      }
+      // Direct personal reviews already have all authoritative evidence registered.
+      // A missing citation is recoverable synthesis, not a reason to repeat Sandbox
+      // or to grant PASS without the original requirement binding.
+      if(resumableReviewer&&strictEvidenceRefs&&!claimRepairUsed&&registeredEvidence.some(r=>r.payload?.kind==="file_change_scope")&&Date.now()<deadlineAt){
+        const coverage=assessReviewerEvidenceCoverage(validated,registeredEvidence,toolEvidenceIds);
+        if(["PASS","FAIL"].includes(coverage.verdict)&&coverage.deterministic_consistency&&coverage.unknown_evidence_ids.length===0&&coverage.cited_evidence_ids.length>0&&coverage.missing_evidence_ids.length){
+          const missing=registeredEvidence.filter(r=>coverage.missing_evidence_ids.includes(r.evidence_id)).map(r=>({evidence_id:r.evidence_id,kind:r.payload.kind}));
+          claimRepairUsed=true;reviewerBindingSynthesisOnly=true;round--;
+          claimRepairFeedback="VALIDATION_FEEDBACK_NOT_EVIDENCE=REVIEW_EVIDENCE_COVERAGE_INCOMPLETE. The original review did not cite these registered records: "+JSON.stringify(missing)+". Re-evaluate the exact requirements, diff and observed checks. Cite each missing ID only for the statement it actually supports. Preserve all material findings and uncertainties; return INSUFFICIENT_EVIDENCE if the original verdict cannot be supported. Do not invent evidence, change the task, or force PASS. Return complete canonical review JSON. No new tool requests.";
+          currentUser=withObservations(baseUser,observations)+"\n\nRUNTIME_PRIOR_REVIEW_DATA_ONLY="+JSON.stringify(validated);
+          continue;
+        }
       }
       if(progressQualification?.validateFinal&&progressQualification.validateFinal({result:validated})!==true)throw new Error(`ROLE_COMPLETION_NOT_QUALIFIED:${role}`);
       const state=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds}),telemetry={...summarizeAiTelemetry(llmTelemetry,{toolWallMs,toolCallsExecutedCurrent,toolCallsReusedCurrent}),initial_inventory_prompt_view:promptViewMetrics,initial_evidence_dedup:dedupMetrics};
