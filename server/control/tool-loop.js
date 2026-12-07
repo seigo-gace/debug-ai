@@ -38,6 +38,7 @@ function safeToolError(error){return {schema:"debugai.tool-result/v1",status:"ER
 function stableJson(value){if(value===undefined)return '"__DEBUGAI_UNDEFINED__"';if(value===null||typeof value!=="object")return JSON.stringify(value);if(Array.isArray(value))return `[${value.map(stableJson).join(",")}]`;const keys=Object.keys(value).sort();return `{${keys.map(k=>`${JSON.stringify(k)}:${stableJson(value[k])}`).join(",")}}`;}
 function toolFingerprint(tool,args){return `${tool}:${stableJson(args)}`;}
 function parseIntermediate(role,content){try{const parsed=parseJsonContent(content);if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw new Error("OBJECT_REQUIRED");return parsed;}catch(error){const e=new Error(`ROLE_OUTPUT_JSON_INVALID:${role}`);e.cause=error;throw e;}}
+function isOutputLimit(error){return error?.code==="COMMAND_GATE_INCOMPLETE_RESPONSE"&&error?.meta?.completion_kind==="OUTPUT_LIMIT"||error?.code==="AI_CORE_OUTPUT_TRUNCATED";}
 function collectEvidenceIds(observations){const out=[];for(const observation of observations)for(const item of observation.results||[]){const result=item?.result;if(result?.status==="OK"){assertToolResultIntegrity(result);const id=result.evidence_id;if(typeof id==="string"&&id&&!out.includes(id))out.push(id);}}return out;}
 function mergeEvidenceIds(...groups){const out=[];for(const group of groups)for(const id of group||[]){const value=String(id||"");if(value&&!out.includes(value))out.push(value);}return out;}
 function cloneObservation(value){return JSON.parse(JSON.stringify(value));}
@@ -171,11 +172,16 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     const invoke=()=>aiCore.call(role,{system:roundSystem,user:currentUser,selectedSkillIds:selected.skillIds,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:Math.min(budget.turn_timeout_ms,Math.max(1,deadlineAt-Date.now())),excludeQueueFromDeadline:false,toolBudgetFinalRound:finalRound?true:null,...(thinkingOverride===null?{}:{thinkingOverride})});
     try{last=await invoke();}catch(error){
       const smaller=contextPressureRetryUser(error,baseUser,currentUser,observations,{finalRound,used:capacityRetryUsed});
-      if(smaller===null||Date.now()>=deadlineAt)throw error;
+      if(smaller===null||Date.now()>=deadlineAt){
+        // A confirmed output boundary is not an unknown tool effect. Preserve
+        // completed observations; never treat unfinished model text as evidence.
+        if(isOutputLimit(error))error.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds});
+        throw error;
+      }
       capacityRetryUsed=true;
       llmTelemetry.push(error?.meta?.telemetry||null);
       currentUser=smaller;
-      last=await invoke();
+      try{last=await invoke();}catch(retryError){if(isOutputLimit(retryError))retryError.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds});throw retryError;}
     }
     llmTelemetry.push(last?.telemetry||null);
     const parsed=parseIntermediate(role,last.content),requests=requestList(parsed);
@@ -232,4 +238,4 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   }
   throw new Error(`ROLE_TOOL_LOOP_UNREACHABLE:${role}`);
 }
-module.exports={TOOL_OBSERVATION_MAX_EXCERPT_CHARS,TOOL_OBSERVATION_MAX_ITEMS,TOOL_OBSERVATION_MAX_CHARS,RUNTIME_CONTROL_POLICY,TOOL_OBSERVATION_MARKER,parseJsonContent,availableForSelection,toolProtocol,evidenceProtocol,toolFingerprint,collectEvidenceIds,mergeEvidenceIds,normalizeContinuationState,continuationSnapshot,observationPromptView,withObservations,numericTelemetry,telemetryKnownSum,summarizeAiTelemetry,compactResearchInventory,runRoleWithReadOnlyTools};
+module.exports={isOutputLimit,TOOL_OBSERVATION_MAX_EXCERPT_CHARS,TOOL_OBSERVATION_MAX_ITEMS,TOOL_OBSERVATION_MAX_CHARS,RUNTIME_CONTROL_POLICY,TOOL_OBSERVATION_MARKER,parseJsonContent,availableForSelection,toolProtocol,evidenceProtocol,toolFingerprint,collectEvidenceIds,mergeEvidenceIds,normalizeContinuationState,continuationSnapshot,observationPromptView,withObservations,numericTelemetry,telemetryKnownSum,summarizeAiTelemetry,compactResearchInventory,runRoleWithReadOnlyTools};
