@@ -691,3 +691,50 @@ test("new personal read-only graph dispatches distinct real repository tasks thr
  assert.equal(fs.readFileSync(path.join(repo,"a.js"),"utf8"),"module.exports=42;\n");
  assert.equal(fs.readFileSync(path.join(repo,"b.js"),"utf8"),"module.exports=7;\n");
 });
+
+test("general development graph creates a real isolated candidate and invokes verification without fake diagnosis or checkout writes",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-general-graph-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+ initializeRepo(repo);fs.writeFileSync(path.join(repo,"package.json"),JSON.stringify({name:"fixture",scripts:{test:"node a.js"}}));fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})}),patchService=new PatchService({runtimeRoot,repoPolicy:policy});
+ const calls=[],checks=[];let failCandidate=false;
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+  calls.push(role);const p=JSON.parse(opts.user);
+  if(role==="code_scout")return{content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};
+  if(role==="patch_engineer"){
+   assert.equal(p.patch_packet.payload.basis_kind,"DEVELOPMENT_PLAN");assert.equal(p.patch_packet.payload.diagnosis_ref,undefined);
+   assert.equal(p.patch_packet.payload.requirement_contract.input.verbatim_request,"Create b.js exporting 43; verify candidate; do not apply.");
+   return{content:JSON.stringify({operations:[{type:"create",path:"b.js",content:"module.exports="+(failCandidate?44:43)+";\n"}],summary:"New module"})};
+  }
+  assert.equal(role,"local_reviewer");const ids=p.evidence.filter(e=>e.payload?.kind==="isolated_candidate_change"||e.payload?.kind==="deterministic_sandbox_check").map(e=>e.evidence_id);assert.ok(ids.length>=2);
+  return{content:JSON.stringify({verdict:failCandidate?"FAIL":"PASS",decision:failCandidate?"BLOCKED":"DONE",claims:[{type:"FACT",statement:"Candidate and actual verification receipt inspected",evidence_refs:ids}]})};
+ }};
+ // The fixture substitutes the worker transport, not candidate materialization
+ // or the durable workflow. Execute exact candidate bytes in a temporary
+ // fixture checkout; this is not qualification of the live Sandbox sidecar.
+ const sandboxVerification={collect:async()=>assert.fail("general development must not require a failing baseline"),collectCandidate:async candidate=>{
+   checks.push(candidate.id);assert.equal(candidate.operations[0].type,"create");assert.equal(candidate.operations[0].path,"b.js");assert.equal(fs.existsSync(path.join(repo,"b.js")),false);
+   const isolated=fs.mkdtempSync(path.join(root,"candidate-"));fs.writeFileSync(path.join(isolated,"b.js"),candidate.operations[0].content);
+   const testRun=require("node:child_process").spawnSync(process.execPath,["-e","require('node:assert/strict').equal(require('./b.js'),43)"],{cwd:isolated,encoding:"utf8"});
+   return{status:testRun.status===0?"FINAL_VALID":"FINAL_INVALID",checks:[{kind:"deterministic_sandbox_check",check_type:"UNIT",name:"fixture:required-export",status:testRun.status===0?"PASS":"FAIL",executed:true,timed_out:false,exit_code:testRun.status,stdout:testRun.stdout,stderr:testRun.stderr,patch_candidate_id:candidate.id,patch_candidate_hash:candidate.candidate_hash}]};
+ }};
+ const w=createWorkflow({aiCore,authority,repoPolicy:policy,patchService,sandboxVerification,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot)});
+ const task=(task_id,kind,role,paths,depends_on=[])=>({task_id,kind,role,paths,depends_on,deliverable:"New module "+task_id,verification:"export 43",acceptance_ids:["export"]});
+ const graph=[task("read","research","code_scout",["a.js"]),task("build","candidate","patch_engineer",["b.js"],["read"]),task("verify","verification","tool",[],["build"]),task("review","review","local_reviewer",[],["verify"])];
+ const plan={disposition:"PLAN",expected_decision:"Create module",action_plan:["Read","Build","Test","Review"],model_selection:{roles:["code_scout","patch_engineer","local_reviewer"],policy:"candidate only",work_graph:graph},tool_selection:"existing sandbox",correction:"create candidate",verification:"actual test",completion_criteria:"export 43",evidence_refs:[],unknowns:[]};
+ for(const failure of [false,true]){
+  failCandidate=failure;const input={repo,rawRequest:"Create b.js exporting 43; verify candidate; do not apply.",executionProfile:"PERSONAL_DEVELOPMENT"};
+  const opts={chatOrigin:{chat_id:randomUUID(),turn_id:randomUUID()},commandMode:"QWEN_ONLY",commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:null,candidate:plan,graph_execution:"DEVELOPMENT_V1"}};
+  const accepted=await w.startAnalysis(input,opts);
+  for(let i=0;i<400;i++){const st=w.status(accepted.run_id);if(["DONE","BLOCKED"].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
+  const st=w.status(accepted.run_id);
+  assert.equal(st.durable.job_status,"DONE",JSON.stringify(st.durable));
+  assert.equal(st.chat_execution.execution_stage,"DEVELOPMENT_GRAPH");assert.equal(st.development_graph.state,failure?"DEVELOPMENT_GRAPH_INCOMPLETE":"CANDIDATE_TESTS_AND_REVIEW_OBSERVED",JSON.stringify(st.development_graph));
+  assert.equal(st.development_graph.mission_complete,false);assert.equal(st.development_graph.patch_applied,false);
+  assert.equal(st.development_graph.graph_results.find(x=>x.task_id==="verify").result.verification.status,failure?"FINAL_INVALID":"FINAL_VALID");
+  assert.equal(fs.existsSync(path.join(repo,"b.js")),false);assert.equal(w.chatPatchPreview({runId:accepted.run_id,chatOrigin:opts.chatOrigin}),null);
+  assert.equal((await w.startAnalysis(input,opts)).run_id,accepted.run_id);
+ }
+ assert.deepEqual(calls,["code_scout","patch_engineer","local_reviewer","code_scout","patch_engineer","local_reviewer"]);assert.equal(checks.length,2);
+});
