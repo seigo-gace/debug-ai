@@ -64,3 +64,17 @@ test("graph retains known plain candidate validation failures but not arbitrary 
  const out=await executeWorkGraph(fixture(graph,async t=>{if(t.task_id==="candidate")throw Error("PATCH_REPLACE_MATCH_COUNT:src/private.cjs:0");if(t.task_id==="unknown")throw Error("private free-form detail");return "ok";}));
  assert.equal(out[0].code,"PATCH_REPLACE_MATCH_COUNT");assert.equal(out[1].status,"RESULT");assert.equal(out[2].status,"DEPENDENCY_PENDING");assert.equal(out[3].code,"TASK_EXECUTION_FAILED");assert.ok(!JSON.stringify(out).includes("private"));
 });
+
+
+test("confirmed candidate preflight rejection is corrected by the same model port before persistence",async()=>{
+ const {prepareGraphCandidate}=require("../control/work-graph-execution.js");let generated=0,prepared=0;const events=[];
+ const out=await prepareGraphCandidate({maxCorrections:2,generate:async feedback=>{generated++;if(generated===1)assert.equal(feedback,null);else{assert.equal(feedback.code,"PATCH_REPLACE_MATCH_COUNT");assert.deepEqual(feedback.previous_operations,[{type:"replace",path:"src/a",old:"wrong",new:"new"}]);}return {validated_output:{operations:[{type:"replace",path:"src/a",old:generated===1?"wrong":"exact",new:"new"}]}};},prepare:o=>{prepared++;if(o.validated_output.operations[0].old==="wrong")throw Error("PATCH_REPLACE_MATCH_COUNT:src/a:0");return {id:"candidate"};},observeRejected:r=>events.push(r)});
+ assert.equal(generated,2);assert.equal(prepared,2);assert.equal(out.candidate.id,"candidate");assert.deepEqual(out.history,events);assert.equal(events[0].accepted,false);
+});
+test("candidate correction never replays unknown effects, authority changes or raw exception messages",async()=>{
+ const {prepareGraphCandidate}=require("../control/work-graph-execution.js");
+ for(const error of [Error("REQUIREMENT_SOURCE_MISMATCH"),Error("PATCH_PATH_ESCAPE:private"),Object.assign(Error("PATCH_REPLACE_MATCH_COUNT:src/a:0"),{outcome_unknown:true}),Error("transport unknown")]){
+  let calls=0;await assert.rejects(()=>prepareGraphCandidate({maxCorrections:2,generate:()=>{calls++;return {};},prepare:()=>{throw error;},observeRejected:()=>assert.fail("unconfirmed correction")}),e=>e===error);assert.equal(calls,1);
+ }
+ let calls=0;await assert.rejects(()=>prepareGraphCandidate({maxCorrections:1,generate:()=>{calls++;throw Error("ROLE_CLAIM_BINDING_INVALID:patch_engineer:EVIDENCE_REF_UNKNOWN");},prepare:()=>assert.fail("invalid output"),observeRejected:()=>{}}),/ROLE_CLAIM_BINDING_INVALID/);assert.equal(calls,2);
+});

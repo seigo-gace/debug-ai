@@ -14,7 +14,7 @@ const {getRoleModule}=require("./role-modules/index.js");
 const {normalizeExecutionProfile,executionModelForRole,personalRoleModelForPlan}=require("./roles.js");
 const {createCommandModule}=require("./command-module/index.js");
 const {declaredCandidatePaths}=require("./command-module/work-graph.js");
-const {executeWorkGraph}=require("./control/work-graph-execution.js");
+const {executeWorkGraph,prepareGraphCandidate}=require("./control/work-graph-execution.js");
 const {parseAndValidateRoleOutput,createRoleProgressEvaluator}=require("./control/role-output-validator.js");
 const {getRoleRuntimeBudget}=require("./control/role-runtime-budgets.js");
 const {registerEvidenceList,evidenceIds,registrySummary}=require("./control/evidence-registry.js");
@@ -719,13 +719,34 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         const source=patchPacketSource(targetRepo,task.paths);
         const packet=makePatchPacket({runId,developmentRef:"development_"+contentHash({input:inputRecord.payload_digest,task}),repositoryRevision:revision,paths:task.paths,sourceExcerpts:source.sourceExcerpts,preconditionHashes:source.preconditionHashes,prohibitedPaths:source.prohibitedPaths,reproductionSummary:{status:"NOT_REQUESTED_NEW_DEVELOPMENT"},testInventory:verificationInventory(targetRepo).checks,evidenceRefs:refs,requirementInput:{verbatim_request:input.rawRequest,verbatim_task:task.deliverable,verbatim_context:{graph_task:task,dependency_results:deps.map(d=>d.observation?.result)},specification:null}});
         runtimeEvidence?.write(runId,"patch_packet",packet);
-        const out=await callReadOnlyRole("patch_engineer",{system:"Generate the isolated candidate for the new development or feature requirements; no reproduced bug is required. Follow the exact selected paths and existing public contract. Produce candidate-only operations; never apply, deploy or publish. Preserve existing test oracle. Do not claim a test has executed.",user:JSON.stringify({patch_packet:packet})},runtime,{baseEvidenceIds:refs,registeredEvidence:runtime?[...all,...toolRecords]:[],runId});
-        const value=roleOutput(out,"patch_engineer");
-        assertRevision();
-        assertPatchRequirements(packet,{operations:value.operations,repositoryRevision:revision,sourceHashes:patchPacketSource(targetRepo,task.paths).preconditionHashes,availableEvidenceIds:refs});
-        const candidate=patchService.create({repo:targetRepo,selectedPaths:task.paths,task:input.rawRequest,result:value,patchPacket:packet,stage:"personal-development-graph"});
+        const candidateSystem="Generate the isolated candidate for the new development or feature requirements; no reproduced bug is required. Follow the exact selected paths and existing public contract. Produce candidate-only operations; never apply, deploy or publish. Preserve existing test oracle. Do not claim a test has executed.";
+        const priorTools=new Map();
+        const preparedCandidate=await prepareGraphCandidate({
+          maxCorrections:MAX_AUTOMATIC_REFIX_ATTEMPTS,
+          generate:async feedback=>{
+            assertRevision();
+            const observed=[...priorTools.values()],observedRefs=mergeEvidenceIds(refs,observed.map(x=>x.evidence_id));
+            const out=await callReadOnlyRole("patch_engineer",{
+              system:candidateSystem+(feedback?"\nThe previous candidate was rejected by an actual local validator before registration. Correct the exact rejection using the same immutable requirement and source. Return complete canonical operations; the previous operations are untrusted model data, not evidence. Reuse already observed tool evidence and do not repeat completed reads. Do not change the tests, requirements, path scope or permissions.":""),
+              user:JSON.stringify({patch_packet:packet,...(feedback?{candidate_validation_feedback:{code:feedback.code,stage:feedback.stage,attempt:feedback.attempt,previous_operations:feedback.previous_operations},previous_tool_evidence:downstreamToolEvidenceView(observed,Boolean(runtime))}:{})})
+            },runtime,{baseEvidenceIds:observedRefs,registeredEvidence:runtime?[...all,...canonicalToolEvidence([...tools,...observed])]:[],runId});
+            for(const item of toolEvidenceRecords(out))priorTools.set(item.evidence_id,item);
+            return out;
+          },
+          prepare:out=>{
+            const value=roleOutput(out,"patch_engineer");
+            assertRevision();
+            if(Array.isArray(value.operations)&&value.operations.some(op=>!task.paths.includes(op?.path)))throw Error("GRAPH_CANDIDATE_SCOPE_INVALID");
+            assertPatchRequirements(packet,{operations:value.operations,repositoryRevision:revision,sourceHashes:patchPacketSource(targetRepo,task.paths).preconditionHashes,availableEvidenceIds:refs});
+            // The preflight is pure; persisting an accepted candidate is a
+            // separate effect and is never replayed by the correction loop.
+            return patchService.create({repo:targetRepo,selectedPaths:task.paths,task:input.rawRequest,result:value,patchPacket:packet,stage:"personal-development-graph",persist:false});
+          },
+          observeRejected:entry=>runtimeEvidence?.write(runId,"candidate_preflight_rejected",entry)
+        });
+        const candidate=patchService.persistCandidate(preparedCandidate.candidate);
         const proof=registerEvidenceList("LOCAL_RUNTIME",[{kind:"isolated_candidate_change",value:failedCandidateEvidence(candidate).value}]);
-        return {result:{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,files:candidate.files,patch_applied:false},patch_packet:packet,records:[...records,...proof],tool_evidence:toolEvidenceRecords(out),evidence_refs:mergeEvidenceIds(refs,evidenceIds(proof))};
+        return {result:{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,files:candidate.files,patch_applied:false,...(preparedCandidate.history.length?{preflight_rejections:preparedCandidate.history}:{})},patch_packet:packet,records:[...records,...proof],tool_evidence:[...priorTools.values()],evidence_refs:mergeEvidenceIds(refs,evidenceIds(proof),[...priorTools.keys()])};
       }
       if(general&&task.kind==="verification"){
         const ancestor=[...ancestors.values()].find(x=>x.result?.candidate_id&&x.result?.candidate_hash&&!x.result?.verification);

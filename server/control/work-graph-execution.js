@@ -61,4 +61,42 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
   if(fatal)throw fatal;
   return graph.map(task=>({task_id:task.task_id,...(records.get(task.task_id)||{status:"DEPENDENCY_PENDING"})}));
 }
-module.exports={executeWorkGraph};
+// Correct only confirmed model-output or pure candidate-construction rejections.
+// Never retry a transport error, authority violation or unknown persistence effect.
+const CORRECTABLE_CANDIDATE_CODES=new Set(["PATCH_OPERATIONS_REQUIRED","PATCH_OPERATION_INVALID","PATCH_OPERATION_TYPE_INVALID","PATCH_REPLACE_TARGET_MISSING","PATCH_REPLACE_OLD_EMPTY","PATCH_REPLACE_MATCH_COUNT","PATCH_CREATE_TARGET_EXISTS","PATCH_OPERATION_V1_WRITE_FORBIDDEN","GRAPH_CANDIDATE_SCOPE_INVALID"]);
+function candidateCorrectionCode(error,stage){
+  if(error?.outcome_unknown===true)return null;
+  const m=String(error?.message||"");
+  if(stage==="generate"){
+    if(/^ROLE_(?:OUTPUT_JSON_INVALID|OUTPUT_OBJECT_REQUIRED|CLAIM_BINDING_INVALID|CLAIM_EVIDENCE_INVALID):patch_engineer(?::|$)/.test(m))return m.split(":")[0];
+    if(/^ROLE_SEMANTIC_INVALID:patch_engineer:/.test(m)){
+      const reasons=m.split(":patch_engineer:")[1].split("|");
+      if(reasons.length&&reasons.every(r=>/^(?:ROLE_FIELD_(?:REQUIRED|INVALID):operations|PATCH_OPERATION_(?:OBJECT_REQUIRED|TYPE_INVALID|PATH_REQUIRED|CONTENT_STRING_REQUIRED|REPLACEMENT_INVALID):[0-9]+|PATCH_SUMMARY_STRING_REQUIRED)$/.test(r)))return "ROLE_SEMANTIC_INVALID";
+    }
+    return null;
+  }
+  const code=taskFailureCode(error);
+  return CORRECTABLE_CANDIDATE_CODES.has(code)?code:null;
+}
+async function prepareGraphCandidate({generate,prepare,observeRejected,maxCorrections}){
+  if(!Number.isSafeInteger(maxCorrections)||maxCorrections<0||[generate,prepare,observeRejected].some(x=>typeof x!=="function"))throw Error("GRAPH_CANDIDATE_CORRECTION_PORT_INVALID");
+  const history=[];let feedback=null;
+  for(let attempt=0;;attempt++){
+    let output,stage="generate";
+    try{
+      output=await generate(feedback);
+      stage="prepare";
+      const candidate=await prepare(output);
+      return {candidate,output,history};
+    }catch(error){
+      const code=candidateCorrectionCode(error,stage);
+      if(!code)throw error;
+      const rejected={attempt:attempt+1,stage,code,accepted:false};
+      await observeRejected(rejected);
+      history.push(rejected);
+      if(attempt>=maxCorrections)throw error;
+      feedback={...rejected,previous_operations:output?.validated_output?.operations??null,previous_output:output??null};
+    }
+  }
+}
+module.exports={executeWorkGraph,prepareGraphCandidate};
