@@ -1437,7 +1437,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         if(previous?.code!=="NO_SEMANTIC_PROGRESS"||previous.role!=="code_scout"||
            previous.upstream_http_status!=null||previous.upstream_reported_code!=null||
            aiCore.active_role_profile!=="PERSONAL_DEVELOPMENT"||
-           !repoPolicy||!refs.analysis_input||policy.personal_scout_checkpoint_recovery||
+           !repoPolicy||!refs.analysis_input||
            policy.archive_receipt_ref||policy.auto_teacher_recovery||
            cursor.active_role_execution_id||cursor.step_result_ref||
            Object.keys(loaded.manifest.role_execution_refs||{}).length||
@@ -1479,8 +1479,19 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
              work_item_revision:item.revision,input_binding:item.input_binding});
         }
         if(items.length!==1)deny();
-        const pin={...items[0],from_generation:loaded.state.generation,
-          failure_ref:refs.last_execution_failure,input_digest:input.record.payload_digest,repository_revision:revision};
+        // Upgrade only an actually failed legacy attempt to the new page-local
+        // result protocol. The existing durable task and all committed findings
+        // stay bound; a second attempt of this same method is not admitted.
+        const oldPin=policy.personal_scout_checkpoint_recovery,current=items[0];
+        if(oldPin&&(oldPin.method!==undefined||!Number.isSafeInteger(oldPin.from_generation)||
+           oldPin.from_generation>=loaded.state.generation||oldPin.work_item_key!==current.work_item_key||
+           oldPin.checkpoint_ref!==current.checkpoint_ref||oldPin.input_binding!==current.input_binding||
+           oldPin.repository_revision!==revision||oldPin.input_digest!==input.record.payload_digest||
+           !Number.isSafeInteger(oldPin.work_item_revision)||oldPin.work_item_revision>current.work_item_revision||
+           typeof oldPin.failure_ref!=="string"))deny();
+        const pin={...current,from_generation:loaded.state.generation,
+          failure_ref:refs.last_execution_failure,input_digest:input.record.payload_digest,repository_revision:revision,
+          method:"SCOUT_PAGE_FINAL_V2",...(oldPin?{legacy_failure_ref:oldPin.failure_ref,legacy_from_generation:oldPin.from_generation}:{})};
         await authority.bumpDurableEpoch({runId,expectedGeneration:loaded.state.generation,
           manifestPatch:{job:{status:"RUNNING"},workflow_cursor:{step_phase:StepPhase.PENDING},
             policy_refs:{personal_scout_checkpoint_recovery:pin}},runStatePatch:{job_status:"RUNNING"}});
