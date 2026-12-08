@@ -306,7 +306,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
       const toolIds=ids.filter(id=>!baseIds.has(id));
       const assess=result=>assessReviewerEvidenceCoverage({...result,claims:uniqueClaims([...prior,...validatedClaims(result.claims,ids)])},verificationRecords,toolIds);
       const coverage=assess(output.result);
-      if(["PASS","FAIL"].includes(coverage.verdict)&&(!coverage.deterministic_consistency||coverage.missing_evidence_ids.length)){
+      if(["PASS","FAIL","INSUFFICIENT_EVIDENCE"].includes(coverage.verdict)&&(!coverage.deterministic_consistency||coverage.missing_evidence_ids.length)){
         const inventory=verificationRecords.find(r=>r.payload?.kind==="test_inventory");
         const missing=verificationRecords.filter(r=>coverage.missing_evidence_ids.includes(r.evidence_id)).map(r=>({evidence_id:r.evidence_id,kind:r.payload.kind}));
         const feedback={reason:!coverage.deterministic_consistency?"REVIEW_DETERMINISTIC_CONTRADICTION":"REVIEW_EVIDENCE_COVERAGE_INCOMPLETE",inventory:{evidence_id:inventory.evidence_id,verification_status:inventory.payload.value?.verification_status,executed_check_count:inventory.payload.value?.executed_check_count,review_mode:inventory.payload.value?.review_mode??null},missing,prior_verdict:coverage.verdict};
@@ -319,7 +319,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
             repaired={...repaired,result:{...repaired.result,claims:uniqueClaims([...validatedClaims(priorOutput.claims,ids),...validatedClaims(repaired.result.claims,ids)])}};
           }
           const checked=assess(repaired.result);
-          if(["PASS","FAIL"].includes(checked.verdict)&&(!checked.deterministic_consistency||checked.missing_evidence_ids.length))throw new ContinuationError(feedback.reason);
+          if(["PASS","FAIL"].includes(checked.verdict)&&(!checked.deterministic_consistency||checked.missing_evidence_ids.length))throw new ContinuationError(feedback.reason); // An honest insufficient verdict remains non-acceptance even if citations are incomplete.
         }
         output=repaired;
       }

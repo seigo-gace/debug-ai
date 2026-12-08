@@ -644,3 +644,21 @@ test("R7 citation recovery sends a full evidence record only once when it is alr
  const conflicting={...record,payload:{kind:"initial_source",value:{path:"b.js",content:"other"}}};
  for(const input of ["not JSON",JSON.stringify({verification_evidence:[conflicting]}),JSON.stringify({verification_evidence:[record,conflicting]}),JSON.stringify({verification_evidence:[pointer]})])assert.deepEqual(reviewerMissingEvidenceView(input,[record]),[full]);
 });
+
+test("R7 direct durable source-only review acquires a missing explicit file using the existing tool before inference",async()=>{
+ const f=fixture();try{
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const {registerEvidenceList,evidenceIds}=require("../control/evidence-registry.js");
+  const read=await runtime.execute({role:"code_scout",selectedSkillIds:["failure-scope-reduction"],tool:"source.read",arguments:{path:"a.js"}});
+  const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"file_change_scope",value:{task:"Inspect a.js and b.js source only",selected_paths:["a.js","b.js"],review_mode:"SOURCE_ONLY"}},{kind:"test_inventory",value:{review_mode:"SOURCE_ONLY",verification_status:"NOT_REQUESTED",executed_check_count:0}},{kind:"initial_source",value:read.data}]),ids=evidenceIds(records);
+  const tools=[],committed=[];let calls=0;
+  const wrapped={...runtime,execute:async args=>{tools.push(args);return runtime.execute(args);}};
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{
+   calls++;assert.equal(tools.length,1);assert.match(opts.user,/function b/);assert.match(opts.user,/function alpha/);
+   const tre=opts.reviewEvidenceIds.find(id=>id.startsWith("TRE_"));assert.ok(tre);
+   return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"The selected source contains both functions; no test execution is claimed.",evidence_refs:[...ids,tre]}]})};
+  }};
+  const out=await runRoleWithReadOnlyTools({aiCore,role:"local_reviewer",user:JSON.stringify({verification_evidence:records}),toolRuntime:wrapped,baseEvidenceIds:ids,registeredEvidence:records,strictEvidenceRefs:true,allowWindowContinuation:true,durableHooks:{onRoundCommitted:x=>committed.push(x)}});
+  assert.equal(calls,1);assert.deepEqual(tools.map(x=>[x.tool,x.arguments.path]),[["source.read","b.js"]]);assert.equal(committed.length,1);assert.equal(out.tool_loop.total_calls,1);assert.equal(out.validated_output.verdict,"PASS");
+ }finally{f.cleanup();}
+});

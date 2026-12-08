@@ -267,6 +267,19 @@ function initialScoutReadRequests(user,remaining,tools){
   return requests.slice(0,Math.min(3,remaining));
 }
 
+// Like Scout's deterministic acquisition, read explicitly selected baseline
+// source through the existing admitted durable tool path before asking the
+// Reviewer to reason. Do not read candidate-created or implicit repo paths.
+function initialReviewerReadRequests(records,observations,seen,remaining,tools){
+  if(!tools.includes("source.read")||remaining<1||records.some(r=>r.payload?.kind==="isolated_candidate_change"))return [];
+  const scope=records.find(r=>r.payload?.kind==="file_change_scope")?.payload?.value;
+  const inventory=records.find(r=>r.payload?.kind==="test_inventory")?.payload?.value;
+  if(scope?.review_mode!=="SOURCE_ONLY"||inventory?.review_mode!=="SOURCE_ONLY"||inventory.verification_status!=="NOT_REQUESTED"||inventory.executed_check_count!==0||!Array.isArray(scope.selected_paths))return [];
+  const acquired=new Set(records.filter(r=>r.payload?.kind==="initial_source"&&r.payload.value?.truncated===false&&(r.payload.value?.offset_chars??0)===0&&typeof r.payload.value?.content==="string").map(r=>r.payload.value.path));
+  for(const r of scoutSourceObservations(observations))if(r.tool==="source.read"&&(r.data?.offset_chars??0)===0&&typeof r.data?.content==="string")acquired.add(r.data.path);
+  return [...new Set(scope.selected_paths)].filter(p=>typeof p==="string"&&p&&!acquired.has(p)).map(path=>({tool:"source.read",arguments:{path,max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Read explicit source-only review scope before inference"})).filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))).slice(0,Math.min(3,remaining));
+}
+
 async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRuntime=null,maxToolRounds=null,maxToolCalls=null,baseEvidenceIds=[],registeredEvidence=[],strictEvidenceRefs=false,continuationState=null,durableHooks=null,progressQualification=null,thinkingOverride=null,allowWindowContinuation=false,requireSourceRead=false,expectedContract=null,scoutQuoteCorrection=null}={}){
   if(!Array.isArray(registeredEvidence))throw new Error("ROLE_REGISTERED_EVIDENCE_INVALID");
   if(progressQualification!==null&&(typeof progressQualification!=="object"||typeof progressQualification.verify!=="function"))throw new Error("ROLE_PROGRESS_QUALIFICATION_INVALID");
@@ -360,7 +373,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     if(finalRound&&promptViewMetrics.projected_records&&!reviewerBindingSynthesisOnly)currentUser=withObservations(deduplicateRoleEvidence(String(user||""),baseEvidenceIds).user,observations);
     const acquiring=requireSourceRead&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!finalRound&&!scoutSourceObservations(observations).some(r=>r.tool==="source.read"&&typeof r.data?.content==="string"||r.tool==="source.search"&&Array.isArray(r.data)&&r.data.length===0&&r.integrity?.search_coverage?.schema==="debugai.source-search-coverage/v1");
     const invoke=()=>aiCore.call(role,{...(acquiring?{outputEnvelope:SCOUT_ACQUIRE_ENVELOPE}:{}),system:roundSystem,user:currentUser,selectedSkillIds:selected.skillIds,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:Math.min(budget.turn_timeout_ms,Math.max(1,deadlineAt-Date.now())),excludeQueueFromDeadline:false,toolBudgetFinalRound:finalRound?true:null,...(!reviewPositiveAllowed?{reviewPositiveAllowed:false}:{}),...(resumableReviewer&&strictEvidenceRefs&&mergeEvidenceIds(baseEvidenceIds,collectEvidenceIds(observations)).every(id=>/^(?:EVI|TRE)_[a-f0-9]{24}$/.test(id))?{reviewEvidenceIds:mergeEvidenceIds(baseEvidenceIds,collectEvidenceIds(observations))}:{}),...(thinkingOverride===null?{}:{thinkingOverride})});
-    const initialRequests=windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&round===0&&observations.length===0?initialScoutReadRequests(user,calls-totalCalls,selected.tools):[];
+    const initialRequests=windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&round===0&&observations.length===0?initialScoutReadRequests(user,calls-totalCalls,selected.tools):windowed&&resumableReviewer&&strictEvidenceRefs&&!finalRound&&!claimRepairFeedback?initialReviewerReadRequests(registeredEvidence,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     let parsed;
     if(initialRequests.length){
       parsed={tool_requests:initialRequests};

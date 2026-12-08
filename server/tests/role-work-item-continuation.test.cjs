@@ -195,3 +195,17 @@ test("R7 continued citation repair retains the original model findings and does 
  },ids,records)({system:"Review",user:JSON.stringify({registered_evidence_ids:ids})},{previousProgress:{}});
  assert.equal(calls,2);assert.deepEqual(result.result.claims,[finding,supplement]);
 });
+
+test("R7 continued insufficient review receives the same citation correction as direct review",async()=>{
+ const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
+ const {registerEvidenceList}=require("../control/evidence-registry.js"),{assessReviewerEvidenceCoverage}=require("../control/role-output-validator.js");
+ const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"file_change_scope",value:{task:"Review exact requirement"}},{kind:"initial_source",value:{path:"a.js",content:"const a=1;"}},{kind:"test_inventory",value:{verification_status:"NOT_CONFIGURED",executed_check_count:0}}]);
+ const ids=records.map(r=>r.evidence_id),finding={type:"FACT",statement:"Requested scope is available.",evidence_refs:[ids[0]]},supplement={type:"FACT",statement:"The source exists but no tests are configured.",evidence_refs:ids.slice(1)};
+ let calls=0;
+ const result=await makeReviewerContinuationInvoke(async p=>{
+  if(++calls===1)return {status:"COMPLETE",result:{verdict:"INSUFFICIENT_EVIDENCE",decision:"DONE",claims:[finding]}};
+  assert.match(p.system,/REVIEW_EVIDENCE_COVERAGE_INCOMPLETE/);
+  return {status:"COMPLETE",result:{verdict:"INSUFFICIENT_EVIDENCE",decision:"DONE",claims:[supplement]}};
+ },ids,records)({system:"Review",user:JSON.stringify({registered_evidence_ids:ids})},{previousProgress:{}});
+ assert.equal(calls,2);assert.deepEqual(result.result.claims,[finding,supplement]);assert.equal(result.result.verdict,"INSUFFICIENT_EVIDENCE");assert.equal(assessReviewerEvidenceCoverage(result.result,records).complete,false);
+});
