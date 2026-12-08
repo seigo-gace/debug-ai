@@ -616,3 +616,20 @@ test("direct durable Scout reads already located entry and named source without 
   assert.equal(n,1);assert.deepEqual(tools.map(x=>[x.tool,x.arguments.path??x.arguments.query]),[["source.read","a.js"],["source.read","b.js"],["source.search","old.cjs"]]);assert.equal(committed.length,1);assert.equal(out.tool_loop.total_calls,3);assert.equal(out.tool_loop.telemetry.llm_calls,1);assert.deepEqual(out.validated_output,answer);
  }finally{f.cleanup();}
 });
+
+ test("R7 insufficient evidence repairs missing factual citations without promoting verdict",async()=>{
+  const f=fixture();try{
+   const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+   const {registerEvidenceList,evidenceIds}=require("../control/evidence-registry.js"),{assessReviewerEvidenceCoverage}=require("../control/role-output-validator.js");
+   const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"file_change_scope",value:{task:"inspect source",review_mode:"TEST_REQUIRED"}},{kind:"initial_source",value:{path:"a.js",content:"function alpha(){return 1;}"}},{kind:"test_inventory",value:{review_mode:"TEST_REQUIRED",verification_status:"NOT_CONFIGURED",executed_check_count:0}}]),ids=evidenceIds(records);
+   const finding={type:"FACT",statement:"Requested scope observed.",evidence_refs:[ids[0]]};
+   const supplement={type:"FACT",statement:"Source is present; no tests are configured.",evidence_refs:ids.slice(1)};
+   const first={verdict:"INSUFFICIENT_EVIDENCE",decision:"DONE",claims:[finding]},second={...first,claims:[supplement]};
+   assert.deepEqual(assessReviewerEvidenceCoverage(first,records).missing_evidence_ids,ids.slice(1));
+   const calls=[],aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{calls.push(opts);return {content:JSON.stringify(calls.length===1?first:second)};}};
+   const out=await runRoleWithReadOnlyTools({aiCore,role:"local_reviewer",user:JSON.stringify({verification_evidence:records}),toolRuntime:runtime,baseEvidenceIds:ids,registeredEvidence:records,strictEvidenceRefs:true,maxToolRounds:1});
+   assert.equal(calls.length,2);assert.equal(calls[1].reviewPositiveAllowed,false);assert.equal(calls[1].toolBudgetFinalRound,true);assert.ok(calls[1].system.includes(ids[1]));assert.ok(calls[1].system.includes(ids[2]));
+   assert.equal(out.tool_loop.total_calls,0);assert.deepEqual(out.validated_output.claims,[finding,supplement]);assert.equal(out.validated_output.verdict,"INSUFFICIENT_EVIDENCE");
+   const coverage=assessReviewerEvidenceCoverage(out.validated_output,records);assert.deepEqual(coverage.missing_evidence_ids,[]);assert.equal(coverage.complete,false);
+  }finally{f.cleanup();}
+ });

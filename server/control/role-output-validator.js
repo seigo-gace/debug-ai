@@ -310,7 +310,10 @@ function assessReviewerEvidenceCoverage(review,records=[],toolEvidenceIds=[]){
   const inventory=inventoryRecord?.payload?.value;
   // Source-only scope is explicit runtime evidence, not a model-selected exemption.
   const sourceOnly=scope.some(r=>r.payload?.kind==="file_change_scope"&&r.payload.value?.review_mode==="SOURCE_ONLY")&&inventory?.review_mode==="SOURCE_ONLY"&&inventory.verification_status==="NOT_REQUESTED"&&inventory.executed_check_count===0&&checks.length===0;
-  const required=evidenceIds([...scope,...(sourceOnly?[inventoryRecord]:verdict==="FAIL"&&failed.length?failed:checks)]);
+  // Insufficiency still needs a factual basis: known source and the actual inventory.
+  // Keep complete=false for this verdict; citation repair cannot grant acceptance.
+  const insufficientBasis=verdict==="INSUFFICIENT_EVIDENCE"?records.filter(r=>["initial_source","test_inventory"].includes(r.payload?.kind)):[];
+  const required=[...new Set(evidenceIds([...scope,...(sourceOnly?[inventoryRecord]:verdict==="FAIL"&&failed.length?failed:checks),...insufficientBasis]))];
   const cited=[...new Set(array(review?.claims).filter(c=>["FACT","INFERENCE","REJECTED"].includes(c?.type)&&typeof c.statement==="string"&&c.statement.trim()).flatMap(c=>[...array(c.evidence_refs),...array(c.counter_evidence_refs)]))];
   const missing=required.filter(id=>!cited.includes(id));
   const unknown=cited.filter(id=>!allowed.has(id));

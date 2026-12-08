@@ -444,7 +444,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       // or to grant PASS without the original requirement binding.
       if(resumableReviewer&&strictEvidenceRefs&&!reviewerEvidenceRepairUsed&&registeredEvidence.some(r=>r.payload?.kind==="file_change_scope")&&Date.now()<deadlineAt){
         const coverage=assessReviewerEvidenceCoverage(validated,registeredEvidence,toolEvidenceIds);
-        if(["PASS","FAIL"].includes(coverage.verdict)&&coverage.unknown_evidence_ids.length===0&&(!coverage.deterministic_consistency||coverage.missing_evidence_ids.length>0)){
+        if(["PASS","FAIL","INSUFFICIENT_EVIDENCE"].includes(coverage.verdict)&&coverage.unknown_evidence_ids.length===0&&(!coverage.deterministic_consistency||coverage.missing_evidence_ids.length>0)){
           const missing=registeredEvidence.filter(r=>coverage.missing_evidence_ids.includes(r.evidence_id)).map(r=>({evidence_id:r.evidence_id,kind:r.payload.kind}));
           if(coverage.deterministic_consistency&&coverage.missing_evidence_ids.length)reviewerCoveragePrior=validated;
           reviewerEvidenceRepairUsed=true;reviewerBindingSynthesisOnly=true;round--;
