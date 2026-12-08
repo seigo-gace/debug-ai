@@ -325,12 +325,19 @@ function scoutUnresolvedEntryRequests(user,observations,seen,remaining,tools){
   const named=new Set(task.match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php)\b/g)||[]);
   const existing=new Set(scope.source_paths);
   const fallback=(Array.isArray(packet.evidence)?packet.evidence:[]).find(r=>r?.payload?.kind==="initial_named_source_fallback"&&Array.isArray(r.payload.value?.missing_paths)&&r.payload.value.missing_paths.some(p=>named.has(p)))?.payload.value;
-  if(!fallback||[...(fallback.package_entry_points||[]),...(fallback.basename_candidates||[])].some(p=>existing.has(p)))return [];
+  // Reuse the existing source/dependency ports for an explicitly requested
+  // call/dependency trace as well as the missing-entry fallback. Aider's
+  // public repo-map approach motivates deterministic graph acquisition before
+  // model reasoning (https://aider.chat/2023/10/22/repomap.html).
+  // These are locators, not assertions of reachability or runtime call edges.
+  const unresolvedFallback=Boolean(fallback)&&![...(fallback?.package_entry_points||[]),...(fallback?.basename_candidates||[])].some(p=>existing.has(p));
+  const explicitTrace=/\b(?:dependency|dependencies|call\s+path|call\s+chain|imports?|references?)\b|依存|呼出|呼び出し|参照経路/iu.test(task);
+  if(!unresolvedFallback&&!explicitTrace)return [];
   const seeds=[...named].filter(p=>existing.has(p));
   if(!seeds.length)return [];
   const records=scoutSourceObservations(observations),reads=new Map(),maps=new Map();
   for(const r of records){
-    if(r.tool==="source.read"&&r.data?.offset_chars===0&&r.data.truncated===false&&typeof r.data.content==="string")reads.set(r.data.path,r.data);
+    if(r.tool==="source.read"&&(r.data?.offset_chars??0)===0&&r.data.truncated===false&&typeof r.data.content==="string")reads.set(r.data.path,r.data);
     if(r.tool==="dependency.map"&&r.data?.coverage?.schema==="debugai.dependency-map-coverage/v1")maps.set(r.data.path,r.data);
   }
   const {extractSpecifiers}=require("../../orchestrator/context-core.js");
@@ -351,7 +358,7 @@ function scoutUnresolvedEntryRequests(user,observations,seen,remaining,tools){
     if(map.sha256!==read.sha256||map.coverage.source_truncated)continue;
     for(const c of map.local_candidates||[])if(c.status==="SINGLE_LOCAL_CANDIDATE"&&typeof c.path==="string"&&(!reads.has(c.path)||reads.get(c.path).sha256===c.sha256))queue.push(c.path);
   }
-  if(tools.includes("source.search"))for(const item of scope.unavailable||[]){
+  if(unresolvedFallback&&tools.includes("source.search"))for(const item of scope.unavailable||[]){
     if(item?.reason==="READ_FILE_NOT_FOUND"&&named.has(item.path))pending.push({tool:"source.search",arguments:{query:item.path},reason:"Locate references to explicitly missing source"});
   }
   // Bound speculative prefetch by the EXISTING visible workset, not a new

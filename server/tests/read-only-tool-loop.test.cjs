@@ -794,3 +794,20 @@ test("R7 unsupported failure is reconsidered under evidence-derived verdict opti
  assert.equal(calls.length,2);assert.equal(calls[0].reviewNegativeAllowed,undefined);assert.equal(calls[1].reviewNegativeAllowed,false);assert.equal(calls[1].reviewPositiveAllowed,false);assert.deepEqual(out.validated_output,second);
  }finally{f.cleanup();}
 });
+
+test("R2 explicit dependency trace reuses exact read and local dependency-map receipts before inference",async()=>{
+ const f=fixture();try{
+  fs.writeFileSync(path.join(f.repo,"a.js"),"const beta=require('./b.js');module.exports=()=>beta();");
+  fs.writeFileSync(path.join(f.repo,"b.js"),"module.exports=()=>42;");
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const calls=[],tools=[],original=runtime.execute;
+  const wrapped={...runtime,execute:async args=>{tools.push([args.tool,args.arguments.path]);return original(args);}};
+  const answer={relevant_files:["a.js","b.js"],call_path:["a.js:module.exports","b.js:module.exports"],contract_mismatch:null,excluded_files:[],unknowns:[]};
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{
+   calls.push(opts);assert.match(opts.user,/dependency\.map/);assert.match(opts.user,/module\.exports=\(\)=>42/);return {content:JSON.stringify(answer)};
+  }};
+  const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:JSON.stringify({task:"Trace dependency and call path from a.js",initial_scope:{source_paths:["a.js","b.js"],unavailable:[]}}),toolRuntime:wrapped,requireSourceRead:true,allowWindowContinuation:true,durableHooks:{onRoundCommitted:()=>{}}});
+  assert.equal(calls.length,1);assert.deepEqual(tools,[["source.read","a.js"],["dependency.map","a.js"],["source.read","b.js"]]);
+  assert.deepEqual(out.validated_output,answer);assert.equal(out.tool_loop.total_calls,3);
+ }finally{f.cleanup();}
+});
