@@ -415,3 +415,13 @@ test("personal reviewer grammar binds only admitted evidence in direct and conti
  assert.equal(personalReviewerResponseFormat(true,true,[]).schema.properties.claims.items.properties.evidence_refs.maxItems,0);
  assert.equal(personalReviewerResponseFormat(true).schema.properties.claims.items.properties.evidence_refs.items.enum,undefined);
 });
+
+test("local command gate retains actual provider timing and cache metrics even at output limit",async()=>{
+ for(const finish of ["stop","length"]){
+  const ai=adapter(async(_,o)=>o.method==="GET"?identity(QWEN_MODEL):json({model:QWEN_MODEL,choices:[{finish_reason:finish,message:{content:'{"candidate":true}'}}],usage:{prompt_tokens:100,completion_tokens:5,total_tokens:105},timings:{prompt_ms:50,predicted_ms:70,cache_n:80,prompt_n:20}}));
+  const check=t=>{assert.equal(t.prompt_eval_ms,50);assert.equal(t.decode_ms,70);assert.equal(t.cache_hit_tokens,80);assert.equal(t.cache_miss_tokens,20);};
+  if(finish==="stop")check((await ai.callCommandModel("qwen35",opts())).telemetry);else await assert.rejects(()=>ai.callCommandModel("qwen35",opts()),e=>{check(e.meta.telemetry);return e.code==="COMMAND_GATE_INCOMPLETE_RESPONSE";});
+ }
+ const ai=adapter(async(_,o)=>o.method==="GET"?identity(QWEN_MODEL):answer(QWEN_MODEL));
+ const t=(await ai.callCommandModel("qwen35",opts())).telemetry;for(const k of ["prompt_eval_ms","decode_ms","cache_hit_tokens","cache_miss_tokens"])assert.equal(t[k],null);
+});
