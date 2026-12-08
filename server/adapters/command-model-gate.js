@@ -32,6 +32,10 @@ function personalFinalCodeScoutResponseFormat(){
  const str={type:"string"},strings={type:"array",items:str};
  return {type:"json_object",schema:{type:"object",properties:{relevant_files:strings,call_path:strings,excluded_files:strings,unknowns:strings,contract_mismatch:{anyOf:[{type:"null"},{type:"object",properties:{file:str,expected:str,observed:str},required:["file","expected","observed"],additionalProperties:false}]},claims:{type:"array",items:{type:"object",additionalProperties:true}}},required:["relevant_files","call_path","excluded_files","unknowns","contract_mismatch"],additionalProperties:false}};
 }
+function scoutWorkItemResponseFormat(){
+ const result=personalFinalCodeScoutResponseFormat().schema;
+ return workItemResponseFormat({result,progress:{type:"object",properties:{completed_result:result,evidence_refs:{type:"array",items:{type:"string"}},remaining_work:{type:"string"}},required:["completed_result","evidence_refs","remaining_work"],additionalProperties:false}});
+}
 function personalCodeScoutResponseFormat(){return {type:"json_object",schema:{anyOf:[personalFinalCodeScoutResponseFormat().schema,personalToolRequestSchema()]}};}
 const NAMES=new Set(["qwen35","qwen35_teaching","deepseek",...Object.keys(PERSONAL_MODEL_IDS)]);
 const localModel=model=>model==="qwen35"||isPersonalModel(model);
@@ -79,9 +83,10 @@ async function boundedJson(response,limit){
   }
   try{return JSON.parse(raw);}catch{reject("COMMAND_GATE_RESPONSE_JSON_INVALID");}
 }
-function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dataClass,thinkingOverride,outputEnvelope,reviewPositiveAllowed,reviewEvidenceIds}={},externalQualification){
+function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dataClass,thinkingOverride,outputEnvelope,reviewPositiveAllowed,reviewEvidenceIds,scoutWorkItem}={},externalQualification){
   if(!spec)reject("COMMAND_MODEL_NOT_CONFIGURED");
   if(outputEnvelope!=null&&!((localModel(model)&&outputEnvelope===WORK_ITEM_ENVELOPE)||(model===PERSONAL_PLANNER&&dataClass==="LOCAL_ONLY"&&outputEnvelope===PERSONAL_PLAN_ENVELOPE)||(isPersonalModel(model)&&dataClass==="LOCAL_ONLY"&&[SCOUT_ACQUIRE_ENVELOPE,PERSONAL_CODE_SCOUT,PERSONAL_FINAL_CODE_SCOUT,PERSONAL_REVIEWER,PERSONAL_FINAL_REVIEWER].includes(outputEnvelope))))reject("COMMAND_GATE_OUTPUT_ENVELOPE_INVALID");
+  if(scoutWorkItem!==undefined&&(scoutWorkItem!==true||!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||outputEnvelope!==WORK_ITEM_ENVELOPE||reviewEvidenceIds!==undefined))reject("COMMAND_GATE_SCOUT_WORK_ITEM_INVALID");
   if(reviewPositiveAllowed!==undefined&&(typeof reviewPositiveAllowed!=="boolean"||!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||(![PERSONAL_REVIEWER,PERSONAL_FINAL_REVIEWER].includes(outputEnvelope)&&!(outputEnvelope===WORK_ITEM_ENVELOPE&&reviewEvidenceIds!==undefined))))reject("COMMAND_GATE_REVIEW_VERDICT_POLICY_INVALID");
   if(reviewEvidenceIds!==undefined&&(!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||![WORK_ITEM_ENVELOPE,PERSONAL_REVIEWER,PERSONAL_FINAL_REVIEWER].includes(outputEnvelope)||!Array.isArray(reviewEvidenceIds)||reviewEvidenceIds.some(id=>typeof id!=="string"||! /^(?:EVI|TRE)_[a-f0-9]{24}$/.test(id))))reject("COMMAND_GATE_REVIEW_EVIDENCE_POLICY_INVALID");
   if(model==="deepseek"&&(!externalQualification||dataClass!=="SYNTHETIC_QUALIFICATION"))reject("COMMAND_EXTERNAL_DATA_NOT_ADMITTED");
@@ -140,7 +145,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     const identity=await boundedJson(identityResponse,16384);
     if(identity?.object!=="list"||!Array.isArray(identity.data)||identity.data.length!==1||identity.data[0]?.object!=="model"||identity.data[0]?.id!==spec.model_id)reject("COMMAND_GATE_IDENTITY_MISMATCH");
     if(abort.aborted||Date.now()>=deadlineAt)reject(signal?.aborted?"COMMAND_CANCELLED":"COMMAND_DEADLINE_EXPIRED");
-    const body={model:spec.model_id,messages:[{role:"system",content:system},{role:"user",content:user}],max_tokens:maxTokens,temperature:0,stream:false,response_format:options.outputEnvelope===WORK_ITEM_ENVELOPE?(options.reviewEvidenceIds===undefined?workItemResponseFormat():reviewerWorkItemResponseFormat(options.reviewEvidenceIds,options.reviewPositiveAllowed!==false)):options.outputEnvelope===PERSONAL_PLAN_ENVELOPE?personalPlanResponseFormat():options.outputEnvelope===SCOUT_ACQUIRE_ENVELOPE?{type:"json_object",schema:personalToolRequestSchema()}:options.outputEnvelope===PERSONAL_FINAL_CODE_SCOUT?personalFinalCodeScoutResponseFormat():options.outputEnvelope===PERSONAL_CODE_SCOUT?personalCodeScoutResponseFormat():options.outputEnvelope===PERSONAL_REVIEWER?personalReviewerResponseFormat(false,options.reviewPositiveAllowed!==false,options.reviewEvidenceIds??null):options.outputEnvelope===PERSONAL_FINAL_REVIEWER?personalReviewerResponseFormat(true,options.reviewPositiveAllowed!==false,options.reviewEvidenceIds??null):{type:"json_object"}};
+    const body={model:spec.model_id,messages:[{role:"system",content:system},{role:"user",content:user}],max_tokens:maxTokens,temperature:0,stream:false,response_format:options.outputEnvelope===WORK_ITEM_ENVELOPE?(options.scoutWorkItem===true?scoutWorkItemResponseFormat():options.reviewEvidenceIds===undefined?workItemResponseFormat():reviewerWorkItemResponseFormat(options.reviewEvidenceIds,options.reviewPositiveAllowed!==false)):options.outputEnvelope===PERSONAL_PLAN_ENVELOPE?personalPlanResponseFormat():options.outputEnvelope===SCOUT_ACQUIRE_ENVELOPE?{type:"json_object",schema:personalToolRequestSchema()}:options.outputEnvelope===PERSONAL_FINAL_CODE_SCOUT?personalFinalCodeScoutResponseFormat():options.outputEnvelope===PERSONAL_CODE_SCOUT?personalCodeScoutResponseFormat():options.outputEnvelope===PERSONAL_REVIEWER?personalReviewerResponseFormat(false,options.reviewPositiveAllowed!==false,options.reviewEvidenceIds??null):options.outputEnvelope===PERSONAL_FINAL_REVIEWER?personalReviewerResponseFormat(true,options.reviewPositiveAllowed!==false,options.reviewEvidenceIds??null):{type:"json_object"}};
     // Qwen candidate template is known from the current GGUF qualification
     // design. Do not assume the external provider accepts llama.cpp settings.
     if(localModel(model)||model==="qwen35_teaching")body.chat_template_kwargs={enable_thinking:options.thinkingOverride===true};
@@ -234,4 +239,4 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     reject(signal?.aborted?"COMMAND_CANCELLED":(deadlineSignal.aborted||attemptTimeoutSignal?.aborted)?"COMMAND_DEADLINE_EXPIRED":"COMMAND_GATE_TRANSPORT_FAILED",{dispatch_started:dispatched});
   }
 }
-module.exports={reviewerWorkItemResponseFormat,PERSONAL_REVIEWER,PERSONAL_FINAL_REVIEWER,personalReviewerResponseFormat,PERSONAL_CODE_SCOUT,personalCodeScoutResponseFormat,PERSONAL_FINAL_CODE_SCOUT,personalFinalCodeScoutResponseFormat,QWEN_MODEL,normalizeCommandModelGates,validateRequest,executeCommandModel,validateTeacherReceipt,readTeacherReceipt,readTeacherCoverage};
+module.exports={scoutWorkItemResponseFormat,reviewerWorkItemResponseFormat,PERSONAL_REVIEWER,PERSONAL_FINAL_REVIEWER,personalReviewerResponseFormat,PERSONAL_CODE_SCOUT,personalCodeScoutResponseFormat,PERSONAL_FINAL_CODE_SCOUT,personalFinalCodeScoutResponseFormat,QWEN_MODEL,normalizeCommandModelGates,validateRequest,executeCommandModel,validateTeacherReceipt,readTeacherReceipt,readTeacherCoverage};

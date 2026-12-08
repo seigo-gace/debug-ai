@@ -248,3 +248,23 @@ test("R7 static negative verdict requires a nonmatching outcome tied to source a
  assert.equal(assessReviewerEvidenceCoverage(review(comparison),records).complete,true);
  assert.equal(assessReviewerEvidenceCoverage({...review(null),verdict:"INSUFFICIENT_EVIDENCE"},records).complete,false);
 });
+
+test("R2 recovery partitions the complete original evidence and synthesizes model-authored findings",async()=>{
+ const {makeScoutContinuationInvoke}=require("../control/role-work-item/adapters/code-scout-work-item-adapter.js");
+ const {scoutWorkItemResponseFormat}=require("../adapters/command-model-gate.js");
+ const canonical={relevant_files:[],call_path:[],excluded_files:[],unknowns:[],contract_mismatch:null,claims:[]};
+ const prompt={system:"Continue",user:JSON.stringify({task:{original_system:"Read source",original_user:JSON.stringify({task:"Trace source",evidence:[{content:"a".repeat(24000)}],initial_scope:{mode:"LOCAL"}}),completed_tool_observations:[],registered_tool_evidence:[]},registered_evidence_ids:[],registered_evidence:[]})};
+ const schema=scoutWorkItemResponseFormat().schema.oneOf;
+ assert.ok(schema[0].properties.progress.properties.completed_result.properties.call_path);
+ assert.ok(schema[1].properties.result.properties.contract_mismatch);
+ let pages=[],calls=0;
+ const invoke=makeScoutContinuationInvoke(async p=>{
+  calls++;const input=JSON.parse(p.user);
+  assert.equal(input.original_requirement.task,"Trace source");
+  if(input.evidence_pages){pages.push(...input.evidence_pages);return {status:"COMPLETE",result:canonical};}
+  assert.ok(input.findings.length);return {status:"COMPLETE",result:canonical};
+ },[]);
+ let previousProgress={},result;
+ for(let i=0;i<12;i++){result=await invoke(prompt,{previousProgress});if(result.status==="COMPLETE")break;previousProgress=result.progress;}
+ assert.equal(result.status,"COMPLETE");assert.ok(calls>3);assert.equal(pages.filter(p=>p.kind==="original_evidence").map(p=>p.content).join(""),JSON.stringify({content:"a".repeat(24000)}));assert.deepEqual(result.result,canonical);
+});
