@@ -40,8 +40,9 @@ function scrub(value) {
         // Only a schema-bound, validated numeric local capacity envelope is
         // public telemetry. Keep arbitrary token-named values redacted.
         const budget = key === "upstream_token_budget" &&
-          current.schema === "debugai.ai-invocation/v1" &&
-          current.phase === "FAILED" && current.dispatch_mode === "model_gates" &&
+          ((current.schema === "debugai.ai-invocation/v1" && current.phase === "FAILED") ||
+           (current.schema === "debugai.execution-failure/v1" && ["AI_CORE_HTTP","COMMAND_GATE_INFERENCE_HTTP"].includes(current.code))) &&
+          current.dispatch_mode === "model_gates" &&
           Number.isInteger(current.upstream_http_status) &&
           current.upstream_http_status >= 400 && current.upstream_http_status <= 599
           ? require("./adapters/chat-model-gate.js").validateReportedTokenBudget(item,current.upstream_reported_code)
