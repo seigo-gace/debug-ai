@@ -306,12 +306,15 @@ function assessReviewerEvidenceCoverage(review,records=[],toolEvidenceIds=[]){
   const checks=records.filter(r=>r.payload?.kind==="deterministic_sandbox_check");
   const scope=records.filter(r=>["file_change_scope","isolated_candidate_change"].includes(r.payload?.kind));
   const failed=checks.filter(r=>r.payload.status==="FAIL");
-  const required=evidenceIds([...scope,...(verdict==="FAIL"&&failed.length?failed:checks)]);
+  const inventoryRecord=records.find(r=>r.payload?.kind==="test_inventory");
+  const inventory=inventoryRecord?.payload?.value;
+  // Source-only scope is explicit runtime evidence, not a model-selected exemption.
+  const sourceOnly=scope.some(r=>r.payload?.kind==="file_change_scope"&&r.payload.value?.review_mode==="SOURCE_ONLY")&&inventory?.review_mode==="SOURCE_ONLY"&&inventory.verification_status==="NOT_REQUESTED"&&inventory.executed_check_count===0&&checks.length===0;
+  const required=evidenceIds([...scope,...(sourceOnly?[inventoryRecord]:verdict==="FAIL"&&failed.length?failed:checks)]);
   const cited=[...new Set(array(review?.claims).filter(c=>["FACT","INFERENCE","REJECTED"].includes(c?.type)&&typeof c.statement==="string"&&c.statement.trim()).flatMap(c=>[...array(c.evidence_refs),...array(c.counter_evidence_refs)]))];
   const missing=required.filter(id=>!cited.includes(id));
   const unknown=cited.filter(id=>!allowed.has(id));
-  const inventory=records.find(r=>r.payload?.kind==="test_inventory")?.payload?.value;
-  const noValidChecks=inventory?.verification_status!==undefined&&(inventory.verification_status!=="FINAL_VALID"||inventory.executed_check_count===0);
+  const noValidChecks=!sourceOnly&&inventory?.verification_status!==undefined&&(inventory.verification_status!=="FINAL_VALID"||inventory.executed_check_count===0);
   const consistent=verdict!=="PASS"||(!noValidChecks&&failed.length===0);
   return {verdict,required_evidence_ids:required,cited_evidence_ids:cited,missing_evidence_ids:missing,unknown_evidence_ids:unknown,deterministic_consistency:consistent,complete:["PASS","FAIL"].includes(verdict)&&scope.length>0&&missing.length===0&&unknown.length===0&&consistent};
 }

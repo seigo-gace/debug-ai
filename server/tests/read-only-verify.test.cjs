@@ -233,3 +233,37 @@ test("R7 directly supplies hash-bound complete source and repairs PASS without a
  assert.equal(out.review_evidence.tool_records.length,0);assert.deepEqual(out.review_evidence.coverage.missing_source_paths,[]);
  assert.equal(out.review_evidence.records.find(r=>r.payload.kind==="initial_source").payload.value.sha256,out.scope.files[0].sha256);
 });
+
+
+test("R7 explicit source-only review reports separate verdict without running or qualifying tests",async t=>{
+ const f=fixture();t.after(f.cleanup);
+ const h=workflowFor(f,{personal:true,aiCall:async(_role,o)=>{
+   const packet=JSON.parse(o.user),records=packet.verification_evidence;
+   assert.match(o.system,/explicitly requested SOURCE_ONLY/);
+   const inventory=records.find(r=>r.payload?.kind==="test_inventory");
+   assert.equal(inventory.payload.value.verification_status,"NOT_REQUESTED");
+   assert.equal(inventory.payload.value.executed_check_count,0);
+   const source=records.find(r=>r.payload?.kind==="initial_source");
+   assert.equal(source.payload.value.content,"module.exports=2;\n");
+   return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"FACT",statement:"The selected source exports 2. No tests were requested.",evidence_refs:[source.evidence_id,inventory.evidence_id,packet.requirement_input.evidence_id]}]})};
+ }});
+ const out=await h.workflow.verifyReadOnly({repo:f.repo,task:"Inspect value.js without tests",selectedPaths:["value.js"],reviewMode:"SOURCE_ONLY"});
+ assert.equal(out.local_review_error,null);assert.equal(out.review_mode,"SOURCE_ONLY");assert.equal(out.source_review_verdict,"PASS");
+ assert.equal(out.verdict,"INSUFFICIENT_EVIDENCE");
+ assert.deepEqual(out.deterministic_verification,{status:"NOT_REQUESTED",reason:"SOURCE_ONLY_REVIEW",checks:[]});
+ assert.equal(h.prepared.length,0);assert.equal(h.getPatchCalls(),0);assert.equal(out.patch_applied,false);
+});
+
+test("R7 source-only review cannot pass from scope or inventory without actual cited source",async t=>{
+ const f=fixture();t.after(f.cleanup);
+ const h=workflowFor(f,{personal:true,aiCall:async(_role,o)=>{
+   const records=JSON.parse(o.user).verification_evidence;
+   return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"FACT",statement:"Review requested.",evidence_refs:records.filter(r=>["file_change_scope","test_inventory"].includes(r.payload?.kind)).map(r=>r.evidence_id)}]})};
+ }});
+ for(const selectedPaths of [[],["value.js"],["missing.js"]]){
+   const out=await h.workflow.verifyReadOnly({repo:f.repo,task:"Review source only",selectedPaths,reviewMode:"SOURCE_ONLY"});
+   assert.equal(out.source_review_verdict,"INSUFFICIENT_EVIDENCE");assert.notEqual(out.verdict,"PASS");
+   assert.equal(out.review_evidence.coverage.complete,false);
+ }
+ assert.equal(h.prepared.length,0);assert.equal(h.getPatchCalls(),0);
+});

@@ -189,3 +189,17 @@ test("explicit R7 requests carry exact selected paths or a hash-bound existing c
   await assert.rejects(api.start({...direct,request:JSON.stringify(invalid)}),{code:"PERSONAL_REVIEW_TARGET_INVALID"});
  }
 });
+
+
+test("R7 source-only request preserves explicit mode and never reports test verification passed",async()=>{
+ const {api,workflow,calls}=fixture();
+ const {parseDirectReviewRequest}=require("../control/sandbox-patch-candidate.js");
+ const request=JSON.stringify({task:"Review source",paths:["src/a.js"],review_mode:"SOURCE_ONLY"});
+ const direct={...input,role:"local_reviewer",request};let accepted=null;
+ assert.deepEqual(parseDirectReviewRequest(request),{task:"Review source",selectedPaths:["src/a.js"],reviewMode:"SOURCE_ONLY"});
+ assert.throws(()=>parseDirectReviewRequest(JSON.stringify({task:"review",review_mode:"OTHER"})),{code:"PERSONAL_REVIEW_TARGET_INVALID"});
+ workflow.startAnalysis=async(args,internal)=>{assert.equal(args.rawRequest,request);assert.match(internal.commandPlan.candidate.verification,/no runtime verification/);accepted={origin:internal.chatOrigin,run_id:"source_only_review",state:"RUNNING"};return accepted;};
+ workflow.findChatAnalysis=origin=>JSON.stringify(accepted?.origin)===JSON.stringify(origin)?{...accepted,durable:{job_status:"DONE",active_in_process:false},read_only_verification:{schema:"debugai.chat-read-only-verification/v1",run_id:accepted.run_id,verification:{schema:"debugai.verify-result/v1",review_mode:"SOURCE_ONLY",source_review_verdict:"PASS",verdict:"INSUFFICIENT_EVIDENCE"}}}:null;
+ await api.start(direct);await new Promise(r=>setImmediate(r));const out=await api.lookup(direct);
+ assert.equal(out.state,"READ_ONLY_SOURCE_REVIEW_PASSED");assert.equal(out.execution_finished,true);assert.equal(out.complete,false);assert.equal(calls.length,0);
+});
