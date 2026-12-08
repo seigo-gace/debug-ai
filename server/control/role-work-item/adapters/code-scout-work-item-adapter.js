@@ -74,9 +74,12 @@ function makeScoutContinuationInvoke(callModel,ids){
       return (part[k]||[]).some(v=>!seen.has(stableStringify(v)));
     })||(part.contract_mismatch!=null&&!previous.some(p=>stableStringify(p.contract_mismatch)===stableStringify(part.contract_mismatch)));
     const noProgress=phase=>new ContinuationError("NO_SEMANTIC_PROGRESS","NO_SEMANTIC_PROGRESS:"+phase);
-    async function invokeProgress(data,policy,previous,phase){
+    async function invokeProgress(data,policy,previous,phase,partitionFirst=false){
       let response=await invoke(data,policy);
       if(response?.status!=="CONTINUE"||advances(partOf(response),previous))return response;
+      // For a large stalled page, narrow the uncommitted byte range before
+      // another expensive inference. Small pages retain the focused repair.
+      if(partitionFirst)throw noProgress(phase);
       // Repair the same unfinished unit, not its evidence or its cursor.
       response=await invoke({...data,progress_repair:{phase,reason:"The previous CONTINUE added no distinct material finding."}},policy+"\nSCOUT_PROGRESS_REPAIR: The previous CONTINUE made no material progress. Return COMPLETE only if this exact unit has actually been fully examined (an empty partial result is valid when nothing new is supported). Otherwise return a distinct evidence-backed finding or explicit BLOCKED with the reason. Do not repeat saved findings.");
       if(response?.status==="CONTINUE"&&!advances(partOf(response),previous))throw noProgress(phase);
@@ -96,18 +99,18 @@ function makeScoutContinuationInvoke(callModel,ids){
         }
         return {cursor,offset,pages};
       }
-      let size=state.page_budget,response,active;
+      let size=state.page_budget,response,active,partitioned=false;
       // A capacity refusal reduces only the active batch. Every original byte
       // will still be visited; no cap on total evidence, findings or steps.
       while(true){
         active=batch(size);
         try{
-          response=await invokeProgress({evidence_pages:active.pages,previous_page_findings:pending},
-            "SCOUT_RECOVERY_PAGE: Inspect only these exact evidence pages for source paths, actual call edges, requirement comparison, exclusions and unknowns. COMPLETE.result is the canonical partial Code Scout result for these pages, not the entire task. Empty arrays and null mismatch are valid when unsupported here. For a longer result return CONTINUE.progress.completed_result with newly completed canonical findings, evidence_refs and remaining_work. Do not infer unseen bytes or repeat saved findings.",pending,"PAGE");
+          response=await invokeProgress({evidence_pages:active.pages,previous_page_findings:pending,...(partitioned?{progress_repair:{phase:"PAGE",reason:"The previous larger uncommitted page stalled. Examine this smaller exact range; do not repeat saved findings."}}:{})},
+            "SCOUT_RECOVERY_PAGE: Inspect only these exact evidence pages for source paths, actual call edges, requirement comparison, exclusions and unknowns. COMPLETE.result is the canonical partial Code Scout result for these pages, not the entire task. Empty arrays and null mismatch are valid when unsupported here. For a longer result return CONTINUE.progress.completed_result with newly completed canonical findings, evidence_refs and remaining_work. Do not infer unseen bytes or repeat saved findings.",pending,"PAGE",active.pages.reduce((n,p)=>n+p.end_offset_chars-p.offset_chars,0)>4096);
           break;
         }catch(e){
-          // A repeated, repaired CONTINUE is another observed failure of
-          // the still-open page, not a reason to discard pending findings.
+          // A repeated CONTINUE or capacity boundary is a failure of the
+          // still-open page, not a reason to discard pending findings.
           // Reduce only the uncommitted byte range; committed cursor and
           // all pending results remain intact until the model completes it.
           if((!capacity(e)&&!(e?.code==="NO_SEMANTIC_PROGRESS"&&e.message==="NO_SEMANTIC_PROGRESS:PAGE"))||size<=1)throw e;
@@ -119,6 +122,7 @@ function makeScoutContinuationInvoke(callModel,ids){
             if(actual<=1)throw e;
             size=Math.max(1,Math.floor(actual/2));
           }else size=next;
+          partitioned=true;
         }
       }
       const part=partOf(response);if(!part)return response;

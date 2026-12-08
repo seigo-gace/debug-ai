@@ -465,3 +465,14 @@ test("negative recheck schema excludes unsupported FAIL but retains actual uncer
  assert.ok(personalReviewerResponseFormat(true,false,ids).schema.properties.verdict.enum.includes("FAIL"));
  assert.deepEqual(reviewerWorkItemResponseFormat(ids,false,false).schema.oneOf[1].properties.result.anyOf[0].properties.verdict.enum,restricted.properties.verdict.enum);
 });
+
+test("focused citation grammar requires the actual missing and distinct admitted evidence without forcing the prior verdict",()=>{
+ const {personalReviewerResponseFormat}=require("../adapters/command-model-gate.js");
+ const target="EVI_"+"a".repeat(24),source="EVI_"+"b".repeat(24),check="EVI_"+"c".repeat(24);
+ const variants=personalReviewerResponseFormat(true,true,[target,source,check],true,{evidence_id:target,verdict:"PASS"}).schema.anyOf;
+ const focused=variants.find(x=>JSON.stringify(x.properties.verdict.enum)==='["PASS"]'),claims=focused.properties.claims;
+ assert.equal(claims.minItems,1);assert.ok(claims.items.required.includes("evidence_refs"));
+ assert.deepEqual(claims.items.properties.evidence_refs.items,[{type:"string",enum:[target]},{type:"string",enum:[source,check]}]);
+ assert.ok(variants.some(x=>x.properties.verdict.enum.includes("INSUFFICIENT_EVIDENCE")&&x.properties.verdict.enum.includes("FAIL")));
+ assert.throws(()=>personalReviewerResponseFormat(true,true,[source,check],true,{evidence_id:target,verdict:"PASS"}),/COMMAND_GATE_REVIEW_CITATION_TARGET_INVALID/);
+});

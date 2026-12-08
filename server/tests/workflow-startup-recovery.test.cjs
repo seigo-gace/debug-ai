@@ -1060,6 +1060,7 @@ test("direct reviewer recovers missing requirement citation on the same run with
   assert.ok(req&&src&&check);
   if(input.review_citation_recovery){
    repairs++;assert.deepEqual(input.review_citation_recovery.missing_evidence_ids,[req.evidence_id]);
+   assert.deepEqual(opts.reviewCitationTarget,{evidence_id:req.evidence_id,verdict:"PASS"});assert.ok(opts.reviewEvidenceIds.includes(req.evidence_id)&&opts.reviewEvidenceIds.includes(src.evidence_id));
    assert.equal(input.review_citation_recovery.prior_verdict,"PASS");
    return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"The requested export of 42 agrees with module.exports=42.",evidence_refs:[req.evidence_id,src.evidence_id]}]})};
   }

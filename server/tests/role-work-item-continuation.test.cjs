@@ -372,7 +372,7 @@ test("R2 actual failure shape: saved pending findings survive narrowing a stalle
   finished.push(...input.evidence_pages);return {status:"COMPLETE",result:empty};
  },[]);
  let out=await invoke(prompt,{previousProgress:{}});assert.equal(out.progress.scout_recovery.cursor,0);assert.equal(out.progress.scout_recovery.pending.length,1);
- out=await invoke(prompt,{previousProgress:out.progress});assert.equal(out.status,"CONTINUE");assert.equal(out.progress.scout_recovery.offset,4500);assert.deepEqual(out.progress.scout_recovery.findings[0],finding);assert.equal(out.progress.scout_recovery.pending.length,0);
+ out=await invoke(prompt,{previousProgress:out.progress});assert.equal(out.status,"CONTINUE");assert.equal(out.progress.scout_recovery.offset,4500);assert.deepEqual(out.progress.scout_recovery.findings[0],finding);assert.equal(out.progress.scout_recovery.pending.length,0);assert.equal(calls,3,"one stalled large-page invocation then narrower range, not a duplicate expensive retry");
  for(let i=0;i<8&&out.status!=="COMPLETE";i++)out=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(out.progress))});
  assert.equal(out.status,"COMPLETE");assert.equal(finished.map(p=>p.content).join(""),JSON.stringify({content:"a".repeat(12000)}));assert.deepEqual(out.result,finding);
 });

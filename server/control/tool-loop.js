@@ -445,7 +445,7 @@ function scoutMissingSourceRequests(issues,observations,seen,remaining,tools){
   return [...new Set(issues.filter(i=>i?.reason==="MISSING_SOURCE_READ"&&typeof i.path==="string"&&i.path).map(i=>i.path))].filter(p=>!acquired.has(p)).map(path=>({tool:"source.read",arguments:{path,max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Resolve validated missing source read"})).filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))).slice(0,Math.min(3,remaining));
 }
 
-async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRuntime=null,maxToolRounds=null,maxToolCalls=null,baseEvidenceIds=[],registeredEvidence=[],strictEvidenceRefs=false,continuationState=null,durableHooks=null,progressQualification=null,thinkingOverride=null,allowWindowContinuation=false,requireSourceRead=false,expectedContract=null,scoutQuoteCorrection=null,scoutProofIssues=[]}={}){
+async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRuntime=null,maxToolRounds=null,maxToolCalls=null,baseEvidenceIds=[],registeredEvidence=[],strictEvidenceRefs=false,continuationState=null,durableHooks=null,progressQualification=null,thinkingOverride=null,allowWindowContinuation=false,requireSourceRead=false,expectedContract=null,scoutQuoteCorrection=null,scoutProofIssues=[],reviewCitationTarget=null}={}){
   if(!Array.isArray(scoutProofIssues)||scoutProofIssues.length&&(!requireSourceRead||role!=="code_scout"||!continuationState))throw new Error("SCOUT_PROOF_RECOVERY_BINDING_INVALID");
   if(!Array.isArray(registeredEvidence))throw new Error("ROLE_REGISTERED_EVIDENCE_INVALID");
   if(progressQualification!==null&&(typeof progressQualification!=="object"||typeof progressQualification.verify!=="function"))throw new Error("ROLE_PROGRESS_QUALIFICATION_INVALID");
@@ -461,11 +461,19 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     if(registeredEvidence.length)throw new Error("ROLE_REGISTERED_EVIDENCE_CONTEXT_UNAVAILABLE");
     if(continuationState!==null)throw new Error("ROLE_TOOL_CONTINUATION_REQUIRES_TOOL_RUNTIME");
     const deadlineAt=Date.now()+budget.turn_timeout_ms;
-    const out=await aiCore.call(role,{system:[system,evidencePolicy].filter(Boolean).join("\n"),user,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:budget.turn_timeout_ms,excludeQueueFromDeadline:true,...(role==="local_reviewer"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"?{toolBudgetFinalRound:true}:{}),...(thinkingOverride===null?{}:{thinkingOverride})});
-    const available=mergeEvidenceIds(baseEvidenceIds),telemetry=summarizeAiTelemetry([out.telemetry]);
-    if(progressQualification?.validateFinal&&progressQualification.validateFinal({result:parseAndValidateRoleOutput(role,out.content,{availableEvidenceIds:available,strictEvidenceRefs})})!==true)throw new Error(`ROLE_COMPLETION_NOT_QUALIFIED:${role}`);
-    return {...out,validated_output:parseAndValidateRoleOutput(role,out.content,{availableEvidenceIds:available,strictEvidenceRefs}),tool_loop:{rounds:0,total_calls:0,observations:[],evidence_ids:available,progress:{max_no_progress_rounds:2,no_progress_rounds:0,total_evidence_ids:available.length,total_work_ids:0,total_effect_ids:0,seen_evidence_ids:[...available],completed_work_ids:[],completed_effect_ids:[],history:[],runtime_telemetry:telemetry},parse_status:"FINAL",selected_skill_ids:[...(out.control_plane?.selected_skill_ids||[])],continuation_state:null,telemetry}};
+    const available=mergeEvidenceIds(baseEvidenceIds);
+    const personalReview=role==="local_reviewer"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
+    const evidenceGrammar=personalReview&&strictEvidenceRefs&&available.every(id=>/^(?:EVI|TRE)_[a-f0-9]{24}$/.test(id));
+    if(reviewCitationTarget!==null&&(!evidenceGrammar||!available.includes(reviewCitationTarget.evidence_id)||available.length<2))throw Error("REVIEW_CITATION_TARGET_INVALID");
+    const out=await aiCore.call(role,{system:[system,evidencePolicy].filter(Boolean).join("\n"),user,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:budget.turn_timeout_ms,excludeQueueFromDeadline:true,...(personalReview?{toolBudgetFinalRound:true}:{}),...(evidenceGrammar?{reviewEvidenceIds:available}:{}),...(reviewCitationTarget!==null?{reviewCitationTarget}:{}),...(thinkingOverride===null?{}:{thinkingOverride})});
+    const telemetry=summarizeAiTelemetry([out.telemetry]),validated=parseAndValidateRoleOutput(role,out.content,{availableEvidenceIds:available,strictEvidenceRefs});
+    // Treat the grammar as a generation aid, never as proof of a citation.
+    // A same-verdict supplement must actually contain the requested evidence pair.
+    if(reviewCitationTarget!==null&&String(validated.verdict).toUpperCase()===reviewCitationTarget.verdict&&!validated.claims.some(c=>["FACT","INFERENCE","REJECTED"].includes(c.type)&&Array.isArray(c.evidence_refs)&&c.evidence_refs[0]===reviewCitationTarget.evidence_id&&c.evidence_refs.length===2&&c.evidence_refs[1]!==c.evidence_refs[0]))throw Error("REVIEW_CITATION_TARGET_NOT_PROVEN");
+    if(progressQualification?.validateFinal&&progressQualification.validateFinal({result:validated})!==true)throw new Error(`ROLE_COMPLETION_NOT_QUALIFIED:${role}`);
+    return {...out,validated_output:validated,tool_loop:{rounds:0,total_calls:0,observations:[],evidence_ids:available,progress:{max_no_progress_rounds:2,no_progress_rounds:0,total_evidence_ids:available.length,total_work_ids:0,total_effect_ids:0,seen_evidence_ids:[...available],completed_work_ids:[],completed_effect_ids:[],history:[],runtime_telemetry:telemetry},parse_status:"FINAL",selected_skill_ids:[...(out.control_plane?.selected_skill_ids||[])],continuation_state:null,telemetry}};
   }
+  if(reviewCitationTarget!==null)throw Error("REVIEW_CITATION_TARGET_REQUIRES_NO_TOOL_PATH");
   const rounds=maxToolRounds===null?budget.max_tool_rounds:maxToolRounds,calls=maxToolCalls===null?budget.max_tool_calls:maxToolCalls;
   if(!Number.isInteger(rounds)||rounds<1||rounds>3)throw new Error("TOOL_ROUNDS_INVALID");
   if(!Number.isInteger(calls)||calls<1||calls>8)throw new Error("TOOL_CALL_BUDGET_INVALID");

@@ -19,8 +19,25 @@ function reviewerResultVariants(positiveAllowed=true,evidenceIds=null,additional
  const positive={...result,properties:{...result.properties,verdict:{type:"string",enum:["PASS","APPROVED","ACCEPTED"]},decision:{type:"string",enum:["DONE","HANDOFF"]}}};
  return positiveAllowed?[result,positive]:[result];
 }
-function personalReviewerResponseFormat(finalOnly=false,positiveAllowed=true,evidenceIds=null,negativeAllowed=true){
- const results=reviewerResultVariants(positiveAllowed,evidenceIds,false,negativeAllowed);
+// A targeted citation supplement constrains the evidence pair, not the verdict.
+ // The legacy tuple form ("items" array) is used by the existing local grammar
+ // converter; other verdicts retain the full independent review schema.
+function personalReviewerResponseFormat(finalOnly=false,positiveAllowed=true,evidenceIds=null,negativeAllowed=true,citationTarget=null){
+ let results=reviewerResultVariants(positiveAllowed,evidenceIds,false,negativeAllowed);
+ if(citationTarget!==null){
+  if(!finalOnly||!Array.isArray(evidenceIds)||!evidenceIds.includes(citationTarget.evidence_id)||new Set(evidenceIds).size<2)reject("COMMAND_GATE_REVIEW_CITATION_TARGET_INVALID");
+  const otherIds=[...new Set(evidenceIds)].filter(id=>id!==citationTarget.evidence_id);
+  let matched=false;
+  results=results.flatMap(result=>{
+   const verdicts=result.properties.verdict.enum;
+   if(!verdicts.includes(citationTarget.verdict))return [result];
+   matched=true;
+   const remaining=verdicts.filter(v=>v!==citationTarget.verdict),claims=result.properties.claims,item=claims.items;
+   const focused={...result,properties:{...result.properties,verdict:{type:"string",enum:[citationTarget.verdict]},claims:{...claims,minItems:1,items:{...item,properties:{...item.properties,evidence_refs:{type:"array",items:[{type:"string",enum:[citationTarget.evidence_id]},{type:"string",enum:otherIds}],minItems:2,maxItems:2}},required:[...item.required,"evidence_refs"]}}}};
+   return [...(remaining.length?[{...result,properties:{...result.properties,verdict:{type:"string",enum:remaining}}}]:[]),focused];
+  });
+  if(!matched)reject("COMMAND_GATE_REVIEW_CITATION_TARGET_INVALID");
+ }
  const variants=finalOnly?results:[...results,personalToolRequestSchema()];
  return {type:"json_object",schema:variants.length===1?variants[0]:{anyOf:variants}};
 }
@@ -83,13 +100,14 @@ async function boundedJson(response,limit){
   }
   try{return JSON.parse(raw);}catch{reject("COMMAND_GATE_RESPONSE_JSON_INVALID");}
 }
-function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dataClass,thinkingOverride,outputEnvelope,reviewPositiveAllowed,reviewNegativeAllowed,reviewEvidenceIds,scoutWorkItem}={},externalQualification){
+function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dataClass,thinkingOverride,outputEnvelope,reviewPositiveAllowed,reviewNegativeAllowed,reviewEvidenceIds,reviewCitationTarget,scoutWorkItem}={},externalQualification){
   if(!spec)reject("COMMAND_MODEL_NOT_CONFIGURED");
   if(outputEnvelope!=null&&!((localModel(model)&&outputEnvelope===WORK_ITEM_ENVELOPE)||(model===PERSONAL_PLANNER&&dataClass==="LOCAL_ONLY"&&outputEnvelope===PERSONAL_PLAN_ENVELOPE)||(isPersonalModel(model)&&dataClass==="LOCAL_ONLY"&&[SCOUT_ACQUIRE_ENVELOPE,PERSONAL_CODE_SCOUT,PERSONAL_FINAL_CODE_SCOUT,PERSONAL_REVIEWER,PERSONAL_FINAL_REVIEWER].includes(outputEnvelope))))reject("COMMAND_GATE_OUTPUT_ENVELOPE_INVALID");
   if(scoutWorkItem!==undefined&&(scoutWorkItem!==true||!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||outputEnvelope!==WORK_ITEM_ENVELOPE||reviewEvidenceIds!==undefined))reject("COMMAND_GATE_SCOUT_WORK_ITEM_INVALID");
   if(reviewNegativeAllowed!==undefined&&(typeof reviewNegativeAllowed!=="boolean"||!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||(![PERSONAL_REVIEWER,PERSONAL_FINAL_REVIEWER].includes(outputEnvelope)&&!(outputEnvelope===WORK_ITEM_ENVELOPE&&reviewEvidenceIds!==undefined))))reject("COMMAND_GATE_REVIEW_VERDICT_POLICY_INVALID");
   if(reviewPositiveAllowed!==undefined&&(typeof reviewPositiveAllowed!=="boolean"||!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||(![PERSONAL_REVIEWER,PERSONAL_FINAL_REVIEWER].includes(outputEnvelope)&&!(outputEnvelope===WORK_ITEM_ENVELOPE&&reviewEvidenceIds!==undefined))))reject("COMMAND_GATE_REVIEW_VERDICT_POLICY_INVALID");
   if(reviewEvidenceIds!==undefined&&(!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||![WORK_ITEM_ENVELOPE,PERSONAL_REVIEWER,PERSONAL_FINAL_REVIEWER].includes(outputEnvelope)||!Array.isArray(reviewEvidenceIds)||reviewEvidenceIds.some(id=>typeof id!=="string"||! /^(?:EVI|TRE)_[a-f0-9]{24}$/.test(id))))reject("COMMAND_GATE_REVIEW_EVIDENCE_POLICY_INVALID");
+  if(reviewCitationTarget!==undefined&&(!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||outputEnvelope!==PERSONAL_FINAL_REVIEWER||!reviewCitationTarget||typeof reviewCitationTarget!=="object"||Array.isArray(reviewCitationTarget)||Object.keys(reviewCitationTarget).sort().join(",")!=="evidence_id,verdict"||!Array.isArray(reviewEvidenceIds)||!reviewEvidenceIds.includes(reviewCitationTarget.evidence_id)||new Set(reviewEvidenceIds).size<2||!["PASS","APPROVED","ACCEPTED","FAIL","REJECTED"].includes(reviewCitationTarget.verdict)))reject("COMMAND_GATE_REVIEW_CITATION_TARGET_INVALID");
   if(model==="deepseek"&&(!externalQualification||dataClass!=="SYNTHETIC_QUALIFICATION"))reject("COMMAND_EXTERNAL_DATA_NOT_ADMITTED");
   if(thinkingOverride!==undefined&&(typeof thinkingOverride!=="boolean"||model==="deepseek"))reject("COMMAND_THINKING_OPTION_INVALID");
   if(!["LOCAL_ONLY","SYNTHETIC_QUALIFICATION"].includes(dataClass))reject("COMMAND_DATA_CLASS_INVALID");
@@ -146,7 +164,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     const identity=await boundedJson(identityResponse,16384);
     if(identity?.object!=="list"||!Array.isArray(identity.data)||identity.data.length!==1||identity.data[0]?.object!=="model"||identity.data[0]?.id!==spec.model_id)reject("COMMAND_GATE_IDENTITY_MISMATCH");
     if(abort.aborted||Date.now()>=deadlineAt)reject(signal?.aborted?"COMMAND_CANCELLED":"COMMAND_DEADLINE_EXPIRED");
-    const body={model:spec.model_id,messages:[{role:"system",content:system},{role:"user",content:user}],max_tokens:maxTokens,temperature:0,stream:false,response_format:options.outputEnvelope===WORK_ITEM_ENVELOPE?(options.scoutWorkItem===true?scoutWorkItemResponseFormat():options.reviewEvidenceIds===undefined?workItemResponseFormat():reviewerWorkItemResponseFormat(options.reviewEvidenceIds,options.reviewPositiveAllowed!==false,options.reviewNegativeAllowed!==false)):options.outputEnvelope===PERSONAL_PLAN_ENVELOPE?personalPlanResponseFormat():options.outputEnvelope===SCOUT_ACQUIRE_ENVELOPE?{type:"json_object",schema:personalToolRequestSchema()}:options.outputEnvelope===PERSONAL_FINAL_CODE_SCOUT?personalFinalCodeScoutResponseFormat():options.outputEnvelope===PERSONAL_CODE_SCOUT?personalCodeScoutResponseFormat():options.outputEnvelope===PERSONAL_REVIEWER?personalReviewerResponseFormat(false,options.reviewPositiveAllowed!==false,options.reviewEvidenceIds??null,options.reviewNegativeAllowed!==false):options.outputEnvelope===PERSONAL_FINAL_REVIEWER?personalReviewerResponseFormat(true,options.reviewPositiveAllowed!==false,options.reviewEvidenceIds??null,options.reviewNegativeAllowed!==false):{type:"json_object"}};
+    const body={model:spec.model_id,messages:[{role:"system",content:system},{role:"user",content:user}],max_tokens:maxTokens,temperature:0,stream:false,response_format:options.outputEnvelope===WORK_ITEM_ENVELOPE?(options.scoutWorkItem===true?scoutWorkItemResponseFormat():options.reviewEvidenceIds===undefined?workItemResponseFormat():reviewerWorkItemResponseFormat(options.reviewEvidenceIds,options.reviewPositiveAllowed!==false,options.reviewNegativeAllowed!==false)):options.outputEnvelope===PERSONAL_PLAN_ENVELOPE?personalPlanResponseFormat():options.outputEnvelope===SCOUT_ACQUIRE_ENVELOPE?{type:"json_object",schema:personalToolRequestSchema()}:options.outputEnvelope===PERSONAL_FINAL_CODE_SCOUT?personalFinalCodeScoutResponseFormat():options.outputEnvelope===PERSONAL_CODE_SCOUT?personalCodeScoutResponseFormat():options.outputEnvelope===PERSONAL_REVIEWER?personalReviewerResponseFormat(false,options.reviewPositiveAllowed!==false,options.reviewEvidenceIds??null,options.reviewNegativeAllowed!==false):options.outputEnvelope===PERSONAL_FINAL_REVIEWER?personalReviewerResponseFormat(true,options.reviewPositiveAllowed!==false,options.reviewEvidenceIds??null,options.reviewNegativeAllowed!==false,options.reviewCitationTarget??null):{type:"json_object"}};
     // Qwen candidate template is known from the current GGUF qualification
     // design. Do not assume the external provider accepts llama.cpp settings.
     if(localModel(model)||model==="qwen35_teaching")body.chat_template_kwargs={enable_thinking:options.thinkingOverride===true};
