@@ -347,6 +347,12 @@ function scoutUnresolvedEntryRequests(user,observations,seen,remaining,tools){
     const read=reads.get(path);
     if(!read){
       pending.push({tool:"source.read",arguments:{path,max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Read verified explicit entry or local dependency candidate"});
+      // For an explicitly requested dependency trace, the named seed's
+      // independent read and import map can share the existing tool round.
+      // The next iteration still requires their hashes to agree before
+      // traversing a candidate. Do not prefetch maps for unrequested children.
+      if(explicitTrace&&!unresolvedFallback&&seeds.includes(path)&&!maps.has(path))
+        pending.push({tool:"dependency.map",arguments:{path},reason:"Map the explicitly requested dependency trace seed"});
       continue;
     }
     if(!extractSpecifiers(read.content).some(x=>x.startsWith(".")))continue;
