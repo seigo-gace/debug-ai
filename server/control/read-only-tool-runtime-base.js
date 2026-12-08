@@ -92,7 +92,7 @@ function searchSource(repo,query,{limit=12,maxFiles=500,coverage=null}={}){
         originalOffset+=character.length;foldedOffset+=foldedWidth;
       }
     }
-    hits.push({path:rel,sha256:item.sha256,excerpt:excerpt(item.content,idx),truncated:item.truncated});
+    hits.push({path:rel,sha256:item.sha256,excerpt:excerpt(item.content,idx),match_offset_chars:idx,truncated:item.truncated});
   }
   receipt.discovered_files=files.length;receipt.inspected_files=receipt.inspected_paths.length;receipt.matches=hits.length;
   if(!receipt.file_limit_reached&&!receipt.match_limit_reached&&!receipt.directory_errors&&!receipt.read_errors&&!receipt.truncated_files)receipt.state="COMPLETE_WITHIN_SEARCH_SCOPE";

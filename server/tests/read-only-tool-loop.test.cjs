@@ -766,3 +766,17 @@ test("durable Scout reuses local dependency candidates when an old path is missi
   assert.deepEqual(out.validated_output,answer);assert.equal(out.tool_loop.total_calls,4);
  }finally{f.cleanup();}
 });
+
+test("R2 explicit symbol discovery reads late implementation span before inference",async()=>{
+ const f=fixture();try{
+  const source="// padding\n".repeat(400)+"\nfunction applyReviewPolicy(){return true;}\nmodule.exports={applyReviewPolicy};";
+  fs.writeFileSync(path.join(f.repo,"a.js"),source);
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const calls=[],tools=[],committed=[],original=runtime.execute;
+  const wrapped={...runtime,execute:async args=>{tools.push(args);return original(args);}};
+  const answer={relevant_files:["a.js"],call_path:["a.js:applyReviewPolicy"],contract_mismatch:null,excluded_files:[],unknowns:[]};
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{calls.push(opts);assert.match(opts.user,/function applyReviewPolicy/);return {content:JSON.stringify(answer)};}};
+  const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:JSON.stringify({task:{task:"Trace applyReviewPolicy",contract:"Preserve the observed behavior."}}),toolRuntime:wrapped,requireSourceRead:true,expectedContract:"Preserve the observed behavior.",allowWindowContinuation:true,durableHooks:{onRoundCommitted:x=>committed.push(x)}});
+  assert.equal(calls.length,1);assert.deepEqual(tools.map(t=>t.tool),["source.search","source.read"]);assert.ok(tools[1].arguments.offset_chars>2400);assert.equal(committed.length,2);assert.deepEqual(out.validated_output,answer);
+ }finally{f.cleanup();}
+});

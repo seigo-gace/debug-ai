@@ -90,3 +90,11 @@ test("source search, direct reads, dependency candidates and patch planning cann
   }
   assert.equal(localDependencyMap(repo,"a.js").local_candidates[0].status,"BLOCKED_OR_UNVERIFIED");
 });
+
+test("search returns the exact original UTF16 match offset for source paging",t=>{
+ const source="😀İ".repeat(900)+"\nfunction applyReviewPolicy(){}";
+ const repo=fixture(t,{"late.js":source});
+ const hit=searchSource(repo,"applyReviewPolicy")[0];
+ assert.equal(hit.match_offset_chars,source.indexOf("applyReviewPolicy"));
+ assert.ok(hit.excerpt.includes("applyReviewPolicy"));
+});

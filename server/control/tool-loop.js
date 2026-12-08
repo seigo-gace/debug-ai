@@ -361,6 +361,35 @@ function scoutUnresolvedEntryRequests(user,observations,seen,remaining,tools){
   return pending.filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))).slice(0,Math.min(3,remaining,Math.max(0,TOOL_OBSERVATION_MAX_ITEMS-view.selected_count)));
 }
 
+// Pre-acquire only explicit code identifiers, not inferred semantic targets.
+// Search receipts locate candidates; source.read remains the source authority.
+function scoutExplicitSymbolRequests(user,observations,seen,remaining,tools){
+  if(remaining<1||!tools.includes("source.search")||!tools.includes("source.read"))return [];
+  let packet;try{packet=JSON.parse(user);}catch{return [];}
+  const task=typeof packet?.task==="string"?packet.task:packet?.task?.task;
+  if(typeof task!=="string")return [];
+  // A code-shaped identifier in the actual request, not in source/evidence text.
+  const symbols=[...new Set((task.match(/\b[A-Za-z_$][A-Za-z0-9_$]*\b/g)||[]).filter(s=>/[a-z][A-Z]/.test(s)&&s.length>=4))];
+  if(!symbols.length)return [];
+  const records=scoutSourceObservations(observations),view=observationPromptView(observations).evidence_window;
+  if(view.omitted_count||view.excerpt_chars>=TOOL_OBSERVATION_MAX_CHARS)return [];
+  const capacity=Math.min(3,remaining,TOOL_OBSERVATION_MAX_ITEMS-view.selected_count);
+  if(capacity<1)return [];
+  // Do not repeat an already attempted search, including failed observations.
+  const searches=symbols.map(query=>({tool:"source.search",arguments:{query,limit:20,max_files:1000},reason:"Locate explicitly requested code identifier"})).filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))&&!records.some(x=>x.tool==="source.search"&&x.integrity?.search_coverage?.query===r.arguments.query.toLowerCase()));
+  if(searches.length)return searches.slice(0,capacity);
+  const hits=records.filter(r=>r.tool==="source.search"&&symbols.some(s=>s.toLowerCase()===r.integrity?.search_coverage?.query)).flatMap(r=>Array.isArray(r.data)?r.data:[]);
+  // Prefer implementation candidates, but do not exclude tests/docs from the
+  // search evidence or from the model's subsequent investigation.
+  const rank=h=>/(^|\/)(tests?|__tests__|docs?|fixtures?)(\/|$)|\.(test|spec)\.[^.]+$/.test(h.path)?1:0;
+  const candidates=hits.filter(h=>typeof h.path==="string"&&Number.isSafeInteger(h.match_offset_chars)&&h.match_offset_chars>=0&&symbols.some(s=>typeof h.excerpt==="string"&&h.excerpt.includes(s))).sort((a,b)=>rank(a)-rank(b));
+  const readPaths=new Set(records.filter(r=>r.tool==="source.read"&&typeof r.data?.content==="string").map(r=>r.data.path));
+  // A small initial workset, not a completeness constraint. The normal Scout
+  // can read more paths/pages and resolve all actual call edges.
+  const chosen=[...new Map(candidates.map(h=>[h.path,h])).values()].slice(0,3);
+  return chosen.filter(h=>!readPaths.has(h.path)).map(h=>({tool:"source.read",arguments:{path:h.path,offset_chars:Math.max(0,h.match_offset_chars-400),max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Inspect actual source around a verified search location"})).filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))).slice(0,Math.min(capacity,Math.floor((TOOL_OBSERVATION_MAX_CHARS-view.excerpt_chars)/TOOL_OBSERVATION_MAX_EXCERPT_CHARS)));
+}
+
 // Like Scout's deterministic acquisition, read explicitly selected baseline
 // source through the existing admitted durable tool path before asking the
 // Reviewer to reason. Do not read candidate-created or implicit repo paths.
@@ -512,7 +541,8 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     const invoke=()=>aiCore.call(role,{...(acquiring?{outputEnvelope:SCOUT_ACQUIRE_ENVELOPE}:{}),system:roundSystem,user:currentUser,selectedSkillIds:selected.skillIds,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:Math.min(budget.turn_timeout_ms,Math.max(1,deadlineAt-Date.now())),excludeQueueFromDeadline:false,toolBudgetFinalRound:finalRound?true:null,...(!reviewPositiveAllowed?{reviewPositiveAllowed:false}:{}),...(resumableReviewer&&strictEvidenceRefs&&mergeEvidenceIds(baseEvidenceIds,collectEvidenceIds(observations)).every(id=>/^(?:EVI|TRE)_[a-f0-9]{24}$/.test(id))?{reviewEvidenceIds:mergeEvidenceIds(baseEvidenceIds,collectEvidenceIds(observations))}:{}),...(thinkingOverride===null?{}:{thinkingOverride})});
     const proofRequests=windowed&&requireSourceRead&&!finalRound?scoutMissingSourceRequests(pendingScoutProofIssues,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     const fallbackRequests=windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&!claimRepairFeedback?scoutUnresolvedEntryRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
-    const initialRequests=proofRequests.length?proofRequests:fallbackRequests.length?fallbackRequests:windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&round===0&&observations.length===0?initialScoutReadRequests(user,calls-totalCalls,selected.tools):windowed&&resumableReviewer&&strictEvidenceRefs&&!finalRound&&!claimRepairFeedback?initialReviewerReadRequests(registeredEvidence,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
+    const symbolRequests=windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&!claimRepairFeedback?scoutExplicitSymbolRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
+    const initialRequests=proofRequests.length?proofRequests:fallbackRequests.length?fallbackRequests:symbolRequests.length?symbolRequests:windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&round===0&&observations.length===0?initialScoutReadRequests(user,calls-totalCalls,selected.tools):windowed&&resumableReviewer&&strictEvidenceRefs&&!finalRound&&!claimRepairFeedback?initialReviewerReadRequests(registeredEvidence,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     let parsed;
     if(initialRequests.length){
       parsed={tool_requests:initialRequests};
