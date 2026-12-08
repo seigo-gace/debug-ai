@@ -452,3 +452,35 @@ test("R7 refuses contradictory or invalid actual exit codes in deterministic rec
   assert.equal(assessReviewerEvidenceCoverage(review,records).complete,expected,JSON.stringify({verdict,fields}));
  }
 });
+
+test("R7 scoped receipts retain observed facts without inventing case outcomes and source deductions cannot be FACT",async()=>{
+ const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const records=registerEvidenceList("LOCAL_RUNTIME",[
+  {kind:"deterministic_sandbox_check",name:"unit",check_type:"UNIT",command:"node test",configured:true,executed:true,timed_out:false,status:"PASS",code:0,exit_code:0,stdout:{bytes:2,excerpt:null}},
+  {kind:"observed_candidate_source",value:{files:[{path:"core.js",source:"function f(fn){return fn();}"}]}}
+ ]);
+ const ids=records.map(r=>r.evidence_id),views=records.map(({integrity,...rest})=>rest);
+ const task={original_system:"Review actual source and checks.",original_user:{requirement_input:{raw_request:"Return the first successful result."},verification_evidence:{registered_evidence_refs:ids}},completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"Continue the same work after output limit."};
+ const prompt={system:"Review",user:JSON.stringify({task,registered_evidence:views,registered_evidence_ids:ids})};
+ let calls=0;
+ const run=makeReviewerContinuationInvoke(async packet=>{
+  calls++;
+  const data=JSON.parse(packet.user);
+  assert.deepEqual(data.registered_evidence_ids,[ids[1]]);
+  assert.match(packet.system,/SOURCE_SCOPE_OBSERVATION_BOUNDARY/);
+  const incorrect={type:"FACT",statement:"The function ran twice and returned 7.",evidence_refs:[ids[1]]};
+  if(calls===1)return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[incorrect]}};
+  assert.match(packet.system,/SOURCE_SCOPE_FACT_UNSUPPORTED/);
+  assert.deepEqual(data.runtime_rejected_review_data_only.invalid_source_facts,[incorrect]);
+  return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"One invocation occurs before return.",evidence_refs:[ids[1]]}]}};
+ },ids,records);
+ const check=await run(prompt,{previousProgress:{review_scope:{completed:[]}}});
+ assert.equal(calls,0);assert.equal(check.status,"CONTINUE");assert.equal(check.progress.completed_claims.length,1);
+ assert.match(check.progress.completed_claims[0].statement,/Recorded runtime check/);
+ assert.match(check.progress.completed_claims[0].statement,/does not establish unlisted input outcomes/);
+ const source=await run(prompt,{previousProgress:check.progress});
+ assert.equal(calls,2);assert.equal(source.status,"CONTINUE");
+ assert.equal(source.progress.completed_claims.at(-1).type,"INFERENCE");
+ assert.equal(source.progress.completed_claims.some(c=>c.statement.includes("ran twice")),false);
+});

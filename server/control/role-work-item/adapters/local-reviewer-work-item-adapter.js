@@ -92,6 +92,31 @@ function verificationScopes(prompt,ids){
     return {requirement:original.requirement_input??null,system:task.original_system,records:[...all.values()],toolContext:registered.length||observations.length?{registered_tool_evidence_refs:registered,completed_tool_observations:observations}:null};
   }catch{return null;}
 }
+// The receipt owns execution facts. Do not ask a generative model to infer
+// unlisted inputs or source behavior from a scoped PASS/FAIL receipt.
+function scopedCheckObservation(record){
+  const p=record?.payload;
+  if(!p||p.kind!=="deterministic_sandbox_check"||typeof p.name!=="string"||typeof p.check_type!=="string"||
+     p.configured!==true||p.executed!==true||p.timed_out!==false||!Number.isSafeInteger(p.exit_code)||
+     p.code!==undefined&&p.code!==p.exit_code||
+     !(p.status==="PASS"&&p.exit_code===0||p.status==="FAIL"&&p.exit_code!==0))return null;
+  return {verdict:p.status,claim:{type:"FACT",statement:"Recorded runtime check: "+JSON.stringify({name:p.name,check_type:p.check_type,command:p.command??null,status:p.status,executed:true,exit_code:p.exit_code,timed_out:false})+". This receipt alone does not establish unlisted input outcomes.",evidence_refs:[record.evidence_id]}};
+}
+const SOURCE_SCOPE_POLICY="SOURCE_SCOPE_OBSERVATION_BOUNDARY: The supplied source text is observed, but its predicted behavior is not an executed test. Every behavior claim is INFERENCE, not FACT. Trace each requested input separately: begin at entry, account for each actual invocation, and stop immediately at the first return or terminal throw. For success, report the actual return value and number of reached calls; for failure, identify the exact last error and reached calls. Do not equate a maximum bound to a reached count. Do not claim a test ran. FACT statements must consist solely of an exact source excerpt prefixed by SOURCE_QUOTE: . If no reliable conclusion is possible, state UNKNOWN.";
+function sourceScopeTexts(record){
+  const p=record?.payload;
+  if(!p)return null;
+  if(p.kind==="observed_candidate_source"&&Array.isArray(p.value?.files))return p.value.files.map(f=>f.source).filter(t=>typeof t==="string");
+  if(p.kind==="initial_source"&&typeof p.value?.content==="string")return [p.value.content];
+  if(p.kind==="isolated_candidate_change"&&typeof p.value?.diff==="string")return [p.value.diff];
+  return null;
+}
+function invalidSourceScopeFacts(output,texts){
+  if(!texts)return [];
+  const claims=output?.status==="COMPLETE"?output.result?.claims:output?.status==="CONTINUE"?output.progress?.completed_claims:null;
+  if(!Array.isArray(claims))return [];
+  return claims.filter(c=>c?.type==="FACT"&&(!(typeof c.statement==="string"&&c.statement.startsWith("SOURCE_QUOTE: "))||!c.statement.slice(14).trim()||!texts.some(t=>t.includes(c.statement.slice(14)))));
+}
 function refsForClaims(claims){
   return [...new Set(claims.flatMap(c=>[...(c.evidence_refs??[]),...(c.counter_evidence_refs??[])]))];
 }
@@ -237,7 +262,9 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
         const partial=offset>0||end<content.length;
         const projection=makeEvidenceProjection({parentEvidenceId:id,parentDigest:digest,evidenceKind:isTool?"TOOL_RESULT:"+next.tool:next.source_type,source:isTool?next.tool:next.source_ref,content,maxExcerptChars:end-offset,offsetChars:offset,range:{unit:"UTF16_CODE_UNITS",offset_chars:offset,end_offset_chars:end,next_offset_chars:end<content.length?end:null},provenanceStatus:"VERIFIED",projectionCompleteness:partial?"PARTIAL":"COMPLETE",omittedCount:partial?1:0,omissionReason:partial?"REVIEW_RECORD_PAGE":null});
         try{
-          response=await invoke({...original,system:original.system+"\nREVIEW_SCOPE_PAGE: Inspect exactly the visible page of the original registered record. COMPLETE means only this page is inspected, never the whole record or review. Cite the original evidence ID; do not infer missing text. Preserve one material finding or an explicit evidence-bound statement of no finding in this visible page. If more output is necessary return CONTINUE with one new finding.",user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...toolContext,verification_evidence:[projection],registered_evidence_ids:[id],previous_page_claims:prior.slice(claimStart).filter(c=>refsForClaims([c]).includes(id))})},ctx,true);
+          const pageTexts=sourceScopeTexts(next)?[content.slice(offset,end)]:null;
+          response=await invoke({...original,system:original.system+"\nREVIEW_SCOPE_PAGE: Inspect exactly the visible page of the original registered record. COMPLETE means only this page is inspected, never the whole record or review. Cite the original evidence ID; do not infer missing text. Preserve one material finding or an explicit evidence-bound statement of no finding in this visible page. If more output is necessary return CONTINUE with one new finding."+(pageTexts?"\n"+SOURCE_SCOPE_POLICY:""),user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...toolContext,verification_evidence:[projection],registered_evidence_ids:[id],previous_page_claims:prior.slice(claimStart).filter(c=>refsForClaims([c]).includes(id))})},ctx,true);
+          if(invalidSourceScopeFacts(response,pageTexts).length)throw new ContinuationError("REVIEW_SOURCE_SCOPE_FACT_UNSUPPORTED");
           break;
         }catch(error){
           if(!isReviewLimit(error)||size<=1||end-offset<=1)throw error;
@@ -277,8 +304,22 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
       }
       const id=next.evidence_id,priorForScope=prior.filter(c=>refsForClaims([c]).includes(id));
       if(restored?.page)return pagedRecord(next,done,priorForScope);
+      const observation=scopedCheckObservation(next);
+      if(observation){
+        scopeState={completed:[...done,{evidence_id:id,verdict:observation.verdict}]};
+        return {status:"CONTINUE",progress:{completed_claims:[observation.claim],evidence_refs:[id],remaining_work:"Review remaining records or synthesize overall review"}};
+      }
+      const sourceTexts=sourceScopeTexts(next);
+      const packet={...original,system:original.system+"\nREVIEW_SCOPE: Inspect only the supplied evidence record against the original requirement. COMPLETE means this individual record is reviewed, NOT the overall work item. Cite its exact evidence ID. A scoped PASS must not assert overall completion."+(sourceTexts?"\n"+SOURCE_SCOPE_POLICY:""),user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...toolContext,verification_evidence:[next],registered_evidence_ids:[id],previous_scope_claims:priorForScope})};
       let response;
-      try{response=await invoke({...original,system:original.system+"\nREVIEW_SCOPE: Inspect only the supplied evidence record against the original requirement. COMPLETE means this individual record is reviewed, NOT the overall work item. Cite its exact evidence ID. A scoped PASS must not assert overall completion.",user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...toolContext,verification_evidence:[next],registered_evidence_ids:[id],previous_scope_claims:priorForScope})},ctx,true);}
+      try{
+        response=await invoke(packet,ctx,true);
+        const invalid=invalidSourceScopeFacts(response,sourceTexts);
+        if(invalid.length){
+          response=await invoke({...packet,system:packet.system+"\nSOURCE_SCOPE_FACT_UNSUPPORTED: Reassess the supplied invalid factual assertions. A predicted path must be an INFERENCE; a literal quote must match the actual text exactly. Do not grant PASS solely to correct the output form.",user:JSON.stringify({...JSON.parse(packet.user),runtime_rejected_review_data_only:{invalid_source_facts:invalid}})},ctx,true);
+          if(invalidSourceScopeFacts(response,sourceTexts).length)throw new ContinuationError("REVIEW_SOURCE_SCOPE_FACT_UNSUPPORTED");
+        }
+      }
       catch(error){if(!isReviewLimit(error))throw error;return pagedRecord(next,done,priorForScope);}
       if(response?.status==="COMPLETE"){
         const result=parseAndValidateRoleOutput("local_reviewer",response.result,{availableEvidenceIds:[id],strictEvidenceRefs:true,roleSemantics:"enforce"});
