@@ -2125,8 +2125,18 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       try{const item=readText(targetRepo,name,{maxChars:1});inferredPaths.push(item.path);}
       catch(error){unavailablePaths.push({path:name,reason:String(error?.message||"SOURCE_UNAVAILABLE").split(":")[0]});}
     }
-    const paths=candidate?[...new Set([...selectedPaths,...candidate.files])].filter(rel=>!candidate.preconditions.some(p=>p.path===rel&&p.exists===false)):selectedPaths.length?selectedPaths:inferredPaths;
+    const requestedPaths=candidate?[...new Set([...selectedPaths,...candidate.files])].filter(rel=>!candidate.preconditions.some(p=>p.path===rel&&p.exists===false)):selectedPaths.length?selectedPaths:inferredPaths;
+    const paths=[];
+    for(const rel of requestedPaths){
+      if(!personalReview){paths.push(rel);continue;}
+      try{const item=readText(targetRepo,rel,{maxChars:1});paths.push(item.path);}
+      catch(error){
+        if(!String(error?.message||error).startsWith("READ_FILE_NOT_FOUND:"))throw error;
+        unavailablePaths.push({path:rel,reason:"READ_FILE_NOT_FOUND"});
+      }
+    }
     const scopeBefore=verificationScope(targetRepo,paths),inventory=verificationInventory(targetRepo);
+    if(unavailablePaths.length)scopeBefore.mode="FILES";
     // The existing bounded source-tree identity covers unselected and untracked
     // source paths. A selected-file list is a reporting scope, not a permission
     // for changes elsewhere. Preserve the first observed invariant failure.
