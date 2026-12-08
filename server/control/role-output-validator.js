@@ -297,30 +297,49 @@ function createRoleProgressEvaluator({role,criteria,evidenceRecords=[]}={}){
 }
 // An absent check is not a source defect. A negative static verdict
 // needs a concrete outcome comparison bound to the requirement and source.
-function reviewerNegativeBasis(review,records=[],toolEvidenceIds=[]){
+function observedCheckOutcome(record,status,declared){
+  const p=record.payload;
+  if(p?.kind!=="deterministic_sandbox_check"||p.status!==status||p.configured===false||p.executed===false||p.timed_out===true)return false;
+  if(declared&&p.executed!==true)return false;
+  if(Object.hasOwn(p,"code")&&(!Number.isInteger(p.code)||(status==="PASS"?p.code!==0:p.code===0)))return false;
+  return true;
+}
+function reviewerSourceQuoteMatches(ref,quote,records,toolEvidenceIds,toolResults){
+  const has=value=>typeof value==="string"&&value.includes(quote);
+  if(records.some(r=>r.evidence_id===ref&&(
+    r.payload?.kind==="initial_source"&&has(r.payload.value?.content)||
+    r.payload?.kind==="isolated_candidate_change"&&has(r.payload.value?.diff))))return true;
+  if(!toolEvidenceIds.includes(ref))return false;
+  for(const r of toolResults){
+    if(r?.evidence_id!==ref||!["source.read","source.search"].includes(r.tool))continue;
+    try{require("./read-only-tool-runtime.js").assertToolResultIntegrity(r);}catch{continue;}
+    if(r.tool==="source.read"&&has(r.data?.content))return true;
+    if(r.tool==="source.search"&&Array.isArray(r.data)&&r.data.some(hit=>has(hit?.excerpt)))return true;
+  }
+  return false;
+}
+function reviewerNegativeBasis(review,records=[],toolEvidenceIds=[],toolResults=[]){
   const verdict=String(review?.verdict||"").trim().toUpperCase();
   const scope=records.find(r=>r.payload?.kind==="file_change_scope");
   const inventory=records.find(r=>r.payload?.kind==="test_inventory")?.payload?.value;
   const required=["FAIL","REJECTED"].includes(verdict)&&typeof scope?.payload?.value?.task==="string"&&
-    inventory?.verification_status!==undefined&&!records.some(r=>r.payload?.kind==="deterministic_sandbox_check"&&r.payload.status==="FAIL"&&r.payload.executed!==false&&r.payload.timed_out!==true);
+    (inventory?.verification_status!==undefined||inventory?.executed_check_count!==undefined)&&!records.some(r=>observedCheckOutcome(r,"FAIL",true));
   if(!required)return {required:false,valid:true};
   const task=scope.payload.value.task;
-  const sourceRecords=records.filter(r=>["initial_source","isolated_candidate_change"].includes(r.payload?.kind));
-  const contains=(v,q)=>typeof v==="string"?v.includes(q):v&&typeof v==="object"?Object.values(v).some(x=>contains(x,q)):false;
   const normalize=v=>v.trim().replace(/\s+/g," ");
   const valid=array(review.claims).some(c=>{
     const b=c?.comparison;
     if(c?.type!=="INFERENCE"||!plainObject(b)||!["condition","expected","observed","requirement_quote","source_quote","source_ref"].every(k=>nonBlankString(b[k])))return false;
     if(!task.includes(b.requirement_quote)||normalize(b.expected)===normalize(b.observed))return false;
     if(!array(c.evidence_refs).includes(scope.evidence_id)||!array(c.evidence_refs).includes(b.source_ref))return false;
-    return sourceRecords.some(r=>r.evidence_id===b.source_ref&&contains(r.payload.value,b.source_quote))||toolEvidenceIds.includes(b.source_ref);
+    return reviewerSourceQuoteMatches(b.source_ref,b.source_quote,records,toolEvidenceIds,toolResults);
   });
   return {required:true,valid};
 }
 const REVIEW_NEGATIVE_COMPARISON_POLICY="For an alleged source defect without an actual executed failing check, include an INFERENCE claim with comparison {condition,expected,observed,requirement_quote,source_quote,source_ref}. Quote the exact caller requirement and actual admitted source, and cite both IDs. Expected and observed are outcomes for the same concrete input or condition, not intermediate expressions. Independently recompute the outcome using language semantics and try to refute the proposed defect. Do not assert an exception or test result without support. If outcomes agree, retract that allegation; if tests are required and no concrete defect is established, use INSUFFICIENT_EVIDENCE. Keep any different supported defect. Do not fabricate or rewrite the user's contract.";
 // Citation coverage is an auditable property of a review, not an oracle
 // for semantic correctness or a grant of application/completion authority.
-function assessReviewerEvidenceCoverage(review,records=[],toolEvidenceIds=[]){
+function assessReviewerEvidenceCoverage(review,records=[],toolEvidenceIds=[],toolResults=[]){
   const {evidenceIds}=require("./evidence-registry.js");
   const admitted=[...new Set([...evidenceIds(records),...toolEvidenceIds])];
   const allowed=new Set(admitted);
@@ -328,9 +347,10 @@ function assessReviewerEvidenceCoverage(review,records=[],toolEvidenceIds=[]){
   const verdict=["APPROVED","ACCEPTED"].includes(raw)?"PASS":raw==="REJECTED"?"FAIL":raw;
   const checks=records.filter(r=>r.payload?.kind==="deterministic_sandbox_check");
   const scope=records.filter(r=>["file_change_scope","isolated_candidate_change"].includes(r.payload?.kind));
-  const failed=checks.filter(r=>r.payload.status==="FAIL");
   const inventoryRecord=records.find(r=>r.payload?.kind==="test_inventory");
   const inventory=inventoryRecord?.payload?.value;
+  const receiptDeclared=scope.some(r=>r.payload.kind==="file_change_scope"&&["TEST_REQUIRED","SOURCE_ONLY"].includes(r.payload.value?.review_mode))||inventory?.verification_status!==undefined||inventory?.executed_check_count!==undefined;
+  const failed=checks.filter(r=>observedCheckOutcome(r,"FAIL",receiptDeclared));
   // Source-only scope is explicit runtime evidence, not a model-selected exemption.
   const sourceOnly=scope.some(r=>r.payload?.kind==="file_change_scope"&&r.payload.value?.review_mode==="SOURCE_ONLY")&&inventory?.review_mode==="SOURCE_ONLY"&&inventory.verification_status==="NOT_REQUESTED"&&inventory.executed_check_count===0&&checks.length===0;
   // Insufficiency still needs a factual basis: known source and the actual inventory.
@@ -342,12 +362,9 @@ function assessReviewerEvidenceCoverage(review,records=[],toolEvidenceIds=[]){
   const unknown=cited.filter(id=>!allowed.has(id));
   // A declared verification receipt must agree with its actual check records.
   // Legacy evidence without a declared test receipt retains its old semantics.
-  const scopedMode=scope.some(r=>r.payload.kind==="file_change_scope"&&["TEST_REQUIRED","SOURCE_ONLY"].includes(r.payload.value?.review_mode));
-  const receiptDeclared=scopedMode||inventory?.verification_status!==undefined||inventory?.executed_check_count!==undefined;
-  const hasExecutionFlags=checks.some(r=>Object.hasOwn(r.payload,"executed"));
-  const noValidChecks=!sourceOnly&&receiptDeclared&&(inventory?.verification_status!=="FINAL_VALID"||!Number.isInteger(inventory?.executed_check_count)||inventory.executed_check_count<1||checks.length!==inventory.executed_check_count||checks.some(r=>r.payload.status!=="PASS")||(hasExecutionFlags&&checks.filter(r=>r.payload.executed===true).length!==inventory.executed_check_count));
+  const noValidChecks=!sourceOnly&&receiptDeclared&&(inventory?.verification_status!=="FINAL_VALID"||!Number.isInteger(inventory?.executed_check_count)||inventory.executed_check_count<1||checks.length!==inventory.executed_check_count||checks.some(r=>!observedCheckOutcome(r,"PASS",true)));
   const consistent=verdict!=="PASS"||(!noValidChecks&&failed.length===0);
-  const negative=reviewerNegativeBasis(review,records,toolEvidenceIds);
+  const negative=reviewerNegativeBasis(review,records,toolEvidenceIds,toolResults);
   return {verdict,negative_basis_required:negative.required,negative_basis_consistency:negative.valid,required_evidence_ids:required,cited_evidence_ids:cited,missing_evidence_ids:missing,unknown_evidence_ids:unknown,deterministic_consistency:consistent,complete:["PASS","FAIL"].includes(verdict)&&scope.length>0&&missing.length===0&&unknown.length===0&&consistent&&negative.valid};
 }
 

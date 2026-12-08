@@ -566,6 +566,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     const requests=requestList(parsed);
     if(!requests.length){
       const toolEvidenceIds=collectEvidenceIds(observations),available=mergeEvidenceIds(baseEvidenceIds,toolEvidenceIds);
+      const reviewToolResults=role==="local_reviewer"?scoutSourceObservations(observations):[];
       let validated;
       try{validated=parseAndValidateRoleOutput(role,last.content,{availableEvidenceIds:available,strictEvidenceRefs});}
       catch(error){
@@ -649,7 +650,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       // Direct personal reviews already have all authoritative evidence registered.
       // Challenge an alleged static defect independently of its prior verdict.
       if(resumableReviewer&&strictEvidenceRefs&&!reviewerNegativeRecheckUsed&&Date.now()<deadlineAt){
-        const basis=assessReviewerEvidenceCoverage(validated,registeredEvidence,toolEvidenceIds);
+        const basis=assessReviewerEvidenceCoverage(validated,registeredEvidence,toolEvidenceIds,reviewToolResults);
         if(basis.negative_basis_required){
           reviewerNegativeAllowed=basis.negative_basis_consistency;
           reviewerNegativeRecheckUsed=true;reviewerCoveragePrior=null;reviewerBindingSynthesisOnly=true;round--;
@@ -660,7 +661,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       }
       // A newly discovered comparison remains reviewable; do not suppress a real defect.
       if(resumableReviewer&&strictEvidenceRefs&&!reviewerNegativeAllowed){
-        const basis=assessReviewerEvidenceCoverage({...validated,verdict:"FAIL"},registeredEvidence,toolEvidenceIds);
+        const basis=assessReviewerEvidenceCoverage({...validated,verdict:"FAIL"},registeredEvidence,toolEvidenceIds,reviewToolResults);
         if(basis.negative_basis_required&&basis.negative_basis_consistency&&!reviewerNewDefectRecheckUsed&&Date.now()<deadlineAt){
           reviewerNewDefectRecheckUsed=true;reviewerNegativeAllowed=true;reviewerBindingSynthesisOnly=true;round--;
           claimRepairFeedback="REVIEW_NEW_DEFECT_RECHECK: Reassess the new evidence-bound outcome comparison and choose the actual verdict. Preserve all supported findings; no new tools.";
@@ -671,7 +672,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       // A missing citation is recoverable synthesis, not a reason to repeat Sandbox
       // or to grant PASS without the original requirement binding.
       if(resumableReviewer&&strictEvidenceRefs&&!reviewerEvidenceRepairUsed&&registeredEvidence.some(r=>r.payload?.kind==="file_change_scope")&&Date.now()<deadlineAt){
-        const coverage=assessReviewerEvidenceCoverage(validated,registeredEvidence,toolEvidenceIds);
+        const coverage=assessReviewerEvidenceCoverage(validated,registeredEvidence,toolEvidenceIds,reviewToolResults);
         const missingSource=reviewerMissingSourceCitations(registeredEvidence,observations,coverage.cited_evidence_ids);
         const missingIds=[...new Set([...coverage.missing_evidence_ids,...missingSource.map(r=>r.evidence_id)])];
         if(["PASS","FAIL","INSUFFICIENT_EVIDENCE"].includes(coverage.verdict)&&coverage.unknown_evidence_ids.length===0&&(!coverage.deterministic_consistency||missingIds.length>0)){

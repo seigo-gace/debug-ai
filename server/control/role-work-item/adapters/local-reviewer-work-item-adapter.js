@@ -314,7 +314,8 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
     if(output?.status==="COMPLETE"&&verificationRecords.some(r=>r.payload?.kind==="file_change_scope")&&verificationRecords.some(r=>r.payload?.kind==="test_inventory")){
       const baseIds=new Set(verificationRecords.map(r=>r.evidence_id));
       const toolIds=ids.filter(id=>!baseIds.has(id));
-      const assess=result=>assessReviewerEvidenceCoverage({...result,claims:uniqueClaims([...prior,...validatedClaims(result.claims,ids)])},verificationRecords,toolIds);
+      const toolResults=(scope?.records||[]).filter(r=>r.schema==="debugai.tool-result/v1");
+      const assess=result=>assessReviewerEvidenceCoverage({...result,claims:uniqueClaims([...prior,...validatedClaims(result.claims,ids)])},verificationRecords,toolIds,toolResults);
       const initialCoverage=assess(output.result);
       if(initialCoverage.negative_basis_required){
         const rejected={...output.result,claims:uniqueClaims([...prior,...validatedClaims(output.result.claims,ids)])};
@@ -322,11 +323,11 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
         const packet={...original,...(!initialCoverage.negative_basis_consistency?{reviewNegativeAllowed:false}:{}),system:original.system+"\nREVIEW_NEGATIVE_RECHECK: Independently evaluate the alleged defect for the exact condition. "+REVIEW_NEGATIVE_COMPARISON_POLICY+" Return COMPLETE with the corrected verdict and all still-supported material findings. Explicitly retract an unestablished defect. If prior failure lacked a valid comparison, report any newly discovered defect with its comparison in claims even when FAIL is not available. Missing required checks is INSUFFICIENT_EVIDENCE, not uncertainty about whether the checks were executed. No new tools.",user:JSON.stringify({...JSON.parse(original.user),runtime_rejected_review_data_only:data})};
         let corrected=await invoke(packet,ctx);
         if(corrected?.status==="COMPLETE"&&packet.reviewNegativeAllowed===false){
-          const newBasis=assessReviewerEvidenceCoverage({...corrected.result,verdict:"FAIL"},verificationRecords,toolIds);
+          const newBasis=assessReviewerEvidenceCoverage({...corrected.result,verdict:"FAIL"},verificationRecords,toolIds,toolResults);
           if(newBasis.negative_basis_required&&newBasis.negative_basis_consistency)corrected=await invoke({...packet,reviewNegativeAllowed:true,system:packet.system+"\nREVIEW_NEW_DEFECT_RECHECK: Reassess the newly supplied outcome comparison and return the actual verdict.",user:JSON.stringify({...JSON.parse(packet.user),runtime_rejected_review_data_only:reviewerCorrectionData(corrected.result,verificationRecords)})},ctx);
         }
         if(corrected?.status!=="COMPLETE")throw new ContinuationError("REVIEW_NEGATIVE_RECHECK_INCOMPLETE");
-        const checked=assessReviewerEvidenceCoverage(corrected.result,verificationRecords,toolIds);
+        const checked=assessReviewerEvidenceCoverage(corrected.result,verificationRecords,toolIds,toolResults);
         if(!checked.negative_basis_consistency||!checked.deterministic_consistency)throw new ContinuationError("REVIEW_NEGATIVE_BASIS_UNSUPPORTED");
         prior=[];output=corrected;
       }

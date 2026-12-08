@@ -2221,7 +2221,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       local_review_error=String(error?.code||error?.message||"LOCAL_REVIEW_UNAVAILABLE").split(":")[0];
     }
     invariants=checkSource();
-    const coverage=assessReviewerEvidenceCoverage(local_review,records,observedTools.map(x=>x.evidence_id));
+    const coverage=assessReviewerEvidenceCoverage(local_review,records,observedTools.map(x=>x.evidence_id),canonicalToolEvidence(observedTools));
     const missingSourcePaths=sourceTargets.filter(file=>!citedSourceComplete(file,observedTools,coverage.cited_evidence_ids,records)).map(file=>file.path);
     coverage.missing_source_paths=[...new Set([...missingSourcePaths,...unavailablePaths.map(x=>x.path)])];
     if((coverage.verdict==="PASS"||sourceOnly)&&coverage.missing_source_paths.length)coverage.complete=false;

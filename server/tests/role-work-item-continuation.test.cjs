@@ -148,7 +148,7 @@ test("R7 resumed overall review independently repairs missing requirement eviden
   const records=registerEvidenceList("LOCAL_RUNTIME",[
    {kind:"file_change_scope",value:{task:"Review exact requirement"}},
    {kind:"test_inventory",value:{verification_status:configured?"FINAL_VALID":"NOT_CONFIGURED",executed_check_count:configured?1:0}},
-   ...(configured?[{kind:"deterministic_sandbox_check",name:"test",status:"PASS"}]:[])
+   ...(configured?[{kind:"deterministic_sandbox_check",name:"test",status:"PASS",executed:true,code:0,timed_out:false}]:[])
   ]);
   const ids=records.map(r=>r.evidence_id);let calls=0;
   const prior={type:"FACT",statement:"The inventory is available.",evidence_refs:[ids[1]]};
@@ -167,7 +167,7 @@ test("R7 resumed overall review independently repairs missing requirement eviden
 test("R7 continued verdict conflict correction receives the exact rejected response without changing claims",async()=>{
  const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
  const {registerEvidenceList}=require("../control/evidence-registry.js");
- const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"file_change_scope",value:{task:"Review exact requirement"}},{kind:"test_inventory",value:{verification_status:"FINAL_INVALID",executed_check_count:1}},{kind:"deterministic_sandbox_check",name:"test",status:"FAIL"}]);
+ const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"file_change_scope",value:{task:"Review exact requirement"}},{kind:"test_inventory",value:{verification_status:"FINAL_INVALID",executed_check_count:1}},{kind:"deterministic_sandbox_check",name:"test",status:"FAIL",executed:true,code:1,timed_out:false}]);
  const ids=records.map(r=>r.evidence_id);
  const invalid={status:"COMPLETE",result:{verdict:"PASS",decision:"BLOCKED",claims:[{type:"FACT",statement:"Recorded test failed.",evidence_refs:[ids[2]]}]}};
  const correct={status:"COMPLETE",result:{verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Recorded test failed in the requested scope.",evidence_refs:[ids[0],ids[2]]}]}};
@@ -186,7 +186,7 @@ test("R7 continued verdict conflict correction receives the exact rejected respo
 test("R7 continued citation repair retains the original model findings and does not require restating supported claims",async()=>{
  const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
  const {registerEvidenceList}=require("../control/evidence-registry.js");
- const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"file_change_scope",value:{task:"Return the last element"}},{kind:"isolated_candidate_change",value:{diff:"return a[a.length-1]"}},{kind:"test_inventory",value:{verification_status:"FINAL_VALID",executed_check_count:1}},{kind:"deterministic_sandbox_check",name:"test",status:"PASS"}]);
+ const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"file_change_scope",value:{task:"Return the last element"}},{kind:"isolated_candidate_change",value:{diff:"return a[a.length-1]"}},{kind:"test_inventory",value:{verification_status:"FINAL_VALID",executed_check_count:1}},{kind:"deterministic_sandbox_check",name:"test",status:"PASS",executed:true,code:0,timed_out:false}]);
  const ids=records.map(r=>r.evidence_id),finding={type:"FACT",statement:"The candidate and executed test are consistent.",evidence_refs:[ids[1],ids[3]]},supplement={type:"INFERENCE",statement:"The candidate implements the requested last-element behavior.",evidence_refs:[ids[0],ids[1]]};
  const prior={verdict:"PASS",decision:"DONE",claims:[finding]};let calls=0;
  const result=await makeReviewerContinuationInvoke(async p=>{
@@ -267,4 +267,41 @@ test("R2 recovery partitions the complete original evidence and synthesizes mode
  let previousProgress={},result;
  for(let i=0;i<12;i++){result=await invoke(prompt,{previousProgress});if(result.status==="COMPLETE")break;previousProgress=result.progress;}
  assert.equal(result.status,"COMPLETE");assert.ok(calls>3);assert.equal(pages.filter(p=>p.kind==="original_evidence").map(p=>p.content).join(""),JSON.stringify({content:"a".repeat(24000)}));assert.deepEqual(result.result,canonical);
+});
+
+test("R7 rejects ID-only and metadata-only negative source comparisons, preserves real source findings",()=>{
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const {makeToolResult}=require("../control/read-only-tool-runtime-base.js");
+ const {assessReviewerEvidenceCoverage}=require("../control/role-output-validator.js");
+ const records=registerEvidenceList("LOCAL_RUNTIME",[
+  {kind:"file_change_scope",value:{task:"return zero for zero"}},
+  {kind:"test_inventory",value:{verification_status:"NOT_CONFIGURED",executed_check_count:0}},
+  {kind:"initial_source",value:{path:"metadata-only",content:"return x+1;"}}
+ ]);
+ const [req,inv,src]=records.map(r=>r.evidence_id);
+ const tool=makeToolResult("source.read",{path:"metadata-only",sha256:"a".repeat(64),size:11,content:"return x+1;",truncated:false});
+ const review=(ref,quote)=>({verdict:"FAIL",decision:"DONE",claims:[{type:"INFERENCE",statement:"Concrete comparison",evidence_refs:[req,inv,src,ref],comparison:{condition:"x=0",expected:"0",observed:"1",requirement_quote:"return zero for zero",source_quote:quote,source_ref:ref}}]});
+ const check=(ref,quote,toolResults=[])=>assessReviewerEvidenceCoverage(review(ref,quote),records,[tool.evidence_id],toolResults).negative_basis_consistency;
+ assert.equal(check(tool.evidence_id,"return x+1;"),false);
+ assert.equal(check(tool.evidence_id,"metadata-only",[tool]),false);
+ assert.equal(check(src,"metadata-only"),false);
+ assert.equal(check(tool.evidence_id,"return x-1;",[{...tool,data:{...tool.data,content:"return x-1;"}}]),false);
+ assert.equal(check(tool.evidence_id,"return x+1;",[tool]),true);
+ assert.equal(check(src,"return x+1;"),true);
+});
+test("R7 distinguishes actual failing check from unknown, skipped, or timed-out execution",()=>{
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const {assessReviewerEvidenceCoverage}=require("../control/role-output-validator.js");
+ for(const [check,expected] of [
+  [{status:"FAIL",executed:true,code:1,timed_out:false},true],
+  [{status:"FAIL",executed:true,code:null,timed_out:false},false],
+  [{status:"FAIL",executed:true,code:1,timed_out:true},false],
+  [{status:"FAIL",executed:false,code:1,timed_out:false},false],
+  [{status:"FAIL",code:1},false],
+  [{status:"UNKNOWN",executed:true,code:1},false]
+ ]){
+  const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"file_change_scope",value:{task:"Review exact requirement"}},{kind:"test_inventory",value:{verification_status:"FINAL_INVALID",executed_check_count:check.executed===true?1:0}},{kind:"deterministic_sandbox_check",name:"test",...check}]);
+  const review={verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Recorded check outcome",evidence_refs:records.map(r=>r.evidence_id)}]};
+  assert.equal(assessReviewerEvidenceCoverage(review,records).complete,expected);
+ }
 });
