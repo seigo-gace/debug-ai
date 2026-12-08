@@ -93,3 +93,29 @@ test("failed preapproval candidate cannot spend external review or create a repl
   assert.ok(events.some(e=>e.type==="preapproval_refix_attempt"));
   assert.equal(events.some(e=>e.type==="preapproval_refix_review"),false);
 });
+
+test("graph reviewer reuses exact final candidate receipts and excludes historical failed attempts",()=>{
+ const {graphCandidateReviewEvidence}=require("../workflow.js");
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const {assessReviewerEvidenceCoverage,reviewerReceiptReport}=require("../control/role-output-validator.js");
+ const check={kind:"deterministic_sandbox_check",name:"sandbox:test",check_type:"UNIT",command:"npm run test",status:"PASS",configured:true,executed:true,code:0,exit_code:0,timed_out:false,patch_candidate_id:"final",patch_candidate_hash:"final-hash"};
+ const records=registerEvidenceList("LOCAL_RUNTIME",[
+  {kind:"isolated_candidate_change",value:{candidate_id:"old",candidate_hash:"old-hash"}},
+  {...check,status:"FAIL",code:1,exit_code:1,patch_candidate_id:"old",patch_candidate_hash:"old-hash"},
+  {kind:"isolated_candidate_change",value:{candidate_id:"final",candidate_hash:"final-hash"}},
+  check
+ ]);
+ const input={request:"Return first success; at most retries additional attempts.",paths:["src/core.cjs"],receipt:{candidate_id:"final",candidate_hash:"final-hash",files:["src/core.cjs"],verification:{status:"FINAL_VALID",checks:[check]}},records,inventory:{checks:[{name:"test",configured:true,command:"npm run test"}]}};
+ const out=graphCandidateReviewEvidence(input);
+ assert.equal(out.requirement_input.raw_request,input.request);
+ assert.equal(out.check_references.length,1);
+ assert.equal(out.check_references[0].exit_code,0);
+ assert.equal(out.records.filter(r=>r.payload.kind==="isolated_candidate_change").length,1);
+ assert.ok(!out.records.some(r=>r.payload.status==="FAIL"));
+ const review={verdict:"PASS",decision:"DONE",claims:[{type:"FACT",statement:"Recorded test succeeded.",evidence_refs:[out.check_references[0].evidence_id]}]};
+ assert.equal(assessReviewerEvidenceCoverage(review,out.records).complete,false);
+ const accepted={...review,claims:[{type:"INFERENCE",statement:"Compare actual change and original requirement.",evidence_refs:out.records.map(r=>r.evidence_id)}]};
+ assert.equal(assessReviewerEvidenceCoverage(accepted,out.records).complete,true);
+ assert.equal(reviewerReceiptReport(accepted,out.records).observations[0].check_type,"UNIT");
+ assert.throws(()=>graphCandidateReviewEvidence({...input,receipt:{...input.receipt,candidate_hash:"different"}}),/GRAPH_REVIEW_EVIDENCE_BINDING_MISMATCH/);
+});
