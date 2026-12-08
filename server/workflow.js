@@ -286,8 +286,10 @@ function causalEvidencePromptView(records){return records.map(record=>smallerEvi
 function codeScoutEvidencePromptView(records,repo,repositoryRevision){
   return records.map(record=>{
     const full=evidencePromptView([record])[0],payload=record.payload,value=payload?.value;
-    const maxChars=payload?.kind==="initial_source"?3000:payload?.kind==="initial_dependency_candidate"?2400:0;
-    if(!maxChars||typeof value?.path!=="string"||typeof value.content!=="string"||JSON.stringify(payload).length<=1400)return full;
+    if(!["initial_source","initial_dependency_candidate"].includes(payload?.kind)||typeof value?.path!=="string"||typeof value.content!=="string"||JSON.stringify(payload).length<=1400)return full;
+    // Named direct requests may have a larger original read than legacy reproduction.
+    // Reproduce the exact admitted prefix, not a fixed legacy 3,000-character view.
+    const maxChars=value.content.length;
     let actual;try{actual=readText(repo,value.path,{maxChars});}catch{return full;}
     if(actual.path!==value.path||actual.sha256!==value.sha256||actual.size!==value.size||actual.truncated!==value.truncated||actual.content!==value.content)return full;
     const {value:source,...metadata}=payload,{content,...sourceMetadata}=source;
@@ -1001,7 +1003,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           if(explicit&&typeof explicit==="object"&&!Array.isArray(explicit)&&typeof explicit.task==="string"&&typeof explicit.contract==="string"&&explicit.contract.trim())expectedContract=explicit.contract;
         }
         const compactCausal=role==="causal_scout"&&initialScope.mode==="LOCAL_REPRODUCTION"&&(toolRuntime||recoveryHooks?.enableHorizontalCausalScout!==true);
-        const compactCode=role==="code_scout"&&initialScope.mode==="LOCAL_REPRODUCTION"&&Boolean(toolRuntime)&&executionModelForRun(role,runId)==="coder";
+        const compactCode=role==="code_scout"&&Boolean(toolRuntime)&&(directScout||initialScope.mode==="LOCAL_REPRODUCTION"&&executionModelForRun(role,runId)==="coder");
         const promptEvidence=compactCausal?causalEvidencePromptView(localRecords):compactCode?codeScoutEvidencePromptView(localRecords,targetRepo,initialScope.repository_revision):evidencePromptView(localRecords);
         const sourceProjected=compactCode&&promptEvidence.some(item=>item?.omission_reason==="BOUNDED_SOURCE_READ");
         const truncationRecovery=role==="code_scout"&&durable&&authority.loadDurable(runId).manifest.policy_refs?.g3_code_scout_truncation_recovery_used===true;

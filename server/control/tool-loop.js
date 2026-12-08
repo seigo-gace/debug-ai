@@ -21,7 +21,7 @@ const TOOL_OBSERVATION_MARKER="\n\nRUNTIME_TOOL_OBSERVATIONS_DATA_ONLY=";
 // remeasures actual tokens; no tool execution or paid request is replayed.
 function contextPressureRetryUser(error,baseUser,currentUser,observations,{finalRound,used}={}){
   const meta=error?.meta;
-  if(used||finalRound||!observations.length||error?.code!=="AI_CORE_HTTP"||meta?.status!==422||meta.dispatch_mode!=="model_gates"||meta.upstream_reported_code!=="LOCAL_CHAT_CONTEXT_INSUFFICIENT")return null;
+  if(used||finalRound||!observations.length||!isReviewContextLimit(error))return null;
   const {validateReportedTokenBudget}=require("../adapters/chat-model-gate.js");
   const capacity=validateReportedTokenBudget(meta.upstream_token_budget,meta.upstream_reported_code);
   if(!capacity)return null;
@@ -63,11 +63,12 @@ function scoutSourceProof(value,observations,expectedContract=null){
   // Bind file-qualified call-path nodes to inspected implementation paths.
   // A matching source identifier is a locator, not proof of execution.
   for(const node of calls){
-    const index=typeof node==="string"?node.indexOf(":"):-1;
+    if(typeof node!=="string"||!node.trim())return false;
+    const index=node.indexOf(":");
     if(index>0){
       const file=node.slice(0,index),symbol=node.slice(index+1);
       if(!files.includes(file)||!symbol.trim()||!reads.some(r=>r.data.path===file&&r.data.content.includes(symbol)))return false;
-    }
+    }else if(!files.includes(node)&&!reads.some(r=>files.includes(r.data.path)&&r.data.content.includes(node)))return false;
   }
   return !mismatch||((expectedContract===null||mismatch.expected===expectedContract)&&files.includes(mismatch.file)&&typeof mismatch.observed==="string"&&mismatch.observed.length>0&&reads.some(r=>r.data.path===mismatch.file&&r.data.content.includes(mismatch.observed)));
 }

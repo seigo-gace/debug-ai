@@ -905,3 +905,31 @@ test("R2 direct source acquisition survives output exhaustion and returns both r
  const restored=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});
  await restored.recoverPending();assert.equal((await restored.lookup(req)).run_id,out.run_id);assert.equal(calls,4);
 });
+
+test("R2 direct long named source uses hash-bound initial projection and obtains exact omitted code",async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-direct-scout-long-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const padding="// retained original source\n".repeat(360),tail="\nmodule.exports=function finalValue(){return 42;};\n";
+ const original=padding+tail;fs.writeFileSync(path.join(repo,"long.js"),original);
+ const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io});
+ const contract="The exported finalValue must return 43.",rawRequest=JSON.stringify({task:"Inspect long.js and locate the exact contract mismatch.",contract});
+ const calls=[];
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","mimo9b","qwen38","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+  assert.equal(role,"code_scout");assert.equal(model,"mimo9b");calls.push(opts);
+  if(calls.length===1){
+   const packet=JSON.parse(opts.user),projection=packet.evidence.find(x=>x.source==="long.js"&&x.omission_reason==="BOUNDED_SOURCE_READ");
+   assert.ok(projection);assert.equal(projection.version,require("node:crypto").createHash("sha256").update(original).digest("hex"));
+   assert.equal(projection.projection_completeness,"PARTIAL");assert.deepEqual(packet.task,JSON.parse(rawRequest));assert.ok(opts.user.length<original.length);assert.doesNotMatch(opts.user,/function finalValue/);
+   return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"long.js",offset_chars:padding.length,max_chars:500}}]})};
+  }
+  assert.match(opts.user,/function finalValue/);
+  return {content:JSON.stringify({relevant_files:["long.js"],call_path:["long.js:finalValue"],contract_mismatch:{file:"long.js",expected:contract,observed:"module.exports=function finalValue(){return 42;};"},excluded_files:[],unknowns:[]})};
+ }};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture",sandboxVerification:{collect:async()=>assert.fail("R2 source-only investigation must not run tests")}});
+ const crypto=require("node:crypto"),accepted=await workflow.startAnalysis({repo,rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},{chatOrigin:{chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["code_scout"]});
+ let status;for(let i=0;i<400;i++){status=workflow.status(accepted.run_id);if(["DONE","BLOCKED","FAILED","RETRY_WAIT"].includes(status.durable.job_status))break;await new Promise(resolve=>setTimeout(resolve,10));}
+ assert.equal(status.durable.job_status,"DONE",status.durable.last_execution_error);assert.equal(calls.length,2);
+ const result=status.read_only_research;
+ assert.equal(result.scouts[0].contract_mismatch.expected,contract);
+ const proof=result.source_evidence.find(r=>r.tool==="source.read"&&r.data.path==="long.js");
+ assert.equal(proof.data.content,tail);assert.equal(proof.data.offset_chars,padding.length);assert.equal(fs.readFileSync(path.join(repo,"long.js"),"utf8"),original);
+});
