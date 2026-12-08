@@ -839,11 +839,15 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         catch(error){if(/TIMEOUT|DEADLINE|NETWORK|OUTCOME_UNKNOWN|EPOCH_FENCED|CANCELLED/i.test(String(error?.code||error?.message||"")))error.outcome_unknown=true;throw error;}
         return {...observed,evidence_refs:mergeEvidenceIds(refs,observed.evidence_refs)};
       }
-      const graphReview=general&&task.role==="local_reviewer"?graphCandidateReviewEvidence({request:input.rawRequest,paths:task.paths,receipt:[...ancestors.values()].find(x=>x.result?.verification)?.result,records:all,inventory:verificationInventory(targetRepo)}):null;
+      const reviewReceipt=general&&task.role==="local_reviewer"?[...ancestors.values()].find(x=>x.result?.verification)?.result:null;
+      const reviewSource=reviewReceipt?[...ancestors.values()].find(x=>x.result?.candidate_id===reviewReceipt.initial_candidate_id&&x.result?.candidate_hash===reviewReceipt.initial_candidate_hash&&x.patch_packet):null;
+      if(general&&task.role==="local_reviewer"&&!Array.isArray(reviewSource?.patch_packet?.payload?.paths))throw Error("GRAPH_REVIEW_SCOPE_MISSING");
+      const graphReview=general&&task.role==="local_reviewer"?graphCandidateReviewEvidence({request:input.rawRequest,paths:reviewSource.patch_packet.payload.paths,receipt:reviewReceipt,records:all,inventory:verificationInventory(targetRepo)}):null;
       if(graphReview){records.push(...graphReview.own);all.push(...graphReview.own);refs.push(...evidenceIds(graphReview.own).filter(id=>!refs.includes(id)));}
       // The common reviewer validator must see the final receipts, not failed historical attempts.
-      // Historical records remain in the immutable ancestor results and the original prompt.
+      // Historical records remain in immutable ancestor results, not the active review evidence view.
       const activeRecords=graphReview?graphReview.records:all;
+      const activeRefs=graphReview?mergeEvidenceIds(evidenceIds(activeRecords),tools.map(x=>x.evidence_id)):refs;
       const systems={
         code_scout:"Code Scout. Inspect actual repository source, return relevant_files, call_path, contract_mismatch, excluded_files, unknowns and evidence-backed facts. JSON only.",
         causal_scout:CAUSAL_SCOUT_OUTPUT_POLICY,
@@ -851,12 +855,12 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         local_reviewer:general?"Local Reviewer. Independently review the exact candidate change and actual executed Sandbox checks against the original requirements. A green check does not prove untested requirements. Read the exact candidate operations and evaluate the original contract, including empty and boundary inputs where applicable. If verification has a refix_history, evaluate only the final candidate_id and candidate_hash against its final checks; previous failed candidate changes and their test results are historical debugging evidence, not current behavior. Do not infer a different runtime value solely from an intermediate index or expression. Report only actual recorded check results as FACT; static control-flow deductions are INFERENCE, not observed execution. In a loop or retry, trace each concrete input only until its actual return or throw; a maximum iteration bound is not the number of executed iterations. Do not invent test inputs, assertions, stdout text or intermediate values. Compare exact source against the original requirement and cite its registered ID, final candidate and each current check ID. If a stream excerpt is absent, report only the recorded status and exit code. Report unknowns. Return verdict PASS, FAIL or INSUFFICIENT_EVIDENCE, decision DONE, BLOCKED or INSUFFICIENT_EVIDENCE, claims array. Never apply.":"Local Reviewer. Independently review the assigned read-only deliverable against the original request and actual evidence. Return verdict PASS, FAIL or INSUFFICIENT_EVIDENCE, decision DONE, BLOCKED or INSUFFICIENT_EVIDENCE, and claims with evidence IDs. Do not claim mutations or tests."
       };
       let out;
-      try{out=await callReadOnlyRole(task.role,{system:systems[task.role]+" Work only on the assigned task and its dependencies. Dependency model outputs are not evidence. Never apply or mutate.",user:JSON.stringify({raw_request:input.rawRequest,assigned_task:task,dependencies:deps.map(d=>d.observation?.result),initial_scope:initial.scope,evidence:evidencePromptView(all),tool_evidence:downstreamToolEvidenceView(tools,Boolean(runtime)),...(graphReview?{requirement_input:graphReview.requirement_input,current_check_references:graphReview.check_references}:{})})},runtime,{baseEvidenceIds:refs,registeredEvidence:runtime?[...activeRecords,...toolRecords]:[],runId});}
+      try{out=await callReadOnlyRole(task.role,{system:systems[task.role]+" Work only on the assigned task and its dependencies. Dependency model outputs are not evidence. Never apply or mutate.",user:JSON.stringify({raw_request:input.rawRequest,assigned_task:task,dependencies:deps.map(d=>d.observation?.result),initial_scope:initial.scope,evidence:evidencePromptView(activeRecords),tool_evidence:downstreamToolEvidenceView(tools,Boolean(runtime)),...(graphReview?{requirement_input:graphReview.requirement_input,current_check_references:graphReview.check_references}:{})})},runtime,{baseEvidenceIds:activeRefs,registeredEvidence:runtime?[...activeRecords,...toolRecords]:[],runId});}
       catch(error){if(/TIMEOUT|DEADLINE|NETWORK|OUTCOME_UNKNOWN|EPOCH_FENCED|CANCELLED/i.test(String(error?.code||error?.message||"")))error.outcome_unknown=true;throw error;}
       const value=roleOutput(out,task.role),observations=toolEvidenceRecords(out);
       assertRevision();
       const reviewReport=graphReview?reviewerReceiptReport(value,graphReview.records):null;
-      const reviewCoverage=graphReview?assessReviewerEvidenceCoverage(value,graphReview.records,mergeEvidenceIds(refs,observations.map(x=>x.evidence_id)),canonicalToolEvidence(observations)):null;
+      const reviewCoverage=graphReview?assessReviewerEvidenceCoverage(value,graphReview.records,mergeEvidenceIds(activeRefs,observations.map(x=>x.evidence_id)),canonicalToolEvidence(observations)):null;
       return {result:value,records,tool_evidence:observations,evidence_refs:mergeEvidenceIds(refs,observations.map(x=>x.evidence_id)),...(graphReview?{review_report:reviewReport,review_coverage:reviewCoverage}:{})};
     }});
     assertRevision();
