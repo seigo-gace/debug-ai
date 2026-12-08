@@ -107,7 +107,7 @@ test("repeated output exhaustion partitions actual verification records and synt
  const prompt={system:"review",user:JSON.stringify({task:{original_system:"Review exact tests",original_user:JSON.stringify({requirement_input:{raw_request:"keep contract"},verification_evidence:records}),completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"continue"},registered_evidence:views,registered_evidence_ids:ids})};
  let calls=0;const scopes=[];
  const invoke=makeReviewerContinuationInvoke(async p=>{
-  calls++;if(calls<=2)throw Object.assign(Error("limit"),{code:"AI_CORE_OUTPUT_TRUNCATED"});
+  calls++;if(calls===1){assert.match(p.system,/OUTPUT_LIMIT_RECOVERY/);throw Object.assign(Error("limit"),{code:"AI_CORE_OUTPUT_TRUNCATED"});}
   const u=JSON.parse(p.user);
   if(p.system.includes("REVIEW_SYNTHESIS")){assert.equal(u.scope_results.length,2);assert.equal(u.committed_claims.length,2);return{status:"COMPLETE",result:{verdict:"FAIL",decision:"DONE",claims:[]}};}
   assert.match(p.system,/REVIEW_SCOPE:/);assert.equal(u.verification_evidence.length,1);assert.equal(u.requirement_input.raw_request,"keep contract");
@@ -126,7 +126,7 @@ test("indexed R7 verification wrapper retains actual scope and synthesizes only 
  const prompt={system:"review",user:JSON.stringify({task:{original_system:"Review exact tests",original_user:JSON.stringify({requirement_input:{raw_request:"keep contract",evidence_id:ids[0]},review_reference_index:records.map(r=>({evidence_id:r.evidence_id,kind:r.payload.kind,...(r.payload.name?{check:r.payload.name,status:r.payload.status}:{})})),verification_evidence:records}),completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"continue"},registered_evidence:views,registered_evidence_ids:ids})};
  let calls=0;const scopes=[];
  const invoke=makeReviewerContinuationInvoke(async p=>{
-  calls++;if(calls<=2)throw Object.assign(Error("limit"),{code:"AI_CORE_OUTPUT_TRUNCATED"});
+  calls++;if(calls===1){assert.match(p.system,/OUTPUT_LIMIT_RECOVERY/);throw Object.assign(Error("limit"),{code:"AI_CORE_OUTPUT_TRUNCATED"});}
   const u=JSON.parse(p.user);
   if(p.system.includes("REVIEW_SYNTHESIS")){assert.equal(u.scope_results.length,3);assert.equal(u.committed_claims.length,3);return{status:"COMPLETE",result:{verdict:"FAIL",decision:"DONE",claims:[]}};}
   assert.match(p.system,/REVIEW_SCOPE:/);assert.equal(u.verification_evidence.length,1);assert.equal(u.requirement_input.raw_request,"keep contract");
@@ -185,21 +185,20 @@ test("mixed admitted verification records and tool results survive context refus
  const prompt={system:"review",user:JSON.stringify({task:{original_system:"Review exact evidence",original_user:{requirement_input:{raw_request:"keep contract"},verification_evidence:{registered_evidence_refs:[ids[0]]}},completed_tool_observations:observations,registered_tool_evidence:[{completed_observation_evidence_ref:tool.evidence_id}],continuation_instruction:"continue"},registered_evidence:[view],registered_evidence_ids:ids})};
  const capacity=()=>Object.assign(Error("context"),{code:"AI_CORE_HTTP",meta:{status:422,dispatch_mode:"model_gates",upstream_reported_code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT",upstream_token_budget:{context_tokens:4096,input_tokens:4000,requested_max_tokens:1024,effective_max_tokens:0}}});
  const limit=()=>Object.assign(Error("limit"),{code:"AI_CORE_OUTPUT_TRUNCATED"});
- const pages=[];let calls=0;
+ const pages=[];let calls=0,pageRetries=0;
  const invoke=makeReviewerContinuationInvoke(async p=>{
   calls++;const u=JSON.parse(p.user);
-  if(calls===1)throw capacity();
-  if(calls===2)throw limit();
+  if(calls===1){assert.match(p.system,/OUTPUT_LIMIT_RECOVERY/);throw capacity();}
   const context=u.tool_observation_context;assert.deepEqual(context.registered_tool_evidence_refs,[ids[1]]);
   assert.deepEqual(context.completed_tool_observations[0].results[0].result,{registered_evidence_ref:ids[1]});
   assert.deepEqual(context.completed_tool_observations[0].results[1].result,error);
-  if(p.system.includes("REVIEW_SCOPE_PAGE:")){const e=u.verification_evidence[0];assert.equal(e.parent_evidence_id,ids[1]);assert.equal(e.parent_digest,tool.integrity.result_sha256);pages.push(e);return{status:"COMPLETE",result:{verdict:"UNKNOWN",decision:"DONE",claims:[{type:"FACT",statement:"Inspected tool page "+e.range.offset_chars,evidence_refs:[ids[1]]}]}};}
+  if(p.system.includes("REVIEW_SCOPE_PAGE:")){const e=u.verification_evidence[0];assert.equal(e.parent_evidence_id,ids[1]);assert.equal(e.parent_digest,tool.integrity.result_sha256);if(!pageRetries++)throw limit();pages.push(e);return{status:"COMPLETE",result:{verdict:"UNKNOWN",decision:"DONE",claims:[{type:"FACT",statement:"Inspected tool page "+e.range.offset_chars,evidence_refs:[ids[1]]}]}};}
   if(p.system.includes("REVIEW_RECORD_SYNTHESIS"))return{status:"COMPLETE",result:{verdict:"UNKNOWN",decision:"DONE",claims:[]}};
   if(p.system.includes("REVIEW_SYNTHESIS:")){assert.equal(u.scope_results.length,2);return{status:"COMPLETE",result:{verdict:"FAIL",decision:"DONE",claims:[]}};}
   assert.match(p.system,/REVIEW_SCOPE:/);const e=u.verification_evidence[0];if(e.evidence_id===ids[1])throw capacity();return{status:"COMPLETE",result:{verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Failed check",evidence_refs:[ids[0]]}]}};
  },ids);
  let previousProgress={},out;for(let n=0;n<20;n++){out=await invoke(prompt,{previousProgress:structuredClone(previousProgress)});if(out.status==="COMPLETE")break;assert.equal(out.status,"CONTINUE");previousProgress=out.progress;}
- assert.equal(out.status,"COMPLETE");assert.equal(out.result.verdict,"FAIL");assert.ok(pages.length>1);
+ assert.equal(out.status,"COMPLETE");assert.equal(out.result.verdict,"FAIL");assert.ok(pages.length>1);assert.ok(pageRetries>pages.length);
  assert.equal(pages.map(x=>x.excerpt).join(""),stableStringify(tool));assert.equal(out.result.claims.length,1+pages.length);
 });
 test("unverified context error is not retried as an admission refusal",async()=>{
