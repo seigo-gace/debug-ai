@@ -65,7 +65,8 @@ function compactHistoricalResult(entry){
       evidence_id:String(result.evidence_id||""),
       digest:String(result?.integrity?.result_sha256||""),
       hints:structuralHints(result.data),
-      rehydrate:"evidence.read"
+      rehydrate:"evidence.read",
+      ...(entry.tool==="source.read"&&typeof result.data?.path==="string"&&typeof result.data?.content==="string"&&typeof result.data?.truncated==="boolean"?{source_rehydrate:{tool:"source.read",arguments:{path:result.data.path,offset_chars:result.data.offset_chars??0,max_chars:2400},expected_sha256:result.data.sha256}}:{})
     });
   }
   return Object.freeze({round:entry.round,tool:entry.tool,status:"ERROR",error_code:String(result.error_code||"TOOL_ERROR").slice(0,80)});
@@ -97,7 +98,7 @@ function summaryFromPartition(partition){
     historical_total:partition.historical_total,
     historical_refs_omitted:partition.historical_refs_omitted,
     retained_refs:partition.historical,
-    instruction:"Older raw tool results remain in durable runtime state. Rehydrate a retained evidence_id through an admitted evidence.read call when full content is needed. A compact pointer is not supporting evidence text by itself."
+    instruction:"Older raw tool results remain in durable runtime state. Rehydrate a retained evidence_id through an admitted evidence.read call when full content is needed. For roles with source.read but without evidence.read, source_rehydrate gives the original path and cursor; check the returned hash. A compact pointer is not supporting evidence text by itself."
   });
 }
 

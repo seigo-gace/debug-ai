@@ -533,3 +533,16 @@ test("R2 can return honest unresolved target after actual bounded alternative se
   assert.equal(require("../control/tool-loop.js").scoutSourceProof(result,[]),false);
  }finally{f.cleanup();}
 });
+
+
+test("R7 and R2 source observation pages expose exact visible source cursor and recover omitted code without skipping",async()=>{
+ const {makeToolResult}=require("../control/read-only-tool-runtime-base.js"),{observationPromptView}=require("../control/tool-loop.js");
+ const original="α\\\"\n".repeat(1900),sha=require("node:crypto").createHash("sha256").update(original).digest("hex");
+ const page=(offset,limit)=>makeToolResult("source.read",{path:"src/long.js",sha256:sha,size:Buffer.byteLength(original),content:original.slice(offset,offset+limit),truncated:offset>0||offset+limit<original.length,offset_chars:offset,next_offset_chars:offset+limit<original.length?offset+limit:null,source_length_chars:original.length});
+ const first=page(0,5000),view=observationPromptView([{round:1,results:[{result:first}]}]),item=view.evidence_window.items[0];
+ assert.equal(item.excerpt,original.slice(0,2400));assert.equal(item.range.next_offset_chars,2400);assert.equal(item.range.sha256,sha);assert.equal(item.projection_completeness,"PARTIAL");
+ const second=page(item.range.next_offset_chars,2400),next=observationPromptView([{round:2,results:[{result:second}]}]).evidence_window.items[0];
+ assert.equal(item.excerpt+next.excerpt,original.slice(0,4800));assert.equal(next.range.next_offset_chars,4800);
+ const observations=Array.from({length:6},(_,i)=>({round:i+1,results:[{result:page(i*500,500)}]}));
+ const history=observationPromptView(observations).compressed_history.retained_refs[0];assert.deepEqual(history.source_rehydrate.arguments,{path:"src/long.js",offset_chars:0,max_chars:2400});assert.equal(history.source_rehydrate.expected_sha256,sha);
+});
