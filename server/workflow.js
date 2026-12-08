@@ -285,7 +285,7 @@ function graphCandidateReviewEvidence({request,paths,receipt,records,inventory})
     {kind:"test_inventory",value:{...inventory,verification_status:v.status,executed_check_count:v.checks.filter(c=>c.executed===true).length}}
   ]);
   const requirement=own.find(r=>r.payload.kind==="file_change_scope");
-  const reviewRecords=[...own,...current,...checks.map(r=>admitted.get(r.evidence_id)),...records.filter(r=>!["isolated_candidate_change","deterministic_sandbox_check","file_change_scope","test_inventory"].includes(r.payload?.kind))];
+  const reviewRecords=[...own,...current,...checks.map(r=>admitted.get(r.evidence_id)),...records.filter(r=>!["isolated_candidate_change","failed_candidate_change","deterministic_sandbox_check","file_change_scope","test_inventory"].includes(r.payload?.kind))];
   return {own,records:reviewRecords,requirement_input:{raw_request:requirement.payload.value.task,evidence_id:requirement.evidence_id},
     check_references:checks.map(r=>({evidence_id:r.evidence_id,check_type:r.payload.check_type,command:r.payload.command,status:r.payload.status,executed:r.payload.executed,exit_code:r.payload.exit_code??r.payload.code,timed_out:r.payload.timed_out}))};
 }

@@ -137,3 +137,20 @@ test("downstream role can reread full authenticated upstream tool evidence after
   assert.match(contextEvidenceRecord(context,source.evidence_id).payload.content,/TAIL_EVIDENCE/);
   assert.throws(()=>canonicalToolEvidence([{...raw,data:{...raw.data,content:"changed"}}]),/HASH_MISMATCH/);
 });
+
+test("graph reviewer receives only current candidate and checks after a failed candidate was repaired",()=>{
+  const {graphCandidateReviewEvidence}=require("../workflow.js");
+  const failed={kind:"failed_candidate_change",value:{candidate_id:"old",candidate_hash:"oldhash",operations:[{path:"src/a.js",content:"wrong"}]}};
+  const original={kind:"isolated_candidate_change",value:{candidate_id:"old",candidate_hash:"oldhash"}};
+  const current={kind:"isolated_candidate_change",value:{candidate_id:"new",candidate_hash:"newhash",operations:[{path:"src/a.js",content:"correct"}]}};
+  const oldCheck={kind:"deterministic_sandbox_check",status:"FAIL",executed:true,patch_candidate_id:"old",patch_candidate_hash:"oldhash"};
+  const newCheck={kind:"deterministic_sandbox_check",status:"PASS",executed:true,patch_candidate_id:"new",patch_candidate_hash:"newhash"};
+  const source={kind:"initial_source",value:{path:"src/a.js",content:"original"}};
+  const records=registerEvidenceList("LOCAL_RUNTIME",[failed,original,current,oldCheck,newCheck,source]);
+  const snapshot=JSON.stringify(records);
+  const review=graphCandidateReviewEvidence({request:"Correct src/a.js",paths:["src/a.js"],receipt:{candidate_id:"new",candidate_hash:"newhash",files:[{path:"src/a.js"}],verification:{status:"FINAL_VALID",checks:[newCheck]}},records,inventory:{checks:[]}});
+  assert.equal(JSON.stringify(records),snapshot);
+  for(const index of [0,1,3])assert.ok(!review.records.some(r=>r.evidence_id===records[index].evidence_id));
+  for(const index of [2,4,5])assert.ok(review.records.some(r=>r.evidence_id===records[index].evidence_id));
+  assert.deepEqual(review.check_references.map(r=>r.evidence_id),[records[4].evidence_id]);
+});
