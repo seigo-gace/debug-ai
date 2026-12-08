@@ -317,7 +317,12 @@ function assessReviewerEvidenceCoverage(review,records=[],toolEvidenceIds=[]){
   const cited=[...new Set(array(review?.claims).filter(c=>["FACT","INFERENCE","REJECTED"].includes(c?.type)&&typeof c.statement==="string"&&c.statement.trim()).flatMap(c=>[...array(c.evidence_refs),...array(c.counter_evidence_refs)]))];
   const missing=required.filter(id=>!cited.includes(id));
   const unknown=cited.filter(id=>!allowed.has(id));
-  const noValidChecks=!sourceOnly&&inventory?.verification_status!==undefined&&(inventory.verification_status!=="FINAL_VALID"||inventory.executed_check_count===0);
+  // A declared verification receipt must agree with its actual check records.
+  // Legacy evidence without a declared test receipt retains its old semantics.
+  const scopedMode=scope.some(r=>r.payload.kind==="file_change_scope"&&["TEST_REQUIRED","SOURCE_ONLY"].includes(r.payload.value?.review_mode));
+  const receiptDeclared=scopedMode||inventory?.verification_status!==undefined||inventory?.executed_check_count!==undefined;
+  const hasExecutionFlags=checks.some(r=>Object.hasOwn(r.payload,"executed"));
+  const noValidChecks=!sourceOnly&&receiptDeclared&&(inventory?.verification_status!=="FINAL_VALID"||!Number.isInteger(inventory?.executed_check_count)||inventory.executed_check_count<1||checks.length!==inventory.executed_check_count||checks.some(r=>r.payload.status!=="PASS")||(hasExecutionFlags&&checks.filter(r=>r.payload.executed===true).length!==inventory.executed_check_count));
   const consistent=verdict!=="PASS"||(!noValidChecks&&failed.length===0);
   return {verdict,required_evidence_ids:required,cited_evidence_ids:cited,missing_evidence_ids:missing,unknown_evidence_ids:unknown,deterministic_consistency:consistent,complete:["PASS","FAIL"].includes(verdict)&&scope.length>0&&missing.length===0&&unknown.length===0&&consistent};
 }

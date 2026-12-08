@@ -210,3 +210,14 @@ test("R7 continued insufficient review receives the same citation correction as 
  },ids,records)({system:"Review",user:JSON.stringify({registered_evidence_ids:ids})},{previousProgress:{}});
  assert.equal(calls,2);assert.deepEqual(result.result.claims,[finding,supplement]);assert.equal(result.result.verdict,"INSUFFICIENT_EVIDENCE");assert.equal(assessReviewerEvidenceCoverage(result.result,records).complete,false);
 });
+
+test("R7 positive verdict requires a declared inventory to match actual successful check receipts",()=>{
+ const {registerEvidenceList}=require("../control/evidence-registry.js"),{assessReviewerEvidenceCoverage}=require("../control/role-output-validator.js");
+ const check=(status,executed)=>({kind:"deterministic_sandbox_check",name:"test",status,executed});
+ const valid={verification_status:"FINAL_VALID",executed_check_count:1};
+ for(const [inventory,checks,allowed] of [[valid,[check("PASS",true)],true],[valid,[],false],[valid,[check("PASS",false)],false],[valid,[check("UNKNOWN",true)],false],[{verification_status:"FINAL_VALID"},[check("PASS",true)],false],[undefined,[check("PASS",true)],false]]){
+  const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"file_change_scope",value:{task:"Review actual behavior",review_mode:"TEST_REQUIRED"}},...(inventory?[{kind:"test_inventory",value:inventory}]:[]),...checks]);
+  const coverage=assessReviewerEvidenceCoverage({verdict:"PASS",claims:[{type:"FACT",statement:"Recorded review basis.",evidence_refs:records.map(r=>r.evidence_id)}]},records);
+  assert.equal(coverage.deterministic_consistency,allowed);assert.equal(coverage.complete,allowed);
+ }
+});

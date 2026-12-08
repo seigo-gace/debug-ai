@@ -10,7 +10,7 @@ const {createHash}=require("node:crypto");
 const {makeEvidenceProjection,DEFAULT_MAX_EXCERPT_CHARS}=require("../../evidence-projection.js");
 const REVIEW_VERDICTS=new Set(["PASS","FAIL","UNKNOWN","INSUFFICIENT_EVIDENCE","BLOCKED","APPROVED","REJECTED","ACCEPTED"]);
 
-const CLAIM_PROTOCOL="For a long review, output CONTINUE with progress.completed_claims containing only newly completed canonical claims, progress.evidence_refs and progress.remaining_work. A checkpoint must add a distinct material claim grounded in admitted evidence, not just a promise or a rewording. Preserve uncertainty. On COMPLETE return verdict, decision and claims for the remaining work; the runtime preserves previously committed claims. Reconcile material contradictions before choosing the overall verdict. Do not repeat the prior claims solely to reconstruct the JSON.";
+const CLAIM_PROTOCOL="For a long review, output CONTINUE with progress.completed_claims containing only newly completed canonical claims, progress.evidence_refs and progress.remaining_work. A checkpoint must add a distinct material claim grounded in admitted evidence, not just a promise or a rewording. Preserve uncertainty. On COMPLETE return verdict, decision and claims for the remaining work; the runtime preserves previously committed claims. Reconcile material contradictions before choosing the overall verdict. Before choosing FAIL or REJECTED, identify a specific violated requirement and compare the exact expected outcome with the actual or statically derived outcome for the same condition; show the complete expression or control-flow evaluation. If they agree, that is not a defect. A missing test or an unresolved concern is insufficiency, not a source defect. Use INFERENCE for static deductions, FACT for observed results. Do not claim a runtime check occurred. Do not repeat the prior claims solely to reconstruct the JSON.";
 function uniqueClaims(claims){
   const seen=new Set();return claims.filter(c=>{const k=stableStringify(c);if(seen.has(k))return false;seen.add(k);return true;});
 }
@@ -101,7 +101,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
   // Same authoritative check used by the normal Reviewer and final verifier.
   // Record/page findings retain their own verdict; only overall completion
   // inherits the actual deterministic verification result.
-  const overallPositiveAllowed=!(verificationRecords.some(r=>r.payload?.kind==="file_change_scope")&&verificationRecords.some(r=>r.payload?.kind==="test_inventory")&&!assessReviewerEvidenceCoverage({verdict:"PASS",claims:[]},verificationRecords).deterministic_consistency);
+  const overallPositiveAllowed=!(verificationRecords.some(r=>r.payload?.kind==="file_change_scope")&&!assessReviewerEvidenceCoverage({verdict:"PASS",claims:[]},verificationRecords).deterministic_consistency);
   async function invoke(packet,ctx,scopeOnly=false){
     if(!scopeOnly&&!overallPositiveAllowed)packet={...packet,reviewPositiveAllowed:false};
     let allowed=ids;

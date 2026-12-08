@@ -461,6 +461,25 @@ test("explicit Scout contract with unresolved null is reconsidered using the alr
   assert.equal(calls.length,3);assert.equal(out.tool_loop.total_calls,1);assert.deepEqual(out.validated_output,corrected);
  }finally{f.cleanup();}
 });
+test("Scout rechecks unknowns alongside an already supported contract mismatch without replaying source",async()=>{
+ const f=fixture();try{
+  fs.writeFileSync(path.join(f.repo,"a.js"),"module.exports=a=>a[a.length];");
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const contract="Return last item, undefined for empty array.";
+  const prior={relevant_files:["a.js"],call_path:["a.js:module.exports"],contract_mismatch:{file:"a.js",expected:contract,observed:"module.exports=a=>a[a.length];"},excluded_files:[],unknowns:["whether the explicit contract covers empty arrays"]};
+  const corrected={...prior,unknowns:["runtime integration has not been executed"]};
+  const calls=[],aiCore={call:async(_role,opts)=>{
+   calls.push(opts);if(calls.length===1)return{content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"}}]})};
+   if(calls.length===2)return{content:JSON.stringify(prior)};
+   assert.match(opts.system,/CODE_SCOUT_CONTRACT_RECHECK/);
+   assert.deepEqual(JSON.parse(opts.user.split("RUNTIME_PRIOR_SCOUT_DATA_ONLY=")[1]),prior);
+   return{content:JSON.stringify(corrected)};
+  }};
+  const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:JSON.stringify({task:{task:"Inspect implementation",contract}}),toolRuntime:runtime,requireSourceRead:true,expectedContract:contract});
+  assert.equal(calls.length,3);assert.equal(out.tool_loop.total_calls,1);assert.deepEqual(out.validated_output,corrected);
+ }finally{f.cleanup();}
+});
+
 test("Scout may retain an honest unknown or a supported normal null without forced mismatch",async()=>{
  const f=fixture();try{
   fs.writeFileSync(path.join(f.repo,"a.js"),"module.exports=a=>a[a.length-1];");
