@@ -377,6 +377,8 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
         const issues=scoutSourceIssues(validated,observations,expectedContract);
         if(issues.length){
           if(finalRound){const error=Object.assign(Error("CODE_SCOUT_SOURCE_PROOF_REQUIRED"),{code:"CODE_SCOUT_SOURCE_PROOF_REQUIRED",meta:{role,source_proof_issues:issues}});error.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds});throw error;}
+          // Preserve the observed rejection before another inference can time out.
+          if(windowed)await callHook(durableHooks,"onSourceProofRejected",{role,issues,continuationState:continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds})});
           claimRepairFeedback="CODE_SCOUT_SOURCE_PROOF_REQUIRED: Exact unresolved proof items (validation feedback, not evidence): "+JSON.stringify(issues)+". Obtain the missing source through admitted tools or correct the unsupported node/quote. Keep verified paths and report genuinely unresolved items; never invent an observation.";
           continue;
         }
