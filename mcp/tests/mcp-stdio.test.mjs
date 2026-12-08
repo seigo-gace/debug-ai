@@ -14,11 +14,23 @@ function inheritedEnv(extra = {}) {
 }
 
 async function createHealthServer() {
-  const server = http.createServer((req, res) => {
+  const requests = [];
+  const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/health') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ ok: true, source: 'mcp-stdio-test' }));
       return;
+    }
+    if (req.method === 'POST' && /^\/v1\/develop\/(start|lookup)$/.test(req.url)) {
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      const body = JSON.parse(raw);
+      requests.push({ path: req.url, body });
+      if (body.role) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ state: 'PLANNING', request_id: body.request_id, role: body.role }));
+        return;
+      }
     }
     res.writeHead(404, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ error: 'NOT_FOUND' }));
@@ -26,7 +38,7 @@ async function createHealthServer() {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
-  return { server, url: `http://127.0.0.1:${address.port}` };
+  return { server, requests, url: `http://127.0.0.1:${address.port}` };
 }
 
 test('real stdio MCP handshake lists guarded tools and calls health', { timeout: 20000 }, async () => {
@@ -65,6 +77,20 @@ test('real stdio MCP handshake lists guarded tools and calls health', { timeout:
     const dev = await client.callTool({ name: 'debugai_develop', arguments: {operation:'lookup',request_id:'11111111-1111-4111-8111-111111111111',repo:'/workspace/debug-ai',request:'inspect'} });
     assert.equal(dev.isError,true);
     assert.equal(JSON.parse(dev.content[0].text).error,'NOT_FOUND');
+    const before = mock.requests.length;
+    for (const [role, request_id] of [['local_reviewer','22222222-2222-4222-8222-222222222222'],['code_scout','33333333-3333-4333-8333-333333333333']]) {
+      const body = { request_id, repo: '/workspace/debug-ai', request: 'inspect', role };
+      for (const operation of ['start','lookup']) {
+        const direct = await client.callTool({ name:'debugai_develop', arguments:{ ...body, operation } });
+        assert.notEqual(direct.isError, true);
+        assert.equal(JSON.parse(direct.content[0].text).result.role, role);
+        assert.deepEqual(mock.requests.at(-1), { path: '/v1/develop/'+operation, body });
+      }
+    }
+    assert.equal(mock.requests.length, before+4);
+    const invalid = await client.callTool({ name:'debugai_develop', arguments:{operation:'start',request_id:'44444444-4444-4444-8444-444444444444',repo:'/workspace/debug-ai',request:'inspect',role:'not_a_role'} });
+    assert.equal(invalid.isError, true);
+    assert.equal(mock.requests.length, before+4);
     const health = await client.callTool({ name: 'debugai_health', arguments: {} });
     assert.notEqual(health.isError, true);
     const text = health.content.find((block) => block.type === 'text')?.text;

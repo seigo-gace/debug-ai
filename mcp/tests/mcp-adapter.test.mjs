@@ -108,3 +108,10 @@ test("personal development MCP preserves explicit request identity and the exist
  const input={operation:"lookup",request_id:"11111111-1111-4111-8111-111111111111",request:"-- inspect source",repo:"/workspace/debug-ai"};
  assert.deepEqual(buildCliArgs("debugai_develop",input),["develop","lookup","--input-json",JSON.stringify({request_id:input.request_id,request:input.request,repo:input.repo})]);
 });
+
+test('direct R7 and R2 role selection survives start and lookup CLI transport', () => {
+  for (const role of ['local_reviewer','code_scout']) {
+    const body = {request_id:'11111111-1111-4111-8111-111111111111',request:'inspect',repo:'/workspace/debug-ai',role};
+    for (const operation of ['start','lookup']) assert.deepEqual(buildCliArgs('debugai_develop',{operation,...body}), ['develop',operation,'--input-json',JSON.stringify(body)]);
+  }
+});
