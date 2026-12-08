@@ -19,3 +19,8 @@ test("fixed output protocol precedes dynamic skills and task policy",()=>{
  const f=compileInvocation("local_reviewer",{extraSystem:"REVIEW_PHASE=ISOLATED_CANDIDATE\nReview candidate."}).system;
  assert.doesNotMatch(f,/a successful proposed fix alone is not a falsifier/);
 });
+
+test("candidate review requires a concrete control-flow trace for positive and negative behavioral claims",()=>{
+ const p=compileInvocation("local_reviewer",{extraSystem:"REVIEW_PHASE=ISOLATED_CANDIDATE\nReview the verified candidate."}).system;
+ assert.match(p,/including a positive verdict/);assert.match(p,/first return or throw/);assert.match(p,/maximum permitted iterations or calls from those actually reached/);assert.match(p,/unproved paths UNKNOWN/);
+});

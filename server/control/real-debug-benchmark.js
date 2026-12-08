@@ -63,6 +63,9 @@ function candidateScope(candidate,repo,c){
   for(const op of candidate.operations)if(!allowed.has(op.path)||op.type!=="replace")throw Error("BENCHMARK_CANDIDATE_SCOPE_INVALID");
   return isolatedOperations(candidate).operations;
 }
+function independentReviewTask(c){
+  return "Independent contract verification of the already generated candidate. Expected behavior: "+c.contract+" Preserve the existing contract, verify actual source and independent test evidence separately, and do not modify any files.";
+}
 function gradePayload(c,operations){
   const out=payload(c,{holdout:true});
   for(const op of operations){if(op.type!=="replace"||!Object.hasOwn(c.files,op.path)||typeof op.content_utf8!=="string")throw Error("BENCHMARK_CANDIDATE_SCOPE_INVALID");out[op.path]=op.content_utf8;}
@@ -239,7 +242,7 @@ function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority
     const grade=path.join(base,c.id+"-grade");if(fs.existsSync(grade))throw Error("REAL_DEBUG_GRADE_EXISTS");
     const grading=gradePayload(c,operations);writeNew(grade,grading);repoPolicy.assertRepo(grade);exactFixture(grade,grading);
     const holdoutStartedAt=now();
-    const check=await workflow.verifyReadOnly({repo:grade,selectedPaths:operations.map(x=>x.path),changeScope:operations.map(x=>x.path),task:"Independent contract verification of the already generated candidate; do not modify any files."},cp.execution_profile?{reviewRunId:current.run_id}:{});
+    const check=await workflow.verifyReadOnly({repo:grade,selectedPaths:operations.map(x=>x.path),changeScope:operations.map(x=>x.path),task:independentReviewTask(c)},cp.execution_profile?{reviewRunId:current.run_id}:{});
     row.stage_timings_ms.holdout=now()-holdoutStartedAt;
     row.holdout_verification_id=check.verification_id||null;
     row.holdout_green=measuredTest(check.deterministic_verification,c.holdout_checks);
@@ -297,4 +300,4 @@ function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority
   }
   return {start,status};
 }
-module.exports={SCHEMA,gradeCodeScoutQualification,gradeResearcherQualification,corpusDigest,selectCases,exactFixture,requestFor,measuredTest,makeSummary,repeatedBlockedCode,gradePayload,benchmarkRunOwner,holdInterruptedBenchmarkRun,isHeldBenchmarkRun,createRealDebugBenchmark};
+module.exports={SCHEMA,gradeCodeScoutQualification,gradeResearcherQualification,corpusDigest,selectCases,exactFixture,requestFor,measuredTest,makeSummary,repeatedBlockedCode,independentReviewTask,gradePayload,benchmarkRunOwner,holdInterruptedBenchmarkRun,isHeldBenchmarkRun,createRealDebugBenchmark};

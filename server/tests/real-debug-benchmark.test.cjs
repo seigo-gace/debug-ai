@@ -137,3 +137,9 @@ test("Researcher qualification binds actual authority, public assertions and pac
  assert.equal(b.gradeResearcherQualification(c,{...output,validated_output:{...output.validated_output,answer:c.contract}}).passed,false);
  assert.equal(b.gradeResearcherQualification(c,{...output,tool_loop:{observations:[{results:results.slice(0,2).map(result=>({result,reused:false}))}]}}).passed,false);
 });
+
+test("independent review preserves the original requirement without exposing private oracle answers",()=>{
+ const c=s.select("L4-04"),task=b.independentReviewTask(c);
+ assert.ok(task.includes(c.contract));assert.match(task,/actual source and independent test evidence separately/);assert.match(task,/do not modify any files/);
+ assert.equal(task.includes(c.oracle.reference_files["src/core.cjs"]),false);assert.equal(task.includes(s.marker(c.holdout_checks)),false);
+});
