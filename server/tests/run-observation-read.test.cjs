@@ -172,3 +172,23 @@ test("actual persisted invocation retains only validated numeric local budget", 
     assert.equal(scrub({...record,access_token:12345,upstream_token_budget:budget}).access_token,"[REDACTED]");
   }finally{f.cleanup();}
 });
+
+test("personal default role calls retain observed model identity and incomplete response classification",async()=>{
+ const written=[],actual="/models/Qwen3.8-4B-Q4_K_M.gguf";
+ const failure=Object.assign(Error("incomplete response"),{code:"COMMAND_GATE_INCOMPLETE_RESPONSE",meta:{completion_kind:"REASONING_ONLY",private_body:"do-not-retain"}});
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(role,options)=>{
+  assert.equal(role,"local_reviewer");
+  options.onProgress({phase:"UPSTREAM_WAIT",model:actual});
+  options.onProgress({phase:"FAILED",model:actual,completion_kind:"REASONING_ONLY"});
+  throw failure;
+ }};
+ const observed=observeAiCalls({aiCore,runId:"run_personal_review",runtimeEvidence:{write:(_id,_type,payload)=>written.push(payload)}});
+ await assert.rejects(observed.call("local_reviewer",{}),e=>e===failure);
+ assert.equal(written[0].model,null);assert.equal(written.at(-1).model,actual);
+ assert.equal(written.at(-1).completion_kind,"REASONING_ONLY");assert.equal(failure.meta.model,actual);
+ assert.equal(JSON.stringify(written).includes("do-not-retain"),false);
+ const invalid=[];
+ const bad=observeAiCalls({aiCore:{active_role_profile:"PERSONAL_DEVELOPMENT",call:async()=>{throw Object.assign(Error("incomplete"),{code:"COMMAND_GATE_INCOMPLETE_RESPONSE",meta:{completion_kind:"arbitrary text"}});}},runId:"run_bad_class",runtimeEvidence:{write:(_id,_type,payload)=>invalid.push(payload)}});
+ await assert.rejects(bad.call("local_reviewer",{}),/incomplete/);
+ assert.equal(invalid.at(-1).completion_kind,null);assert.equal(invalid.at(-1).model,null);
+});

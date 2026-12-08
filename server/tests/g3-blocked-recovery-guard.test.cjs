@@ -301,6 +301,8 @@ test("personal direct Scout recovery is generation-fenced and retains the exact 
     executionRouteBinding:executionRouteBindingForProfile("PERSONAL_DEVELOPMENT",route),researchRoles:["code_scout"],
     chatOrigin:{chat_id:"00000000-0000-4000-8000-000000000001",turn_id:"00000000-0000-4000-8000-000000000002"},commandMode:"QWEN_ONLY"});
   const failure=makeDurableWorkflowStage({runId,key:"last_execution_failure",payload:{code:"NO_SEMANTIC_PROGRESS",role:"code_scout"}});
+  const transportFailure=makeDurableWorkflowStage({runId,key:"last_execution_failure",payload:{code:"COMMAND_GATE_INFERENCE_HTTP",role:"code_scout",model:"mimo9b",dispatch_mode:"model_gates",upstream_http_status:503,upstream_reported_code:"UPSTREAM_UNAVAILABLE"}});
+  const gateDenial=makeDurableWorkflowStage({runId,key:"last_execution_failure",payload:{code:"COMMAND_GATE_INFERENCE_HTTP",role:"code_scout",model:"mimo9b",dispatch_mode:"model_gates",upstream_http_status:403,upstream_reported_code:"FORBIDDEN"}});
   const binding="c".repeat(64),workKey="role_limit_"+binding.slice(0,40);
   const stage=makeDurableWorkflowStage({runId,key:workKey,payload:{binding,reason:"OUTPUT_LIMIT",state:{observations:[]},tool_recovery_exhausted:true}});
   const itemKey=JSON.stringify([runId,"code_scout",workKey]);
@@ -313,7 +315,7 @@ test("personal direct Scout recovery is generation-fenced and retains the exact 
     workflow_input_refs:refs,snapshot_refs:{repository_snapshot_id:revision},role_execution_refs:{}};
   let proposed=null,currentRevision=revision;
   const authority={durableEnabled:()=>true,loadDurable:()=>({state:{job_status:"BLOCKED",generation:24,project_dir:"/repo"},manifest}),
-    readDurableRecord:p=>{if(p===ref)return item;for(const x of [input,failure,stage])if(x.path===p)return x.record;throw Error("UNEXPECTED_RECORD");},
+    readDurableRecord:p=>{if(p===ref)return item;for(const x of [input,failure,transportFailure,gateDenial,stage])if(x.path===p)return x.record;throw Error("UNEXPECTED_RECORD");},
     bumpDurableEpoch:async p=>{proposed=p;throw Error("TEST_STOP_BEFORE_MUTATION");}};
   const w=createWorkflow({authority,repoPolicy:{assertRepo:p=>p},repositorySnapshot:()=>currentRevision,
     aiCore:{active_role_profile:"PERSONAL_DEVELOPMENT",local_role_route_binding:route,call:async()=>{throw Error("UNEXPECTED_MODEL");}}});
@@ -335,6 +337,33 @@ test("personal direct Scout recovery is generation-fenced and retains the exact 
   proposed=null;
   await assert.rejects(w.resumeAnalysis(request),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
   assert.equal(proposed,null);
+  // Exact prior local inference failure may recover only the same incomplete
+  // work item, preserving the old authorization and every saved finding.
+  const transportRequest={runId,recovery:{...request.recovery,failure_code:"COMMAND_GATE_INFERENCE_HTTP"}};
+  const savedPin=manifest.policy_refs.personal_scout_checkpoint_recovery;
+  refs.last_execution_failure=transportFailure.path;
+  await assert.rejects(w.resumeAnalysis(transportRequest),/TEST_STOP_BEFORE_MUTATION/);
+  const transportPin=proposed.manifestPatch.policy_refs.personal_scout_transport_recovery;
+  assert.equal(transportPin.work_item_ref,ref);assert.equal(transportPin.failure_ref,transportFailure.path);
+  assert.equal(transportPin.model,"mimo9b");assert.equal(transportPin.from_generation,24);
+  assert.equal(Object.hasOwn(proposed.manifestPatch,"workflow_input_refs"),false);
+  assert.equal(Object.hasOwn(proposed.manifestPatch.policy_refs,"personal_scout_checkpoint_recovery"),false);
+  assert.equal(manifest.policy_refs.personal_scout_checkpoint_recovery,savedPin);
+  proposed=null;
+  manifest.policy_refs.personal_scout_transport_recovery=transportPin;
+  await assert.rejects(w.resumeAnalysis(transportRequest),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
+  delete manifest.policy_refs.personal_scout_transport_recovery;
+  refs.last_execution_failure=gateDenial.path;
+  await assert.rejects(w.resumeAnalysis(transportRequest),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
+  refs.last_execution_failure=transportFailure.path;
+  delete manifest.policy_refs.personal_scout_checkpoint_recovery;
+  await assert.rejects(w.resumeAnalysis(transportRequest),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
+  manifest.policy_refs.personal_scout_checkpoint_recovery=savedPin;
+  refs.chat_patch_intent="existing";
+  await assert.rejects(w.resumeAnalysis(transportRequest),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
+  delete refs.chat_patch_intent;
+  assert.equal(proposed,null);
+  refs.last_execution_failure=failure.path;
   delete manifest.policy_refs.personal_scout_checkpoint_recovery;
   currentRevision="git_"+"f".repeat(64);
   await assert.rejects(w.resumeAnalysis(request),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);

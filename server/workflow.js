@@ -11,7 +11,7 @@ const {makeEvidenceProjection}=require("./control/evidence-projection.js");
 const {mergeEvidenceIds,isOutputLimit,isReviewContextLimit,collectEvidenceIds,scoutSourceProof,scoutSourceIssues,visibleSourceData,citedSourceComplete}=require("./control/tool-loop.js");
 const {localDiagnosisAdmission,acceptedLocalDiagnosisDispositions}=require("./control/role-disposition.js");
 const {getRoleModule}=require("./role-modules/index.js");
-const {normalizeExecutionProfile,executionModelForRole,personalRoleModelForPlan}=require("./roles.js");
+const {normalizeExecutionProfile,executionModelForRole,personalRoleModelForPlan,isPersonalModel,PERSONAL_MODEL_IDS}=require("./roles.js");
 const {createCommandModule}=require("./command-module/index.js");
 const {declaredCandidatePaths}=require("./command-module/work-graph.js");
 const {executeWorkGraph,prepareGraphCandidate}=require("./control/work-graph-execution.js");
@@ -1459,11 +1459,17 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         policy.g3_code_scout_truncation_recovery_used!==true;
       // A repaired direct Scout may continue its existing read-only work item.
       // Never grant a new task, tool, model, repository, or patch permission.
-      if(codeScout&&recovery.failure_code==="NO_SEMANTIC_PROGRESS"){
+      const localScoutTransport=codeScout&&recovery.failure_code==="COMMAND_GATE_INFERENCE_HTTP";
+      if(codeScout&&(recovery.failure_code==="NO_SEMANTIC_PROGRESS"||localScoutTransport)){
         const refs=loaded.manifest.workflow_input_refs||{};
         const deny=()=>{throw new Error("BLOCKED_RECOVERY_EVIDENCE_DENIED");};
-        if(previous?.code!=="NO_SEMANTIC_PROGRESS"||previous.role!=="code_scout"||
-           previous.upstream_http_status!=null||previous.upstream_reported_code!=null||
+        // Only an explicit, existing local read-only work item may be resumed
+        // after a repaired upstream service. No ambiguous paid/tool/patch
+        // effect can enter this path; do not retry inside the Gate adapter.
+        const failureMatches=localScoutTransport
+          ?previous?.code==="COMMAND_GATE_INFERENCE_HTTP"&&previous.dispatch_mode==="model_gates"&&previous.upstream_http_status===503&&previous.upstream_reported_code==="UPSTREAM_UNAVAILABLE"
+          :previous?.code==="NO_SEMANTIC_PROGRESS"&&previous.upstream_http_status==null&&previous.upstream_reported_code==null;
+        if(!failureMatches||previous.role!=="code_scout"||
            aiCore.active_role_profile!=="PERSONAL_DEVELOPMENT"||
            !repoPolicy||!refs.analysis_input||
            policy.archive_receipt_ref||policy.auto_teacher_recovery||
@@ -1511,6 +1517,26 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         // result protocol. The existing durable task and all committed findings
         // stay bound; a second attempt of this same method is not admitted.
         const oldPin=policy.personal_scout_checkpoint_recovery,current=items[0];
+        if(localScoutTransport){
+          // Reuse the already authorized checkpoint recovery identity. The
+          // caller explicitly re-arms the same generation after diagnosing the
+          // local service; successful transport is not role completion.
+          const model=personalRoleModelForPlan("code_scout",input.payload.execution_profile,input.payload.command_plan?.candidate);
+          if(!isPersonalModel(model)||(previous.model!=null&&![model,PERSONAL_MODEL_IDS[model]].includes(previous.model))||
+             !oldPin||![undefined,"SCOUT_PAGE_FINAL_V2"].includes(oldPin.method)||policy.personal_scout_transport_recovery||
+             !Number.isSafeInteger(oldPin.from_generation)||oldPin.from_generation>=loaded.state.generation||
+             oldPin.work_item_key!==current.work_item_key||oldPin.checkpoint_ref!==current.checkpoint_ref||
+             oldPin.input_binding!==current.input_binding||oldPin.repository_revision!==revision||
+             oldPin.input_digest!==input.record.payload_digest||!Number.isSafeInteger(oldPin.work_item_revision)||
+             oldPin.work_item_revision<1||oldPin.work_item_revision>current.work_item_revision||
+             typeof oldPin.failure_ref!=="string"||oldPin.failure_ref===refs.last_execution_failure)deny();
+          const transportPin={...current,from_generation:loaded.state.generation,failure_ref:refs.last_execution_failure,
+            input_digest:input.record.payload_digest,repository_revision:revision,model,method:"LOCAL_SCOUT_UPSTREAM_RECOVERY_V1"};
+          await authority.bumpDurableEpoch({runId,expectedGeneration:loaded.state.generation,
+            manifestPatch:{job:{status:"RUNNING"},workflow_cursor:{step_phase:StepPhase.PENDING},
+              policy_refs:{personal_scout_transport_recovery:transportPin}},runStatePatch:{job_status:"RUNNING"}});
+          return startAnalysis({runId});
+        }
         if(oldPin&&(oldPin.method!==undefined||!Number.isSafeInteger(oldPin.from_generation)||
            oldPin.from_generation>=loaded.state.generation||oldPin.work_item_key!==current.work_item_key||
            oldPin.checkpoint_ref!==current.checkpoint_ref||oldPin.input_binding!==current.input_binding||
