@@ -356,3 +356,23 @@ test("R2 synthesis repair requires real distinct findings and preserves earlier 
  let out=await invoke(prompt,{previousProgress:{}});out=await invoke(prompt,{previousProgress:out.progress});
  assert.equal(out.status,"CONTINUE");out=await invoke(prompt,{previousProgress:out.progress});assert.equal(out.status,"COMPLETE");assert.deepEqual(out.result.relevant_files,["a.js","b.js"]);assert.equal(calls,4);
 });
+
+test("R2 actual failure shape: saved pending findings survive narrowing a stalled first page",async()=>{
+ const {makeScoutContinuationInvoke}=require("../control/role-work-item/adapters/code-scout-work-item-adapter.js");
+ const empty={relevant_files:[],call_path:[],excluded_files:[],unknowns:[],contract_mismatch:null,claims:[]};
+ const finding={...empty,relevant_files:["a.js"]};
+ const prompt={system:"Continue",user:JSON.stringify({task:{original_system:"Read source",original_user:JSON.stringify({task:"Trace source",evidence:[{content:"a".repeat(12000)}]}),completed_tool_observations:[],registered_tool_evidence:[]},registered_evidence:[]})};
+ let calls=0,finished=[];
+ const invoke=makeScoutContinuationInvoke(async p=>{
+  const input=JSON.parse(p.user);calls++;
+  if(!input.evidence_pages)return {status:"COMPLETE",result:finding};
+  const n=input.evidence_pages.reduce((n,x)=>n+x.content.length,0);
+  if(calls===1||n>4500)return {status:"CONTINUE",progress:{completed_result:finding}};
+  if(finished.length===0)assert.deepEqual(input.previous_page_findings,[finding]);
+  finished.push(...input.evidence_pages);return {status:"COMPLETE",result:empty};
+ },[]);
+ let out=await invoke(prompt,{previousProgress:{}});assert.equal(out.progress.scout_recovery.cursor,0);assert.equal(out.progress.scout_recovery.pending.length,1);
+ out=await invoke(prompt,{previousProgress:out.progress});assert.equal(out.status,"CONTINUE");assert.equal(out.progress.scout_recovery.offset,4500);assert.deepEqual(out.progress.scout_recovery.findings[0],finding);assert.equal(out.progress.scout_recovery.pending.length,0);
+ for(let i=0;i<8&&out.status!=="COMPLETE";i++)out=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(out.progress))});
+ assert.equal(out.status,"COMPLETE");assert.equal(finished.map(p=>p.content).join(""),JSON.stringify({content:"a".repeat(12000)}));assert.deepEqual(out.result,finding);
+});

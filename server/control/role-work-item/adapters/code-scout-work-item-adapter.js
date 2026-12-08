@@ -105,7 +105,21 @@ function makeScoutContinuationInvoke(callModel,ids){
           response=await invokeProgress({evidence_pages:active.pages,previous_page_findings:pending},
             "SCOUT_RECOVERY_PAGE: Inspect only these exact evidence pages for source paths, actual call edges, requirement comparison, exclusions and unknowns. COMPLETE.result is the canonical partial Code Scout result for these pages, not the entire task. Empty arrays and null mismatch are valid when unsupported here. For a longer result return CONTINUE.progress.completed_result with newly completed canonical findings, evidence_refs and remaining_work. Do not infer unseen bytes or repeat saved findings.",pending,"PAGE");
           break;
-        }catch(e){if(!capacity(e)||size<=1)throw e;size=Math.max(1,Math.floor(size/2));}
+        }catch(e){
+          // A repeated, repaired CONTINUE is another observed failure of
+          // the still-open page, not a reason to discard pending findings.
+          // Reduce only the uncommitted byte range; committed cursor and
+          // all pending results remain intact until the model completes it.
+          if((!capacity(e)&&!(e?.code==="NO_SEMANTIC_PROGRESS"&&e.message==="NO_SEMANTIC_PROGRESS:PAGE"))||size<=1)throw e;
+          const next=Math.max(1,Math.floor(size/2));
+          // Do not replay the same actual range when the last unit is short.
+          const narrower=batch(next);
+          if(narrower.cursor===active.cursor&&narrower.offset===active.offset){
+            const actual=active.pages.reduce((n,p)=>n+p.end_offset_chars-p.offset_chars,0);
+            if(actual<=1)throw e;
+            size=Math.max(1,Math.floor(actual/2));
+          }else size=next;
+        }
       }
       const part=partOf(response);if(!part)return response;
       if(response.status==="CONTINUE"){
