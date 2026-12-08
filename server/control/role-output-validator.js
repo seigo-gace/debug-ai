@@ -295,6 +295,29 @@ function createRoleProgressEvaluator({role,criteria,evidenceRecords=[]}={}){
   }};
   return {qualifyProgress,validateCompletion,assessCompletion,restoreCompletionMarkers,toolQualification,criteria:JSON.parse(JSON.stringify(fixed)),binding};
 }
+// An absent check is not a source defect. A negative static verdict
+// needs a concrete outcome comparison bound to the requirement and source.
+function reviewerNegativeBasis(review,records=[],toolEvidenceIds=[]){
+  const verdict=String(review?.verdict||"").trim().toUpperCase();
+  const scope=records.find(r=>r.payload?.kind==="file_change_scope");
+  const inventory=records.find(r=>r.payload?.kind==="test_inventory")?.payload?.value;
+  const required=["FAIL","REJECTED"].includes(verdict)&&typeof scope?.payload?.value?.task==="string"&&
+    inventory?.verification_status!==undefined&&!records.some(r=>r.payload?.kind==="deterministic_sandbox_check"&&r.payload.status==="FAIL"&&r.payload.executed!==false&&r.payload.timed_out!==true);
+  if(!required)return {required:false,valid:true};
+  const task=scope.payload.value.task;
+  const sourceRecords=records.filter(r=>["initial_source","isolated_candidate_change"].includes(r.payload?.kind));
+  const contains=(v,q)=>typeof v==="string"?v.includes(q):v&&typeof v==="object"?Object.values(v).some(x=>contains(x,q)):false;
+  const normalize=v=>v.trim().replace(/\s+/g," ");
+  const valid=array(review.claims).some(c=>{
+    const b=c?.comparison;
+    if(c?.type!=="INFERENCE"||!plainObject(b)||!["condition","expected","observed","requirement_quote","source_quote","source_ref"].every(k=>nonBlankString(b[k])))return false;
+    if(!task.includes(b.requirement_quote)||normalize(b.expected)===normalize(b.observed))return false;
+    if(!array(c.evidence_refs).includes(scope.evidence_id)||!array(c.evidence_refs).includes(b.source_ref))return false;
+    return sourceRecords.some(r=>r.evidence_id===b.source_ref&&contains(r.payload.value,b.source_quote))||toolEvidenceIds.includes(b.source_ref);
+  });
+  return {required:true,valid};
+}
+const REVIEW_NEGATIVE_COMPARISON_POLICY="For an alleged source defect without an actual executed failing check, include an INFERENCE claim with comparison {condition,expected,observed,requirement_quote,source_quote,source_ref}. Quote the exact caller requirement and actual admitted source, and cite both IDs. Expected and observed are outcomes for the same concrete input or condition, not intermediate expressions. Independently recompute the outcome using language semantics and try to refute the proposed defect. Do not assert an exception or test result without support. If outcomes agree, retract that allegation; if tests are required and no concrete defect is established, use INSUFFICIENT_EVIDENCE. Keep any different supported defect. Do not fabricate or rewrite the user's contract.";
 // Citation coverage is an auditable property of a review, not an oracle
 // for semantic correctness or a grant of application/completion authority.
 function assessReviewerEvidenceCoverage(review,records=[],toolEvidenceIds=[]){
@@ -324,7 +347,8 @@ function assessReviewerEvidenceCoverage(review,records=[],toolEvidenceIds=[]){
   const hasExecutionFlags=checks.some(r=>Object.hasOwn(r.payload,"executed"));
   const noValidChecks=!sourceOnly&&receiptDeclared&&(inventory?.verification_status!=="FINAL_VALID"||!Number.isInteger(inventory?.executed_check_count)||inventory.executed_check_count<1||checks.length!==inventory.executed_check_count||checks.some(r=>r.payload.status!=="PASS")||(hasExecutionFlags&&checks.filter(r=>r.payload.executed===true).length!==inventory.executed_check_count));
   const consistent=verdict!=="PASS"||(!noValidChecks&&failed.length===0);
-  return {verdict,required_evidence_ids:required,cited_evidence_ids:cited,missing_evidence_ids:missing,unknown_evidence_ids:unknown,deterministic_consistency:consistent,complete:["PASS","FAIL"].includes(verdict)&&scope.length>0&&missing.length===0&&unknown.length===0&&consistent};
+  const negative=reviewerNegativeBasis(review,records,toolEvidenceIds);
+  return {verdict,negative_basis_required:negative.required,negative_basis_consistency:negative.valid,required_evidence_ids:required,cited_evidence_ids:cited,missing_evidence_ids:missing,unknown_evidence_ids:unknown,deterministic_consistency:consistent,complete:["PASS","FAIL"].includes(verdict)&&scope.length>0&&missing.length===0&&unknown.length===0&&consistent&&negative.valid};
 }
 
-module.exports={assessReviewerEvidenceCoverage,ROLE_SEMANTIC_RULES,REVIEW_VERDICT,parseJsonContent,validateEvidenceBindings,validateRequiredRoleShape,evaluateRoleSemantics,attachSemanticShadow,getSemanticShadow,parseAndValidateRoleOutput,ROLE_PROGRESS_KINDS,createRoleProgressEvaluator};
+module.exports={reviewerNegativeBasis,REVIEW_NEGATIVE_COMPARISON_POLICY,assessReviewerEvidenceCoverage,ROLE_SEMANTIC_RULES,REVIEW_VERDICT,parseJsonContent,validateEvidenceBindings,validateRequiredRoleShape,evaluateRoleSemantics,attachSemanticShadow,getSemanticShadow,parseAndValidateRoleOutput,ROLE_PROGRESS_KINDS,createRoleProgressEvaluator};

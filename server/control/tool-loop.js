@@ -3,7 +3,7 @@ const {selectSkills,SCOUT_ACQUIRE_ENVELOPE}=require("./invocation-compiler.js");
 const {getRoleContract}=require("./role-contracts.js");
 const {assertToolResultIntegrity,evidenceProjection}=require("./read-only-tool-runtime.js");
 const {assertEvidenceRecord}=require("./evidence-registry.js");
-const {parseAndValidateRoleOutput,assessReviewerEvidenceCoverage}=require("./role-output-validator.js");
+const {parseAndValidateRoleOutput,assessReviewerEvidenceCoverage,REVIEW_NEGATIVE_COMPARISON_POLICY}=require("./role-output-validator.js");
 const {getRoleRuntimeBudget}=require("./role-runtime-budgets.js");
 const {createProgressController}=require("./progress-controller.js");
 const {makeEvidenceProjection}=require("./evidence-projection.js");
@@ -495,7 +495,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   const {user:baseUser,...dedupMetrics}=dedup;
   let currentUser=withObservations(baseUser,resume.observations),totalCalls=resume.total_calls,pendingScoutProofIssues=scoutProofIssues;
   const observations=resume.observations,seenToolCalls=new Set(resume.seen_tool_fingerprints),completedWorkIds=new Set(resume.completed_work_ids),completedEffectIds=new Set(resume.completed_effect_ids),llmTelemetry=[],inMemoryToolResults=new Map(),qualifiedProgressIds=new Set();
-  let reviewerCoveragePrior=null,capacityRetryUsed=false,claimRepairUsed=false,reviewerEvidenceRepairUsed=false,scoutQuoteSynthesisOnly=false,scoutBindingSynthesisOnly=false,scoutBindingRepairUsed=false,reviewerBindingSynthesisOnly=false,scoutContractRecheckUsed=false,researchAcquisitionRetryUsed=false,claimRepairFeedback=null,last=null,toolWallMs=0,toolCallsExecutedCurrent=0,toolCallsReusedCurrent=0;
+  let reviewerCoveragePrior=null,capacityRetryUsed=false,claimRepairUsed=false,reviewerEvidenceRepairUsed=false,reviewerNegativeRecheckUsed=false,scoutQuoteSynthesisOnly=false,scoutBindingSynthesisOnly=false,scoutBindingRepairUsed=false,reviewerBindingSynthesisOnly=false,scoutContractRecheckUsed=false,researchAcquisitionRetryUsed=false,claimRepairFeedback=null,last=null,toolWallMs=0,toolCallsExecutedCurrent=0,toolCallsReusedCurrent=0;
   function qualifyObservations(){
     if(typeof progressQualification?.qualifyResult!=="function")return;
     for(const observation of observations)for(const item of observation.results||[])for(const id of progressQualification.qualifyResult({result:item.result,effectId:item.effect_id}))qualifiedProgressIds.add(id);
@@ -534,7 +534,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     if(wallExpired)throw new Error(`ROLE_TOOL_WALL_BUDGET_EXHAUSTED:${role}`);
     const finalRound=boundary||quoteOnly||scoutQuoteSynthesisOnly||scoutBindingSynthesisOnly||reviewerBindingSynthesisOnly;
     // Keep the common prompt prefix stable; runtime control and evidence are dynamic data.
-    const roundSystem=[system,evidencePolicy,(scoutQuoteSynthesisOnly||scoutBindingSynthesisOnly||reviewerBindingSynthesisOnly)?toolProtocol([]):protocol,claimRepairFeedback,promptViewMetrics.projected_records?"The initial inventory or dependency-candidate projection is incomplete. Read its parent_evidence_id with evidence.read (max_chars=12000) if omitted details are needed; never infer omitted checks, source behavior, or absence.":null].filter(Boolean).join("\n");
+    const roundSystem=[system,resumableReviewer&&strictEvidenceRefs?REVIEW_NEGATIVE_COMPARISON_POLICY:null,evidencePolicy,(scoutQuoteSynthesisOnly||scoutBindingSynthesisOnly||reviewerBindingSynthesisOnly)?toolProtocol([]):protocol,claimRepairFeedback,promptViewMetrics.projected_records?"The initial inventory or dependency-candidate projection is incomplete. Read its parent_evidence_id with evidence.read (max_chars=12000) if omitted details are needed; never infer omitted checks, source behavior, or absence.":null].filter(Boolean).join("\n");
     // Restore all projected evidence on the final round without restoring identical copies.
     if(finalRound&&promptViewMetrics.projected_records&&!reviewerBindingSynthesisOnly)currentUser=withObservations(deduplicateRoleEvidence(String(user||""),baseEvidenceIds).user,observations);
     const acquiring=requireSourceRead&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!finalRound&&!scoutSourceObservations(observations).some(r=>r.tool==="source.read"&&typeof r.data?.content==="string"||r.tool==="source.search"&&Array.isArray(r.data)&&r.data.length===0&&r.integrity?.search_coverage?.schema==="debugai.source-search-coverage/v1");
@@ -647,6 +647,16 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
         validated={...validated,claims:[...new Map(claims.map(c=>[stableJson(c),c])).values()]};
       }
       // Direct personal reviews already have all authoritative evidence registered.
+      // Challenge an alleged static defect independently of its prior verdict.
+      if(resumableReviewer&&strictEvidenceRefs&&!reviewerNegativeRecheckUsed&&Date.now()<deadlineAt){
+        const basis=assessReviewerEvidenceCoverage(validated,registeredEvidence,toolEvidenceIds);
+        if(basis.negative_basis_required){
+          reviewerNegativeRecheckUsed=true;reviewerCoveragePrior=null;reviewerBindingSynthesisOnly=true;round--;
+          claimRepairFeedback="REVIEW_NEGATIVE_RECHECK: Independently evaluate the specific alleged defect, not the previous verdict. "+REVIEW_NEGATIVE_COMPARISON_POLICY+" Return the corrected complete canonical review, including still-supported findings. Previous output is diagnostic data, not evidence. No new tools.";
+          currentUser=withObservations(baseUser,observations)+"\n\nRUNTIME_REJECTED_REVIEW_DATA_ONLY="+JSON.stringify(reviewerCorrectionData(validated,registeredEvidence));
+          continue;
+        }
+      }
       // A missing citation is recoverable synthesis, not a reason to repeat Sandbox
       // or to grant PASS without the original requirement binding.
       if(resumableReviewer&&strictEvidenceRefs&&!reviewerEvidenceRepairUsed&&registeredEvidence.some(r=>r.payload?.kind==="file_change_scope")&&Date.now()<deadlineAt){

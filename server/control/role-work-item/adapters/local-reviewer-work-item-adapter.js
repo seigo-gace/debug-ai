@@ -4,7 +4,7 @@ const {ContinuationError}=require("../continuation.js");
 const {isOutputLimit,isReviewContextLimit,reviewerCorrectionData}=require("../../tool-loop.js");
 const {assertToolResultIntegrity,normalizeRegisteredEvidence}=require("../../read-only-tool-runtime.js");
 const isReviewLimit=error=>isOutputLimit(error)||isReviewContextLimit(error);
-const {parseAndValidateRoleOutput,validateEvidenceBindings,validateRequiredRoleShape,assessReviewerEvidenceCoverage}=require("../../role-output-validator.js");
+const {parseAndValidateRoleOutput,validateEvidenceBindings,validateRequiredRoleShape,assessReviewerEvidenceCoverage,REVIEW_NEGATIVE_COMPARISON_POLICY}=require("../../role-output-validator.js");
 const {stableStringify}=require("../../evidence-registry.js");
 const {createHash}=require("node:crypto");
 const {makeEvidenceProjection,DEFAULT_MAX_EXCERPT_CHARS}=require("../../evidence-projection.js");
@@ -132,8 +132,8 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
   }
   return async(prompt,ctx)=>{
     let output,scopeState=null;
-    const prior=validatedClaims(ctx.previousProgress?.completed_claims??[],ids);
-    const original={...prompt,system:prompt.system+"\n"+CLAIM_PROTOCOL};
+    let prior=validatedClaims(ctx.previousProgress?.completed_claims??[],ids);
+    const original={...prompt,system:prompt.system+"\n"+CLAIM_PROTOCOL+"\n"+REVIEW_NEGATIVE_COMPARISON_POLICY};
     const scope=verificationScopes(prompt,ids);
     const restored=ctx.previousProgress?.review_scope;
     const toolContext=scope?.toolContext?{tool_observation_context:scope.toolContext}:{};
@@ -315,8 +315,19 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
       const baseIds=new Set(verificationRecords.map(r=>r.evidence_id));
       const toolIds=ids.filter(id=>!baseIds.has(id));
       const assess=result=>assessReviewerEvidenceCoverage({...result,claims:uniqueClaims([...prior,...validatedClaims(result.claims,ids)])},verificationRecords,toolIds);
+      const initialCoverage=assess(output.result);
+      if(initialCoverage.negative_basis_required){
+        const rejected={...output.result,claims:uniqueClaims([...prior,...validatedClaims(output.result.claims,ids)])};
+        const data=reviewerCorrectionData(rejected,verificationRecords);
+        const packet={...original,system:original.system+"\nREVIEW_NEGATIVE_RECHECK: Independently evaluate the alleged defect for the exact condition. "+REVIEW_NEGATIVE_COMPARISON_POLICY+" Return COMPLETE with the corrected verdict and all still-supported material findings. Explicitly retract an unestablished defect. No new tools.",user:JSON.stringify({...JSON.parse(original.user),runtime_rejected_review_data_only:data})};
+        const corrected=await invoke(packet,ctx);
+        if(corrected?.status!=="COMPLETE")throw new ContinuationError("REVIEW_NEGATIVE_RECHECK_INCOMPLETE");
+        const checked=assessReviewerEvidenceCoverage(corrected.result,verificationRecords,toolIds);
+        if(!checked.negative_basis_consistency||!checked.deterministic_consistency)throw new ContinuationError("REVIEW_NEGATIVE_BASIS_UNSUPPORTED");
+        prior=[];output=corrected;
+      }
       const coverage=assess(output.result);
-      if(["PASS","FAIL","INSUFFICIENT_EVIDENCE"].includes(coverage.verdict)&&(!coverage.deterministic_consistency||coverage.missing_evidence_ids.length)){
+      if(["PASS","FAIL","INSUFFICIENT_EVIDENCE"].includes(coverage.verdict)&&(!coverage.deterministic_consistency||!coverage.negative_basis_consistency||coverage.missing_evidence_ids.length)){
         const inventory=verificationRecords.find(r=>r.payload?.kind==="test_inventory");
         const missing=verificationRecords.filter(r=>coverage.missing_evidence_ids.includes(r.evidence_id)).map(r=>({evidence_id:r.evidence_id,kind:r.payload.kind}));
         const feedback={reason:!coverage.deterministic_consistency?"REVIEW_DETERMINISTIC_CONTRADICTION":"REVIEW_EVIDENCE_COVERAGE_INCOMPLETE",inventory:{evidence_id:inventory.evidence_id,verification_status:inventory.payload.value?.verification_status,executed_check_count:inventory.payload.value?.executed_check_count,review_mode:inventory.payload.value?.review_mode??null},missing,prior_verdict:coverage.verdict};
@@ -329,7 +340,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
             repaired={...repaired,result:{...repaired.result,claims:uniqueClaims([...validatedClaims(priorOutput.claims,ids),...validatedClaims(repaired.result.claims,ids)])}};
           }
           const checked=assess(repaired.result);
-          if(["PASS","FAIL"].includes(checked.verdict)&&(!checked.deterministic_consistency||checked.missing_evidence_ids.length))throw new ContinuationError(feedback.reason); // An honest insufficient verdict remains non-acceptance even if citations are incomplete.
+          if(["PASS","FAIL"].includes(checked.verdict)&&(!checked.deterministic_consistency||!checked.negative_basis_consistency||checked.missing_evidence_ids.length))throw new ContinuationError(feedback.reason); // An honest insufficient verdict remains non-acceptance even if citations are incomplete.
         }
         output=repaired;
       }

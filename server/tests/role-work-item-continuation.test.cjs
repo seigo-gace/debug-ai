@@ -232,3 +232,19 @@ test("recognized reviewer output recovery begins with incremental work instead o
  const result=await makeReviewerContinuationInvoke(async packet=>{calls++;assert.match(packet.system,/OUTPUT_LIMIT_RECOVERY/);return {status:"CONTINUE",progress:{completed_claims:[finding],evidence_refs:[ids[1]],remaining_work:"Review the requested implementation"}};},ids,records)({system:"Review",user:JSON.stringify({task,registered_evidence:views,registered_evidence_ids:ids})},{previousProgress:{}});
  assert.equal(calls,1);assert.equal(result.status,"CONTINUE");assert.deepEqual(result.progress.completed_claims,[finding]);
 });
+
+test("R7 static negative verdict requires a nonmatching outcome tied to source and caller requirement",()=>{
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const {assessReviewerEvidenceCoverage}=require("../control/role-output-validator.js");
+ const records=registerEvidenceList("LOCAL_RUNTIME",[
+  {kind:"file_change_scope",value:{task:"return zero for zero"}},
+  {kind:"test_inventory",value:{verification_status:"NOT_CONFIGURED",executed_check_count:0}},
+  {kind:"initial_source",value:{content:"function f(x){return x+1;}"}}
+ ]);
+ const [req,inv,source]=records.map(x=>x.evidence_id),refs=[req,inv,source];
+ const comparison={condition:"x=0",expected:"0",observed:"1",requirement_quote:"return zero for zero",source_quote:"return x+1;",source_ref:source};
+ const review=b=>({verdict:"FAIL",decision:"DONE",claims:[{type:"INFERENCE",statement:"Concrete requirement comparison",evidence_refs:refs,...(b?{comparison:b}:{})}]});
+ for(const b of [null,{...comparison,observed:"0"},{...comparison,requirement_quote:"invented"},{...comparison,source_quote:"return x-1;"}])assert.equal(assessReviewerEvidenceCoverage(review(b),records).complete,false);
+ assert.equal(assessReviewerEvidenceCoverage(review(comparison),records).complete,true);
+ assert.equal(assessReviewerEvidenceCoverage({...review(null),verdict:"INSUFFICIENT_EVIDENCE"},records).complete,false);
+});
