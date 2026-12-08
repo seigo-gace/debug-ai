@@ -162,3 +162,22 @@ test("R7 resumed overall review independently repairs missing requirement eviden
   assert.deepEqual(result.result.claims[0],prior);
  }
 });
+
+test("R7 continued verdict conflict correction receives the exact rejected response without changing claims",async()=>{
+ const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"file_change_scope",value:{task:"Review exact requirement"}},{kind:"test_inventory",value:{verification_status:"FINAL_INVALID",executed_check_count:1}},{kind:"deterministic_sandbox_check",name:"test",status:"FAIL"}]);
+ const ids=records.map(r=>r.evidence_id);
+ const invalid={status:"COMPLETE",result:{verdict:"PASS",decision:"BLOCKED",claims:[{type:"FACT",statement:"Recorded test failed.",evidence_refs:[ids[2]]}]}};
+ const correct={status:"COMPLETE",result:{verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Recorded test failed in the requested scope.",evidence_refs:[ids[0],ids[2]]}]}};
+ let calls=0;
+ const result=await makeReviewerContinuationInvoke(async p=>{
+  if(++calls===1)return invalid;
+  assert.match(p.system,/ROLE_REVIEW_VERDICT_DECISION_CONFLICT/);
+  const feedback=JSON.parse(p.user).runtime_rejected_review_data_only;
+  assert.deepEqual(feedback.prior_rejected_output,invalid);
+  assert.deepEqual(feedback.recorded_checks,[{evidence_id:ids[2],status:"FAIL",name:"test"}]);
+  return correct;
+ },ids,records)({system:"Review",user:JSON.stringify({registered_evidence_ids:ids})},{previousProgress:{}});
+ assert.deepEqual(result,correct);assert.equal(calls,2);
+});

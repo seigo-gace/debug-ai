@@ -183,7 +183,7 @@ test("R7 verdict conflict on the final tool round uses one synthesis-only correc
    return {content:JSON.stringify(calls.length===2?invalid:valid)};
   }};
   const out=await runRoleWithReadOnlyTools({aiCore,role:"local_reviewer",user:"review",toolRuntime:runtime,baseEvidenceIds:["EVI_failed"],strictEvidenceRefs:true,maxToolRounds:1});
-  assert.equal(calls.length,3);assert.equal(calls[1].toolBudgetFinalRound,true);assert.equal(calls[2].toolBudgetFinalRound,true);assert.match(calls[2].system,/ROLE_REVIEW_VERDICT_DECISION_CONFLICT/);assert.equal(out.tool_loop.total_calls,1);assert.deepEqual(out.validated_output,valid);
+  assert.equal(calls.length,3);assert.equal(calls[1].toolBudgetFinalRound,true);assert.equal(calls[2].toolBudgetFinalRound,true);assert.match(calls[2].system,/ROLE_REVIEW_VERDICT_DECISION_CONFLICT/);assert.deepEqual(JSON.parse(calls[2].user.split("RUNTIME_REJECTED_REVIEW_DATA_ONLY=")[1]).prior_rejected_output,invalid);assert.equal(out.tool_loop.total_calls,1);assert.deepEqual(out.validated_output,valid);
  }finally{f.cleanup();}
 });
 
