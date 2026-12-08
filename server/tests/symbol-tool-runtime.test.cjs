@@ -70,3 +70,25 @@ test("symbol.lookup rejects unsupported language, invalid mode, and protected pa
     await assert.rejects(()=>runtime.execute({role:"code_scout",selectedSkillIds:["source-call-path-trace"],tool:"symbol.lookup",arguments:{path:".env",symbol:"SECRET"}}),/READ_PROTECTED_PATH/);
   }finally{f.cleanup();}
 });
+
+test("LSP LocationLink retains the actual target symbol range",()=>{
+ const {normalizeLocations}=require("../adapters/typescript-lsp.js"),{pathToFileURL}=require("node:url");
+ const range={start:{line:3,character:4},end:{line:3,character:8}};
+ const broad={start:{line:0,character:0},end:{line:6,character:0}};
+ const uri=pathToFileURL(path.join(os.tmpdir(),"target.ts")).href;
+ const result=normalizeLocations([{targetUri:uri,targetRange:broad,targetSelectionRange:range},{targetUri:uri,targetRange:broad},{uri,range}]);
+ assert.deepEqual(result.map(x=>x.range),[range,broad,range]);
+});
+test("LSP cleanup settles an unresponsive owned subprocess without indefinite wait",async()=>{
+ const {TypeScript7LspClient}=require("../adapters/typescript-lsp.js"),{EventEmitter}=require("node:events");
+ const client=new TypeScript7LspClient(),child=new EventEmitter();
+ child.exitCode=null;child.signalCode=null;child.stdin={end(){}};let killed=0;
+ child.kill=()=>{killed++;return true;};client.proc=child;client.request=async()=>{};client.notify=()=>{};
+ await client.stop();assert.equal(killed,1);assert.equal(client.proc,null);assert.equal(child.listenerCount("exit"),0);
+});
+test("LSP cleanup does not signal an already exited process",async()=>{
+ const {TypeScript7LspClient}=require("../adapters/typescript-lsp.js"),{EventEmitter}=require("node:events");
+ const client=new TypeScript7LspClient(),child=new EventEmitter();
+ child.exitCode=null;child.signalCode="SIGTERM";child.stdin={end(){}};child.kill=()=>{throw Error("must not kill");};client.proc=child;client.request=async()=>{};client.notify=()=>{};
+ await client.stop();assert.equal(client.proc,null);
+});
