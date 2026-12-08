@@ -454,3 +454,14 @@ test("personal Scout post-acquisition grammar retains canonical result and admit
  assert.equal(normal.anyOf[1].properties.tool_requests.items.properties.arguments.additionalProperties,true);
  assert.equal(Object.hasOwn(normal.anyOf[0].properties.call_path,"maxItems"),false);
 });
+
+
+test("negative recheck schema excludes unsupported FAIL but retains actual uncertainty and normal defect review",()=>{
+ const {personalReviewerResponseFormat,reviewerWorkItemResponseFormat}=require("../adapters/command-model-gate.js");
+ const ids=["EVI_"+"a".repeat(24)];
+ const restricted=personalReviewerResponseFormat(true,false,ids,false).schema;
+ assert.deepEqual(restricted.properties.verdict.enum,["INSUFFICIENT_EVIDENCE","UNKNOWN","BLOCKED"]);
+ assert.ok(restricted.properties.claims.items.properties.comparison);
+ assert.ok(personalReviewerResponseFormat(true,false,ids).schema.properties.verdict.enum.includes("FAIL"));
+ assert.deepEqual(reviewerWorkItemResponseFormat(ids,false,false).schema.oneOf[1].properties.result.anyOf[0].properties.verdict.enum,restricted.properties.verdict.enum);
+});

@@ -780,3 +780,17 @@ test("R2 explicit symbol discovery reads late implementation span before inferen
   assert.equal(calls.length,1);assert.deepEqual(tools.map(t=>t.tool),["source.search","source.read"]);assert.ok(tools[1].arguments.offset_chars>2400);assert.equal(committed.length,2);assert.deepEqual(out.validated_output,answer);
  }finally{f.cleanup();}
 });
+
+
+test("R7 unsupported failure is reconsidered under evidence-derived verdict options without rewriting model output",async()=>{
+ const f=fixture();try{
+ const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+ const {registerEvidenceList,evidenceIds}=require("../control/evidence-registry.js");
+ const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"file_change_scope",value:{task:"inspect alpha",review_mode:"TEST_REQUIRED"}},{kind:"initial_source",value:{path:"a.js",content:"function alpha(){return 1;}"}},{kind:"test_inventory",value:{review_mode:"TEST_REQUIRED",verification_status:"NOT_CONFIGURED",executed_check_count:0}}]),ids=evidenceIds(records);
+ const claims=[{type:"FACT",statement:"Source inspected, no checks configured.",evidence_refs:ids}];
+ const first={verdict:"FAIL",decision:"DONE",claims},second={verdict:"INSUFFICIENT_EVIDENCE",decision:"DONE",claims};
+ const calls=[],aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{calls.push(opts);return {content:JSON.stringify(calls.length===1?first:second)};}};
+ const out=await runRoleWithReadOnlyTools({aiCore,role:"local_reviewer",user:JSON.stringify({verification_evidence:records}),toolRuntime:runtime,baseEvidenceIds:ids,registeredEvidence:records,strictEvidenceRefs:true,maxToolRounds:1});
+ assert.equal(calls.length,2);assert.equal(calls[0].reviewNegativeAllowed,undefined);assert.equal(calls[1].reviewNegativeAllowed,false);assert.equal(calls[1].reviewPositiveAllowed,false);assert.deepEqual(out.validated_output,second);
+ }finally{f.cleanup();}
+});

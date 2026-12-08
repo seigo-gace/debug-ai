@@ -319,8 +319,12 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
       if(initialCoverage.negative_basis_required){
         const rejected={...output.result,claims:uniqueClaims([...prior,...validatedClaims(output.result.claims,ids)])};
         const data=reviewerCorrectionData(rejected,verificationRecords);
-        const packet={...original,system:original.system+"\nREVIEW_NEGATIVE_RECHECK: Independently evaluate the alleged defect for the exact condition. "+REVIEW_NEGATIVE_COMPARISON_POLICY+" Return COMPLETE with the corrected verdict and all still-supported material findings. Explicitly retract an unestablished defect. No new tools.",user:JSON.stringify({...JSON.parse(original.user),runtime_rejected_review_data_only:data})};
-        const corrected=await invoke(packet,ctx);
+        const packet={...original,...(!initialCoverage.negative_basis_consistency?{reviewNegativeAllowed:false}:{}),system:original.system+"\nREVIEW_NEGATIVE_RECHECK: Independently evaluate the alleged defect for the exact condition. "+REVIEW_NEGATIVE_COMPARISON_POLICY+" Return COMPLETE with the corrected verdict and all still-supported material findings. Explicitly retract an unestablished defect. If prior failure lacked a valid comparison, report any newly discovered defect with its comparison in claims even when FAIL is not available. Missing required checks is INSUFFICIENT_EVIDENCE, not uncertainty about whether the checks were executed. No new tools.",user:JSON.stringify({...JSON.parse(original.user),runtime_rejected_review_data_only:data})};
+        let corrected=await invoke(packet,ctx);
+        if(corrected?.status==="COMPLETE"&&packet.reviewNegativeAllowed===false){
+          const newBasis=assessReviewerEvidenceCoverage({...corrected.result,verdict:"FAIL"},verificationRecords,toolIds);
+          if(newBasis.negative_basis_required&&newBasis.negative_basis_consistency)corrected=await invoke({...packet,reviewNegativeAllowed:true,system:packet.system+"\nREVIEW_NEW_DEFECT_RECHECK: Reassess the newly supplied outcome comparison and return the actual verdict.",user:JSON.stringify({...JSON.parse(packet.user),runtime_rejected_review_data_only:reviewerCorrectionData(corrected.result,verificationRecords)})},ctx);
+        }
         if(corrected?.status!=="COMPLETE")throw new ContinuationError("REVIEW_NEGATIVE_RECHECK_INCOMPLETE");
         const checked=assessReviewerEvidenceCoverage(corrected.result,verificationRecords,toolIds);
         if(!checked.negative_basis_consistency||!checked.deterministic_consistency)throw new ContinuationError("REVIEW_NEGATIVE_BASIS_UNSUPPORTED");

@@ -495,7 +495,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   const {user:baseUser,...dedupMetrics}=dedup;
   let currentUser=withObservations(baseUser,resume.observations),totalCalls=resume.total_calls,pendingScoutProofIssues=scoutProofIssues;
   const observations=resume.observations,seenToolCalls=new Set(resume.seen_tool_fingerprints),completedWorkIds=new Set(resume.completed_work_ids),completedEffectIds=new Set(resume.completed_effect_ids),llmTelemetry=[],inMemoryToolResults=new Map(),qualifiedProgressIds=new Set();
-  let reviewerCoveragePrior=null,capacityRetryUsed=false,claimRepairUsed=false,reviewerEvidenceRepairUsed=false,reviewerNegativeRecheckUsed=false,scoutQuoteSynthesisOnly=false,scoutBindingSynthesisOnly=false,scoutBindingRepairUsed=false,reviewerBindingSynthesisOnly=false,scoutContractRecheckUsed=false,researchAcquisitionRetryUsed=false,claimRepairFeedback=null,last=null,toolWallMs=0,toolCallsExecutedCurrent=0,toolCallsReusedCurrent=0;
+  let reviewerCoveragePrior=null,capacityRetryUsed=false,claimRepairUsed=false,reviewerEvidenceRepairUsed=false,reviewerNegativeRecheckUsed=false,reviewerNegativeAllowed=true,reviewerNewDefectRecheckUsed=false,scoutQuoteSynthesisOnly=false,scoutBindingSynthesisOnly=false,scoutBindingRepairUsed=false,reviewerBindingSynthesisOnly=false,scoutContractRecheckUsed=false,researchAcquisitionRetryUsed=false,claimRepairFeedback=null,last=null,toolWallMs=0,toolCallsExecutedCurrent=0,toolCallsReusedCurrent=0;
   function qualifyObservations(){
     if(typeof progressQualification?.qualifyResult!=="function")return;
     for(const observation of observations)for(const item of observation.results||[])for(const id of progressQualification.qualifyResult({result:item.result,effectId:item.effect_id}))qualifiedProgressIds.add(id);
@@ -538,7 +538,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     // Restore all projected evidence on the final round without restoring identical copies.
     if(finalRound&&promptViewMetrics.projected_records&&!reviewerBindingSynthesisOnly)currentUser=withObservations(deduplicateRoleEvidence(String(user||""),baseEvidenceIds).user,observations);
     const acquiring=requireSourceRead&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!finalRound&&!scoutSourceObservations(observations).some(r=>r.tool==="source.read"&&typeof r.data?.content==="string"||r.tool==="source.search"&&Array.isArray(r.data)&&r.data.length===0&&r.integrity?.search_coverage?.schema==="debugai.source-search-coverage/v1");
-    const invoke=()=>aiCore.call(role,{...(acquiring?{outputEnvelope:SCOUT_ACQUIRE_ENVELOPE}:{}),system:roundSystem,user:currentUser,selectedSkillIds:selected.skillIds,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:Math.min(budget.turn_timeout_ms,Math.max(1,deadlineAt-Date.now())),excludeQueueFromDeadline:false,toolBudgetFinalRound:finalRound?true:null,...(!reviewPositiveAllowed?{reviewPositiveAllowed:false}:{}),...(resumableReviewer&&strictEvidenceRefs&&mergeEvidenceIds(baseEvidenceIds,collectEvidenceIds(observations)).every(id=>/^(?:EVI|TRE)_[a-f0-9]{24}$/.test(id))?{reviewEvidenceIds:mergeEvidenceIds(baseEvidenceIds,collectEvidenceIds(observations))}:{}),...(thinkingOverride===null?{}:{thinkingOverride})});
+    const invoke=()=>aiCore.call(role,{...(acquiring?{outputEnvelope:SCOUT_ACQUIRE_ENVELOPE}:{}),system:roundSystem,user:currentUser,selectedSkillIds:selected.skillIds,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:Math.min(budget.turn_timeout_ms,Math.max(1,deadlineAt-Date.now())),excludeQueueFromDeadline:false,toolBudgetFinalRound:finalRound?true:null,...(!reviewPositiveAllowed?{reviewPositiveAllowed:false}:{}),...(!reviewerNegativeAllowed?{reviewNegativeAllowed:false}:{}),...(resumableReviewer&&strictEvidenceRefs&&mergeEvidenceIds(baseEvidenceIds,collectEvidenceIds(observations)).every(id=>/^(?:EVI|TRE)_[a-f0-9]{24}$/.test(id))?{reviewEvidenceIds:mergeEvidenceIds(baseEvidenceIds,collectEvidenceIds(observations))}:{}),...(thinkingOverride===null?{}:{thinkingOverride})});
     const proofRequests=windowed&&requireSourceRead&&!finalRound?scoutMissingSourceRequests(pendingScoutProofIssues,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     const fallbackRequests=windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&!claimRepairFeedback?scoutUnresolvedEntryRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     const symbolRequests=windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&!claimRepairFeedback?scoutExplicitSymbolRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
@@ -651,11 +651,22 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       if(resumableReviewer&&strictEvidenceRefs&&!reviewerNegativeRecheckUsed&&Date.now()<deadlineAt){
         const basis=assessReviewerEvidenceCoverage(validated,registeredEvidence,toolEvidenceIds);
         if(basis.negative_basis_required){
+          reviewerNegativeAllowed=basis.negative_basis_consistency;
           reviewerNegativeRecheckUsed=true;reviewerCoveragePrior=null;reviewerBindingSynthesisOnly=true;round--;
-          claimRepairFeedback="REVIEW_NEGATIVE_RECHECK: Independently evaluate the specific alleged defect, not the previous verdict. "+REVIEW_NEGATIVE_COMPARISON_POLICY+" Return the corrected complete canonical review, including still-supported findings. Previous output is diagnostic data, not evidence. No new tools.";
+          claimRepairFeedback="REVIEW_NEGATIVE_RECHECK: Independently evaluate the specific alleged defect, not the previous verdict. "+REVIEW_NEGATIVE_COMPARISON_POLICY+" Return the corrected complete canonical review, including still-supported findings. Previous output is diagnostic data, not evidence. If the earlier failure was unsupported, the final verdict options exclude FAIL/REJECTED until a new evidence-bound comparison is established; report any new defect with its comparison in claims even when the available verdict is nonnegative. Choose the actual epistemic state: missing required checks is INSUFFICIENT_EVIDENCE, not UNKNOWN about a known missing check. No new tools.";
           currentUser=withObservations(baseUser,observations)+"\n\nRUNTIME_REJECTED_REVIEW_DATA_ONLY="+JSON.stringify(reviewerCorrectionData(validated,registeredEvidence));
           continue;
         }
+      }
+      // A newly discovered comparison remains reviewable; do not suppress a real defect.
+      if(resumableReviewer&&strictEvidenceRefs&&!reviewerNegativeAllowed){
+        const basis=assessReviewerEvidenceCoverage({...validated,verdict:"FAIL"},registeredEvidence,toolEvidenceIds);
+        if(basis.negative_basis_required&&basis.negative_basis_consistency&&!reviewerNewDefectRecheckUsed&&Date.now()<deadlineAt){
+          reviewerNewDefectRecheckUsed=true;reviewerNegativeAllowed=true;reviewerBindingSynthesisOnly=true;round--;
+          claimRepairFeedback="REVIEW_NEW_DEFECT_RECHECK: Reassess the new evidence-bound outcome comparison and choose the actual verdict. Preserve all supported findings; no new tools.";
+          currentUser=withObservations(baseUser,observations)+"\n\nRUNTIME_PRIOR_REVIEW_DATA_ONLY="+JSON.stringify(reviewerCorrectionData(validated,registeredEvidence));continue;
+        }
+        if(["FAIL","REJECTED"].includes(validated.verdict))throw new Error("REVIEW_NEGATIVE_BASIS_UNSUPPORTED");
       }
       // A missing citation is recoverable synthesis, not a reason to repeat Sandbox
       // or to grant PASS without the original requirement binding.
