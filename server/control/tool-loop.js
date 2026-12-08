@@ -275,9 +275,43 @@ function initialReviewerReadRequests(records,observations,seen,remaining,tools){
   const scope=records.find(r=>r.payload?.kind==="file_change_scope")?.payload?.value;
   const inventory=records.find(r=>r.payload?.kind==="test_inventory")?.payload?.value;
   if(scope?.review_mode!=="SOURCE_ONLY"||inventory?.review_mode!=="SOURCE_ONLY"||inventory.verification_status!=="NOT_REQUESTED"||inventory.executed_check_count!==0||!Array.isArray(scope.selected_paths))return [];
-  const acquired=new Set(records.filter(r=>r.payload?.kind==="initial_source"&&r.payload.value?.truncated===false&&(r.payload.value?.offset_chars??0)===0&&typeof r.payload.value?.content==="string").map(r=>r.payload.value.path));
-  for(const r of scoutSourceObservations(observations))if(r.tool==="source.read"&&(r.data?.offset_chars??0)===0&&typeof r.data?.content==="string")acquired.add(r.data.path);
-  return [...new Set(scope.selected_paths)].filter(p=>typeof p==="string"&&p&&!acquired.has(p)).map(path=>({tool:"source.read",arguments:{path,max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Read explicit source-only review scope before inference"})).filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))).slice(0,Math.min(3,remaining));
+  const completeInitial=new Set(records.filter(r=>r.payload?.kind==="initial_source"&&r.payload.value?.truncated===false&&(r.payload.value?.offset_chars??0)===0&&typeof r.payload.value?.content==="string").map(r=>r.payload.value.path));
+  const reads=scoutSourceObservations(observations).filter(r=>r.tool==="source.read"&&typeof r.data?.content==="string").map(r=>visibleSourceData(r.data));
+  const paths=[...new Set(scope.selected_paths)].filter(p=>typeof p==="string"&&p&&!completeInitial.has(p));
+  const first=[],nextPages=[];
+  for(const path of paths){
+    const pages=reads.filter(r=>r.path===path).sort((a,b)=>a.offset_chars-b.offset_chars);
+    if(!pages.some(r=>r.offset_chars===0)){
+      first.push({tool:"source.read",arguments:{path,max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Read explicit source-only review scope before inference"});
+      continue;
+    }
+    // Follow only contiguous, same-version source pages. The existing active
+    // evidence window must be able to retain all fetched text for inference;
+    // larger source remains on the normal model-guided pagination path.
+    const total=pages[0].source_length_chars,sha=pages[0].sha256;
+    if(!Number.isSafeInteger(total)||total<0||pages.some(r=>r.sha256!==sha||r.source_length_chars!==total))continue;
+    let end=0;
+    for(const page of pages){
+      if(page.offset_chars>end)break;
+      end=Math.max(end,page.offset_chars+page.content.length);
+    }
+    if(end>0&&end<total)nextPages.push({tool:"source.read",arguments:{path,offset_chars:end,max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Read next contiguous explicit review source page",remaining_chars:total-end});
+  }
+  const firstRequests=first.filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))).slice(0,Math.min(3,remaining));
+  if(firstRequests.length)return firstRequests;
+  // This is a prefetch optimization, not a source or role limit. Do not evict
+  // earlier tool evidence merely to prefetch a larger file before reasoning.
+  const window=observationPromptView(observations).evidence_window;
+  if(window.omitted_count>0)return [];
+  let chars=window.excerpt_chars,items=window.selected_count;
+  const requests=[];
+  for(const {remaining_chars,...request} of nextPages){
+    const pageChars=Math.min(TOOL_OBSERVATION_MAX_EXCERPT_CHARS,remaining_chars);
+    if(seen.has(toolFingerprint(request.tool,request.arguments))||chars+remaining_chars>TOOL_OBSERVATION_MAX_CHARS||items+Math.ceil(remaining_chars/TOOL_OBSERVATION_MAX_EXCERPT_CHARS)>TOOL_OBSERVATION_MAX_ITEMS)continue;
+    requests.push(request);chars+=pageChars;items++;
+    if(requests.length>=Math.min(3,remaining))break;
+  }
+  return requests;
 }
 
 // Recover only verified missing-read diagnostics; actual reads still pass the

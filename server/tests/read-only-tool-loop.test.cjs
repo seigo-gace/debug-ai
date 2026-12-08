@@ -680,3 +680,25 @@ test("durable Scout acquires exact missing source proofs without asking the mode
   assert.equal(calls,3);assert.deepEqual(reads,["a.js","b.js","package.json"]);assert.equal(out.tool_loop.total_calls,3);assert.equal(rejected.length,1);assert.equal(committed.length,2);
  }finally{f.cleanup();}
 });
+
+test("R7 source-only prefetch follows an exact next source page without an extra inference",async()=>{
+ const f=fixture();try{
+  const long="/*"+ "x".repeat(2500)+"*/\nfunction finalValue(){return 42;}\n";
+  fs.writeFileSync(path.join(f.repo,"long.js"),long);
+  const base=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const {registerEvidenceList,evidenceIds}=require("../control/evidence-registry.js");
+  const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"file_change_scope",value:{task:"Inspect long.js source only",selected_paths:["long.js"],review_mode:"SOURCE_ONLY"}},{kind:"test_inventory",value:{review_mode:"SOURCE_ONLY",verification_status:"NOT_REQUESTED",executed_check_count:0}}]),ids=evidenceIds(records);
+  const reads=[],committed=[];let calls=0;
+  const runtime={...base,execute:async args=>{reads.push(args.arguments);return base.execute(args);}};
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{
+   calls++;assert.match(opts.user,/function finalValue/);assert.ok(opts.user.includes("x".repeat(2000)));
+   const sources=opts.reviewEvidenceIds.filter(id=>id.startsWith("TRE_"));assert.equal(sources.length,2);
+   return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"Source returns 42; no tests were executed.",evidence_refs:[...ids,...sources]}]})};
+  }};
+  const out=await runRoleWithReadOnlyTools({aiCore,role:"local_reviewer",user:JSON.stringify({verification_evidence:records}),toolRuntime:runtime,baseEvidenceIds:ids,registeredEvidence:records,strictEvidenceRefs:true,allowWindowContinuation:true,durableHooks:{onRoundCommitted:x=>committed.push(x)}});
+  assert.equal(calls,1);assert.equal(out.tool_loop.total_calls,2);assert.equal(committed.length,2);
+  assert.deepEqual(reads,[{path:"long.js",max_chars:2400},{path:"long.js",offset_chars:2400,max_chars:2400}]);
+  const pages=out.tool_loop.observations.flatMap(o=>o.results).map(x=>x.result.data);
+  assert.equal(pages.map(p=>p.content).join(""),long);assert.equal(pages[0].sha256,pages[1].sha256);
+ }finally{f.cleanup();}
+});
