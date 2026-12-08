@@ -220,7 +220,7 @@ const {deduplicateRoleEvidence}=require("./role-prompt-evidence.js");
 // its bounded initial inventory. Dispatch the exact existing source.read
 // through the normal admission/effect path before asking a model to rediscover
 // them. Missing paths still require investigation, not an absence assertion.
-function initialScoutReadRequests(user,remaining){
+function initialScoutReadRequests(user,remaining,tools){
   let packet;try{packet=JSON.parse(user);}catch{return [];}
   const task=typeof packet?.task==="string"?packet.task:packet?.task?.task;
   const scope=packet?.initial_scope;
@@ -235,7 +235,14 @@ function initialScoutReadRequests(user,remaining){
       if(typeof p==="string"&&existing.has(p)&&!paths.includes(p))paths.push(p);
     }
   }
-  return paths.slice(0,Math.min(3,remaining)).map(path=>({tool:"source.read",arguments:{path,max_chars:2400},reason:"Read already located source for the explicit task"}));
+  const requests=paths.map(path=>({tool:"source.read",arguments:{path,max_chars:2400},reason:"Read already located source for the explicit task"}));
+  // Search references to a missing explicitly named file, not the whole
+  // repository for an unrelated symbol. The search receipt never proves absence.
+  if(tools.includes("source.search"))for(const item of Array.isArray(scope.unavailable)?scope.unavailable:[]){
+    if(item?.reason==="READ_FILE_NOT_FOUND"&&named.has(item.path))
+      requests.push({tool:"source.search",arguments:{query:item.path},reason:"Locate references to explicitly missing source"});
+  }
+  return requests.slice(0,Math.min(3,remaining));
 }
 
 async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRuntime=null,maxToolRounds=null,maxToolCalls=null,baseEvidenceIds=[],registeredEvidence=[],strictEvidenceRefs=false,continuationState=null,durableHooks=null,progressQualification=null,thinkingOverride=null,allowWindowContinuation=false,requireSourceRead=false,expectedContract=null,scoutQuoteCorrection=null}={}){
@@ -331,7 +338,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     if(finalRound&&promptViewMetrics.projected_records&&!reviewerBindingSynthesisOnly)currentUser=withObservations(deduplicateRoleEvidence(String(user||""),baseEvidenceIds).user,observations);
     const acquiring=requireSourceRead&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!finalRound&&!scoutSourceObservations(observations).some(r=>r.tool==="source.read"&&typeof r.data?.content==="string"||r.tool==="source.search"&&Array.isArray(r.data)&&r.data.length===0&&r.integrity?.search_coverage?.schema==="debugai.source-search-coverage/v1");
     const invoke=()=>aiCore.call(role,{...(acquiring?{outputEnvelope:SCOUT_ACQUIRE_ENVELOPE}:{}),system:roundSystem,user:currentUser,selectedSkillIds:selected.skillIds,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:Math.min(budget.turn_timeout_ms,Math.max(1,deadlineAt-Date.now())),excludeQueueFromDeadline:false,toolBudgetFinalRound:finalRound?true:null,...(!reviewPositiveAllowed?{reviewPositiveAllowed:false}:{}),...(thinkingOverride===null?{}:{thinkingOverride})});
-    const initialRequests=windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&round===0&&observations.length===0?initialScoutReadRequests(user,calls-totalCalls):[];
+    const initialRequests=windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&round===0&&observations.length===0?initialScoutReadRequests(user,calls-totalCalls,selected.tools):[];
     let parsed;
     if(initialRequests.length){
       parsed={tool_requests:initialRequests};
@@ -438,7 +445,8 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
           if(coverage.deterministic_consistency&&coverage.missing_evidence_ids.length)reviewerCoveragePrior=validated;
           reviewerEvidenceRepairUsed=true;reviewerBindingSynthesisOnly=true;round--;
           claimRepairFeedback=!coverage.deterministic_consistency?"VALIDATION_FEEDBACK_NOT_EVIDENCE=REVIEW_DETERMINISTIC_CONTRADICTION. The actual recorded verification status or check outcomes do not support PASS. Read the actual inventory and check status in RUNTIME_PRIOR_REVIEW_DATA_ONLY. Source correctness alone does not establish the test-required verdict. Reassess the observed checks and invariant results separately; cite the actual source, original requirement and inventory or failed checks. Report a supported failure or INSUFFICIENT_EVIDENCE, not an invented test or forced PASS. Return complete canonical review JSON. No new tool requests.":"VALIDATION_FEEDBACK_NOT_EVIDENCE=REVIEW_EVIDENCE_COVERAGE_INCOMPLETE. The original review did not cite these registered records: "+JSON.stringify(missing)+". Re-evaluate the exact requirements, diff and observed checks. Cite each missing ID only for the statement it actually supports. Preserve all material findings and uncertainties. For a citation-only repair with unchanged verdict and decision, focus on the missing evidence only: return a new substantive claim for each missing record, using its exact ID explicitly in evidence_refs (or counter_evidence_refs when appropriate) and explaining its relationship to the actual source and check results. The runtime retains the earlier model-authored claims. Do not spend this correction repeating already supported claims. If the original verdict is unsupported, revise it and return the full corrected findings. Do not invent evidence, change the task, or force PASS. Return canonical review JSON. No new tool requests.";
-          currentUser=withObservations(baseUser,observations)+"\n\nRUNTIME_PRIOR_REVIEW_DATA_ONLY="+JSON.stringify(validated)+"\nRUNTIME_REVIEW_DECISION_BASIS_DATA_ONLY="+JSON.stringify(reviewerCorrectionData(validated,registeredEvidence))+"\nRUNTIME_MISSING_REVIEW_EVIDENCE_DATA_ONLY="+JSON.stringify(registeredEvidence.filter(r=>coverage.missing_evidence_ids.includes(r.evidence_id)).map(r=>({evidence_id:r.evidence_id,payload:r.payload})));
+          const {prior_rejected_output,...decisionBasis}=reviewerCorrectionData(validated,registeredEvidence);
+          currentUser=withObservations(baseUser,observations)+"\n\nRUNTIME_PRIOR_REVIEW_DATA_ONLY="+JSON.stringify(prior_rejected_output)+"\nRUNTIME_REVIEW_DECISION_BASIS_DATA_ONLY="+JSON.stringify(decisionBasis)+"\nRUNTIME_MISSING_REVIEW_EVIDENCE_DATA_ONLY="+JSON.stringify(registeredEvidence.filter(r=>coverage.missing_evidence_ids.includes(r.evidence_id)).map(r=>({evidence_id:r.evidence_id,payload:r.payload})));
           continue;
         }
       }

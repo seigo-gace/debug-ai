@@ -500,7 +500,7 @@ test("personal direct reviewer recovers omitted requirement citation without rep
   for(const corrected of [complete,incomplete]){
    const calls=[],aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{calls.push(opts);return {content:JSON.stringify(calls.length===1?incomplete:corrected)};}};
    const out=await runRoleWithReadOnlyTools({aiCore,role:"local_reviewer",user:JSON.stringify({verification_evidence:records}),toolRuntime:runtime,baseEvidenceIds:ids,registeredEvidence:records,strictEvidenceRefs:true,maxToolRounds:1});
-   assert.equal(calls.length,2);assert.match(calls[1].system,/REVIEW_EVIDENCE_COVERAGE_INCOMPLETE/);assert.ok(calls[1].system.includes(ids[0]));assert.match(calls[1].user,/RUNTIME_PRIOR_REVIEW_DATA_ONLY/);assert.equal(calls[1].toolBudgetFinalRound,true);assert.equal(out.tool_loop.total_calls,0);
+   assert.equal(calls.length,2);assert.match(calls[1].system,/REVIEW_EVIDENCE_COVERAGE_INCOMPLETE/);assert.ok(calls[1].system.includes(ids[0]));assert.match(calls[1].user,/RUNTIME_PRIOR_REVIEW_DATA_ONLY/);const basis=JSON.parse(calls[1].user.split("RUNTIME_REVIEW_DECISION_BASIS_DATA_ONLY=")[1].split("\nRUNTIME_MISSING_REVIEW_EVIDENCE_DATA_ONLY=")[0]);assert.equal(Object.hasOwn(basis,"prior_rejected_output"),false);assert.ok(Array.isArray(basis.recorded_checks));assert.ok(Array.isArray(basis.recorded_inventory));assert.equal(calls[1].toolBudgetFinalRound,true);assert.equal(out.tool_loop.total_calls,0);
    assert.deepEqual(out.validated_output,corrected);assert.equal(assessReviewerEvidenceCoverage(out.validated_output,records).complete,corrected===complete);
   }
  }finally{f.cleanup();}
@@ -613,6 +613,6 @@ test("direct durable Scout reads already located entry and named source without 
   const answer={relevant_files:["a.js","b.js"],call_path:["a.js:alpha","b.js:b"],contract_mismatch:null,excluded_files:[],unknowns:[]};
   const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{n++;assert.equal(opts.outputEnvelope,undefined);assert.match(opts.user,/function alpha/);assert.match(opts.user,/function b/);return {content:JSON.stringify(answer)};}};
   const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user,toolRuntime:wrapped,requireSourceRead:true,expectedContract:task.contract,allowWindowContinuation:true,durableHooks:{onRoundCommitted:x=>committed.push(x)}});
-  assert.equal(n,1);assert.deepEqual(tools.map(x=>x.arguments.path),["a.js","b.js"]);assert.equal(committed.length,1);assert.equal(out.tool_loop.total_calls,2);assert.equal(out.tool_loop.telemetry.llm_calls,1);assert.deepEqual(out.validated_output,answer);
+  assert.equal(n,1);assert.deepEqual(tools.map(x=>[x.tool,x.arguments.path??x.arguments.query]),[["source.read","a.js"],["source.read","b.js"],["source.search","old.cjs"]]);assert.equal(committed.length,1);assert.equal(out.tool_loop.total_calls,3);assert.equal(out.tool_loop.telemetry.llm_calls,1);assert.deepEqual(out.validated_output,answer);
  }finally{f.cleanup();}
 });
