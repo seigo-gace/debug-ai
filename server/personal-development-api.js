@@ -65,7 +65,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
       return {schema:"debugai.personal-development/v1",request_id:task.id,state:reviewed?"DIAGNOSIS_REVIEWED":"DIAGNOSIS_UNVERIFIED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:false,execution_finished:true,followup_required:true};
     }
     if(settled&&research?.schema==="debugai.read-only-research/v1"&&research.run_id===found.run_id){
-      readOnlyOutcome=research.evidence_gap===true||research.research?.research_status==="INSUFFICIENT_EVIDENCE"||research.local_review?.verdict==="INSUFFICIENT_EVIDENCE"?"READ_ONLY_INSUFFICIENT_EVIDENCE":"READ_ONLY_RESULT_UNVERIFIED";
+      readOnlyOutcome=research.evidence_gap===true||research.source_result_status==="INSUFFICIENT_EVIDENCE"||research.research?.research_status==="INSUFFICIENT_EVIDENCE"||research.local_review?.verdict==="INSUFFICIENT_EVIDENCE"?"READ_ONLY_INSUFFICIENT_EVIDENCE":"READ_ONLY_RESULT_UNVERIFIED";
     }else if(settled&&found.read_only_verification?.schema==="debugai.chat-read-only-verification/v1"&&found.read_only_verification.run_id===found.run_id&&verification?.schema==="debugai.verify-result/v1"){
       if(verification.review_mode==="SOURCE_ONLY")readOnlyOutcome=verification.source_review_verdict==="FAIL"?"READ_ONLY_SOURCE_REVIEW_FAILED":verification.source_review_verdict==="PASS"?"READ_ONLY_SOURCE_REVIEW_PASSED":"READ_ONLY_INSUFFICIENT_EVIDENCE";
       else readOnlyOutcome=verification.verdict==="FAIL"?"READ_ONLY_VERIFICATION_FAILED":verification.verdict==="PASS"?"READ_ONLY_VERIFICATION_PASSED":"READ_ONLY_INSUFFICIENT_EVIDENCE";

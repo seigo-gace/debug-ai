@@ -203,3 +203,11 @@ test("R7 source-only request preserves explicit mode and never reports test veri
  await api.start(direct);await new Promise(r=>setImmediate(r));const out=await api.lookup(direct);
  assert.equal(out.state,"READ_ONLY_SOURCE_REVIEW_PASSED");assert.equal(out.execution_finished,true);assert.equal(out.complete,false);assert.equal(calls.length,0);
 });
+
+test("R2 API reports bounded source search insufficiency as a settled result rather than completed development",async()=>{
+ const {api,workflow}=fixture();const direct={...input,role:"code_scout"};let accepted=null;
+ workflow.startAnalysis=async(args,internal)=>{accepted={origin:internal.chatOrigin,run_id:"scout_unresolved",state:"RUNNING"};return accepted;};
+ workflow.findChatAnalysis=origin=>JSON.stringify(accepted?.origin)===JSON.stringify(origin)?{...accepted,durable:{job_status:"DONE",active_in_process:false},read_only_research:{schema:"debugai.read-only-research/v1",run_id:accepted.run_id,source_result_status:"INSUFFICIENT_EVIDENCE",source_evidence:[],scouts:[{relevant_files:[],unknowns:["Unresolved"]}]}}:null;
+ await api.start(direct);await new Promise(r=>setImmediate(r));
+ const out=await api.lookup(direct);assert.equal(out.state,"READ_ONLY_INSUFFICIENT_EVIDENCE");assert.equal(out.complete,false);assert.equal(out.execution_finished,true);
+});
