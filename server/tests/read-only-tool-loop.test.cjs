@@ -702,3 +702,28 @@ test("R7 source-only prefetch follows an exact next source page without an extra
   assert.equal(pages.map(p=>p.content).join(""),long);assert.equal(pages[0].sha256,pages[1].sha256);
  }finally{f.cleanup();}
 });
+
+test("R7 source-only citation repair reuses actual complete source and never invents references",async()=>{
+ const f=fixture();try{
+  const base=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const {registerEvidenceList,evidenceIds}=require("../control/evidence-registry.js");
+  const {reviewerMissingSourceCitations,citedSourceComplete}=require("../control/tool-loop.js");
+  const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"file_change_scope",value:{task:"Inspect a.js",selected_paths:["a.js"],review_mode:"SOURCE_ONLY"}},{kind:"test_inventory",value:{review_mode:"SOURCE_ONLY",verification_status:"NOT_REQUESTED",executed_check_count:0}}]),ids=evidenceIds(records);
+  let calls=0,reads=0;
+  const runtime={...base,execute:async args=>{reads++;return base.execute(args);}};
+  const finding={type:"FACT",statement:"The requested scope is source-only with no executed tests.",evidence_refs:ids};
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{
+   calls++;const src=opts.reviewEvidenceIds.find(id=>id.startsWith("TRE_"));assert.ok(src);
+   if(calls===1)return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[finding]})};
+   assert.match(opts.system,/REVIEW_EVIDENCE_COVERAGE_INCOMPLETE/);assert.ok(opts.system.includes(src));assert.match(opts.user,/function alpha/);
+   return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"The source delegates alpha to b.",evidence_refs:[src]}]})};
+  }};
+  const out=await runRoleWithReadOnlyTools({aiCore,role:"local_reviewer",user:JSON.stringify({verification_evidence:records}),toolRuntime:runtime,baseEvidenceIds:ids,registeredEvidence:records,strictEvidenceRefs:true,allowWindowContinuation:true,durableHooks:{onRoundCommitted:()=>{}}});
+  assert.equal(calls,2);assert.equal(reads,1);assert.equal(out.validated_output.claims.length,2);assert.deepEqual(out.validated_output.claims[0],finding);
+  const observed=out.tool_loop.observations.flatMap(o=>o.results).map(x=>x.result);
+  const file=observed[0].data,cited=out.validated_output.claims.flatMap(c=>c.evidence_refs);
+  assert.equal(citedSourceComplete(file,observed,cited,records),true);
+  assert.deepEqual(reviewerMissingSourceCitations(records,out.tool_loop.observations,cited),[]);
+  assert.deepEqual(reviewerMissingSourceCitations(records,[],ids),[]);
+ }finally{f.cleanup();}
+});

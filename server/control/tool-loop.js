@@ -58,6 +58,52 @@ function visibleSourceData(source){
   const next=total===null||end<total?end:null;
   return {...source,content,offset_chars:start,source_length_chars:total,next_offset_chars:next,truncated:start>0||next!==null};
 }
+function citedSourceComplete(file,observations,citedIds,records=[]){
+  const initial=records.filter(r=>r.payload?.kind==='initial_source').map(r=>({evidence_id:r.evidence_id,data:r.payload.value}));
+  const reads=[...observations.filter(o=>o.tool==='source.read'),...initial].filter(o=>o.data?.path===file.path&&o.data?.sha256===file.sha256&&typeof o.data?.content==='string'&&citedIds.includes(o.evidence_id)).map(o=>o.tool==='source.read'?visibleSourceData(o.data):o.data);
+  const exact=text=>Buffer.byteLength(text,'utf8')===file.size&&require('node:crypto').createHash('sha256').update(text,'utf8').digest('hex')===file.sha256;
+  if(reads.some(r=>r.truncated===false&&(r.offset_chars??0)===0&&exact(r.content)))return true;
+  const totals=new Set(reads.filter(r=>Number.isSafeInteger(r.source_length_chars)).map(r=>r.source_length_chars));
+  if(totals.size!==1)return false;
+  const total=[...totals][0];
+  const pages=reads.filter(r=>Number.isSafeInteger(r.offset_chars)&&r.offset_chars>=0&&r.source_length_chars===total&&r.offset_chars+r.content.length<=total&&r.next_offset_chars===(r.offset_chars+r.content.length<total?r.offset_chars+r.content.length:null)).sort((a,b)=>a.offset_chars-b.offset_chars);
+  let assembled='';
+  for(const page of pages){const start=page.offset_chars;if(start>assembled.length)return false;const overlap=Math.min(assembled.length-start,page.content.length);if(assembled.slice(start,start+overlap)!==page.content.slice(0,overlap))return false;assembled+=page.content.slice(overlap);}
+  return assembled.length===total&&exact(assembled);
+}
+
+// The final verifier already requires complete cited source. Use the SAME
+// check before the single existing citation correction. Only propose citations
+// for complete actual same-version evidence available to the correction.
+function reviewerMissingSourceCitations(records,observations,citedIds){
+  const scope=records.find(r=>r.payload?.kind==="file_change_scope")?.payload?.value;
+  if(scope?.review_mode!=="SOURCE_ONLY"||!Array.isArray(scope.selected_paths)||records.some(r=>r.payload?.kind==="isolated_candidate_change"))return [];
+  const tools=scoutSourceObservations(observations).filter(r=>r.tool==="source.read");
+  const initial=records.filter(r=>r.payload?.kind==="initial_source").map(r=>({evidence_id:r.evidence_id,data:r.payload.value,kind:"initial_source"}));
+  const all=[...initial,...tools.map(r=>({...r,kind:"source.read"}))];
+  const visible=new Set(observationPromptView(observations).evidence_window.items.map(r=>r.parent_evidence_id));
+  const missing=[];
+  for(const path of new Set(scope.selected_paths)){
+    const candidates=all.filter(r=>r.data?.path===path&&typeof r.data?.content==="string");
+    if(!candidates.length)continue;
+    const {sha256,size}=candidates[0].data;
+    if(!/^[a-f0-9]{64}$/.test(sha256||"")||!Number.isSafeInteger(size)||size<0||candidates.some(r=>r.data.sha256!==sha256||r.data.size!==size))continue;
+    const file={path,sha256,size};
+    if(citedSourceComplete(file,tools,citedIds,records))continue;
+    let required=[...new Set([...citedIds,...candidates.filter(r=>r.kind==="initial_source"||visible.has(r.evidence_id)).map(r=>r.evidence_id)])];
+    if(!citedSourceComplete(file,tools,required,records))continue;
+    // Remove redundant uncited reads, retaining a sufficient exact cover.
+    for(const id of required.filter(id=>!citedIds.includes(id))){
+      const fewer=required.filter(x=>x!==id);
+      if(citedSourceComplete(file,tools,fewer,records))required=fewer;
+    }
+    for(const id of required.filter(id=>!citedIds.includes(id))){
+      const record=candidates.find(r=>r.evidence_id===id);
+      if(record)missing.push({evidence_id:id,kind:record.kind,path});
+    }
+  }
+  return missing;
+}
 function scoutSourceSpans(records){
   const groups=new Map();
   for(const r of records){
@@ -525,13 +571,15 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       // or to grant PASS without the original requirement binding.
       if(resumableReviewer&&strictEvidenceRefs&&!reviewerEvidenceRepairUsed&&registeredEvidence.some(r=>r.payload?.kind==="file_change_scope")&&Date.now()<deadlineAt){
         const coverage=assessReviewerEvidenceCoverage(validated,registeredEvidence,toolEvidenceIds);
-        if(["PASS","FAIL","INSUFFICIENT_EVIDENCE"].includes(coverage.verdict)&&coverage.unknown_evidence_ids.length===0&&(!coverage.deterministic_consistency||coverage.missing_evidence_ids.length>0)){
-          const missing=registeredEvidence.filter(r=>coverage.missing_evidence_ids.includes(r.evidence_id)).map(r=>({evidence_id:r.evidence_id,kind:r.payload.kind}));
-          if(coverage.deterministic_consistency&&coverage.missing_evidence_ids.length)reviewerCoveragePrior=validated;
+        const missingSource=reviewerMissingSourceCitations(registeredEvidence,observations,coverage.cited_evidence_ids);
+        const missingIds=[...new Set([...coverage.missing_evidence_ids,...missingSource.map(r=>r.evidence_id)])];
+        if(["PASS","FAIL","INSUFFICIENT_EVIDENCE"].includes(coverage.verdict)&&coverage.unknown_evidence_ids.length===0&&(!coverage.deterministic_consistency||missingIds.length>0)){
+          const missing=[...registeredEvidence.filter(r=>missingIds.includes(r.evidence_id)).map(r=>({evidence_id:r.evidence_id,kind:r.payload.kind})),...missingSource.filter(r=>r.kind==="source.read")];
+          if(coverage.deterministic_consistency&&missingIds.length)reviewerCoveragePrior=validated;
           reviewerEvidenceRepairUsed=true;reviewerBindingSynthesisOnly=true;round--;
-          claimRepairFeedback=!coverage.deterministic_consistency?"VALIDATION_FEEDBACK_NOT_EVIDENCE=REVIEW_DETERMINISTIC_CONTRADICTION. The actual recorded verification status or check outcomes do not support PASS. Read the actual inventory and check status in RUNTIME_PRIOR_REVIEW_DATA_ONLY. Source correctness alone does not establish the test-required verdict. Reassess the observed checks and invariant results separately; cite the actual source, original requirement and inventory or failed checks. Report a supported failure or INSUFFICIENT_EVIDENCE, not an invented test or forced PASS. Return complete canonical review JSON. No new tool requests.":"VALIDATION_FEEDBACK_NOT_EVIDENCE=REVIEW_EVIDENCE_COVERAGE_INCOMPLETE. The original review did not cite these registered records: "+JSON.stringify(missing)+". Re-evaluate the exact requirements, diff and observed checks. Cite each missing ID only for the statement it actually supports. Preserve all material findings and uncertainties. For a citation-only repair with unchanged verdict and decision, focus on the missing evidence only: return a new substantive claim for each missing record, using its exact ID explicitly in evidence_refs (or counter_evidence_refs when appropriate) and explaining its relationship to the actual source and check results. A registered_evidence_ref in the missing-evidence list points to the identical complete record already supplied in the original input; inspect that record. The runtime retains the earlier model-authored claims. Do not spend this correction repeating already supported claims. If the original verdict is unsupported, revise it and return the full corrected findings. Do not invent evidence, change the task, or force PASS. Return canonical review JSON. No new tool requests.";
+          claimRepairFeedback=!coverage.deterministic_consistency?"VALIDATION_FEEDBACK_NOT_EVIDENCE=REVIEW_DETERMINISTIC_CONTRADICTION. The actual recorded verification status or check outcomes do not support PASS. Read the actual inventory and check status in RUNTIME_PRIOR_REVIEW_DATA_ONLY. Source correctness alone does not establish the test-required verdict. Reassess the observed checks and invariant results separately; cite the actual source, original requirement and inventory or failed checks. Report a supported failure or INSUFFICIENT_EVIDENCE, not an invented test or forced PASS. Return complete canonical review JSON. No new tool requests.":"VALIDATION_FEEDBACK_NOT_EVIDENCE=REVIEW_EVIDENCE_COVERAGE_INCOMPLETE. The original review did not cite these registered records: "+JSON.stringify(missing)+". Re-evaluate the exact requirements, diff and observed checks. Cite each missing ID only for the statement it actually supports. Preserve all material findings and uncertainties. For a citation-only repair with unchanged verdict and decision, focus on the missing evidence only: return a new substantive claim for each missing record, using its exact ID explicitly in evidence_refs (or counter_evidence_refs when appropriate) and explaining its relationship to the actual source and check results. A registered_evidence_ref points to the identical complete record already supplied in the original input. A source.read ID points to an actual visible source page in RUNTIME_TOOL_OBSERVATIONS_DATA_ONLY. Inspect and cite its exact supporting content; a path or hash alone is not a finding. The runtime retains the earlier model-authored claims. Do not spend this correction repeating already supported claims. If the original verdict is unsupported, revise it and return the full corrected findings. Do not invent evidence, change the task, or force PASS. Return canonical review JSON. No new tool requests.";
           const {prior_rejected_output,...decisionBasis}=reviewerCorrectionData(validated,registeredEvidence);
-          currentUser=withObservations(baseUser,observations)+"\n\nRUNTIME_PRIOR_REVIEW_DATA_ONLY="+JSON.stringify(prior_rejected_output)+"\nRUNTIME_REVIEW_DECISION_BASIS_DATA_ONLY="+JSON.stringify(decisionBasis)+"\nRUNTIME_MISSING_REVIEW_EVIDENCE_DATA_ONLY="+JSON.stringify(reviewerMissingEvidenceView(baseUser,registeredEvidence.filter(r=>coverage.missing_evidence_ids.includes(r.evidence_id))));
+          currentUser=withObservations(baseUser,observations)+"\n\nRUNTIME_PRIOR_REVIEW_DATA_ONLY="+JSON.stringify(prior_rejected_output)+"\nRUNTIME_REVIEW_DECISION_BASIS_DATA_ONLY="+JSON.stringify(decisionBasis)+"\nRUNTIME_MISSING_REVIEW_EVIDENCE_DATA_ONLY="+JSON.stringify(reviewerMissingEvidenceView(baseUser,registeredEvidence.filter(r=>missingIds.includes(r.evidence_id))));
           continue;
         }
       }
@@ -568,4 +616,4 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   }
   throw new Error(`ROLE_TOOL_LOOP_UNREACHABLE:${role}`);
 }
-module.exports={reviewerMissingEvidenceView,visibleSourceData,scoutSourceIssues,reviewerCorrectionData,isOutputLimit,isReviewContextLimit,TOOL_OBSERVATION_MAX_EXCERPT_CHARS,TOOL_OBSERVATION_MAX_ITEMS,TOOL_OBSERVATION_MAX_CHARS,RUNTIME_CONTROL_POLICY,TOOL_OBSERVATION_MARKER,parseJsonContent,availableForSelection,toolProtocol,evidenceProtocol,toolFingerprint,collectEvidenceIds,scoutSourceProof,mergeEvidenceIds,normalizeContinuationState,continuationSnapshot,observationPromptView,withObservations,numericTelemetry,telemetryKnownSum,summarizeAiTelemetry,compactResearchInventory,runRoleWithReadOnlyTools};
+module.exports={reviewerMissingEvidenceView,visibleSourceData,citedSourceComplete,reviewerMissingSourceCitations,scoutSourceIssues,reviewerCorrectionData,isOutputLimit,isReviewContextLimit,TOOL_OBSERVATION_MAX_EXCERPT_CHARS,TOOL_OBSERVATION_MAX_ITEMS,TOOL_OBSERVATION_MAX_CHARS,RUNTIME_CONTROL_POLICY,TOOL_OBSERVATION_MARKER,parseJsonContent,availableForSelection,toolProtocol,evidenceProtocol,toolFingerprint,collectEvidenceIds,scoutSourceProof,mergeEvidenceIds,normalizeContinuationState,continuationSnapshot,observationPromptView,withObservations,numericTelemetry,telemetryKnownSum,summarizeAiTelemetry,compactResearchInventory,runRoleWithReadOnlyTools};

@@ -8,7 +8,7 @@ const {buildDownstreamInputBundle}=require("../orchestrator/role-result.js");
 const {assertPromotable}=require("./asset-promotion.js");
 const {initialInvestigationEvidence,createReadOnlyToolRuntime,assertToolResultIntegrity,evidenceProjection,readText,testInventory,localDependencyMap,blockedReadPath}=require("./control/read-only-tool-runtime.js");
 const {makeEvidenceProjection}=require("./control/evidence-projection.js");
-const {mergeEvidenceIds,isOutputLimit,isReviewContextLimit,collectEvidenceIds,scoutSourceProof,scoutSourceIssues,visibleSourceData}=require("./control/tool-loop.js");
+const {mergeEvidenceIds,isOutputLimit,isReviewContextLimit,collectEvidenceIds,scoutSourceProof,scoutSourceIssues,visibleSourceData,citedSourceComplete}=require("./control/tool-loop.js");
 const {localDiagnosisAdmission,acceptedLocalDiagnosisDispositions}=require("./control/role-disposition.js");
 const {getRoleModule}=require("./role-modules/index.js");
 const {normalizeExecutionProfile,executionModelForRole,personalRoleModelForPlan}=require("./roles.js");
@@ -2094,19 +2094,6 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     return result;
   }
   function resolveVerificationRepo(repo){if(!repoPolicy)throw new Error("VERIFY_REPO_POLICY_REQUIRED");return repoPolicy.assertRepo(repo);}
-  function citedSourceComplete(file,observations,citedIds,records=[]){
-    const initial=records.filter(r=>r.payload?.kind==='initial_source').map(r=>({evidence_id:r.evidence_id,data:r.payload.value}));
-    const reads=[...observations.filter(o=>o.tool==='source.read'),...initial].filter(o=>o.data?.path===file.path&&o.data?.sha256===file.sha256&&typeof o.data?.content==='string'&&citedIds.includes(o.evidence_id)).map(o=>o.tool==='source.read'?visibleSourceData(o.data):o.data);
-    const exact=text=>Buffer.byteLength(text,'utf8')===file.size&&crypto.createHash('sha256').update(text,'utf8').digest('hex')===file.sha256;
-    if(reads.some(r=>r.truncated===false&&(r.offset_chars??0)===0&&exact(r.content)))return true;
-    const totals=new Set(reads.filter(r=>Number.isSafeInteger(r.source_length_chars)).map(r=>r.source_length_chars));
-    if(totals.size!==1)return false;
-    const total=[...totals][0];
-    const pages=reads.filter(r=>Number.isSafeInteger(r.offset_chars)&&r.offset_chars>=0&&r.source_length_chars===total&&r.offset_chars+r.content.length<=total&&r.next_offset_chars===(r.offset_chars+r.content.length<total?r.offset_chars+r.content.length:null)).sort((a,b)=>a.offset_chars-b.offset_chars);
-    let assembled='';
-    for(const page of pages){const start=page.offset_chars;if(start>assembled.length)return false;const overlap=Math.min(assembled.length-start,page.content.length);if(assembled.slice(start,start+overlap)!==page.content.slice(0,overlap))return false;assembled+=page.content.slice(overlap);}
-    return assembled.length===total&&exact(assembled);
-  }
   function verificationScope(repo,selectedPaths){const paths=[...new Set((Array.isArray(selectedPaths)?selectedPaths:[]).map(String).filter(Boolean))];const files=paths.map(rel=>{const item=readText(repo,rel,{maxChars:1});return{path:item.path,sha256:item.sha256,size:item.size};});return{mode:files.length?"FILES":"REPOSITORY",files};}
   function verificationInventory(repo){try{return testInventory(repo);}catch(error){if(String(error?.message||error).includes("READ_FILE_NOT_FOUND:package.json"))return{package_json:null,package_manager:null,checks:[]};throw error;}}
   function verificationVerdict(deterministic,localReview,localReviewError,invariants,coverage=null){
