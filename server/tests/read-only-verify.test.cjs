@@ -191,6 +191,24 @@ test("R7 plain source review resolves named files and reports missing source ins
  const reviewed=await inspected.workflow.verifyReadOnly({repo:f.repo,task:"Review value.js."});
  assert.equal(reviewed.verdict,"PASS");assert.deepEqual(reviewed.scope.files.map(x=>x.path),["value.js"]);assert.equal(reviewed.review_evidence.coverage.complete,true);
 });
+test("R7 structured review reports explicitly missing files without treating the whole repository as its scope",async t=>{
+ const f=fixture();t.after(f.cleanup);
+ const h=workflowFor(f,{personal:true,aiCall:async(_role,o)=>{
+  const records=JSON.parse(o.user).verification_evidence;
+  return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"FACT",statement:"Recorded checks and available source inspected.",evidence_refs:records.filter(r=>["file_change_scope","deterministic_sandbox_check","initial_source"].includes(r.payload?.kind)).map(r=>r.evidence_id)}]})};
+ }});
+ for(const selectedPaths of [["missing.js"],["value.js","missing.js"]]){
+  const out=await h.workflow.verifyReadOnly({repo:f.repo,selectedPaths,task:"Review the specified files"});
+  assert.equal(out.verdict,"INSUFFICIENT_EVIDENCE");
+  assert.equal(out.scope.mode,"FILES");
+  assert.deepEqual(out.scope.unavailable_paths,[{path:"missing.js",reason:"READ_FILE_NOT_FOUND"}]);
+  assert.deepEqual(out.scope.files.map(f=>f.path),selectedPaths.filter(p=>p!=="missing.js"));
+  assert.ok(out.review_evidence.coverage.missing_source_paths.includes("missing.js"));
+  assert.equal(out.patch_applied,false);
+ }
+ assert.equal(h.getPatchCalls(),0);
+});
+
 test("R7 timeout is not evidence of a defective implementation",async t=>{
  const f=fixture();t.after(f.cleanup);const h=workflowFor(f,{timedOutAction:"package.test"});
  const out=await h.workflow.verifyReadOnly({repo:f.repo});assert.equal(out.deterministic_verification.status,"FINAL_INVALID");
