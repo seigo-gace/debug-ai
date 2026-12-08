@@ -1045,7 +1045,7 @@ test("R2 missing named source uses actual package entry evidence before its firs
 });
 
 
-test("direct reviewer recovers missing requirement citation on the same run without repeating actual checks",async t=>{
+for(const replacement of [false,true])test("direct reviewer recovers missing requirement citation on the same run without repeating actual checks; replacement="+replacement,async t=>{
  const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{createPersonalDevelopmentApi}=require("../personal-development-api.js"),{randomUUID}=require("node:crypto");
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-review-citation-recovery-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
  initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
@@ -1062,7 +1062,7 @@ test("direct reviewer recovers missing requirement citation on the same run with
    repairs++;assert.deepEqual(input.review_citation_recovery.missing_evidence_ids,[req.evidence_id]);
    assert.deepEqual(opts.reviewCitationTarget,{evidence_id:req.evidence_id,verdict:"PASS"});assert.ok(opts.reviewEvidenceIds.includes(req.evidence_id)&&opts.reviewEvidenceIds.includes(src.evidence_id));
    assert.equal(input.review_citation_recovery.prior_verdict,"PASS");
-   return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"The requested export of 42 agrees with module.exports=42.",evidence_refs:[req.evidence_id,src.evidence_id]}]})};
+   return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"The requested export of 42 agrees with module.exports=42.",evidence_refs:[req.evidence_id,src.evidence_id]},...(replacement?[{type:"FACT",statement:"The actual UNIT check passed, not lint.",evidence_refs:[req.evidence_id,check.evidence_id]}]:[])]})};
   }
   normalCalls++;
   return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"FACT",statement:"Recorded check completed.",evidence_refs:[check.evidence_id]},{type:"INFERENCE",statement:"The inspected source exports 42.",evidence_refs:[src.evidence_id]}]})};
@@ -1079,7 +1079,8 @@ test("direct reviewer recovers missing requirement citation on the same run with
  const accepted=await workflow.resumeAnalysis({runId,recovery});assert.equal(accepted.run_id,runId);
  const after=await settled();assert.equal(after.run_id,runId);assert.equal(after.state,"READ_ONLY_VERIFICATION_PASSED");
  assert.equal(after.run_status.read_only_verification.verification.review_evidence.coverage.complete,true);
- assert.equal(after.run_status.read_only_verification.verification.local_review.claims.length,3);
+ assert.equal(after.run_status.read_only_verification.verification.local_review.claims.length,replacement?2:3);
+  if(replacement)assert.ok(after.run_status.read_only_verification.verification.local_review.claims.some(c=>c.statement==="The actual UNIT check passed, not lint."));
  assert.equal(checks,1);assert.equal(repairs,1);assert.ok(normalCalls>=1);
  assert.deepEqual(authority.readDurableRecord(oldRef),oldResult);
  const live=authority.loadDurable(runId);assert.equal(live.manifest.workflow_input_refs.read_only_verification_before_coverage_recovery,oldRef);
