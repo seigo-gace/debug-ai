@@ -405,6 +405,11 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const binding=eligible?contentHash({role,system,user,baseEvidenceIds,registeredEvidence,route,thinkingOverride}):null;
     const key=binding?"role_limit_"+binding.slice(0,40):null;
     let checkpoint=key?loadStageRef(runId,key):null;
+    const scoutResume=eligible&&role==="code_scout"?authority.loadDurable(runId).manifest.policy_refs?.personal_scout_checkpoint_recovery:null;
+    // On the repaired run, fail closed rather than create a different work
+    // item if the immutable prompt, repository or route binding changed.
+    if(scoutResume&&(key!==scoutResume.work_item_key||checkpoint?.path!==scoutResume.checkpoint_ref))
+      throw new Error("PERSONAL_SCOUT_RECOVERY_BINDING_MISMATCH");
     const windowedReviewer=eligible&&(role==="local_reviewer"||role==="code_scout"&&requireSourceRead)&&!!toolRuntime;
     const isWindowBoundary=error=>windowedReviewer&&error?.code==="ROLE_TOOL_WINDOW_CONTINUE";
     const isCapacityBoundary=error=>isOutputLimit(error)||(windowedReviewer&&isReviewContextLimit(error));
@@ -437,7 +442,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     // Continue the existing admitted tool session if a reviewer actually collected evidence
     // before hitting the output boundary. Never replay the original unrestricted request.
     const canResumeTools=()=>windowedReviewer&&checkpoint.payload.state&&(checkpoint.payload.state.observations?.length>0||checkpoint.payload.source_proof_issues?.length>0)&&checkpoint.payload.tool_recovery_exhausted!==true;
-    while(canResumeTools()){
+    while(!scoutResume&&canResumeTools()){
       const previous=checkpoint.payload,before=previous.state,priorIds=collectEvidenceIds(before.observations);
       const proofFeedback=previous.source_proof_issues?.length?"\nSCOUT_PROOF_RECOVERY_DATA_ONLY="+JSON.stringify(previous.source_proof_issues)+". Resolve these exact failed proof checks with admitted tools or a source-supported corrected answer. This feedback is not source evidence.":"";
       try{return await getRoleModule(role).execution.invokeReadOnly({aiCore:adapter,...route,system:system+(role==="code_scout"?"\nSCOUT_TOOL_RECOVERY: Preserve verified source observations. Read only the still-uninspected material paths or search for missing targets, then return the complete canonical Code Scout result. Do not repeat satisfied tool requests.":"\\nREVIEW_TOOL_RECOVERY: Preserve completed observations. Request only missing decisive evidence with admitted read-only tools, then return the canonical review. Do not repeat completed review prose or already satisfied tool requests.")+proofFeedback,user:recoveryPrompt(runId,role,user),toolRuntime:observeToolCalls({toolRuntime,runId,runtimeEvidence,onEvent:logRuntime}),baseEvidenceIds,registeredEvidence,strictEvidenceRefs,continuationState:before,durableHooks:reviewerHooks,progressQualification,thinkingOverride,requireSourceRead,expectedContract,scoutProofIssues:previous.source_proof_issues??[],allowWindowContinuation:true});}
@@ -1369,6 +1374,63 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         (previous.dispatch_mode==null||previous.dispatch_mode==="model_gates")&&
         previous.upstream_http_status==null&&previous.upstream_reported_code==null&&
         policy.g3_code_scout_truncation_recovery_used!==true;
+      // A repaired direct Scout may continue its existing read-only work item.
+      // Never grant a new task, tool, model, repository, or patch permission.
+      if(codeScout&&recovery.failure_code==="NO_SEMANTIC_PROGRESS"){
+        const refs=loaded.manifest.workflow_input_refs||{};
+        const deny=()=>{throw new Error("BLOCKED_RECOVERY_EVIDENCE_DENIED");};
+        if(previous?.code!=="NO_SEMANTIC_PROGRESS"||previous.role!=="code_scout"||
+           previous.upstream_http_status!=null||previous.upstream_reported_code!=null||
+           aiCore.active_role_profile!=="PERSONAL_DEVELOPMENT"||
+           !repoPolicy||!refs.analysis_input||policy.personal_scout_checkpoint_recovery||
+           policy.archive_receipt_ref||policy.auto_teacher_recovery||
+           cursor.active_role_execution_id||cursor.step_result_ref||
+           Object.keys(loaded.manifest.role_execution_refs||{}).length||
+           refs.research_context||refs.read_only_research_result||refs.chat_patch_intent||
+           refs.chat_patch_approval_intent||refs.chat_final_analysis||refs.diagnosis||
+           refs.external_review||refs.development_graph_result)deny();
+        const input=loadDurableAnalysisInput({authority,recordPath:refs.analysis_input});
+        if(input.record.run_id!==runId||input.payload.execution_profile!=="PERSONAL_DEVELOPMENT"||
+           input.payload.research_roles?.length!==1||input.payload.research_roles[0]!=="code_scout"||
+           !input.payload.chat_origin||input.payload.command_mode!=="QWEN_ONLY"||
+           input.payload.failure!==null||input.payload.command_plan?.graph_execution)deny();
+        assertExecutionRouteBinding(input.payload,aiCore.local_role_route_binding);
+        const revision=loaded.manifest.snapshot_refs?.repository_snapshot_id;
+        if(!revision||snapshotRepo(loaded.state.project_dir)!==revision)deny();
+        const items=[];
+        for(const [key,ref] of Object.entries(refs)){
+          if(!/^role_work_item_[a-f0-9]{64}$/.test(key))continue;
+          const item=authority.readDurableRecord(ref);
+          let tuple;try{tuple=JSON.parse(item.key);}catch{deny();}
+          if(!Array.isArray(tuple)||tuple.length!==3||tuple[0]!==runId||
+             tuple[1]!=="code_scout"||typeof tuple[2]!=="string"||
+             !/^role_limit_[a-f0-9]{40}$/.test(tuple[2]))continue;
+          const hash=crypto.createHash("sha256").update(item.key).digest("hex");
+          if(key!=="role_work_item_"+hash||item.schema!=="role-work-item-continuation/v1"||
+             item.status!=="CONTINUE"||!Number.isSafeInteger(item.revision)||item.revision<1||
+             !Number.isSafeInteger(item.steps)||item.steps<1||item.steps>item.revision||
+             typeof item.input_binding!=="string"||
+             ref!=="durable/work-item/"+runId+"/"+hash+"/"+String(item.revision).padStart(6,"0")+".json")deny();
+          const progress=item.progress?.scout_recovery;
+          if(!progress||typeof progress.binding!=="string"||
+             !Number.isSafeInteger(progress.cursor)||progress.cursor<0||
+             !Number.isSafeInteger(progress.offset)||progress.offset<0||
+             !Number.isSafeInteger(progress.page_budget)||progress.page_budget<1||progress.page_budget>9000||
+             !Array.isArray(progress.findings)||!Array.isArray(progress.pending)||!Array.isArray(progress.synthesis))deny();
+          const stage=loadStageRef(runId,tuple[2]);
+          if(!stage||stage.payload.binding?.slice(0,40)!==tuple[2].slice(11)||
+             !["OUTPUT_LIMIT","TOOL_PROGRESS","TOOL_WINDOW","CONTEXT_LIMIT","SOURCE_PROOF"].includes(stage.payload.reason))deny();
+          items.push({work_item_key:tuple[2],checkpoint_ref:stage.path,work_item_ref:ref,
+             work_item_revision:item.revision,input_binding:item.input_binding});
+        }
+        if(items.length!==1)deny();
+        const pin={...items[0],from_generation:loaded.state.generation,
+          failure_ref:refs.last_execution_failure,input_digest:input.record.payload_digest,repository_revision:revision};
+        await authority.bumpDurableEpoch({runId,expectedGeneration:loaded.state.generation,
+          manifestPatch:{job:{status:"RUNNING"},workflow_cursor:{step_phase:StepPhase.PENDING},
+            policy_refs:{personal_scout_checkpoint_recovery:pin}},runStatePatch:{job_status:"RUNNING"}});
+        return startAnalysis({runId});
+      }
       const qualified=causal
         ?previous?.code==="AI_CORE_TIMEOUT"&&policy.g3_causal_manual_recovery_used!==true
         :codeScout

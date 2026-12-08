@@ -290,3 +290,50 @@ test("scout context refresh uses exact current input rather than older recovery 
   assert.equal(matchingScoutRefreshPin(policy,{...refs,scout_input_context_before_recovery:"other"},"current-context"),null);
   assert.equal(matchingScoutRefreshPin(policy,refs,"unknown"),null);
 });
+
+
+test("personal direct Scout recovery is generation-fenced and retains the exact unfinished work item",async()=>{
+  const crypto=require("node:crypto");
+  const {makeDurableWorkflowStage}=require("../control/durable-workflow-stage.js");
+  const {makeDurableAnalysisInput,executionRouteBindingForProfile}=require("../control/durable-workflow-input.js");
+  const route="a".repeat(64),revision="git_"+"b".repeat(64),runId="run_fixture";
+  const input=makeDurableAnalysisInput({runId,rawRequest:"trace existing source",executionProfile:"PERSONAL_DEVELOPMENT",
+    executionRouteBinding:executionRouteBindingForProfile("PERSONAL_DEVELOPMENT",route),researchRoles:["code_scout"],
+    chatOrigin:{chat_id:"00000000-0000-4000-8000-000000000001",turn_id:"00000000-0000-4000-8000-000000000002"},commandMode:"QWEN_ONLY"});
+  const failure=makeDurableWorkflowStage({runId,key:"last_execution_failure",payload:{code:"NO_SEMANTIC_PROGRESS",role:"code_scout"}});
+  const binding="c".repeat(64),workKey="role_limit_"+binding.slice(0,40);
+  const stage=makeDurableWorkflowStage({runId,key:workKey,payload:{binding,reason:"OUTPUT_LIMIT",state:{observations:[]},tool_recovery_exhausted:true}});
+  const itemKey=JSON.stringify([runId,"code_scout",workKey]);
+  const hash=crypto.createHash("sha256").update(itemKey).digest("hex");
+  const ref="durable/work-item/"+runId+"/"+hash+"/000004.json";
+  const item={schema:"role-work-item-continuation/v1",key:itemKey,input_binding:"d".repeat(64),revision:4,steps:4,status:"CONTINUE",
+    progress:{scout_recovery:{binding:"e".repeat(64),cursor:0,offset:0,page_budget:9000,findings:[],pending:[{}],synthesis:[]}}};
+  const refs={analysis_input:input.path,last_execution_failure:failure.path,[workKey]:stage.path,["role_work_item_"+hash]:ref};
+  const manifest={cancellation:null,policy_refs:{},workflow_cursor:{step_id:"CODE_SCOUT",step_phase:"BLOCKED"},
+    workflow_input_refs:refs,snapshot_refs:{repository_snapshot_id:revision},role_execution_refs:{}};
+  let proposed=null,currentRevision=revision;
+  const authority={durableEnabled:()=>true,loadDurable:()=>({state:{job_status:"BLOCKED",generation:24,project_dir:"/repo"},manifest}),
+    readDurableRecord:p=>{if(p===ref)return item;for(const x of [input,failure,stage])if(x.path===p)return x.record;throw Error("UNEXPECTED_RECORD");},
+    bumpDurableEpoch:async p=>{proposed=p;throw Error("TEST_STOP_BEFORE_MUTATION");}};
+  const w=createWorkflow({authority,repoPolicy:{assertRepo:p=>p},repositorySnapshot:()=>currentRevision,
+    aiCore:{active_role_profile:"PERSONAL_DEVELOPMENT",local_role_route_binding:route,call:async()=>{throw Error("UNEXPECTED_MODEL");}}});
+  const request={runId,recovery:{expected_generation:24,expected_step:"CODE_SCOUT",failure_code:"NO_SEMANTIC_PROGRESS"}};
+  await assert.rejects(w.resumeAnalysis(request),/TEST_STOP_BEFORE_MUTATION/);
+  assert.equal(proposed.expectedGeneration,24);
+  assert.equal(proposed.manifestPatch.policy_refs.personal_scout_checkpoint_recovery.work_item_ref,ref);
+  assert.equal(proposed.manifestPatch.policy_refs.personal_scout_checkpoint_recovery.failure_ref,failure.path);
+  assert.equal(Object.hasOwn(proposed.manifestPatch,"workflow_input_refs"),false);
+  proposed=null;
+  currentRevision="git_"+"f".repeat(64);
+  await assert.rejects(w.resumeAnalysis(request),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
+  currentRevision=revision;
+  manifest.policy_refs.personal_scout_checkpoint_recovery={};
+  await assert.rejects(w.resumeAnalysis(request),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
+  delete manifest.policy_refs.personal_scout_checkpoint_recovery;
+  refs.chat_patch_intent="existing";
+  await assert.rejects(w.resumeAnalysis(request),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
+  delete refs.chat_patch_intent;
+  item.status="COMPLETE";
+  await assert.rejects(w.resumeAnalysis(request),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
+  assert.equal(proposed,null);
+});
