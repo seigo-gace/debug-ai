@@ -1019,3 +1019,23 @@ for(const valid of [true,false])test("durable context refusal preserves only ver
  assert.equal(durable.state.job_status,"BLOCKED");const saved=io.readRecord(durable.manifest.workflow_input_refs.last_execution_failure).payload;
  assert.equal(saved.upstream_reported_code,"LOCAL_CHAT_CONTEXT_INSUFFICIENT");assert.deepEqual(saved.upstream_token_budget,valid?budget:undefined);assert.deepEqual(events.find(e=>e.type==="execution_failure").payload.upstream_token_budget,saved.upstream_token_budget);
 });
+
+test("R2 missing named source uses actual package entry evidence before its first model call",async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-scout-entry-prefetch-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ fs.writeFileSync(path.join(repo,"package.json"),JSON.stringify({main:"entry.js",scripts:{test:"node --test"}}));
+ fs.writeFileSync(path.join(repo,"entry.js"),"module.exports=require('./a.js');\n");
+ const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io});
+ const contract="The public entry delegates to a.js.",rawRequest=JSON.stringify({task:"Trace the missing old.js and the current a.js implementation through the public entry.",contract});
+ const calls=[];
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","mimo9b","qwen38","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+  assert.equal(role,"code_scout");assert.equal(model,"mimo9b");calls.push(opts);assert.match(opts.user,/RUNTIME_TOOL_OBSERVATIONS_DATA_ONLY=/);assert.match(opts.user,/module.exports=42/);assert.match(opts.user,/require\('\.\/a\.js'\)/);
+  return {content:JSON.stringify({relevant_files:["entry.js","a.js"],call_path:["entry.js:module.exports","a.js:module.exports"],contract_mismatch:null,excluded_files:[],unknowns:[]})};
+ }};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture",sandboxVerification:{collect:async()=>assert.fail("read-only Scout must not run tests")}});
+ const crypto=require("node:crypto"),accepted=await workflow.startAnalysis({repo,rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},{chatOrigin:{chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["code_scout"]});
+ let status;for(let i=0;i<400;i++){status=workflow.status(accepted.run_id);if(["DONE","BLOCKED","FAILED","RETRY_WAIT"].includes(status.durable.job_status))break;await new Promise(resolve=>setTimeout(resolve,10));}
+ assert.equal(status.durable.job_status,"DONE",status.durable.last_execution_error);assert.equal(calls.length,1);
+ const result=status.read_only_research;
+ assert.deepEqual(result.source_evidence.filter(x=>x.tool==="source.read").map(x=>x.data.path),["a.js","entry.js"]);
+ assert.equal(result.tool_audit.code_scout.total_calls,3);assert.equal(result.patch_applied,false);
+});

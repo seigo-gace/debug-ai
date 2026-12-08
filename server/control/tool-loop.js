@@ -228,13 +228,17 @@ function initialScoutReadRequests(user,remaining,tools){
   const named=new Set(task.match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php)\b/g)||[]);
   const existing=new Set(scope.source_paths.filter(p=>typeof p==="string"));
   const paths=[...named].filter(p=>existing.has(p));
+  let locatedFallback=false;
   for(const record of Array.isArray(packet.evidence)?packet.evidence:[]){
     const payload=record?.payload,v=payload?.value;
     if(payload?.kind!=="initial_named_source_fallback"||!Array.isArray(v?.missing_paths)||!v.missing_paths.some(p=>named.has(p)))continue;
     for(const p of [...(Array.isArray(v.package_entry_points)?v.package_entry_points:[]),...(Array.isArray(v.basename_candidates)?v.basename_candidates:[])]){
-      if(typeof p==="string"&&existing.has(p)&&!paths.includes(p))paths.push(p);
+      if(typeof p==="string"&&existing.has(p)){locatedFallback=true;if(!paths.includes(p))paths.push(p);}
     }
   }
+  // Ordinary direct and long-range source investigation keeps its existing
+  // acquisition/recovery route; accelerate only a verified missing-path fallback.
+  if(!locatedFallback)return [];
   const requests=paths.map(path=>({tool:"source.read",arguments:{path,max_chars:2400},reason:"Read already located source for the explicit task"}));
   // Search references to a missing explicitly named file, not the whole
   // repository for an unrelated symbol. The search receipt never proves absence.
