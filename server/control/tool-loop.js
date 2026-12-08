@@ -391,16 +391,25 @@ function scoutExplicitSymbolRequests(user,observations,seen,remaining,tools){
   // Do not repeat an already attempted search, including failed observations.
   const searches=symbols.map(query=>({tool:"source.search",arguments:{query,limit:20,max_files:1000},reason:"Locate explicitly requested code identifier"})).filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))&&!records.some(x=>x.tool==="source.search"&&x.integrity?.search_coverage?.query===r.arguments.query.toLowerCase()));
   if(searches.length)return searches.slice(0,capacity);
-  const hits=records.filter(r=>r.tool==="source.search"&&symbols.some(s=>s.toLowerCase()===r.integrity?.search_coverage?.query)).flatMap(r=>Array.isArray(r.data)?r.data:[]);
+  const hits=records.filter(r=>r.tool==="source.search"&&Array.isArray(r.data)).flatMap(r=>{
+    const symbol=symbols.find(s=>s.toLowerCase()===r.integrity?.search_coverage?.query);
+    return symbol?r.data.map(h=>({...h,symbol})):[];
+  });
   // Prefer implementation candidates, but do not exclude tests/docs from the
   // search evidence or from the model's subsequent investigation.
   const rank=h=>/(^|\/)(tests?|__tests__|docs?|fixtures?)(\/|$)|\.(test|spec)\.[^.]+$/.test(h.path)?1:0;
-  const candidates=hits.filter(h=>typeof h.path==="string"&&Number.isSafeInteger(h.match_offset_chars)&&h.match_offset_chars>=0&&symbols.some(s=>typeof h.excerpt==="string"&&h.excerpt.includes(s))).sort((a,b)=>rank(a)-rank(b));
-  const readPaths=new Set(records.filter(r=>r.tool==="source.read"&&typeof r.data?.content==="string").map(r=>r.data.path));
-  // A small initial workset, not a completeness constraint. The normal Scout
-  // can read more paths/pages and resolve all actual call edges.
-  const chosen=[...new Map(candidates.map(h=>[h.path,h])).values()].slice(0,3);
-  return chosen.filter(h=>!readPaths.has(h.path)).map(h=>({tool:"source.read",arguments:{path:h.path,offset_chars:Math.max(0,h.match_offset_chars-400),max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Inspect actual source around a verified search location"})).filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))).slice(0,Math.min(capacity,Math.floor((TOOL_OBSERVATION_MAX_CHARS-view.excerpt_chars)/TOOL_OBSERVATION_MAX_EXCERPT_CHARS)));
+  const candidates=hits.filter(h=>typeof h.path==="string"&&Number.isSafeInteger(h.match_offset_chars)&&h.match_offset_chars>=0&&typeof h.excerpt==="string"&&h.excerpt.includes(h.symbol)).sort((a,b)=>rank(a)-rank(b));
+  const reads=records.filter(r=>r.tool==="source.read"&&typeof r.data?.content==="string").map(r=>visibleSourceData(r.data));
+  // A previously read path is not proof of a different, unseen source span.
+  // Reuse only visible same-revision bytes at the actual search match.
+  const uncovered=candidates.filter(h=>!reads.some(p=>{
+    const offset=h.match_offset_chars-p.offset_chars;
+    return p.path===h.path&&p.sha256===h.sha256&&offset>=0&&offset+h.symbol.length<=p.content.length&&p.content.slice(offset,offset+h.symbol.length)===h.symbol;
+  }));
+  const requests=uncovered.map(h=>({tool:"source.read",arguments:{path:h.path,offset_chars:Math.max(0,h.match_offset_chars-400),max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Inspect actual source around a verified search location"}));
+  // Keep the existing bounded workset and deduplicate identical page requests,
+  // not different requested identifiers in the same file.
+  return [...new Map(requests.map(r=>[toolFingerprint(r.tool,r.arguments),r])).entries()].filter(([key])=>!seen.has(key)).map(([,r])=>r).slice(0,Math.min(capacity,Math.floor((TOOL_OBSERVATION_MAX_CHARS-view.excerpt_chars)/TOOL_OBSERVATION_MAX_EXCERPT_CHARS)));
 }
 
 // Like Scout's deterministic acquisition, read explicitly selected baseline

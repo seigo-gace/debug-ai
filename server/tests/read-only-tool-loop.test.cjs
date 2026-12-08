@@ -811,3 +811,29 @@ test("R2 explicit dependency trace reuses exact read and local dependency-map re
   assert.deepEqual(out.validated_output,answer);assert.equal(out.tool_loop.total_calls,3);
  }finally{f.cleanup();}
 });
+
+test("R2 explicit identifiers in separate spans of one file both receive source reads",async()=>{
+ const f=fixture();try{
+  const source="function firstReviewPolicy(){return 1;}\n"+"// padding\n".repeat(400)+"function secondReviewPolicy(){return 2;}\nmodule.exports={firstReviewPolicy,secondReviewPolicy};";
+  fs.writeFileSync(path.join(f.repo,"a.js"),source);
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const tools=[],original=runtime.execute;
+  const wrapped={...runtime,execute:async args=>{tools.push(args);return original(args);}};
+  const answer={relevant_files:["a.js"],call_path:["a.js:firstReviewPolicy","a.js:secondReviewPolicy"],contract_mismatch:null,excluded_files:[],unknowns:[]};
+  let calls=0;
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{
+   calls++;assert.match(opts.user,/function firstReviewPolicy/);assert.match(opts.user,/function secondReviewPolicy/);
+   const reads=tools.filter(t=>t.tool==="source.read");
+   assert.ok(reads.some(t=>t.arguments.offset_chars===0));
+   assert.ok(reads.some(t=>t.arguments.offset_chars>2400));
+   return {content:JSON.stringify(answer)};
+  }};
+  let state=null,out;
+  for(let window=0;window<3;window++){
+   try{out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:JSON.stringify({task:"Trace firstReviewPolicy and secondReviewPolicy"}),toolRuntime:wrapped,requireSourceRead:true,allowWindowContinuation:true,continuationState:state,durableHooks:{onRoundCommitted:()=>{}}});break;}
+   catch(e){assert.equal(e.code,"ROLE_TOOL_WINDOW_CONTINUE");state=e.roleContinuationState;}
+  }
+  assert.ok(out);assert.equal(calls,1);assert.deepEqual(out.validated_output,answer);
+  assert.equal(tools.filter(t=>t.tool==="source.read").length,2);
+ }finally{f.cleanup();}
+});
