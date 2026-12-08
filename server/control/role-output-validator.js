@@ -368,4 +368,31 @@ function assessReviewerEvidenceCoverage(review,records=[],toolEvidenceIds=[],too
   return {verdict,negative_basis_required:negative.required,negative_basis_consistency:negative.valid,required_evidence_ids:required,cited_evidence_ids:cited,missing_evidence_ids:missing,unknown_evidence_ids:unknown,deterministic_consistency:consistent,complete:["PASS","FAIL"].includes(verdict)&&scope.length>0&&missing.length===0&&unknown.length===0&&consistent&&negative.valid};
 }
 
-module.exports={reviewerNegativeBasis,REVIEW_NEGATIVE_COMPARISON_POLICY,assessReviewerEvidenceCoverage,ROLE_SEMANTIC_RULES,REVIEW_VERDICT,parseJsonContent,validateEvidenceBindings,validateRequiredRoleShape,evaluateRoleSemantics,attachSemanticShadow,getSemanticShadow,parseAndValidateRoleOutput,ROLE_PROGRESS_KINDS,createRoleProgressEvaluator};
+
+// User-facing review observations are owned by actual runtime receipts, not
+// generated prose. Preserve all raw claims for audit, and keep mixed source/
+// contract assessments separate from receipt-only factual narration.
+function reviewerReceiptReport(review,records=[]){
+  const {assertEvidenceRecord}=require("./evidence-registry.js");
+  for(const record of records)assertEvidenceRecord(record);
+  const checks=records.filter(r=>r.payload?.kind==="deterministic_sandbox_check");
+  const inventory=records.find(r=>r.payload?.kind==="test_inventory");
+  if(!inventory||!Array.isArray(inventory.payload.value?.checks))return null;
+  const receiptIds=new Set([...checks.map(r=>r.evidence_id),inventory.evidence_id]);
+  const scopeIds=new Set(records.filter(r=>r.payload?.kind==="file_change_scope").map(r=>r.evidence_id));
+  const assessment=[],receiptNarration=[];
+  for(const claim of array(review?.claims)){
+    const refs=[...array(claim.evidence_refs),...array(claim.counter_evidence_refs)];
+    const onlyReceipt=claim.type==="FACT"&&!claim.comparison&&refs.some(id=>receiptIds.has(id))&&refs.every(id=>receiptIds.has(id)||scopeIds.has(id));
+    (onlyReceipt?receiptNarration:assessment).push(claim);
+  }
+  const inv=inventory.payload.value;
+  return {schema:"debugai.reviewer-receipt-report/v1",authority:"REGISTERED_RUNTIME_RECEIPTS",
+    model_verdict:review?.verdict??null,model_decision:review?.decision??null,
+    observations:checks.map(r=>({evidence_id:r.evidence_id,check_type:r.payload.check_type??null,name:r.payload.name??null,command:r.payload.command??null,configured:r.payload.configured===true,executed:r.payload.executed===true,status:r.payload.status??null,exit_code:r.payload.exit_code??r.payload.code??null,timed_out:r.payload.timed_out===true})),
+    inventory:{evidence_id:inventory.evidence_id,verification_status:inv.verification_status??null,executed_check_count:inv.executed_check_count??null,checks:inv.checks.map(c=>({name:c.name,configured:c.configured===true,command:c.command??null}))},
+    model_assessment:{authority:"MODEL_ASSESSMENT_NOT_RUNTIME_OBSERVATION",claims:assessment},
+    model_receipt_narration:{authority:"UNVERIFIED_MODEL_NARRATION_NOT_RUNTIME_FACT",claims:receiptNarration}};
+}
+
+module.exports={reviewerReceiptReport,reviewerNegativeBasis,REVIEW_NEGATIVE_COMPARISON_POLICY,assessReviewerEvidenceCoverage,ROLE_SEMANTIC_RULES,REVIEW_VERDICT,parseJsonContent,validateEvidenceBindings,validateRequiredRoleShape,evaluateRoleSemantics,attachSemanticShadow,getSemanticShadow,parseAndValidateRoleOutput,ROLE_PROGRESS_KINDS,createRoleProgressEvaluator};

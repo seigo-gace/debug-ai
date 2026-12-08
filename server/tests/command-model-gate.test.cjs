@@ -476,3 +476,16 @@ test("focused citation grammar requires the actual missing and distinct admitted
  assert.ok(variants.some(x=>x.properties.verdict.enum.includes("INSUFFICIENT_EVIDENCE")&&x.properties.verdict.enum.includes("FAIL")));
  assert.throws(()=>personalReviewerResponseFormat(true,true,[source,check],true,{evidence_id:target,verdict:"PASS"}),/COMMAND_GATE_REVIEW_CITATION_TARGET_INVALID/);
 });
+
+test("Scout recovery page completes only its assigned evidence window and keeps a real blocked outcome",()=>{
+ const {scoutWorkItemResponseFormat}=require("../adapters/command-model-gate.js");
+ const {compileInvocation,WORK_ITEM_ENVELOPE}=require("../control/invocation-compiler.js");
+ const regular=scoutWorkItemResponseFormat().schema.oneOf,focused=scoutWorkItemResponseFormat(true).schema.oneOf;
+ assert.deepEqual(regular.map(x=>x.properties.status.enum[0]),["CONTINUE","COMPLETE","BLOCKED"]);
+ assert.deepEqual(focused.map(x=>x.properties.status.enum[0]),["COMPLETE","BLOCKED"]);
+ assert.deepEqual(focused,regular.slice(1));
+ const invocation=compileInvocation("code_scout",{outputEnvelope:WORK_ITEM_ENVELOPE,scoutPageFinal:true});
+ assert.match(invocation.system,/COMPLETE is page-local, not whole-task acceptance/);
+ assert.doesNotMatch(invocation.system,/COMPLETE requires the entire canonical role output/);
+ assert.throws(()=>compileInvocation("researcher",{outputEnvelope:WORK_ITEM_ENVELOPE,scoutPageFinal:true}),/SCOUT_PAGE_PROTOCOL_INVALID/);
+});

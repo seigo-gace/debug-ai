@@ -67,7 +67,7 @@ function makeScoutContinuationInvoke(callModel,ids){
     if(state.binding!==scope.binding||!Number.isSafeInteger(state.cursor)||state.cursor<0||state.cursor>scope.units.length||!Number.isSafeInteger(state.offset)||state.offset<0||!Array.isArray(state.findings)||!Array.isArray(state.pending)||!Array.isArray(state.synthesis)||!Number.isSafeInteger(state.page_budget)||state.page_budget<1||state.page_budget>9000)throw new ContinuationError("SCOUT_RECOVERY_CHECKPOINT_INVALID");
     const prior=state.findings.map(v=>canonical(v,ids)),pending=state.pending.map(v=>canonical(v,ids));
     const progress=(next,remaining)=>({status:"CONTINUE",progress:{evidence_refs:ids,remaining_work:remaining,scout_recovery:next}});
-    const invoke=async(data,policy)=>callModel({...prompt,system:prompt.system+"\n"+policy,user:JSON.stringify({original_requirement:scope.requirement,original_system:scope.system,registered_evidence_ids:ids,...data})},ctx);
+    const invoke=async(data,policy,pageFinal=false)=>callModel({...prompt,...(pageFinal?{scoutPageFinal:true}:{}),system:(pageFinal?"Role: code_scout. This is one exact, read-only evidence page. Runtime owns the whole-task continuation; the model only returns this page result or a real BLOCKED reason. Keep every material finding, exact source quote and evidence reference. No new tools or mutation.":prompt.system)+"\n"+policy,user:JSON.stringify({original_requirement:scope.requirement,original_system:scope.system,registered_evidence_ids:ids,...data})},ctx);
     const partOf=r=>r?.status==="COMPLETE"?canonical(r.result,ids):r?.status==="CONTINUE"?canonical(r.progress?.completed_result,ids):null;
     const advances=(part,previous)=>arrays.some(k=>{
       const seen=new Set(previous.flatMap(p=>(p[k]||[]).map(stableStringify)));
@@ -75,13 +75,13 @@ function makeScoutContinuationInvoke(callModel,ids){
     })||(part.contract_mismatch!=null&&!previous.some(p=>stableStringify(p.contract_mismatch)===stableStringify(part.contract_mismatch)));
     const noProgress=phase=>new ContinuationError("NO_SEMANTIC_PROGRESS","NO_SEMANTIC_PROGRESS:"+phase);
     async function invokeProgress(data,policy,previous,phase,partitionFirst=false){
-      let response=await invoke(data,policy);
+      let response=await invoke(data,policy,phase==="PAGE");
       if(response?.status!=="CONTINUE"||advances(partOf(response),previous))return response;
       // For a large stalled page, narrow the uncommitted byte range before
       // another expensive inference. Small pages retain the focused repair.
       if(partitionFirst)throw noProgress(phase);
       // Repair the same unfinished unit, not its evidence or its cursor.
-      response=await invoke({...data,progress_repair:{phase,reason:"The previous CONTINUE added no distinct material finding."}},policy+"\nSCOUT_PROGRESS_REPAIR: The previous CONTINUE made no material progress. Return COMPLETE only if this exact unit has actually been fully examined (an empty partial result is valid when nothing new is supported). Otherwise return a distinct evidence-backed finding or explicit BLOCKED with the reason. Do not repeat saved findings.");
+      response=await invoke({...data,progress_repair:{phase,reason:"The previous CONTINUE added no distinct material finding."}},policy+"\nSCOUT_PROGRESS_REPAIR: The previous CONTINUE made no material progress. Return COMPLETE only if this exact unit has actually been fully examined (an empty partial result is valid when nothing new is supported). Otherwise return a distinct evidence-backed finding or explicit BLOCKED with the reason. Do not repeat saved findings.",phase==="PAGE");
       if(response?.status==="CONTINUE"&&!advances(partOf(response),previous))throw noProgress(phase);
       return response;
     }
@@ -106,7 +106,7 @@ function makeScoutContinuationInvoke(callModel,ids){
         active=batch(size);
         try{
           response=await invokeProgress({evidence_pages:active.pages,previous_page_findings:pending,...(partitioned?{progress_repair:{phase:"PAGE",reason:"The previous larger uncommitted page stalled. Examine this smaller exact range; do not repeat saved findings."}}:{})},
-            "SCOUT_RECOVERY_PAGE: Inspect only these exact evidence pages for source paths, actual call edges, requirement comparison, exclusions and unknowns. COMPLETE.result is the canonical partial Code Scout result for these pages, not the entire task. Empty arrays and null mismatch are valid when unsupported here. For a longer result return CONTINUE.progress.completed_result with newly completed canonical findings, evidence_refs and remaining_work. Do not infer unseen bytes or repeat saved findings.",pending,"PAGE",active.pages.reduce((n,p)=>n+p.end_offset_chars-p.offset_chars,0)>4096);
+            "SCOUT_RECOVERY_PAGE: Inspect only these exact evidence pages for source paths, actual call edges, requirement comparison, exclusions and unknowns. COMPLETE.result is the canonical partial Code Scout result for these pages, not the entire task. Empty arrays and null mismatch are valid when unsupported here. Return COMPLETE for the assigned page only, with newly completed canonical findings; runtime advances the page cursor. If it cannot be examined, return BLOCKED with the concrete reason. Capacity errors are handled by runtime partitioning. Do not infer unseen bytes or repeat saved findings.",pending,"PAGE",active.pages.reduce((n,p)=>n+p.end_offset_chars-p.offset_chars,0)>4096);
           break;
         }catch(e){
           // A repeated CONTINUE or capacity boundary is a failure of the

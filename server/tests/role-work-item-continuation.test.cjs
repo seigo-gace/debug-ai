@@ -261,8 +261,8 @@ test("R2 recovery partitions the complete original evidence and synthesizes mode
  const invoke=makeScoutContinuationInvoke(async p=>{
   calls++;const input=JSON.parse(p.user);
   assert.equal(input.original_requirement.task,"Trace source");
-  if(input.evidence_pages){pages.push(...input.evidence_pages);return {status:"COMPLETE",result:canonical};}
-  assert.ok(input.findings.length);return {status:"COMPLETE",result:canonical};
+  if(input.evidence_pages){assert.equal(p.scoutPageFinal,true);assert.match(p.system,/one exact, read-only evidence page/);pages.push(...input.evidence_pages);return {status:"COMPLETE",result:canonical};}
+  assert.equal(p.scoutPageFinal,undefined);assert.ok(input.findings.length);return {status:"COMPLETE",result:canonical};
  },[]);
  let previousProgress={},result;
  for(let i=0;i<12;i++){result=await invoke(prompt,{previousProgress});if(result.status==="COMPLETE")break;previousProgress=result.progress;}
@@ -375,4 +375,33 @@ test("R2 actual failure shape: saved pending findings survive narrowing a stalle
  out=await invoke(prompt,{previousProgress:out.progress});assert.equal(out.status,"CONTINUE");assert.equal(out.progress.scout_recovery.offset,4500);assert.deepEqual(out.progress.scout_recovery.findings[0],finding);assert.equal(out.progress.scout_recovery.pending.length,0);assert.equal(calls,3,"one stalled large-page invocation then narrower range, not a duplicate expensive retry");
  for(let i=0;i<8&&out.status!=="COMPLETE";i++)out=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(out.progress))});
  assert.equal(out.status,"COMPLETE");assert.equal(finished.map(p=>p.content).join(""),JSON.stringify({content:"a".repeat(12000)}));assert.deepEqual(out.result,finding);
+});
+
+test("R7 reports the exact runtime syntax and unit observations separately from erroneous model inventory narration",()=>{
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const {reviewerReceiptReport,assessReviewerEvidenceCoverage}=require("../control/role-output-validator.js");
+ const records=registerEvidenceList("LOCAL_RUNTIME",[
+  {kind:"file_change_scope",value:{task:"Return last item, undefined for empty array"}},
+  {kind:"isolated_candidate_change",value:{diff:"-a[a.length]\n+a[a.length-1]"}},
+  {kind:"deterministic_sandbox_check",check_type:"SYNTAX",name:"sandbox:node --check src/index.cjs",configured:true,executed:true,status:"PASS",exit_code:0,timed_out:false},
+  {kind:"deterministic_sandbox_check",check_type:"UNIT",name:"sandbox:test",configured:true,executed:true,status:"PASS",exit_code:0,timed_out:false},
+  {kind:"test_inventory",value:{verification_status:"FINAL_VALID",executed_check_count:2,checks:[{name:"lint",configured:false,command:null},{name:"test",configured:true,command:"node reproduce.cjs && node holdout.cjs"}]}}
+ ]);
+ const [req,src,syntax,unit,inv]=records.map(r=>r.evidence_id);
+ const review={verdict:"PASS",decision:"DONE",claims:[
+  {type:"INFERENCE",statement:"The candidate returns the requested last element.",evidence_refs:[req,src]},
+  {type:"FACT",statement:"Syntax passed.",evidence_refs:[req,syntax]},
+  {type:"FACT",statement:"The unit test passed.",evidence_refs:[req,unit]},
+  {type:"FACT",statement:"The test inventory shows 2 checks were executed (lint and test).",evidence_refs:[req,inv]}
+ ]};
+ const original=JSON.stringify(review),report=reviewerReceiptReport(review,records);
+ assert.deepEqual(report.observations.map(x=>x.check_type),["SYNTAX","UNIT"]);
+ assert.equal(report.inventory.checks.find(x=>x.name==="lint").configured,false);
+ assert.equal(report.model_receipt_narration.authority,"UNVERIFIED_MODEL_NARRATION_NOT_RUNTIME_FACT");
+ assert.equal(report.model_receipt_narration.claims.length,3);
+ assert.deepEqual(report.model_assessment.claims,[review.claims[0]]);
+ assert.equal(JSON.stringify(review),original);
+ assert.equal(assessReviewerEvidenceCoverage(review,records).complete,true);
+ const bad=structuredClone(records);bad[4].payload.value.checks[0].configured=true;
+ assert.throws(()=>reviewerReceiptReport(review,bad));
 });
