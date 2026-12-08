@@ -570,3 +570,17 @@ test("R7 citation-only repair preserves model-authored findings and adds only ac
   assert.equal(n,2);assert.deepEqual(out.validated_output.claims,[finding,supplement]);assert.equal(assessReviewerEvidenceCoverage(out.validated_output,records).complete,true);assert.equal(out.tool_loop.total_calls,0);
  }finally{f.cleanup();}
 });
+
+
+test("personal reviewer sends evidence-based positive verdict policy only when actual check basis forbids it",async()=>{
+ const f=fixture();try{
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const {registerEvidenceList,evidenceIds}=require("../control/evidence-registry.js");
+  for(const [mode,status,count,check,blocked] of [["TEST_REQUIRED","NOT_REQUESTED",0,null,true],["TEST_REQUIRED","FINAL_VALID",1,"FAIL",true],["TEST_REQUIRED","FINAL_VALID",1,"PASS",false],["SOURCE_ONLY","NOT_REQUESTED",0,null,false]]){
+   const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"file_change_scope",value:{task:"inspect source",review_mode:mode}},{kind:"test_inventory",value:{review_mode:mode,verification_status:status,executed_check_count:count}},...(check?[{kind:"deterministic_sandbox_check",name:"sandbox:test",status:check}]:[])]),ids=evidenceIds(records);
+   const verdict=blocked?"INSUFFICIENT_EVIDENCE":"PASS",calls=[],aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{calls.push(opts);return {content:JSON.stringify({verdict,decision:"DONE",claims:[{type:"FACT",statement:"Inspected registered scope and recorded check basis",evidence_refs:ids}]})};}};
+   const out=await runRoleWithReadOnlyTools({aiCore,role:"local_reviewer",user:JSON.stringify({verification_evidence:records}),toolRuntime:runtime,baseEvidenceIds:ids,registeredEvidence:records,strictEvidenceRefs:true,maxToolRounds:1});
+   assert.equal(calls.length,1);assert.equal(calls[0].reviewPositiveAllowed,blocked?false:undefined);assert.equal(out.validated_output.verdict,verdict);
+  }
+ }finally{f.cleanup();}
+});

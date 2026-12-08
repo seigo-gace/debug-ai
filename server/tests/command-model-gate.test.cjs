@@ -391,3 +391,13 @@ test("personal role admission uses the existing separate queue allowance without
  let n=0;await assert.rejects(()=>executeCommandModel({model,spec,options:{...options,dataClass:"LOCAL_ONLY",deadlineAt:Date.now()+1300},apiKey:"fixture",timeoutMs:1300,externalQualification:false,gateAdmissionBudgetMs:1800,fetchImpl:async(_,o)=>{if(o.method==="GET")return identity(id);n++;return json(body,429);}}),e=>e.code==="COMMAND_GATE_INFERENCE_HTTP");assert.equal(n,1);
  }
 });
+
+
+test("personal Reviewer schema removes only unsupported positive verdicts and preserves tool acquisition",()=>{
+ const {personalReviewerResponseFormat}=require("../adapters/command-model-gate.js");
+ const normal=personalReviewerResponseFormat(false,false).schema,final=personalReviewerResponseFormat(true,false).schema,unrestricted=personalReviewerResponseFormat(true).schema;
+ assert.deepEqual(normal.anyOf[0],final);assert.deepEqual(normal.anyOf[1],personalReviewerResponseFormat().schema.anyOf[1]);
+ assert.deepEqual(final.properties.verdict.enum,["FAIL","UNKNOWN","INSUFFICIENT_EVIDENCE","BLOCKED","REJECTED"]);
+ assert.ok(unrestricted.properties.verdict.enum.includes("PASS"));
+ assert.deepEqual(final.properties.claims,unrestricted.properties.claims);assert.deepEqual(final.properties.decision,unrestricted.properties.decision);
+});

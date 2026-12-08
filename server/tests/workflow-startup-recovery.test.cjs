@@ -959,12 +959,15 @@ test("R2 retains unresolved proof diagnostics across committed tool progress and
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-scout-proof-interrupt-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  fs.writeFileSync(path.join(repo,"b.js"),"module.exports=require('./a.js');\n");
  const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io});
- const value={relevant_files:["b.js","a.js"],call_path:["b.js:module.exports","a.js:module.exports"],contract_mismatch:null,excluded_files:[],unknowns:[]};let calls=0,interrupted=false;
+ const value={relevant_files:["b.js","a.js"],call_path:["b.js:module.exports","a.js:module.exports"],contract_mismatch:null,excluded_files:[],unknowns:[]};let calls=0,recovered=0,interrupted=false;
  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","mimo9b","qwen38","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
   assert.equal(role,"code_scout");assert.equal(model,"mimo9b");calls++;
-  if(calls===1)return {content:JSON.stringify(value)};
-  assert.match(opts.system,/SCOUT_PROOF_RECOVERY_DATA_ONLY=/);
-  if(calls===2)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"b.js"}},{tool:"source.read",arguments:{path:"a.js"}}]})};
+  if(!opts.system.includes("SCOUT_PROOF_RECOVERY_DATA_ONLY=")){
+   assert.equal(interrupted,false,"retry must retain the exact proof diagnostic");
+   return {content:JSON.stringify(value)};
+  }
+  recovered++;
+  if(recovered===1)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"b.js"}},{tool:"source.read",arguments:{path:"a.js"}}]})};
   assert.match(opts.system,/MISSING_SOURCE_READ/);assert.match(opts.user,/module.exports=42/);
   if(!interrupted){interrupted=true;throw Object.assign(Error("AI_CORE_TIMEOUT"),{code:"AI_CORE_TIMEOUT"});}
   return {content:JSON.stringify(value)};
