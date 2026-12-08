@@ -104,13 +104,13 @@ const SCOUT_ACQUIRE_ENVELOPE="PERSONAL_SCOUT_ACQUIRE_V1";
 // Existing status protocol, expressed with llama.cpp's public JSON Schema
 // grammar conversion. Result/progress contents remain role-owned and open;
 // generation constraints never replace the evidence/completion validators.
-function workItemResponseFormat(){
+function workItemResponseFormat({progress={type:"object",additionalProperties:true},result={type:"object",additionalProperties:true}}={}){
   const {STATUS}=require("./role-work-item/continuation.js");
   const variant=(status,key,shape)=>({type:"object",properties:{status:{type:"string",enum:[status]},[key]:shape},
     required:["status",key],additionalProperties:false});
   return {type:"json_object",schema:{oneOf:[
-    variant(STATUS.CONTINUE,"progress",{type:"object",additionalProperties:true}),
-    variant(STATUS.COMPLETE,"result",{type:"object",additionalProperties:true}),
+    variant(STATUS.CONTINUE,"progress",progress),
+    variant(STATUS.COMPLETE,"result",result),
     variant(STATUS.BLOCKED,"reason",{type:"string"})
   ]}};
 }

@@ -401,3 +401,17 @@ test("personal Reviewer schema removes only unsupported positive verdicts and pr
  assert.ok(unrestricted.properties.verdict.enum.includes("PASS"));
  assert.deepEqual(final.properties.claims,unrestricted.properties.claims);assert.deepEqual(final.properties.decision,unrestricted.properties.decision);
 });
+
+test("personal reviewer grammar binds only admitted evidence in direct and continued reviews",()=>{
+ const {personalReviewerResponseFormat,reviewerWorkItemResponseFormat}=require("../adapters/command-model-gate.js");
+ const ids=["EVI_"+"a".repeat(24),"TRE_"+"b".repeat(24)];
+ const final=personalReviewerResponseFormat(true,true,ids).schema;
+ const claim=final.properties.claims.items.properties;
+ assert.deepEqual(claim.evidence_refs.items.enum,ids);assert.deepEqual(claim.counter_evidence_refs.items.enum,ids);
+ const variants=reviewerWorkItemResponseFormat(ids).schema.oneOf;
+ assert.deepEqual(variants[0].properties.progress.properties.completed_claims.items.properties.evidence_refs.items.enum,ids);
+ assert.deepEqual(variants[0].properties.progress.properties.evidence_refs.items.enum,ids);
+ assert.deepEqual(variants[1].properties.result.properties.claims.items.properties.counter_evidence_refs.items.enum,ids);
+ assert.equal(personalReviewerResponseFormat(true,true,[]).schema.properties.claims.items.properties.evidence_refs.maxItems,0);
+ assert.equal(personalReviewerResponseFormat(true).schema.properties.claims.items.properties.evidence_refs.items.enum,undefined);
+});

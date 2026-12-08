@@ -182,7 +182,7 @@ test("mixed admitted verification records and tool results survive context refus
  const tool=makeToolResult("source.read",{path:"a.js",text:"x".repeat(6200)}),ids=[base.evidence_id,tool.evidence_id];
  const error={schema:"debugai.tool-result/v1",status:"ERROR",error_code:"SOURCE_READ_FAILED"};
  const observations=[{round:1,results:[{request:{tool:"source.read",reason:"inspect"},result:tool,reused:false,effect_id:null,work_unit_id:null},{request:{tool:"source.read",reason:"missing"},result:error}]}];
- const prompt={system:"review",user:JSON.stringify({task:{original_system:"Review exact evidence",original_user:{requirement_input:{raw_request:"keep contract"},verification_evidence:{registered_evidence_refs:[ids[0]]}},completed_tool_observations:observations,registered_tool_evidence:[tool],continuation_instruction:"continue"},registered_evidence:[view],registered_evidence_ids:ids})};
+ const prompt={system:"review",user:JSON.stringify({task:{original_system:"Review exact evidence",original_user:{requirement_input:{raw_request:"keep contract"},verification_evidence:{registered_evidence_refs:[ids[0]]}},completed_tool_observations:observations,registered_tool_evidence:[{completed_observation_evidence_ref:tool.evidence_id}],continuation_instruction:"continue"},registered_evidence:[view],registered_evidence_ids:ids})};
  const capacity=()=>Object.assign(Error("context"),{code:"AI_CORE_HTTP",meta:{status:422,dispatch_mode:"model_gates",upstream_reported_code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT",upstream_token_budget:{context_tokens:4096,input_tokens:4000,requested_max_tokens:1024,effective_max_tokens:0}}});
  const limit=()=>Object.assign(Error("limit"),{code:"AI_CORE_OUTPUT_TRUNCATED"});
  const pages=[];let calls=0;
