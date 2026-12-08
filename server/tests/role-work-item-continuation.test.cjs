@@ -405,3 +405,23 @@ test("R7 reports the exact runtime syntax and unit observations separately from 
  const bad=structuredClone(records);bad[4].payload.value.checks[0].configured=true;
  assert.throws(()=>reviewerReceiptReport(review,bad));
 });
+
+test("R2 narrows a stalled multi-finding synthesis group and keeps all committed source findings",async()=>{
+ const {makeScoutContinuationInvoke}=require("../control/role-work-item/adapters/code-scout-work-item-adapter.js");
+ const empty={relevant_files:[],call_path:[],excluded_files:[],unknowns:[],contract_mismatch:null,claims:[]};
+ const prompt={system:"Continue",user:JSON.stringify({task:{original_system:"Read source",original_user:JSON.stringify({task:"Trace source",evidence:[{content:"a".repeat(35000)}]}),completed_tool_observations:[],registered_tool_evidence:[]},registered_evidence:[]})};
+ let pages=0,full=0,stalled=0;const completed=[];
+ const invoke=makeScoutContinuationInvoke(async p=>{
+  const input=JSON.parse(p.user);
+  if(input.evidence_pages)return {status:"COMPLETE",result:{...empty,relevant_files:["file"+(++pages)+".js"]}};
+  if(input.findings){full++;throw Object.assign(Error("Output limit"),{code:"AI_CORE_OUTPUT_TRUNCATED"});}
+  const r=input.synthesis_range;
+  if(r.end-r.start>1){stalled++;return {status:"CONTINUE",progress:{completed_result:empty}};}
+  completed.push(r.start);
+  return {status:"COMPLETE",result:{...empty,relevant_files:[...(input.previous_synthesis?.relevant_files||[]),...input.findings_to_incorporate.flatMap(x=>x.relevant_files)]}};
+ },[]);
+ let out=await invoke(prompt,{previousProgress:{}});
+ for(let i=0;i<15&&out.status==="CONTINUE";i++)out=await invoke(prompt,{previousProgress:out.progress});
+ assert.equal(out.status,"COMPLETE");assert.equal(full,1);assert.equal(pages,4);assert.equal(stalled,1);
+ assert.deepEqual(completed,[0,1,2,3]);assert.deepEqual(out.result.relevant_files,["file1.js","file2.js","file3.js","file4.js"]);
+});

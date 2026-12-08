@@ -156,9 +156,14 @@ function makeScoutContinuationInvoke(callModel,ids){
     while(true){
       groupEnd=Math.min(units.length,fold.cursor+size);
       try{
-        response=await invokeProgress({synthesis_range:{start:fold.cursor,end:groupEnd,total:units.length},previous_synthesis:carry,completed_synthesis:partial,findings_to_incorporate:units.slice(fold.cursor,groupEnd)},foldPolicy,partial,"SYNTHESIS_GROUP");
+        response=await invokeProgress({synthesis_range:{start:fold.cursor,end:groupEnd,total:units.length},previous_synthesis:carry,completed_synthesis:partial,findings_to_incorporate:units.slice(fold.cursor,groupEnd)},foldPolicy,partial,"SYNTHESIS_GROUP",groupEnd-fold.cursor>1);
         break;
-      }catch(e){if(!capacity(e)||size<=1||groupEnd-fold.cursor<=1)throw e;size=Math.max(1,Math.floor(size/2));}
+      }catch(e){
+        const stalled=e?.code==="NO_SEMANTIC_PROGRESS"&&e.message==="NO_SEMANTIC_PROGRESS:SYNTHESIS_GROUP";
+        if((!capacity(e)&&!stalled)||size<=1||groupEnd-fold.cursor<=1)throw e;
+        // Reduce only the unfinished synthesis group; carry and saved findings stay bound.
+        size=Math.max(1,Math.floor((groupEnd-fold.cursor)/2));
+      }
     }
     const part=partOf(response);if(!part)return response;
     if(response.status==="CONTINUE")return progress({...state,synthesis_fold:{...fold,batch_size:size,pending:unique([...partial,part])}},"Continue current synthesis group");
