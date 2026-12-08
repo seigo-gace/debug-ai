@@ -11,15 +11,22 @@ const {PERSONAL_PLAN_ENVELOPE,personalPlanResponseFormat}=require("../command-mo
 const PERSONAL_FINAL_CODE_SCOUT="PERSONAL_FINAL_CODE_SCOUT_V1";
 const PERSONAL_REVIEWER="PERSONAL_REVIEWER_V1",PERSONAL_FINAL_REVIEWER="PERSONAL_FINAL_REVIEWER_V1";
 function personalToolRequestSchema(){const str={type:"string"};return {type:"object",properties:{tool_requests:{type:"array",items:{type:"object",properties:{tool:str,arguments:{type:"object",additionalProperties:true},reason:str},required:["tool","arguments","reason"],additionalProperties:false},minItems:1}},required:["tool_requests"],additionalProperties:false};}
-function personalReviewerResponseFormat(finalOnly=false,positiveAllowed=true,evidenceIds=null){
+function reviewerResultVariants(positiveAllowed=true,evidenceIds=null,additionalProperties=false){
  const str={type:"string"},strings=evidenceIds===null?{type:"array",items:str}:evidenceIds.length?{type:"array",items:{type:"string",enum:[...new Set(evidenceIds)]}}:{type:"array",items:str,maxItems:0};
- const result={type:"object",properties:{verdict:{type:"string",enum:positiveAllowed?["PASS","FAIL","UNKNOWN","INSUFFICIENT_EVIDENCE","BLOCKED","APPROVED","REJECTED","ACCEPTED"]:["FAIL","UNKNOWN","INSUFFICIENT_EVIDENCE","BLOCKED","REJECTED"]},decision:{type:"string",enum:["CONTINUE","HANDOFF","INSUFFICIENT_EVIDENCE","BLOCKED","DONE"]},claims:{type:"array",items:{type:"object",properties:{type:{type:"string",enum:["FACT","INFERENCE","HYPOTHESIS","UNKNOWN","REJECTED"]},statement:str,evidence_refs:strings,counter_evidence_refs:strings,falsification_condition:str},required:["type","statement"],additionalProperties:true}}},required:["verdict","decision","claims"],additionalProperties:false};
- const tool=personalToolRequestSchema();
- return {type:"json_object",schema:finalOnly?result:{anyOf:[result,tool]}};
+ const result={type:"object",properties:{verdict:{type:"string",enum:["FAIL","UNKNOWN","INSUFFICIENT_EVIDENCE","BLOCKED","REJECTED"]},decision:{type:"string",enum:["CONTINUE","HANDOFF","INSUFFICIENT_EVIDENCE","BLOCKED","DONE"]},claims:{type:"array",items:{type:"object",properties:{type:{type:"string",enum:["FACT","INFERENCE","HYPOTHESIS","UNKNOWN","REJECTED"]},statement:str,evidence_refs:strings,counter_evidence_refs:strings,falsification_condition:str},required:["type","statement"],additionalProperties:true}}},required:["verdict","decision","claims"],additionalProperties};
+ // Use the existing structured-output grammar to prevent exactly the
+ // verdict/decision conflict already rejected by validateRequiredRoleShape.
+ const positive={...result,properties:{...result.properties,verdict:{type:"string",enum:["PASS","APPROVED","ACCEPTED"]},decision:{type:"string",enum:["DONE","HANDOFF"]}}};
+ return positiveAllowed?[result,positive]:[result];
+}
+function personalReviewerResponseFormat(finalOnly=false,positiveAllowed=true,evidenceIds=null){
+ const results=reviewerResultVariants(positiveAllowed,evidenceIds);
+ const variants=finalOnly?results:[...results,personalToolRequestSchema()];
+ return {type:"json_object",schema:variants.length===1?variants[0]:{anyOf:variants}};
 }
 function reviewerWorkItemResponseFormat(evidenceIds){
- const result=personalReviewerResponseFormat(true,true,evidenceIds).schema,claims=result.properties.claims;
- return workItemResponseFormat({result:{...result,additionalProperties:true},progress:{type:"object",properties:{completed_claims:claims,evidence_refs:claims.items.properties.evidence_refs,remaining_work:{type:"string"}},required:["completed_claims","evidence_refs","remaining_work"],additionalProperties:true}});
+ const results=reviewerResultVariants(true,evidenceIds,true),claims=results[0].properties.claims;
+ return workItemResponseFormat({result:{anyOf:results},progress:{type:"object",properties:{completed_claims:claims,evidence_refs:claims.items.properties.evidence_refs,remaining_work:{type:"string"}},required:["completed_claims","evidence_refs","remaining_work"],additionalProperties:true}});
 }
 function personalFinalCodeScoutResponseFormat(){
  const str={type:"string"},strings={type:"array",items:str};

@@ -350,15 +350,25 @@ test("personal Code Scout final grammar excludes further tool requests without d
 test("personal reviewer grammar permits evidence requests but final output retains all canonical claims",()=>{
  const {personalReviewerResponseFormat}=require("../adapters/command-model-gate.js");
  const normal=personalReviewerResponseFormat().schema,final=personalReviewerResponseFormat(true).schema;
- assert.equal(normal.anyOf.length,2);assert.deepEqual(normal.anyOf[0],final);
- assert.deepEqual(final.required,["verdict","decision","claims"]);assert.equal(final.additionalProperties,false);
- assert.equal(Object.hasOwn(final.properties,"tool_requests"),false);
- assert.ok(final.properties.claims.items.properties.evidence_refs);
- assert.ok(final.properties.claims.items.properties.counter_evidence_refs);
- assert.ok(final.properties.claims.items.properties.falsification_condition);
- assert.equal(Object.hasOwn(final.properties.claims,"maxItems"),false);
- assert.deepEqual(normal.anyOf[1].required,["tool_requests"]);
- assert.equal(normal.anyOf[1].properties.tool_requests.items.properties.arguments.additionalProperties,true);
+ assert.equal(normal.anyOf.length,3);assert.deepEqual(normal.anyOf.slice(0,2),final.anyOf);
+ for(const variant of final.anyOf){
+  assert.deepEqual(variant.required,["verdict","decision","claims"]);assert.equal(variant.additionalProperties,false);
+  assert.equal(Object.hasOwn(variant.properties,"tool_requests"),false);
+  assert.ok(variant.properties.claims.items.properties.evidence_refs);
+  assert.ok(variant.properties.claims.items.properties.counter_evidence_refs);
+  assert.ok(variant.properties.claims.items.properties.falsification_condition);
+  assert.equal(Object.hasOwn(variant.properties.claims,"maxItems"),false);
+ }
+ assert.deepEqual(normal.anyOf[2].required,["tool_requests"]);
+ assert.equal(normal.anyOf[2].properties.tool_requests.items.properties.arguments.additionalProperties,true);
+ const {validateRequiredRoleShape}=require("../control/role-output-validator.js");
+ for(const verdict of ["PASS","FAIL","UNKNOWN","INSUFFICIENT_EVIDENCE","BLOCKED","APPROVED","REJECTED","ACCEPTED"]){
+  for(const decision of ["CONTINUE","HANDOFF","INSUFFICIENT_EVIDENCE","BLOCKED","DONE"]){
+   const allowed=final.anyOf.some(v=>v.properties.verdict.enum.includes(verdict)&&v.properties.decision.enum.includes(decision));
+   let valid=true;try{validateRequiredRoleShape("local_reviewer",{verdict,decision,claims:[]});}catch{valid=false;}
+   assert.equal(allowed,valid,verdict+"/"+decision);
+  }
+ }
 });
 
 test("local command context refusal preserves only validated matching capacity for Reviewer continuation without transport replay",async()=>{
@@ -396,24 +406,30 @@ test("personal role admission uses the existing separate queue allowance without
 test("personal Reviewer schema removes only unsupported positive verdicts and preserves tool acquisition",()=>{
  const {personalReviewerResponseFormat}=require("../adapters/command-model-gate.js");
  const normal=personalReviewerResponseFormat(false,false).schema,final=personalReviewerResponseFormat(true,false).schema,unrestricted=personalReviewerResponseFormat(true).schema;
- assert.deepEqual(normal.anyOf[0],final);assert.deepEqual(normal.anyOf[1],personalReviewerResponseFormat().schema.anyOf[1]);
+ assert.deepEqual(normal.anyOf[0],final);assert.deepEqual(normal.anyOf[1],personalReviewerResponseFormat().schema.anyOf[2]);
  assert.deepEqual(final.properties.verdict.enum,["FAIL","UNKNOWN","INSUFFICIENT_EVIDENCE","BLOCKED","REJECTED"]);
- assert.ok(unrestricted.properties.verdict.enum.includes("PASS"));
- assert.deepEqual(final.properties.claims,unrestricted.properties.claims);assert.deepEqual(final.properties.decision,unrestricted.properties.decision);
+ assert.ok(unrestricted.anyOf[1].properties.verdict.enum.includes("PASS"));
+ assert.deepEqual(final,unrestricted.anyOf[0]);
 });
 
 test("personal reviewer grammar binds only admitted evidence in direct and continued reviews",()=>{
  const {personalReviewerResponseFormat,reviewerWorkItemResponseFormat}=require("../adapters/command-model-gate.js");
  const ids=["EVI_"+"a".repeat(24),"TRE_"+"b".repeat(24)];
  const final=personalReviewerResponseFormat(true,true,ids).schema;
- const claim=final.properties.claims.items.properties;
- assert.deepEqual(claim.evidence_refs.items.enum,ids);assert.deepEqual(claim.counter_evidence_refs.items.enum,ids);
+ for(const variant of final.anyOf){
+  const claim=variant.properties.claims.items.properties;
+  assert.deepEqual(claim.evidence_refs.items.enum,ids);assert.deepEqual(claim.counter_evidence_refs.items.enum,ids);
+ }
  const variants=reviewerWorkItemResponseFormat(ids).schema.oneOf;
  assert.deepEqual(variants[0].properties.progress.properties.completed_claims.items.properties.evidence_refs.items.enum,ids);
  assert.deepEqual(variants[0].properties.progress.properties.evidence_refs.items.enum,ids);
- assert.deepEqual(variants[1].properties.result.properties.claims.items.properties.counter_evidence_refs.items.enum,ids);
- assert.equal(personalReviewerResponseFormat(true,true,[]).schema.properties.claims.items.properties.evidence_refs.maxItems,0);
- assert.equal(personalReviewerResponseFormat(true).schema.properties.claims.items.properties.evidence_refs.items.enum,undefined);
+ for(const variant of variants[1].properties.result.anyOf){
+  assert.deepEqual(variant.properties.claims.items.properties.counter_evidence_refs.items.enum,ids);
+  const original=final.anyOf.find(v=>v.properties.verdict.enum.includes(variant.properties.verdict.enum[0]));
+  assert.deepEqual(variant,{...original,additionalProperties:true});
+ }
+ for(const variant of personalReviewerResponseFormat(true,true,[]).schema.anyOf)assert.equal(variant.properties.claims.items.properties.evidence_refs.maxItems,0);
+ for(const variant of personalReviewerResponseFormat(true).schema.anyOf)assert.equal(variant.properties.claims.items.properties.evidence_refs.items.enum,undefined);
 });
 
 test("local command gate retains actual provider timing and cache metrics even at output limit",async()=>{
