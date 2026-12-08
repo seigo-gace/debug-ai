@@ -865,8 +865,19 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(researchRoles?.length===1&&researchRoles[0]==="local_reviewer"){
       const revision=snapshotRepo(targetRepo),inputDigest=inputRecord.payload_digest;
       let stage=loadStageRef(runId,"read_only_verification_result");
-      if(stage){
-        if(stage.payload.repository_revision!==revision||stage.payload.input_digest!==inputDigest)throw new Error("READ_ONLY_VERIFICATION_BINDING_MISMATCH");
+      const loaded=authority.loadDurable(runId),pin=loaded.manifest.policy_refs?.personal_review_coverage_recovery;
+      if(stage&&pin&&stage.path===pin.prior_result_ref){
+        if(pin.repository_revision!==revision||pin.input_digest!==inputDigest||
+           loaded.manifest.workflow_input_refs?.read_only_verification_before_coverage_recovery!==stage.path||
+           loaded.manifest.workflow_input_refs?.read_only_verification_evidence!==pin.evidence_ref)
+          throw Error("PERSONAL_REVIEW_COVERAGE_BINDING_MISMATCH");
+        await setCursor(runId,WorkflowStepId.DETERMINISTIC_VERIFY,StepPhase.RUNNING,{stepInputRef:inputManifestRef});
+        const verification=await verifyReadOnly({repo:targetRepo,...parseDirectReviewRequest(rawRequest)},{boundRunId:runId,priorVerification:stage.payload.verification});
+        if(snapshotRepo(targetRepo)!==revision)throw Error("READ_ONLY_VERIFICATION_REPO_MISMATCH");
+        stage=await saveStage(runId,"read_only_verification_result",{schema:"debugai.chat-read-only-verification/v1",run_id:runId,input_digest:inputDigest,repository_revision:revision,mission_complete:false,verification,coverage_recovery_from:pin.prior_result_ref},WorkflowStepId.FINAL_ANALYSIS);
+      }else if(stage){
+        if(stage.payload.repository_revision!==revision||stage.payload.input_digest!==inputDigest||
+           pin&&stage.payload.coverage_recovery_from!==pin.prior_result_ref)throw new Error("READ_ONLY_VERIFICATION_BINDING_MISMATCH");
       }else{
         await setCursor(runId,WorkflowStepId.DETERMINISTIC_VERIFY,StepPhase.RUNNING,{stepInputRef:inputManifestRef});
         const verification=await verifyReadOnly({repo:targetRepo,...parseDirectReviewRequest(rawRequest)},{boundRunId:runId});
@@ -1318,6 +1329,39 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       if(!authority?.durableEnabled?.())throw new Error("BLOCKED_RECOVERY_DURABLE_REQUIRED");
       const loaded=authority.loadDurable(runId),cursor=loaded.manifest.workflow_cursor;
       if(loaded.manifest.cancellation!==null||loaded.state.job_status==="CANCELLED")throw new Error("RUN_CANCELLED");
+      // Re-arm a completed but unaccepted direct review only for an actual
+      // missing evidence citation. The original result and test receipt remain
+      // immutable; this is not permission to rerun the test or apply a patch.
+      if(recovery.failure_code==="PERSONAL_REVIEW_COVERAGE_INCOMPLETE"){
+        const refs=loaded.manifest.workflow_input_refs||{},policy=loaded.manifest.policy_refs||{};
+        if(loaded.state.job_status!=="DONE"||cursor.step_id!==WorkflowStepId.FINAL_ANALYSIS||cursor.step_phase!==StepPhase.DONE||
+           activeRuns.has(runId)||recovery.expected_step!==cursor.step_id||recovery.expected_generation!==loaded.state.generation||
+           policy.personal_review_coverage_recovery||policy.archive_receipt_ref||refs.chat_patch_intent||
+           refs.chat_patch_approval_intent||refs.development_graph_result||cursor.active_role_execution_id)
+          throw Error("PERSONAL_REVIEW_COVERAGE_STATE_MISMATCH");
+        const input=refs.analysis_input?loadDurableAnalysisInput({authority,recordPath:refs.analysis_input}):null;
+        const prior=loadStageRef(runId,"read_only_verification_result"),evidence=loadStageRef(runId,"read_only_verification_evidence");
+        if(!input||input.record.run_id!==runId||input.payload.execution_profile!=="PERSONAL_DEVELOPMENT"||
+           aiCore.active_role_profile!=="PERSONAL_DEVELOPMENT"||input.payload.research_roles?.length!==1||
+           input.payload.research_roles[0]!=="local_reviewer"||!input.payload.chat_origin||
+           input.payload.command_mode!=="QWEN_ONLY"||input.payload.failure!==null||!repoPolicy||
+           !prior||!evidence||prior.payload.run_id!==runId||prior.payload.input_digest!==input.record.payload_digest||
+           prior.payload.verification?.verification_id!==runId||prior.payload.verification?.repo!==loaded.state.project_dir||
+           cursor.step_result_ref!==prior.path||!reviewCitationGap(prior.payload.verification))
+          throw Error("PERSONAL_REVIEW_COVERAGE_EVIDENCE_DENIED");
+        assertExecutionRouteBinding(input.payload,aiCore.local_role_route_binding);
+        const revision=snapshotRepo(loaded.state.project_dir);
+        if(prior.payload.repository_revision!==revision||loaded.manifest.snapshot_refs?.repository_snapshot_id!==revision||
+           contentHash(evidence.payload.deterministic)!==contentHash(prior.payload.verification.deterministic_verification))
+          throw Error("PERSONAL_REVIEW_COVERAGE_BINDING_MISMATCH");
+        const pin={from_generation:loaded.state.generation,prior_result_ref:prior.path,evidence_ref:evidence.path,
+          repository_revision:revision,input_digest:input.record.payload_digest};
+        await authority.bumpDurableEpoch({runId,expectedGeneration:loaded.state.generation,
+          manifestPatch:{job:{status:"RUNNING"},workflow_input_refs:{read_only_verification_before_coverage_recovery:prior.path},
+            workflow_cursor:{step_phase:StepPhase.PENDING,step_result_ref:null},policy_refs:{personal_review_coverage_recovery:pin}},
+          runStatePatch:{job_status:"RUNNING"}});
+        return startAnalysis({runId});
+      }
       if(recovery.failure_code==="PERSONAL_LOCAL_REVIEW_NOT_DISPATCHED"){
         const refs=loaded.manifest.workflow_input_refs||{},policy=loaded.manifest.policy_refs||{};
         if(loaded.state.job_status!=="DONE"||cursor.step_id!==WorkflowStepId.FINAL_ANALYSIS||cursor.step_phase!==StepPhase.DONE||
@@ -2172,7 +2216,26 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(["PASS","APPROVED","ACCEPTED"].includes(local))return "PASS";
     return local==="INSUFFICIENT_EVIDENCE"?"INSUFFICIENT_EVIDENCE":"UNKNOWN";
   }
-  async function verifyReadOnly({repo,selectedPaths=[],changeScope=[],task="",candidateRef=null,reviewMode="TEST_REQUIRED"}={}, {boundRunId=null,reviewRunId=null}={}){
+  // Eligibility is derived from the existing verifier and immutable records,
+  // not from a model's request to retry or a case-specific expected verdict.
+  function reviewCitationGap(v){
+    if(v?.schema!=="debugai.verify-result/v1"||v.read_only!==true||v.patch_applied!==false||
+       v.invariants?.pass!==true||v.local_review_error!==null||
+       !v.local_review||!Array.isArray(v.review_evidence?.records)||
+       !Array.isArray(v.review_evidence?.tool_records)||v.review_evidence.coverage?.complete!==false||
+       !Array.isArray(v.review_evidence.coverage?.missing_source_paths)||v.review_evidence.coverage.missing_source_paths.length)
+      return null;
+    const records=validateEvidenceRecords(v.review_evidence.records),tools=canonicalToolEvidence(v.review_evidence.tool_records);
+    const ids=mergeEvidenceIds(evidenceIds(records),tools.map(x=>x.evidence_id));
+    const prior=parseAndValidateRoleOutput("local_reviewer",v.local_review,{availableEvidenceIds:ids,strictEvidenceRefs:true});
+    const coverage=assessReviewerEvidenceCoverage(prior,records,tools.map(x=>x.evidence_id),tools);
+    if(!["PASS","FAIL"].includes(coverage.verdict)||!coverage.deterministic_consistency||
+       !coverage.negative_basis_consistency||coverage.complete||coverage.unknown_evidence_ids.length||
+       !coverage.missing_evidence_ids.length||
+       contentHash(coverage.missing_evidence_ids)!==contentHash(v.review_evidence.coverage.missing_evidence_ids))return null;
+    return {records,tools,ids,prior,missing:coverage.missing_evidence_ids};
+  }
+  async function verifyReadOnly({repo,selectedPaths=[],changeScope=[],task="",candidateRef=null,reviewMode="TEST_REQUIRED"}={}, {boundRunId=null,reviewRunId=null,priorVerification=null}={}){
     if(boundRunId&&reviewRunId)throw new Error("VERIFICATION_REVIEW_BINDING_CONFLICT");
     const personalReview=aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
     if(!["TEST_REQUIRED","SOURCE_ONLY"].includes(reviewMode)||(reviewMode==="SOURCE_ONLY"&&!personalReview))throw new Error("PERSONAL_REVIEW_MODE_INVALID");
@@ -2234,6 +2297,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     let saved=boundRunId?loadStageRef(boundRunId,evidenceKey):null;
     const evidenceBinding=contentHash({treeBefore,task,selectedPaths,changeScope,inventory,...(sourceOnly?{review_mode:reviewMode}:{}),...(candidate?{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash}:{})});
     if(saved&&saved.payload.binding!==evidenceBinding)throw new Error("READ_ONLY_VERIFICATION_EVIDENCE_BINDING_MISMATCH");
+    if(priorVerification&&(!boundRunId||!saved))throw Error("PERSONAL_REVIEW_COVERAGE_EVIDENCE_MISSING");
     const deterministic=saved?saved.payload.deterministic:sourceOnly?{status:"NOT_REQUESTED",reason:"SOURCE_ONLY_REVIEW",checks:[],...(candidate?{patch_candidate_id:candidate.id,patch_candidate_hash:candidate.candidate_hash}:{})}:candidate?await sandboxVerification.collectCandidate(candidate):await sandboxVerification.collect(targetRepo);
     if(candidate&&(deterministic.patch_candidate_id!==candidate.id||deterministic.patch_candidate_hash!==candidate.candidate_hash))throw new Error("REVIEW_CANDIDATE_VERIFICATION_BINDING_MISMATCH");
     let invariants=checkSource();
@@ -2274,10 +2338,29 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     let local_review=null,local_review_error=null,observedTools=[];
     try{
       if(!invariants.pass)throw new Error("READ_ONLY_SOURCE_INVARIANT_FAILED");
-      const review=boundRunId?await callReadOnlyRole("local_reviewer",{system:prompt,user},makeReadOnlyToolRuntime(targetRepo,verificationId),{baseEvidenceIds:ids,registeredEvidence:records,runId:boundRunId}):
-        await getRoleModule("local_reviewer").execution.invokeReadOnly({aiCore:reviewBinding?observeAiCalls({aiCore,runId:verificationId,runtimeEvidence,onEvent:logRuntime}):aiCore,...(reviewBinding||{}),system:prompt,user:JSON.stringify({requirement_input:requirementInput,review_reference_index:reviewReferences,verification_evidence:records}),toolRuntime:makeReadOnlyToolRuntime(targetRepo,verificationId),baseEvidenceIds:ids,registeredEvidence:records,strictEvidenceRefs:true});
-      local_review=roleOutput(review,"local_reviewer");
-      observedTools=toolEvidenceRecords(review);
+      if(priorVerification){
+        const gap=reviewCitationGap(priorVerification);
+        if(!gap||priorVerification.verification_id!==boundRunId||priorVerification.repo!==targetRepo||
+           contentHash(gap.records)!==contentHash(records)||
+           contentHash(priorVerification.deterministic_verification)!==contentHash(deterministic))
+          throw Error("PERSONAL_REVIEW_COVERAGE_BINDING_MISMATCH");
+        // A new model-authored supplement, not automatic insertion of an ID.
+        // Only the missing citations are requested; full original receipts remain
+        // authoritative. No Tool or Sandbox execution, and no provider change.
+        local_review=gap.prior;observedTools=gap.tools;
+        const review=await callReadOnlyRole("local_reviewer",{
+          system:"Complete the unfinished evidence citations of the existing review. Independently compare the original requirement with the actual candidate/source and recorded checks. Return the canonical verdict, decision and only the new substantive claims needed to support the exact missing evidence IDs; cite actual requirement and implementation/check evidence together when comparing behavior. Do not repeat already recorded claims, invent a citation, infer an unexecuted check, or force PASS. If the prior verdict is unsupported, return the corrected verdict with full supported findings. No tools or mutation. JSON only.",
+          user:JSON.stringify({review_citation_recovery:{missing_evidence_ids:gap.missing,prior_verdict:gap.prior.verdict,prior_decision:gap.prior.decision,prior_claims_data_only:gap.prior.claims},requirement_input:requirementInput,verification_evidence:evidencePromptView(records),tool_evidence:gap.tools})
+        },null,{baseEvidenceIds:gap.ids,runId:boundRunId});
+        const supplied=roleOutput(review,"local_reviewer");
+        local_review=supplied.verdict===gap.prior.verdict&&supplied.decision===gap.prior.decision?
+          parseAndValidateRoleOutput("local_reviewer",{...supplied,claims:[...new Map([...gap.prior.claims,...supplied.claims].map(c=>[stableStringify(c),c])).values()]},{availableEvidenceIds:gap.ids,strictEvidenceRefs:true}):supplied;
+      }else{
+        const review=boundRunId?await callReadOnlyRole("local_reviewer",{system:prompt,user},makeReadOnlyToolRuntime(targetRepo,verificationId),{baseEvidenceIds:ids,registeredEvidence:records,runId:boundRunId}):
+          await getRoleModule("local_reviewer").execution.invokeReadOnly({aiCore:reviewBinding?observeAiCalls({aiCore,runId:verificationId,runtimeEvidence,onEvent:logRuntime}):aiCore,...(reviewBinding||{}),system:prompt,user:JSON.stringify({requirement_input:requirementInput,review_reference_index:reviewReferences,verification_evidence:records}),toolRuntime:makeReadOnlyToolRuntime(targetRepo,verificationId),baseEvidenceIds:ids,registeredEvidence:records,strictEvidenceRefs:true});
+        local_review=roleOutput(review,"local_reviewer");
+        observedTools=toolEvidenceRecords(review);
+      }
     }catch(error){
       if(boundRunId&&(isOutputLimit(error)||isRoleWorkItemPending(error?.code)))throw error;
       local_review_error=String(error?.code||error?.message||"LOCAL_REVIEW_UNAVAILABLE").split(":")[0];

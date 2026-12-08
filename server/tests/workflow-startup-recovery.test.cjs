@@ -1043,3 +1043,46 @@ test("R2 missing named source uses actual package entry evidence before its firs
  assert.deepEqual(result.source_evidence.filter(x=>x.tool==="source.read").map(x=>x.data.path),["a.js","entry.js"]);
  assert.equal(result.tool_audit.code_scout.total_calls,3);assert.equal(result.patch_applied,false);
 });
+
+
+test("direct reviewer recovers missing requirement citation on the same run without repeating actual checks",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{createPersonalDevelopmentApi}=require("../personal-development-api.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-review-citation-recovery-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+ initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ let checks=0,repairs=0,normalCalls=0;
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+  assert.equal(role,"local_reviewer");assert.equal(model,"qwen38");
+  const input=JSON.parse(opts.user.split("\n\nRUNTIME_")[0]);
+  const rec=input.verification_evidence;
+  const req=rec.find(r=>r.payload.kind==="file_change_scope"),src=rec.find(r=>r.payload.kind==="initial_source"),check=rec.find(r=>r.payload.kind==="deterministic_sandbox_check");
+  assert.ok(req&&src&&check);
+  if(input.review_citation_recovery){
+   repairs++;assert.deepEqual(input.review_citation_recovery.missing_evidence_ids,[req.evidence_id]);
+   assert.equal(input.review_citation_recovery.prior_verdict,"PASS");
+   return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"The requested export of 42 agrees with module.exports=42.",evidence_refs:[req.evidence_id,src.evidence_id]}]})};
+  }
+  normalCalls++;
+  return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"FACT",statement:"Recorded check completed.",evidence_refs:[check.evidence_id]},{type:"INFERENCE",statement:"The inspected source exports 42.",evidence_refs:[src.evidence_id]}]})};
+ }};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,sandboxVerification:{collect:async()=>{checks++;return{status:"FINAL_VALID",checks:[{kind:"deterministic_sandbox_check",check_type:"UNIT",status:"PASS",action:"package.test",pass:true,configured:true,executed:true,timed_out:false,exit_code:0,sandbox:{backend:"sidecar+landlock+seccomp"}}]};}}});
+ const api=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});
+ const req={request_id:randomUUID(),repo,request:JSON.stringify({task:"Verify that the module exports 42",paths:["a.js"]}),role:"local_reviewer"};
+ async function settled(){let out;for(let i=0;i<400;i++){out=await api.lookup(req);if(out.execution_finished===true)return out;await new Promise(r=>setTimeout(r,10));}assert.fail("review did not settle: "+JSON.stringify(out));}
+ await api.start(req);const before=await settled();const runId=before.run_id;
+ assert.equal(before.state,"READ_ONLY_INSUFFICIENT_EVIDENCE");assert.equal(checks,1);assert.equal(repairs,0);
+ const old=authority.loadDurable(runId),oldRef=old.manifest.workflow_input_refs.read_only_verification_result,oldResult=authority.readDurableRecord(oldRef);
+ const recovery={expected_generation:old.state.generation,expected_step:"FINAL_ANALYSIS",failure_code:"PERSONAL_REVIEW_COVERAGE_INCOMPLETE"};
+ await assert.rejects(workflow.resumeAnalysis({runId,recovery:{...recovery,expected_generation:old.state.generation-1}}),/PERSONAL_REVIEW_COVERAGE_STATE_MISMATCH/);
+ const accepted=await workflow.resumeAnalysis({runId,recovery});assert.equal(accepted.run_id,runId);
+ const after=await settled();assert.equal(after.run_id,runId);assert.equal(after.state,"READ_ONLY_VERIFICATION_PASSED");
+ assert.equal(after.run_status.read_only_verification.verification.review_evidence.coverage.complete,true);
+ assert.equal(after.run_status.read_only_verification.verification.local_review.claims.length,3);
+ assert.equal(checks,1);assert.equal(repairs,1);assert.ok(normalCalls>=1);
+ assert.deepEqual(authority.readDurableRecord(oldRef),oldResult);
+ const live=authority.loadDurable(runId);assert.equal(live.manifest.workflow_input_refs.read_only_verification_before_coverage_recovery,oldRef);
+ assert.notEqual(live.manifest.workflow_input_refs.read_only_verification_result,oldRef);
+ await assert.rejects(workflow.resumeAnalysis({runId,recovery:{...recovery,expected_generation:live.state.generation}}),/PERSONAL_REVIEW_COVERAGE_STATE_MISMATCH/);
+ assert.equal(fs.readFileSync(path.join(repo,"a.js"),"utf8"),"module.exports=42;\n");
+});
