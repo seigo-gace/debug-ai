@@ -307,7 +307,12 @@ function observedCheckOutcome(record,status,declared){
   const p=record.payload;
   if(p?.kind!=="deterministic_sandbox_check"||p.status!==status||p.configured===false||p.executed===false||p.timed_out===true)return false;
   if(declared&&p.executed!==true)return false;
-  if(Object.hasOwn(p,"code")&&(!Number.isInteger(p.code)||(status==="PASS"?p.code!==0:p.code===0)))return false;
+  // Both receipt spellings are in use; neither can contradict the observed outcome.
+  // Do not let a legacy code=0 hide a nonzero (or unavailable) actual exit_code.
+  for(const field of ["code","exit_code"]){
+    if(Object.hasOwn(p,field)&&(!Number.isInteger(p[field])||(status==="PASS"?p[field]!==0:p[field]===0)))return false;
+  }
+  if(Object.hasOwn(p,"code")&&Object.hasOwn(p,"exit_code")&&p.code!==p.exit_code)return false;
   return true;
 }
 function reviewerSourceQuoteMatches(ref,quote,records,toolEvidenceIds,toolResults){

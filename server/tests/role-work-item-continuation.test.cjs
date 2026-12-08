@@ -425,3 +425,30 @@ test("R2 narrows a stalled multi-finding synthesis group and keeps all committed
  assert.equal(out.status,"COMPLETE");assert.equal(full,1);assert.equal(pages,4);assert.equal(stalled,1);
  assert.deepEqual(completed,[0,1,2,3]);assert.deepEqual(out.result.relevant_files,["file1.js","file2.js","file3.js","file4.js"]);
 });
+
+
+test("R7 refuses contradictory or invalid actual exit codes in deterministic receipts",()=>{
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const {assessReviewerEvidenceCoverage}=require("../control/role-output-validator.js");
+ for(const [verdict,fields,expected] of [
+  ["PASS",{exit_code:0},true],
+  ["PASS",{exit_code:1},false],
+  ["PASS",{code:0,exit_code:1},false],
+  ["PASS",{code:0,exit_code:null},false],
+  ["PASS",{code:0,exit_code:0},true],
+  ["FAIL",{exit_code:1},true],
+  ["FAIL",{exit_code:0},false],
+  ["FAIL",{code:1,exit_code:0},false],
+  ["FAIL",{code:1,exit_code:2},false],
+  ["FAIL",{exit_code:null},false],
+  ["FAIL",{code:1,exit_code:1},true],
+ ]){
+  const records=registerEvidenceList("LOCAL_RUNTIME",[
+   {kind:"file_change_scope",value:{task:"Review exact requirement",review_mode:"TEST_REQUIRED"}},
+   {kind:"test_inventory",value:{verification_status:verdict==="PASS"?"FINAL_VALID":"FINAL_INVALID",executed_check_count:1}},
+   {kind:"deterministic_sandbox_check",name:"test",status:verdict,configured:true,executed:true,timed_out:false,...fields}
+  ]);
+  const review={verdict,decision:"DONE",claims:[{type:"FACT",statement:"Recorded check outcome",evidence_refs:records.map(r=>r.evidence_id)}]};
+  assert.equal(assessReviewerEvidenceCoverage(review,records).complete,expected,JSON.stringify({verdict,fields}));
+ }
+});
