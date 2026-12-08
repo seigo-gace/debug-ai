@@ -546,3 +546,27 @@ test("R7 and R2 source observation pages expose exact visible source cursor and 
  const observations=Array.from({length:6},(_,i)=>({round:i+1,results:[{result:page(i*500,500)}]}));
  const history=observationPromptView(observations).compressed_history.retained_refs[0];assert.deepEqual(history.source_rehydrate.arguments,{path:"src/long.js",offset_chars:0,max_chars:2400});assert.equal(history.source_rehydrate.expected_sha256,sha);
 });
+
+
+test("R2 only accepts visible source quotes, including an exact quote spanning adjacent pages",()=>{
+ const {makeToolResult}=require("../control/read-only-tool-runtime-base.js"),{scoutSourceProof,scoutSourceIssues}=require("../control/tool-loop.js");
+ const source="x".repeat(2397)+"return exactValue;\n"+"y".repeat(50),sha=require("node:crypto").createHash("sha256").update(source).digest("hex");
+ const page=(offset,limit)=>makeToolResult("source.read",{path:"a.js",sha256:sha,size:Buffer.byteLength(source),content:source.slice(offset,offset+limit),offset_chars:offset,source_length_chars:source.length,truncated:offset>0||offset+limit<source.length,next_offset_chars:offset+limit<source.length?offset+limit:null});
+ const value={relevant_files:["a.js"],call_path:["a.js:exactValue"],contract_mismatch:{file:"a.js",expected:"other",observed:"return exactValue;"},excluded_files:[],unknowns:[]};
+ const observations=results=>[{results:results.map(result=>({result}))}];
+ assert.equal(scoutSourceProof(value,observations([page(0,source.length)]),"other"),false);
+ assert.ok(scoutSourceIssues(value,observations([page(0,source.length)]),"other").some(x=>x.reason==="EXACT_OBSERVED_QUOTE_REQUIRED"));
+ assert.equal(scoutSourceProof(value,observations([page(0,source.length),page(2400,100)]),"other"),true);
+});
+test("R7 citation-only repair preserves model-authored findings and adds only actual supplemental claims",async()=>{
+ const f=fixture();try{
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const {registerEvidenceList,evidenceIds}=require("../control/evidence-registry.js"),{assessReviewerEvidenceCoverage}=require("../control/role-output-validator.js");
+  const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"file_change_scope",value:{task:"return last item"}},{kind:"isolated_candidate_change",value:{diff:"+return null"}},{kind:"deterministic_sandbox_check",name:"sandbox:test",status:"FAIL"}]),ids=evidenceIds(records);
+  const finding={type:"FACT",statement:"Actual candidate and failed check.",evidence_refs:ids.slice(1)},supplement={type:"INFERENCE",statement:"The changed candidate fails the caller requirement.",evidence_refs:ids};
+  let n=0;
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{if(++n===2)assert.match(opts.user,/RUNTIME_MISSING_REVIEW_EVIDENCE_DATA_ONLY/);return {content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:n===1?[finding]:[supplement]})};}};
+  const out=await runRoleWithReadOnlyTools({aiCore,role:"local_reviewer",user:JSON.stringify({verification_evidence:records}),toolRuntime:runtime,baseEvidenceIds:ids,registeredEvidence:records,strictEvidenceRefs:true,maxToolRounds:1});
+  assert.equal(n,2);assert.deepEqual(out.validated_output.claims,[finding,supplement]);assert.equal(assessReviewerEvidenceCoverage(out.validated_output,records).complete,true);assert.equal(out.tool_loop.total_calls,0);
+ }finally{f.cleanup();}
+});

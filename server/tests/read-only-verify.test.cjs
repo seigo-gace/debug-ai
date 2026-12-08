@@ -269,3 +269,18 @@ test("R7 source-only review cannot pass from scope or inventory without actual c
  }
  assert.equal(h.prepared.length,0);assert.equal(h.getPatchCalls(),0);
 });
+
+
+test("R7 a raw read larger than the visible source is not complete review evidence",async t=>{
+ const f=fixture();t.after(f.cleanup);fs.appendFileSync(path.join(f.repo,"value.js"),"// "+"x".repeat(3200)+"\n");
+ const {TOOL_OBSERVATION_MARKER}=require("../control/tool-loop.js");
+ async function run(complete){
+  const h=workflowFor(f,{personal:true,aiCall:async(_role,o)=>{
+   const [base,observations]=o.user.split(TOOL_OBSERVATION_MARKER);
+   if(!observations)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"value.js",max_chars:8000}},...(complete?[{tool:"source.read",arguments:{path:"value.js",offset_chars:2400,max_chars:2400}}]:[])]})};
+   const evidence=JSON.parse(base).verification_evidence,view=JSON.parse(observations);
+   return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"FACT",statement:"Source and checks reviewed.",evidence_refs:[...evidence.filter(r=>["file_change_scope","deterministic_sandbox_check"].includes(r.payload.kind)).map(r=>r.evidence_id),...view.registered_tool_evidence_ids]}]})};
+  }});return h.workflow.verifyReadOnly({repo:f.repo,selectedPaths:["value.js"],task:"Review value.js"});
+ }
+ assert.equal((await run(false)).verdict,"INSUFFICIENT_EVIDENCE");const full=await run(true);assert.equal(full.verdict,"PASS");assert.deepEqual(full.review_evidence.coverage.missing_source_paths,[]);
+});

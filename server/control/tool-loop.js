@@ -50,28 +50,64 @@ function scoutSourceObservations(observations){
   for(const r of records)assertToolResultIntegrity(r);
   return records;
 }
-function scoutSourceProof(value,observations,expectedContract=null){
+// The canonical raw observation remains immutable. Claims may only use the
+// source bytes that could actually be presented by the existing prompt view.
+function visibleSourceData(source){
+  const start=source.offset_chars??0,content=source.content.slice(0,TOOL_OBSERVATION_MAX_EXCERPT_CHARS),end=start+content.length;
+  const total=source.source_length_chars??(source.truncated?null:start+source.content.length);
+  const next=total===null||end<total?end:null;
+  return {...source,content,offset_chars:start,source_length_chars:total,next_offset_chars:next,truncated:start>0||next!==null};
+}
+function scoutSourceSpans(records){
+  const groups=new Map();
+  for(const r of records){
+    if(r.tool!=="source.read"||typeof r.data?.path!=="string"||typeof r.data?.content!=="string")continue;
+    const d=visibleSourceData(r.data),key=d.path;
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(d);
+  }
+  const spans=[];
+  for(const [path,pages] of groups){
+    if(new Set(pages.map(p=>p.sha256??null)).size!==1)continue;
+    let current=null,invalid=false;const assembled=[];
+    for(const p of pages.sort((a,b)=>a.offset_chars-b.offset_chars)){
+      if(!current||p.offset_chars>current.offset_chars+current.content.length){current={...p};assembled.push(current);continue;}
+      const offset=p.offset_chars-current.offset_chars,overlap=Math.min(current.content.length-offset,p.content.length);
+      if(current.content.slice(offset,offset+overlap)!==p.content.slice(0,overlap)){invalid=true;break;}
+      current.content+=p.content.slice(overlap);
+    }
+    if(!invalid)spans.push(...assembled.map(data=>({data:{...data,path}})));
+  }
+  return spans;
+}
+function scoutSourceIssues(value,observations,expectedContract=null){
   const records=scoutSourceObservations(observations);
-  const reads=records.filter(r=>r.tool==="source.read"&&typeof r.data?.path==="string"&&typeof r.data?.content==="string");
+  const reads=scoutSourceSpans(records);const issues=[];
   const files=Array.isArray(value?.relevant_files)?value.relevant_files:[],mismatch=value?.contract_mismatch;
   const calls=Array.isArray(value?.call_path)?value.call_path:[],excluded=Array.isArray(value?.excluded_files)?value.excluded_files:[];
   // A bounded empty search supports an unresolved result, never a repository
   // absence claim or an invented call path. Keep the real search coverage.
-  if(!files.length)return !mismatch&&!calls.length&&!excluded.length&&Array.isArray(value?.unknowns)&&value.unknowns.some(x=>typeof x==="string"&&x.trim())&&records.some(r=>r.tool==="source.search"&&Array.isArray(r.data)&&r.data.length===0&&r.integrity?.search_coverage?.schema==="debugai.source-search-coverage/v1");
+  if(!files.length)return !mismatch&&!calls.length&&!excluded.length&&Array.isArray(value?.unknowns)&&value.unknowns.some(x=>typeof x==="string"&&x.trim())&&records.some(r=>r.tool==="source.search"&&Array.isArray(r.data)&&r.data.length===0&&r.integrity?.search_coverage?.schema==="debugai.source-search-coverage/v1")?[]:[{reason:"NO_BOUND_SOURCE_OR_UNRESOLVED_SEARCH"}];
   // Every asserted implementation path must have its own actual source read.
-  if(!files.every(file=>reads.some(r=>r.data.path===file))||excluded.some(file=>files.includes(file)))return false;
+  for(const file of files)if(!reads.some(r=>r.data.path===file))issues.push({reason:"MISSING_SOURCE_READ",path:file});
+  for(const file of excluded)if(files.includes(file))issues.push({reason:"CONFLICTING_EXCLUSION",path:file});
   // Bind file-qualified call-path nodes to inspected implementation paths.
   // A matching source identifier is a locator, not proof of execution.
   for(const node of calls){
-    if(typeof node!=="string"||!node.trim())return false;
+    if(typeof node!=="string"||!node.trim()){issues.push({reason:"INVALID_CALL_PATH_NODE"});continue;}
     const index=node.indexOf(":");
     if(index>0){
       const file=node.slice(0,index),symbol=node.slice(index+1);
-      if(!files.includes(file)||!symbol.trim()||!reads.some(r=>r.data.path===file&&r.data.content.includes(symbol)))return false;
-    }else if(!files.includes(node)&&!reads.some(r=>files.includes(r.data.path)&&r.data.content.includes(node)))return false;
+      if(!files.includes(file)||!symbol.trim()||!reads.some(r=>r.data.path===file&&r.data.content.includes(symbol)))issues.push({reason:"UNSUPPORTED_SYMBOL",path:file,symbol});
+    }else if(!files.includes(node)&&!reads.some(r=>files.includes(r.data.path)&&r.data.content.includes(node)))issues.push({reason:"UNSUPPORTED_CALL_PATH_NODE",node});
   }
-  return !mismatch||((expectedContract===null||mismatch.expected===expectedContract)&&files.includes(mismatch.file)&&typeof mismatch.observed==="string"&&mismatch.observed.length>0&&reads.some(r=>r.data.path===mismatch.file&&r.data.content.includes(mismatch.observed)));
+  if(mismatch){
+    if(expectedContract!==null&&mismatch.expected!==expectedContract)issues.push({reason:"EXACT_CONTRACT_REQUIRED"});
+    if(!files.includes(mismatch.file)||typeof mismatch.observed!=="string"||!mismatch.observed.length||!reads.some(r=>r.data.path===mismatch.file&&r.data.content.includes(mismatch.observed)))issues.push({reason:"EXACT_OBSERVED_QUOTE_REQUIRED",path:mismatch.file});
+  }
+  return issues;
 }
+function scoutSourceProof(value,observations,expectedContract=null){return scoutSourceIssues(value,observations,expectedContract).length===0;}
 // Previous model output is diagnostic data, never a verified observation.
 // Keep the exact rejected result and actual receipt identifiers available
 // during the existing synthesis-only correction.
@@ -116,9 +152,7 @@ function observationPromptView(observations,{telemetry=null,contextLimitTokens=n
       // JSON serialization whose cursor would skip unseen source characters.
       const source=result.tool==="source.read"?result.data:null;
       if(source&&typeof source.path==="string"&&typeof source.content==="string"&&/^[a-f0-9]{64}$/.test(source.sha256||"")&&typeof source.truncated==="boolean"){
-        const start=source.offset_chars??0,end=start+Math.min(source.content.length,TOOL_OBSERVATION_MAX_EXCERPT_CHARS);
-        const total=source.source_length_chars??(source.truncated?null:start+source.content.length);
-        const next=(total===null||end<total)?end:null,partial=start>0||next!==null;
+        const visible=visibleSourceData(source),start=visible.offset_chars,end=start+visible.content.length,total=visible.source_length_chars,next=visible.next_offset_chars,partial=visible.truncated;
         const range={unit:"UTF16_CODE_UNITS",path:source.path,sha256:source.sha256,size:source.size,offset_chars:start,end_offset_chars:end,next_offset_chars:next,source_length_chars:total};
         projections.push(makeEvidenceProjection({parentEvidenceId:result.evidence_id,parentDigest:result.integrity.result_sha256,evidenceKind:"TOOL_RESULT:source.read",source:source.path,version:source.sha256,range,content:source.content,maxExcerptChars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS,provenanceStatus:"VERIFIED",executionStatus:"EXECUTED",projectionCompleteness:partial?"PARTIAL":"COMPLETE",omittedCount:partial?1:0,omissionReason:partial?"BOUNDED_SOURCE_PAGE":null}));
         continue;
@@ -231,7 +265,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   const {user:baseUser,...dedupMetrics}=dedup;
   let currentUser=withObservations(baseUser,resume.observations),totalCalls=resume.total_calls;
   const observations=resume.observations,seenToolCalls=new Set(resume.seen_tool_fingerprints),completedWorkIds=new Set(resume.completed_work_ids),completedEffectIds=new Set(resume.completed_effect_ids),llmTelemetry=[],inMemoryToolResults=new Map(),qualifiedProgressIds=new Set();
-  let capacityRetryUsed=false,claimRepairUsed=false,reviewerEvidenceRepairUsed=false,scoutQuoteSynthesisOnly=false,reviewerBindingSynthesisOnly=false,scoutContractRecheckUsed=false,researchAcquisitionRetryUsed=false,claimRepairFeedback=null,last=null,toolWallMs=0,toolCallsExecutedCurrent=0,toolCallsReusedCurrent=0;
+  let reviewerCoveragePrior=null,capacityRetryUsed=false,claimRepairUsed=false,reviewerEvidenceRepairUsed=false,scoutQuoteSynthesisOnly=false,reviewerBindingSynthesisOnly=false,scoutContractRecheckUsed=false,researchAcquisitionRetryUsed=false,claimRepairFeedback=null,last=null,toolWallMs=0,toolCallsExecutedCurrent=0,toolCallsReusedCurrent=0;
   function qualifyObservations(){
     if(typeof progressQualification?.qualifyResult!=="function")return;
     for(const observation of observations)for(const item of observation.results||[])for(const id of progressQualification.qualifyResult({result:item.result,effectId:item.effect_id}))qualifiedProgressIds.add(id);
@@ -337,10 +371,20 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
         continue;
       }
       if((quoteOnly||scoutQuoteSynthesisOnly)&&!validated.contract_mismatch)throw new Error("CODE_SCOUT_CORRECTION_MISMATCH_REQUIRED");
-      if(requireSourceRead&&!scoutSourceProof(validated,observations,expectedContract)){
-        if(finalRound)throw new Error("CODE_SCOUT_SOURCE_PROOF_REQUIRED");
-        claimRepairFeedback="CODE_SCOUT_SOURCE_PROOF_REQUIRED: The final answer has an uninspected relevant file, unsupported file-qualified symbol, conflicting exclusion, or missing exact source quote. Read every material implementation file, use source.search for an unresolved target, and return only the supported paths and unknowns. Never invent an observation.";
-        continue;
+      if(requireSourceRead){
+        const issues=scoutSourceIssues(validated,observations,expectedContract);
+        if(issues.length){
+          if(finalRound){const error=Object.assign(Error("CODE_SCOUT_SOURCE_PROOF_REQUIRED"),{code:"CODE_SCOUT_SOURCE_PROOF_REQUIRED",meta:{role,source_proof_issues:issues}});error.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds});throw error;}
+          claimRepairFeedback="CODE_SCOUT_SOURCE_PROOF_REQUIRED: Exact unresolved proof items (validation feedback, not evidence): "+JSON.stringify(issues)+". Obtain the missing source through admitted tools or correct the unsupported node/quote. Keep verified paths and report genuinely unresolved items; never invent an observation.";
+          continue;
+        }
+      }
+      // A citation-only repair may supply only supplemental model-authored claims.
+      // Retain the original supported output if the verdict and decision agree;
+      // never manufacture references or merge findings across changed verdicts.
+      if(reviewerCoveragePrior&&validated.verdict===reviewerCoveragePrior.verdict&&validated.decision===reviewerCoveragePrior.decision){
+        const claims=[...reviewerCoveragePrior.claims,...validated.claims];
+        validated={...validated,claims:[...new Map(claims.map(c=>[stableJson(c),c])).values()]};
       }
       // Direct personal reviews already have all authoritative evidence registered.
       // A missing citation is recoverable synthesis, not a reason to repeat Sandbox
@@ -349,9 +393,10 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
         const coverage=assessReviewerEvidenceCoverage(validated,registeredEvidence,toolEvidenceIds);
         if(["PASS","FAIL"].includes(coverage.verdict)&&coverage.unknown_evidence_ids.length===0&&(!coverage.deterministic_consistency||coverage.missing_evidence_ids.length>0)){
           const missing=registeredEvidence.filter(r=>coverage.missing_evidence_ids.includes(r.evidence_id)).map(r=>({evidence_id:r.evidence_id,kind:r.payload.kind}));
+          if(coverage.deterministic_consistency&&coverage.missing_evidence_ids.length)reviewerCoveragePrior=validated;
           reviewerEvidenceRepairUsed=true;reviewerBindingSynthesisOnly=true;round--;
-          claimRepairFeedback=!coverage.deterministic_consistency?"VALIDATION_FEEDBACK_NOT_EVIDENCE=REVIEW_DETERMINISTIC_CONTRADICTION. The actual recorded verification status or check outcomes do not support PASS. Read the actual inventory and check status in RUNTIME_PRIOR_REVIEW_DATA_ONLY. Source correctness alone does not establish the test-required verdict. Reassess the observed checks and invariant results separately; cite the actual source, original requirement and inventory or failed checks. Report a supported failure or INSUFFICIENT_EVIDENCE, not an invented test or forced PASS. Return complete canonical review JSON. No new tool requests.":"VALIDATION_FEEDBACK_NOT_EVIDENCE=REVIEW_EVIDENCE_COVERAGE_INCOMPLETE. The original review did not cite these registered records: "+JSON.stringify(missing)+". Re-evaluate the exact requirements, diff and observed checks. Cite each missing ID only for the statement it actually supports. Preserve all material findings and uncertainties; return INSUFFICIENT_EVIDENCE if the original verdict cannot be supported. Do not invent evidence, change the task, or force PASS. Return complete canonical review JSON. No new tool requests.";
-          currentUser=withObservations(baseUser,observations)+"\n\nRUNTIME_PRIOR_REVIEW_DATA_ONLY="+JSON.stringify(validated)+"\nRUNTIME_REVIEW_DECISION_BASIS_DATA_ONLY="+JSON.stringify(reviewerCorrectionData(validated,registeredEvidence));
+          claimRepairFeedback=!coverage.deterministic_consistency?"VALIDATION_FEEDBACK_NOT_EVIDENCE=REVIEW_DETERMINISTIC_CONTRADICTION. The actual recorded verification status or check outcomes do not support PASS. Read the actual inventory and check status in RUNTIME_PRIOR_REVIEW_DATA_ONLY. Source correctness alone does not establish the test-required verdict. Reassess the observed checks and invariant results separately; cite the actual source, original requirement and inventory or failed checks. Report a supported failure or INSUFFICIENT_EVIDENCE, not an invented test or forced PASS. Return complete canonical review JSON. No new tool requests.":"VALIDATION_FEEDBACK_NOT_EVIDENCE=REVIEW_EVIDENCE_COVERAGE_INCOMPLETE. The original review did not cite these registered records: "+JSON.stringify(missing)+". Re-evaluate the exact requirements, diff and observed checks. Cite each missing ID only for the statement it actually supports. Preserve all material findings and uncertainties. For a citation-only repair with unchanged verdict and decision, you may return only new evidence-bound claims; the runtime retains the earlier model-authored claims. If the original verdict is unsupported, revise it and return the full corrected findings. Do not invent evidence, change the task, or force PASS. Return canonical review JSON. No new tool requests.";
+          currentUser=withObservations(baseUser,observations)+"\n\nRUNTIME_PRIOR_REVIEW_DATA_ONLY="+JSON.stringify(validated)+"\nRUNTIME_REVIEW_DECISION_BASIS_DATA_ONLY="+JSON.stringify(reviewerCorrectionData(validated,registeredEvidence))+"\nRUNTIME_MISSING_REVIEW_EVIDENCE_DATA_ONLY="+JSON.stringify(registeredEvidence.filter(r=>coverage.missing_evidence_ids.includes(r.evidence_id)).map(r=>({evidence_id:r.evidence_id,payload:r.payload})));
           continue;
         }
       }
@@ -388,4 +433,4 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   }
   throw new Error(`ROLE_TOOL_LOOP_UNREACHABLE:${role}`);
 }
-module.exports={reviewerCorrectionData,isOutputLimit,isReviewContextLimit,TOOL_OBSERVATION_MAX_EXCERPT_CHARS,TOOL_OBSERVATION_MAX_ITEMS,TOOL_OBSERVATION_MAX_CHARS,RUNTIME_CONTROL_POLICY,TOOL_OBSERVATION_MARKER,parseJsonContent,availableForSelection,toolProtocol,evidenceProtocol,toolFingerprint,collectEvidenceIds,scoutSourceProof,mergeEvidenceIds,normalizeContinuationState,continuationSnapshot,observationPromptView,withObservations,numericTelemetry,telemetryKnownSum,summarizeAiTelemetry,compactResearchInventory,runRoleWithReadOnlyTools};
+module.exports={visibleSourceData,scoutSourceIssues,reviewerCorrectionData,isOutputLimit,isReviewContextLimit,TOOL_OBSERVATION_MAX_EXCERPT_CHARS,TOOL_OBSERVATION_MAX_ITEMS,TOOL_OBSERVATION_MAX_CHARS,RUNTIME_CONTROL_POLICY,TOOL_OBSERVATION_MARKER,parseJsonContent,availableForSelection,toolProtocol,evidenceProtocol,toolFingerprint,collectEvidenceIds,scoutSourceProof,mergeEvidenceIds,normalizeContinuationState,continuationSnapshot,observationPromptView,withObservations,numericTelemetry,telemetryKnownSum,summarizeAiTelemetry,compactResearchInventory,runRoleWithReadOnlyTools};

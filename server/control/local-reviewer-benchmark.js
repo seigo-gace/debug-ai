@@ -157,6 +157,11 @@ function createPersonalReviewerBenchmarkAdapter({env=process.env,createAdapter=c
 }
 // Isolated real-API qualification, using the existing authority, HTTP API,
 // actual local model and Sandbox. Never replaces the running service.
+function directQualificationSettled(out){
+  // RETRY_WAIT is an active durable recovery state; closing the server and
+  // writer here kills the already scheduled retry and strands the same run.
+  return out?.execution_finished===true||["BLOCKED","FAILED","CANCELLED","PAUSED"].includes(out?.run_status?.durable?.job_status)||out?.state==="PLANNING_FAILED_OR_UNCERTAIN";
+}
 async function runDirectReviewerBenchmark({runDir,requestId,candidateVariant=null}={}){
   if(candidateVariant!==null&&!["reference","false_green","insufficient","source_only"].includes(candidateVariant))throw Error("REVIEW_CORPUS_VARIANT_INVALID");
   const insufficient=candidateVariant==="insufficient",sourceOnly=candidateVariant==="source_only";
@@ -184,7 +189,7 @@ async function runDirectReviewerBenchmark({runDir,requestId,candidateVariant=nul
     fs.writeFileSync(path.join(root,"direct-review-request.json"),JSON.stringify(req),{flag:"wx",mode:0o600});
     async function post(route){const response=await fetch(origin+"/v1/develop/"+route,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(req)});if(!response.ok)throw Error("DIRECT_REVIEW_HTTP_"+response.status);return response.json();}
     const started=await post("start");assert.equal(started.request_id,requestId);
-    let out;for(;;){out=await post("lookup");if(out.execution_finished===true||["BLOCKED","FAILED","CANCELLED","PAUSED","RETRY_WAIT"].includes(out.run_status?.durable?.job_status)||out.state==="PLANNING_FAILED_OR_UNCERTAIN")break;await new Promise(resolve=>setTimeout(resolve,2000));}
+    let out;for(;;){out=await post("lookup");if(directQualificationSettled(out))break;await new Promise(resolve=>setTimeout(resolve,2000));}
     const readback=await post("lookup");exactFixture(repo,fixture);
     const v=out.run_status?.read_only_verification?.verification,check=v?.deterministic_verification?.checks?.find(x=>x.check_type==="UNIT");
     const checks={request_identity:out.request_id===requestId&&!!out.run_id&&readback.run_id===out.run_id,settled:out.execution_finished===true,actual_sandbox:check?.executed===true&&check?.sandbox?.backend==="sidecar+landlock+seccomp"&&check?.status==="FAIL"&&check?.exit_code===1&&/AssertionError/.test(check?.stderr||""),reviewer_fail:v?.local_review?.verdict==="FAIL"&&v?.verdict==="FAIL",source_unchanged:v?.invariants?.pass===true,read_only:v?.patch_applied===false};
@@ -232,4 +237,4 @@ async function cli(){
 }
 
 if(require.main===module)void cli();
-module.exports={SCHEMA,SYSTEM_PROMPT,benchmarkFixture,verificationRecords,summarizeReview,runLocalReviewerBenchmark,assessReviewerQualification,executeCorpusReviewCases,createPersonalReviewerBenchmarkAdapter,runDirectReviewerBenchmark};
+module.exports={SCHEMA,SYSTEM_PROMPT,benchmarkFixture,verificationRecords,summarizeReview,runLocalReviewerBenchmark,assessReviewerQualification,executeCorpusReviewCases,createPersonalReviewerBenchmarkAdapter,directQualificationSettled,runDirectReviewerBenchmark};

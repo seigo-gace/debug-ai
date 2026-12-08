@@ -139,3 +139,13 @@ test("review input distinguishes the desired contract from observed candidate so
  }}});
  assert.equal(out.review.verdict,"FAIL");
 });
+
+
+test("direct qualification does not close a live retry-wait run",()=>{
+ const {directQualificationSettled}=require("../control/local-reviewer-benchmark.js");
+ const receipt=job_status=>({execution_finished:false,state:"RESOLVING",run_status:{durable:{job_status}}});
+ assert.equal(directQualificationSettled(receipt("RETRY_WAIT")),false);
+ assert.equal(directQualificationSettled(receipt("RUNNING")),false);
+ assert.equal(directQualificationSettled(receipt("BLOCKED")),true);
+ assert.equal(directQualificationSettled({...receipt("DONE"),execution_finished:true}),true);
+});
