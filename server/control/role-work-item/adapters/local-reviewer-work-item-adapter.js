@@ -296,11 +296,16 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
     }
     if(restored)output=await scopedStep();
     else{
-      try{output=await invoke(original,ctx);}
-      catch(error){
-        if(!isReviewLimit(error))throw error;
-        try{output=await invoke({...original,system:original.system+"\nOUTPUT_LIMIT_RECOVERY: Review only the next unresolved material finding now. Return a small valid CONTINUE checkpoint with that finding and remaining work. COMPLETE only if all remaining review work is actually finished."},ctx);}
-        catch(retryError){if(!isReviewLimit(retryError)||!scope)throw retryError;output=await scopedStep();}
+      // The recognized recovery wrapper already records a previous output
+      // boundary. Start with the existing incremental response contract rather
+      // than paying for another unrestricted full review of the same evidence.
+      const recoveryPacket={...original,system:original.system+"\nOUTPUT_LIMIT_RECOVERY: Review only the next unresolved material finding now. Return a valid CONTINUE checkpoint with that finding and remaining work. COMPLETE only if all remaining review work is actually finished. Do not restate already committed findings."};
+      if(scope){
+        try{output=await invoke(recoveryPacket,ctx);}
+        catch(error){if(!isReviewLimit(error))throw error;output=await scopedStep();}
+      }else{
+        try{output=await invoke(original,ctx);}
+        catch(error){if(!isReviewLimit(error))throw error;output=await invoke(recoveryPacket,ctx);}
       }
     }
     // Validate the OVERALL verdict against the same runtime receipts after

@@ -445,3 +445,12 @@ test("local command gate retains actual provider timing and cache metrics even a
  const ai=adapter(async(_,o)=>o.method==="GET"?identity(QWEN_MODEL):answer(QWEN_MODEL));
  const t=(await ai.callCommandModel("qwen35",opts())).telemetry;for(const k of ["prompt_eval_ms","decode_ms","cache_hit_tokens","cache_miss_tokens"])assert.equal(t[k],null);
 });
+
+test("personal Scout post-acquisition grammar retains canonical result and admitted additional tool acquisition",()=>{
+ const {personalCodeScoutResponseFormat,personalFinalCodeScoutResponseFormat}=require("../adapters/command-model-gate.js");
+ const normal=personalCodeScoutResponseFormat().schema;
+ assert.deepEqual(normal.anyOf[0],personalFinalCodeScoutResponseFormat().schema);
+ assert.deepEqual(normal.anyOf[1].required,["tool_requests"]);
+ assert.equal(normal.anyOf[1].properties.tool_requests.items.properties.arguments.additionalProperties,true);
+ assert.equal(Object.hasOwn(normal.anyOf[0].properties.call_path,"maxItems"),false);
+});

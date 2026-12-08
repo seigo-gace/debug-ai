@@ -221,3 +221,14 @@ test("R7 positive verdict requires a declared inventory to match actual successf
   assert.equal(coverage.deterministic_consistency,allowed);assert.equal(coverage.complete,allowed);
  }
 });
+
+test("recognized reviewer output recovery begins with incremental work instead of replaying full output",async()=>{
+ const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"file_change_scope",value:{task:"Review the requested behavior"}},{kind:"test_inventory",value:{verification_status:"NOT_CONFIGURED",executed_check_count:0}}]),ids=records.map(r=>r.evidence_id);
+ const views=records.map(({integrity,...rest})=>rest);
+ const task={original_system:"Review actual source and checks.",original_user:{verification_evidence:{registered_evidence_refs:ids}},completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"Continue the same work after output limit."};
+ let calls=0;const finding={type:"FACT",statement:"The actual test inventory has no configured checks.",evidence_refs:[ids[1]]};
+ const result=await makeReviewerContinuationInvoke(async packet=>{calls++;assert.match(packet.system,/OUTPUT_LIMIT_RECOVERY/);return {status:"CONTINUE",progress:{completed_claims:[finding],evidence_refs:[ids[1]],remaining_work:"Review the requested implementation"}};},ids,records)({system:"Review",user:JSON.stringify({task,registered_evidence:views,registered_evidence_ids:ids})},{previousProgress:{}});
+ assert.equal(calls,1);assert.equal(result.status,"CONTINUE");assert.deepEqual(result.progress.completed_claims,[finding]);
+});
