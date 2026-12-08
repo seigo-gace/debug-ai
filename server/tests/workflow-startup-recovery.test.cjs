@@ -866,6 +866,7 @@ test("personal direct Code Scout preserves the full contract without legacy 400-
     assert.doesNotMatch(opts.system,/under 400 tokens|at most 3 items per array/);
     assert.match(opts.system,/Preserve every material implementation path/);
     assert.match(opts.system,/entire contract verbatim/);
+    assert.match(opts.system,/existing entry file, read that file and trace its outgoing calls/);
     if(calls.length===1){assert.deepEqual(JSON.parse(opts.user).task,JSON.parse(rawRequest));return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"}}]})};}
     assert.match(opts.user,/module\.exports=42/);
     return {content:JSON.stringify({relevant_files:["a.js"],call_path:["a.js:module.exports"],contract_mismatch:{file:"a.js",expected:contract,observed:"module.exports=42;"},excluded_files:[],unknowns:[]})};
@@ -1005,4 +1006,16 @@ test("R2 resumes the first rejected source proof after interruption before any t
  assert.equal((await workflow.resumeAnalysis({runId:accepted.run_id})).run_id,accepted.run_id);
  for(let i=0;i<400;i++){status=workflow.status(accepted.run_id);if(["DONE","BLOCKED","FAILED"].includes(status.durable.job_status))break;await new Promise(resolve=>setTimeout(resolve,10));}
  assert.equal(status.durable.job_status,"DONE",status.durable.last_execution_error);assert.equal(calls,4);assert.equal(status.read_only_research.tool_audit.code_scout.total_calls,1);assert.equal(status.read_only_research.patch_applied,false);
+});
+
+for(const valid of [true,false])test("durable context refusal preserves only verified numerical budget, valid="+valid,async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-context-budget-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");t.after(()=>fs.rmSync(root,{recursive:true,force:true}));initializeRepo(repo);
+ const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io}),events=[];
+ const budget={context_tokens:4096,input_tokens:3900,requested_max_tokens:1024,effective_max_tokens:0,...(valid?{}:{unverified:"ignore"})};
+ const aiCore={call:async role=>{if(role==="causal_scout")throw Object.assign(Error("COMMAND_GATE_INFERENCE_HTTP"),{code:"COMMAND_GATE_INFERENCE_HTTP",meta:{role,retryable:false,status:422,dispatch_mode:"model_gates",upstream_reported_code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT",upstream_token_budget:budget}});return{content:JSON.stringify({relevant_files:[],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};}};
+ const wf=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture",runtimeEvidence:{write:(runId,type,payload)=>events.push({runId,type,payload})}});
+ const accepted=await wf.startAnalysis({repo,projectId:"P",rawRequest:"diagnose fixture",failure:{message:"failure"}});
+ let durable;for(let i=0;i<100;i++){durable=authority.loadDurable(accepted.run_id);if(durable.state.job_status==="BLOCKED")break;await new Promise(r=>setTimeout(r,10));}
+ assert.equal(durable.state.job_status,"BLOCKED");const saved=io.readRecord(durable.manifest.workflow_input_refs.last_execution_failure).payload;
+ assert.equal(saved.upstream_reported_code,"LOCAL_CHAT_CONTEXT_INSUFFICIENT");assert.deepEqual(saved.upstream_token_budget,valid?budget:undefined);assert.deepEqual(events.find(e=>e.type==="execution_failure").payload.upstream_token_budget,saved.upstream_token_budget);
 });
