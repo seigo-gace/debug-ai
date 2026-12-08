@@ -633,3 +633,14 @@ test("direct durable Scout reads already located entry and named source without 
    const coverage=assessReviewerEvidenceCoverage(out.validated_output,records);assert.deepEqual(coverage.missing_evidence_ids,[]);assert.equal(coverage.complete,false);
   }finally{f.cleanup();}
  });
+
+test("R7 citation recovery sends a full evidence record only once when it is already visible",()=>{
+ const {reviewerMissingEvidenceView}=require("../control/tool-loop.js");
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const [record]=registerEvidenceList("LOCAL_RUNTIME",[{kind:"initial_source",value:{path:"a.js",content:"function alpha(){return 1;}\n".repeat(64)}}]);
+ const full={evidence_id:record.evidence_id,payload:record.payload},pointer={evidence_id:record.evidence_id,registered_evidence_ref:record.evidence_id};
+ const view=reviewerMissingEvidenceView(JSON.stringify({verification_evidence:[record]}),[record]);
+ assert.deepEqual(view,[pointer]);assert.ok(Buffer.byteLength(JSON.stringify(view))<Buffer.byteLength(JSON.stringify([full])));
+ const conflicting={...record,payload:{kind:"initial_source",value:{path:"b.js",content:"other"}}};
+ for(const input of ["not JSON",JSON.stringify({verification_evidence:[conflicting]}),JSON.stringify({verification_evidence:[record,conflicting]}),JSON.stringify({verification_evidence:[pointer]})])assert.deepEqual(reviewerMissingEvidenceView(input,[record]),[full]);
+});

@@ -214,7 +214,25 @@ function compactResearchInventory(user,role,selected,registeredEvidence,baseEvid
   return {user:compact,baseline_bytes:unchanged.baseline_bytes,candidate_bytes:bytes,projected_records:count};
 }
 
-const {deduplicateRoleEvidence}=require("./role-prompt-evidence.js");
+const {deduplicateRoleEvidence,GROUPS}=require("./role-prompt-evidence.js");
+
+// The original full record remains in the base prompt; never replace a
+// missing, projected or conflicting record with an evidence pointer.
+function reviewerMissingEvidenceView(baseUser,records){
+  let packet;try{packet=JSON.parse(baseUser);}catch{}
+  const present=new Map(),conflicts=new Set();
+  for(const key of GROUPS)for(const record of Array.isArray(packet?.[key])?packet[key]:[]){
+    if(record?.schema!=="debugai.evidence-record/v1"||typeof record.evidence_id!=="string")continue;
+    const serialized=JSON.stringify(record),id=record.evidence_id;
+    if(present.has(id)&&present.get(id)!==serialized)conflicts.add(id);
+    present.set(id,serialized);
+  }
+  return records.map(record=>{
+    const full={evidence_id:record.evidence_id,payload:record.payload};
+    const pointer={evidence_id:record.evidence_id,registered_evidence_ref:record.evidence_id};
+    return !conflicts.has(record.evidence_id)&&present.get(record.evidence_id)===JSON.stringify(record)&&Buffer.byteLength(JSON.stringify(pointer))<Buffer.byteLength(JSON.stringify(full))?pointer:full;
+  });
+}
 
 // The workflow already resolved named files and package entry candidates in
 // its bounded initial inventory. Dispatch the exact existing source.read
@@ -448,9 +466,9 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
           const missing=registeredEvidence.filter(r=>coverage.missing_evidence_ids.includes(r.evidence_id)).map(r=>({evidence_id:r.evidence_id,kind:r.payload.kind}));
           if(coverage.deterministic_consistency&&coverage.missing_evidence_ids.length)reviewerCoveragePrior=validated;
           reviewerEvidenceRepairUsed=true;reviewerBindingSynthesisOnly=true;round--;
-          claimRepairFeedback=!coverage.deterministic_consistency?"VALIDATION_FEEDBACK_NOT_EVIDENCE=REVIEW_DETERMINISTIC_CONTRADICTION. The actual recorded verification status or check outcomes do not support PASS. Read the actual inventory and check status in RUNTIME_PRIOR_REVIEW_DATA_ONLY. Source correctness alone does not establish the test-required verdict. Reassess the observed checks and invariant results separately; cite the actual source, original requirement and inventory or failed checks. Report a supported failure or INSUFFICIENT_EVIDENCE, not an invented test or forced PASS. Return complete canonical review JSON. No new tool requests.":"VALIDATION_FEEDBACK_NOT_EVIDENCE=REVIEW_EVIDENCE_COVERAGE_INCOMPLETE. The original review did not cite these registered records: "+JSON.stringify(missing)+". Re-evaluate the exact requirements, diff and observed checks. Cite each missing ID only for the statement it actually supports. Preserve all material findings and uncertainties. For a citation-only repair with unchanged verdict and decision, focus on the missing evidence only: return a new substantive claim for each missing record, using its exact ID explicitly in evidence_refs (or counter_evidence_refs when appropriate) and explaining its relationship to the actual source and check results. The runtime retains the earlier model-authored claims. Do not spend this correction repeating already supported claims. If the original verdict is unsupported, revise it and return the full corrected findings. Do not invent evidence, change the task, or force PASS. Return canonical review JSON. No new tool requests.";
+          claimRepairFeedback=!coverage.deterministic_consistency?"VALIDATION_FEEDBACK_NOT_EVIDENCE=REVIEW_DETERMINISTIC_CONTRADICTION. The actual recorded verification status or check outcomes do not support PASS. Read the actual inventory and check status in RUNTIME_PRIOR_REVIEW_DATA_ONLY. Source correctness alone does not establish the test-required verdict. Reassess the observed checks and invariant results separately; cite the actual source, original requirement and inventory or failed checks. Report a supported failure or INSUFFICIENT_EVIDENCE, not an invented test or forced PASS. Return complete canonical review JSON. No new tool requests.":"VALIDATION_FEEDBACK_NOT_EVIDENCE=REVIEW_EVIDENCE_COVERAGE_INCOMPLETE. The original review did not cite these registered records: "+JSON.stringify(missing)+". Re-evaluate the exact requirements, diff and observed checks. Cite each missing ID only for the statement it actually supports. Preserve all material findings and uncertainties. For a citation-only repair with unchanged verdict and decision, focus on the missing evidence only: return a new substantive claim for each missing record, using its exact ID explicitly in evidence_refs (or counter_evidence_refs when appropriate) and explaining its relationship to the actual source and check results. A registered_evidence_ref in the missing-evidence list points to the identical complete record already supplied in the original input; inspect that record. The runtime retains the earlier model-authored claims. Do not spend this correction repeating already supported claims. If the original verdict is unsupported, revise it and return the full corrected findings. Do not invent evidence, change the task, or force PASS. Return canonical review JSON. No new tool requests.";
           const {prior_rejected_output,...decisionBasis}=reviewerCorrectionData(validated,registeredEvidence);
-          currentUser=withObservations(baseUser,observations)+"\n\nRUNTIME_PRIOR_REVIEW_DATA_ONLY="+JSON.stringify(prior_rejected_output)+"\nRUNTIME_REVIEW_DECISION_BASIS_DATA_ONLY="+JSON.stringify(decisionBasis)+"\nRUNTIME_MISSING_REVIEW_EVIDENCE_DATA_ONLY="+JSON.stringify(registeredEvidence.filter(r=>coverage.missing_evidence_ids.includes(r.evidence_id)).map(r=>({evidence_id:r.evidence_id,payload:r.payload})));
+          currentUser=withObservations(baseUser,observations)+"\n\nRUNTIME_PRIOR_REVIEW_DATA_ONLY="+JSON.stringify(prior_rejected_output)+"\nRUNTIME_REVIEW_DECISION_BASIS_DATA_ONLY="+JSON.stringify(decisionBasis)+"\nRUNTIME_MISSING_REVIEW_EVIDENCE_DATA_ONLY="+JSON.stringify(reviewerMissingEvidenceView(baseUser,registeredEvidence.filter(r=>coverage.missing_evidence_ids.includes(r.evidence_id))));
           continue;
         }
       }
@@ -487,4 +505,4 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   }
   throw new Error(`ROLE_TOOL_LOOP_UNREACHABLE:${role}`);
 }
-module.exports={visibleSourceData,scoutSourceIssues,reviewerCorrectionData,isOutputLimit,isReviewContextLimit,TOOL_OBSERVATION_MAX_EXCERPT_CHARS,TOOL_OBSERVATION_MAX_ITEMS,TOOL_OBSERVATION_MAX_CHARS,RUNTIME_CONTROL_POLICY,TOOL_OBSERVATION_MARKER,parseJsonContent,availableForSelection,toolProtocol,evidenceProtocol,toolFingerprint,collectEvidenceIds,scoutSourceProof,mergeEvidenceIds,normalizeContinuationState,continuationSnapshot,observationPromptView,withObservations,numericTelemetry,telemetryKnownSum,summarizeAiTelemetry,compactResearchInventory,runRoleWithReadOnlyTools};
+module.exports={reviewerMissingEvidenceView,visibleSourceData,scoutSourceIssues,reviewerCorrectionData,isOutputLimit,isReviewContextLimit,TOOL_OBSERVATION_MAX_EXCERPT_CHARS,TOOL_OBSERVATION_MAX_ITEMS,TOOL_OBSERVATION_MAX_CHARS,RUNTIME_CONTROL_POLICY,TOOL_OBSERVATION_MARKER,parseJsonContent,availableForSelection,toolProtocol,evidenceProtocol,toolFingerprint,collectEvidenceIds,scoutSourceProof,mergeEvidenceIds,normalizeContinuationState,continuationSnapshot,observationPromptView,withObservations,numericTelemetry,telemetryKnownSum,summarizeAiTelemetry,compactResearchInventory,runRoleWithReadOnlyTools};
