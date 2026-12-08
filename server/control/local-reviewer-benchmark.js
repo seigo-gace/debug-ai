@@ -71,10 +71,10 @@ async function runPersonalReviewerMeasurement({aiCore,fixture,records,runDir,clo
   const started=clock.now(),lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});
   const calls=[];
   // Record actual returned metadata only; a restored result need not dispatch again.
-  const observedCore=Object.freeze({...aiCore,call:async(role,options)=>{
+  const observedCore={...aiCore,call:async(role,options)=>{
     try{const out=await aiCore.call(role,options);calls.push(out);return out;}
     catch(error){calls.push({telemetry:error?.meta?.telemetry??null});throw error;}
-  }});
+  }};
   try{
     const authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
     const existing=authority.listRunIds();
