@@ -954,3 +954,29 @@ test("R2 restores exact failed proof checks in the same durable run and obtains 
  assert.deepEqual(status.read_only_research.source_evidence.filter(x=>x.tool==="source.read").map(x=>x.data.path),["b.js","a.js"]);
  assert.equal(status.read_only_research.tool_audit.code_scout.total_calls,2);assert.equal(status.read_only_research.patch_applied,false);
 });
+
+test("R2 retains unresolved proof diagnostics across committed tool progress and same-run timeout recovery",async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-scout-proof-interrupt-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ fs.writeFileSync(path.join(repo,"b.js"),"module.exports=require('./a.js');\n");
+ const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io});
+ const value={relevant_files:["b.js","a.js"],call_path:["b.js:module.exports","a.js:module.exports"],contract_mismatch:null,excluded_files:[],unknowns:[]};let calls=0,interrupted=false;
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","mimo9b","qwen38","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+  assert.equal(role,"code_scout");assert.equal(model,"mimo9b");calls++;
+  if(calls===1)return {content:JSON.stringify(value)};
+  assert.match(opts.system,/SCOUT_PROOF_RECOVERY_DATA_ONLY=/);
+  if(calls===2)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"b.js"}},{tool:"source.read",arguments:{path:"a.js"}}]})};
+  assert.match(opts.system,/MISSING_SOURCE_READ/);assert.match(opts.user,/module.exports=42/);
+  if(!interrupted){interrupted=true;throw Object.assign(Error("AI_CORE_TIMEOUT"),{code:"AI_CORE_TIMEOUT"});}
+  return {content:JSON.stringify(value)};
+ }};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture",sandboxVerification:{collect:async()=>assert.fail("Scout does not run tests")}});
+ const crypto=require("node:crypto"),accepted=await workflow.startAnalysis({repo,rawRequest:"Trace b.js and a.js.",executionProfile:"PERSONAL_DEVELOPMENT"},{chatOrigin:{chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["code_scout"]});
+ let status;for(let i=0;i<400;i++){status=workflow.status(accepted.run_id);if(["DONE","BLOCKED","FAILED","RETRY_WAIT"].includes(status.durable.job_status))break;await new Promise(resolve=>setTimeout(resolve,10));}
+ assert.equal(status.durable.job_status,"RETRY_WAIT",status.durable.last_execution_error);
+ const ref=Object.entries(authority.loadDurable(accepted.run_id).manifest.workflow_input_refs).find(([k])=>k.startsWith("role_limit_"));assert.ok(ref);
+ const saved=authority.readDurableRecord(ref[1]).payload;assert.equal(saved.reason,"TOOL_PROGRESS");assert.equal(saved.state.total_calls,2);assert.ok(saved.source_proof_issues.some(x=>JSON.stringify(x).includes("MISSING_SOURCE_READ")));
+ const resumed=await workflow.resumeAnalysis({runId:accepted.run_id});assert.equal(resumed.run_id,accepted.run_id);
+ for(let i=0;i<400;i++){status=workflow.status(accepted.run_id);if(["DONE","BLOCKED","FAILED"].includes(status.durable.job_status))break;await new Promise(resolve=>setTimeout(resolve,10));}
+ assert.equal(status.durable.job_status,"DONE",status.durable.last_execution_error);assert.ok(calls>=4);
+ assert.deepEqual(status.read_only_research.source_evidence.filter(x=>x.tool==="source.read").map(x=>x.data.path),["b.js","a.js"]);assert.equal(status.read_only_research.tool_audit.code_scout.total_calls,2);assert.equal(status.read_only_research.patch_applied,false);
+});

@@ -410,8 +410,10 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const isCapacityBoundary=error=>isOutputLimit(error)||(windowedReviewer&&isReviewContextLimit(error));
     const isProofBoundary=error=>windowedReviewer&&role==="code_scout"&&requireSourceRead&&error?.code==="CODE_SCOUT_SOURCE_PROOF_REQUIRED"&&Array.isArray(error.meta?.source_proof_issues)&&error.meta.source_proof_issues.length>0&&!!error.roleContinuationState;
     const recoveryReason=error=>isProofBoundary(error)?"SOURCE_PROOF":isWindowBoundary(error)?"TOOL_WINDOW":windowedReviewer&&isReviewContextLimit(error)?"CONTEXT_LIMIT":"OUTPUT_LIMIT";
-    const persistRecovery=async(state,exhausted=false,reason="OUTPUT_LIMIT",proofIssues=[])=>{
-      const made=makeDurableWorkflowStage({runId,key,payload:{binding,reason,state,tool_recovery_exhausted:exhausted,...(reason==="SOURCE_PROOF"?{source_proof_issues:proofIssues}:{})}});
+    const persistRecovery=async(state,exhausted=false,reason="OUTPUT_LIMIT",proofIssues=undefined)=>{
+      // A committed tool round or capacity boundary does not itself resolve a failed proof.
+      const unresolved=proofIssues??checkpoint?.payload.source_proof_issues??[];
+      const made=makeDurableWorkflowStage({runId,key,payload:{binding,reason,state,tool_recovery_exhausted:exhausted,...(unresolved.length?{source_proof_issues:unresolved}:{})}});
       if(made.path===checkpoint?.path)return;
       await authority.commitDurable({runId,expectedInputRef:{index:key,ref:checkpoint?.path??null},manifestPatch:{workflow_input_refs:{[key]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});
       checkpoint=made;
@@ -434,19 +436,19 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(checkpoint.payload.binding!==binding||!["OUTPUT_LIMIT","TOOL_PROGRESS","TOOL_WINDOW","CONTEXT_LIMIT","SOURCE_PROOF"].includes(checkpoint.payload.reason))throw Error("ROLE_OUTPUT_CONTINUATION_BINDING_MISMATCH");
     // Continue the existing admitted tool session if a reviewer actually collected evidence
     // before hitting the output boundary. Never replay the original unrestricted request.
-    const canResumeTools=()=>windowedReviewer&&checkpoint.payload.state&&(checkpoint.payload.state.observations?.length>0||checkpoint.payload.reason==="SOURCE_PROOF")&&checkpoint.payload.tool_recovery_exhausted!==true;
+    const canResumeTools=()=>windowedReviewer&&checkpoint.payload.state&&(checkpoint.payload.state.observations?.length>0||checkpoint.payload.source_proof_issues?.length>0)&&checkpoint.payload.tool_recovery_exhausted!==true;
     while(canResumeTools()){
       const previous=checkpoint.payload,before=previous.state,priorIds=collectEvidenceIds(before.observations);
-      const proofFeedback=previous.reason==="SOURCE_PROOF"?"\nSCOUT_PROOF_RECOVERY_DATA_ONLY="+JSON.stringify(previous.source_proof_issues)+". Resolve these exact failed proof checks with admitted tools or a source-supported corrected answer. This feedback is not source evidence.":"";
+      const proofFeedback=previous.source_proof_issues?.length?"\nSCOUT_PROOF_RECOVERY_DATA_ONLY="+JSON.stringify(previous.source_proof_issues)+". Resolve these exact failed proof checks with admitted tools or a source-supported corrected answer. This feedback is not source evidence.":"";
       try{return await getRoleModule(role).execution.invokeReadOnly({aiCore:adapter,...route,system:system+(role==="code_scout"?"\nSCOUT_TOOL_RECOVERY: Preserve verified source observations. Read only the still-uninspected material paths or search for missing targets, then return the complete canonical Code Scout result. Do not repeat satisfied tool requests.":"\\nREVIEW_TOOL_RECOVERY: Preserve completed observations. Request only missing decisive evidence with admitted read-only tools, then return the canonical review. Do not repeat completed review prose or already satisfied tool requests.")+proofFeedback,user:recoveryPrompt(runId,role,user),toolRuntime:observeToolCalls({toolRuntime,runId,runtimeEvidence,onEvent:logRuntime}),baseEvidenceIds,registeredEvidence,strictEvidenceRefs,continuationState:before,durableHooks:reviewerHooks,progressQualification,thinkingOverride,requireSourceRead,expectedContract,allowWindowContinuation:true});}
       catch(error){
         if(!isCapacityBoundary(error)&&!isWindowBoundary(error)&&!isProofBoundary(error))throw error;
         const next=error.roleContinuationState??checkpoint.payload.state;
         const added=collectEvidenceIds(next.observations).some(id=>!priorIds.includes(id));
-        const proof=isProofBoundary(error),issues=proof?error.meta.source_proof_issues:[];
+        const proof=isProofBoundary(error),issues=proof?error.meta.source_proof_issues:undefined;
         const priorIssues=new Set((previous.source_proof_issues??[]).map(stableStringify));
         const reduced=proof&&priorIssues.size>issues.length&&issues.every(x=>priorIssues.has(stableStringify(x)));
-        const firstProof=proof&&previous.reason!=="SOURCE_PROOF";
+        const firstProof=proof&&priorIssues.size===0;
         await persistRecovery(next,!(added||reduced||firstProof),recoveryReason(error),issues);
       }
     }
@@ -456,7 +458,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     // All original requirements and completed observations remain available.
     // The existing supplied-evidence work-item port does not execute more tools.
     // If further evidence is essential it must return insufficiency, not PASS.
-    const task=JSON.stringify({original_system:system,original_user:user,completed_tool_observations:observations,registered_tool_evidence:registeredEvidence.filter(r=>r?.schema==="debugai.tool-result/v1"),continuation_instruction:"The previous response exhausted its output window. Continue the SAME assigned work in explicit semantic steps. Return CONTINUE with evidence_refs, remaining_work and completed findings in progress before exhausting the next window. Preserve all material findings and evidence in the final canonical result. Do not invent unfinished output or claim missing observations; if more tools are essential report insufficiency."});
+    const task=JSON.stringify({original_system:system,original_user:user,completed_tool_observations:observations,...(checkpoint.payload.source_proof_issues?.length?{unresolved_source_proof_issues:checkpoint.payload.source_proof_issues}:{}),registered_tool_evidence:registeredEvidence.filter(r=>r?.schema==="debugai.tool-result/v1"),continuation_instruction:"The previous response exhausted its output window. Continue the SAME assigned work in explicit semantic steps. Return CONTINUE with evidence_refs, remaining_work and completed findings in progress before exhausting the next window. Preserve all material findings and evidence in the final canonical result. Do not invent unfinished output or claim missing observations; if more tools are essential report insufficiency."});
     let stage;
     do{
       stage=await continueRoleTask({runId,role,workItemId:key,inputBinding:binding,task,baseEvidenceIds:refs,evidenceRecords:registeredEvidence.filter(r=>r?.schema==="debugai.evidence-record/v1"),structuredTask:true});
