@@ -933,3 +933,24 @@ test("R2 direct long named source uses hash-bound initial projection and obtains
  const proof=result.source_evidence.find(r=>r.tool==="source.read"&&r.data.path==="long.js");
  assert.equal(proof.data.content,tail);assert.equal(proof.data.offset_chars,padding.length);assert.equal(fs.readFileSync(path.join(repo,"long.js"),"utf8"),original);
 });
+
+
+test("R2 restores exact failed proof checks in the same durable run and obtains missing source",async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-scout-proof-recovery-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ fs.writeFileSync(path.join(repo,"b.js"),"module.exports=require('./a.js');\n");
+ const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io});
+ const value={relevant_files:["b.js","a.js"],call_path:["b.js:module.exports","a.js:module.exports"],contract_mismatch:null,excluded_files:[],unknowns:[]};let recovered=0,calls=0;
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","mimo9b","qwen38","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+  assert.equal(role,"code_scout");assert.equal(model,"mimo9b");calls++;
+  if(!opts.system.includes("SCOUT_PROOF_RECOVERY_DATA_ONLY="))return {content:JSON.stringify(value)};
+  assert.match(opts.system,/MISSING_SOURCE_READ/);assert.match(opts.system,/a\.js/);recovered++;
+  if(recovered===1)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"b.js"}},{tool:"source.read",arguments:{path:"a.js"}}]})};
+  assert.match(opts.user,/module.exports=42/);return {content:JSON.stringify(value)};
+ }};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture",sandboxVerification:{collect:async()=>assert.fail("Scout does not run tests")}});
+ const crypto=require("node:crypto"),accepted=await workflow.startAnalysis({repo,rawRequest:"Trace b.js and a.js.",executionProfile:"PERSONAL_DEVELOPMENT"},{chatOrigin:{chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["code_scout"]});
+ let status;for(let i=0;i<400;i++){status=workflow.status(accepted.run_id);if(["DONE","BLOCKED","FAILED","RETRY_WAIT"].includes(status.durable.job_status))break;await new Promise(resolve=>setTimeout(resolve,10));}
+ assert.equal(status.durable.job_status,"DONE",status.durable.last_execution_error);assert.equal(recovered,2);assert.ok(calls>recovered);
+ assert.deepEqual(status.read_only_research.source_evidence.filter(x=>x.tool==="source.read").map(x=>x.data.path),["b.js","a.js"]);
+ assert.equal(status.read_only_research.tool_audit.code_scout.total_calls,2);assert.equal(status.read_only_research.patch_applied,false);
+});
