@@ -2071,8 +2071,9 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     return result;
   }
   function resolveVerificationRepo(repo){if(!repoPolicy)throw new Error("VERIFY_REPO_POLICY_REQUIRED");return repoPolicy.assertRepo(repo);}
-  function citedSourceComplete(file,observations,citedIds){
-    const reads=observations.filter(o=>o.tool==='source.read'&&o.data?.path===file.path&&o.data?.sha256===file.sha256&&typeof o.data?.content==='string'&&citedIds.includes(o.evidence_id)).map(o=>o.data);
+  function citedSourceComplete(file,observations,citedIds,records=[]){
+    const initial=records.filter(r=>r.payload?.kind==='initial_source').map(r=>({evidence_id:r.evidence_id,data:r.payload.value}));
+    const reads=[...observations.filter(o=>o.tool==='source.read'),...initial].filter(o=>o.data?.path===file.path&&o.data?.sha256===file.sha256&&typeof o.data?.content==='string'&&citedIds.includes(o.evidence_id)).map(o=>o.data);
     const exact=text=>Buffer.byteLength(text,'utf8')===file.size&&crypto.createHash('sha256').update(text,'utf8').digest('hex')===file.sha256;
     if(reads.some(r=>r.truncated===false&&(r.offset_chars??0)===0&&exact(r.content)))return true;
     const totals=new Set(reads.filter(r=>Number.isSafeInteger(r.source_length_chars)).map(r=>r.source_length_chars));
@@ -2159,15 +2160,25 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       invariants=checkSource();
     }
     const reviewerChecks=deterministic.checks.map(reviewableVerificationCheck);
+    const sourceTargets=scopeBefore.files.filter(file=>!candidate?.files.includes(file.path));
+    // Prefill small complete sources via the existing protected reader; larger sources remain available through paginated source.read.
+    const initialSources=[];let initialSourceBytes=1200;
+    if(personalReview&&invariants.pass)for(const file of sourceTargets){
+      if(file.size>initialSourceBytes)continue;
+      try{
+        const source=readText(targetRepo,file.path,{maxChars:initialSourceBytes});
+        if(source.truncated!==false||source.sha256!==file.sha256||source.size!==file.size)continue;
+        initialSources.push({kind:"initial_source",value:source});initialSourceBytes-=file.size;
+      }catch(error){if(error?.code!=="ENOENT"&&!String(error?.message||"").includes("READ_FILE_NOT_FOUND"))throw error;}
+    }
     const records=registerEvidenceList("LOCAL_RUNTIME",[
       {kind:"file_change_scope",value:{selected_paths:scopeBefore.files.map(x=>x.path),change_scope:Array.isArray(changeScope)?changeScope.map(String):[],task:String(task||""),...(unavailablePaths.length?{unavailable_paths:unavailablePaths}:{})}},
-      ...(candidateEvidence?[candidateEvidence]:[]),...reviewerChecks,{kind:"test_inventory",value:inventory},
-      {kind:"invariants",value:invariants}
+      ...(candidateEvidence?[candidateEvidence]:[]),...reviewerChecks,{kind:"test_inventory",value:{...inventory,...(personalReview?{verification_status:deterministic.status,executed_check_count:deterministic.checks.filter(c=>c.executed===true).length}:{})}},
+      {kind:"invariants",value:invariants},...initialSources
     ]),ids=evidenceIds(records);
     const requirementRecord=records.find(r=>r.payload?.kind==="file_change_scope");
     const requirementInput={raw_request:task,evidence_id:requirementRecord.evidence_id};
-    const sourceTargets=scopeBefore.files.filter(file=>!candidate?.files.includes(file.path));
-    const prompt="Local Reviewer. Independently review the original task, exact source or isolated candidate change, and actual deterministic checks. Distinguish baseline source from candidate operations. Use source tools for missing evidence. A passing test is not proof of an untested requirement. Compare the exact before and after expressions with the requirement. Report observed check results as FACT; label static behavior analysis INFERENCE and state uncertainty if not established. Do not assert exceptions, runtime values, or results of unexecuted lint/typecheck from a syntax check or a general green result. Focus on material findings without speculation. Cite registered evidence IDs. The exact caller requirement is requirement_input.raw_request; its registered evidence is requirement_input.evidence_id. The optional historical candidate requirement_contract may be null; this does NOT mean the caller requirement is absent. Compare the actual code and checks against that caller requirement and cite its evidence ID in the corresponding finding. Snapshot completeness is about source materialization, not test coverage. For PASS cite the requirement, candidate change if present, and each actual check; for FAIL cite the requirement, candidate change if present and failed checks. If evidence or requested source is unavailable return INSUFFICIENT_EVIDENCE. JSON only. Never claim patch application."+(sourceTargets.length?" Inspect the selected baseline files not covered by the candidate diff using source.read; cite their actual source observations for PASS. A path or hash alone is not inspected code. Read the entire selected file, using source.read offset_chars starting at 0 and subsequent next_offset_chars when paginated, and cite all required pages. Partial reads do not establish complete file coverage.":"");
+    const prompt="Local Reviewer. Independently review the original task, exact source or isolated candidate change, and actual deterministic checks. Distinguish baseline source from candidate operations. Use source tools for missing evidence. A passing test is not proof of an untested requirement. Compare the exact before and after expressions with the requirement. Report observed check results as FACT; label static behavior analysis INFERENCE and state uncertainty if not established. Do not assert exceptions, runtime values, or results of unexecuted lint/typecheck from a syntax check or a general green result. Focus on material findings without speculation. Cite registered evidence IDs. The exact caller requirement is requirement_input.raw_request; its registered evidence is requirement_input.evidence_id. The optional historical candidate requirement_contract may be null; this does NOT mean the caller requirement is absent. Compare the actual code and checks against that caller requirement and cite its evidence ID in the corresponding finding. Snapshot completeness is about source materialization, not test coverage. If test_inventory reports NOT_CONFIGURED or zero executed checks, return INSUFFICIENT_EVIDENCE even if source looks correct. Report actual invariant checks separately from tests; do not claim they were not executed when recorded. A failed check cannot support PASS; timeout or infrastructure loss is not evidence of a code defect. For PASS cite the requirement, candidate change if present, and each actual check; for FAIL cite the requirement, candidate change if present and failed checks. If evidence or requested source is unavailable return INSUFFICIENT_EVIDENCE. JSON only. Never claim patch application."+(sourceTargets.length?" Inspect the selected baseline files not covered by the candidate diff. Cite actual complete initial_source records when supplied; use source.read for missing source or pages. Cite the source inspected even for INSUFFICIENT_EVIDENCE. A path or hash alone is not inspected code. Read the entire selected file, using source.read offset_chars starting at 0 and subsequent next_offset_chars when paginated, and cite all required pages. Partial reads do not establish complete file coverage.":"");
     const reviewReferences=records.filter(r=>["file_change_scope","isolated_candidate_change","deterministic_sandbox_check"].includes(r.payload?.kind)).map(r=>({evidence_id:r.evidence_id,kind:r.payload.kind,...(r.payload.name?{check:r.payload.name,status:r.payload.status}:{})}));
     const user=JSON.stringify({requirement_input:requirementInput,review_reference_index:reviewReferences,verification_evidence:evidencePromptView(records)});
     let local_review=null,local_review_error=null,observedTools=[];
@@ -2183,7 +2194,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     }
     invariants=checkSource();
     const coverage=assessReviewerEvidenceCoverage(local_review,records,observedTools.map(x=>x.evidence_id));
-    const missingSourcePaths=sourceTargets.filter(file=>!citedSourceComplete(file,observedTools,coverage.cited_evidence_ids)).map(file=>file.path);
+    const missingSourcePaths=sourceTargets.filter(file=>!citedSourceComplete(file,observedTools,coverage.cited_evidence_ids,records)).map(file=>file.path);
     coverage.missing_source_paths=[...new Set([...missingSourcePaths,...unavailablePaths.map(x=>x.path)])];
     if(coverage.verdict==="PASS"&&coverage.missing_source_paths.length)coverage.complete=false;
     const verdict=verificationVerdict(deterministic,local_review,local_review_error,invariants,personalReview?coverage:null);
