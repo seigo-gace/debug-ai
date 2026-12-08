@@ -181,3 +181,17 @@ test("R7 continued verdict conflict correction receives the exact rejected respo
  },ids,records)({system:"Review",user:JSON.stringify({registered_evidence_ids:ids})},{previousProgress:{}});
  assert.deepEqual(result,correct);assert.equal(calls,2);
 });
+
+test("R7 continued citation repair retains the original model findings and does not require restating supported claims",async()=>{
+ const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"file_change_scope",value:{task:"Return the last element"}},{kind:"isolated_candidate_change",value:{diff:"return a[a.length-1]"}},{kind:"test_inventory",value:{verification_status:"FINAL_VALID",executed_check_count:1}},{kind:"deterministic_sandbox_check",name:"test",status:"PASS"}]);
+ const ids=records.map(r=>r.evidence_id),finding={type:"FACT",statement:"The candidate and executed test are consistent.",evidence_refs:[ids[1],ids[3]]},supplement={type:"INFERENCE",statement:"The candidate implements the requested last-element behavior.",evidence_refs:[ids[0],ids[1]]};
+ const prior={verdict:"PASS",decision:"DONE",claims:[finding]};let calls=0;
+ const result=await makeReviewerContinuationInvoke(async p=>{
+  if(++calls===1)return {status:"COMPLETE",result:prior};
+  assert.match(p.system,/REVIEW_EVIDENCE_COVERAGE_INCOMPLETE/);assert.deepEqual(JSON.parse(p.user).runtime_rejected_review_data_only.prior_rejected_output,prior);
+  return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[supplement]}};
+ },ids,records)({system:"Review",user:JSON.stringify({registered_evidence_ids:ids})},{previousProgress:{}});
+ assert.equal(calls,2);assert.deepEqual(result.result.claims,[finding,supplement]);
+});
