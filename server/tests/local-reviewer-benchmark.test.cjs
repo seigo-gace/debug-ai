@@ -182,3 +182,22 @@ test("personal reviewer benchmark uses the existing durable work-item and restor
   assert.equal(calls,2);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test("personal corpus resume preserves actual test receipts without executing tests again",()=>{
+ const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),cp=require("node:child_process");
+ const {RepoPolicy}=require("../repo-policy.js"),{loadOrExecuteCorpusReviewCase}=require("../control/local-reviewer-benchmark.js");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"review-corpus-resume-")),runDir=path.join(root,"run");
+ fs.mkdirSync(runDir);
+ const policy=new RepoPolicy({workspaceRoot:root,allowlist:"run"});
+ const opts={caseId:"L1-02",variant:"false_green",runDir,repoPolicy:policy};
+ try{
+  const first=loadOrExecuteCorpusReviewCase(opts);
+  assert.deepEqual(first.fixture.checks.map(x=>x.status),["PASS","FAIL"]);
+  const spawn=cp.spawnSync;
+  cp.spawnSync=()=>{throw Error("CORPUS_REEXECUTED");};
+  try{
+   assert.deepEqual(loadOrExecuteCorpusReviewCase(opts),first);
+   assert.throws(()=>loadOrExecuteCorpusReviewCase({...opts,variant:"reference"}),/REVIEW_CORPUS_OBSERVATION_MISMATCH/);
+  }finally{cp.spawnSync=spawn;}
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

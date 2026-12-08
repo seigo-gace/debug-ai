@@ -163,13 +163,13 @@ function assessReviewerQualification(measurement,{expectedVerdict,requiredEviden
   return {qualified:measurement?.completed===true&&measurement?.contract?.validated===true&&normalized===expectedVerdict&&decisionValid&&missing.length===0,expected_verdict:expectedVerdict,observed_verdict:normalized,missing_evidence_ids:missing};
 }
 // Run the existing public/holdout corpus against both source variants. The actual exit status, not a synthetic green string, supplies the oracle.
-function executeCorpusReviewCases(caseId){
+function executeCorpusReviewCases(caseId,{variant=null}={}){
   const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),{spawnSync}=require("node:child_process");
   const {select,payload,writeNew,marker,digest}=require("../../scripts/real-debug-suite.cjs");const c=select(caseId),root=fs.mkdtempSync(path.join(os.tmpdir(),"r7-corpus-"));
   // The third L1-02 candidate passes the original public test yet violates the unchanged empty-array holdout.
   // It is isolated from the preserved corpus and never replaces any reference fixture.
   const variants=[{name:"candidate",reference:false,expected:"FAIL"},{name:"reference",reference:true,expected:"PASS"},...(caseId==="L1-02"?[{name:"false_green",reference:true,expected:"FAIL",override:{"src/index.cjs":"module.exports=a=>a.length?a[a.length-1]:null;"}}]:[])];
-  try{return variants.map(variant=>{
+  try{return variants.filter(v=>variant===null||v.name===variant).map(variant=>{
     const {reference,override}=variant,files=override??(reference?c.oracle.reference_files:c.files);
     const checks=[];
     for(const holdout of [false,true]){
@@ -189,6 +189,35 @@ function executeCorpusReviewCases(caseId){
     if(variant.expected!==expectedVerdict||variant.name==="false_green"&&(checks[0].status!=="PASS"||checks[1].status!=="FAIL"))throw Error("REVIEW_CORPUS_ORACLE_MISMATCH");
     return {case_id:caseId,variant:variant.name,fixture,expectedVerdict,requiredEvidenceIds:verificationRecords(fixture).slice(0,checks.length).filter((_,i)=>expectedVerdict==="PASS"||checks[i].status==="FAIL").map(x=>x.evidence_id)};
   });}finally{fs.rmSync(root,{recursive:true,force:true});}
+}
+// Keep exact observed checks (including measured duration and evidence IDs)
+// with the existing measurement authority. Never regenerate them on resume.
+function loadOrExecuteCorpusReviewCase({caseId,variant,runDir,repoPolicy=null}={}){
+  if(!["candidate","reference","false_green"].includes(variant))throw Error("REVIEW_CORPUS_VARIANT_INVALID");
+  const fs=require("node:fs"),path=require("node:path");
+  const {RepoPolicy}=require("../repo-policy.js"),{DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js");
+  const {contentHash}=require("../../orchestrator/durable-contracts.js"),{select}=require("../../scripts/real-debug-suite.cjs");
+  const policy=repoPolicy??new RepoPolicy(),repo=policy.assertRepo(runDir),c=select(caseId);
+  if(variant==="false_green"&&caseId!=="L1-02")throw Error("REVIEW_CORPUS_VARIANT_UNAVAILABLE");
+  const runtimeRoot=path.join(repo,"review-measurement-runtime");
+  fs.mkdirSync(runtimeRoot,{recursive:true,mode:0o700});
+  if(fs.realpathSync(runtimeRoot)!==runtimeRoot)throw Error("REVIEW_MEASUREMENT_RUNTIME_PATH_INVALID");
+  const binding=contentHash({case_id:caseId,variant,corpus_case:c,fixture_version:1});
+  const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});
+  try{
+    const io=new DurableFileIO({writerLock:lock}),file="review-corpus-observation.json",schema="debugai.review-corpus-observation/v1";
+    const saved=io.readRecord(file,{expectedSchema:schema,allowMissing:true});
+    if(saved){
+      if(saved.input_binding!==binding||saved.observation?.case_id!==caseId||saved.observation?.variant!==variant||
+         saved.observation_digest!==contentHash(saved.observation))throw Error("REVIEW_CORPUS_OBSERVATION_MISMATCH");
+      return saved.observation;
+    }
+    const observations=executeCorpusReviewCases(caseId,{variant});
+    if(observations.length!==1)throw Error("REVIEW_CORPUS_VARIANT_UNAVAILABLE");
+    const observation=observations[0];
+    io.writeImmutableRecord(file,{schema,input_binding:binding,observation,observation_digest:contentHash(observation)});
+    return observation;
+  }finally{lock.close();}
 }
 // The explicit personal corpus CLI must bind the same configured local Gates
 // as the service. The adapter's default is deliberately legacy; never infer a
@@ -276,7 +305,27 @@ async function cli(){
     if(process.argv[2]==="--direct-api"){const result=await runDirectReviewerBenchmark({runDir:process.env.DEBUG_AI_BENCHMARK_RUN_DIR,requestId:process.argv[3],candidateVariant:process.argv[4]??null});process.stdout.write(JSON.stringify(result,null,2)+"\n");if(!result.qualified)process.exitCode=1;return;}
     const caseId=process.argv[2],variant=process.argv[3];
     if(variant!==undefined&&(!caseId||!["candidate","reference","false_green"].includes(variant)))throw Error("REVIEW_CORPUS_VARIANT_INVALID");
-    if(caseId){const aiCore=createPersonalReviewerBenchmarkAdapter();const results=[],cases=executeCorpusReviewCases(caseId).filter(c=>variant===undefined||c.variant===variant);if(!cases.length)throw Error("REVIEW_CORPUS_VARIANT_UNAVAILABLE");for(const c of cases){try{const root=new (require("../repo-policy.js").RepoPolicy)().assertRepo(process.env.DEBUG_AI_BENCHMARK_RUN_DIR);const runDir=require("node:path").join(root,c.case_id+"-"+c.variant);require("node:fs").mkdirSync(runDir,{recursive:true,mode:0o700});if(require("node:fs").realpathSync(runDir)!==runDir)throw Error("REVIEW_MEASUREMENT_RUNTIME_PATH_INVALID");const measurement=await runLocalReviewerBenchmark({aiCore,fixture:c.fixture,runDir});results.push({case_id:c.case_id,variant:c.variant,measurement,qualification:assessReviewerQualification(measurement,c)});}catch(error){results.push({case_id:c.case_id,variant:c.variant,expected_verdict:c.expectedVerdict,error_code:String(error?.code||error?.message||error).split(":")[0],qualification:{qualified:false}});}}process.stdout.write(JSON.stringify(results,null,2)+"\n");if(!results.every(x=>x.qualification.qualified))process.exitCode=1;return;}
+    if(caseId){
+      const aiCore=createPersonalReviewerBenchmarkAdapter(),results=[],fs=require("node:fs"),path=require("node:path");
+      const policy=new (require("../repo-policy.js").RepoPolicy)(),root=policy.assertRepo(process.env.DEBUG_AI_BENCHMARK_RUN_DIR);
+      require("../../scripts/real-debug-suite.cjs").select(caseId);
+      const variants=variant===undefined?["candidate","reference",...(caseId==="L1-02"?["false_green"]:[])]:[variant];
+      for(const selected of variants){
+        let c;
+        try{
+          const runDir=path.join(root,caseId+"-"+selected);
+          fs.mkdirSync(runDir,{recursive:true,mode:0o700});
+          if(fs.realpathSync(runDir)!==runDir)throw Error("REVIEW_MEASUREMENT_RUNTIME_PATH_INVALID");
+          c=loadOrExecuteCorpusReviewCase({caseId,variant:selected,runDir,repoPolicy:policy});
+          const measurement=await runLocalReviewerBenchmark({aiCore,fixture:c.fixture,runDir,repoPolicy:policy});
+          results.push({case_id:caseId,variant:selected,measurement,qualification:assessReviewerQualification(measurement,c)});
+        }catch(error){
+          results.push({case_id:caseId,variant:selected,expected_verdict:c?.expectedVerdict??null,error_code:String(error?.code||error?.message||error).split(":")[0],qualification:{qualified:false}});
+        }
+      }
+      process.stdout.write(JSON.stringify(results,null,2)+"\n");
+      if(!results.every(x=>x.qualification.qualified))process.exitCode=1;return;
+    }
     const result=await runLocalReviewerBenchmark();
     process.stdout.write(`${JSON.stringify(result,null,2)}\n`);
   }catch(error){
@@ -287,4 +336,4 @@ async function cli(){
 }
 
 if(require.main===module)void cli();
-module.exports={SCHEMA,SYSTEM_PROMPT,benchmarkFixture,verificationRecords,summarizeReview,runLocalReviewerBenchmark,assessReviewerQualification,executeCorpusReviewCases,createPersonalReviewerBenchmarkAdapter,directQualificationSettled,runDirectReviewerBenchmark};
+module.exports={SCHEMA,SYSTEM_PROMPT,benchmarkFixture,verificationRecords,summarizeReview,runLocalReviewerBenchmark,assessReviewerQualification,executeCorpusReviewCases,loadOrExecuteCorpusReviewCase,createPersonalReviewerBenchmarkAdapter,directQualificationSettled,runDirectReviewerBenchmark};
