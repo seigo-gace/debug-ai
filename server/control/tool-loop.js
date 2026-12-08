@@ -265,7 +265,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   const {user:baseUser,...dedupMetrics}=dedup;
   let currentUser=withObservations(baseUser,resume.observations),totalCalls=resume.total_calls;
   const observations=resume.observations,seenToolCalls=new Set(resume.seen_tool_fingerprints),completedWorkIds=new Set(resume.completed_work_ids),completedEffectIds=new Set(resume.completed_effect_ids),llmTelemetry=[],inMemoryToolResults=new Map(),qualifiedProgressIds=new Set();
-  let reviewerCoveragePrior=null,capacityRetryUsed=false,claimRepairUsed=false,reviewerEvidenceRepairUsed=false,scoutQuoteSynthesisOnly=false,reviewerBindingSynthesisOnly=false,scoutContractRecheckUsed=false,researchAcquisitionRetryUsed=false,claimRepairFeedback=null,last=null,toolWallMs=0,toolCallsExecutedCurrent=0,toolCallsReusedCurrent=0;
+  let reviewerCoveragePrior=null,capacityRetryUsed=false,claimRepairUsed=false,reviewerEvidenceRepairUsed=false,scoutQuoteSynthesisOnly=false,scoutBindingSynthesisOnly=false,scoutBindingRepairUsed=false,reviewerBindingSynthesisOnly=false,scoutContractRecheckUsed=false,researchAcquisitionRetryUsed=false,claimRepairFeedback=null,last=null,toolWallMs=0,toolCallsExecutedCurrent=0,toolCallsReusedCurrent=0;
   function qualifyObservations(){
     if(typeof progressQualification?.qualifyResult!=="function")return;
     for(const observation of observations)for(const item of observation.results||[])for(const id of progressQualification.qualifyResult({result:item.result,effectId:item.effect_id}))qualifiedProgressIds.add(id);
@@ -292,7 +292,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     const wallExpired=Date.now()>=deadlineAt;
     // A bounded invocation is not the semantic end of an admitted review.
     // Advance only after actual new evidence (and qualified progress, when required).
-    if(windowed&&!reviewerBindingSynthesisOnly&&!scoutQuoteSynthesisOnly&&!quoteOnly&&(boundary||wallExpired)&&round>resume.rounds_completed){
+    if(windowed&&!reviewerBindingSynthesisOnly&&!scoutQuoteSynthesisOnly&&!scoutBindingSynthesisOnly&&!quoteOnly&&(boundary||wallExpired)&&round>resume.rounds_completed){
       const snapshot=progress.snapshot();
       const advanced=collectEvidenceIds(observations).some(id=>!initialEvidence.has(id))&&(!progressQualification||snapshot.qualified_progress_ids.some(id=>!initialQualified.has(id)));
       if(advanced&&!snapshot.no_progress_rounds){
@@ -302,9 +302,9 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       }
     }
     if(wallExpired)throw new Error(`ROLE_TOOL_WALL_BUDGET_EXHAUSTED:${role}`);
-    const finalRound=boundary||quoteOnly||scoutQuoteSynthesisOnly||reviewerBindingSynthesisOnly;
+    const finalRound=boundary||quoteOnly||scoutQuoteSynthesisOnly||scoutBindingSynthesisOnly||reviewerBindingSynthesisOnly;
     // Keep the common prompt prefix stable; runtime control and evidence are dynamic data.
-    const roundSystem=[system,evidencePolicy,(scoutQuoteSynthesisOnly||reviewerBindingSynthesisOnly)?toolProtocol([]):protocol,claimRepairFeedback,promptViewMetrics.projected_records?"The initial inventory or dependency-candidate projection is incomplete. Read its parent_evidence_id with evidence.read (max_chars=12000) if omitted details are needed; never infer omitted checks, source behavior, or absence.":null].filter(Boolean).join("\n");
+    const roundSystem=[system,evidencePolicy,(scoutQuoteSynthesisOnly||scoutBindingSynthesisOnly||reviewerBindingSynthesisOnly)?toolProtocol([]):protocol,claimRepairFeedback,promptViewMetrics.projected_records?"The initial inventory or dependency-candidate projection is incomplete. Read its parent_evidence_id with evidence.read (max_chars=12000) if omitted details are needed; never infer omitted checks, source behavior, or absence.":null].filter(Boolean).join("\n");
     // Restore all projected evidence on the final round without restoring identical copies.
     if(finalRound&&promptViewMetrics.projected_records&&!reviewerBindingSynthesisOnly)currentUser=withObservations(deduplicateRoleEvidence(String(user||""),baseEvidenceIds).user,observations);
     const acquiring=requireSourceRead&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!finalRound&&!scoutSourceObservations(observations).some(r=>r.tool==="source.read"&&typeof r.data?.content==="string"||r.tool==="source.search"&&Array.isArray(r.data)&&r.data.length===0&&r.integrity?.search_coverage?.schema==="debugai.source-search-coverage/v1");
@@ -329,6 +329,15 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       let validated;
       try{validated=parseAndValidateRoleOutput(role,last.content,{availableEvidenceIds:available,strictEvidenceRefs});}
       catch(error){
+        // Source evidence already acquired must not be replayed merely because
+        // a model generated an invalid optional claim reference.
+        if(role==="code_scout"&&requireSourceRead&&strictEvidenceRefs&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&String(error?.message||"").startsWith("ROLE_CLAIM_BINDING_INVALID:code_scout:")){
+          if(scoutBindingRepairUsed||Date.now()>=deadlineAt)throw error;
+          scoutBindingRepairUsed=true;scoutBindingSynthesisOnly=true;round--;
+          claimRepairFeedback="VALIDATION_FEEDBACK_NOT_EVIDENCE=ROLE_CLAIM_BINDING_INVALID:code_scout. Correct the exact rejected evidence references using only the admitted IDs "+JSON.stringify(available)+". Preserve the full source findings, exact contract quote and uncertainty. Do not fabricate evidence or repeat completed reads. Return canonical Code Scout JSON; if a material statement is unsupported, report the specific unknown. No new tool requests in this correction.";
+          currentUser=withObservations(baseUser,observations)+"\n\nRUNTIME_REJECTED_SCOUT_DATA_ONLY="+JSON.stringify({prior_rejected_output:parsed,binding_error:String(error.message)});
+          continue;
+        }
         // Only the observed evidence or review-contract failure, once, inside the existing
         // round/deadline budget. Never rewrite or accept an invalid claim.
         const missing=String(error?.message||"").match(/^ROLE_CLAIM_EVIDENCE_INVALID:causal_scout:((?:FACT|INFERENCE)_EVIDENCE_REQUIRED:\d+(?:\|(?:FACT|INFERENCE)_EVIDENCE_REQUIRED:\d+)*)$/);

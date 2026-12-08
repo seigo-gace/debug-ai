@@ -584,3 +584,20 @@ test("personal reviewer sends evidence-based positive verdict policy only when a
   }
  }finally{f.cleanup();}
 });
+
+test("personal Scout repairs an actual invalid evidence binding without replaying source acquisition",async()=>{
+ const f=fixture();try{
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const correctSource=await runtime.execute({role:"code_scout",selectedSkillIds:["failure-scope-reduction"],tool:"source.read",arguments:{path:"a.js"}});
+  const valid={relevant_files:["a.js"],call_path:["a.js:alpha"],contract_mismatch:null,excluded_files:[],unknowns:[],decision:"DONE",claims:[{type:"FACT",statement:"a.js defines alpha.",evidence_refs:[correctSource.evidence_id]}]};
+  const invalid={...valid,claims:[{...valid.claims[0],evidence_refs:["TRE_not_admitted"]}]};
+  const calls=[],aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{calls.push(opts);
+    if(calls.length===1)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"}}]})};
+    if(calls.length===2)return {content:JSON.stringify(invalid)};
+    assert.match(opts.system,/ROLE_CLAIM_BINDING_INVALID:code_scout/);assert.ok(opts.system.includes(correctSource.evidence_id));assert.equal(opts.toolBudgetFinalRound,true);assert.match(opts.user,/RUNTIME_REJECTED_SCOUT_DATA_ONLY/);assert.match(opts.user,/TRE_not_admitted/);
+    return {content:JSON.stringify(valid)};
+  }};
+  const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:"Inspect alpha in a.js",toolRuntime:runtime,requireSourceRead:true,strictEvidenceRefs:true,maxToolRounds:1});
+  assert.equal(calls.length,3);assert.deepEqual(out.validated_output,valid);assert.equal(out.tool_loop.total_calls,1);
+ }finally{f.cleanup();}
+});
