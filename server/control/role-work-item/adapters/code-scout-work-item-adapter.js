@@ -69,6 +69,19 @@ function makeScoutContinuationInvoke(callModel,ids){
     const progress=(next,remaining)=>({status:"CONTINUE",progress:{evidence_refs:ids,remaining_work:remaining,scout_recovery:next}});
     const invoke=async(data,policy)=>callModel({...prompt,system:prompt.system+"\n"+policy,user:JSON.stringify({original_requirement:scope.requirement,original_system:scope.system,registered_evidence_ids:ids,...data})},ctx);
     const partOf=r=>r?.status==="COMPLETE"?canonical(r.result,ids):r?.status==="CONTINUE"?canonical(r.progress?.completed_result,ids):null;
+    const advances=(part,previous)=>arrays.some(k=>{
+      const seen=new Set(previous.flatMap(p=>(p[k]||[]).map(stableStringify)));
+      return (part[k]||[]).some(v=>!seen.has(stableStringify(v)));
+    })||(part.contract_mismatch!=null&&!previous.some(p=>stableStringify(p.contract_mismatch)===stableStringify(part.contract_mismatch)));
+    const noProgress=phase=>new ContinuationError("NO_SEMANTIC_PROGRESS","NO_SEMANTIC_PROGRESS:"+phase);
+    async function invokeProgress(data,policy,previous,phase){
+      let response=await invoke(data,policy);
+      if(response?.status!=="CONTINUE"||advances(partOf(response),previous))return response;
+      // Repair the same unfinished unit, not its evidence or its cursor.
+      response=await invoke({...data,progress_repair:{phase,reason:"The previous CONTINUE added no distinct material finding."}},policy+"\nSCOUT_PROGRESS_REPAIR: The previous CONTINUE made no material progress. Return COMPLETE only if this exact unit has actually been fully examined (an empty partial result is valid when nothing new is supported). Otherwise return a distinct evidence-backed finding or explicit BLOCKED with the reason. Do not repeat saved findings.");
+      if(response?.status==="CONTINUE"&&!advances(partOf(response),previous))throw noProgress(phase);
+      return response;
+    }
     if(state.cursor<scope.units.length){
       function batch(budget){
         let cursor=state.cursor,offset=state.offset,remaining=budget;const pages=[];
@@ -89,30 +102,51 @@ function makeScoutContinuationInvoke(callModel,ids){
       while(true){
         active=batch(size);
         try{
-          response=await invoke({evidence_pages:active.pages,previous_page_findings:pending},
-            "SCOUT_RECOVERY_PAGE: Inspect only these exact evidence pages for source paths, actual call edges, requirement comparison, exclusions and unknowns. COMPLETE.result is the canonical partial Code Scout result for these pages, not the entire task. Empty arrays and null mismatch are valid when unsupported here. For a longer result return CONTINUE.progress.completed_result with newly completed canonical findings, evidence_refs and remaining_work. Do not infer unseen bytes or repeat saved findings.");
+          response=await invokeProgress({evidence_pages:active.pages,previous_page_findings:pending},
+            "SCOUT_RECOVERY_PAGE: Inspect only these exact evidence pages for source paths, actual call edges, requirement comparison, exclusions and unknowns. COMPLETE.result is the canonical partial Code Scout result for these pages, not the entire task. Empty arrays and null mismatch are valid when unsupported here. For a longer result return CONTINUE.progress.completed_result with newly completed canonical findings, evidence_refs and remaining_work. Do not infer unseen bytes or repeat saved findings.",pending,"PAGE");
           break;
         }catch(e){if(!capacity(e)||size<=1)throw e;size=Math.max(1,Math.floor(size/2));}
       }
       const part=partOf(response);if(!part)return response;
       if(response.status==="CONTINUE"){
         const all=unique([...pending,part]);
-        if(all.length===pending.length)throw new ContinuationError("NO_SEMANTIC_PROGRESS");
+        if(!advances(part,pending))throw noProgress("PAGE");
         return progress({...state,pending:all,page_budget:size},"Continue current evidence batch");
       }
       return progress({...state,cursor:active.cursor,offset:active.offset,findings:unique([...prior,...pending,part]),pending:[],page_budget:size},"Inspect remaining evidence batches or reconcile findings");
     }
-    // The model reconciles its accumulated findings, not the full raw input.
-    // The owning workflow retains raw observations and final source proof.
+    // Prefer the existing synthesis. Actual capacity/no-progress failure
+    // falls back to a durable fold of saved findings, not source replay.
     const synthesis=state.synthesis.map(v=>canonical(v,ids));
     const policy="SCOUT_RECOVERY_SYNTHESIS: All raw evidence batches have been examined. Reconcile the findings against the exact original task. Trace actual cross-file call edges in order, separate implementation paths from locators, preserve material uncertainty, and select the supported mismatch or null. COMPLETE.result is the final canonical result. For a longer result return CONTINUE.progress.completed_result with only newly resolved canonical findings; do not repeat saved synthesis.";
-    const response=await invoke({findings:prior,completed_synthesis:synthesis},policy);
-    const part=partOf(response);if(!part)return response;
-    if(response.status==="CONTINUE"){
-      const all=unique([...synthesis,part]);if(all.length===synthesis.length)throw new ContinuationError("NO_SEMANTIC_PROGRESS");
-      return progress({...state,synthesis:all},"Reconcile remaining findings");
+    if(!state.synthesis_fold){
+      try{
+        const response=await invokeProgress({findings:prior,completed_synthesis:synthesis},policy,synthesis,"SYNTHESIS");
+        const part=partOf(response);if(!part)return response;
+        if(response.status==="CONTINUE")return progress({...state,synthesis:unique([...synthesis,part])},"Reconcile remaining findings");
+        return {status:"COMPLETE",result:synthesis.length?mergeParts([...synthesis,part],ids):part};
+      }catch(e){if(!capacity(e)&&e?.code!=="NO_SEMANTIC_PROGRESS")throw e;}
     }
-    return {status:"COMPLETE",result:synthesis.length?mergeParts([...synthesis,part],ids):part};
+    // Raw findings remain immutable in the existing checkpoint. Only the
+    // next group and cumulative reconciled result enter the next inference.
+    const units=unique([...prior,...synthesis]),binding=digest(units);
+    const fold=state.synthesis_fold??{binding,cursor:0,batch_size:Math.max(1,Math.floor(units.length/2)),carry:null,pending:[]};
+    if(fold.binding!==binding||!Number.isSafeInteger(fold.cursor)||fold.cursor<0||fold.cursor>=units.length||!Number.isSafeInteger(fold.batch_size)||fold.batch_size<1||!Array.isArray(fold.pending)||(fold.cursor===0)!==(fold.carry===null))throw new ContinuationError("SCOUT_RECOVERY_SYNTHESIS_CHECKPOINT_INVALID");
+    const carry=fold.carry===null?null:canonical(fold.carry,ids),partial=fold.pending.map(v=>canonical(v,ids));
+    const foldPolicy=policy+"\nSCOUT_SYNTHESIS_PARTITION: Incorporate exactly this next group of saved findings into previous_synthesis. COMPLETE means the group has been reconciled and its result is cumulative, not the whole task unless this is the last group. Preserve material source facts, ordered call edges, contract evidence and unresolved uncertainty from the previous result; correct contradictions using supplied evidence, not invented facts. A CONTINUE must contain new material findings only; previously saved group findings remain available.";
+    let size=fold.batch_size,groupEnd,response;
+    while(true){
+      groupEnd=Math.min(units.length,fold.cursor+size);
+      try{
+        response=await invokeProgress({synthesis_range:{start:fold.cursor,end:groupEnd,total:units.length},previous_synthesis:carry,completed_synthesis:partial,findings_to_incorporate:units.slice(fold.cursor,groupEnd)},foldPolicy,partial,"SYNTHESIS_GROUP");
+        break;
+      }catch(e){if(!capacity(e)||size<=1||groupEnd-fold.cursor<=1)throw e;size=Math.max(1,Math.floor(size/2));}
+    }
+    const part=partOf(response);if(!part)return response;
+    if(response.status==="CONTINUE")return progress({...state,synthesis_fold:{...fold,batch_size:size,pending:unique([...partial,part])}},"Continue current synthesis group");
+    const next=partial.length?mergeParts([...partial,part],ids):part;
+    if(groupEnd===units.length)return {status:"COMPLETE",result:next};
+    return progress({...state,synthesis_fold:{binding,cursor:groupEnd,batch_size:size,carry:next,pending:[]}},"Incorporate remaining saved findings");
   };
 }
 async function continueCodeScoutWorkItem(props){

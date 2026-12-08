@@ -305,3 +305,54 @@ test("R7 distinguishes actual failing check from unknown, skipped, or timed-out 
   assert.equal(assessReviewerEvidenceCoverage(review,records).complete,expected);
  }
 });
+
+test("R2 repairs repeated CONTINUE without inventing progress or replaying completed evidence",async()=>{
+ const {makeScoutContinuationInvoke}=require("../control/role-work-item/adapters/code-scout-work-item-adapter.js");
+ const empty={relevant_files:[],call_path:[],excluded_files:[],unknowns:[],contract_mismatch:null,claims:[]};
+ const finding={...empty,relevant_files:["a.js"]};
+ const prompt={system:"Continue",user:JSON.stringify({task:{original_system:"Read source",original_user:JSON.stringify({task:"Trace source",evidence:[{content:"abc"}]}),completed_tool_observations:[],registered_tool_evidence:[]},registered_evidence:[]})};
+ const seen=[];
+ const invoke=makeScoutContinuationInvoke(async p=>{
+  const input=JSON.parse(p.user);seen.push(input);
+  if(input.progress_repair){assert.equal(input.progress_repair.phase,"PAGE");return {status:"COMPLETE",result:empty};}
+  if(input.evidence_pages)return {status:"CONTINUE",progress:{completed_result:finding}};
+  return {status:"COMPLETE",result:finding};
+ },[]);
+ let out=await invoke(prompt,{previousProgress:{}});assert.equal(out.progress.scout_recovery.cursor,0);
+ out=await invoke(prompt,{previousProgress:out.progress});assert.equal(out.status,"CONTINUE");assert.equal(out.progress.scout_recovery.cursor,1);assert.deepEqual(out.progress.scout_recovery.findings[0],finding);
+ assert.deepEqual(seen[0].evidence_pages,seen[2].evidence_pages);assert.equal(seen.length,3);
+ out=await invoke(prompt,{previousProgress:out.progress});assert.equal(out.status,"COMPLETE");assert.deepEqual(out.result,finding);
+ const stuck=makeScoutContinuationInvoke(async()=>({status:"CONTINUE",progress:{completed_result:empty}}),[]);
+ await assert.rejects(stuck(prompt,{previousProgress:{}}),{code:"NO_SEMANTIC_PROGRESS",message:"NO_SEMANTIC_PROGRESS:PAGE"});
+});
+test("R2 synthesis capacity fallback incorporates every saved group using durable cursor without raw source replay",async()=>{
+ const {makeScoutContinuationInvoke}=require("../control/role-work-item/adapters/code-scout-work-item-adapter.js");
+ const empty={relevant_files:[],call_path:[],excluded_files:[],unknowns:[],contract_mismatch:null,claims:[]};
+ const prompt={system:"Continue",user:JSON.stringify({task:{original_system:"Read source",original_user:JSON.stringify({task:"Trace source",evidence:[{content:"a".repeat(24000)}]}),completed_tool_observations:[],registered_tool_evidence:[]},registered_evidence:[]})};
+ let pages=0,full=0,groups=[];
+ const invoke=makeScoutContinuationInvoke(async p=>{
+  const input=JSON.parse(p.user);
+  if(input.evidence_pages)return {status:"COMPLETE",result:{...empty,relevant_files:["file"+(++pages)+".js"]}};
+  if(input.findings){full++;throw Object.assign(Error("Output limit"),{code:"AI_CORE_OUTPUT_TRUNCATED"});}
+  assert.ok(input.synthesis_range);groups.push(input.synthesis_range);
+  return {status:"COMPLETE",result:{...empty,relevant_files:[...new Set([...(input.previous_synthesis?.relevant_files||[]),...input.findings_to_incorporate.flatMap(x=>x.relevant_files)])]}};
+ },[]);
+ let previousProgress={},out;
+ for(let i=0;i<12;i++){out=await invoke(prompt,{previousProgress});if(out.status==="COMPLETE")break;previousProgress=JSON.parse(JSON.stringify(out.progress));}
+ assert.equal(out.status,"COMPLETE");assert.equal(full,1);assert.equal(pages,3);assert.equal(groups.length,3);assert.deepEqual(groups.map(g=>g.start),[0,1,2]);assert.deepEqual(out.result.relevant_files,["file1.js","file2.js","file3.js"]);
+});
+test("R2 synthesis repair requires real distinct findings and preserves earlier partials",async()=>{
+ const {makeScoutContinuationInvoke}=require("../control/role-work-item/adapters/code-scout-work-item-adapter.js");
+ const empty={relevant_files:[],call_path:[],excluded_files:[],unknowns:[],contract_mismatch:null,claims:[]};
+ const finding={...empty,relevant_files:["a.js"]},later={...empty,relevant_files:["b.js"]};
+ const prompt={system:"Continue",user:JSON.stringify({task:{original_system:"Read source",original_user:JSON.stringify({task:"Trace source",evidence:[{content:"abc"}]}),completed_tool_observations:[],registered_tool_evidence:[]},registered_evidence:[]})};
+ let calls=0;
+ const invoke=makeScoutContinuationInvoke(async p=>{
+  const input=JSON.parse(p.user);calls++;
+  if(input.evidence_pages)return {status:"COMPLETE",result:finding};
+  if(input.progress_repair){assert.equal(input.progress_repair.phase,"SYNTHESIS");return {status:"COMPLETE",result:later};}
+  return {status:"CONTINUE",progress:{completed_result:finding}};
+ },[]);
+ let out=await invoke(prompt,{previousProgress:{}});out=await invoke(prompt,{previousProgress:out.progress});
+ assert.equal(out.status,"CONTINUE");out=await invoke(prompt,{previousProgress:out.progress});assert.equal(out.status,"COMPLETE");assert.deepEqual(out.result.relevant_files,["a.js","b.js"]);assert.equal(calls,4);
+});
