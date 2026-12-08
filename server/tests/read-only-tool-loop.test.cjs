@@ -727,3 +727,23 @@ test("R7 source-only citation repair reuses actual complete source and never inv
   assert.deepEqual(reviewerMissingSourceCitations(records,[],ids),[]);
  }finally{f.cleanup();}
 });
+
+test("durable Scout reuses local dependency candidates when an old path is missing and no package entry is declared",async()=>{
+ const f=fixture();try{
+  const base=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const user=JSON.stringify({task:{task:"Trace missing old.js through a.js.",contract:"Trace alpha."},initial_scope:{source_paths:["a.js"],unavailable:[{path:"old.js",reason:"READ_FILE_NOT_FOUND"}]},evidence:[{payload:{kind:"initial_named_source_fallback",value:{missing_paths:["old.js"],basename_candidates:[],package_entry_points:[]}}}]});
+  const reads=[];let calls=0;
+  const runtime={...base,execute:async args=>{reads.push([args.tool,args.arguments.path??args.arguments.query]);return base.execute(args);}};
+  const answer={relevant_files:["a.js","b.js"],call_path:["a.js:alpha","b.js:b"],contract_mismatch:null,excluded_files:[],unknowns:[]};
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{calls++;assert.match(opts.user,/function alpha/);assert.match(opts.user,/function b/);return {content:JSON.stringify(answer)};}};
+  const {runRoleWithReadOnlyTools}=require("../control/tool-loop.js");
+  let state=null,out;
+  for(let window=0;window<3;window++){
+   try{out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user,toolRuntime:runtime,requireSourceRead:true,allowWindowContinuation:true,continuationState:state,durableHooks:{onRoundCommitted:()=>{}}});break;}
+   catch(e){assert.equal(e.code,"ROLE_TOOL_WINDOW_CONTINUE");state=e.roleContinuationState;}
+  }
+  assert.ok(out);assert.equal(calls,1);
+  assert.deepEqual(reads,[["source.read","a.js"],["source.search","old.js"],["dependency.map","a.js"],["source.read","b.js"]]);
+  assert.deepEqual(out.validated_output,answer);assert.equal(out.tool_loop.total_calls,4);
+ }finally{f.cleanup();}
+});

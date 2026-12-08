@@ -313,6 +313,54 @@ function initialScoutReadRequests(user,remaining,tools){
   return requests.slice(0,Math.min(3,remaining));
 }
 
+// When a requested old path is missing and the package declares no usable
+// entry candidate, the explicit existing source is still a useful seed.
+// Follow only actual admitted source and dependency receipts, not a guessed
+// call chain. Preserve partial coverage and let the Scout decide materiality.
+function scoutUnresolvedEntryRequests(user,observations,seen,remaining,tools){
+  if(remaining<1||!tools.includes("source.read")||!tools.includes("dependency.map"))return [];
+  let packet;try{packet=JSON.parse(user);}catch{return [];}
+  const scope=packet?.initial_scope,task=typeof packet?.task==="string"?packet.task:packet?.task?.task;
+  if(typeof task!=="string"||!Array.isArray(scope?.source_paths))return [];
+  const named=new Set(task.match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php)\b/g)||[]);
+  const existing=new Set(scope.source_paths);
+  const fallback=(Array.isArray(packet.evidence)?packet.evidence:[]).find(r=>r?.payload?.kind==="initial_named_source_fallback"&&Array.isArray(r.payload.value?.missing_paths)&&r.payload.value.missing_paths.some(p=>named.has(p)))?.payload.value;
+  if(!fallback||[...(fallback.package_entry_points||[]),...(fallback.basename_candidates||[])].some(p=>existing.has(p)))return [];
+  const seeds=[...named].filter(p=>existing.has(p));
+  if(!seeds.length)return [];
+  const records=scoutSourceObservations(observations),reads=new Map(),maps=new Map();
+  for(const r of records){
+    if(r.tool==="source.read"&&r.data?.offset_chars===0&&r.data.truncated===false&&typeof r.data.content==="string")reads.set(r.data.path,r.data);
+    if(r.tool==="dependency.map"&&r.data?.coverage?.schema==="debugai.dependency-map-coverage/v1")maps.set(r.data.path,r.data);
+  }
+  const {extractSpecifiers}=require("../../orchestrator/context-core.js");
+  const queue=[...seeds],visited=new Set(),pending=[];
+  for(let i=0;i<queue.length;i++){
+    const path=queue[i];if(visited.has(path))continue;visited.add(path);
+    const read=reads.get(path);
+    if(!read){
+      pending.push({tool:"source.read",arguments:{path,max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Read verified explicit entry or local dependency candidate"});
+      continue;
+    }
+    if(!extractSpecifiers(read.content).some(x=>x.startsWith(".")))continue;
+    const map=maps.get(path);
+    if(!map){
+      pending.push({tool:"dependency.map",arguments:{path},reason:"Locate literal local dependency candidates of the inspected entry"});
+      continue;
+    }
+    if(map.sha256!==read.sha256||map.coverage.source_truncated)continue;
+    for(const c of map.local_candidates||[])if(c.status==="SINGLE_LOCAL_CANDIDATE"&&typeof c.path==="string"&&(!reads.has(c.path)||reads.get(c.path).sha256===c.sha256))queue.push(c.path);
+  }
+  if(tools.includes("source.search"))for(const item of scope.unavailable||[]){
+    if(item?.reason==="READ_FILE_NOT_FOUND"&&named.has(item.path))pending.push({tool:"source.search",arguments:{query:item.path},reason:"Locate references to explicitly missing source"});
+  }
+  // Bound speculative prefetch by the EXISTING visible workset, not a new
+  // acceptance limit. The ordinary Scout can continue beyond this workset.
+  const view=observationPromptView(observations).evidence_window;
+  if(view.omitted_count||view.excerpt_chars>=TOOL_OBSERVATION_MAX_CHARS)return [];
+  return pending.filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))).slice(0,Math.min(3,remaining,Math.max(0,TOOL_OBSERVATION_MAX_ITEMS-view.selected_count)));
+}
+
 // Like Scout's deterministic acquisition, read explicitly selected baseline
 // source through the existing admitted durable tool path before asking the
 // Reviewer to reason. Do not read candidate-created or implicit repo paths.
@@ -463,7 +511,8 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     const acquiring=requireSourceRead&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!finalRound&&!scoutSourceObservations(observations).some(r=>r.tool==="source.read"&&typeof r.data?.content==="string"||r.tool==="source.search"&&Array.isArray(r.data)&&r.data.length===0&&r.integrity?.search_coverage?.schema==="debugai.source-search-coverage/v1");
     const invoke=()=>aiCore.call(role,{...(acquiring?{outputEnvelope:SCOUT_ACQUIRE_ENVELOPE}:{}),system:roundSystem,user:currentUser,selectedSkillIds:selected.skillIds,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:Math.min(budget.turn_timeout_ms,Math.max(1,deadlineAt-Date.now())),excludeQueueFromDeadline:false,toolBudgetFinalRound:finalRound?true:null,...(!reviewPositiveAllowed?{reviewPositiveAllowed:false}:{}),...(resumableReviewer&&strictEvidenceRefs&&mergeEvidenceIds(baseEvidenceIds,collectEvidenceIds(observations)).every(id=>/^(?:EVI|TRE)_[a-f0-9]{24}$/.test(id))?{reviewEvidenceIds:mergeEvidenceIds(baseEvidenceIds,collectEvidenceIds(observations))}:{}),...(thinkingOverride===null?{}:{thinkingOverride})});
     const proofRequests=windowed&&requireSourceRead&&!finalRound?scoutMissingSourceRequests(pendingScoutProofIssues,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
-    const initialRequests=proofRequests.length?proofRequests:windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&round===0&&observations.length===0?initialScoutReadRequests(user,calls-totalCalls,selected.tools):windowed&&resumableReviewer&&strictEvidenceRefs&&!finalRound&&!claimRepairFeedback?initialReviewerReadRequests(registeredEvidence,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
+    const fallbackRequests=windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&!claimRepairFeedback?scoutUnresolvedEntryRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
+    const initialRequests=proofRequests.length?proofRequests:fallbackRequests.length?fallbackRequests:windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&round===0&&observations.length===0?initialScoutReadRequests(user,calls-totalCalls,selected.tools):windowed&&resumableReviewer&&strictEvidenceRefs&&!finalRound&&!claimRepairFeedback?initialReviewerReadRequests(registeredEvidence,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     let parsed;
     if(initialRequests.length){
       parsed={tool_requests:initialRequests};
