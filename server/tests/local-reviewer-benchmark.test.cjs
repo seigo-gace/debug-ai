@@ -149,3 +149,36 @@ test("direct qualification does not close a live retry-wait run",()=>{
  assert.equal(directQualificationSettled(receipt("BLOCKED")),true);
  assert.equal(directQualificationSettled({...receipt("DONE"),execution_finished:true}),true);
 });
+
+test("personal reviewer benchmark uses the existing durable work-item and restores completed claims without replay",async()=>{
+ const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
+ const {RepoPolicy}=require("../repo-policy.js");
+ const {WORK_ITEM_ENVELOPE}=require("../control/invocation-compiler.js");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"review-measurement-")),runDir=path.join(root,"run");
+ fs.mkdirSync(runDir);
+ try{
+  const repoPolicy=new RepoPolicy({workspaceRoot:root,allowlist:"run"});
+  const fixture=benchmarkFixture(),ids=verificationRecords(fixture).map(r=>r.evidence_id);
+  const first={type:"FACT",statement:"Observed the recorded unit check.",evidence_refs:[ids[0]]};
+  const second={type:"FACT",statement:"Observed the invariant receipt.",evidence_refs:[ids[1]]};
+  let calls=0;
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",runtime_route_binding:"test-local-only",call:async(role,opts)=>{
+   assert.equal(role,"local_reviewer");assert.equal(opts.outputEnvelope,WORK_ITEM_ENVELOPE);
+   assert.match(opts.system,/OUTPUT_LIMIT_RECOVERY/);
+   const input=JSON.parse(opts.user);assert.deepEqual(input.registered_evidence_ids,ids);
+   calls++;
+   if(calls===1)return {model:"fixture-model",content:JSON.stringify({status:"CONTINUE",progress:{completed_claims:[first],evidence_refs:[ids[0]],remaining_work:"Review invariants"}})};
+   assert.deepEqual(input.previous_progress.completed_claims,[first]);
+   return {model:"fixture-model",content:JSON.stringify({status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[second]}})};
+  }};
+  const out=await runLocalReviewerBenchmark({aiCore,fixture,runDir,repoPolicy});
+  assert.equal(calls,2);assert.equal(out.role_work_item.status,"COMPLETE");
+  assert.equal(out.role_work_item.steps,2);assert.deepEqual(out.validated_output.claims,[first,second]);
+  const restored=await runLocalReviewerBenchmark({aiCore,fixture,runDir,repoPolicy});
+  assert.equal(calls,2);assert.equal(restored.role_work_item.run_id,out.role_work_item.run_id);
+  assert.deepEqual(restored.validated_output,out.validated_output);
+  const changed={...fixture,invariants:{...fixture.invariants,pass:false}};
+  await assert.rejects(()=>runLocalReviewerBenchmark({aiCore,fixture:changed,runDir,repoPolicy}),/REVIEW_MEASUREMENT_INPUT_MISMATCH/);
+  assert.equal(calls,2);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

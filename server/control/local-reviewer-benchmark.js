@@ -49,8 +49,58 @@ function summarizeReview(validated){
   };
 }
 
-async function runLocalReviewerBenchmark({aiCore=createAiCoreAdapter(),fixture=benchmarkFixture(),clock=performance}={}){
+// The personal benchmark uses the same durable role work-item port as the
+// product. Its result is a measurement, not a product acceptance receipt.
+async function runPersonalReviewerMeasurement({aiCore,fixture,records,runDir,clock=performance,repoPolicy=null}){
+  const fs=require("node:fs"),path=require("node:path");
+  const {RepoPolicy}=require("../repo-policy.js"),{RunAuthority}=require("../run-authority.js");
+  const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js");
+  const {contentHash}=require("../../orchestrator/durable-contracts.js"),{makeRequest}=require("../../orchestrator/contracts.js");
+  const {RuntimeEvidenceStore}=require("../runtime-evidence.js"),{createWorkflow}=require("../workflow-observed.js");
+  const {summarizeAiTelemetry}=require("./tool-loop.js"),{evidencePromptView}=require("./role-work-item/evidence.js");
+  if(aiCore.active_role_profile!=="PERSONAL_DEVELOPMENT")throw Error("REVIEW_PERSONAL_PROFILE_REQUIRED");
+  const policy=repoPolicy??new RepoPolicy(),repo=policy.assertRepo(runDir);
+  const runtimeRoot=path.join(repo,"review-measurement-runtime");
+  fs.mkdirSync(runtimeRoot,{recursive:true,mode:0o700});
+  if(fs.realpathSync(runtimeRoot)!==runtimeRoot)throw Error("REVIEW_MEASUREMENT_RUNTIME_PATH_INVALID");
+  const ids=evidenceIds(records),budget=getRoleRuntimeBudget("local_reviewer");
+  const originalUser={...(fixture.candidate?{requirement_input:{raw_request:fixture.candidate.contract}}:{}),verification_evidence:{registered_evidence_refs:ids}};
+  const task={original_system:SYSTEM_PROMPT,original_user:originalUser,completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"Review the same immutable evidence and original requirement in bounded semantic steps. Preserve every material finding. Return CONTINUE for unfinished work and COMPLETE only for the canonical final review."};
+  const binding=contentHash({task,records:evidencePromptView(records),route:aiCore.runtime_route_binding??null});
+  const rawRequest="Local Reviewer measurement "+binding;
+  const started=clock.now(),lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});
+  const calls=[];
+  // Record actual returned metadata only; a restored result need not dispatch again.
+  const observedCore=Object.freeze({...aiCore,call:async(role,options)=>{
+    try{const out=await aiCore.call(role,options);calls.push(out);return out;}
+    catch(error){calls.push({telemetry:error?.meta?.telemetry??null});throw error;}
+  }});
+  try{
+    const authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+    const existing=authority.listRunIds();
+    if(existing.length>1)throw Error("REVIEW_MEASUREMENT_RUN_AMBIGUOUS");
+    const run=existing.length?authority.load(existing[0]):authority.start({rawRequest,repo,projectId:"local-reviewer-measurement"});
+    if(run.request_hash!==makeRequest({raw:rawRequest}).request_hash||run.project_dir!==repo)throw Error("REVIEW_MEASUREMENT_INPUT_MISMATCH");
+    if(!authority.loadDurable(run.run_id,{allowMissing:true}))await authority.initializeDurable(run);
+    const workflow=createWorkflow({aiCore:observedCore,authority,repoPolicy:policy,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot)});
+    let stage;
+    do{stage=await workflow.continueRoleTask({runId:run.run_id,role:"local_reviewer",workItemId:"benchmark.review",inputBinding:binding,task:JSON.stringify(task),structuredTask:true,baseEvidenceIds:ids,evidenceRecords:records,maxStepsPerCall:1});}
+    while(stage.status==="CONTINUE");
+    if(stage.status!=="COMPLETE")throw Object.assign(Error("REVIEW_MEASUREMENT_WORK_ITEM_BLOCKED"),{code:"REVIEW_MEASUREMENT_WORK_ITEM_BLOCKED"});
+    const validated=require("./role-output-validator.js").parseAndValidateRoleOutput("local_reviewer",stage.result,{availableEvidenceIds:ids,strictEvidenceRefs:true,roleSemantics:"enforce"});
+    const last=calls.filter(c=>c.content!==undefined).at(-1);
+    return {schema:SCHEMA,authority:"MEASUREMENT_ONLY",completed:true,fresh_context:existing.length===0,
+      role:"local_reviewer",alias:last?.alias??null,model:last?.model??null,attempts:calls.length,elapsed_ms:Math.max(0,Math.round(clock.now()-started)),
+      runtime_budget:{max_tokens:budget.max_tokens,effective_max_tokens:last?.control_plane?.max_tokens??null,runtime_context_tokens:last?.control_plane?.runtime_context_tokens??null,configured_timeout_ms:budget.turn_timeout_ms,effective_timeout_ms:last?.control_plane?.effective_timeout_ms??null,qualification:budget.qualification},
+      contract:{validated:true,strict_evidence_refs:true,evidence_count:ids.length,evidence_ids:ids,selected_skill_ids:last?.control_plane?.selected_skill_ids??[],tool_calls:0},
+      role_work_item:{run_id:run.run_id,revision:stage.revision,steps:stage.steps,status:stage.status},
+      review:summarizeReview(validated),telemetry:calls.length?summarizeAiTelemetry(calls.map(c=>c.telemetry)):null,validated_output:validated};
+  }finally{lock.close();}
+}
+
+async function runLocalReviewerBenchmark({aiCore=createAiCoreAdapter(),fixture=benchmarkFixture(),clock=performance,runDir=process.env.DEBUG_AI_BENCHMARK_RUN_DIR,repoPolicy=null}={}){
   const records=verificationRecords(fixture);
+  if(aiCore.active_role_profile==="PERSONAL_DEVELOPMENT")return runPersonalReviewerMeasurement({aiCore,fixture,records,runDir,clock,repoPolicy});
   const ids=evidenceIds(records);
   const budget=getRoleRuntimeBudget("local_reviewer");
   const role=ROLES.local_reviewer;
@@ -226,7 +276,7 @@ async function cli(){
     if(process.argv[2]==="--direct-api"){const result=await runDirectReviewerBenchmark({runDir:process.env.DEBUG_AI_BENCHMARK_RUN_DIR,requestId:process.argv[3],candidateVariant:process.argv[4]??null});process.stdout.write(JSON.stringify(result,null,2)+"\n");if(!result.qualified)process.exitCode=1;return;}
     const caseId=process.argv[2],variant=process.argv[3];
     if(variant!==undefined&&(!caseId||!["candidate","reference","false_green"].includes(variant)))throw Error("REVIEW_CORPUS_VARIANT_INVALID");
-    if(caseId){const aiCore=createPersonalReviewerBenchmarkAdapter();const results=[],cases=executeCorpusReviewCases(caseId).filter(c=>variant===undefined||c.variant===variant);if(!cases.length)throw Error("REVIEW_CORPUS_VARIANT_UNAVAILABLE");for(const c of cases){try{const measurement=await runLocalReviewerBenchmark({aiCore,fixture:c.fixture});results.push({case_id:c.case_id,variant:c.variant,measurement,qualification:assessReviewerQualification(measurement,c)});}catch(error){results.push({case_id:c.case_id,variant:c.variant,expected_verdict:c.expectedVerdict,error_code:String(error?.code||error?.message||error).split(":")[0],qualification:{qualified:false}});}}process.stdout.write(JSON.stringify(results,null,2)+"\n");if(!results.every(x=>x.qualification.qualified))process.exitCode=1;return;}
+    if(caseId){const aiCore=createPersonalReviewerBenchmarkAdapter();const results=[],cases=executeCorpusReviewCases(caseId).filter(c=>variant===undefined||c.variant===variant);if(!cases.length)throw Error("REVIEW_CORPUS_VARIANT_UNAVAILABLE");for(const c of cases){try{const root=new (require("../repo-policy.js").RepoPolicy)().assertRepo(process.env.DEBUG_AI_BENCHMARK_RUN_DIR);const runDir=require("node:path").join(root,c.case_id+"-"+c.variant);require("node:fs").mkdirSync(runDir,{recursive:true,mode:0o700});if(require("node:fs").realpathSync(runDir)!==runDir)throw Error("REVIEW_MEASUREMENT_RUNTIME_PATH_INVALID");const measurement=await runLocalReviewerBenchmark({aiCore,fixture:c.fixture,runDir});results.push({case_id:c.case_id,variant:c.variant,measurement,qualification:assessReviewerQualification(measurement,c)});}catch(error){results.push({case_id:c.case_id,variant:c.variant,expected_verdict:c.expectedVerdict,error_code:String(error?.code||error?.message||error).split(":")[0],qualification:{qualified:false}});}}process.stdout.write(JSON.stringify(results,null,2)+"\n");if(!results.every(x=>x.qualification.qualified))process.exitCode=1;return;}
     const result=await runLocalReviewerBenchmark();
     process.stdout.write(`${JSON.stringify(result,null,2)}\n`);
   }catch(error){
