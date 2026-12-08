@@ -505,3 +505,31 @@ test("personal direct reviewer recovers omitted requirement citation without rep
   }
  }finally{f.cleanup();}
 });
+
+test("R2 direct Scout rejects uninspected secondary paths and fabricated file-qualified symbols",async()=>{
+ const f=fixture();try{
+  const {scoutSourceProof}=require("../control/tool-loop.js");
+  const {makeToolResult}=require("../control/read-only-tool-runtime-base.js");
+  const a=makeToolResult("source.read",{path:"a.js",content:"function alpha(){ return b(); }"});
+  const b=makeToolResult("source.read",{path:"b.js",content:"function b(){ return 2; }"});
+  const result={relevant_files:["a.js","b.js"],call_path:["a.js:alpha","b.js:b"],contract_mismatch:null,excluded_files:[],unknowns:[]};
+  const observations=records=>[{results:records.map(result=>({result}))}];
+  assert.equal(scoutSourceProof(result,observations([a])),false);
+  assert.equal(scoutSourceProof(result,observations([a,b])),true);
+  assert.equal(scoutSourceProof({...result,call_path:["a.js:invented"]},observations([a,b])),false);
+  assert.equal(scoutSourceProof({...result,excluded_files:["b.js"]},observations([a,b])),false);
+ }finally{f.cleanup();}
+});
+test("R2 can return honest unresolved target after actual bounded alternative search",async()=>{
+ const f=fixture();try{
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const result={relevant_files:[],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:["No matching implementation within the inspected search scope; target unresolved."]};
+  let calls=0;
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async()=>({content:JSON.stringify(++calls===1?{tool_requests:[{tool:"source.search",arguments:{query:"nonexistent-implementation-xyz"}}]}:result)})};
+  const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:"Find nonexistent-implementation-xyz",toolRuntime:runtime,requireSourceRead:true});
+  assert.deepEqual(out.validated_output,result);assert.equal(calls,2);
+  const search=out.tool_loop.observations[0].results[0].result;
+  assert.equal(search.integrity.search_coverage.repository_absence_proven,false);
+  assert.equal(require("../control/tool-loop.js").scoutSourceProof(result,[]),false);
+ }finally{f.cleanup();}
+});

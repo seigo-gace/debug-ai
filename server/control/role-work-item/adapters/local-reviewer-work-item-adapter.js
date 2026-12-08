@@ -4,7 +4,7 @@ const {ContinuationError}=require("../continuation.js");
 const {isOutputLimit,isReviewContextLimit}=require("../../tool-loop.js");
 const {assertToolResultIntegrity,normalizeRegisteredEvidence}=require("../../read-only-tool-runtime.js");
 const isReviewLimit=error=>isOutputLimit(error)||isReviewContextLimit(error);
-const {parseAndValidateRoleOutput,validateEvidenceBindings,validateRequiredRoleShape}=require("../../role-output-validator.js");
+const {parseAndValidateRoleOutput,validateEvidenceBindings,validateRequiredRoleShape,assessReviewerEvidenceCoverage}=require("../../role-output-validator.js");
 const {stableStringify}=require("../../evidence-registry.js");
 const {createHash}=require("node:crypto");
 const {makeEvidenceProjection,DEFAULT_MAX_EXCERPT_CHARS}=require("../../evidence-projection.js");
@@ -76,7 +76,7 @@ function verificationScopes(prompt,ids){
 function refsForClaims(claims){
   return [...new Set(claims.flatMap(c=>[...(c.evidence_refs??[]),...(c.counter_evidence_refs??[])]))];
 }
-function makeReviewerContinuationInvoke(callModel,ids){
+function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
   // Invalid references are not evidence. Reuse the same exact work item and
   // admitted scope once for model-side correction, never rewrite a claim.
   async function invoke(packet,ctx){
@@ -277,6 +277,26 @@ function makeReviewerContinuationInvoke(callModel,ids){
         catch(retryError){if(!isReviewLimit(retryError)||!scope)throw retryError;output=await scopedStep();}
       }
     }
+    // Validate the OVERALL verdict against the same runtime receipts after
+    // merging committed findings. Individual record/page verdicts are not
+    // overall verdicts. A schema repair must not consume this evidence repair.
+    if(output?.status==="COMPLETE"&&verificationRecords.some(r=>r.payload?.kind==="file_change_scope")&&verificationRecords.some(r=>r.payload?.kind==="test_inventory")){
+      const baseIds=new Set(verificationRecords.map(r=>r.evidence_id));
+      const toolIds=ids.filter(id=>!baseIds.has(id));
+      const assess=result=>assessReviewerEvidenceCoverage({...result,claims:uniqueClaims([...prior,...validatedClaims(result.claims,ids)])},verificationRecords,toolIds);
+      const coverage=assess(output.result);
+      if(["PASS","FAIL"].includes(coverage.verdict)&&(!coverage.deterministic_consistency||coverage.missing_evidence_ids.length)){
+        const inventory=verificationRecords.find(r=>r.payload?.kind==="test_inventory");
+        const missing=verificationRecords.filter(r=>coverage.missing_evidence_ids.includes(r.evidence_id)).map(r=>({evidence_id:r.evidence_id,kind:r.payload.kind}));
+        const feedback={reason:!coverage.deterministic_consistency?"REVIEW_DETERMINISTIC_CONTRADICTION":"REVIEW_EVIDENCE_COVERAGE_INCOMPLETE",inventory:{evidence_id:inventory.evidence_id,verification_status:inventory.payload.value?.verification_status,executed_check_count:inventory.payload.value?.executed_check_count,review_mode:inventory.payload.value?.review_mode??null},missing,prior_verdict:coverage.verdict};
+        const repaired=await invoke({...original,system:original.system+"\nVALIDATION_FEEDBACK_NOT_EVIDENCE="+JSON.stringify(feedback)+". Reassess the unchanged requirement and recorded evidence. A test-required review with no executed checks cannot PASS; return INSUFFICIENT_EVIDENCE unless an actual supported defect is established. A source-only review has a separate bounded verdict. Cite the original requirement, exact candidate and actual checks, not a historical optional contract. Preserve already committed findings and report only supported conclusions. Do not invent evidence or repeat tools."},ctx);
+        if(repaired?.status==="COMPLETE"){
+          const checked=assess(repaired.result);
+          if(["PASS","FAIL"].includes(checked.verdict)&&(!checked.deterministic_consistency||checked.missing_evidence_ids.length))throw new ContinuationError(feedback.reason);
+        }
+        output=repaired;
+      }
+    }
     if(output?.status==="CONTINUE"){
       const progress=output.progress;
       if(!progress||!Array.isArray(progress.completed_claims)||!Array.isArray(progress.evidence_refs))throw new ContinuationError("REVIEW_PROGRESS_CLAIMS_REQUIRED");
@@ -295,8 +315,8 @@ function makeReviewerContinuationInvoke(callModel,ids){
   };
 }
 async function continueLocalReviewerWorkItem(props){
-  const {reviewerEvidenceIds,...rest}=props;
+  const {reviewerEvidenceIds,reviewerVerificationRecords=[],...rest}=props;
   if(reviewerEvidenceIds===undefined)return continueRoleWorkItem({...rest,role:"local_reviewer"});
-  return continueRoleWorkItem({...rest,role:"local_reviewer",maxProgressBytes:null,maxStepResponseBytes:null,invokeRole:makeReviewerContinuationInvoke(rest.invokeRole,reviewerEvidenceIds)});
+  return continueRoleWorkItem({...rest,role:"local_reviewer",maxProgressBytes:null,maxStepResponseBytes:null,invokeRole:makeReviewerContinuationInvoke(rest.invokeRole,reviewerEvidenceIds,reviewerVerificationRecords)});
 }
 module.exports={continueLocalReviewerWorkItem,makeReviewerContinuationInvoke};

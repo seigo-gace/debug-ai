@@ -140,3 +140,25 @@ test("malformed cancellation signal is rejected instead of being treated as opti
   assert.equal((await continueWorkItem(a)).status,STATUS.COMPLETE);
   assert.equal((await continueWorkItem(a)).steps,18);assert.equal(invocations,18);
 });
+
+test("R7 resumed overall review independently repairs missing requirement evidence or contradictory PASS",async()=>{
+ const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ for(const configured of [false,true]){
+  const records=registerEvidenceList("LOCAL_RUNTIME",[
+   {kind:"file_change_scope",value:{task:"Review exact requirement"}},
+   {kind:"test_inventory",value:{verification_status:configured?"FINAL_VALID":"NOT_CONFIGURED",executed_check_count:configured?1:0}},
+   ...(configured?[{kind:"deterministic_sandbox_check",name:"test",status:"PASS"}]:[])
+  ]);
+  const ids=records.map(r=>r.evidence_id);let calls=0;
+  const prior={type:"FACT",statement:"The inventory is available.",evidence_refs:[ids[1]]};
+  const result=await makeReviewerContinuationInvoke(async p=>{
+    calls++;
+    if(calls===1)return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[]}};
+    assert.match(p.system,configured?/REVIEW_EVIDENCE_COVERAGE_INCOMPLETE/:/REVIEW_DETERMINISTIC_CONTRADICTION/);
+    return {status:"COMPLETE",result:{verdict:configured?"PASS":"INSUFFICIENT_EVIDENCE",decision:configured?"DONE":"INSUFFICIENT_EVIDENCE",claims:[{type:"FACT",statement:configured?"Requested check passed.":"Required execution did not occur.",evidence_refs:ids}]}};
+  },ids,records)({system:"Review supplied evidence",user:JSON.stringify({registered_evidence_ids:ids})},{previousProgress:{completed_claims:[prior]}});
+  assert.equal(calls,2);assert.equal(result.result.verdict,configured?"PASS":"INSUFFICIENT_EVIDENCE");
+  assert.deepEqual(result.result.claims[0],prior);
+ }
+});
