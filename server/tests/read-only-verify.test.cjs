@@ -223,6 +223,8 @@ test("R7 directly supplies hash-bound complete source and repairs PASS without a
    const packet=JSON.parse(o.user.split("\n\nRUNTIME_PRIOR_REVIEW_DATA_ONLY=")[0]),records=packet.verification_evidence;
    const source=records.find(r=>r.payload?.kind==="initial_source"),inventory=records.find(r=>r.payload?.kind==="test_inventory");
    assert.equal(source.payload.value.content,"module.exports=2;\n");assert.equal(source.payload.value.truncated,false);
+   assert.match(o.system,/REVIEW_SCOPE=TEST_REQUIRED; recorded verification status=NOT_CONFIGURED; executed checks=0;/);
+   assert.match(o.system,/Overall PASS is unsupported/);
    assert.equal(inventory.payload.value.verification_status,"NOT_CONFIGURED");assert.equal(inventory.payload.value.executed_check_count,0);
    if(calls===2)assert.match(o.system,/REVIEW_DETERMINISTIC_CONTRADICTION/);
    return {content:JSON.stringify({verdict:calls===1?"PASS":"INSUFFICIENT_EVIDENCE",decision:"DONE",claims:[{type:"FACT",statement:"Source and test inventory inspected.",evidence_refs:[source.evidence_id,inventory.evidence_id,packet.requirement_input.evidence_id]}]})};

@@ -86,7 +86,7 @@ test("R7 continuation repairs a verdict decision conflict without discarding sav
  const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
  const id="EVI_failed",claim={type:"FACT",statement:"Independent check failed",evidence_refs:[id]},invalid={status:"COMPLETE",result:{verdict:"PASS",decision:"BLOCKED",claims:[claim]}},valid={status:"COMPLETE",result:{verdict:"FAIL",decision:"DONE",claims:[claim]}};
  const prompt={system:"review",user:"same original evidence"},ctx={previousProgress:{completed_claims:[claim],evidence_refs:[id]}};
- const calls=[];const invoke=makeReviewerContinuationInvoke(async(p,c)=>{calls.push(p);assert.equal(p.user,prompt.user);assert.equal(c,ctx);return calls.length===1?invalid:valid;},[id]);
+ const calls=[];const invoke=makeReviewerContinuationInvoke(async(p,c)=>{calls.push(p);if(calls.length===1)assert.equal(p.user,prompt.user);else{const [original,feedback]=p.user.split("\n\nRUNTIME_REJECTED_REVIEW_DATA_ONLY=");assert.equal(original,prompt.user);assert.deepEqual(JSON.parse(feedback).prior_rejected_output,invalid);}assert.equal(c,ctx);return calls.length===1?invalid:valid;},[id]);
  const result=await invoke(prompt,ctx);assert.equal(calls.length,2);assert.match(calls[1].system,/ROLE_REVIEW_VERDICT_DECISION_CONFLICT/);assert.deepEqual(result,valid);
  let attempts=0;const bad=makeReviewerContinuationInvoke(async()=>{attempts++;return invalid;},[id]);
  await assert.rejects(bad(prompt,ctx),{code:"ROLE_REVIEW_VERDICT_DECISION_CONFLICT"});assert.equal(attempts,2);
@@ -240,5 +240,5 @@ test("review continuation corrects invalid evidence binding without accepting or
  const id="EVI_allowed",claim={type:"FACT",statement:"observed failure",evidence_refs:[id]},calls=[];
  const invoke=makeReviewerContinuationInvoke(async p=>{calls.push(p);return {status:"COMPLETE",result:{verdict:"FAIL",decision:"DONE",claims:[calls.length===1?{...claim,evidence_refs:["EVI_invalid"]}:claim]}};},[id]);
  const prompt={system:"review",user:JSON.stringify({registered_evidence_ids:[id]})};
- const out=await invoke(prompt,{previousProgress:{}});assert.equal(calls.length,2);assert.equal(calls[1].user,prompt.user);assert.match(calls[1].system,/ROLE_CLAIM_BINDING_INVALID/);assert.deepEqual(out.result.claims,[claim]);assert.equal(out.result.verdict,"FAIL");
+ const out=await invoke(prompt,{previousProgress:{}});assert.equal(calls.length,2);const {runtime_rejected_review_data_only:feedback,...original}=JSON.parse(calls[1].user);assert.deepEqual(original,JSON.parse(prompt.user));assert.deepEqual(feedback.prior_rejected_output.result.claims,[{...claim,evidence_refs:["EVI_invalid"]}]);assert.match(calls[1].system,/ROLE_CLAIM_BINDING_INVALID/);assert.deepEqual(out.result.claims,[claim]);assert.equal(out.result.verdict,"FAIL");
 });
