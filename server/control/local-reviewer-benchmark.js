@@ -205,7 +205,7 @@ async function runDirectReviewerBenchmark({runDir,requestId,candidateVariant=nul
       const inventory=v?.review_evidence?.records?.find(r=>r.payload?.kind==="test_inventory");
       checks.no_configured_checks=v?.deterministic_verification?.status==="NOT_CONFIGURED"&&v.deterministic_verification.checks.length===0;
       checks.reviewer_verdict=v?.local_review?.verdict==="INSUFFICIENT_EVIDENCE"&&v?.verdict==="INSUFFICIENT_EVIDENCE";
-      checks.source_review=observations.some(o=>o.tool==="source.read"&&o.data?.path==="src/index.cjs"&&o.data?.truncated===false&&o.data?.content===fixture["src/index.cjs"]&&cited.has(o.evidence_id));
+      checks.source_review=[...observations.filter(o=>o.tool==="source.read"),...(v?.review_evidence?.records??[]).filter(r=>r.payload?.kind==="initial_source").map(r=>({evidence_id:r.evidence_id,data:r.payload.value}))].some(o=>o.data?.path==="src/index.cjs"&&o.data?.truncated===false&&o.data?.content===fixture["src/index.cjs"]&&o.data?.sha256===v.scope.files.find(f=>f.path==="src/index.cjs")?.sha256&&cited.has(o.evidence_id));
       checks.cited_inventory=!!inventory&&cited.has(inventory.evidence_id);
     }
     return {authority:"ISOLATED_REAL_API_QUALIFICATION",qualified:Object.values(checks).every(Boolean),checks,request_id:requestId,run_id:out.run_id,...(candidateVariant!==null?{candidate_variant:candidateVariant}:{}),...(candidate?{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash}:{}),receipt:out};
