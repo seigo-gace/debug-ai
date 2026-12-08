@@ -662,3 +662,21 @@ test("R7 direct durable source-only review acquires a missing explicit file usin
   assert.equal(calls,1);assert.deepEqual(tools.map(x=>[x.tool,x.arguments.path]),[["source.read","b.js"]]);assert.equal(committed.length,1);assert.equal(out.tool_loop.total_calls,1);assert.equal(out.validated_output.verdict,"PASS");
  }finally{f.cleanup();}
 });
+
+
+test("durable Scout acquires exact missing source proofs without asking the model to request tools again",async()=>{
+ const f=fixture();try{
+  const base=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const reads=[],committed=[],rejected=[];let calls=0;
+  const runtime={...base,execute:async args=>{reads.push(args.arguments.path);return base.execute(args);}};
+  const answer={relevant_files:["a.js","b.js","package.json"],call_path:["a.js:alpha","b.js:b"],contract_mismatch:null,excluded_files:[],unknowns:[]};
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{
+    calls++;
+    if(calls===1)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"}}]})};
+    if(calls===3){assert.match(opts.user,/function b/);assert.match(opts.user,/packageManager/);}
+    return {content:JSON.stringify(answer)};
+  }};
+  const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:"Trace alpha and its dependencies",toolRuntime:runtime,requireSourceRead:true,allowWindowContinuation:true,durableHooks:{onRoundCommitted:x=>{committed.push(x);},onSourceProofRejected:x=>{rejected.push(x);}}});
+  assert.equal(calls,3);assert.deepEqual(reads,["a.js","b.js","package.json"]);assert.equal(out.tool_loop.total_calls,3);assert.equal(rejected.length,1);assert.equal(committed.length,2);
+ }finally{f.cleanup();}
+});

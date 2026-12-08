@@ -280,7 +280,16 @@ function initialReviewerReadRequests(records,observations,seen,remaining,tools){
   return [...new Set(scope.selected_paths)].filter(p=>typeof p==="string"&&p&&!acquired.has(p)).map(path=>({tool:"source.read",arguments:{path,max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Read explicit source-only review scope before inference"})).filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))).slice(0,Math.min(3,remaining));
 }
 
-async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRuntime=null,maxToolRounds=null,maxToolCalls=null,baseEvidenceIds=[],registeredEvidence=[],strictEvidenceRefs=false,continuationState=null,durableHooks=null,progressQualification=null,thinkingOverride=null,allowWindowContinuation=false,requireSourceRead=false,expectedContract=null,scoutQuoteCorrection=null}={}){
+// Recover only verified missing-read diagnostics; actual reads still pass the
+// existing skill admission, RepoPolicy, Tool runtime and durable effect ledger.
+function scoutMissingSourceRequests(issues,observations,seen,remaining,tools){
+  if(!tools.includes("source.read")||remaining<1)return [];
+  const acquired=new Set(scoutSourceObservations(observations).filter(r=>r.tool==="source.read"&&typeof r.data?.content==="string").map(r=>r.data.path));
+  return [...new Set(issues.filter(i=>i?.reason==="MISSING_SOURCE_READ"&&typeof i.path==="string"&&i.path).map(i=>i.path))].filter(p=>!acquired.has(p)).map(path=>({tool:"source.read",arguments:{path,max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Resolve validated missing source read"})).filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))).slice(0,Math.min(3,remaining));
+}
+
+async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRuntime=null,maxToolRounds=null,maxToolCalls=null,baseEvidenceIds=[],registeredEvidence=[],strictEvidenceRefs=false,continuationState=null,durableHooks=null,progressQualification=null,thinkingOverride=null,allowWindowContinuation=false,requireSourceRead=false,expectedContract=null,scoutQuoteCorrection=null,scoutProofIssues=[]}={}){
+  if(!Array.isArray(scoutProofIssues)||scoutProofIssues.length&&(!requireSourceRead||role!=="code_scout"||!continuationState))throw new Error("SCOUT_PROOF_RECOVERY_BINDING_INVALID");
   if(!Array.isArray(registeredEvidence))throw new Error("ROLE_REGISTERED_EVIDENCE_INVALID");
   if(progressQualification!==null&&(typeof progressQualification!=="object"||typeof progressQualification.verify!=="function"))throw new Error("ROLE_PROGRESS_QUALIFICATION_INVALID");
   if(!aiCore||typeof aiCore.call!=="function")throw new Error("AI_CORE_CALL_REQUIRED");
@@ -327,7 +336,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   const {user:inventoryUser,...promptViewMetrics}=promptView;
   const dedup=registeredEvidence.length?deduplicateRoleEvidence(inventoryUser,baseEvidenceIds):{user:inventoryUser,baseline_bytes:Buffer.byteLength(inventoryUser,"utf8"),candidate_bytes:Buffer.byteLength(inventoryUser,"utf8"),deduplicated_records:0};
   const {user:baseUser,...dedupMetrics}=dedup;
-  let currentUser=withObservations(baseUser,resume.observations),totalCalls=resume.total_calls;
+  let currentUser=withObservations(baseUser,resume.observations),totalCalls=resume.total_calls,pendingScoutProofIssues=scoutProofIssues;
   const observations=resume.observations,seenToolCalls=new Set(resume.seen_tool_fingerprints),completedWorkIds=new Set(resume.completed_work_ids),completedEffectIds=new Set(resume.completed_effect_ids),llmTelemetry=[],inMemoryToolResults=new Map(),qualifiedProgressIds=new Set();
   let reviewerCoveragePrior=null,capacityRetryUsed=false,claimRepairUsed=false,reviewerEvidenceRepairUsed=false,scoutQuoteSynthesisOnly=false,scoutBindingSynthesisOnly=false,scoutBindingRepairUsed=false,reviewerBindingSynthesisOnly=false,scoutContractRecheckUsed=false,researchAcquisitionRetryUsed=false,claimRepairFeedback=null,last=null,toolWallMs=0,toolCallsExecutedCurrent=0,toolCallsReusedCurrent=0;
   function qualifyObservations(){
@@ -373,7 +382,8 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     if(finalRound&&promptViewMetrics.projected_records&&!reviewerBindingSynthesisOnly)currentUser=withObservations(deduplicateRoleEvidence(String(user||""),baseEvidenceIds).user,observations);
     const acquiring=requireSourceRead&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!finalRound&&!scoutSourceObservations(observations).some(r=>r.tool==="source.read"&&typeof r.data?.content==="string"||r.tool==="source.search"&&Array.isArray(r.data)&&r.data.length===0&&r.integrity?.search_coverage?.schema==="debugai.source-search-coverage/v1");
     const invoke=()=>aiCore.call(role,{...(acquiring?{outputEnvelope:SCOUT_ACQUIRE_ENVELOPE}:{}),system:roundSystem,user:currentUser,selectedSkillIds:selected.skillIds,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:Math.min(budget.turn_timeout_ms,Math.max(1,deadlineAt-Date.now())),excludeQueueFromDeadline:false,toolBudgetFinalRound:finalRound?true:null,...(!reviewPositiveAllowed?{reviewPositiveAllowed:false}:{}),...(resumableReviewer&&strictEvidenceRefs&&mergeEvidenceIds(baseEvidenceIds,collectEvidenceIds(observations)).every(id=>/^(?:EVI|TRE)_[a-f0-9]{24}$/.test(id))?{reviewEvidenceIds:mergeEvidenceIds(baseEvidenceIds,collectEvidenceIds(observations))}:{}),...(thinkingOverride===null?{}:{thinkingOverride})});
-    const initialRequests=windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&round===0&&observations.length===0?initialScoutReadRequests(user,calls-totalCalls,selected.tools):windowed&&resumableReviewer&&strictEvidenceRefs&&!finalRound&&!claimRepairFeedback?initialReviewerReadRequests(registeredEvidence,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
+    const proofRequests=windowed&&requireSourceRead&&!finalRound?scoutMissingSourceRequests(pendingScoutProofIssues,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
+    const initialRequests=proofRequests.length?proofRequests:windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&round===0&&observations.length===0?initialScoutReadRequests(user,calls-totalCalls,selected.tools):windowed&&resumableReviewer&&strictEvidenceRefs&&!finalRound&&!claimRepairFeedback?initialReviewerReadRequests(registeredEvidence,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     let parsed;
     if(initialRequests.length){
       parsed={tool_requests:initialRequests};
@@ -460,6 +470,12 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
           // Preserve the observed rejection before another inference can time out.
           if(windowed)await callHook(durableHooks,"onSourceProofRejected",{role,issues,continuationState:continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds})});
           claimRepairFeedback="CODE_SCOUT_SOURCE_PROOF_REQUIRED: Exact unresolved proof items (validation feedback, not evidence): "+JSON.stringify(issues)+". Obtain the missing source through admitted tools or correct the unsupported node/quote. Keep verified paths and report genuinely unresolved items; never invent an observation.";
+          if(windowed){
+            pendingScoutProofIssues=issues;
+            // Dispatch the missing reads in the same tool round, without an
+            // extra model turn devoted solely to requesting known files.
+            if(scoutMissingSourceRequests(issues,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools).length)round--;
+          }
           continue;
         }
       }
