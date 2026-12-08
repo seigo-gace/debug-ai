@@ -20,3 +20,11 @@ test("different record content, arbitrary user strings, unrelated arrays, criter
 test("same evidence ID with differing provenance metadata cannot be ambiguously referenced",()=>{const other={...views[0],source_ref:"different"};const p=projectRolePrompt({task:JSON.stringify({evidence:[other]}),step:1,previousProgress:{},evidence:["EVI_1"],views:[views[0],other],structuredTask:true});assert.deepEqual(p.task.evidence,[other]);assert.deepEqual(p.registered_evidence,[views[0],other]);});
 
 test("known output recovery wrapper deduplicates nested original evidence without losing requirements",()=>{const raw={requirement_input:{raw_request:"preserve complete source contract"},verification_evidence:views};const p=make({original_system:"review",original_user:JSON.stringify(raw),completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"continue"});assert.deepEqual(p.task.original_user.requirement_input,raw.requirement_input);assert.deepEqual(p.task.original_user.verification_evidence.registered_evidence_refs,["EVI_1","EVI_2"]);assert.deepEqual(p.registered_evidence,views);});
+
+test("Scout proof recovery keeps diagnostic detail and losslessly deduplicates original evidence",()=>{
+ const raw={task:{task:"Inspect actual implementation",contract:"preserve entire requirement"},evidence:views};
+ const proof=[{reason:"MISSING_SOURCE_READ",path:"src/index.cjs"}];
+ const task={original_system:"scout",original_user:JSON.stringify(raw),completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"continue",unresolved_source_proof_issues:proof};
+ const p=make(task);assert.deepEqual(p.task.original_user.task,raw.task);assert.deepEqual(p.task.original_user.evidence.registered_evidence_refs,["EVI_1","EVI_2"]);assert.deepEqual(p.task.unresolved_source_proof_issues,proof);assert.deepEqual(p.registered_evidence,views);
+ const arbitrary=make({...task,unexpected:"untrusted extra"});assert.equal(arbitrary.task.original_user,task.original_user);
+});

@@ -20,7 +20,12 @@ function projectRolePrompt({task,step,previousProgress,evidence,views,structured
     target[key]={registered_evidence_refs:ids};refs.push(prefix+key);
   }};
   project(obj);
-  if(Object.keys(obj).sort().join("|")==="completed_tool_observations|continuation_instruction|original_system|original_user|registered_tool_evidence"&&typeof obj.original_user==="string"){
+  // Scout recovery may carry exact unresolved proof diagnostics. They do not
+  // alter the internal wrapper's original evidence identity or permit truncation.
+  const wrapperKeys=Object.keys(obj).sort().join("|");
+  const baseWrapper="completed_tool_observations|continuation_instruction|original_system|original_user|registered_tool_evidence";
+  const proofWrapper=wrapperKeys===baseWrapper+"|unresolved_source_proof_issues"&&Array.isArray(obj.unresolved_source_proof_issues);
+  if((wrapperKeys===baseWrapper||proofWrapper)&&typeof obj.original_user==="string"){
     let nested;try{nested=JSON.parse(obj.original_user);}catch{}
     if(nested&&typeof nested==="object"&&!Array.isArray(nested)){
       // Evidence views omit transport integrity metadata; project only exact matching full views.
