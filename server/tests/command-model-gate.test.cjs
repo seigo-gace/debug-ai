@@ -489,3 +489,17 @@ test("Scout recovery page completes only its assigned evidence window and keeps 
  assert.doesNotMatch(invocation.system,/COMPLETE requires the entire canonical role output/);
  assert.throws(()=>compileInvocation("researcher",{outputEnvelope:WORK_ITEM_ENVELOPE,scoutPageFinal:true}),/SCOUT_PAGE_PROTOCOL_INVALID/);
 });
+
+test("personal candidate grammar retains create, replace, delete, tools and explicit insufficient evidence",()=>{
+ const {personalPatchEngineerResponseFormat,PERSONAL_PATCH_ENGINEER,PERSONAL_FINAL_PATCH_ENGINEER,validateRequest}=require("../adapters/command-model-gate.js");
+ const regular=personalPatchEngineerResponseFormat().schema.anyOf,final=personalPatchEngineerResponseFormat(true).schema.anyOf;
+ assert.deepEqual(final,regular.slice(0,2));
+ assert.deepEqual(regular[2].required,["tool_requests"]);
+ const variants=final[0].properties.operations.items.anyOf;
+ assert.deepEqual(variants.map(v=>v.required),[["type","path","content"],["type","path","old","new"],["type","path"]]);
+ assert.deepEqual(variants.map(v=>v.properties.type.enum[0]),["create","replace","delete"]);
+ assert.equal(final[0].properties.operations.minItems,1);
+ assert.equal(final[0].properties.operations.maxItems,undefined);
+ assert.deepEqual(final[1].properties.patch_status.enum,["INSUFFICIENT_EVIDENCE","BLOCKED"]);
+ assert.notEqual(PERSONAL_PATCH_ENGINEER,PERSONAL_FINAL_PATCH_ENGINEER);
+});

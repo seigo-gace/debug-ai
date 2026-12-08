@@ -91,3 +91,17 @@ test("known candidate plan and snapshot rejections retain only categories and do
   assert.equal(calls,1);
  }
 });
+
+test("candidate repair recognizes absent canonical shape without accepting authority violations",async()=>{
+ const {prepareGraphCandidate}=require("../control/work-graph-execution.js");
+ let calls=0,observed=[];
+ const result=await prepareGraphCandidate({maxCorrections:1,generate:async feedback=>{
+  if(++calls===1)throw Error("ROLE_SEMANTIC_INVALID:patch_engineer:EXPECTED_SHAPE_MISSING:operations|candidate_changes|patch_status|claims|ROLE_FIELD_REQUIRED:operations");
+  assert.deepEqual(feedback.violations,["EXPECTED_PATCH_SHAPE_MISSING","ROLE_FIELD_REQUIRED:operations"]);
+  return {validated_output:{operations:[{type:"create",path:"src/a.js",content:"module.exports=1"}]}};
+ },prepare:out=>out.validated_output,observeRejected:e=>observed.push(e)});
+ assert.equal(calls,2);assert.equal(observed.length,1);assert.equal(result.candidate.operations.length,1);
+ calls=0;
+ await assert.rejects(prepareGraphCandidate({maxCorrections:1,generate:async()=>{calls++;throw Error("ROLE_SEMANTIC_INVALID:patch_engineer:PATCH_ENGINEER_SELF_APPLY_FORBIDDEN|ROLE_FIELD_REQUIRED:operations");},prepare:()=>null,observeRejected:()=>assert.fail("must not repair forbidden self-apply")}),/PATCH_ENGINEER_SELF_APPLY_FORBIDDEN/);
+ assert.equal(calls,1);
+});

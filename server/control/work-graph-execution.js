@@ -4,7 +4,7 @@
 // No extra scheduler, provider, state database or completion authority.
 // Preserve registered validation failure categories even for ordinary Error
 // objects. Do not expose arbitrary exception messages, paths or model output.
-const FAILURE_CATEGORY=/^(?:PATCH_(?:OPERATION(?:S)?_[A-Z_]+|REPLACE_[A-Z_]+|CREATE_[A-Z_]+|WRITE_[A-Z_]+|DELETE_[A-Z_]+|PATH_[A-Z_]+|PROTECTED_PATH|SYMLINK_ESCAPE|TARGET_NOT_FILE|BINARY_TARGET|REQUEST_HASH_INVALID|STAGE_REQUIRED|CANDIDATE_[A-Z_]+|PRECONDITION_CHANGED|PACKET_[A-Z_]+)|REQUIREMENT_[A-Z_]+|ROLE_(?:OUTPUT|CLAIM|SEMANTIC|COMPLETION)_[A-Z_]+|GRAPH_[A-Z_]+|CODE_SCOUT_[A-Z_]+)$/;
+const FAILURE_CATEGORY=/^(?:PATCH_(?:OPERATION(?:S)?_[A-Z_]+|REPLACE_[A-Z_]+|CREATE_[A-Z_]+|WRITE_[A-Z_]+|DELETE_[A-Z_]+|PATH_[A-Z_]+|PROTECTED_PATH|SYMLINK_ESCAPE|TARGET_NOT_FILE|BINARY_TARGET|REQUEST_HASH_INVALID|STAGE_REQUIRED|CANDIDATE_[A-Z_]+|PRECONDITION_CHANGED|PACKET_[A-Z_]+)|REQUIREMENT_[A-Z_]+|ROLE_(?:OUTPUT|CLAIM|SEMANTIC|COMPLETION|TOOL)_[A-Z_]+|GRAPH_[A-Z_]+|CODE_SCOUT_[A-Z_]+)$/;
 // Known local candidate-construction/plan/snapshot errors are observable
 // but never correctable by model retry merely because they are classified.
 const CANDIDATE_FAILURE_CODES=new Set(["SANDBOX_PATCH_NO_EFFECT","VERIFICATION_PLAN_INVENTORY_INVALID","VERIFICATION_PLAN_COMMAND_REQUIRED","VERIFICATION_PLAN_SCHEMA_INVALID","VERIFICATION_PLAN_TAMPERED","VERIFICATION_PLAN_RESULTS_INVALID","ROLLBACK_PLAN_INPUT_INVALID","ROLLBACK_PLAN_PRECONDITION_MISSING","ROLLBACK_PLAN_SCHEMA_INVALID","ROLLBACK_PLAN_TAMPERED","PATCH_PLAN_CANDIDATE_INVALID","PATCH_PLAN_BINDING_TAMPERED","REPOSITORY_SNAPSHOT_PATH_TRAVERSAL","REPOSITORY_SNAPSHOT_UNSUPPORTED_FILE","REPOSITORY_SNAPSHOT_ROOT_UNSAFE","REPOSITORY_SNAPSHOT_GIT_MARKER_UNSAFE","REPOSITORY_SNAPSHOT_FILE_LIMIT_EXCEEDED","REPOSITORY_SNAPSHOT_BYTE_LIMIT_EXCEEDED","REPOSITORY_SNAPSHOT_DIRECTORY_TRAVERSAL","REPOSITORY_SNAPSHOT_SYMLINK_TRAVERSAL"]);
@@ -71,10 +71,10 @@ function candidateCorrectionCode(error,stage){
   if(error?.outcome_unknown===true)return null;
   const m=String(error?.message||"");
   if(stage==="generate"||stage==="prepare"){
-    if(/^ROLE_(?:OUTPUT_JSON_INVALID|OUTPUT_OBJECT_REQUIRED|CLAIM_BINDING_INVALID|CLAIM_EVIDENCE_INVALID):patch_engineer(?::|$)/.test(m))return m.split(":")[0];
+    if(/^ROLE_(?:OUTPUT_JSON_INVALID|OUTPUT_OBJECT_REQUIRED|OUTPUT_CLAIMS_ARRAY_REQUIRED|OUTPUT_TOOL_REQUESTS_ARRAY_REQUIRED|CLAIM_BINDING_INVALID|CLAIM_EVIDENCE_INVALID):patch_engineer(?::|$)/.test(m))return m.split(":")[0];
     if(/^ROLE_SEMANTIC_INVALID:patch_engineer:/.test(m)){
-      const reasons=m.split(":patch_engineer:")[1].split("|");
-      if(reasons.length&&reasons.every(r=>/^(?:ROLE_FIELD_(?:REQUIRED|INVALID):operations|PATCH_OPERATION_(?:OBJECT_REQUIRED|TYPE_INVALID|PATH_REQUIRED|CONTENT_STRING_REQUIRED|REPLACEMENT_INVALID):[0-9]+|PATCH_SUMMARY_STRING_REQUIRED)$/.test(r)))return "ROLE_SEMANTIC_INVALID";
+      const reasons=m.split(":patch_engineer:")[1].replace("EXPECTED_SHAPE_MISSING:operations|candidate_changes|patch_status|claims","EXPECTED_PATCH_SHAPE_MISSING").split("|");
+      if(reasons.length&&reasons.every(r=>/^(?:EXPECTED_PATCH_SHAPE_MISSING|PATCH_OPERATIONS_ARRAY_REQUIRED|ROLE_FIELD_(?:REQUIRED|INVALID):operations|PATCH_OPERATION_(?:OBJECT_REQUIRED|TYPE_INVALID|PATH_REQUIRED|CONTENT_STRING_REQUIRED|REPLACEMENT_INVALID):[0-9]+|PATCH_SUMMARY_STRING_REQUIRED)$/.test(r)))return "ROLE_SEMANTIC_INVALID";
     }
     if(stage==="generate")return null;
   }
@@ -94,7 +94,7 @@ async function prepareGraphCandidate({generate,prepare,observeRejected,maxCorrec
     }catch(error){
       const code=candidateCorrectionCode(error,stage);
       if(!code)throw error;
-      const rejected={attempt:attempt+1,stage,code,accepted:false};
+      const rejected={attempt:attempt+1,stage,code,accepted:false,...(code==="ROLE_SEMANTIC_INVALID"?{violations:String(error.message).split(":patch_engineer:")[1].replace("EXPECTED_SHAPE_MISSING:operations|candidate_changes|patch_status|claims","EXPECTED_PATCH_SHAPE_MISSING").split("|")}:{})};
       await observeRejected(rejected);
       history.push(rejected);
       if(attempt>=maxCorrections)throw error;
