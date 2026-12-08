@@ -778,7 +778,7 @@ test("direct personal reviewer admission uses actual durable identity and never 
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-direct-review-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
  const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
  const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});let checks=0,calls=[];
- const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{calls.push([role,model]);assert.equal(role,"local_reviewer");assert.equal(model,"qwen38");assert.match(opts.user,/original contract/);return {content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[]})};}};
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{calls.push([role,model]);assert.equal(role,"local_reviewer");assert.equal(model,"qwen38");assert.match(opts.user,/original contract/);const records=JSON.parse(opts.user).verification_evidence;const refs=records.filter(r=>["file_change_scope","deterministic_sandbox_check"].includes(r.payload?.kind)).map(r=>r.evidence_id);assert.ok(refs.length>=2);return {content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"The recorded check failed against the requested review scope.",evidence_refs:refs}]})};}};
  const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,sandboxVerification:{collect:async()=>{checks++;return{status:"FINAL_INVALID",checks:[{kind:"deterministic_sandbox_check",check_type:"UNIT",status:"FAIL",action:"package.test",pass:false,configured:true,executed:true,timed_out:false,exit_code:1,sandbox:{backend:"sidecar+landlock+seccomp"}}]};}}});
  const api=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});
  const req={request_id:randomUUID(),repo,request:"Review the original contract without mutation",role:"local_reviewer"};
@@ -876,4 +876,32 @@ test("personal direct Code Scout preserves the full contract without legacy 400-
   assert.equal(status.durable.job_status,"DONE",status.durable.last_execution_error);
   assert.deepEqual(status.read_only_research.selected_roles,["code_scout"]);assert.equal(status.read_only_research.scouts[0].contract_mismatch.expected,contract);
   assert.equal(status.read_only_research.patch_applied,false);assert.equal(calls.length,2);assert.equal(fs.readFileSync(path.join(repo,"a.js"),"utf8"),"module.exports=42;\n");
+});
+
+test("R2 direct source acquisition survives output exhaustion and returns both real files on the same run",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{createPersonalDevelopmentApi}=require("../personal-development-api.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-scout-resume-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);fs.writeFileSync(path.join(repo,"b.js"),"module.exports=require('./a.js');\n");fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});let calls=0;
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+   assert.equal(role,"code_scout");assert.equal(model,"mimo9b");calls++;
+   if(calls===1)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"b.js"}}]})};
+   if(calls===2)throw Object.assign(Error("COMMAND_GATE_INCOMPLETE_RESPONSE"),{code:"COMMAND_GATE_INCOMPLETE_RESPONSE",meta:{completion_kind:"OUTPUT_LIMIT"}});
+   assert.match(opts.system,/SCOUT_TOOL_RECOVERY/);
+   assert.match(opts.user,/require\('\.\/a\.js'\)/);
+   if(calls===3)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"}}]})};
+   assert.equal(calls,4);assert.match(opts.user,/module.exports=42/);
+   return {content:JSON.stringify({relevant_files:["b.js","a.js"],call_path:["b.js:module.exports","a.js:module.exports"],contract_mismatch:null,excluded_files:[],unknowns:[]})};
+ }};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,sandboxVerification:{collect:async()=>assert.fail("R2 must not execute tests")}});
+ const api=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});
+ const req={request_id:randomUUID(),repo,request:"Trace b.js to a.js without mutation",role:"code_scout"};
+ await api.start(req);let out;for(let i=0;i<400;i++){out=await api.lookup(req);if(out.execution_finished===true||out.run_status?.durable?.job_status==="BLOCKED")break;await new Promise(r=>setTimeout(r,10));}
+ assert.equal(out.state,"READ_ONLY_RESULT_UNVERIFIED",JSON.stringify(out));assert.equal(calls,4);
+ const result=out.run_status.read_only_research;
+ assert.equal(result.source_result_status,"SOURCE_OBSERVATIONS_RETURNED");
+ assert.deepEqual(result.source_evidence.filter(x=>x.tool==="source.read").map(x=>x.data.path),["b.js","a.js"]);
+ assert.equal(result.tool_audit.code_scout.total_calls,2);assert.equal(result.patch_applied,false);
+ const restored=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});
+ await restored.recoverPending();assert.equal((await restored.lookup(req)).run_id,out.run_id);assert.equal(calls,4);
 });

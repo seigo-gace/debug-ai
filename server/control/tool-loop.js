@@ -187,7 +187,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   const rounds=maxToolRounds===null?budget.max_tool_rounds:maxToolRounds,calls=maxToolCalls===null?budget.max_tool_calls:maxToolCalls;
   if(!Number.isInteger(rounds)||rounds<1||rounds>3)throw new Error("TOOL_ROUNDS_INVALID");
   if(!Number.isInteger(calls)||calls<1||calls>8)throw new Error("TOOL_CALL_BUDGET_INVALID");
-  const windowed=allowWindowContinuation===true&&role==="local_reviewer"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&typeof durableHooks?.onRoundCommitted==="function";
+  const windowed=allowWindowContinuation===true&&(role==="local_reviewer"||role==="code_scout"&&requireSourceRead)&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&typeof durableHooks?.onRoundCommitted==="function";
   const resume=normalizeContinuationState(continuationState,{allowWindowContinuation:windowed});
   // A quote-only correction may synthesize from actual preserved reads, not replay them.
   const quoteOnly=scoutQuoteCorrection!==null;
@@ -222,7 +222,8 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   // Reuse exact successful local observations; never redispatch a completed tool
   // merely because the model output window ended.
   const resumableReviewer=role==="local_reviewer"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
-  if(resumableReviewer)for(const observation of observations)for(const item of observation.results||[]){
+  const resumableSourceRole=resumableReviewer||role==="code_scout"&&requireSourceRead&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
+  if(resumableSourceRole)for(const observation of observations)for(const item of observation.results||[]){
     const fingerprint=item.request_fingerprint,result=item.result;
     if(typeof fingerprint!=="string"||!seenToolCalls.has(fingerprint)||result?.status!=="OK"||!selected.tools.includes(result.tool)||!fingerprint.startsWith(result.tool+":"))continue;
     assertToolResultIntegrity(result);
@@ -237,7 +238,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     const wallExpired=Date.now()>=deadlineAt;
     // A bounded invocation is not the semantic end of an admitted review.
     // Advance only after actual new evidence (and qualified progress, when required).
-    if(windowed&&!reviewerBindingSynthesisOnly&&(boundary||wallExpired)&&round>resume.rounds_completed){
+    if(windowed&&!reviewerBindingSynthesisOnly&&!scoutQuoteSynthesisOnly&&!quoteOnly&&(boundary||wallExpired)&&round>resume.rounds_completed){
       const snapshot=progress.snapshot();
       const advanced=collectEvidenceIds(observations).some(id=>!initialEvidence.has(id))&&(!progressQualification||snapshot.qualified_progress_ids.some(id=>!initialQualified.has(id)));
       if(advanced&&!snapshot.no_progress_rounds){
@@ -347,9 +348,9 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       if(!req||typeof req!=="object"||Array.isArray(req))throw new Error(`ROLE_TOOL_REQUEST_INVALID:${role}`);
       const tool=String(req.tool||"");if(!selected.tools.includes(tool))throw new Error(`ROLE_TOOL_REQUEST_NOT_ADMITTED:${role}:${tool||"<empty>"}`);
       const args=req.arguments&&typeof req.arguments==="object"&&!Array.isArray(req.arguments)?req.arguments:{},fingerprint=toolFingerprint(tool,args);
-      const cached=inMemoryToolResults.get(fingerprint);if(cached){assertToolResultIntegrity(cached.result);if(evidenceContext&&typeof toolRuntime.addEvidenceToContext==="function")toolRuntime.addEvidenceToContext(evidenceContext,[cached.result]);toolCallsReusedCurrent++;results.push({request:{tool,reason:String(req.reason||"").slice(0,300)},result:cached.result,reused:true,effect_id:cached.effect_id||null,work_unit_id:cached.work_unit_id||null,...(resumableReviewer?{request_fingerprint:fingerprint}:{})});continue;}const reuse=await callHook(durableHooks,"reuseToolResult",{role,selectedSkillIds:[...selected.skillIds],tool,arguments:args,fingerprint,round,continuationState:continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds})});
+      const cached=inMemoryToolResults.get(fingerprint);if(cached){assertToolResultIntegrity(cached.result);if(evidenceContext&&typeof toolRuntime.addEvidenceToContext==="function")toolRuntime.addEvidenceToContext(evidenceContext,[cached.result]);toolCallsReusedCurrent++;results.push({request:{tool,reason:String(req.reason||"").slice(0,300)},result:cached.result,reused:true,effect_id:cached.effect_id||null,work_unit_id:cached.work_unit_id||null,...(resumableSourceRole?{request_fingerprint:fingerprint}:{})});continue;}const reuse=await callHook(durableHooks,"reuseToolResult",{role,selectedSkillIds:[...selected.skillIds],tool,arguments:args,fingerprint,round,continuationState:continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds})});
       if(reuse?.reused===true){
-        assertToolResultIntegrity(reuse.result);if(evidenceContext&&typeof toolRuntime.addEvidenceToContext==="function")toolRuntime.addEvidenceToContext(evidenceContext,[reuse.result]);toolCallsReusedCurrent++;seenToolCalls.add(fingerprint);if(reuse.completed_work_id)completedWorkIds.add(String(reuse.completed_work_id));if(reuse.effect_id)completedEffectIds.add(String(reuse.effect_id));inMemoryToolResults.set(fingerprint,{result:reuse.result,effect_id:reuse.effect_id||null,work_unit_id:reuse.completed_work_id||null});results.push({request:{tool,reason:String(req.reason||"").slice(0,300)},result:reuse.result,reused:true,effect_id:reuse.effect_id||null,work_unit_id:reuse.completed_work_id||null,...(resumableReviewer?{request_fingerprint:fingerprint}:{})});continue;
+        assertToolResultIntegrity(reuse.result);if(evidenceContext&&typeof toolRuntime.addEvidenceToContext==="function")toolRuntime.addEvidenceToContext(evidenceContext,[reuse.result]);toolCallsReusedCurrent++;seenToolCalls.add(fingerprint);if(reuse.completed_work_id)completedWorkIds.add(String(reuse.completed_work_id));if(reuse.effect_id)completedEffectIds.add(String(reuse.effect_id));inMemoryToolResults.set(fingerprint,{result:reuse.result,effect_id:reuse.effect_id||null,work_unit_id:reuse.completed_work_id||null});results.push({request:{tool,reason:String(req.reason||"").slice(0,300)},result:reuse.result,reused:true,effect_id:reuse.effect_id||null,work_unit_id:reuse.completed_work_id||null,...(resumableSourceRole?{request_fingerprint:fingerprint}:{})});continue;
       }
       if(seenToolCalls.has(fingerprint))throw new Error(`ROLE_TOOL_REPEAT_NO_PROGRESS:${role}:${tool}`);
       seenToolCalls.add(fingerprint);
@@ -357,7 +358,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       try{result=await toolRuntime.execute({role,selectedSkillIds:selected.skillIds,tool,arguments:args,evidenceContext});assertToolResultIntegrity(result);}catch(error){result=safeToolError(error);}finally{toolWallMs+=Date.now()-toolStartedAt;toolCallsExecutedCurrent++;}
       const persisted=await callHook(durableHooks,"onToolResult",{role,selectedSkillIds:[...selected.skillIds],tool,arguments:args,fingerprint,round,result});
       if(persisted?.completed_work_id)completedWorkIds.add(String(persisted.completed_work_id));if(persisted?.effect_id)completedEffectIds.add(String(persisted.effect_id));if(progressQualification!==null&&persisted?.qualified_progress_id)qualifiedProgressIds.add(String(persisted.qualified_progress_id));if(result?.status==="OK")inMemoryToolResults.set(fingerprint,{result,effect_id:persisted?.effect_id||null,work_unit_id:persisted?.completed_work_id||null});
-      results.push({request:{tool,reason:String(req.reason||"").slice(0,300)},result,reused:false,effect_id:persisted?.effect_id||null,work_unit_id:persisted?.completed_work_id||null,...(resumableReviewer?{request_fingerprint:fingerprint}:{})});totalCalls++;
+      results.push({request:{tool,reason:String(req.reason||"").slice(0,300)},result,reused:false,effect_id:persisted?.effect_id||null,work_unit_id:persisted?.completed_work_id||null,...(resumableSourceRole?{request_fingerprint:fingerprint}:{})});totalCalls++;
     }
     observations.push({round:round+1,results});
     qualifyObservations();

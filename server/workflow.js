@@ -403,7 +403,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const binding=eligible?contentHash({role,system,user,baseEvidenceIds,registeredEvidence,route,thinkingOverride}):null;
     const key=binding?"role_limit_"+binding.slice(0,40):null;
     let checkpoint=key?loadStageRef(runId,key):null;
-    const windowedReviewer=eligible&&role==="local_reviewer"&&!!toolRuntime;
+    const windowedReviewer=eligible&&(role==="local_reviewer"||role==="code_scout"&&requireSourceRead)&&!!toolRuntime;
     const isWindowBoundary=error=>windowedReviewer&&error?.code==="ROLE_TOOL_WINDOW_CONTINUE";
     const isCapacityBoundary=error=>isOutputLimit(error)||(windowedReviewer&&isReviewContextLimit(error));
     const recoveryReason=error=>isWindowBoundary(error)?"TOOL_WINDOW":windowedReviewer&&isReviewContextLimit(error)?"CONTEXT_LIMIT":"OUTPUT_LIMIT";
@@ -434,7 +434,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const canResumeTools=()=>windowedReviewer&&checkpoint.payload.state?.observations?.length>0&&checkpoint.payload.tool_recovery_exhausted!==true;
     while(canResumeTools()){
       const before=checkpoint.payload.state,priorIds=collectEvidenceIds(before.observations);
-      try{return await getRoleModule(role).execution.invokeReadOnly({aiCore:adapter,...route,system:system+"\\nREVIEW_TOOL_RECOVERY: Preserve completed observations. Request only missing decisive evidence with admitted read-only tools, then return the canonical review. Do not repeat completed review prose or already satisfied tool requests.",user:recoveryPrompt(runId,role,user),toolRuntime:observeToolCalls({toolRuntime,runId,runtimeEvidence,onEvent:logRuntime}),baseEvidenceIds,registeredEvidence,strictEvidenceRefs,continuationState:before,durableHooks:reviewerHooks,progressQualification,thinkingOverride,allowWindowContinuation:true});}
+      try{return await getRoleModule(role).execution.invokeReadOnly({aiCore:adapter,...route,system:system+(role==="code_scout"?"\nSCOUT_TOOL_RECOVERY: Preserve verified source observations. Read only the still-uninspected material paths or search for missing targets, then return the complete canonical Code Scout result. Do not repeat satisfied tool requests.":"\\nREVIEW_TOOL_RECOVERY: Preserve completed observations. Request only missing decisive evidence with admitted read-only tools, then return the canonical review. Do not repeat completed review prose or already satisfied tool requests."),user:recoveryPrompt(runId,role,user),toolRuntime:observeToolCalls({toolRuntime,runId,runtimeEvidence,onEvent:logRuntime}),baseEvidenceIds,registeredEvidence,strictEvidenceRefs,continuationState:before,durableHooks:reviewerHooks,progressQualification,thinkingOverride,requireSourceRead,expectedContract,allowWindowContinuation:true});}
       catch(error){
         if(!isCapacityBoundary(error)&&!isWindowBoundary(error))throw error;
         const next=error.roleContinuationState??checkpoint.payload.state;
