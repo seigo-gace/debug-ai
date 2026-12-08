@@ -707,7 +707,7 @@ test("general development graph creates a real isolated candidate and invokes ve
    assert.equal(p.patch_packet.payload.requirement_contract.input.verbatim_request,"Create b.js exporting 43; verify candidate; do not apply.");
    return{content:JSON.stringify({operations:[{type:"create",path:"b.js",content:"module.exports="+(failCandidate?44:43)+";\n"}],summary:"New module"})};
   }
-  assert.equal(role,"local_reviewer");const ids=p.evidence.filter(e=>e.payload?.kind==="isolated_candidate_change"||e.payload?.kind==="deterministic_sandbox_check").map(e=>e.evidence_id);assert.ok(ids.length>=2);
+  assert.equal(role,"local_reviewer");const ids=p.evidence.filter(e=>["file_change_scope","isolated_candidate_change","deterministic_sandbox_check"].includes(e.payload?.kind)).map(e=>e.evidence_id);assert.ok(ids.length>=3);assert.ok(ids.includes(p.requirement_input.evidence_id));assert.equal(p.requirement_input.raw_request,"Create b.js exporting 43; verify candidate; do not apply.");assert.equal(p.current_check_references.length,1);
   return{content:JSON.stringify({verdict:failCandidate?"FAIL":"PASS",decision:failCandidate?"BLOCKED":"DONE",claims:[{type:"FACT",statement:"Candidate and actual verification receipt inspected",evidence_refs:ids}]})};
  }};
  // The fixture substitutes the worker transport, not candidate materialization
