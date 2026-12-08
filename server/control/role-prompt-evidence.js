@@ -26,6 +26,28 @@ function projectRolePrompt({task,step,previousProgress,evidence,views,structured
   const baseWrapper="completed_tool_observations|continuation_instruction|original_system|original_user|registered_tool_evidence";
   const proofWrapper=wrapperKeys===baseWrapper+"|unresolved_source_proof_issues"&&Array.isArray(obj.unresolved_source_proof_issues);
   if((wrapperKeys===baseWrapper||proofWrapper)&&typeof obj.original_user==="string"){
+    // Full observations and registered tool records can contain the same
+    // authenticated result. Preserve the observation ordering, provenance and
+    // original registry order; replace only byte-equivalent canonical records.
+    const byId=new Map(),conflicts=new Set();
+    for(const observation of Array.isArray(obj.completed_tool_observations)?obj.completed_tool_observations:[]){
+      for(const item of Array.isArray(observation?.results)?observation.results:[]){
+        const result=item?.result,id=result?.evidence_id;
+        if(result?.schema!=="debugai.tool-result/v1"||result.status!=="OK"||typeof id!=="string"||!evidence.includes(id))continue;
+        const digest=contentHash(result);
+        if(byId.has(id)&&byId.get(id)!==digest)conflicts.add(id);
+        byId.set(id,digest);
+      }
+    }
+    if(Array.isArray(obj.registered_tool_evidence)){
+      obj.registered_tool_evidence=obj.registered_tool_evidence.map(record=>{
+        const id=record?.evidence_id;
+        if(!byId.has(id)||conflicts.has(id)||byId.get(id)!==contentHash(record))return record;
+        const pointer={completed_observation_evidence_ref:id};
+        if(Buffer.byteLength(JSON.stringify(pointer))>=Buffer.byteLength(JSON.stringify(record)))return record;
+        refs.push("registered_tool_evidence");return pointer;
+      });
+    }
     let nested;try{nested=JSON.parse(obj.original_user);}catch{}
     if(nested&&typeof nested==="object"&&!Array.isArray(nested)){
       // Evidence views omit transport integrity metadata; project only exact matching full views.
@@ -34,6 +56,7 @@ function projectRolePrompt({task,step,previousProgress,evidence,views,structured
     }
   }
   out.task=obj;
+  if(refs.includes("registered_tool_evidence"))out.completed_observation_reference_policy="A completed_observation_evidence_ref denotes the identical complete result in completed_tool_observations, by evidence_id. Its full source, provenance and result remain available; do not treat the pointer itself as an additional observation.";
   if(refs.length)out.evidence_reference_policy="Each task field containing registered_evidence_refs denotes exactly those complete records in registered_evidence, in the listed order. The records are supplied once; use their full contents and IDs. This is lossless deduplication, not missing evidence.";
   return out;
 }

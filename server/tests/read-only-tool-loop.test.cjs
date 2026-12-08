@@ -601,3 +601,18 @@ test("personal Scout repairs an actual invalid evidence binding without replayin
   assert.equal(calls.length,3);assert.deepEqual(out.validated_output,valid);assert.equal(out.tool_loop.total_calls,1);
  }finally{f.cleanup();}
 });
+
+test("direct durable Scout reads already located entry and named source without a discovery inference",async()=>{
+ const f=fixture();try{
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const task={task:"Trace missing old.cjs and a.js",contract:"Preserve behavior."};
+  const user=JSON.stringify({task,initial_scope:{source_paths:["a.js","b.js","package.json"],unavailable:[{path:"old.cjs",reason:"READ_FILE_NOT_FOUND"}]},evidence:[{payload:{kind:"initial_named_source_fallback",value:{missing_paths:["old.cjs"],package_entry_points:["b.js"],basename_candidates:[]}}}]});
+  let n=0;const committed=[],tools=[];
+  const original=runtime.execute;
+  const wrapped={...runtime,execute:async args=>{tools.push(args);return original(args);}};
+  const answer={relevant_files:["a.js","b.js"],call_path:["a.js:alpha","b.js:b"],contract_mismatch:null,excluded_files:[],unknowns:[]};
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{n++;assert.equal(opts.outputEnvelope,undefined);assert.match(opts.user,/function alpha/);assert.match(opts.user,/function b/);return {content:JSON.stringify(answer)};}};
+  const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user,toolRuntime:wrapped,requireSourceRead:true,expectedContract:task.contract,allowWindowContinuation:true,durableHooks:{onRoundCommitted:x=>committed.push(x)}});
+  assert.equal(n,1);assert.deepEqual(tools.map(x=>x.arguments.path),["a.js","b.js"]);assert.equal(committed.length,1);assert.equal(out.tool_loop.total_calls,2);assert.equal(out.tool_loop.telemetry.llm_calls,1);assert.deepEqual(out.validated_output,answer);
+ }finally{f.cleanup();}
+});

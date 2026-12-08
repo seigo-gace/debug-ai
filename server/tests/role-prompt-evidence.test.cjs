@@ -28,3 +28,14 @@ test("Scout proof recovery keeps diagnostic detail and losslessly deduplicates o
  const p=make(task);assert.deepEqual(p.task.original_user.task,raw.task);assert.deepEqual(p.task.original_user.evidence.registered_evidence_refs,["EVI_1","EVI_2"]);assert.deepEqual(p.task.unresolved_source_proof_issues,proof);assert.deepEqual(p.registered_evidence,views);
  const arbitrary=make({...task,unexpected:"untrusted extra"});assert.equal(arbitrary.task.original_user,task.original_user);
 });
+
+test("recovery reuses only identical admitted completed tool results and keeps conflicting results",()=>{
+ const a={schema:"debugai.tool-result/v1",status:"OK",tool:"source.read",evidence_id:"TRE_a",data:{path:"a.js",content:"x".repeat(2500)},integrity:{result_sha256:"a".repeat(64)}};
+ const b={...a,data:{path:"b.js",content:"different"}};
+ const raw={original_system:"scout",original_user:JSON.stringify({task:"keep full contract"}),completed_tool_observations:[{round:1,results:[{result:a}]}],registered_tool_evidence:[a,b],continuation_instruction:"continue"};
+ const p=projectRolePrompt({task:JSON.stringify(raw),step:1,previousProgress:{},evidence:["TRE_a"],views:[],structuredTask:true});
+ assert.deepEqual(p.task.completed_tool_observations,raw.completed_tool_observations);assert.deepEqual(p.task.registered_tool_evidence,[{completed_observation_evidence_ref:"TRE_a"},b]);assert.match(p.completed_observation_reference_policy,/identical complete result/);
+ assert.equal(p.task.original_user,raw.original_user);
+ const conflict=structuredClone(raw);conflict.completed_tool_observations[0].results.push({result:b});
+ const q=projectRolePrompt({task:JSON.stringify(conflict),step:1,previousProgress:{},evidence:["TRE_a"],views:[],structuredTask:true});assert.deepEqual(q.task.registered_tool_evidence,[a,b]);
+});

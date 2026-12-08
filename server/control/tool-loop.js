@@ -216,6 +216,28 @@ function compactResearchInventory(user,role,selected,registeredEvidence,baseEvid
 
 const {deduplicateRoleEvidence}=require("./role-prompt-evidence.js");
 
+// The workflow already resolved named files and package entry candidates in
+// its bounded initial inventory. Dispatch the exact existing source.read
+// through the normal admission/effect path before asking a model to rediscover
+// them. Missing paths still require investigation, not an absence assertion.
+function initialScoutReadRequests(user,remaining){
+  let packet;try{packet=JSON.parse(user);}catch{return [];}
+  const task=typeof packet?.task==="string"?packet.task:packet?.task?.task;
+  const scope=packet?.initial_scope;
+  if(typeof task!=="string"||!Array.isArray(scope?.source_paths)||!Number.isInteger(remaining)||remaining<1)return [];
+  const named=new Set(task.match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php)\b/g)||[]);
+  const existing=new Set(scope.source_paths.filter(p=>typeof p==="string"));
+  const paths=[...named].filter(p=>existing.has(p));
+  for(const record of Array.isArray(packet.evidence)?packet.evidence:[]){
+    const payload=record?.payload,v=payload?.value;
+    if(payload?.kind!=="initial_named_source_fallback"||!Array.isArray(v?.missing_paths)||!v.missing_paths.some(p=>named.has(p)))continue;
+    for(const p of [...(Array.isArray(v.package_entry_points)?v.package_entry_points:[]),...(Array.isArray(v.basename_candidates)?v.basename_candidates:[])]){
+      if(typeof p==="string"&&existing.has(p)&&!paths.includes(p))paths.push(p);
+    }
+  }
+  return paths.slice(0,Math.min(3,remaining)).map(path=>({tool:"source.read",arguments:{path,max_chars:2400},reason:"Read already located source for the explicit task"}));
+}
+
 async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRuntime=null,maxToolRounds=null,maxToolCalls=null,baseEvidenceIds=[],registeredEvidence=[],strictEvidenceRefs=false,continuationState=null,durableHooks=null,progressQualification=null,thinkingOverride=null,allowWindowContinuation=false,requireSourceRead=false,expectedContract=null,scoutQuoteCorrection=null}={}){
   if(!Array.isArray(registeredEvidence))throw new Error("ROLE_REGISTERED_EVIDENCE_INVALID");
   if(progressQualification!==null&&(typeof progressQualification!=="object"||typeof progressQualification.verify!=="function"))throw new Error("ROLE_PROGRESS_QUALIFICATION_INVALID");
@@ -309,6 +331,11 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     if(finalRound&&promptViewMetrics.projected_records&&!reviewerBindingSynthesisOnly)currentUser=withObservations(deduplicateRoleEvidence(String(user||""),baseEvidenceIds).user,observations);
     const acquiring=requireSourceRead&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!finalRound&&!scoutSourceObservations(observations).some(r=>r.tool==="source.read"&&typeof r.data?.content==="string"||r.tool==="source.search"&&Array.isArray(r.data)&&r.data.length===0&&r.integrity?.search_coverage?.schema==="debugai.source-search-coverage/v1");
     const invoke=()=>aiCore.call(role,{...(acquiring?{outputEnvelope:SCOUT_ACQUIRE_ENVELOPE}:{}),system:roundSystem,user:currentUser,selectedSkillIds:selected.skillIds,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:Math.min(budget.turn_timeout_ms,Math.max(1,deadlineAt-Date.now())),excludeQueueFromDeadline:false,toolBudgetFinalRound:finalRound?true:null,...(!reviewPositiveAllowed?{reviewPositiveAllowed:false}:{}),...(thinkingOverride===null?{}:{thinkingOverride})});
+    const initialRequests=windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&round===0&&observations.length===0?initialScoutReadRequests(user,calls-totalCalls):[];
+    let parsed;
+    if(initialRequests.length){
+      parsed={tool_requests:initialRequests};
+    }else{
     try{last=await invoke();}catch(error){
       const smaller=contextPressureRetryUser(error,baseUser,currentUser,observations,{finalRound,used:capacityRetryUsed});
       if(smaller===null||Date.now()>=deadlineAt){
@@ -323,7 +350,9 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       try{last=await invoke();}catch(retryError){if(isOutputLimit(retryError)||(windowed&&isReviewContextLimit(retryError)))retryError.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds});throw retryError;}
     }
     llmTelemetry.push(last?.telemetry||null);
-    const parsed=parseIntermediate(role,last.content),requests=requestList(parsed);
+    parsed=parseIntermediate(role,last.content);
+    }
+    const requests=requestList(parsed);
     if(!requests.length){
       const toolEvidenceIds=collectEvidenceIds(observations),available=mergeEvidenceIds(baseEvidenceIds,toolEvidenceIds);
       let validated;
