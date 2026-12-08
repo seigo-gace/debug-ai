@@ -410,6 +410,10 @@ test("personal Reviewer schema removes only unsupported positive verdicts and pr
  assert.deepEqual(final.properties.verdict.enum,["FAIL","UNKNOWN","INSUFFICIENT_EVIDENCE","BLOCKED","REJECTED"]);
  assert.ok(unrestricted.anyOf[1].properties.verdict.enum.includes("PASS"));
  assert.deepEqual(final,unrestricted.anyOf[0]);
+ const {reviewerWorkItemResponseFormat}=require("../adapters/command-model-gate.js");
+ const unrestrictedWork=reviewerWorkItemResponseFormat([]).schema.oneOf,restrictedWork=reviewerWorkItemResponseFormat([],false).schema.oneOf;
+ assert.deepEqual(restrictedWork[0],unrestrictedWork[0]);assert.deepEqual(restrictedWork[2],unrestrictedWork[2]);
+ assert.deepEqual(restrictedWork[1].properties.result.anyOf,[unrestrictedWork[1].properties.result.anyOf[0]]);
 });
 
 test("personal reviewer grammar binds only admitted evidence in direct and continued reviews",()=>{

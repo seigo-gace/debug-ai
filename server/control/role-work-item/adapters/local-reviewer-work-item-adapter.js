@@ -98,7 +98,12 @@ function refsForClaims(claims){
 function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
   // Invalid references are not evidence. Reuse the same exact work item and
   // admitted scope once for model-side correction, never rewrite a claim.
-  async function invoke(packet,ctx){
+  // Same authoritative check used by the normal Reviewer and final verifier.
+  // Record/page findings retain their own verdict; only overall completion
+  // inherits the actual deterministic verification result.
+  const overallPositiveAllowed=!(verificationRecords.some(r=>r.payload?.kind==="file_change_scope")&&verificationRecords.some(r=>r.payload?.kind==="test_inventory")&&!assessReviewerEvidenceCoverage({verdict:"PASS",claims:[]},verificationRecords).deterministic_consistency);
+  async function invoke(packet,ctx,scopeOnly=false){
+    if(!scopeOnly&&!overallPositiveAllowed)packet={...packet,reviewPositiveAllowed:false};
     let allowed=ids;
     try{const refs=JSON.parse(packet.user).registered_evidence_ids;if(Array.isArray(refs)&&refs.every(id=>ids.includes(id)))allowed=refs;}catch{}
     const bindingErrors=output=>{
@@ -134,12 +139,12 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
     const toolContext=scope?.toolContext?{tool_observation_context:scope.toolContext}:{};
     // An output boundary may require a narrower response, not omission of
     // evidence or regeneration of the committed claims. Keep the original input.
-    async function synthesize(packet){
+    async function synthesize(packet,scopeOnly=false){
       if(!restored?.synthesis){
-        try{return await invoke(packet,ctx);}
+        try{return await invoke(packet,ctx,scopeOnly);}
         catch(error){
           if(!isReviewLimit(error))throw error;
-          try{return await invoke({...packet,system:packet.system+"\nREVIEW_SYNTHESIS_OUTPUT_RECOVERY: Return only the required verdict and decision, with claims:[] unless an indispensable NEW contradiction must be recorded. The runtime retains all committed claims. If more analysis remains, return a small CONTINUE with one new evidence-bound finding. Do not omit uncertainty or promote a failure."},ctx);}
+          try{return await invoke({...packet,system:packet.system+"\nREVIEW_SYNTHESIS_OUTPUT_RECOVERY: Return only the required verdict and decision, with claims:[] unless an indispensable NEW contradiction must be recorded. The runtime retains all committed claims. If more analysis remains, return a small CONTINUE with one new evidence-bound finding. Do not omit uncertainty or promote a failure."},ctx,scopeOnly);}
           catch(retryError){if(!isReviewLimit(retryError))throw retryError;}
         }
       }
@@ -165,7 +170,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
       while(true){
         end=Math.min(units.length,state.cursor+size);
         try{
-          response=await invoke({...packet,system:packet.system+"\nREVIEW_SYNTHESIS_PARTITION: Reconcile the prior accumulated conclusion with this exact next group of saved findings against the unchanged requirement. COMPLETE means this group is incorporated, not the entire review unless no groups remain. Return the cumulative verdict, decision and concise material findings or unresolved contradictions needed by the next group. Do not reproduce already saved raw claims. Preserve any new material finding in canonical claims with admitted evidence. A prior decisive failure cannot become a positive verdict. If more analysis of this group is necessary return CONTINUE with distinct material findings.",user:JSON.stringify({...fixed,synthesis_range:{start:state.cursor,end,total:units.length},previous_synthesis:state.carry,previous_group_findings:pending,findings_to_incorporate:units.slice(state.cursor,end)})},ctx);
+          response=await invoke({...packet,system:packet.system+"\nREVIEW_SYNTHESIS_PARTITION: Reconcile the prior accumulated conclusion with this exact next group of saved findings against the unchanged requirement. COMPLETE means this group is incorporated, not the entire review unless no groups remain. Return the cumulative verdict, decision and concise material findings or unresolved contradictions needed by the next group. Do not reproduce already saved raw claims. Preserve any new material finding in canonical claims with admitted evidence. A prior decisive failure cannot become a positive verdict. If more analysis of this group is necessary return CONTINUE with distinct material findings.",user:JSON.stringify({...fixed,synthesis_range:{start:state.cursor,end,total:units.length},previous_synthesis:state.carry,previous_group_findings:pending,findings_to_incorporate:units.slice(state.cursor,end)})},ctx,scopeOnly);
           break;
         }catch(error){
           if(!isReviewLimit(error)||size<=1||end-state.cursor<=1)throw error;
@@ -210,7 +215,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
       }
       scopeState={completed:done,page};
       if(offset===content.length){
-        const response=await synthesize({...original,system:original.system+"\nREVIEW_RECORD_SYNTHESIS: All pages of this one record have been inspected. Reconcile the page findings against the original requirement. Return this record's verdict, NOT the overall review. Do not repeat committed claims.",user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...toolContext,evidence_id:id,content_sha256:digest,page_results:page.outcomes,committed_claims:priorForScope,registered_evidence_ids:[id]})});
+        const response=await synthesize({...original,system:original.system+"\nREVIEW_RECORD_SYNTHESIS: All pages of this one record have been inspected. Reconcile the page findings against the original requirement. Return this record's verdict, NOT the overall review. Do not repeat committed claims.",user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...toolContext,evidence_id:id,content_sha256:digest,page_results:page.outcomes,committed_claims:priorForScope,registered_evidence_ids:[id]})},true);
         rejectPositiveContradiction(response,page.outcomes);
         if(response?.status!=="COMPLETE"){
           if(response?.status==="CONTINUE")validatedClaims(response.progress?.completed_claims,[id]);
@@ -232,7 +237,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
         const partial=offset>0||end<content.length;
         const projection=makeEvidenceProjection({parentEvidenceId:id,parentDigest:digest,evidenceKind:isTool?"TOOL_RESULT:"+next.tool:next.source_type,source:isTool?next.tool:next.source_ref,content,maxExcerptChars:end-offset,offsetChars:offset,range:{unit:"UTF16_CODE_UNITS",offset_chars:offset,end_offset_chars:end,next_offset_chars:end<content.length?end:null},provenanceStatus:"VERIFIED",projectionCompleteness:partial?"PARTIAL":"COMPLETE",omittedCount:partial?1:0,omissionReason:partial?"REVIEW_RECORD_PAGE":null});
         try{
-          response=await invoke({...original,system:original.system+"\nREVIEW_SCOPE_PAGE: Inspect exactly the visible page of the original registered record. COMPLETE means only this page is inspected, never the whole record or review. Cite the original evidence ID; do not infer missing text. Preserve one material finding or an explicit evidence-bound statement of no finding in this visible page. If more output is necessary return CONTINUE with one new finding.",user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...toolContext,verification_evidence:[projection],registered_evidence_ids:[id],previous_page_claims:prior.slice(claimStart).filter(c=>refsForClaims([c]).includes(id))})},ctx);
+          response=await invoke({...original,system:original.system+"\nREVIEW_SCOPE_PAGE: Inspect exactly the visible page of the original registered record. COMPLETE means only this page is inspected, never the whole record or review. Cite the original evidence ID; do not infer missing text. Preserve one material finding or an explicit evidence-bound statement of no finding in this visible page. If more output is necessary return CONTINUE with one new finding.",user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...toolContext,verification_evidence:[projection],registered_evidence_ids:[id],previous_page_claims:prior.slice(claimStart).filter(c=>refsForClaims([c]).includes(id))})},ctx,true);
           break;
         }catch(error){
           if(!isReviewLimit(error)||size<=1||end-offset<=1)throw error;
@@ -273,7 +278,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
       const id=next.evidence_id,priorForScope=prior.filter(c=>refsForClaims([c]).includes(id));
       if(restored?.page)return pagedRecord(next,done,priorForScope);
       let response;
-      try{response=await invoke({...original,system:original.system+"\nREVIEW_SCOPE: Inspect only the supplied evidence record against the original requirement. COMPLETE means this individual record is reviewed, NOT the overall work item. Cite its exact evidence ID. A scoped PASS must not assert overall completion.",user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...toolContext,verification_evidence:[next],registered_evidence_ids:[id],previous_scope_claims:priorForScope})},ctx);}
+      try{response=await invoke({...original,system:original.system+"\nREVIEW_SCOPE: Inspect only the supplied evidence record against the original requirement. COMPLETE means this individual record is reviewed, NOT the overall work item. Cite its exact evidence ID. A scoped PASS must not assert overall completion.",user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...toolContext,verification_evidence:[next],registered_evidence_ids:[id],previous_scope_claims:priorForScope})},ctx,true);}
       catch(error){if(!isReviewLimit(error))throw error;return pagedRecord(next,done,priorForScope);}
       if(response?.status==="COMPLETE"){
         const result=parseAndValidateRoleOutput("local_reviewer",response.result,{availableEvidenceIds:[id],strictEvidenceRefs:true,roleSemantics:"enforce"});

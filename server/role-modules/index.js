@@ -58,9 +58,9 @@ function roleModule(role){
     // Existing adapter owns the single slot. Queue time must not consume the
     // separately qualified turn allowance; their sum is bounded by the existing
     // role wall budget. No additional dispatch slot or output allowance.
-    invokeDirect:({aiCore,system,user,signal=null,reviewEvidenceIds=undefined,executionModel="legacy",expectedWeightIdentity=null,expectedCoderBinding=undefined,personalModelOverride=null})=>bindModel(aiCore,role,executionModel,expectedWeightIdentity,expectedCoderBinding,personalModelOverride).call(role,{
+    invokeDirect:({aiCore,system,user,signal=null,reviewEvidenceIds=undefined,reviewPositiveAllowed=undefined,executionModel="legacy",expectedWeightIdentity=null,expectedCoderBinding=undefined,personalModelOverride=null})=>bindModel(aiCore,role,executionModel,expectedWeightIdentity,expectedCoderBinding,personalModelOverride).call(role,{
       system,user,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,
-      outputEnvelope:WORK_ITEM_ENVELOPE,...(reviewEvidenceIds===undefined?{}:{reviewEvidenceIds}),
+      outputEnvelope:WORK_ITEM_ENVELOPE,...(reviewEvidenceIds===undefined?{}:{reviewEvidenceIds}),...(reviewPositiveAllowed===false?{reviewPositiveAllowed:false}:{}),
       queueTimeoutMs:Math.max(1,budget.tool_loop_wall_ms-budget.turn_timeout_ms),
       excludeQueueFromDeadline:true,deadlineAt:Date.now()+budget.turn_timeout_ms,...(signal?{signal}:{})
     }),

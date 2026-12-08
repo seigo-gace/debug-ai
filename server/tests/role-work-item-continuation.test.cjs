@@ -154,6 +154,7 @@ test("R7 resumed overall review independently repairs missing requirement eviden
   const prior={type:"FACT",statement:"The inventory is available.",evidence_refs:[ids[1]]};
   const result=await makeReviewerContinuationInvoke(async p=>{
     calls++;
+    assert.equal(p.reviewPositiveAllowed,configured?undefined:false);
     if(calls===1)return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[]}};
     assert.match(p.system,configured?/REVIEW_EVIDENCE_COVERAGE_INCOMPLETE/:/REVIEW_DETERMINISTIC_CONTRADICTION/);
     return {status:"COMPLETE",result:{verdict:configured?"PASS":"INSUFFICIENT_EVIDENCE",decision:configured?"DONE":"INSUFFICIENT_EVIDENCE",claims:[{type:"FACT",statement:configured?"Requested check passed.":"Required execution did not occur.",evidence_refs:ids}]}};
