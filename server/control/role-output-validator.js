@@ -310,7 +310,9 @@ function assessReviewerEvidenceCoverage(review,records=[],toolEvidenceIds=[]){
   const cited=[...new Set(array(review?.claims).filter(c=>["FACT","INFERENCE","REJECTED"].includes(c?.type)&&typeof c.statement==="string"&&c.statement.trim()).flatMap(c=>[...array(c.evidence_refs),...array(c.counter_evidence_refs)]))];
   const missing=required.filter(id=>!cited.includes(id));
   const unknown=cited.filter(id=>!allowed.has(id));
-  const consistent=verdict!=="PASS"||failed.length===0;
+  const inventory=records.find(r=>r.payload?.kind==="test_inventory")?.payload?.value;
+  const noValidChecks=inventory?.verification_status!==undefined&&(inventory.verification_status!=="FINAL_VALID"||inventory.executed_check_count===0);
+  const consistent=verdict!=="PASS"||(!noValidChecks&&failed.length===0);
   return {verdict,required_evidence_ids:required,cited_evidence_ids:cited,missing_evidence_ids:missing,unknown_evidence_ids:unknown,deterministic_consistency:consistent,complete:["PASS","FAIL"].includes(verdict)&&scope.length>0&&missing.length===0&&unknown.length===0&&consistent};
 }
 
