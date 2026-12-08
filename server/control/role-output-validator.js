@@ -160,6 +160,12 @@ function parseAndValidateRoleOutput(role,content,{availableEvidenceIds=[],strict
   try{value=parseJsonContent(content);}catch(error){const e=new Error(`ROLE_OUTPUT_JSON_INVALID:${role}`);e.cause=error;throw e;}
   if(!value||typeof value!=="object"||Array.isArray(value))throw new Error(`ROLE_OUTPUT_OBJECT_REQUIRED:${role}`);
   if(value.tool_requests!==undefined){if(!Array.isArray(value.tool_requests))throw new Error(`ROLE_OUTPUT_TOOL_REQUESTS_ARRAY_REQUIRED:${role}`);if(value.tool_requests.length>0)throw new Error(`ROLE_OUTPUT_UNRESOLVED_TOOL_REQUESTS:${role}`);}
+  if(role==="patch_engineer"&&Object.keys(value).sort().join("|")==="patch_status|reason"&&["INSUFFICIENT_EVIDENCE","BLOCKED"].includes(value.patch_status)&&typeof value.reason==="string"&&value.reason.trim()){
+    // Explicit absence of a candidate is not a candidate result or malformed
+    // output to retry. Preserve the reason privately on the error only.
+    const code="PATCH_CANDIDATE_"+value.patch_status;
+    throw Object.assign(Error(code),{code,meta:{model_reason:value.reason}});
+  }
   validateRequiredRoleShape(role,value);
   if(value.claims!==undefined){
     if(!Array.isArray(value.claims))throw new Error(`ROLE_OUTPUT_CLAIMS_ARRAY_REQUIRED:${role}`);

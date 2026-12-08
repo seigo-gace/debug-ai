@@ -105,3 +105,13 @@ test("candidate repair recognizes absent canonical shape without accepting autho
  await assert.rejects(prepareGraphCandidate({maxCorrections:1,generate:async()=>{calls++;throw Error("ROLE_SEMANTIC_INVALID:patch_engineer:PATCH_ENGINEER_SELF_APPLY_FORBIDDEN|ROLE_FIELD_REQUIRED:operations");},prepare:()=>null,observeRejected:()=>assert.fail("must not repair forbidden self-apply")}),/PATCH_ENGINEER_SELF_APPLY_FORBIDDEN/);
  assert.equal(calls,1);
 });
+
+test("explicit missing candidate is not replayed as malformed JSON or treated as a candidate",async()=>{
+ const {parseAndValidateRoleOutput}=require("../control/role-output-validator.js");
+ const {prepareGraphCandidate}=require("../control/work-graph-execution.js");
+ for(const status of ["INSUFFICIENT_EVIDENCE","BLOCKED"]){
+  let calls=0;const code="PATCH_CANDIDATE_"+status;
+  await assert.rejects(prepareGraphCandidate({maxCorrections:2,generate:()=>{calls++;return parseAndValidateRoleOutput("patch_engineer",{patch_status:status,reason:"source evidence absent"},{roleSemantics:"enforce"});},prepare:()=>assert.fail("no candidate"),observeRejected:()=>assert.fail("not a structural correction")}),e=>e.code===code);
+  assert.equal(calls,1);
+ }
+});
