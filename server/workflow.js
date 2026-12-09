@@ -6,7 +6,7 @@ const {isolatedOperations,sameIsolatedChange,qualifiedCandidateFailures,parseDir
 const {contentHash,stableStringify,WorkflowStepId,StepPhase}=require("../orchestrator/durable-contracts.js");
 const {buildDownstreamInputBundle}=require("../orchestrator/role-result.js");
 const {assertPromotable}=require("./asset-promotion.js");
-const {initialInvestigationEvidence,createReadOnlyToolRuntime,assertToolResultIntegrity,evidenceProjection,readText,testInventory,localDependencyMap,blockedReadPath}=require("./control/read-only-tool-runtime.js");
+const {initialInvestigationEvidence,createReadOnlyToolRuntime,assertToolResultIntegrity,evidenceProjection,readText,testInventory,localDependencyMap,blockedReadPath,planningSourceLocators}=require("./control/read-only-tool-runtime.js");
 const {makeEvidenceProjection}=require("./control/evidence-projection.js");
 const {mergeEvidenceIds,isOutputLimit,isReviewContextLimit,collectEvidenceIds,scoutSourceProof,scoutSourceIssues,visibleSourceData,citedSourceComplete}=require("./control/tool-loop.js");
 const {localDiagnosisAdmission,acceptedLocalDiagnosisDispositions}=require("./control/role-disposition.js");
@@ -447,9 +447,16 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     let initial;
     try{initial=initialInvestigationEvidence(target,{request});}
     catch(error){initial={records:[],scope:{coverage:"PARTIAL",mode:"OPEN_INVESTIGATION",observation_error:String(error?.code||error?.message||"SOURCE_OBSERVATION_FAILED").split(":")[0]}};}
+    // Explicit design/planning requests need the existing repository's real
+    // locator hints even when the request names concepts rather than paths.
+    // Do not send the entire tree or repeat broad external searches for local code.
+    const explicit=planningCapability(request);
+    let locators=null;
+    if(explicit){try{locators=planningSourceLocators(target,JSON.parse(request).task);}
+      catch(error){locators={schema:"debugai.planning-source-locators/v1",authority:"LOCATOR_UNAVAILABLE",coverage:"PARTIAL",repository_absence_proven:false,candidates:[]};}}
     if(snapshotRepo(target)!==revision)throw mismatch();
     const source=initial.records.filter(r=>r.kind==="initial_source").map(r=>({path:r.value.path,sha256:r.value.sha256,size:r.value.size,source_excerpt_available:true}));
-    const scope={schema:"debugai.personal-planning-scope/v1",repository_revision:revision,source_observations:source,coverage:"PARTIAL",scope:initial.scope,execution_capability:"existing_workflow_read_only_tools",source_contents:"collect_via_admitted_roles",claim_authority:"OBSERVATION_ONLY"};
+    const scope={schema:"debugai.personal-planning-scope/v1",repository_revision:revision,source_observations:source,...(locators?{source_locators:locators}:{}),coverage:"PARTIAL",scope:initial.scope,execution_capability:"existing_workflow_read_only_tools",source_contents:"collect_via_admitted_roles",claim_authority:"OBSERVATION_ONLY"};
     return [{evidence_id:"repo_planning_scope",observation:JSON.stringify(scrub(scope))}];
   }
   function executionBindingForRun(role,runId){

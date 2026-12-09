@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const [old,out,head]=process.argv.slice(2),source=path.resolve(__dirname,'..'); assert.ok(/^[a-f0-9]{40}$/.test(head)); const runId='run_mxfpo6db_26b912fd5d';
+const [old,out,head,alternateModel]=process.argv.slice(2),source=path.resolve(__dirname,'..'); assert.ok(/^[a-f0-9]{40}$/.test(head)); const runId='run_mxfpo6db_26b912fd5d';
 const req=(root,file)=>require(path.join(root,file));
 const {decodeEnvelope}=req(source,'orchestrator/durable-primitives.js');
 const {contentHash,stableStringify}=req(source,'orchestrator/durable-contracts.js');
@@ -53,7 +53,15 @@ async function main(){
  const ids=mergeEvidenceIds(p.ids,collectEvidenceIds(observations));
  const packet={task:{original_system:p.system,original_user:p.user,completed_tool_observations:observations,registered_tool_evidence:[],...(stage.source_proof_issues?.length?{unresolved_source_proof_issues:stage.source_proof_issues}:{})},registered_evidence:evidencePromptView(p.records)};
  const aiCore=createPersonalReviewerBenchmarkAdapter();assertExecutionRouteBinding(input.payload,aiCore.local_role_route_binding);
- const info={authority:'SAVED_EVIDENCE_INDEPENDENT_MEASUREMENT_ONLY',head,runId,original_input_digest:input.record.payload_digest,original_role_binding_match:[p.raw,p.canonical,p.sortedInner].includes(stage.binding),packet_digest:contentHash(packet),source_ids:tools.filter(r=>r.status==='OK').map(r=>r.evidence_id),source_hashes:tools.filter(r=>r.status==='OK').map(r=>r.integrity.result_sha256),model:p.route.executionModel,source_reacquisition_count:0};
+ const originalRoute=p.route;
+ // An explicit independent model comparison may use another already admitted
+ // resident specialist; the original Run and its route binding never change.
+ const roles=req(source,'server/roles.js');
+ if(alternateModel!==undefined){
+  assert.ok(roles.PERSONAL_SPECIALIST_MODELS.includes(alternateModel)&&alternateModel!==originalRoute.executionModel);
+  p.route={executionModel:alternateModel,personalModelOverride:alternateModel};
+ }
+ const info={authority:'SAVED_EVIDENCE_INDEPENDENT_MEASUREMENT_ONLY',head,runId,original_input_digest:input.record.payload_digest,original_role_binding_match:[p.raw,p.canonical,p.sortedInner].includes(stage.binding),packet_digest:contentHash(packet),source_ids:tools.filter(r=>r.status==='OK').map(r=>r.evidence_id),source_hashes:tools.filter(r=>r.status==='OK').map(r=>r.integrity.result_sha256),model:p.route.executionModel,original_model:originalRoute.executionModel,independent_model_comparison:alternateModel!==undefined,source_reacquisition_count:0};
  fs.writeFileSync(path.join(out,'measurement-input.json'),JSON.stringify(info)+'\n',{flag:'wx',mode:0o600});
  let calls=0,progress={},result;const started=Date.now();
  const invoke=makeScoutContinuationInvoke(async prompt=>{calls++;const r=await getRoleModule('code_scout').execution.invokeDirect({aiCore,...p.route,...prompt,scoutWorkItem:true});return JSON.parse(r.content);},ids);

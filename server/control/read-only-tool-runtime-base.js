@@ -72,6 +72,29 @@ function walkFiles(repo,{maxFiles=500,coverage=null}={}){
   if(coverage)coverage.file_limit_reached=out.length>=maxFiles;
   return out;
 }
+// Reuse the admitted source-file inventory as a compact planning locator.
+// File-name matches are navigation hints only: they do not establish a
+// call edge, implementation behavior, or repository-wide absence.
+function planningSourceLocators(repo,request){
+  const coverage={directory_errors:0,file_limit_reached:false},files=walkFiles(repo,{coverage});
+  const tokens=value=>String(value||"").replace(/([a-z0-9])([A-Z])/g,"$1 $2").toLowerCase().match(/[a-z0-9]{3,}/g)||[];
+  const terms=[...new Set(tokens(request))];
+  const rows=files.map(rel=>{const name=path.posix.basename(rel).replace(/\.[^.]+$/,"");
+    return {path:rel,nameTokens:new Set(tokens(name)),pathTokens:new Set(tokens(rel))};});
+  const frequency=new Map(terms.map(t=>[t,rows.filter(r=>r.nameTokens.has(t)).length]));
+  const ranked=rows.map(r=>{
+    const matched=terms.filter(t=>r.nameTokens.has(t));
+    // Prefer specific basename terms over common directory names. A path
+    // alone is never proof; the selected specialist still reads source.
+    const score=matched.reduce((sum,t)=>sum+1+Math.log((rows.length+1)/((frequency.get(t)||0)+1)),0);
+    const implementation=/(?:^|\/)(?:tests?|__tests__|fixtures)\//i.test(r.path)?0.7:1;
+    return {path:r.path,matched_terms:matched,score:score*implementation};
+  }).filter(r=>r.score>0).sort((a,b)=>b.score-a.score||a.path.localeCompare(b.path));
+  return {schema:"debugai.planning-source-locators/v1",authority:"LOCATOR_ONLY_SOURCE_READ_REQUIRED",
+    coverage:"PARTIAL",repository_absence_proven:false,discovered_files:files.length,
+    file_limit_reached:coverage.file_limit_reached,directory_errors:coverage.directory_errors,
+    additional_candidates:Math.max(0,ranked.length-24),candidates:ranked.slice(0,24).map(({score,...r})=>r)};
+}
 function excerpt(text,index,limit=900){const start=Math.max(0,index-250),end=Math.min(text.length,start+limit);return text.slice(start,end);}
 function searchSource(repo,query,{limit=12,maxFiles=500,coverage=null,allMatches=false}={}){
   const q=String(query||"").trim().toLowerCase();if(q.length<2)throw new Error("SOURCE_SEARCH_QUERY_REQUIRED");const hits=[];
@@ -442,4 +465,4 @@ function createReadOnlyToolRuntime({repo,repoPolicy=new RepoPolicy(),tgserver=nu
   }
   return {repo:root,availableTools:[...AVAILABLE_TOOLS],createEvidenceContext,addEvidenceToContext,execute};
 }
-module.exports={AVAILABLE_TOOLS,stableStringify,normalizeRel,blockedReadPath,resolveSafeFile,readText,walkFiles,searchSource,localDependencyMap,testInventory,observedStackLocations,initialInvestigationEvidence,languageIdFor,repoRelativeLocation,sanitizeSymbols,symbolLookup,toolResultHash,makeToolResult,assertToolResultIntegrity,normalizeRegisteredEvidence,evidenceProjection,evidenceViewCandidates,addEvidenceToContext,createEvidenceContext,createReadOnlyToolRuntime};
+module.exports={AVAILABLE_TOOLS,stableStringify,normalizeRel,blockedReadPath,resolveSafeFile,readText,walkFiles,planningSourceLocators,searchSource,localDependencyMap,testInventory,observedStackLocations,initialInvestigationEvidence,languageIdFor,repoRelativeLocation,sanitizeSymbols,symbolLookup,toolResultHash,makeToolResult,assertToolResultIntegrity,normalizeRegisteredEvidence,evidenceProjection,evidenceViewCandidates,addEvidenceToContext,createEvidenceContext,createReadOnlyToolRuntime};
