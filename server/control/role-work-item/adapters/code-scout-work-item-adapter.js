@@ -46,7 +46,13 @@ function scoutRecoveryInput(prompt,ids,projectLocators=false){
   for(const r of w.registered_tool_evidence){
     if(r?.completed_observation_evidence_ref){
       if(!known.has(r.completed_observation_evidence_ref))throw new ContinuationError("SCOUT_RECOVERY_EVIDENCE_NOT_ADMITTED");
-    }else if(!known.has(r?.evidence_id)||digest(known.get(r.evidence_id))!==digest(r))add("registered_tool_evidence",r);
+    }else{
+      // Registered receipts must be admitted and integrity-checked even when
+      // they were not included in the completed observation inventory.
+      if(!ids.includes(r?.evidence_id))throw new ContinuationError("SCOUT_RECOVERY_EVIDENCE_NOT_ADMITTED");
+      if(r?.status==="OK")assertToolResultIntegrity(r);
+      if(!known.has(r.evidence_id)||digest(known.get(r.evidence_id))!==digest(r))add("registered_tool_evidence",r);
+    }
   }
   for(const r of input.registered_evidence||[])add("registered_evidence",r);
   if(Array.isArray(evidence))for(const r of evidence)add("original_evidence",r);
