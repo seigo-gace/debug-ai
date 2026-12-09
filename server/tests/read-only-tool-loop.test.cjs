@@ -1064,3 +1064,16 @@ test("external discovery acquisition keeps original requirement and diagnostic b
  assert.ok(inputs[0].length<inputs[1].length);
  }finally{f.cleanup();}
 });
+
+test("versioned Node documentation uses existing admitted original acquisition before model synthesis",async()=>{
+ const f=fixture();try{
+ const crypto=require("node:crypto"),revision="a".repeat(40),calls=[],task="Research Node.js v24.20.0 test runner and CLI documentation for selective execution by test name, nested tests, and license.";
+ const originals={"doc/api/test.md":"# Test runner\n"+"x".repeat(70000)+"\n## Filtering tests by name\nobserved test docs\n","doc/api/cli.md":"# CLI\n### \`--test-name-pattern\`\nobserved CLI docs\n","LICENSE":"observed license\n"};
+ const publicGitHubFetch=async(url)=>{calls.push(url);if(url.endsWith("/nodejs/node"))return new Response(JSON.stringify({private:false,visibility:"public",full_name:"nodejs/node"}));if(url.includes("/commits/"))return new Response(JSON.stringify({sha:revision}));const p=url.split("/contents/")[1].split("?")[0],bytes=Buffer.from(originals[p]),sha=crypto.createHash("sha1").update(Buffer.concat([Buffer.from("blob "+bytes.length+"\0"),bytes])).digest("hex");return new Response(JSON.stringify({type:"file",path:p,size:bytes.length,sha,encoding:"base64",content:bytes.toString("base64")}));};
+ const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace}),publicGitHubFetch});
+ let n=0;const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(role,opts)=>{n++;assert.ok(opts.user.includes(task));assert.ok(opts.user.includes("observed test docs"));assert.ok(opts.user.includes("observed CLI docs"));assert.ok(opts.user.includes("observed license"));return{content:JSON.stringify({research_status:"INSUFFICIENT_EVIDENCE",answer:"not qualified by this unit test",evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null})};}};
+ const result=await runRoleWithReadOnlyTools({aiCore,role:"researcher",user:JSON.stringify({task,evidence_gap:true}),toolRuntime:runtime,strictEvidenceRefs:true});
+ assert.equal(n,1);assert.equal(calls.length,9);assert.equal(result.tool_loop.total_calls,3);
+ assert.ok(result.tool_loop.observations.flatMap(o=>o.results).every(i=>i.result.status==="OK"&&i.result.data.version==="v24.20.0"));
+ }finally{f.cleanup();}
+});

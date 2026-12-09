@@ -23,7 +23,7 @@ function researcherAcquisitionResponseFormat(){
   const queries={type:"array",minItems:1,maxItems:128,items:{type:"object",properties:{query_id:str,claim_id:str,role:{type:"string",enum:["OFFICIAL","PRIMARY","INDEPENDENT","VERSION","COUNTER","NUMERIC_LOWER","NUMERIC_UPPER","NUMERIC_ALTERNATE"]},text:str,normalized_query_text:str,domain_id:{anyOf:[str,{type:"null"}]},query_template_version:str},required:["claim_id","role"],anyOf:[{required:["text"]},{required:["normalized_query_text"]}],additionalProperties:true}};
   const variants=[
     ["authority.search",object({query:str,topics:strings,limit:integer,conditions,preplanned_queries:queries},["query"])],
-    ["authority.github.read",object({repository:str,ref:str,path:str,offset_chars:integer,max_chars:integer},["repository","ref","path"])],
+    ["authority.github.read",object({repository:str,ref:str,path:str,offset_chars:integer,max_chars:integer,anchor:str},["repository","ref","path"])],
     ["knowledge.search",object({query:str},["query"])],
     ["source.read",object({path:str,max_chars:integer,offset_chars:integer},["path"])],
     ["evidence.read",object({evidence_id:str,max_chars:integer,offset_chars:integer},["evidence_id"])]

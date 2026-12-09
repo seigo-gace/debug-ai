@@ -34,3 +34,14 @@ test("existing Researcher and independent reviewer share registered original evi
     assert.match(JSON.stringify(researcherAcquisitionResponseFormat()),/authority\.github\.read/);
   }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test("large official document is hash checked before exact anchor extraction; ambiguous or missing anchors fail",async()=>{
+ const large="header\n"+"x".repeat(170000)+"\n## Exact heading\nactual authoritative text\n";
+ const bytes=Buffer.from(large),sha=crypto.createHash("sha1").update(Buffer.concat([Buffer.from("blob "+bytes.length+"\0"),bytes])).digest("hex");
+ const calls=[];const fetchImpl=async(url,opts)=>{calls.push(url);return new Response(JSON.stringify(url.endsWith("/upstream/project")?{private:false,visibility:"public",full_name:"upstream/project"}:url.includes("/commits/")?{sha:revision}:{type:"file",path:"README.md",encoding:"base64",content:bytes.toString("base64"),size:bytes.length,sha}));};
+ const result=await readPublicGitHubSource({...args,anchor:"## Exact heading"},{fetchImpl});
+ assert.equal(result.offset_chars,large.indexOf("## Exact heading"));assert.equal(result.excerpt,"## Exact heading\nactual authoritative text\n");
+ assert.equal(result.matched_anchor,"## Exact heading");assert.ok(calls.every(url=>!url.includes("heading")));
+ await assert.rejects(()=>readPublicGitHubSource({...args,anchor:"## missing"},{fetchImpl}),/ANCHOR_NOT_FOUND/);
+ await assert.rejects(()=>readPublicGitHubSource({...args,anchor:"## Exact heading",offset_chars:1},{fetchImpl}),/ANCHOR_INVALID/);
+});

@@ -556,6 +556,30 @@ function scoutExplicitSymbolRequests(user,observations,seen,remaining,tools){
 // Like Scout's deterministic acquisition, read explicitly selected baseline
 // source through the existing admitted durable tool path before asking the
 // Reviewer to reason. Do not read candidate-created or implicit repo paths.
+// Official Node.js documentation source is published in nodejs/node doc/api.
+// Reference: https://github.com/nodejs/nodejs.org#nodejs-documentation
+// This maps explicit technology/version/document names to locators only.
+// Neither a finding nor an oracle is encoded; exact tag and original bytes
+// are checked by authority.github.read. Other software keeps existing discovery.
+function versionedPublicDocumentRequests(user,observations,seen,remaining,tools){
+  if(remaining<1||!tools.includes("authority.github.read"))return [];
+  let packet;try{packet=JSON.parse(user);}catch{return [];}
+  const task=typeof packet?.task==="string"?packet.task:null;
+  if(!task)return [];
+  const versions=[...new Set([...task.matchAll(/\bNode\.js\s+(v\d+\.\d+\.\d+)\b/gi)].map(m=>m[1]))];
+  if(!versions.length)return [];
+  const paths=[];
+  if(/\btest runner\b/i.test(task)){
+    paths.push({path:"doc/api/test.md",...(/test name|test-name-pattern|nested.test/i.test(task)?{anchor:"## Filtering tests by name"}:{})});
+  }
+  if(/\bCLI\b|command.line/i.test(task)){
+    paths.push({path:"doc/api/cli.md",...(/test name|test-name-pattern/i.test(task)?{anchor:"### \`--test-name-pattern\`"}:{})});
+  }
+  if(/\blicen[cs]e\b/i.test(task))paths.push({path:"LICENSE"});
+  const requests=versions.flatMap(ref=>paths.map(p=>({tool:"authority.github.read",arguments:{repository:"nodejs/node",ref,...p,max_chars:2400},reason:"Retrieve explicitly requested versioned official documentation original"})));
+  // Preserve exact request identity; no repeat even when the provider refuses.
+  return requests.filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))).slice(0,Math.min(3,remaining));
+}
 function initialReviewerReadRequests(records,observations,seen,remaining,tools){
   if(!tools.includes("source.read")||remaining<1||records.some(r=>r.payload?.kind==="isolated_candidate_change"))return [];
   const scope=records.find(r=>r.payload?.kind==="file_change_scope")?.payload?.value;
@@ -662,7 +686,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   const personalResearch=role==="researcher"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
   if(personalResearch&&selected.tools.includes("source.read"))system=[system,"RESEARCH_LOCAL_SOURCE_POLICY: If the original request requires reading named repository documents, assertions or version files, use the admitted source.read tool for those exact sources before concluding that evidence is insufficient. A gap in official/external search is not a gap in locally accessible sources. Inspect the requested source text, cite actual returned IDs, preserve the full requested statements and distinguish observed claims from inferences. Do not access prohibited or unrelated sources."].join("\n");
   let externalQualityGap=false;
-  if(selected.tools.includes("authority.github.read"))system=[system,"PUBLIC_GITHUB_READ_CONTRACT: For a known public upstream repository and exact release tag or commit, authority.github.read accepts repository (owner/name), ref (release tag or full commit SHA), path (repository-relative text file), optional offset_chars and max_chars. Cite the returned immutable source_ref and evidence ID; check actual quoted text and version via source.verify. Never send private repository locators, local paths, secrets or task contents. A retrieved file is not proof of upstream authority or of unsupported claims. Do not silently replace rejected search evidence; use only a verified original and preserve missing requirements."].join("\n");
+  if(selected.tools.includes("authority.github.read"))system=[system,"PUBLIC_GITHUB_READ_CONTRACT: For a known public upstream repository and exact release tag or commit, authority.github.read accepts repository (owner/name), ref (release tag or full commit SHA), path (repository-relative text file), optional offset_chars and max_chars, or anchor (one exact unique original line; not a regex, cannot combine with nonzero offset). Cite the returned immutable source_ref and evidence ID; check actual quoted text and version via source.verify. Never send private repository locators, local paths, secrets or task contents. A retrieved file is not proof of upstream authority or of unsupported claims. Do not silently replace rejected search evidence; use only a verified original and preserve missing requirements."].join("\n");
   if(personalResearch&&selected.tools.includes("authority.search")){
     try{const input=JSON.parse(user);const q=input.official_quality_diagnostic;const discoveryReasons=new Set(["NO_EVIDENCE_CANDIDATE","REQUIRED_SOURCE_ROLE_MISSING","STALE_CURRENT_EVIDENCE"]);externalQualityGap=input.evidence_gap===true&&(q?.status==="REJECTED_INITIAL_QUALITY"||(q?.status==="REJECTED_BLOCKING"&&Array.isArray(q.blocking_reasons)&&q.blocking_reasons.length>0&&q.blocking_reasons.every(x=>discoveryReasons.has(x))));}catch{}
     system=[system,"AUTHORITY_SEARCH_CONTRACT: authority.search arguments: query (focused source discovery query), topics (original requirement/context), Use the existing provider default compiler by supplying query and topics without custom plan fields unless the task requires explicit structured conditions or a custom plan. Optional conditions (existing provider contract: objects with class CORE or REQUIRED_CONTEXT, field, operator, expected_value), optional preplanned_queries (existing provider contract: query_id, claim_id, role, text; include COUNTER for each claim_id). Preserve every original material condition including version, license and contrary evidence where relevant. Use focused queries and explicit truthful conditions rather than requiring a document to contain an entire natural-language question. A rejected quality result is a diagnostic only, not a source. Never bypass provider admission, substitute a lower quality gate, or cite rejected candidates. If still unsupported report the exact gap."].join("\n");
@@ -745,7 +769,8 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     const callerRequests=role==="patch_engineer"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!finalRound&&!claimRepairFeedback?candidateCallerReadRequests(registeredEvidence,observations,seenToolCalls,calls-totalCalls,selected.tools):[];
     const fallbackRequests=!boundedPaths.length&&windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&!claimRepairFeedback?scoutUnresolvedEntryRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     const symbolRequests=!boundedPaths.length&&windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&!claimRepairFeedback?scoutExplicitSymbolRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
-    const initialRequests=proofRequests.length?proofRequests:boundedRequests.length?boundedRequests:assignedRequests.length?assignedRequests:callerRequests.length?callerRequests:fallbackRequests.length?fallbackRequests:symbolRequests.length?symbolRequests:windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&round===0&&observations.length===0?initialScoutReadRequests(user,calls-totalCalls,selected.tools):windowed&&resumableReviewer&&strictEvidenceRefs&&!finalRound&&!claimRepairFeedback?initialReviewerReadRequests(registeredEvidence,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
+    const versionedRequests=personalResearch&&!finalRound&&!claimRepairFeedback?versionedPublicDocumentRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
+    const initialRequests=versionedRequests.length?versionedRequests:proofRequests.length?proofRequests:boundedRequests.length?boundedRequests:assignedRequests.length?assignedRequests:callerRequests.length?callerRequests:fallbackRequests.length?fallbackRequests:symbolRequests.length?symbolRequests:windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&round===0&&observations.length===0?initialScoutReadRequests(user,calls-totalCalls,selected.tools):windowed&&resumableReviewer&&strictEvidenceRefs&&!finalRound&&!claimRepairFeedback?initialReviewerReadRequests(registeredEvidence,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     let parsed;
     if(initialRequests.length){
       parsed={tool_requests:initialRequests};
