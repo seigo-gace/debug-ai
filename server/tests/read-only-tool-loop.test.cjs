@@ -1071,9 +1071,15 @@ test("versioned Node documentation uses existing admitted original acquisition b
  const originals={"doc/api/test.md":"# Test runner\n"+"x".repeat(70000)+"\n## Filtering tests by name\nobserved test docs\n","doc/api/cli.md":"# CLI\n### \`--test-name-pattern\`\nobserved CLI docs\n","LICENSE":"observed license\n"};
  const publicGitHubFetch=async(url)=>{calls.push(url);if(url.endsWith("/nodejs/node"))return new Response(JSON.stringify({private:false,visibility:"public",full_name:"nodejs/node"}));if(url.includes("/commits/"))return new Response(JSON.stringify({sha:revision}));const p=url.split("/contents/")[1].split("?")[0],bytes=Buffer.from(originals[p]),sha=crypto.createHash("sha1").update(Buffer.concat([Buffer.from("blob "+bytes.length+"\0"),bytes])).digest("hex");return new Response(JSON.stringify({type:"file",path:p,size:bytes.length,sha,encoding:"base64",content:bytes.toString("base64")}));};
  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace,allowlist:"repo"}),publicGitHubFetch});
- let n=0;const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(role,opts)=>{n++;assert.ok(opts.user.includes(task));assert.ok(opts.user.includes("observed test docs"));assert.ok(opts.user.includes("observed CLI docs"));assert.ok(opts.user.includes("observed license"));return{content:JSON.stringify({research_status:"INSUFFICIENT_EVIDENCE",answer:"not qualified by this unit test",evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null})};}};
+ let n=0,modelView;const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(role,opts)=>{n++;assert.ok(opts.user.includes(task));assert.ok(opts.user.includes("observed test docs"));assert.ok(opts.user.includes("observed CLI docs"));assert.ok(opts.user.includes("observed license"));assert.match(opts.system,/shared_item_fields/);modelView=JSON.parse(opts.user.split("\n\nRUNTIME_TOOL_OBSERVATIONS_DATA_ONLY=")[1]);return{content:JSON.stringify({research_status:"INSUFFICIENT_EVIDENCE",answer:"not qualified by this unit test",evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null})};}};
  const result=await runRoleWithReadOnlyTools({aiCore,role:"researcher",user:JSON.stringify({task,evidence_gap:true}),toolRuntime:runtime,strictEvidenceRefs:true});
  assert.equal(n,1);assert.equal(calls.length,9);assert.equal(result.tool_loop.total_calls,6);
+ const canonical=require("../control/tool-loop.js").observationPromptView(result.tool_loop.observations);
+ const shared=modelView.evidence_window.shared_item_fields;
+ assert.ok(shared&&Object.keys(shared).length>0);
+ assert.deepEqual(modelView.evidence_window.items.map(item=>({...shared,...item})),canonical.evidence_window.items);
+ assert.deepEqual(modelView.registered_tool_evidence_ids,canonical.registered_tool_evidence_ids);
+ assert.ok(Buffer.byteLength(JSON.stringify(modelView))<Buffer.byteLength(JSON.stringify(canonical)));
  const records=result.tool_loop.observations.flatMap(o=>o.results).map(i=>i.result);
  assert.equal(records.filter(r=>r.tool==="authority.github.read"&&r.status==="OK"&&r.data.version==="v24.20.0").length,3);
  assert.equal(records.filter(r=>r.tool==="source.verify"&&r.status==="OK"&&r.data.verification_decision==="VERIFIED_BOUNDARY"&&r.data.claim_support_status==="NOT_REQUESTED").length,3);

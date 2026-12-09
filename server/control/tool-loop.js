@@ -722,7 +722,9 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   const {user:inventoryUser,...promptViewMetrics}=promptView;
   const dedup=registeredEvidence.length?deduplicateRoleEvidence(inventoryUser,baseEvidenceIds):{user:inventoryUser,baseline_bytes:Buffer.byteLength(inventoryUser,"utf8"),candidate_bytes:Buffer.byteLength(inventoryUser,"utf8"),deduplicated_records:0};
   const {user:baseUser,...dedupMetrics}=dedup;
-  const sourceLean=requireSourceRead&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
+  // Personal research can reuse the same lossless projection factoring as Scout.
+  // This preserves every selected original excerpt, immutable identity and receipt.
+  const sourceLean=personalResearch||requireSourceRead&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
   if(sourceLean)system=[system,"Evidence window shared_item_fields applies to each item before its own fields. This is lossless metadata factoring only; all selected excerpts and evidence IDs are unchanged. A partial projection never proves unseen source."].join("\n");
   const renderObservations=(base,obs,options={})=>withObservations(base,obs,{...options,sourceLean});
   let currentUser=renderObservations(baseUser,resume.observations),totalCalls=resume.total_calls,pendingScoutProofIssues=scoutProofIssues;
