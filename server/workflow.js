@@ -84,7 +84,11 @@ function matchingScoutRefreshPin(policy,refs,currentRef){
 // A review is analytical feedback, not registered evidence. Only a fresh,
 // independently reviewed diagnosis can replace the rejected one.
 function hypothesisFeedback({external,local,availableEvidenceIds=[]}={}){
-  const review=external||local,json=review?.json,verdict=String(json?.verdict||"").toUpperCase();
+  // An unavailable or insufficient external judgment must not mask a grounded
+  // local rejection. An actual external PASS/FAIL remains authoritative.
+  const externalVerdict=String(external?.json?.verdict||"").toUpperCase();
+  const review=external&&(externalVerdict==="PASS"||externalVerdict==="FAIL")?external:(local||external);
+  const json=review?.json,verdict=String(json?.verdict||"").toUpperCase();
   if(verdict!=="FAIL"&&!(local&&verdict==="INSUFFICIENT_EVIDENCE"))return null;
   const allowed=new Set(availableEvidenceIds);
   const claims=Array.isArray(json?.claims)?json.claims.filter(c=>{
