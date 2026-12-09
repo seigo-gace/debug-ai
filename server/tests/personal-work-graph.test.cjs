@@ -98,3 +98,16 @@ test("unvalidated candidate paths cannot grant an escaped or malformed write sco
   assert.equal(declaredCandidatePaths(decision(paths)),null);
  assert.deepEqual(declaredCandidatePaths(decision(["src/valid.cjs"])),["src/valid.cjs"]);
 });
+
+
+test("malformed graph tasks cannot crash read-only or development admission",()=>{
+ const {supportsReadOnlyGraph,supportsDevelopmentGraph}=require("../command-module/work-graph.js");
+ const base={disposition:"PLAN",unknowns:[],model_selection:{roles:["code_scout"],work_graph:[]}};
+ for(const malformed of [[null],[{kind:"research",role:"code_scout"},null],[42],["research"]]){
+  const decision={...base,model_selection:{...base.model_selection,work_graph:malformed}};
+  assert.equal(supportsReadOnlyGraph(decision),false);
+  assert.equal(supportsDevelopmentGraph(decision),false);
+ }
+ const candidate={task_id:"patch",kind:"candidate",role:"patch_engineer",depends_on:[],paths:null,deliverable:"patch",verification:"test",acceptance_ids:["E01"]};
+ assert.equal(supportsDevelopmentGraph({...base,model_selection:{roles:["patch_engineer"],work_graph:[candidate]}}),false);
+});

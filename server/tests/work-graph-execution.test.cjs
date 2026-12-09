@@ -45,7 +45,7 @@ test("unknown effect remains pending while independent work continues",async()=>
 
 test("general graph connects candidate and actual verification without manufacturing a diagnosis",()=>{
  const {supportsDevelopmentGraph}=require("../command-module/work-graph.js");
- const task=(task_id,kind,role,depends_on=[],paths=[])=>({task_id,kind,role,depends_on,paths});
+ const task=(task_id,kind,role,depends_on=[],paths=[])=>({task_id,kind,role,depends_on,paths,deliverable:`${task_id} result`,verification:`verify ${task_id}`,acceptance_ids:["E01"]});
  const graph=[task("design","design","researcher"),task("build","candidate","patch_engineer",["design"],["src/new.cjs"]),task("verify","verification","tool",["build"]),task("review","review","local_reviewer",["verify"])];
  const p=work_graph=>({disposition:"PLAN",unknowns:[],model_selection:{roles:["researcher","patch_engineer","local_reviewer"],work_graph}});
  assert.equal(supportsDevelopmentGraph(p(graph)),true);
