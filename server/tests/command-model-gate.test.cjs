@@ -521,3 +521,20 @@ test("R7 synthesis grammar preserves multi-evidence verdict choices and excludes
  for(const v of synthesis[1].properties.result.anyOf){assert.ok(!v.properties.claims.items.properties.type.enum.includes("FACT"));assert.ok(v.properties.claims.items.properties.type.enum.includes("UNKNOWN"));}
  assert.deepEqual(synthesis[1].properties.result.anyOf.map(x=>x.properties.verdict),full[1].properties.result.anyOf.map(x=>x.properties.verdict));
 });
+
+test("Researcher acquisition uses typed existing tool arguments without admitting evidence",()=>{
+ const {researcherAcquisitionResponseFormat,validateRequest}=require("../adapters/command-model-gate.js"),{SCOUT_ACQUIRE_ENVELOPE}=require("../control/invocation-compiler.js"),{PERSONAL_MODEL_IDS}=require("../roles.js");
+ const root=researcherAcquisitionResponseFormat().schema,variants=root.properties.tool_requests.items.anyOf;
+ assert.deepEqual(variants.map(v=>v.properties.tool.enum[0]),["authority.search","knowledge.search","source.read","evidence.read"]);
+ const authority=variants[0].properties.arguments;
+ assert.equal(authority.additionalProperties,false);
+ assert.deepEqual(authority.required,["query"]);
+ assert.deepEqual(authority.properties.conditions.items.properties.class.enum,["CORE","REQUIRED_CONTEXT","OPTIONAL"]);
+ assert.ok(authority.properties.preplanned_queries.items.properties.role.enum.includes("COUNTER"));
+ assert.ok(authority.properties.preplanned_queries.items.properties.normalized_query_text);
+ const model="qwen38",spec={model_id:PERSONAL_MODEL_IDS[model],max_output_tokens:4096},input={system:"acquire",user:"original request",maxTokens:1024,deadlineAt:Date.now()+10000,dataClass:"LOCAL_ONLY",outputEnvelope:SCOUT_ACQUIRE_ENVELOPE,researchAcquisition:true};
+ assert.doesNotThrow(()=>validateRequest(model,spec,input,false));
+ assert.throws(()=>validateRequest(model,spec,{...input,outputEnvelope:undefined},false),/COMMAND_GATE_RESEARCH_ACQUISITION_INVALID/);
+ const prompt=require("../control/invocation-compiler.js").compileInvocation("researcher",{task:"Original versioned research",extraSystem:"Return final role JSON",outputEnvelope:SCOUT_ACQUIRE_ENVELOPE}).system;
+ assert.ok(prompt.endsWith("Runtime will execute and validate them and retain the original task."));
+});
