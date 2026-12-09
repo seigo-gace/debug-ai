@@ -232,3 +232,11 @@ for(const capability of ["design","planning"]){
   const input2={...input,request};await api.start(input2);await new Promise(r=>setImmediate(r));assert.equal((await api.lookup(input2)).run_id,"plan_a");assert.equal((await api.lookup(input2)).complete,false);settled=true;assert.equal((await api.lookup(input2)).state,"PLANNING_DELIVERABLE_UNVERIFIED");verified=true;assert.equal((await api.lookup(input2)).state,"PLANNING_DELIVERABLE_COMPLETE");assert.equal((await api.lookup(input2)).complete,true);assert.equal(calls,1);assert.equal(dispatch,1);await makeApi().recoverPending();assert.equal(calls,1);
  });
 }
+
+ test("explicit Debug repair binds scope and uses diagnosis-to-patch continuation, not diagnosis-only or auto-apply",async()=>{
+ const {api,workflow,calls,makeApi}=fixture();const direct={...input,role:"diagnoser",request:JSON.stringify({capability:"debug",task:"Fix the reproduced defect",paths:["src/index.cjs"]})};let accepted=null,n=0;
+ workflow.startAnalysis=async(args,internal)=>{n++;assert.equal(args.rawRequest,direct.request);assert.equal(args.failure.message,direct.request);assert.equal(internal.researchRoles,undefined);const plan=internal.commandPlan.candidate;assert.equal(require("../command-module/index.js").admitsDiagnosis(plan),true);assert.deepEqual(require("../command-module/work-graph.js").declaredCandidatePaths(plan),["src/index.cjs"]);assert.equal(internal.commandPlan.graph_execution,undefined);accepted={origin:internal.chatOrigin,run_id:"debug_a",state:"WAITING_APPROVAL",durable:{job_status:"DONE",active_in_process:false},diagnosis_result:{run_id:"debug_a"},chat_execution:{patch_continuation:{mission_complete:false}}};return accepted;};
+ workflow.findChatAnalysis=origin=>JSON.stringify(accepted?.origin)===JSON.stringify(origin)?accepted:null;
+ await api.start(direct);await new Promise(r=>setImmediate(r));const receipt=await api.lookup(direct);assert.equal(receipt.state,"WAITING_APPROVAL");assert.equal(receipt.complete,false);await makeApi().recoverPending();assert.equal(n,1);assert.equal(calls.length,0);
+ await assert.rejects(api.start({...direct,request:JSON.stringify({capability:"debug",task:"Fix",paths:["../outside"]})}),{code:"PERSONAL_WORK_TASK_INVALID"});
+ });

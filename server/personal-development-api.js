@@ -26,6 +26,23 @@ function directPatchPlan(raw){
   if(!supportsDevelopmentGraph(candidate))fail("PERSONAL_PATCH_SCOPE_REQUIRED");
   return candidate;
 }
+// Explicit repair is distinct from diagnosis-only. Reuse the admitted diagnosis
+// workflow and its existing candidate continuation; paths grant no apply authority.
+function directDebugPlan(raw){
+  let input;try{input=JSON.parse(raw);}catch{return null;}
+  if(input?.capability!=="debug")return null;
+  if(Object.keys(input).sort().join("|")!=="capability|paths|task"||typeof input.task!=="string"||!input.task.trim()||!Array.isArray(input.paths)||!input.paths.length)fail("PERSONAL_PATCH_SCOPE_REQUIRED");
+  const task=(task_id,kind,role,depends_on,deliverable,verification)=>({task_id,kind,role,depends_on,paths:input.paths,deliverable,verification,acceptance_ids:["A1"]});
+  const candidate={disposition:"PLAN",expected_decision:"Reproduce, diagnose and repair the reported defect",action_plan:["Reproduce and inspect source","Evaluate cause and counter-evidence","Generate scoped correction","Run existing candidate checks","Independently review candidate and evidence; await existing apply approval"],model_selection:{roles:["code_scout","diagnoser","local_reviewer","patch_engineer"],policy:"Existing diagnosis and patch continuation; no planner inference",work_graph:[
+    task("research","research","code_scout",[],"Reproduction and exact source evidence","Actual observations"),
+    task("diagnose","diagnosis","diagnoser",["research"],"Supported cause and counter-evidence","Falsification"),
+    task("candidate","candidate","patch_engineer",["diagnose"],input.task,"Original request and selected paths"),
+    task("verify","verification","tool",["candidate"],"Existing Sandbox checks","Actual check receipts"),
+    task("review","review","local_reviewer",["verify"],"Independent review of correction","Evidence-backed verdict")
+  ]},tool_selection:"Existing reproduction, source, Sandbox and patch continuation",correction:"Isolated candidate only until existing approval",verification:"Reproduction, cause, executed checks and independent review",completion_criteria:input.task,evidence_refs:[],unknowns:[]};
+  validateCandidate(JSON.stringify(candidate),{evidence:[]},{personal:true});
+  return candidate;
+}
 function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,develop=runDevelopTurn}={}){
   if(aiCore?.active_role_profile!=="PERSONAL_DEVELOPMENT")return null;
   if(!workflow||typeof workflow.findChatAnalysis!=="function"||!repoPolicy||["bindPersonalDevelopmentRequest","personalDevelopmentRequests","personalDevelopmentOutcome","assertPersonalDevelopmentRevision"].some(key=>typeof authority?.[key]!=="function"))fail("PERSONAL_DEVELOPMENT_API_CONFIG_INVALID");
@@ -40,9 +57,10 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     const repo=repoPolicy.assertRepo(input.repo),request=input.request.trim();
     const role=input.role??null;
     const patchPlan=role==="patch_engineer"?directPatchPlan(input.request):null;
+    const debugPlan=role==="diagnoser"?directDebugPlan(input.request):null;
     const reviewRequest=role==="local_reviewer"?parseDirectReviewRequest(input.request):null;
     const origin={chat_id:input.request_id,turn_id:hash(role?[repo,request,role]:[repo,request]).slice(0,36)};
-    return {repo,request,rawRequest:input.request,role,patchPlan,reviewRequest,origin,id:input.request_id,key:hash(origin)};
+    return {repo,request,rawRequest:input.request,role,patchPlan,debugPlan,reviewRequest,origin,id:input.request_id,key:hash(origin)};
   }
   function bind(task,claim=false){return authority.bindPersonalDevelopmentRequest({requestId:task.id,repo:task.repo,rawRequest:task.rawRequest,role:task.role,claim});}
   function receipt(task,found){
@@ -58,7 +76,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     if(found.durable?.job_status==="BLOCKED"&&found.durable?.active_in_process===false&&research?.schema==="debugai.read-only-research/v1"&&research.run_id===found.run_id&&research.pending_reconciliation===true){
       return {schema:"debugai.personal-development/v1",request_id:task.id,state:"READ_ONLY_GRAPH_RECONCILIATION_REQUIRED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:false,execution_finished:false,followup_required:true};
     }
-    if(task.role==="diagnoser"&&settled&&found.diagnosis_result?.run_id===found.run_id){
+    if(task.role==="diagnoser"&&!task.debugPlan&&settled&&found.diagnosis_result?.run_id===found.run_id){
       const d=found.diagnosis_result,checks=d.deterministic_verification?.checks??[];
       const reproduced=checks.some(c=>c.status==="FAIL"&&c.executed===true&&!c.timed_out&&c.sandbox?.backend==="sidecar+landlock+seccomp");
       const reviewed=reproduced&&d.state==="HYPOTHESIS_APPROVED"&&d.local_hypothesis_review?.json?.verdict==="PASS";
@@ -83,7 +101,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     internal_research:{responsibility:"research",role:"code_scout"},
     external_research:{responsibility:"research",role:"researcher"},
     code_generation:{responsibility:"development",role:"patch_engineer"},
-    debug:{responsibility:"development",role:"diagnoser",supporting_roles:["causal_scout","code_scout","patch_engineer"]},
+    debug:{responsibility:"development",role:"diagnoser",supporting_roles:["causal_scout","code_scout","patch_engineer"],diagnosis_only:"plain task",repair_request:{capability:"debug",task:"string",paths:"repository-relative edit scope"},apply:"existing_approval_required"},
     independent_review:{responsibility:"review",role:"local_reviewer"}
   },combined_route:"existing planner and work graph; necessary dependencies only",direct_review_request:{plain_text:true,structured:{task:"string",paths:"optional repository-relative paths",candidate_id:"optional existing candidate ID",candidate_hash:"required with candidate_id",review_mode:"optional TEST_REQUIRED (default) or SOURCE_ONLY"},candidate_effect:"isolated verification only"},external_teacher:false,continuation:"existing_run_authority",patch_apply:"existing_approval_required"};}
   async function lookup(input){
@@ -115,7 +133,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
         if(task.role==="diagnoser"){
           // The existing diagnosis lane owns real reproduction, source
           // investigation and independent R7 review. No patch role or apply.
-          const candidate={disposition:"PLAN",expected_decision:"Reproduce the reported failure and identify the supported cause",action_plan:["Run existing configured reproduction checks","Inspect source facts","Evaluate causal hypotheses and counter-evidence","Independently review the diagnosis"],model_selection:{roles:["code_scout","diagnoser","local_reviewer"],policy:"Explicit caller-selected diagnosis with existing dependencies; no planner inference"},tool_selection:"Existing Sandbox, source tools and diagnosis evidence tools",correction:"Explain a supported correction direction without generating or applying a patch",verification:"Actual reproduction evidence, falsification and independent review",completion_criteria:"Evidence-backed diagnosis or explicit insufficiency; original source unchanged",evidence_refs:[],unknowns:[]};
+          const candidate=task.debugPlan??{disposition:"PLAN",expected_decision:"Reproduce the reported failure and identify the supported cause",action_plan:["Run existing configured reproduction checks","Inspect source facts","Evaluate causal hypotheses and counter-evidence","Independently review the diagnosis"],model_selection:{roles:["code_scout","diagnoser","local_reviewer"],policy:"Explicit caller-selected diagnosis with existing dependencies; no planner inference"},tool_selection:"Existing Sandbox, source tools and diagnosis evidence tools",correction:"Explain a supported correction direction without generating or applying a patch",verification:"Actual reproduction evidence, falsification and independent review",completion_criteria:"Evidence-backed diagnosis or explicit insufficiency; original source unchanged",evidence_refs:[],unknowns:[]};
           const accepted=await workflow.startAnalysis({repo:task.repo,rawRequest:task.rawRequest,failure:{message:task.rawRequest},executionProfile:"PERSONAL_DEVELOPMENT"},{chatOrigin:task.origin,commandMode:"QWEN_ONLY",commandPlan:{case_id:"chat_dev_"+hash(task.origin).slice(0,16),planning_deadline_at:null,candidate},expectedRepositorySnapshotId});
           remember(task.key,{schema:"debugai.personal-development/v1",request_id:task.id,state:accepted.state,run_id:accepted.run_id,execution_profile:"PERSONAL_DEVELOPMENT",complete:false});
           return;
