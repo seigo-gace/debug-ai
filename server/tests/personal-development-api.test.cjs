@@ -211,3 +211,19 @@ test("R2 API reports bounded source search insufficiency as a settled result rat
  await api.start(direct);await new Promise(r=>setImmediate(r));
  const out=await api.lookup(direct);assert.equal(out.state,"READ_ONLY_INSUFFICIENT_EVIDENCE");assert.equal(out.complete,false);assert.equal(out.execution_finished,true);
 });
+
+test("v1.1 exposes seven capabilities through the existing four responsibility groups and role IDs",()=>{
+ const {api}=fixture();const caps=api.capabilities();const c=caps.capability_contracts;
+ assert.deepEqual(Object.keys(c),["design","planning","internal_research","external_research","code_generation","debug","independent_review"]);
+ assert.equal(new Set(Object.values(c).map(x=>x.responsibility)).size,4);
+ assert.equal(c.internal_research.role,"code_scout");assert.equal(c.external_research.role,"researcher");assert.equal(c.code_generation.role,"patch_engineer");assert.equal(c.debug.role,"diagnoser");assert.deepEqual(c.debug.supporting_roles,["causal_scout","code_scout","patch_engineer"]);assert.equal(c.independent_review.role,"local_reviewer");
+ assert.equal(c.design.route,c.planning.route);assert.equal(caps.direct_roles.length,6);assert.equal(caps.patch_apply,"existing_approval_required");
+});
+for(const capability of ["design","planning"]){
+ test("explicit "+capability+" returns a model candidate without dispatching its proposed work",async()=>{
+  const {runDevelopTurn}=require("../chat/develop-lane.js");const request=JSON.stringify({capability,task:"Design or plan a read-only inventory for this repository."});
+  const proposed={disposition:"PLAN",expected_decision:"read-only inventory",action_plan:["Inspect source","Define interface"],model_selection:{roles:["code_scout"],policy:"only necessary roles",work_graph:[{task_id:"research",kind:"research",role:"code_scout",depends_on:[],paths:[],deliverable:"source evidence",verification:"source references",acceptance_ids:["A1"]}]},tool_selection:"source tools",correction:"no mutation",verification:"independent evidence",completion_criteria:"requested deliverable",evidence_refs:[],unknowns:[]};
+  const {api,workflow,makeApi}=fixture(runDevelopTurn);let calls=0,dispatch=0;workflow.collectPlanningEvidence=async x=>{assert.equal(x.request,request);return [];};workflow.evaluateCommandModule=async ({packet})=>{calls++;assert.equal(packet.instruction,request);assert.match(packet.context,new RegExp("Explicit "+capability));return {state:"CANDIDATE_ONLY",selected_candidate:proposed,calls:[]};};workflow.startAnalysis=async()=>{dispatch++;throw Error("UNEXPECTED_DISPATCH");};
+  const input2={...input,request};await api.start(input2);await new Promise(r=>setImmediate(r));const out=await api.lookup(input2);assert.equal(out.state,"PLAN_ONLY");assert.equal(out.planning_capability,capability);assert.deepEqual(out.development.candidate,proposed);assert.equal(out.run_id,null);assert.equal(out.complete,false);assert.equal(out.followup_required,true);assert.equal(calls,1);assert.equal(dispatch,0);await makeApi().recoverPending();assert.equal(calls,1);
+ });
+}

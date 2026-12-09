@@ -72,7 +72,15 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     }
     return {schema:"debugai.personal-development/v1",request_id:task.id,state:readOnlyOutcome??found.state??"ACCEPTED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete,...(readOnlyOutcome?{execution_finished:true,followup_required:!complete}:{})};
   }
-  function capabilities(){return {schema:"debugai.personal-development-capabilities/v1",profile:"PERSONAL_DEVELOPMENT",planner:PERSONAL_PLANNER,models:Object.keys(PERSONAL_MODEL_IDS),roles:ROLE_EXECUTION_PROFILES.PERSONAL_DEVELOPMENT,transport:"local_api",direct_roles:[...PERSONAL_DIRECT_ROLES],direct_review_request:{plain_text:true,structured:{task:"string",paths:"optional repository-relative paths",candidate_id:"optional existing candidate ID",candidate_hash:"required with candidate_id",review_mode:"optional TEST_REQUIRED (default) or SOURCE_ONLY"},candidate_effect:"isolated verification only"},external_teacher:false,continuation:"existing_run_authority",patch_apply:"existing_approval_required"};}
+  function capabilities(){return {schema:"debugai.personal-development-capabilities/v1",profile:"PERSONAL_DEVELOPMENT",planner:PERSONAL_PLANNER,models:Object.keys(PERSONAL_MODEL_IDS),roles:ROLE_EXECUTION_PROFILES.PERSONAL_DEVELOPMENT,transport:"local_api",direct_roles:[...PERSONAL_DIRECT_ROLES],capability_contracts:{
+    design:{responsibility:"planning",route:"planner",request:{capability:"design",task:"string"},deliverable:"requirements, architecture, contracts, technology and reuse choices"},
+    planning:{responsibility:"planning",route:"planner",request:{capability:"planning",task:"string"},deliverable:"work, dependencies, acceptance and verification plan"},
+    internal_research:{responsibility:"research",role:"code_scout"},
+    external_research:{responsibility:"research",role:"researcher"},
+    code_generation:{responsibility:"development",role:"patch_engineer"},
+    debug:{responsibility:"development",role:"diagnoser",supporting_roles:["causal_scout","code_scout","patch_engineer"]},
+    independent_review:{responsibility:"review",role:"local_reviewer"}
+  },combined_route:"existing planner and work graph; necessary dependencies only",direct_review_request:{plain_text:true,structured:{task:"string",paths:"optional repository-relative paths",candidate_id:"optional existing candidate ID",candidate_hash:"required with candidate_id",review_mode:"optional TEST_REQUIRED (default) or SOURCE_ONLY"},candidate_effect:"isolated verification only"},external_teacher:false,continuation:"existing_run_authority",patch_apply:"existing_approval_required"};}
   async function lookup(input){
     const task=normalize(input);bind(task);const found=await workflow.findChatAnalysis(task.origin);
     return found?receipt(task,found):outcomes.get(task.key)??authority.personalDevelopmentOutcome(task.id)??{schema:"debugai.personal-development/v1",request_id:task.id,state:pending.has(task.key)?"PLANNING":"NO_ACCEPTED_RUN",run_id:null,complete:false};
@@ -118,7 +126,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
           return;
         }
         const result=await develop({aiCore,workflow,instruction:task.rawRequest,targetRepo:task.repo,chatOrigin:task.origin,commandMode:"QWEN_ONLY",deadlineAt:Date.now()+600000,collectHostEvidence:false,expectedRepositorySnapshotId});
-        remember(task.key,{schema:"debugai.personal-development/v1",request_id:task.id,state:result.develop?.workflow_state??(result.develop?.state==="BLOCKED"?"PLANNING_FAILED_OR_UNCERTAIN":"PLAN_ONLY"),run_id:result.develop?.run_id??null,...(result.develop?.state==="BLOCKED"?{error_code:result.develop.reason||"PERSONAL_DEVELOPMENT_PLANNING_FAILED"}:{}),plan:result.content,development:result.develop,execution_profile:"PERSONAL_DEVELOPMENT",complete:false});
+        remember(task.key,{schema:"debugai.personal-development/v1",request_id:task.id,state:result.develop?.workflow_state??(result.develop?.state==="BLOCKED"?"PLANNING_FAILED_OR_UNCERTAIN":"PLAN_ONLY"),run_id:result.develop?.run_id??null,...(result.develop?.state==="BLOCKED"?{error_code:result.develop.reason||"PERSONAL_DEVELOPMENT_PLANNING_FAILED"}:{}),...(result.develop?.planning_capability?{planning_capability:result.develop.planning_capability,execution_finished:true,followup_required:true}:{}),plan:result.content,development:result.develop,execution_profile:"PERSONAL_DEVELOPMENT",complete:false});
       }catch(error){
         const code=typeof error?.code==="string"&&/^[A-Z0-9_]{1,120}$/.test(error.code)?error.code:"PERSONAL_DEVELOPMENT_PLANNING_FAILED";
         remember(task.key,{schema:"debugai.personal-development/v1",request_id:task.id,state:"PLANNING_FAILED_OR_UNCERTAIN",run_id:null,error_code:code,complete:false});

@@ -19,6 +19,12 @@ function clip(value,max=3500){
   return raw.length>max?raw.slice(0,max)+"\n…(truncated)":raw;
 }
 function fail(code){const e=new Error(code);e.code=code;throw e;}
+// Explicit output-only request through the existing raw request string.
+// No new role ID, state store, or execution path for legacy requests.
+function planningCapability(instruction){
+  let v;try{v=JSON.parse(instruction);}catch{return null;}
+  return v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join("|")==="capability|task"&&["design","planning"].includes(v.capability)&&typeof v.task==="string"&&v.task.trim()?v.capability:null;
+}
 function assertDevelopActive(signal,deadlineAt){
   if(signal?.aborted)fail("CHAT_CANCELLED");
   if(deadlineAt!=null&&(!Number.isSafeInteger(deadlineAt)||Date.now()>=deadlineAt))fail("CHAT_DEADLINE_EXPIRED");
@@ -93,6 +99,7 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
   const evidence=collectHostEvidence?await collectBaselineEvidence(serverCommand,signal,deadlineAt,{parallel:aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"}):[];
   const executionProfile=aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"?"PERSONAL_DEVELOPMENT":"QWEN_CODER";
   const planner=aiCore.planning_model??"qwen35";
+  const explicitPlanning=executionProfile==="PERSONAL_DEVELOPMENT"?planningCapability(instruction):null;
   assertDevelopActive(signal,deadlineAt);
   if(executionProfile==="PERSONAL_DEVELOPMENT"&&targetRepo&&typeof workflow?.collectPlanningEvidence==="function"){
     evidence.push(...await workflow.collectPlanningEvidence({repo:targetRepo,request:instruction,expectedRepositorySnapshotId}));
@@ -103,7 +110,7 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
   const packet=localTaskPacket({
     case_id:"chat_dev_"+crypto.randomBytes(8).toString("hex"),
     instruction:executionProfile==="PERSONAL_DEVELOPMENT"?instruction:instruction.trim(),
-    context:targetRepo?(executionProfile==="PERSONAL_DEVELOPMENT"?"Master指定の対象Repo。repo_planning_scopeは既存の読取Toolによる事前観測で、全体調査ではない。既存Workflowが必要な役割とToolを実行する。未取得のソースは調査作業として選定し、取得不能な前提とは区別する。変更承認は別工程。":"Masterが対象Repoを明示した。既存Workflowの役割契約と必要な役割を選定する。診断実行と変更承認は区別する。"):"Masterは Contabo上のDebugAIへ開発作業を依頼している。対象Repo未指定のため計画候補のみ。",
+    context:(explicitPlanning?`Explicit ${explicitPlanning} deliverable only. Do not execute implementation, tests or apply changes for this request. Preserve the caller task exactly; ${explicitPlanning==="design"?"provide requirements, architecture, responsibilities, interfaces/contracts, technology and asset reuse decisions, constraints and unresolved evidence":"provide work units, dependencies, reuse, concurrency, acceptance, verification and replanning conditions"}. Put the substantive deliverable in the existing candidate fields; graph tasks describe proposed future work. Identify any necessary research not yet performed, never invent observations. `:"")+(targetRepo?(executionProfile==="PERSONAL_DEVELOPMENT"?"Master指定の対象Repo。repo_planning_scopeは既存の読取Toolによる事前観測で、全体調査ではない。既存Workflowが必要な役割とToolを実行する。未取得のソースは調査作業として選定し、取得不能な前提とは区別する。変更承認は別工程。":"Masterが対象Repoを明示した。既存Workflowの役割契約と必要な役割を選定する。診断実行と変更承認は区別する。"):"Masterは Contabo上のDebugAIへ開発作業を依頼している。対象Repo未指定のため計画候補のみ。"),
     evidence,
     data_class:"LOCAL_ONLY"
   });
@@ -117,6 +124,12 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
   const decision=evaluated.selected_candidate||evaluated.calls?.find(c=>c.status==="CANDIDATE_VALID")?.output||null;
   if(decision&&["CANDIDATE_ONLY","AGREEMENT_CANDIDATE"].includes(evaluated.state)){
     let answer=formatDevelopAnswer({instruction,evidence,decision,mode:commandMode,state:evaluated.state,reason:evaluated.reason});
+    // Explicit design/planning returns the existing validated model candidate,
+    // not a claim that proposed graph tasks were executed or accepted.
+    if(explicitPlanning){
+      const ready=decision.disposition==="PLAN"&&Array.isArray(decision.unknowns)&&decision.unknowns.length===0;
+      return {content:answer,model_id:"debugai-develop-lane",finish_reason:"stop",develop:{planning_weight_identity:planningWeight,command_mode:commandMode,state:ready?evaluated.state:"BLOCKED",reason:ready?(evaluated.reason??null):"PERSONAL_DEVELOPMENT_EVIDENCE_PENDING",planning_capability:explicitPlanning,candidate:decision,evidence_ids:evidence.map(e=>e.evidence_id)}};
+    }
     let accepted=null;
     const generalGraph=executionProfile==="PERSONAL_DEVELOPMENT"&&supportsDevelopmentGraph(evaluated.selected_candidate);
     const diagnosisRoles=generalGraph?null:resolveDiagnosisRoles(evaluated.selected_candidate);
