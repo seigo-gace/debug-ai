@@ -73,10 +73,11 @@ function versionStatus(payload,expectedVersion){
   const needle=normalizeCasefold(expected);
   return candidates.some(item=>normalizeCasefold(item)===needle)?STATUS.VERIFIED:STATUS.FAIL;
 }
-function quoteStatus(payload,requiredQuote){
+function quoteStatus(payload,requiredQuote,sourceType){
   const quote=boundedString(requiredQuote,"SOURCE_VERIFY_REQUIRED_QUOTE");
   if(!quote)return STATUS.NOT_REQUESTED;
-  const needle=normalizeCasefold(quote),candidates=directTextCandidates(payload);
+  // A source quote must be checked against the admitted original, not a derived claim or summary.
+  const needle=normalizeCasefold(quote),candidates=authoritativeClaimCandidates(payload,sourceType);
   if(!candidates.length)return STATUS.UNKNOWN;
   return candidates.some(item=>normalizeCasefold(item).includes(needle))?STATUS.VERIFIED:STATUS.FAIL;
 }
@@ -92,14 +93,14 @@ function verificationDecision({sourceIdentity,version,quote,claimSupport}){
   if(sourceIdentity===STATUS.FAIL||version===STATUS.FAIL||quote===STATUS.FAIL||claimSupport===STATUS.UNSUPPORTED)return DECISION.REJECTED_BOUNDARY;
   if(sourceIdentity===STATUS.UNKNOWN)return DECISION.INSUFFICIENT_SOURCE_IDENTITY;
   if(version===STATUS.UNKNOWN)return DECISION.INSUFFICIENT_VERSION_AUTHORITY;
-  if(claimSupport===STATUS.UNKNOWN)return DECISION.INSUFFICIENT_SEMANTIC_AUTHORITY;
+  if(quote===STATUS.UNKNOWN||claimSupport===STATUS.UNKNOWN)return DECISION.INSUFFICIENT_SEMANTIC_AUTHORITY;
   return DECISION.VERIFIED_BOUNDARY;
 }
 function verifySourceBoundary({evidenceId,sourceType,sourceRef,payload,integrityDigest,args={}}={}){
   const evidence=boundedString(evidenceId,"SOURCE_VERIFY_EVIDENCE_ID",{required:true,max:200}),type=String(sourceType||"UNKNOWN");
   const digest=boundedString(integrityDigest,"SOURCE_VERIFY_INTEGRITY_DIGEST",{required:true,max:128});
   if(!/^[a-f0-9]{64}$/i.test(digest))throw new Error("SOURCE_VERIFY_INTEGRITY_DIGEST_INVALID");
-  const identity=sourceIdentityStatus(sourceRef,args.expected_source_ref),version=versionStatus(payload,args.expected_version),quote=quoteStatus(payload,args.required_quote),claim=claimSupportStatus(payload,args.claim,type);
+  const identity=sourceIdentityStatus(sourceRef,args.expected_source_ref),version=versionStatus(payload,args.expected_version),quote=quoteStatus(payload,args.required_quote,type),claim=claimSupportStatus(payload,args.claim,type);
   const decision=verificationDecision({sourceIdentity:identity,version,quote,claimSupport:claim});
   const usable=decision===DECISION.VERIFIED_BOUNDARY&&claim===STATUS.SUPPORTED&&(version===STATUS.VERIFIED||version===STATUS.NOT_REQUESTED);
   const material={evidence_id:evidence,source_type:type,source_ref:sourceRef===null||sourceRef===undefined?null:String(sourceRef),integrity_digest:digest,provenance_status:STATUS.VERIFIED,source_identity_status:identity,version_applicability_status:version,required_quote_status:quote,claim_support_status:claim,verification_decision:decision,usable_for_supported_claim:usable};

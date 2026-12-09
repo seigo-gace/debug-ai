@@ -96,3 +96,42 @@ test("tampered registered evidence cannot reach source verification",()=>{
     assert.throws(()=>context(f.runtime,tampered),/EVIDENCE_RECORD_HASH_MISMATCH/);
   }finally{f.cleanup();}
 });
+
+test("independent reviewer can verify registered source through either existing review skill without network or mutation permission",async()=>{
+  const f=fixture();try{
+    const {compileInvocation}=require("../control/invocation-compiler.js");
+    const {getRoleContract}=require("../control/role-contracts.js");
+    const {classifyTool}=require("../control/tool-risk.js");
+    const record=official(),evidenceContext=context(f.runtime,record);
+    const invocation=compileInvocation("local_reviewer",{task:"review evidence"});
+    assert.ok(invocation.selected_skill_ids.includes("claim-evidence-review"));
+    const args={evidence_id:record.evidence_id,expected_version:"24.20.0",required_quote:"requires feature X",claim:"Node 24.20.0 requires feature X."};
+    for(const selectedSkillIds of [invocation.selected_skill_ids,["source-verifier"]]){
+      const verified=await f.runtime.execute({role:"local_reviewer",selectedSkillIds,tool:"source.verify",arguments:args,evidenceContext});
+      assert.equal(verified.data.usable_for_supported_claim,true);
+    }
+    assert.equal(classifyTool("source.verify"),2);
+    assert.equal(getRoleContract("local_reviewer").network_scope,"LOCAL_ONLY");
+    assert.equal(getRoleContract("local_reviewer").write_scope,"NONE");
+    assert.ok(!getRoleContract("local_reviewer").allowed_tools.includes("authority.search"));
+    await assert.rejects(()=>f.runtime.execute({role:"local_reviewer",selectedSkillIds:["claim-evidence-review"],tool:"source.verify",arguments:{evidence_id:"EVI_NOT_REGISTERED"},evidenceContext}),/SOURCE_VERIFY_EVIDENCE_NOT_REGISTERED/);
+    await assert.rejects(()=>f.runtime.execute({role:"local_reviewer",selectedSkillIds:["fresh-context-review"],tool:"source.verify",arguments:args,evidenceContext}),/TOOL_NOT_IN_SELECTED_SKILLS/);
+    await assert.rejects(()=>f.runtime.execute({role:"local_reviewer",selectedSkillIds:["claim-evidence-review"],tool:"authority.search",arguments:{query:"x"},evidenceContext}),/TOOL_NOT_IN_SELECTED_SKILLS/);
+  }finally{f.cleanup();}
+});
+
+test("source.verify never accepts a required quote found only in derived metadata",async()=>{
+  const f=fixture();try{
+    const record=official({summary:"Feature Y is mandatory."}),evidenceContext=context(f.runtime,record);
+    const result=await f.runtime.execute({role:"researcher",selectedSkillIds:["source-verifier"],tool:"source.verify",arguments:{evidence_id:record.evidence_id,claim:"Node 24.20.0 requires feature X.",required_quote:"Feature Y is mandatory."},evidenceContext});
+    assert.equal(result.data.claim_support_status,STATUS.SUPPORTED);
+    assert.equal(result.data.required_quote_status,STATUS.FAIL);
+    assert.equal(result.data.verification_decision,DECISION.REJECTED_BOUNDARY);
+    assert.equal(result.data.usable_for_supported_claim,false);
+    const kb=makeEvidenceRecord("INTERNAL_KB",{summary:"unverified summary"},{sourceRef:"KB1"});
+    const unknown=await f.runtime.execute({role:"local_reviewer",selectedSkillIds:["claim-evidence-review"],tool:"source.verify",arguments:{evidence_id:kb.evidence_id,required_quote:"unverified summary"},evidenceContext:context(f.runtime,kb)});
+    assert.equal(unknown.data.required_quote_status,STATUS.UNKNOWN);
+    assert.equal(unknown.data.verification_decision,DECISION.INSUFFICIENT_SEMANTIC_AUTHORITY);
+    assert.equal(unknown.data.usable_for_supported_claim,false);
+  }finally{f.cleanup();}
+});
