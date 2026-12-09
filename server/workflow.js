@@ -34,7 +34,7 @@ const ROLE_WORK_ITEM_ADAPTERS=Object.freeze({code_scout:continueCodeScoutWorkIte
 const {createDurableToolEffectHooks,toolResultPath,TOOL_CONTRACT_VERSION}=require("./control/durable-tool-effects.js");
 const {ROLE_CONTRACT_VERSION}=require("./control/role-contracts.js");
 const {normalizeResearchRoles,executionRouteBindingForProfile,assertExecutionRouteBinding,makeDurableAnalysisInput,loadDurableAnalysisInput,normalizeChatOrigin,normalizeAnalysisInput}=require("./control/durable-workflow-input.js");
-const {makeDurableWorkflowStage,loadDurableWorkflowStage,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding,resolveStructuredRoleCheckpoint}=require("./control/durable-workflow-stage.js");
+const {makeDurableWorkflowStage,loadDurableWorkflowStage,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding,resolveStructuredRoleCheckpoint,requalifyPinnedGraphReview}=require("./control/durable-workflow-stage.js");
 const {buildCompletionGateInput,evaluateCompletionGate,developmentGraphCandidateObserved,evaluatePlanningCompletion}=require("./control/completion-gate.js");
 const {makePatchPacket,makeReviewPacket,publicReviewPacketSummary,assertPatchRequirements,patchCandidatePrompt,graphPatchPromptView}=require("./control/runtime-packets.js");
 const {scrub}=require("./runtime-evidence.js");
@@ -862,8 +862,12 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const restore=pin?async(task,deps,old,binding)=>{
       const ref=pin.prior_refs[key(task)];if(!ref)return null;
       const saved=loadDurableWorkflowStage({authority,recordPath:ref,expectedKey:key(task)});
-      if(saved.record.run_id!==runId||contentHash(saved.payload)!==contentHash(old))return null;
-      return {...old,binding};
+      if(saved.record.run_id!==runId)return null;
+      if(contentHash(saved.payload)===contentHash(old))return {...old,binding};
+      // Only the already admitted review may rebind after interrupted
+      // recovery; candidate and verification still require exact artifacts.
+      return task.task_id===pin.review_task&&task.kind==="review"&&task.role==="local_reviewer"?
+        requalifyPinnedGraphReview(saved.payload,old,binding):null;
     }:null;
     const save=async(task,record)=>{
       assertRevision();
@@ -1454,9 +1458,12 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
             const result=await commandModule.evaluate({packet,mode:"QWEN_ONLY",deadlineAt:Date.now()+getRoleRuntimeBudget("researcher").turn_timeout_ms,maxTokensByModel:{[model]:aiCore.local_thinking_max_tokens??1024}});
             assertRevision();return result;
           };
-          const selection=await decide("select","Resolve a material evidence-backed diagnostic disagreement in the original task. Choose only necessary admitted read-only research roles and a concrete falsification question for each. Use research tasks only. Independent questions have no dependencies; a follow-up rebuttal can depend on an earlier result. No mutation, review approval, tests or model override. Original request: "+rawRequest,{allowed_roles:allowed,original_requirements:failure?.requirements??null,prior_diagnosis:original.diagnosis,review_feedback:feedback},base);
-          const graph=consultationResearchGraph(selection.selected_candidate,allowed,admitted);
-          await saveStage(runId,"hypothesis_consult_selection",{binding:consultationBinding,selection,admitted:!!graph},WorkflowStepId.DIAGNOSER);
+          const priorSelection=loadStageRef(runId,"hypothesis_consult_selection")?.payload;
+          const savedSelection=priorSelection?.binding===consultationBinding?priorSelection:null;
+          const selection=savedSelection?savedSelection.selection:await decide("select","Resolve a material evidence-backed diagnostic disagreement in the original task. Choose only necessary admitted read-only research roles and a concrete falsification question for each. Use research tasks only. Independent questions have no dependencies; a follow-up rebuttal can depend on an earlier result. No mutation, review approval, tests or model override. Original request: "+rawRequest,{allowed_roles:allowed,original_requirements:failure?.requirements??null,prior_diagnosis:original.diagnosis,review_feedback:feedback},base);
+          const graph=consultationResearchGraph(selection?.selected_candidate,allowed,admitted);
+          if(savedSelection&&savedSelection.admitted!==!!graph)throw Error("HYPOTHESIS_CONSULT_SELECTION_BINDING_MISMATCH");
+          if(!savedSelection)await saveStage(runId,"hypothesis_consult_selection",{binding:consultationBinding,selection,admitted:!!graph},WorkflowStepId.DIAGNOSER);
           if(!graph)return {state:"NO_ADMITTED_CONSULTATION_GRAPH",authority:"ADVISORY_ONLY",tool_evidence:[]};
           const graphBinding=contentHash({consultationBinding,graph,revision:context.repo_snapshot_id,route:aiCore.local_role_route_binding});
           const stageKey=task=>"consult_task_"+contentHash([consultationBinding,task.task_id]).slice(0,32);

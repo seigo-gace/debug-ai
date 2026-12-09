@@ -117,3 +117,13 @@ test("exact legacy read-only role binding is preserved and ambiguous or mismatch
  assert.throws(()=>resolve(input,k=>k===legacyKey?old:k===fresh.key?{payload:{binding:fresh.binding},path:"new"}:null),/ROLE_CHECKPOINT_BINDING_AMBIGUOUS/);
  assert.throws(()=>resolve(input,k=>k===legacyKey?{payload:{binding:"changed"}}:null),/ROLE_CHECKPOINT_INPUT_BINDING_MISMATCH/);
 });
+
+test("already admitted pinned review may rebind after restart but never alter its effect",()=>{
+ const {requalifyPinnedGraphReview}=require("../control/durable-workflow-stage.js");
+ const original={status:"DISPATCHED",binding:"a".repeat(64)};
+ const current={...original,binding:"b".repeat(64)},next="c".repeat(64);
+ assert.deepEqual(requalifyPinnedGraphReview(original,current,next),{status:"DISPATCHED",binding:next});
+ assert.deepEqual(current,{status:"DISPATCHED",binding:"b".repeat(64)});
+ for(const bad of [{...current,status:"RESULT",observation:{verdict:"PASS"}},{...current,code:"DIFFERENT_EFFECT"},{...current,observation:{}},{...current,binding:"invalid"}])
+  assert.equal(requalifyPinnedGraphReview(original,bad,next),null);
+});

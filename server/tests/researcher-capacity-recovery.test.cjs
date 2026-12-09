@@ -119,3 +119,22 @@ test("Researcher focused repair fails closed if target omitted or earlier source
   await assert.rejects(makeResearcherContinuationInvoke(async()=>({status:"COMPLETE",result:answer}),ids)(prompt,{previousProgress:progress}),pattern);
  }
 });
+
+test("Researcher source repair keeps validated CONTINUE findings when final step does not repeat them",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture();
+ const {beginResearcherSourceCoverageRepair}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const previous=beginResearcherSourceCoverageRepair(prompt,ids,supported("guide",[a.evidence_id],[c.evidence_id]));
+ let calls=0;
+ const invoke=makeResearcherContinuationInvoke(async p=>{
+  const x=JSON.parse(p.user);assert.equal(x.unaccounted_source.evidence_id,b.evidence_id);assert.equal(x.evidence_pages,undefined);
+  if(++calls===1)return {status:"CONTINUE",progress:{completed_result:supported("license terms",[b.evidence_id])}};
+  assert.equal(x.completed_source_findings[0].answer,"license terms");
+  return {status:"COMPLETE",result:supported("license applicability comparison",[a.evidence_id])};
+ },ids);
+ const first=await invoke(prompt,{previousProgress:previous});assert.equal(first.status,"CONTINUE");
+ const out=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(first.progress))});
+ assert.equal(out.status,"COMPLETE");assert.deepEqual(out.result.evidence_refs,[a.evidence_id,b.evidence_id]);
+ assert.ok(out.result.answer.includes("license terms"));assert.ok(out.result.answer.includes("license applicability comparison"));
+ const bad=makeResearcherContinuationInvoke(async()=>({status:"COMPLETE",result:supported("changed source disposition",[a.evidence_id],[b.evidence_id])}),ids);
+ await assert.rejects(bad(prompt,{previousProgress:first.progress}),/SOURCE_DISPOSITION_CONFLICT/);
+});

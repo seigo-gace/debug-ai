@@ -74,4 +74,18 @@ function resolveStructuredRoleCheckpoint(input,loadCheckpoint){
   return legacy.checkpoint?legacy:canonical;
 }
 
-module.exports={resolveStructuredRoleCheckpoint,workflowStagePath,normalizeStagePayload,makeDurableWorkflowStage,loadDurableWorkflowStage,LOCAL_STAGE_MAX_AGE_MS,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding};
+// A pinned review may have been rebound on a previous recovery attempt.
+// Preserve the admitted DISPATCHED effect and never promote it to RESULT.
+// The caller has authenticated the original immutable stage and current Run.
+function requalifyPinnedGraphReview(original,current,binding){
+  if(!original||!current||original.status!=="DISPATCHED"||current.status!=="DISPATCHED"||
+     original.observation!=null||current.observation!=null||
+     !/^[a-f0-9]{64}$/.test(original.binding||"")||
+     !/^[a-f0-9]{64}$/.test(current.binding||"")||
+     !/^[a-f0-9]{64}$/.test(binding||""))return null;
+  const {binding:originalBinding,...originalEffect}=original;
+  const {binding:currentBinding,...currentEffect}=current;
+  return contentHash(originalEffect)===contentHash(currentEffect)?{...current,binding}:null;
+}
+
+module.exports={requalifyPinnedGraphReview,resolveStructuredRoleCheckpoint,workflowStagePath,normalizeStagePayload,makeDurableWorkflowStage,loadDurableWorkflowStage,LOCAL_STAGE_MAX_AGE_MS,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding};

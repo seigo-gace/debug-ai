@@ -120,21 +120,28 @@ function makeResearcherContinuationInvoke(callModel,ids){
       // A focused source result need not repeat previously verified IDs or
       // rewrite a prior answer. Preserve both model-authored analyses, without
       // manufacturing support or silently changing an earlier disposition.
-      const next=accounted(p),oldRefs=new Set(candidate.evidence_refs),oldRejected=new Set(candidate.rejected_source_refs);
-      if(p.research_status!=="INSUFFICIENT_EVIDENCE"&&!next.has(target.evidence_id))
+      // The validated CONTINUE findings belong to this source. Reconcile
+      // their explicit dispositions before advancing; do not infer support.
+      const parts=[...prior,p],refs=new Set(candidate.evidence_refs),rejected=new Set(candidate.rejected_source_refs);
+      let version=candidate.bound_version,status=candidate.research_status;
+      for(const part of parts){
+        if(part.evidence_refs.some(id=>rejected.has(id)||part.rejected_source_refs.includes(id))||
+           part.rejected_source_refs.some(id=>refs.has(id))||
+           (version&&part.bound_version&&version!==part.bound_version))
+          throw new ContinuationError("RESEARCH_RECOVERY_SOURCE_DISPOSITION_CONFLICT");
+        for(const id of part.evidence_refs)refs.add(id);
+        for(const id of part.rejected_source_refs)rejected.add(id);
+        version=version??part.bound_version;
+        if(part.research_status==="INSUFFICIENT_EVIDENCE")status="INSUFFICIENT_EVIDENCE";
+        else if(status!=="INSUFFICIENT_EVIDENCE"&&part.research_status==="CONTRADICTORY_EVIDENCE")status="CONTRADICTORY_EVIDENCE";
+      }
+      if(status!=="INSUFFICIENT_EVIDENCE"&&!refs.has(target.evidence_id)&&!rejected.has(target.evidence_id))
         throw new ContinuationError("RESEARCH_RECOVERY_SOURCE_COVERAGE_INCOMPLETE");
-      if(p.evidence_refs.some(id=>oldRejected.has(id)||p.rejected_source_refs.includes(id))||
-         p.rejected_source_refs.some(id=>oldRefs.has(id))||
-         (candidate.bound_version&&p.bound_version&&candidate.bound_version!==p.bound_version))
-        throw new ContinuationError("RESEARCH_RECOVERY_SOURCE_DISPOSITION_CONFLICT");
-      const status=p.research_status==="INSUFFICIENT_EVIDENCE"?"INSUFFICIENT_EVIDENCE":
-        candidate.research_status==="CONTRADICTORY_EVIDENCE"||p.research_status==="CONTRADICTORY_EVIDENCE"?"CONTRADICTORY_EVIDENCE":candidate.research_status;
       const merged=canonical({...candidate,research_status:status,
-        answer:candidate.answer+"\n\nSupplemental source analysis ("+target.evidence_id+"):\n"+p.answer,
-        evidence_refs:[...new Set([...candidate.evidence_refs,...p.evidence_refs])],
-        rejected_source_refs:[...new Set([...candidate.rejected_source_refs,...p.rejected_source_refs])],
-        contradictions:unique([...candidate.contradictions,...p.contradictions]),
-        bound_version:candidate.bound_version??p.bound_version},ids);
+        answer:candidate.answer+"\n\nSupplemental source analysis ("+target.evidence_id+"):\n"+[...new Set(parts.map(part=>part.answer))].join("\n\n"),
+        evidence_refs:[...refs],rejected_source_refs:[...rejected],
+        contradictions:unique([...candidate.contradictions,...parts.flatMap(part=>part.contradictions)]),
+        bound_version:version},ids);
       if(status==="INSUFFICIENT_EVIDENCE")return complete(merged);
       const remaining=unaccounted(merged);
       return remaining.length?progress({...state,source_repair:{candidate:merged,target:remaining[0].evidence_id,pending:[]}},"Compare remaining unaccounted primary sources"):complete(merged);
