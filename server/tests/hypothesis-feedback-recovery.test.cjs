@@ -77,3 +77,16 @@ test("external PASS retains priority over a conflicting local FAIL",async()=>{
  assert.equal(await boundedHypothesisFeedback(h.args),null);
  assert.deepEqual(h.calls,{diagnose:0,review:0});
 });
+
+test("nondecisive local and external reviews cannot trigger a diagnosis rewrite",async()=>{
+ for(const initialReview of [
+  {external:{provider:"external",json:{verdict:"INSUFFICIENT_EVIDENCE",reason:"Evidence not available"}},local:{provider:"local",json:{verdict:"INSUFFICIENT_EVIDENCE",reason:"Local review lacks proof"}}},
+  {local:{provider:"local",json:{verdict:"INSUFFICIENT_EVIDENCE",reason:"Local review lacks proof"}}},
+  {external:{provider:"external",json:{verdict:"UNKNOWN",reason:"No decision"}},local:{provider:"local",json:{verdict:"UNKNOWN",reason:"No decision"}}}
+ ]){
+  const h=harness();h.args.initialReview=initialReview;
+  assert.equal(await boundedHypothesisFeedback(h.args),null);
+  assert.deepEqual(h.calls,{diagnose:0,review:0});
+  assert.equal(h.store.size,0);
+ }
+});
