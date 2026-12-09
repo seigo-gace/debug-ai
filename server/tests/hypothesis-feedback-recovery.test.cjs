@@ -55,3 +55,25 @@ test("feedback recovery continues a genuinely not-started review after a saved d
  await assert.rejects(boundedHypothesisFeedback(h.args),/before review intent/);assert.equal(h.calls.review,0);h.args.save=save;
  const r=await boundedHypothesisFeedback(h.args);assert.equal(r.accepted,true);assert.deepEqual(h.calls,{diagnose:1,review:1});
 });
+
+test("insufficient external review does not hide grounded local rejection",async()=>{
+ const h=harness();
+ h.args.initialReview={
+  external:{provider:"external",json:{verdict:"INSUFFICIENT_EVIDENCE",reason:"External reviewer unavailable"}},
+  local:{provider:"local",json:{verdict:"FAIL",reason:"Registered source contradicts the hypothesis",claims:[{statement:"Actual source refutes the claim",evidence_refs:["EVI_1"],counter_evidence_refs:["EVI_2"]}]}}
+ };
+ let consulted=0;
+ h.args.consult=async()=>{consulted++;return {state:"ADVISORY_ONLY",authority:"ADVISORY_ONLY"};};
+ const result=await boundedHypothesisFeedback(h.args);
+ assert.equal(result.feedback.provider,"local");
+ assert.equal(result.feedback.verdict,"FAIL");
+ assert.equal(result.accepted,true);
+ assert.equal(consulted,1);
+ assert.deepEqual(h.calls,{diagnose:1,review:1});
+});
+test("external PASS retains priority over a conflicting local FAIL",async()=>{
+ const h=harness();
+ h.args.initialReview={external:{provider:"external",json:{verdict:"PASS",reason:"Evidence sufficient"}},local:{provider:"local",json:{verdict:"FAIL",reason:"Local concern"}}};
+ assert.equal(await boundedHypothesisFeedback(h.args),null);
+ assert.deepEqual(h.calls,{diagnose:0,review:0});
+});
