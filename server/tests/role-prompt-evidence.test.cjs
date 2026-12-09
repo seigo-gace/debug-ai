@@ -39,3 +39,23 @@ test("recovery reuses only identical admitted completed tool results and keeps c
  const conflict=structuredClone(raw);conflict.completed_tool_observations[0].results.push({result:b});
  const q=projectRolePrompt({task:JSON.stringify(conflict),step:1,previousProgress:{},evidence:["TRE_a"],views:[],structuredTask:true});assert.deepEqual(q.task.registered_tool_evidence,[a,b]);
 });
+
+test("diagnostic observations preserve exact failed assertion values and job-bound source call without inferring a cause",()=>{
+ const {makeEvidenceRecord}=require("../control/evidence-registry.js");
+ const {attachDiagnosticObservationAnchors,diagnosticObservationAnchors}=require("../control/role-prompt-evidence.js");
+ const record=p=>makeEvidenceRecord("LOCAL_RUNTIME",p),sha="a".repeat(64),job="JOB_actual";
+ const check=record({kind:"deterministic_sandbox_check",name:"sandbox:test",executed:true,status:"FAIL",exit_code:1,sandbox:{job_id:job},observed_assertion:{kind:"ASSERTION_ERROR",authority:"PARSED_LOG_NOT_CAUSAL_PROOF",actual_text:"undefined",expected_text:"4",operator_text:"'strictEqual'"}});
+ const src=record({kind:"initial_source",value:{path:"reproduce.cjs",sha256:sha,truncated:false,content:"// example\nassert.equal(api([2,4]),4);\n"}});
+ const frame=record({kind:"initial_stack_location",value:{path:"reproduce.cjs",line:2,sha256:sha,job_id:job}});
+ const unrelated=record({kind:"initial_stack_location",value:{path:"reproduce.cjs",line:1,sha256:sha,job_id:"JOB_other"}});
+ const records=[check,src,frame,unrelated],ids=records.map(r=>r.evidence_id),input=JSON.stringify({task:"original requirement",localEvidence:records});
+ const wire=JSON.parse(attachDiagnosticObservationAnchors(input,records,ids));
+ assert.equal(wire.task,"original requirement");assert.deepEqual(wire.localEvidence,records);
+ const [observed]=wire.runtime_diagnostic_observations;
+ assert.equal(observed.actual_text,"undefined");assert.equal(observed.expected_text,"4");
+ assert.equal(observed.check_evidence_id,check.evidence_id);
+ assert.deepEqual(observed.executed_source_locations,[{stack_evidence_id:frame.evidence_id,source_evidence_id:src.evidence_id,path:"reproduce.cjs",line:2,source_sha256:sha,source_line:"assert.equal(api([2,4]),4);"}]);
+ assert.equal(diagnosticObservationAnchors(records,[]).length,0);
+ assert.equal(diagnosticObservationAnchors(records,[check.evidence_id])[0].executed_source_locations.length,0);
+ assert.equal(attachDiagnosticObservationAnchors(input,[],ids),input);
+});

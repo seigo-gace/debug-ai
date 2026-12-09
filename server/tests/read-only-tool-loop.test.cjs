@@ -1046,3 +1046,21 @@ test("personal researcher uses provider default compilation for empty optional s
   assert.equal(seen.length,1);assert.equal(seen[0].conditions,undefined);assert.equal(seen[0].preplanned_queries,undefined);assert.deepEqual(seen[0].topics,["version and license"]);assert.equal(seen[0].query,"official release documentation");
  }finally{f.cleanup();}
 });
+
+test("external discovery acquisition keeps original requirement and diagnostic but restores full evidence for synthesis",async()=>{
+ const f=fixture();try{
+ const raw={task:"Verify official version, exact quotation and counter evidence",evidence_gap:true,evidence_status:"REJECTED",official_quality_diagnostic:{status:"REJECTED_BLOCKING",blocking_reasons:["NO_EVIDENCE_CANDIDATE"]},localEvidence:[{content:"x".repeat(12000)}]};
+ const inputs=[];
+ const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace}),evidenceSearch:{search:async()=>[{source_ref:"official",excerpt:"observed"}]}});
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(role,opts)=>{
+  inputs.push(opts.user);
+  if(inputs.length===1){const a=JSON.parse(opts.user);assert.equal(a.task,raw.task);assert.deepEqual(a.official_quality_diagnostic,raw.official_quality_diagnostic);assert.equal(a.phase,"AUTHORITY_ACQUISITION_ONLY");assert.equal(Object.hasOwn(a,"localEvidence"),false);
+    return {content:JSON.stringify({tool_requests:[{tool:"authority.search",arguments:{query:"official version",topics:[raw.task]},reason:"missing original"}]})};}
+  assert.ok(opts.user.includes("x".repeat(12000)));
+  return {content:JSON.stringify({research_status:"INSUFFICIENT_EVIDENCE",answer:"UNKNOWN",bound_version:null,contradictions:[],evidence_refs:[],rejected_source_refs:[]})};
+ }};
+ const result=await runRoleWithReadOnlyTools({aiCore,role:"researcher",user:JSON.stringify(raw),toolRuntime:runtime,strictEvidenceRefs:true});
+ assert.equal(result.tool_loop.total_calls,1);assert.equal(inputs.length,2);
+ assert.ok(inputs[0].length<inputs[1].length);
+ }finally{f.cleanup();}
+});

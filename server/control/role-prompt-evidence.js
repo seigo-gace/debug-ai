@@ -88,4 +88,42 @@ function deduplicateRoleEvidence(user,baseEvidenceIds){
   const compact=JSON.stringify(obj),bytes=Buffer.byteLength(compact,"utf8");
   return bytes<unchanged.baseline_bytes?{...unchanged,user:compact,candidate_bytes:bytes,deduplicated_records:count}:unchanged;
 }
-module.exports={GROUPS,projectRolePrompt,deduplicateRoleEvidence};
+// Exact local observations, not another source of facts or a diagnosis.
+function diagnosticObservationAnchors(records,allowedIds){
+  const {assertEvidenceRecord}=require("./evidence-registry.js");
+  const allowed=new Set(allowedIds),local=(records||[]).filter(r=>r?.schema==="debugai.evidence-record/v1"&&r.source_type==="LOCAL_RUNTIME"&&allowed.has(r.evidence_id));
+  for(const r of local)assertEvidenceRecord(r);
+  const frames=local.filter(r=>r.payload?.kind==="initial_stack_location");
+  const sources=local.filter(r=>["initial_source","initial_dependency_candidate"].includes(r.payload?.kind));
+  const out=[];
+  for(const record of local){
+    const c=record.payload;
+    if(c?.kind!=="deterministic_sandbox_check"||c.status!=="FAIL"||c.executed!==true||c.timed_out===true||!c.observed_assertion)continue;
+    const a=c.observed_assertion;
+    if(a.kind!=="ASSERTION_ERROR"||a.authority!=="PARSED_LOG_NOT_CAUSAL_PROOF"||typeof a.actual_text!=="string"||typeof a.expected_text!=="string")continue;
+    const loc=[];
+    if(typeof c.sandbox?.job_id==="string"&&c.sandbox.job_id){
+      for(const f of frames){
+        const v=f.payload.value;
+        if(v?.job_id!==c.sandbox.job_id||!Number.isSafeInteger(v.line)||v.line<1)continue;
+        const matching=sources.filter(s=>s.payload.value?.path===v.path&&s.payload.value?.sha256===v.sha256&&s.payload.value?.truncated===false&&typeof s.payload.value?.content==="string");
+        if(matching.length!==1)continue;
+        const s=matching[0],line=s.payload.value.content.split(/\r?\n/)[v.line-1];
+        if(typeof line!=="string"||!line.trim())continue;
+        loc.push({stack_evidence_id:f.evidence_id,source_evidence_id:s.evidence_id,path:v.path,line:v.line,source_sha256:v.sha256,source_line:line});
+      }
+    }
+    out.push({check_evidence_id:record.evidence_id,check:c.name??null,exit_code:c.exit_code??c.code??null,
+      actual_text:a.actual_text,expected_text:a.expected_text,operator_text:a.operator_text??null,
+      executed_source_locations:loc,authority:"OBSERVED_ASSERTION_AND_SOURCE_LOCATION_NOT_CAUSAL_PROOF"});
+  }
+  return out;
+}
+function attachDiagnosticObservationAnchors(user,records,allowedIds){
+  const anchors=diagnosticObservationAnchors(records,allowedIds);
+  if(!anchors.length)return user;
+  let obj;try{obj=JSON.parse(user);}catch{return user;}
+  if(!obj||typeof obj!=="object"||Array.isArray(obj)||Object.hasOwn(obj,"runtime_diagnostic_observations"))return user;
+  return JSON.stringify({...obj,runtime_diagnostic_observations:anchors});
+}
+module.exports={GROUPS,projectRolePrompt,deduplicateRoleEvidence,diagnosticObservationAnchors,attachDiagnosticObservationAnchors};

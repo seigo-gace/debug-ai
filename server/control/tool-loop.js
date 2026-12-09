@@ -720,7 +720,24 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     // Restore all projected evidence on the final round without restoring identical copies.
     if(finalRound&&promptViewMetrics.projected_records&&!reviewerBindingSynthesisOnly)currentUser=renderObservations(deduplicateRoleEvidence(String(user||""),baseEvidenceIds).user,observations);
     const acquiring=!finalRound&&((externalQualityGap&&observations.length===0)||(requireSourceRead&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!scoutSourceObservations(observations).some(r=>r.tool==="source.read"&&typeof r.data?.content==="string"||r.tool==="source.search"&&Array.isArray(r.data)&&r.data.length===0&&r.integrity?.search_coverage?.schema==="debugai.source-search-coverage/v1")));
-    const invoke=()=>aiCore.call(role,{...(acquiring?{outputEnvelope:SCOUT_ACQUIRE_ENVELOPE}:{}),system:roundSystem,user:currentUser,selectedSkillIds:selected.skillIds,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:Math.min(budget.turn_timeout_ms,Math.max(1,deadlineAt-Date.now())),excludeQueueFromDeadline:false,toolBudgetFinalRound:finalRound?true:null,...(!reviewPositiveAllowed?{reviewPositiveAllowed:false}:{}),...(!reviewerNegativeAllowed?{reviewNegativeAllowed:false}:{}),...(resumableReviewer&&strictEvidenceRefs&&mergeEvidenceIds(baseEvidenceIds,collectEvidenceIds(observations)).every(id=>/^(?:EVI|TRE)_[a-f0-9]{24}$/.test(id))?{reviewEvidenceIds:mergeEvidenceIds(baseEvidenceIds,collectEvidenceIds(observations))}:{}),...(thinkingOverride===null?{}:{thinkingOverride})});
+    // Acquisition is a separate output contract. Do not spend its window
+    // repeating unrelated local source payloads when the external provider
+    // has already identified the missing authority. Full original evidence
+    // is retained in currentUser for synthesis and for every later round.
+    let acquisitionUser=null;
+    if(acquiring&&externalQualityGap&&personalResearch&&observations.length===0){
+      try{
+        const original=JSON.parse(user);
+        if(typeof original.task==="string"&&original.task.trim()&&original.official_quality_diagnostic){
+          acquisitionUser=JSON.stringify({task:original.task,failure:original.failure??null,
+            evidence_gap:original.evidence_gap,evidence_status:original.evidence_status??null,
+            evidence_gap_scope:original.evidence_gap_scope??null,official_quality_diagnostic:original.official_quality_diagnostic,
+            registered_evidence_ids:mergeEvidenceIds(baseEvidenceIds),
+            phase:"AUTHORITY_ACQUISITION_ONLY",policy:"Select missing primary/versioned source using the unchanged task and quality diagnostic. Full registered local and official evidence is retained for subsequent synthesis. Do not claim an answer or infer unavailable data."});
+        }
+      }catch{}
+    }
+    const invoke=()=>aiCore.call(role,{...(acquiring?{outputEnvelope:SCOUT_ACQUIRE_ENVELOPE}:{}),system:roundSystem,user:acquisitionUser??currentUser,selectedSkillIds:selected.skillIds,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:Math.min(budget.turn_timeout_ms,Math.max(1,deadlineAt-Date.now())),excludeQueueFromDeadline:false,toolBudgetFinalRound:finalRound?true:null,...(!reviewPositiveAllowed?{reviewPositiveAllowed:false}:{}),...(!reviewerNegativeAllowed?{reviewNegativeAllowed:false}:{}),...(resumableReviewer&&strictEvidenceRefs&&mergeEvidenceIds(baseEvidenceIds,collectEvidenceIds(observations)).every(id=>/^(?:EVI|TRE)_[a-f0-9]{24}$/.test(id))?{reviewEvidenceIds:mergeEvidenceIds(baseEvidenceIds,collectEvidenceIds(observations))}:{}),...(thinkingOverride===null?{}:{thinkingOverride})});
     const proofRequests=windowed&&requireSourceRead&&!finalRound?scoutMissingSourceRequests(pendingScoutProofIssues,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     const boundedPaths=windowed&&requireSourceRead?explicitlyBoundedScoutPaths(user):[];
     const boundedRequests=boundedPaths.length&&!quoteOnly&&!finalRound&&!claimRepairFeedback?boundedScoutReadRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
