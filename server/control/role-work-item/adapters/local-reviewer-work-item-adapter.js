@@ -182,9 +182,16 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
       const committed=new Set(prior.filter(c=>c.type==="FACT").map(c=>stableStringify(c)));
       async function invokeSynthesis(p){
         const system=p.system+"\nSYNTHESIS_EVIDENCE_BOUNDARY: Return verdict and decision with claims:[] unless a genuinely new material inference or unresolved contradiction is necessary. The runtime retains all committed facts. No new observations occur during synthesis; never introduce a new FACT. Static deductions remain INFERENCE.";
-        const result=await invoke({...p,system},ctx,scopeOnly);
-        const claims=result?.status==="COMPLETE"?result.result?.claims:result?.status==="CONTINUE"?result.progress?.completed_claims:null;
-        if(Array.isArray(claims)&&claims.some(c=>c?.type==="FACT"&&!committed.has(stableStringify(c))))throw new ContinuationError("REVIEW_SYNTHESIS_FACT_UNSUPPORTED");
+        const invalidFacts=result=>{
+          const claims=result?.status==="COMPLETE"?result.result?.claims:result?.status==="CONTINUE"?result.progress?.completed_claims:null;
+          return Array.isArray(claims)?claims.filter(c=>c?.type==="FACT"&&!committed.has(stableStringify(c))):[];
+        };
+        let result=await invoke({...p,system},ctx,scopeOnly);
+        const invalid=invalidFacts(result);
+        if(invalid.length){
+          result=await invoke({...p,system:system+"\nREVIEW_SYNTHESIS_FACT_UNSUPPORTED: Reassess the actual verdict using the saved findings. Do not repeat or relabel prior claims; new static judgments are INFERENCE, not FACT. Preserve any genuine new contradiction or uncertainty.",user:JSON.stringify({...JSON.parse(p.user),runtime_rejected_review_data_only:{invalid_synthesis_facts:invalid}})},ctx,scopeOnly);
+          if(invalidFacts(result).length)throw new ContinuationError("REVIEW_SYNTHESIS_FACT_UNSUPPORTED");
+        }
         return result;
       }
       if(!restored?.synthesis){
@@ -211,6 +218,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
         !Number.isSafeInteger(state.batch_size)||state.batch_size<1||state.batch_size>units.length)
         throw new ContinuationError("REVIEW_SYNTHESIS_CHECKPOINT_INVALID");
       const findings=validatedClaims(state.findings,allowed),pending=validatedClaims(state.pending,allowed);
+      if([...findings,...pending,...(state.carry?.claims??[])].some(c=>c?.type==="FACT"&&!committed.has(stableStringify(c))))throw new ContinuationError("REVIEW_SYNTHESIS_FACT_UNSUPPORTED");
       if(state.carry!==null)parseAndValidateRoleOutput("local_reviewer",state.carry,{availableEvidenceIds:allowed,strictEvidenceRefs:true,roleSemantics:"enforce"});
       if((state.cursor===0)!==(state.carry===null))throw new ContinuationError("REVIEW_SYNTHESIS_CHECKPOINT_INVALID");
       let size=state.batch_size,response,end;

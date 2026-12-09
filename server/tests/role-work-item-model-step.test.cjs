@@ -223,7 +223,7 @@ test("repeated final synthesis exhaustion folds every saved finding across resto
   if(r.end-r.start>3)throw limit();
   assert.equal(r.start,seen.length);seen.push(...u.findings_to_incorporate);groupCalls++;
   const failure=u.previous_synthesis?.verdict==="FAIL"||u.findings_to_incorporate.some(x=>x.kind==="review_outcome"&&x.value.verdict==="FAIL");
-  const claim={type:"FACT",statement:"Synthesis group "+r.start,evidence_refs:[ids[0]]};newClaims.push(claim);
+  const claim={type:"INFERENCE",statement:"Synthesis group "+r.start,evidence_refs:[ids[0]]};newClaims.push(claim);
   return{status:"COMPLETE",result:{verdict:failure?"FAIL":"PASS",decision:"DONE",claims:[claim]}};
  },ids);
  let previousProgress={completed_claims:claims,evidence_refs:ids,review_scope:{completed}},out;
@@ -248,8 +248,12 @@ test("R7 synthesis rejects a new FACT that restates an unexecuted source predict
  const claim={type:"INFERENCE",statement:"Static path returns 7",evidence_refs:[id]};
  const prompt={system:"review",user:JSON.stringify({task:{original_system:"Review",original_user:JSON.stringify({verification_evidence:[record]}),completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"continue"},registered_evidence:[view],registered_evidence_ids:[id]})};
  const ctx={previousProgress:{completed_claims:[claim],evidence_refs:[id],review_scope:{completed:[{evidence_id:id,verdict:"PASS"}]}}};
- const bad=makeReviewerContinuationInvoke(async p=>{assert.match(p.system,/SYNTHESIS_EVIDENCE_BOUNDARY/);return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[{...claim,type:"FACT"}]}};},[id]);
- await assert.rejects(bad(prompt,structuredClone(ctx)),{code:"REVIEW_SYNTHESIS_FACT_UNSUPPORTED"});
+ let attempts=0;
+ const invalid={status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[{...claim,type:"FACT"}]}};
+ const bad=makeReviewerContinuationInvoke(async p=>{attempts++;assert.match(p.system,/SYNTHESIS_EVIDENCE_BOUNDARY/);return invalid;},[id]);
+ await assert.rejects(bad(prompt,structuredClone(ctx)),{code:"REVIEW_SYNTHESIS_FACT_UNSUPPORTED"});assert.equal(attempts,2);
+ let correctedCalls=0;const correction=makeReviewerContinuationInvoke(async p=>{if(++correctedCalls===1)return invalid;assert.deepEqual(JSON.parse(p.user).runtime_rejected_review_data_only.invalid_synthesis_facts,invalid.result.claims);return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[]}};},[id]);
+ assert.deepEqual((await correction(prompt,structuredClone(ctx))).result.claims,[claim]);assert.equal(correctedCalls,2);
  const good=makeReviewerContinuationInvoke(async()=>({status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[]}}),[id]);
  const result=await good(prompt,structuredClone(ctx));assert.equal(result.result.verdict,"PASS");assert.deepEqual(result.result.claims,[claim]);
 });
