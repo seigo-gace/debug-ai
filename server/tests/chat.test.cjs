@@ -358,3 +358,14 @@ test("Coder standalone chat preserves model and committed output across continua
  const restored=structuredClone(snapshots.at(-1));
  await runConversation({...args,turn:restored,save:()=>snapshots.push(structuredClone(restored))});assert.equal(restored.answer,"first segment second segment");assert.equal(restored.state,"complete");assert.equal(snapshots.at(-1).answer,restored.answer);
 });
+
+test("Lord UI returns actual planning, Scout and candidate results without claiming completion",async()=>{
+ const vm=require("node:vm"),nodes=new Map(),texts=[];
+ const node=()=>({append(...xs){for(const x of xs)if(x?.textContent)texts.push(x.textContent);},replaceChildren(){},addEventListener(){},scrollHeight:0});
+ const sandbox={document:{hidden:false,getElementById(id){if(!nodes.has(id))nodes.set(id,node());return nodes.get(id);},createElement:node},fetch:async()=>{throw Error("offline");},setInterval(){},console};
+ vm.createContext(sandbox);vm.runInContext(fs.readFileSync(path.join(__dirname,"../chat/ui.js"),"utf8"),sandbox);
+ sandbox.resultContainer=node();sandbox.turn={develop_meta:{read_only_research:{mission_complete:false,planning_deliverable:{capability:"design",candidate:{sections:{requirements:"actual design content"},unknowns:["dependency"]}},planning_completion:{complete:false,failed_requirements:["independent_review_pass"]},scouts:[{relevant_files:["a.js"],claims:[{type:"FACT",statement:"actual source",evidence_refs:["EVI_source"]}]}]},development_graph:{state:"DEVELOPMENT_GRAPH_INCOMPLETE",patch_applied:false,candidate:{candidate_id:"candidate1",candidate_hash:"hash1"},graph_results:[{task_id:"holdout",status:"DEPENDENCY_PENDING"}]}}};
+ vm.runInContext("renderLordResult(turn,resultContainer)",sandbox);
+ for(const expected of ["actual design content","未合格","independent_review_pass","actual source","EVI_source","candidate1","未適用","DEPENDENCY_PENDING"])assert.ok(texts.some(x=>x.includes(expected)),expected);
+ assert.ok(!texts.some(x=>x==="開発完了"));
+});

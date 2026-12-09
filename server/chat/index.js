@@ -26,7 +26,7 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
     return [...repoPolicy.allowlist].filter(name=>/^[A-Za-z0-9_.-]+$/.test(name)&&![".",".."].includes(name)).filter(name=>{try{repoPolicy.assertRepo(path.join(repoPolicy.workspaceRoot,name));return true;}catch{return false;}}).sort();
   }
   function clearCurrentRunProjection(meta){
-    for(const key of ["patch_continuation","auto_assessment","read_only_research","read_only_verification"])delete meta[key];
+    for(const key of ["patch_continuation","auto_assessment","read_only_research","read_only_verification","development_graph"])delete meta[key];
   }
   function markStatusUnavailable(meta){
     meta.workflow_state="STATUS_UNAVAILABLE";meta.job_status=null;
@@ -53,6 +53,7 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
         if(status.auto_assessment)meta.auto_assessment=status.auto_assessment;else delete meta.auto_assessment;
         if(status.read_only_research)meta.read_only_research=status.read_only_research;else delete meta.read_only_research;
         if(status.read_only_verification)meta.read_only_verification=status.read_only_verification;else delete meta.read_only_verification;
+        if(status.development_graph)meta.development_graph=status.development_graph;else delete meta.development_graph;
       }catch{markStatusUnavailable(meta);}
     }
     return item;
