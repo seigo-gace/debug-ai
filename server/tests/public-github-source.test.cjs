@@ -24,7 +24,7 @@ test("public fetch denies private repo, traversal, arbitrary host, bad ref and c
 test("existing Researcher and independent reviewer share registered original evidence without network expansion",async()=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-public-source-"));try{
     const repo=path.join(root,"repo");fs.mkdirSync(repo);fs.writeFileSync(path.join(repo,"package.json"),"{}");
-    const m=mock(),runtime=createReadOnlyToolRuntime({repo,repoPolicy:new RepoPolicy({workspaceRoot:root}),publicGitHubFetch:m.fetchImpl}),evidenceContext=runtime.createEvidenceContext();
+    const m=mock(),runtime=createReadOnlyToolRuntime({repo,repoPolicy:new RepoPolicy({workspaceRoot:root,allowlist:"repo"}),publicGitHubFetch:m.fetchImpl}),evidenceContext=runtime.createEvidenceContext();
     const result=await runtime.execute({role:"researcher",selectedSkillIds:["evidence-first-research"],tool:"authority.github.read",arguments:args,evidenceContext});
     assert.equal(result.integrity.content_trust,"OPEN_WORLD_UNTRUSTED_DATA");
     const checked=await runtime.execute({role:"local_reviewer",selectedSkillIds:["claim-evidence-review"],tool:"source.verify",arguments:{evidence_id:result.evidence_id,expected_source_ref:result.data.source_ref,expected_version:"v1.0.0",required_quote:"one source",claim:source},evidenceContext});
