@@ -758,6 +758,14 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     // an admission refusal. Preserve the checkpoint and require the existing
     // explicit recovery contract rather than replaying the same costly page.
     if(aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&failure.role==="code_scout"&&failure.code==="COMMAND_GATE_INFERENCE_HTTP"&&failure.dispatch_mode==="model_gates"&&failure.upstream_http_status===503&&["UPSTREAM_UNAVAILABLE","UPSTREAM_RESPONSE_HEADER_TIMEOUT"].includes(failure.upstream_reported_code))failure.retryable=false;
+    // The role-local capacity handler has already had its opportunity to
+    // repartition. A terminal local admission refusal cannot be repaired by
+    // replaying the same immutable input. Preserve the verified budget below;
+    // an unverified budget must never grant permission to repartition.
+    if(failure.code==="COMMAND_GATE_INFERENCE_HTTP"&&failure.dispatch_mode==="model_gates"&&failure.upstream_http_status===422&&failure.upstream_reported_code==="LOCAL_CHAT_CONTEXT_INSUFFICIENT"){
+      failure.retryable=false;
+      failure.failure_class="LOCAL_CONTEXT_ADMISSION";
+    }
     if(deterministicInvocationFailures.has(failure.code)){
       failure.retryable=false;
       failure.failure_class="LOCAL_INVOCATION_CONTRACT";

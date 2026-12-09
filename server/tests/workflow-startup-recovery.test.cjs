@@ -1024,6 +1024,20 @@ for(const valid of [true,false])test("durable context refusal preserves only ver
  assert.equal(saved.upstream_reported_code,"LOCAL_CHAT_CONTEXT_INSUFFICIENT");assert.deepEqual(saved.upstream_token_budget,valid?budget:undefined);assert.deepEqual(events.find(e=>e.type==="execution_failure").payload.upstream_token_budget,saved.upstream_token_budget);
 });
 
+for(const valid of [true,false])test("terminal local context admission is blocked without repeating the immutable prompt, valid="+valid,async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-context-budget-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");t.after(()=>fs.rmSync(root,{recursive:true,force:true}));initializeRepo(repo);
+ const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io}),events=[];
+ const budget={context_tokens:4096,input_tokens:3900,requested_max_tokens:1024,effective_max_tokens:0,...(valid?{}:{unverified:"ignore"})};
+ let failedCalls=0;
+ const aiCore={call:async role=>{if(role==="causal_scout"){failedCalls++;throw Object.assign(Error("COMMAND_GATE_INFERENCE_HTTP"),{code:"COMMAND_GATE_INFERENCE_HTTP",meta:{role,status:422,dispatch_mode:"model_gates",upstream_reported_code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT",upstream_token_budget:budget}});}return{content:JSON.stringify({relevant_files:[],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};}};
+ const wf=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture",runtimeEvidence:{write:(runId,type,payload)=>events.push({runId,type,payload})}});
+ const accepted=await wf.startAnalysis({repo,projectId:"P",rawRequest:"diagnose fixture",failure:{message:"failure"}});
+ let durable;for(let i=0;i<100;i++){durable=authority.loadDurable(accepted.run_id);if(["BLOCKED","RETRY_WAIT"].includes(durable.state.job_status))break;await new Promise(r=>setTimeout(r,10));}
+ assert.equal(durable.state.job_status,"BLOCKED");const saved=io.readRecord(durable.manifest.workflow_input_refs.last_execution_failure).payload;
+ assert.equal(failedCalls,1);assert.equal(saved.failure_class,"LOCAL_CONTEXT_ADMISSION");assert.equal(saved.retryable,false);assert.equal(saved.autonomous_retry_attempt,1);
+ assert.equal(saved.upstream_reported_code,"LOCAL_CHAT_CONTEXT_INSUFFICIENT");assert.deepEqual(saved.upstream_token_budget,valid?budget:undefined);assert.deepEqual(events.find(e=>e.type==="execution_failure").payload.upstream_token_budget,saved.upstream_token_budget);
+});
+
 test("R2 missing named source uses actual package entry evidence before its first model call",async t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-scout-entry-prefetch-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  fs.writeFileSync(path.join(repo,"package.json"),JSON.stringify({main:"entry.js",scripts:{test:"node --test"}}));
