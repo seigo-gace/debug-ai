@@ -176,8 +176,10 @@ test("personal command gate forwards existing cache setting for both planner and
    sent.push(JSON.parse(o.body));return new Response(JSON.stringify({model:spec.model_id,choices:[{message:{content:"{}"},finish_reason:"stop"}]}));
   };
   const a=createAiCoreAdapter({baseUrl:"http://127.0.0.1:18187",apiKey:"test",dispatchMode:"model_gates",personalDevelopment:true,commandModelGates,fetchImpl,promptCache,runtimeContextTokens:8192,dispatcher:{}});
-  await a.callCommandModel("deepseek4b",{system:"test",user:"test",maxTokens:64,deadlineAt:Date.now()+10000,dataClass:"LOCAL_ONLY"});
-  await a.callRoleModel("researcher","qwen38",{system:"test",user:"test",maxTokens:64,deadlineAt:Date.now()+10000});
+  const command=await a.callCommandModel("deepseek4b",{system:"test",user:"test",maxTokens:64,deadlineAt:Date.now()+10000,dataClass:"LOCAL_ONLY"});
+  const specialist=await a.callRoleModel("researcher","qwen38",{system:"test",user:"test",maxTokens:64,deadlineAt:Date.now()+10000});
+  assert.equal(command.telemetry.prompt_cache_requested,promptCache);assert.match(command.telemetry.prefix_hash,/^[a-f0-9]{64}$/);
+  assert.equal(specialist.control_plane.prompt_cache_requested,promptCache);assert.equal(specialist.control_plane.prefix_hash,specialist.telemetry.prefix_hash);
   assert.deepEqual(sent.map(x=>x.cache_prompt),[promptCache,promptCache]);
  }
 });

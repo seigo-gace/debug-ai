@@ -1015,3 +1015,12 @@ test("Scout cannot exclude an uninspected path outside explicit scope",()=>{
  assert.deepEqual(scoutSourceIssues(value,observations),[{reason:"MISSING_SOURCE_READ",path:"b.js"}]);
  assert.deepEqual(scoutSourceIssues(value,[{results:[{result:source("a.js")},{result:source("b.js")}]}]),[]);
 });
+
+
+test("public GitHub original projection retains actual full visible page and immutable next cursor",()=>{
+ const {makeToolResult}=require("../control/read-only-tool-runtime-base.js"),{observationPromptView}=require("../control/tool-loop.js");
+ const revision="a".repeat(40),blob="b".repeat(40),hash="c".repeat(64),original="x".repeat(2390)+"LAST QUOTE"+"next page";
+ const result=makeToolResult("authority.github.read",{source_ref:"https://github.com/example/project/blob/"+revision+"/src/a.js",retrieval_status:"VERIFIED_BLOB",version:"v1.2.3",revision,blob_sha:blob,content_sha256:hash,path:"src/a.js",excerpt:original.slice(0,2400),offset_chars:0,next_offset_chars:2400,source_length_chars:original.length});
+ const item=observationPromptView([{round:1,results:[{result}]}]).evidence_window.items[0];
+ assert.equal(item.excerpt,original.slice(0,2400));assert.ok(item.excerpt.endsWith("LAST QUOTE"));assert.equal(item.range.next_offset_chars,2400);assert.equal(item.range.end_offset_chars,2400);assert.equal(item.repository_revision,revision);assert.equal(item.range.blob_sha,blob);assert.equal(item.range.content_sha256,hash);assert.equal(item.version,"v1.2.3");assert.equal(item.projection_completeness,"PARTIAL");
+});
