@@ -201,3 +201,11 @@ test("personal corpus resume preserves actual test receipts without executing te
   }finally{cp.spawnSync=spawn;}
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+ test("benchmark uses the existing typed runtime check receipt for source review",()=>{
+ const fixture=benchmarkFixture();const records=verificationRecords({...fixture,candidate:{files:[{path:"core.js",source:"return fn();"}]}});
+ assert.equal(records[0].payload.kind,"deterministic_sandbox_check");
+ assert.equal(records[0].payload.executed,true);assert.equal(records[0].payload.exit_code,0);
+ assert.equal(records[1].payload.kind,"observed_candidate_source");
+ assert.equal(fixture.checks[0].kind,undefined,"do not mutate preserved receipts");
+ });

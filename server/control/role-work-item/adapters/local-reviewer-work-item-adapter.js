@@ -335,7 +335,11 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
       }
       return response;
     }
-    if(restored)output=await scopedStep();
+    // For a fresh, recognized source-and-receipt review, do not first ask
+    // the model to narrate execution receipts as if they were input traces.
+    // Reuse the existing scoped path; source-only semantic review remains model-owned.
+    const exactSourceAndReceipts=scope&&scope.records.some(sourceScopeTexts)&&scope.records.some(scopedCheckObservation);
+    if(restored||(exactSourceAndReceipts&&prior.length===0))output=await scopedStep();
     else{
       // The recognized recovery wrapper already records a previous output
       // boundary. Start with the existing incremental response contract rather

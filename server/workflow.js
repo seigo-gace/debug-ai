@@ -1471,7 +1471,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         // after a repaired upstream service. No ambiguous paid/tool/patch
         // effect can enter this path; do not retry inside the Gate adapter.
         const failureMatches=localScoutTransport
-          ?previous?.code==="COMMAND_GATE_INFERENCE_HTTP"&&previous.dispatch_mode==="model_gates"&&previous.upstream_http_status===503&&previous.upstream_reported_code==="UPSTREAM_UNAVAILABLE"
+          ?previous?.code==="COMMAND_GATE_INFERENCE_HTTP"&&previous.dispatch_mode==="model_gates"&&previous.upstream_http_status===503&&["UPSTREAM_UNAVAILABLE","UPSTREAM_RESPONSE_HEADER_TIMEOUT"].includes(previous.upstream_reported_code)
           :previous?.code==="NO_SEMANTIC_PROGRESS"&&previous.upstream_http_status==null&&previous.upstream_reported_code==null;
         if(!failureMatches||previous.role!=="code_scout"||
            aiCore.active_role_profile!=="PERSONAL_DEVELOPMENT"||

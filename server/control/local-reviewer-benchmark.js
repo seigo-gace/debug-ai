@@ -32,7 +32,8 @@ function benchmarkFixture(){
 
 function verificationRecords(fixture=benchmarkFixture()){
   return registerEvidenceList("LOCAL_RUNTIME",[
-    ...(fixture.checks||[]),
+    // Use the product receipt kind, not a second untyped benchmark format.
+    ...(fixture.checks||[]).map(check=>({...check,kind:"deterministic_sandbox_check"})),
     ...(fixture.candidate?[{kind:"observed_candidate_source",value:{files:fixture.candidate.files}}]:[]),
     {kind:"invariants",value:fixture.invariants},
     {kind:"gates",value:fixture.gates},

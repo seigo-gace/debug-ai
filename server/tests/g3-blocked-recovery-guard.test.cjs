@@ -302,6 +302,7 @@ test("personal direct Scout recovery is generation-fenced and retains the exact 
     chatOrigin:{chat_id:"00000000-0000-4000-8000-000000000001",turn_id:"00000000-0000-4000-8000-000000000002"},commandMode:"QWEN_ONLY"});
   const failure=makeDurableWorkflowStage({runId,key:"last_execution_failure",payload:{code:"NO_SEMANTIC_PROGRESS",role:"code_scout"}});
   const transportFailure=makeDurableWorkflowStage({runId,key:"last_execution_failure",payload:{code:"COMMAND_GATE_INFERENCE_HTTP",role:"code_scout",model:"mimo9b",dispatch_mode:"model_gates",upstream_http_status:503,upstream_reported_code:"UPSTREAM_UNAVAILABLE"}});
+  const headerTimeout=makeDurableWorkflowStage({runId,key:"last_execution_failure",payload:{code:"COMMAND_GATE_INFERENCE_HTTP",role:"code_scout",model:"mimo9b",dispatch_mode:"model_gates",upstream_http_status:503,upstream_reported_code:"UPSTREAM_RESPONSE_HEADER_TIMEOUT"}});
   const gateDenial=makeDurableWorkflowStage({runId,key:"last_execution_failure",payload:{code:"COMMAND_GATE_INFERENCE_HTTP",role:"code_scout",model:"mimo9b",dispatch_mode:"model_gates",upstream_http_status:403,upstream_reported_code:"FORBIDDEN"}});
   const binding="c".repeat(64),workKey="role_limit_"+binding.slice(0,40);
   const stage=makeDurableWorkflowStage({runId,key:workKey,payload:{binding,reason:"OUTPUT_LIMIT",state:{observations:[]},tool_recovery_exhausted:true}});
@@ -315,7 +316,7 @@ test("personal direct Scout recovery is generation-fenced and retains the exact 
     workflow_input_refs:refs,snapshot_refs:{repository_snapshot_id:revision},role_execution_refs:{}};
   let proposed=null,currentRevision=revision;
   const authority={durableEnabled:()=>true,loadDurable:()=>({state:{job_status:"BLOCKED",generation:24,project_dir:"/repo"},manifest}),
-    readDurableRecord:p=>{if(p===ref)return item;for(const x of [input,failure,transportFailure,gateDenial,stage])if(x.path===p)return x.record;throw Error("UNEXPECTED_RECORD");},
+    readDurableRecord:p=>{if(p===ref)return item;for(const x of [input,failure,transportFailure,headerTimeout,gateDenial,stage])if(x.path===p)return x.record;throw Error("UNEXPECTED_RECORD");},
     bumpDurableEpoch:async p=>{proposed=p;throw Error("TEST_STOP_BEFORE_MUTATION");}};
   const w=createWorkflow({authority,repoPolicy:{assertRepo:p=>p},repositorySnapshot:()=>currentRevision,
     aiCore:{active_role_profile:"PERSONAL_DEVELOPMENT",local_role_route_binding:route,call:async()=>{throw Error("UNEXPECTED_MODEL");}}});
@@ -352,7 +353,13 @@ test("personal direct Scout recovery is generation-fenced and retains the exact 
   proposed=null;
   manifest.policy_refs.personal_scout_transport_recovery=transportPin;
   await assert.rejects(w.resumeAnalysis(transportRequest),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
+  refs.last_execution_failure=headerTimeout.path;
+  await assert.rejects(w.resumeAnalysis(transportRequest),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
   delete manifest.policy_refs.personal_scout_transport_recovery;
+  await assert.rejects(w.resumeAnalysis(transportRequest),/TEST_STOP_BEFORE_MUTATION/);
+  assert.equal(proposed.manifestPatch.policy_refs.personal_scout_transport_recovery.failure_ref,headerTimeout.path);
+  assert.equal(proposed.manifestPatch.policy_refs.personal_scout_transport_recovery.work_item_ref,ref);
+  proposed=null;
   refs.last_execution_failure=gateDenial.path;
   await assert.rejects(w.resumeAnalysis(transportRequest),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
   refs.last_execution_failure=transportFailure.path;
