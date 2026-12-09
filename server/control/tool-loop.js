@@ -596,7 +596,10 @@ function publicSourceVerificationRequests(observations,seen,remaining,tools){
   const requests=[];
   for(const r of records){
     assertToolResultIntegrity(r);
-    const d=r.data,quote=d.matched_anchor??d.excerpt?.split(/\r?\n/).find(line=>line.trim());
+    const d=r.data,excerpt=d.excerpt;
+    // A locator can be longer than the requested visible page. Only the
+    // actual admitted bytes, not the locator itself, can prove a quotation.
+    const quote=typeof excerpt==="string"&&typeof d.matched_anchor==="string"&&excerpt.includes(d.matched_anchor)?d.matched_anchor:excerpt?.split(/\r?\n/).find(line=>line.trim());
     if(typeof quote!=="string"||!quote.trim()||quote.length>4000||typeof d.version!=="string"||typeof d.source_ref!=="string")continue;
     const args={evidence_id:r.evidence_id,expected_source_ref:d.source_ref,expected_version:d.version,required_quote:quote};
     if(!seen.has(toolFingerprint("source.verify",args)))requests.push({tool:"source.verify",arguments:args,reason:"Verify retrieved original identity, exact version and literal quote; not semantic claim support"});

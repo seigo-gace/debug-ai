@@ -29,11 +29,14 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
   const depsOf=task=>task.depends_on.map(id=>records.get(id));
   const ready=task=>task.depends_on.every(id=>records.get(id)?.status==="RESULT");
   // Restore only in dependency order; bind the exact upstream observations.
-  let changed=true;
-  while(changed){changed=false;
+  const checked=new Set(),restored=new Set(),recoveryAttempted=new Set();
+  async function restoreReady(){
+    let any=false,changed=true;
+    while(changed){changed=false;
     for(const task of graph){
-      if(records.has(task.task_id)||!ready(task))continue;
+      if(records.has(task.task_id)||active.has(task.task_id)||checked.has(task.task_id)||!ready(task))continue;
       let saved=await load(task);
+      checked.add(task.task_id);
       if(!saved)continue;
       const binding=bindingFor(task,depsOf(task));
       if(!["DISPATCHED","RESULT","FAILED"].includes(saved.status))throw Error("WORK_GRAPH_RESTORE_BINDING_MISMATCH");
@@ -46,8 +49,10 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
            replacement.code!==saved.code)throw Error("WORK_GRAPH_RESTORE_BINDING_MISMATCH");
         saved=await persist(task,replacement);
       }
-      records.set(task.task_id,saved);changed=true;
+      records.set(task.task_id,saved);restored.add(task.task_id);changed=true;any=true;
     }
+    }
+    return any;
   }
   // A previously dispatched effect may be settled ONLY from a positively
   // bound existing receipt. The owning workflow supplies that receipt;
@@ -55,7 +60,7 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
   async function reconcileKnown(){
     if(typeof reconcile!=="function")return;
     let changed=true;
-    while(changed){changed=false;
+    while(changed){changed=await restoreReady();
       for(const task of graph){
         const old=records.get(task.task_id);
         if(old?.status!=="DISPATCHED"||!ready(task)||active.has(task.task_id))continue;
@@ -67,17 +72,26 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
       }
     }
   }
-  await reconcileKnown();
-  // Recover only a positively admitted, previously interrupted task. The
-  // owning port must reconcile the prior effect or execute a different,
-  // explicitly bound continuation; it must never blindly retry.
-  if(typeof recover==="function"){
-    for(const task of graph){
-      const old=records.get(task.task_id);
-      if(!old||!["FAILED","DISPATCHED"].includes(old.status)||!ready(task))continue;
-      const deps=depsOf(task),observation=await recover(task,deps,old);
-      if(observation!==null&&observation!==undefined)
-        await persist(task,{status:"RESULT",binding:old.binding,observation});
+  // Restoring is not just startup work: settling a prerequisite may reveal
+  // a saved downstream effect. Load and authenticate it before any dispatch.
+  // Only recovered pre-existing effects qualify for the recovery port.
+  async function settleKnown(){
+    let changed=true;
+    while(changed){
+      changed=await restoreReady();
+      await reconcileKnown();
+      changed=(await restoreReady())||changed;
+      if(typeof recover!=="function")continue;
+      for(const task of graph){
+        const old=records.get(task.task_id);
+        if(!restored.has(task.task_id)||recoveryAttempted.has(task.task_id)||!old||
+           !["FAILED","DISPATCHED"].includes(old.status)||!ready(task))continue;
+        recoveryAttempted.add(task.task_id);
+        const deps=depsOf(task),observation=await recover(task,deps,old);
+        if(observation!==null&&observation!==undefined){
+          await persist(task,{status:"RESULT",binding:old.binding,observation});changed=true;
+        }
+      }
     }
   }
   let fatal=null;
@@ -99,6 +113,7 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
   }
   while(true){
     if(!fatal){
+      await settleKnown();
       const eligible=graph.filter(task=>!records.has(task.task_id)&&!active.has(task.task_id)&&ready(task));
       while(eligible.length&&active.size<concurrency){
         // Prefer a free model lane (or deterministic work) over another queued
@@ -111,7 +126,6 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
     }
     if(!active.size)break;
     await Promise.race(active.values());
-    if(!fatal)await reconcileKnown();
   }
   if(fatal)throw fatal;
   return graph.map(task=>({task_id:task.task_id,...(records.get(task.task_id)||{status:"DEPENDENCY_PENDING"})}));

@@ -176,3 +176,28 @@ test("migration cannot replace an existing observation or turn an unknown effect
  f.restore=async(t,deps,old,binding)=>({status:"RESULT",binding,observation:"invented"});
  await assert.rejects(executeWorkGraph(f),/WORK_GRAPH_RESTORE_BINDING_MISMATCH/);
 });
+
+test("reconciled prerequisite restores a saved downstream result before any new dispatch",async()=>{
+ const graph=[task("review",["verify"]),task("verify",["candidate"]),task("candidate")],records=new Map(),calls=[];
+ const f=fixture(graph,async t=>{calls.push(t.task_id);return t.task_id;},records);
+ const candidate={status:"RESULT",binding:f.bindingFor(graph[2],[]),observation:{hash:"same"}};
+ records.set("candidate",{status:"DISPATCHED",binding:candidate.binding});
+ records.set("verify",{status:"RESULT",binding:f.bindingFor(graph[1],[candidate]),observation:{checks:["actual"]}});
+ const out=await executeWorkGraph({...f,reconcile:async t=>t.task_id==="candidate"?candidate.observation:null});
+ assert.deepEqual(calls,["review"]);assert.equal(out[1].status,"RESULT");assert.deepEqual(out[1].observation,{checks:["actual"]});
+});
+test("recovery reveals previously dispatched downstream work without repeating its effect",async()=>{
+ const graph=[task("review",["verify"]),task("verify",["candidate"]),task("candidate")],records=new Map(),calls=[],recoveries=[];
+ const f=fixture(graph,async t=>{calls.push(t.task_id);return t.task_id;},records);
+ const candidate={status:"RESULT",binding:f.bindingFor(graph[2],[]),observation:{hash:"same"}};
+ records.set("candidate",{status:"FAILED",binding:candidate.binding,code:"INTERRUPTED"});
+ records.set("verify",{status:"DISPATCHED",binding:f.bindingFor(graph[1],[candidate])});
+ const out=await executeWorkGraph({...f,recover:async t=>{recoveries.push(t.task_id);return t.task_id==="candidate"?candidate.observation:null;}});
+ assert.deepEqual(recoveries,["candidate","verify"]);assert.deepEqual(calls,[]);assert.deepEqual(out.map(x=>x.status),["DEPENDENCY_PENDING","DISPATCHED","RESULT"]);
+});
+test("a newly visible downstream result with incompatible binding fails closed",async()=>{
+ const graph=[task("candidate"),task("verify",["candidate"])],records=new Map(),f=fixture(graph,async()=>assert.fail("must not replay"),records);
+ records.set("candidate",{status:"DISPATCHED",binding:f.bindingFor(graph[0],[])});
+ records.set("verify",{status:"RESULT",binding:"wrong",observation:"stale"});
+ await assert.rejects(executeWorkGraph({...f,reconcile:async()=>({hash:"same"})}),/WORK_GRAPH_RESTORE_BINDING_MISMATCH/);
+});

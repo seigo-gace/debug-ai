@@ -1108,3 +1108,19 @@ test("explicit multi-occurrence source search preserves file coverage and bounde
  await assert.rejects(()=>call({query:"marker",all_matches:"true"}),/SOURCE_SEARCH_MODE_INVALID/);
  }finally{f.cleanup();}
 });
+
+test("personal researcher verifies the actual visible page even when a requested anchor is longer than that page",async()=>{
+ const f=fixture();try{
+ const crypto=require("node:crypto"),revision="a".repeat(40),source="## Original heading\nactual official evidence\n",bytes=Buffer.from(source),sha=crypto.createHash("sha1").update(Buffer.concat([Buffer.from("blob "+bytes.length+"\0"),bytes])).digest("hex");
+ const publicGitHubFetch=async url=>new Response(JSON.stringify(url.endsWith("/upstream/project")?{private:false,visibility:"public",full_name:"upstream/project"}:url.includes("/commits/")?{sha:revision}:{type:"file",path:"README.md",size:bytes.length,sha,encoding:"base64",content:bytes.toString("base64")}));
+ const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace,allowlist:"repo"}),publicGitHubFetch});
+ let n=0;const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async()=>({content:JSON.stringify(++n===1?{tool_requests:[{tool:"authority.github.read",arguments:{repository:"upstream/project",ref:"v1.0.0",path:"README.md",anchor:"## Original heading",max_chars:8},reason:"Inspect original"}]}:{research_status:"INSUFFICIENT_EVIDENCE",answer:"not independently qualified",evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null})})};
+ const out=await runRoleWithReadOnlyTools({aiCore,role:"researcher",user:"Inspect upstream release documentation",toolRuntime:runtime,strictEvidenceRefs:true,maxToolRounds:3});
+ const items=out.tool_loop.observations.flatMap(o=>o.results);
+ const original=items.find(i=>i.result.tool==="authority.github.read").result;
+ const verify=items.find(i=>i.result.tool==="source.verify");
+ assert.equal(original.data.excerpt,"## Origi");assert.equal(verify.request.arguments.required_quote,original.data.excerpt);
+ assert.equal(verify.result.data.verification_decision,"VERIFIED_BOUNDARY");assert.equal(verify.result.data.claim_support_status,"NOT_REQUESTED");
+ assert.equal(out.validated_output.research_status,"INSUFFICIENT_EVIDENCE");
+ }finally{f.cleanup();}
+});
