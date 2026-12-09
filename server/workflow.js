@@ -327,6 +327,20 @@ function localEvidenceProjectionShadow(records){
   return {mode:"SHADOW_ONLY",baseline_bytes,candidate_bytes,saved_bytes:baseline_bytes-candidate_bytes,projected_records:candidate.filter(item=>item?.parent_evidence_id).length,record_count:records.length};
 }
 function evidencePromptView(records){return (Array.isArray(records)?records:[]).map(record=>{if(!record||typeof record!=="object")return record;const {integrity,...view}=record;if(record.tool==="source.search"&&integrity?.search_coverage){assertToolResultIntegrity({schema:"debugai.tool-result/v1",status:"OK",...record});return{schema:"debugai.tool-result/v1",status:"OK",...record};}return view;});}
+// Return only the original records actually cited by a result. The caller
+// receives verifiable contents and IDs, not a synthetic link between them.
+// The source/result contracts and authorization remain the existing ones.
+function citedResultEvidence(outputs,registered=[],tools=[]){
+  const ids=new Set();
+  for(const output of outputs.filter(Boolean)){
+    for(const id of output.evidence_refs||[])ids.add(id);
+    for(const c of output.claims||[])for(const id of [...(c.evidence_refs||[]),...(c.counter_evidence_refs||[])])ids.add(id);
+  }
+  const records=new Map();
+  for(const r of registered){if(!ids.has(r.evidence_id))continue;require("./control/evidence-registry.js").assertEvidenceRecord(r);records.set(r.evidence_id,r);}
+  for(const r of tools){if(!ids.has(r.evidence_id))continue;const full=canonicalToolEvidence([r])[0];records.set(full.evidence_id,full);}
+  return [...records.values()];
+}
 function canonicalToolEvidence(records){
   return records.map(record=>{const full={schema:"debugai.tool-result/v1",status:"OK",...record};assertToolResultIntegrity(full);return full;});
 }
@@ -920,6 +934,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const research=all.filter(r=>r.task.role==="researcher"&&(!capability||r.task.kind==="research")).map(r=>r.result),reviews=all.filter(r=>r.task.role==="local_reviewer").map(r=>r.result);
     const evidenceGap=results.some(r=>r.status!=="RESULT")||research.some(r=>r.research_status!=="SUPPORTED")||reviews.some(r=>r.verdict!=="PASS")||(general&&settled.some(r=>graph.find(t=>t.task_id===r.task_id)?.role==="local_reviewer"&&r.observation.review_coverage?.complete!==true));
     const result={schema:"debugai.read-only-research/v1",run_id:runId,state:"READ_ONLY_GRAPH_RESULT",selected_roles:inputRecord.payload.research_roles,mission_complete:false,patch_applied:false,diagnosis_performed:false,review_performed:reviews.length>0,scouts:all.filter(r=>r.task.role.endsWith("_scout")).map(r=>r.result),research:research.at(-1)||null,...(reviews.length?{local_review:reviews.at(-1)}:{}),evidence_gap:evidenceGap,evidence_status:evidenceGap?"GRAPH_EVIDENCE_INCOMPLETE":"GRAPH_RESULTS_OBSERVED",evidence_refs:mergeEvidenceIds(...settled.map(r=>r.observation.evidence_refs)),graph_results:results.map(r=>({task_id:r.task_id,status:r.status,...(r.code?{code:r.code}:{}),...(r.observation?{result:r.observation.result,evidence_refs:r.observation.evidence_refs,...(r.observation.review_report?{review_report:r.observation.review_report,review_coverage:r.observation.review_coverage}:{})}:{})}))};
+    const resultEvidence=citedResultEvidence(all.map(r=>r.result?.candidate?.sections?r.result.candidate:r.result),settled.flatMap(r=>r.observation.records||[]),settled.flatMap(r=>r.observation.tool_evidence||[]));
     const pending=results.some(r=>r.status==="DISPATCHED");
     const originalCandidate=all.find(r=>r.task.kind==="candidate")?.result??null,verifiedReceipts=all.filter(r=>r.task.kind==="verification").map(r=>r.result);
     const lastCandidate=verifiedReceipts[0]||null;
@@ -929,7 +944,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const verified=general&&candidateBound&&developmentGraphCandidateObserved({candidate,evidenceGap,checks,reviews});
     const deliverable=capability?all.find(r=>r.task.kind==="design")?.result??null:null;
     const planningCompletion=capability?evaluatePlanningCompletion({capability,deliverable,reviews,allTasksObserved:results.every(r=>r.status==="RESULT"),evidenceGap,repositoryRevision:revision,patchApplied:false}):null;
-    const final=general?{schema:"debugai.development-graph/v1",run_id:runId,state:verified?"CANDIDATE_TESTS_AND_REVIEW_OBSERVED":"DEVELOPMENT_GRAPH_INCOMPLETE",candidate,graph_results:result.graph_results,mission_complete:false,patch_applied:false,pending_reconciliation:pending}: {...result,pending_reconciliation:pending,...(capability?{planning_capability:capability,planning_deliverable:deliverable,planning_completion:planningCompletion,mission_complete:planningCompletion.complete}:{})};
+    const final=general?{schema:"debugai.development-graph/v1",run_id:runId,state:verified?"CANDIDATE_TESTS_AND_REVIEW_OBSERVED":"DEVELOPMENT_GRAPH_INCOMPLETE",candidate,graph_results:result.graph_results,result_evidence:resultEvidence,mission_complete:false,patch_applied:false,pending_reconciliation:pending}: {...result,result_evidence:resultEvidence,pending_reconciliation:pending,...(capability?{planning_capability:capability,planning_deliverable:deliverable,planning_completion:planningCompletion,mission_complete:planningCompletion.complete}:{})};
     const stage=await saveStage(runId,general?"development_graph_result":"read_only_research_result",final,WorkflowStepId.FINAL_ANALYSIS);
     runtimeEvidence?.write(runId,general?"development_graph_result":"read_only_research_result",stage.payload);
     await setCursor(runId,WorkflowStepId.FINAL_ANALYSIS,pending?StepPhase.BLOCKED:StepPhase.DONE,{stepResultRef:stage.path,jobStatus:pending?"BLOCKED":"DONE"});
@@ -1229,8 +1244,12 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       let stage=loadStageRef(runId,"read_only_research_result");
       const directSourceScout=inputRecord?.payload?.execution_profile==="PERSONAL_DEVELOPMENT"&&researchRoles.length===1&&researchRoles[0]==="code_scout";
       const sourceOutcome=directSourceScout&&(!stage||Object.hasOwn(stage.payload,"source_evidence"))?{source_evidence:canonicalToolEvidence(scoutToolEvidence),source_result_status:scoutJson[0]?.relevant_files?.length?"SOURCE_OBSERVATIONS_RETURNED":"INSUFFICIENT_EVIDENCE"}:{};
+      // Older immutable stage payloads must keep their original shape on
+      // recovery. New results expose the actual cited records, including EVI
+      // initial source and external authority records, not just opaque IDs.
+      const citedOutcome=inputRecord?.payload?.execution_profile==="PERSONAL_DEVELOPMENT"&&(!stage||Object.hasOwn(stage.payload,"result_evidence"))?{result_evidence:citedResultEvidence([...scoutJson,researchJson,review?.result], [...localRecords,...knowledgeRecords,...officialRecords], [...scoutToolEvidence,...researchToolEvidence,...(review?.tool_evidence||[])])}:{};
       const recoveredAuthority=evidenceGap&&researchJson?.research_status==="SUPPORTED"&&canonicalToolEvidence(researchToolEvidence).some(r=>r.tool==="authority.search"&&Array.isArray(r.data)&&r.data.length>0&&researchJson.evidence_refs?.includes(r.evidence_id));
-      const result={...sourceOutcome,schema:"debugai.read-only-research/v1",run_id:runId,state:"READ_ONLY_RESEARCH_RESULT",selected_roles:researchRoles,mission_complete:false,patch_applied:false,diagnosis_performed:false,review_performed:review!==null,scouts:scoutJson,research:researchJson,evidence_status:recoveredAuthority?"FINAL_VALID":evidenceStatus,evidence_gap:evidenceGap&&!recoveredAuthority,...(recoveredAuthority?{initial_evidence_status:evidenceStatus}:{}),evidence_refs:mergeEvidenceIds(base,(review?.tool_evidence||[]).map(x=>x.evidence_id)),tool_audit:context.scout_tool_audit||{},research_role_result_id:researchContinuation?.final_role_result?.role_result_id||null,...(review?{local_review:review.result,review_tool_audit:review.tool_audit}:{})};
+      const result={...sourceOutcome,...citedOutcome,schema:"debugai.read-only-research/v1",run_id:runId,state:"READ_ONLY_RESEARCH_RESULT",selected_roles:researchRoles,mission_complete:false,patch_applied:false,diagnosis_performed:false,review_performed:review!==null,scouts:scoutJson,research:researchJson,evidence_status:recoveredAuthority?"FINAL_VALID":evidenceStatus,evidence_gap:evidenceGap&&!recoveredAuthority,...(recoveredAuthority?{initial_evidence_status:evidenceStatus}:{}),evidence_refs:mergeEvidenceIds(base,(review?.tool_evidence||[]).map(x=>x.evidence_id)),tool_audit:context.scout_tool_audit||{},research_role_result_id:researchContinuation?.final_role_result?.role_result_id||null,...(review?{local_review:review.result,review_tool_audit:review.tool_audit}:{})};
       if(stage&&contentHash(stage.payload)!==contentHash(scrub(result)))throw new Error("READ_ONLY_RESEARCH_RESULT_MISMATCH");
       if(!stage)stage=await saveStage(runId,"read_only_research_result",result,WorkflowStepId.FINAL_ANALYSIS);
       runtimeEvidence?.write(runId,"read_only_research_result",stage.payload);
@@ -2901,4 +2920,4 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   async function searchKnowledge(query,opts={}){if(!tgserver)throw new Error("TGSERVER_ADAPTER_REQUIRED");return tgserver.search(query,opts);}
   return{commandModuleStatus:commandModule.status,evaluateCommandModule:commandModule.evaluate,collectPlanningEvidence,continueRoleTask,continueDiagnoserTask,runAnalysis,startAnalysis,findChatAnalysis,resumeAnalysis,recoverStartup,processPendingAutoTeaching,pendingAutoTeachingCount,patchCandidate,continueChatPatch,chatPatchPreview,approveChatPatch,startCodegenBenchmark,codegenBenchmarkStatus,startInvestigationBenchmark,investigationBenchmarkStatus,startModelAbBenchmark,modelAbBenchmarkStatus,approveAndVerify,verifyReadOnly,status,inspect,promote,searchKnowledge};
 }
-module.exports={graphCandidateReviewEvidence,chatCandidateReceiptStatus,candidateContractReviewStatus,claimValidationFailure,matchingScoutRefreshPin,observedAssertionFields,hypothesisFeedback,activeHypothesisMaterial,boundedHypothesisFeedback,createWorkflow,parseJson,roleOutput,toolEvidenceRecords,toolAudit,pickDiagnosisStatement,publicLocalEvidence,publicHypothesisReviewEvidence,makePublicHypothesisReviewPayload,addBoundedTestDependencyEvidence,dapFailureChecks,activeDapHint,dapHintProtocol,reviewStreamEvidence,reviewableVerificationCheck,failedCandidateEvidence,evidencePromptView,canonicalToolEvidence,downstreamToolEvidenceView,causalEvidencePromptView,codeScoutEvidencePromptView,localEvidenceProjectionShadow,repositorySnapshotId};
+module.exports={citedResultEvidence,graphCandidateReviewEvidence,chatCandidateReceiptStatus,candidateContractReviewStatus,claimValidationFailure,matchingScoutRefreshPin,observedAssertionFields,hypothesisFeedback,activeHypothesisMaterial,boundedHypothesisFeedback,createWorkflow,parseJson,roleOutput,toolEvidenceRecords,toolAudit,pickDiagnosisStatement,publicLocalEvidence,publicHypothesisReviewEvidence,makePublicHypothesisReviewPayload,addBoundedTestDependencyEvidence,dapFailureChecks,activeDapHint,dapHintProtocol,reviewStreamEvidence,reviewableVerificationCheck,failedCandidateEvidence,evidencePromptView,canonicalToolEvidence,downstreamToolEvidenceView,causalEvidencePromptView,codeScoutEvidencePromptView,localEvidenceProjectionShadow,repositorySnapshotId};

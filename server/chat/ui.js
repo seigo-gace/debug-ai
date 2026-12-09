@@ -107,6 +107,13 @@ function renderLordResult(turn,container){
  }
  if(graph){paragraph("候補工程: ",graph.state);if(graph.candidate){paragraph("候補ID: ",graph.candidate.candidate_id);paragraph("候補ハッシュ: ",graph.candidate.candidate_hash);}paragraph("適用: ",graph.patch_applied===true?"適用済み":"未適用");}
  for(const task of (graph||read)?.graph_results||[]){paragraph("工程 "+task.task_id+": ",task.status+(task.code?" / "+task.code:""));}
+ const originals=new Map([...(read?.source_evidence||[]),...(read?.result_evidence||[]),...(graph?.result_evidence||[])].map(r=>[r.evidence_id,r]));
+ for(const r of originals.values()){
+  const detail=el("details"),v=r.payload?.value||r.data||r.payload;
+  detail.append(el("summary","根拠 "+r.evidence_id+(v?.path?" / "+v.path:"")));
+  detail.append(el("pre",typeof v?.content==="string"?v.content:JSON.stringify(v,null,2),"answer"));
+  section.append(detail);
+ }
  if(verification){paragraph("実行検証: ",verification.verdict||verification.source_review_verdict||"UNKNOWN");for(const check of verification.checks||[])paragraph((check.name||check.check_type||"試験")+": ",check.executed===true?check.status:"未実行");}
  container.append(section);
 }
