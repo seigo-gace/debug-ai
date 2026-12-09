@@ -101,6 +101,28 @@ function patchCandidatePrompt(packet,diagnosis){
   return {patch_packet:packet,diagnosis};
 }
 
+// Lossless, prompt-only projection for the graph's repeated caller task.
+// The immutable packet/digest remain authoritative for validation and storage.
+function graphPatchPromptView(packet){
+  assertPatchPacket(packet);
+  const contract=packet.payload.requirement_contract,input=contract?.input;
+  if(packet.payload.basis_kind!=="DEVELOPMENT_PLAN"||typeof input?.verbatim_task!=="string"||!input.verbatim_task.length)return packet;
+  const task=input.verbatim_task,alias={same_text_as:"verbatim_task"};
+  let request=input.verbatim_request,context=input.verbatim_context,changed=false;
+  try{
+    const decoded=JSON.parse(request);
+    if(decoded&&typeof decoded==="object"&&!Array.isArray(decoded)&&decoded.task===task&&JSON.stringify(decoded)===request){
+      request={encoding:"JSON.stringify",fields:{...decoded,task:alias}};changed=true;
+    }
+  }catch{}
+  if(context&&typeof context==="object"&&!Array.isArray(context)&&context.graph_task&&typeof context.graph_task==="object"&&context.graph_task.deliverable===task){
+    context={...context,graph_task:{...context.graph_task,deliverable:alias}};changed=true;
+  }
+  if(!changed)return packet;
+  const projected={...packet,prompt_projection:{canonical_packet_digest:packet.packet_digest,rule:"Resolve same_text_as verbatim_task to the exact input.verbatim_task string. For encoding JSON.stringify, reconstruct the original request from fields after alias resolution. This view is not a new packet or evidence."},payload:{...packet.payload,requirement_contract:{...contract,input:{...input,verbatim_request:request,verbatim_context:context}}}};
+  return Buffer.byteLength(JSON.stringify(projected),"utf8")<Buffer.byteLength(JSON.stringify(packet),"utf8")?projected:packet;
+}
+
 function makeReviewPacket({candidateRef,applyReceiptRef,repositoryRevision,changedPaths=[],diff="",prePostHashes={},executedTests=[],testResults=[],invariants=[],evidenceRefs=[]}={}){
   const payload={
     candidate_ref:nonEmpty(candidateRef,"REVIEW_PACKET_CANDIDATE_REF"),
@@ -135,4 +157,4 @@ function publicReviewPacketSummary(packet,{localVerdict="UNKNOWN"}={}){
   });
 }
 
-module.exports={REVIEW_EXCLUDED_FIELDS,makePatchPacket,makeReviewPacket,publicReviewPacketSummary,assertPatchPacket,assertPatchRequirements,patchCandidatePrompt};
+module.exports={REVIEW_EXCLUDED_FIELDS,makePatchPacket,makeReviewPacket,publicReviewPacketSummary,assertPatchPacket,assertPatchRequirements,patchCandidatePrompt,graphPatchPromptView};

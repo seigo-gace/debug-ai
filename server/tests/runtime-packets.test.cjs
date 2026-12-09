@@ -106,3 +106,24 @@ test("P1-A candidate operations cannot bypass packet-level directory exclusions"
  assert.ok(Buffer.byteLength(JSON.stringify(view))<Buffer.byteLength(JSON.stringify({patch_packet:packet,diagnosis,context,task})));
  assert.throws(()=>patchCandidatePrompt({...packet,packet_digest:"0".repeat(64)},diagnosis),/PATCH_PACKET_DIGEST_MISMATCH/);
 });
+
+test("graph patch prompt removes only exactly reconstructable repeated caller text",()=>{
+ const {graphPatchPromptView,assertPatchPacket}=require("../control/runtime-packets.js");
+ const task="Preserve the exact caller and behavior. Prior failed candidate and evidence: "+"failure details ".repeat(300);
+ const raw=JSON.stringify({paths:["src/index.cjs"],task});
+ const context={graph_task:{task_id:"candidate",deliverable:task,verification:"independent test"},dependency_results:[{result:"observed"}]};
+ const opts=patchInput();delete opts.diagnosisRef;
+ const packet=makePatchPacket({...opts,developmentRef:"development_existing",requirementInput:{verbatim_request:raw,verbatim_task:task,verbatim_context:context,specification:null}});
+ const before=JSON.stringify(packet),view=graphPatchPromptView(packet),input=view.payload.requirement_contract.input;
+ assert.ok(view.prompt_projection);assert.equal(view.packet_digest,packet.packet_digest);assert.equal(input.verbatim_task,task);
+ assert.deepEqual(input.verbatim_request.fields.task,{same_text_as:"verbatim_task"});
+ assert.deepEqual(input.verbatim_context.graph_task.deliverable,{same_text_as:"verbatim_task"});
+ const restored=structuredClone(view);delete restored.prompt_projection;
+ const actual=restored.payload.requirement_contract.input;
+ actual.verbatim_request=JSON.stringify({...actual.verbatim_request.fields,task:actual.verbatim_task});
+ actual.verbatim_context.graph_task.deliverable=actual.verbatim_task;
+ assert.deepEqual(restored,packet);assertPatchPacket(restored);assert.equal(JSON.stringify(packet),before);
+ assert.ok(Buffer.byteLength(JSON.stringify(view))<Buffer.byteLength(before)*0.6);
+ const different=makePatchPacket({...opts,developmentRef:"development_other",requirementInput:{verbatim_request:raw+" ",verbatim_task:task,verbatim_context:{graph_task:{deliverable:task+" different"}},specification:null}});
+ assert.strictEqual(graphPatchPromptView(different),different);
+});
