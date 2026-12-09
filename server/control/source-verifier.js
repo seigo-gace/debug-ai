@@ -119,4 +119,16 @@ function verifySourceBoundary({evidenceId,sourceType,sourceRef,payload,integrity
   return Object.freeze({schema:"debugai.source-verification/v1",verification_id:`SVR_${contentHash(material).slice(0,24)}`,...material,semantic_policy:"SUPPORTED is emitted only for exact normalized direct text from OFFICIAL_EXTERNAL excerpt, TOOL_RESULT:source.read content or verified public GitHub blob excerpt. Non-match remains UNKNOWN, never UNSUPPORTED. Explicit contradiction is accepted only from OFFICIAL_EXTERNAL structured contradiction fields. Version applicability is VERIFIED only from exact structured version fields."});
 }
 
-module.exports={STATUS,DECISION,MAX_TEXT,MAX_VALUES,normalize,directTextCandidates,authoritativeClaimCandidates,contradictionCandidates,versionCandidates,sourceIdentityStatus,versionStatus,quoteStatus,claimSupportStatus,verificationDecision,verifySourceBoundary};
+// Public-source recovery establishes a bounded provenance result only. It
+// does not independently qualify the model's semantic answer or the mission.
+function verifiedPublicResearchBoundary(research,records){
+  if(research?.research_status!=="SUPPORTED"||typeof research.bound_version!=="string"||!research.bound_version.trim())return false;
+  const ids=new Set(research.evidence_refs||[]);
+  const sources=records.filter(r=>r.tool==="authority.github.read"&&r.data?.retrieval_status==="VERIFIED_BLOB"&&ids.has(r.evidence_id));
+  if(!sources.length)return false;
+  return sources.every(r=>versionStatus(r.data,research.bound_version)===STATUS.VERIFIED&&records.some(v=>{
+    const d=v.data;
+    return v.tool==="source.verify"&&d?.schema==="debugai.source-verification/v1"&&d.evidence_id===r.evidence_id&&d.integrity_digest===r.integrity?.result_sha256&&d.source_ref===r.data.source_ref&&d.source_type==="TOOL_RESULT:authority.github.read"&&d.provenance_status===STATUS.VERIFIED&&d.source_identity_status===STATUS.VERIFIED&&d.version_applicability_status===STATUS.VERIFIED&&d.required_quote_status===STATUS.VERIFIED&&d.verification_decision===DECISION.VERIFIED_BOUNDARY;
+  }));
+}
+module.exports={verifiedPublicResearchBoundary,STATUS,DECISION,MAX_TEXT,MAX_VALUES,normalize,directTextCandidates,authoritativeClaimCandidates,contradictionCandidates,versionCandidates,sourceIdentityStatus,versionStatus,quoteStatus,claimSupportStatus,verificationDecision,verifySourceBoundary};

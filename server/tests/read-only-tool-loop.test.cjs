@@ -1073,8 +1073,10 @@ test("versioned Node documentation uses existing admitted original acquisition b
  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace,allowlist:"repo"}),publicGitHubFetch});
  let n=0;const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(role,opts)=>{n++;assert.ok(opts.user.includes(task));assert.ok(opts.user.includes("observed test docs"));assert.ok(opts.user.includes("observed CLI docs"));assert.ok(opts.user.includes("observed license"));return{content:JSON.stringify({research_status:"INSUFFICIENT_EVIDENCE",answer:"not qualified by this unit test",evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null})};}};
  const result=await runRoleWithReadOnlyTools({aiCore,role:"researcher",user:JSON.stringify({task,evidence_gap:true}),toolRuntime:runtime,strictEvidenceRefs:true});
- assert.equal(n,1);assert.equal(calls.length,9);assert.equal(result.tool_loop.total_calls,3);
- assert.ok(result.tool_loop.observations.flatMap(o=>o.results).every(i=>i.result.status==="OK"&&i.result.data.version==="v24.20.0"));
+ assert.equal(n,1);assert.equal(calls.length,9);assert.equal(result.tool_loop.total_calls,6);
+ const records=result.tool_loop.observations.flatMap(o=>o.results).map(i=>i.result);
+ assert.equal(records.filter(r=>r.tool==="authority.github.read"&&r.status==="OK"&&r.data.version==="v24.20.0").length,3);
+ assert.equal(records.filter(r=>r.tool==="source.verify"&&r.status==="OK"&&r.data.verification_decision==="VERIFIED_BOUNDARY"&&r.data.claim_support_status==="NOT_REQUESTED").length,3);
  }finally{f.cleanup();}
 });
 

@@ -590,6 +590,19 @@ function versionedPublicDocumentRequests(user,observations,seen,remaining,tools)
   // Preserve exact request identity; no repeat even when the provider refuses.
   return requests.filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))).slice(0,Math.min(3,remaining));
 }
+function publicSourceVerificationRequests(observations,seen,remaining,tools){
+  if(remaining<1||!tools.includes("source.verify"))return [];
+  const records=observations.flatMap(o=>o.results||[]).map(i=>i.result).filter(r=>r?.status==="OK"&&r.tool==="authority.github.read"&&r.data?.retrieval_status==="VERIFIED_BLOB");
+  const requests=[];
+  for(const r of records){
+    assertToolResultIntegrity(r);
+    const d=r.data,quote=d.matched_anchor??d.excerpt?.split(/\r?\n/).find(line=>line.trim());
+    if(typeof quote!=="string"||!quote.trim()||quote.length>4000||typeof d.version!=="string"||typeof d.source_ref!=="string")continue;
+    const args={evidence_id:r.evidence_id,expected_source_ref:d.source_ref,expected_version:d.version,required_quote:quote};
+    if(!seen.has(toolFingerprint("source.verify",args)))requests.push({tool:"source.verify",arguments:args,reason:"Verify retrieved original identity, exact version and literal quote; not semantic claim support"});
+  }
+  return [...new Map(requests.map(r=>[toolFingerprint(r.tool,r.arguments),r])).values()].slice(0,Math.min(3,remaining));
+}
 function initialReviewerReadRequests(records,observations,seen,remaining,tools){
   if(!tools.includes("source.read")||remaining<1||records.some(r=>r.payload?.kind==="isolated_candidate_change"))return [];
   const scope=records.find(r=>r.payload?.kind==="file_change_scope")?.payload?.value;
@@ -780,7 +793,8 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     const fallbackRequests=!boundedPaths.length&&windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&!claimRepairFeedback?scoutUnresolvedEntryRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     const symbolRequests=!boundedPaths.length&&windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&!claimRepairFeedback?scoutExplicitSymbolRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     const versionedRequests=personalResearch&&!finalRound&&!claimRepairFeedback?versionedPublicDocumentRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
-    const initialRequests=versionedRequests.length?versionedRequests:proofRequests.length?proofRequests:boundedRequests.length?boundedRequests:assignedRequests.length?assignedRequests:callerRequests.length?callerRequests:fallbackRequests.length?fallbackRequests:symbolRequests.length?symbolRequests:windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&round===0&&observations.length===0?initialScoutReadRequests(user,calls-totalCalls,selected.tools):windowed&&resumableReviewer&&strictEvidenceRefs&&!finalRound&&!claimRepairFeedback?initialReviewerReadRequests(registeredEvidence,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
+    const versionedVerification=personalResearch&&!finalRound&&!claimRepairFeedback?publicSourceVerificationRequests(observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
+    const initialRequests=versionedRequests.length?versionedRequests:versionedVerification.length?versionedVerification:proofRequests.length?proofRequests:boundedRequests.length?boundedRequests:assignedRequests.length?assignedRequests:callerRequests.length?callerRequests:fallbackRequests.length?fallbackRequests:symbolRequests.length?symbolRequests:windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&round===0&&observations.length===0?initialScoutReadRequests(user,calls-totalCalls,selected.tools):windowed&&resumableReviewer&&strictEvidenceRefs&&!finalRound&&!claimRepairFeedback?initialReviewerReadRequests(registeredEvidence,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     let parsed;
     if(initialRequests.length){
       parsed={tool_requests:initialRequests};

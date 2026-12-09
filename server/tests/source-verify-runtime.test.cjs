@@ -144,3 +144,17 @@ test("verbatim source quote preserves case, indentation and Unicode, even in a l
   }
   assert.equal(verifySourceBoundary({...args,args:{required_quote:"  const Value = 'Ａ';"}}).required_quote_status,STATUS.VERIFIED);
 });
+
+test("public research boundary requires cited original and independently registered exact-version quote receipt",()=>{
+ const {verifiedPublicResearchBoundary}=require("../control/source-verifier.js");
+ const source=baseRuntime.makeToolResult("authority.github.read",{retrieval_status:"VERIFIED_BLOB",source_ref:"https://github.com/example/project/blob/abc/README.md",version:"v1.2.3",excerpt:"Original documentation."});
+ const data=verifySourceBoundary({evidenceId:source.evidence_id,sourceType:"TOOL_RESULT:authority.github.read",sourceRef:source.data.source_ref,payload:source.data,integrityDigest:source.integrity.result_sha256,args:{expected_version:"v1.2.3",expected_source_ref:source.data.source_ref,required_quote:"Original documentation."}});
+ const receipt={tool:"source.verify",data};
+ const research={research_status:"SUPPORTED",bound_version:"v1.2.3",evidence_refs:[source.evidence_id]};
+ assert.equal(verifiedPublicResearchBoundary(research,[source,receipt]),true);
+ assert.equal(verifiedPublicResearchBoundary(research,[source]),false);
+ assert.equal(verifiedPublicResearchBoundary({...research,bound_version:"v2.0.0"},[source,receipt]),false);
+ assert.equal(verifiedPublicResearchBoundary({...research,research_status:"INSUFFICIENT_EVIDENCE"},[source,receipt]),false);
+ assert.equal(verifiedPublicResearchBoundary(research,[source,{...receipt,data:{...data,integrity_digest:"0".repeat(64)}}]),false);
+ assert.equal(data.claim_support_status,"NOT_REQUESTED");assert.equal(data.usable_for_supported_claim,false);
+});
