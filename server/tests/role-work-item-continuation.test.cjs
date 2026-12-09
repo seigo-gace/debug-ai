@@ -540,6 +540,7 @@ test("graph candidate operations are admitted as source scope without treating p
  const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"isolated_candidate_change",value:{operations:[{type:"create",path:"a.js",content:"module.exports=()=>1;"}]}},{kind:"deterministic_sandbox_check",name:"sandbox:test",check_type:"UNIT",configured:true,executed:true,timed_out:false,exit_code:0,status:"PASS"}]);
  const ids=records.map(r=>r.evidence_id),views=records.map(({integrity,...r})=>r);
  const user=JSON.stringify({task:{original_system:"Review",original_user:JSON.stringify({verification_evidence:views}),continuation_instruction:"Continue",completed_tool_observations:[],registered_tool_evidence:[]},registered_evidence:views,registered_evidence_ids:ids});
- const invoke=makeReviewerContinuationInvoke(async()=>{assert.fail("mechanical receipt should not invoke model");},ids,records);
- const out=await invoke({system:"Review",user},{previousProgress:{}});assert.equal(out.status,"CONTINUE");assert.equal(out.progress.completed_claims[0].type,"FACT");assert.deepEqual(out.progress.evidence_refs,[ids[1]]);
+ let calls=0;const invoke=makeReviewerContinuationInvoke(async p=>{calls++;assert.equal(p.reviewSourceScope,true);assert.match(p.system,/SOURCE_SCOPE_OBSERVATION_BOUNDARY/);return {status:"COMPLETE",result:{verdict:"UNKNOWN",decision:"DONE",claims:[{type:"INFERENCE",statement:"The declared function returns 1",evidence_refs:[ids[0]]}]}};},ids,records);
+ const first=await invoke({system:"Review",user},{previousProgress:{}});assert.equal(first.status,"CONTINUE");assert.equal(first.progress.completed_claims[0].type,"INFERENCE");
+ const out=await invoke({system:"Review",user},{previousProgress:first.progress});assert.equal(out.status,"CONTINUE");assert.ok(out.progress.completed_claims.some(c=>c.type==="FACT"&&c.evidence_refs.includes(ids[1])));assert.equal(calls,1);
 });

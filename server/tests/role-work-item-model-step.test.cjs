@@ -189,9 +189,10 @@ test("mixed admitted verification records and tool results survive context refus
  const invoke=makeReviewerContinuationInvoke(async p=>{
   calls++;const u=JSON.parse(p.user);
   if(calls===1){assert.match(p.system,/OUTPUT_LIMIT_RECOVERY/);throw capacity();}
-  const context=u.tool_observation_context;assert.deepEqual(context.registered_tool_evidence_refs,[ids[1]]);
-  assert.deepEqual(context.completed_tool_observations[0].results[0].result,{registered_evidence_ref:ids[1]});
-  assert.deepEqual(context.completed_tool_observations[0].results[1].result,error);
+  const context=u.tool_observation_context;
+  if(p.system.includes("REVIEW_SYNTHESIS:")){assert.deepEqual(context.registered_tool_evidence_refs,[ids[1]]);assert.deepEqual(context.completed_tool_observations[0].results[0].result,{registered_evidence_ref:ids[1]});assert.deepEqual(context.completed_tool_observations[0].results[1].result,error);}
+  else if(u.registered_evidence_ids?.includes(ids[1])){assert.deepEqual(context.registered_tool_evidence_refs,[ids[1]]);assert.equal(context.completed_tool_observations[0].results.length,1);assert.deepEqual(context.completed_tool_observations[0].results[0].result,{registered_evidence_ref:ids[1]});}
+  else assert.equal(context,undefined);
   if(p.system.includes("REVIEW_SCOPE_PAGE:")){const e=u.verification_evidence[0];assert.equal(e.parent_evidence_id,ids[1]);assert.equal(e.parent_digest,tool.integrity.result_sha256);if(!pageRetries++)throw limit();pages.push(e);return{status:"COMPLETE",result:{verdict:"UNKNOWN",decision:"DONE",claims:[{type:"FACT",statement:"Inspected tool page "+e.range.offset_chars,evidence_refs:[ids[1]]}]}};}
   if(p.system.includes("REVIEW_RECORD_SYNTHESIS"))return{status:"COMPLETE",result:{verdict:"UNKNOWN",decision:"DONE",claims:[]}};
   if(p.system.includes("REVIEW_SYNTHESIS:")){assert.equal(u.scope_results.length,2);return{status:"COMPLETE",result:{verdict:"FAIL",decision:"DONE",claims:[]}};}
