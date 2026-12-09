@@ -24,3 +24,25 @@ test("candidate review requires a concrete control-flow trace for positive and n
  const p=compileInvocation("local_reviewer",{extraSystem:"REVIEW_PHASE=ISOLATED_CANDIDATE\nReview the verified candidate."}).system;
  assert.match(p,/including a positive verdict/);assert.match(p,/first return or throw/);assert.match(p,/maximum permitted iterations or calls from those actually reached/);assert.match(p,/unproved paths UNKNOWN/);
 });
+
+test("trusted development candidate phase uses requirements and caller contract without requiring an unrelated diagnosis",()=>{
+ const {compileInvocation}=require("../control/invocation-compiler.js");
+ const normal=compileInvocation("patch_engineer",{task:"CANDIDATE_PHASE=DEVELOPMENT_PLAN\ncreate source",extraSystem:"Generate candidate."});
+ assert.match(normal.system,/approved diagnosis/);
+ assert.match(normal.system,/If diagnosis is not confirmed/);
+ const actual=compileInvocation("patch_engineer",{task:"Create new source",extraSystem:"CANDIDATE_PHASE=DEVELOPMENT_PLAN\nGenerate candidate."});
+ assert.match(actual.system,/without inventing a defect diagnosis/);
+ assert.match(actual.system,/create an absent target/);
+ assert.doesNotMatch(actual.system,/If diagnosis is not confirmed|root_cause_uncertain/);
+ assert.match(actual.system,/WRITE_SCOPE=CANDIDATE_ONLY/);
+ assert.match(actual.system,/patch.apply/);
+});
+test("trusted isolated refix phase uses actual failure without requiring application of the rejected candidate",()=>{
+ const {compileInvocation}=require("../control/invocation-compiler.js");
+ const out=compileInvocation("patch_engineer",{task:"Correct isolated candidate",extraSystem:"CANDIDATE_PHASE=ISOLATED_REFIX\nDebug actual failure."});
+ assert.match(out.system,/actual executed candidate-bound failed checks/);
+ assert.match(out.system,/pinned original source/);
+ assert.match(out.system,/test oracle/);
+ assert.doesNotMatch(out.system,/If diagnosis is not confirmed/);
+ assert.match(out.system,/No application, publication, deployment/);
+});
