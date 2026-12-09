@@ -913,3 +913,16 @@ test("assigned design investigation reads its actual named source before inferen
   assert.deepEqual(out.validated_output,answer);
  }finally{f.cleanup();}
 });
+
+test("Researcher receives safe acquisition rejection details, not a fake source",async()=>{
+ const f=fixture();try{
+ const error=Object.assign(Error("HTTP 400"),{code:"EVIDENCE_SEARCH_HTTP",meta:{status:400,code:"COUNTER_ROLE_REQUIRED_BY_DESIGN",request_id:"debugai_12345678-1234-1234-1234-123456789abc",body:"PRIVATE_RAW_RESPONSE"}});
+ const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace}),evidenceSearch:{search:async()=>{throw error;}}});
+ let calls=0;const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(role,opts)=>{calls++;if(calls===1)return {content:JSON.stringify({tool_requests:[{tool:"authority.search",arguments:{query:"official version"},reason:"verify version"}]})};
+ assert.match(opts.user,/COUNTER_ROLE_REQUIRED_BY_DESIGN/);assert.match(opts.user,/http_status/);assert.doesNotMatch(opts.user,/PRIVATE_RAW_RESPONSE/);
+ return {content:JSON.stringify({research_status:"INSUFFICIENT_EVIDENCE",answer:"UNKNOWN",evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null})};}};
+ const out=await runRoleWithReadOnlyTools({aiCore,role:"researcher",user:"Research official source",toolRuntime:runtime,strictEvidenceRefs:true});
+ assert.equal(out.validated_output.research_status,"INSUFFICIENT_EVIDENCE");
+ assert.equal(out.tool_loop.total_calls,1);assert.deepEqual(out.tool_loop.evidence_ids,[]);
+ }finally{f.cleanup();}
+});

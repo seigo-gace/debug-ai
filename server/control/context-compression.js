@@ -69,7 +69,7 @@ function compactHistoricalResult(entry){
       ...(entry.tool==="source.read"&&typeof result.data?.path==="string"&&typeof result.data?.content==="string"&&typeof result.data?.truncated==="boolean"?{source_rehydrate:{tool:"source.read",arguments:{path:result.data.path,offset_chars:result.data.offset_chars??0,max_chars:2400},expected_sha256:result.data.sha256}}:{})
     });
   }
-  return Object.freeze({round:entry.round,tool:entry.tool,status:"ERROR",error_code:String(result.error_code||"TOOL_ERROR").slice(0,80)});
+  return Object.freeze({round:entry.round,tool:entry.tool,status:"ERROR",error_code:String(result.error_code||"TOOL_ERROR").slice(0,80),...(result.acquisition_diagnostic?{acquisition_diagnostic:result.acquisition_diagnostic}:{})});
 }
 function assertRecentFull(recentFull){
   if(!Number.isInteger(recentFull)||recentFull<1)throw new Error("CONTEXT_RECENT_TOOL_RESULTS_INVALID");

@@ -82,3 +82,16 @@ test('analysis still hard-fails on Evidence Search auth/schema/runtime errors',a
  await assert.rejects(()=>adapter.search({query:'test runner',topics:['original requirement'],conditions,preplanned_queries}),error=>{assert.equal(error.code,'EVIDENCE_SEARCH_NOT_FINAL');assert.equal(error.meta.quality_diagnostic.score_bp,6475);assert.deepEqual(error.meta.quality_diagnostic.blocking_reasons,['NO_EVIDENCE_CANDIDATE']);assert.equal(error.meta.quality_diagnostic.initial_minimum_bp,8000);assert.deepEqual(error.meta.quality_diagnostic.criterion_scores,{accuracy:750});return true});
  assert.deepEqual(request.conditions,conditions);assert.deepEqual(request.preplanned_queries,preplanned_queries);assert.deepEqual(request.paid_search,{enabled:false});assert.equal(request.context,'original requirement');
  });
+
+test("Evidence Search locally rejects a missing counter query without dispatch or silent plan change",async()=>{
+ const {createEvidenceSearchAdapter,acquisitionErrorDiagnostic}=require("../adapters/evidence-search.js");
+ let dispatched=0;const adapter=createEvidenceSearchAdapter({baseUrl:"https://example.invalid",internalCredential:"x".repeat(32),fetchImpl:async()=>{dispatched++;throw Error("unexpected dispatch");}});
+ await assert.rejects(()=>adapter.search({query:"official version",preplanned_queries:[{claim_id:"c1",role:"OFFICIAL",text:"official version"}]}),e=>{assert.deepEqual(acquisitionErrorDiagnostic(e),{upstream_code:"COUNTER_ROLE_REQUIRED_BY_DESIGN"});return true;});
+ await assert.rejects(()=>adapter.search({query:"official version",conditions:[{class:"OPTIONAL",field:"text",operator:"CONTAINS",expected_value:"version"}]}),/CORE condition required/);
+ assert.equal(dispatched,0);
+});
+test("Evidence Search HTTP failure retains status, safe upstream code and request identity without raw body",async()=>{
+ const {createEvidenceSearchAdapter,acquisitionErrorDiagnostic}=require("../adapters/evidence-search.js");
+ let request;const adapter=createEvidenceSearchAdapter({baseUrl:"https://example.invalid",internalCredential:"x".repeat(32),fetchImpl:async(_,opts)=>{request=JSON.parse(opts.body);return {ok:false,status:400,text:async()=>JSON.stringify({code:"COUNTER_ROLE_REQUIRED_BY_DESIGN",message:"PRIVATE_RAW_RESPONSE"})};}});
+ await assert.rejects(()=>adapter.search({query:"official version"}),e=>{const diagnostic=acquisitionErrorDiagnostic(e);assert.deepEqual(diagnostic,{http_status:400,upstream_code:"COUNTER_ROLE_REQUIRED_BY_DESIGN",request_id:request.request_id});assert.doesNotMatch(JSON.stringify(diagnostic),/PRIVATE_RAW_RESPONSE/);return true;});
+});
