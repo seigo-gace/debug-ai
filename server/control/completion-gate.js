@@ -101,6 +101,14 @@ function evaluatePlanningCompletion({capability,deliverable,reviews,allTasksObse
   const candidate=deliverable?.candidate,artifact=deliverable?.deliverable_ref,request=deliverable?.request_ref;
   const fields=require("../command-module/index.js").PLANNING_DELIVERABLE_FIELDS[capability];
   const cited=r=>new Set((r.claims||[]).filter(c=>["FACT","INFERENCE"].includes(c.type)).flatMap(c=>c.evidence_refs||[]));
+  // Section coverage is an independent assessment binding, not a substitute
+  // for semantic review. The exact section key must have a substantive
+  // comparison claim citing both immutable artifacts, rather than a single
+  // blanket PASS. Use the existing canonical reviewer claims schema.
+  const coverage=Object.fromEntries((fields||[]).map(field=>[field,Array.isArray(reviews)&&reviews.some(r=>Array.isArray(r.claims)&&r.claims.some(c=>{
+    const prefix="SECTION "+field+":";
+    return c.type==="INFERENCE"&&typeof c.statement==="string"&&c.statement.startsWith(prefix)&&c.statement.slice(prefix.length).trim().length>0&&Array.isArray(c.evidence_refs)&&c.evidence_refs.includes(artifact)&&c.evidence_refs.includes(request);
+  }))]));
   const checks={
     capability_bound:["design","planning"].includes(capability)&&deliverable?.capability===capability,
     repository_bound:nonEmptyString(repositoryRevision)&&deliverable?.repository_revision===repositoryRevision,
@@ -108,10 +116,11 @@ function evaluatePlanningCompletion({capability,deliverable,reviews,allTasksObse
     original_requirement_bound:nonEmptyString(artifact)&&nonEmptyString(request)&&artifact!==request,
     all_tasks_observed:allTasksObserved===true,
     evidence_sufficient:evidenceGap===false&&Array.isArray(candidate?.evidence_refs)&&candidate.evidence_refs.some(id=>id!==request),
+    independent_section_coverage:Array.isArray(fields)&&fields.every(field=>coverage[field]===true),
     independent_review_pass:Array.isArray(reviews)&&reviews.length>0&&reviews.every(r=>r?.verdict==="PASS"&&r.decision==="DONE"&&Array.isArray(r.claims)&&r.claims.length>0&&!r.claims.some(c=>c.type==="UNKNOWN")&&cited(r).has(artifact)&&cited(r).has(request)),
     no_mutation:patchApplied===false
   };
   const failed=Object.keys(checks).filter(k=>!checks[k]);
-  return Object.freeze({schema:"debugai.planning-completion/v1",capability,complete:failed.length===0,checks:Object.freeze(checks),failed_requirements:Object.freeze(failed)});
+  return Object.freeze({schema:"debugai.planning-completion/v1",capability,complete:failed.length===0,checks:Object.freeze(checks),section_review_coverage:Object.freeze(coverage),failed_requirements:Object.freeze(failed)});
 }
 module.exports={evaluatePlanningCompletion,REQUIRED_TRUE,reviewVerdict,completionChecksPass,completionGatesPass,buildCompletionGateInput,evaluateCompletionGate,assertCompletionGate,developmentGraphCandidateObserved};
