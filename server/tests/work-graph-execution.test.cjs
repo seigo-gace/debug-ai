@@ -227,3 +227,31 @@ test("execution rejects malformed or cyclic recovered graphs before any effects"
   assert.deepEqual(effects,[]);
  }
 });
+
+test("long pinned recovery shares existing slots and does not delay independent delivery",async()=>{
+ const graph=[task("review"),task("independent"),task("next",["independent"]),task("after",["review"])],records=new Map(),events=[];
+ let releaseRecovery;const waiting=new Promise(r=>releaseRecovery=r);
+ const f=fixture(graph,async t=>{events.push(t.task_id);return t.task_id;},records);
+ records.set("review",{status:"DISPATCHED",binding:f.bindingFor(graph[0],[])});
+ let recoveryCalls=0;
+ const pending=executeWorkGraph({...f,resourceFor:t=>t.task_id==="review"?"qwen38":"mimo9b",recover:async(t,deps,old)=>{
+  recoveryCalls++;events.push("recover:"+t.task_id);assert.equal(old.status,"DISPATCHED");await waiting;return {verdict:"PASS"};
+ }});
+ for(let i=0;i<100&&!events.includes("next");i++)await new Promise(setImmediate);
+ const overlapped=events.includes("next"),earlyDependent=events.includes("after");
+ releaseRecovery();const result=await pending;
+ assert.equal(overlapped,true,"independent work was serialized behind recovery");
+ assert.equal(earlyDependent,false);assert.equal(recoveryCalls,1);
+ assert.deepEqual(events,["recover:review","independent","next","after"]);
+ assert.ok(result.every(r=>r.status==="RESULT"));
+});
+test("unresolved pinned recovery keeps its original receipt and consumes only one slot",async()=>{
+ const graph=[task("pending"),task("independent"),task("dependent",["pending"])],records=new Map(),events=[];
+ const f=fixture(graph,async t=>{events.push(t.task_id);return 1;},records);
+ const receipt={status:"DISPATCHED",binding:f.bindingFor(graph[0],[])};
+ records.set("pending",receipt);let recoveries=0;
+ const result=await executeWorkGraph({...f,concurrency:1,recover:async()=>{recoveries++;events.push("recover");return null;}});
+ assert.deepEqual(events,["recover","independent"]);assert.equal(recoveries,1);
+ assert.deepEqual(records.get("pending"),receipt);
+ assert.deepEqual(result.map(r=>r.status),["DISPATCHED","RESULT","DEPENDENCY_PENDING"]);
+});

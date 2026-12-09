@@ -86,29 +86,32 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
       }
     }
   }
-  // Restoring is not just startup work: settling a prerequisite may reveal
-  // a saved downstream effect. Load and authenticate it before any dispatch.
-  // Only recovered pre-existing effects qualify for the recovery port.
+  // Restore newly visible records before admitting either a fresh operation
+  // or a recovery. A model-backed recovery occupies a normal graph slot; it
+  // must not hold the entire scheduler while independent work is runnable.
   async function settleKnown(){
-    let changed=true;
-    while(changed){
-      changed=await restoreReady();
-      await reconcileKnown();
-      changed=(await restoreReady())||changed;
-      if(typeof recover!=="function")continue;
-      for(const task of graph){
-        const old=records.get(task.task_id);
-        if(!restored.has(task.task_id)||recoveryAttempted.has(task.task_id)||!old||
-           !["FAILED","DISPATCHED"].includes(old.status)||!ready(task))continue;
-        recoveryAttempted.add(task.task_id);
-        const deps=depsOf(task),observation=await recover(task,deps,old);
-        if(observation!==null&&observation!==undefined){
-          await persist(task,{status:"RESULT",binding:old.binding,observation});changed=true;
-        }
-      }
-    }
+    await restoreReady();
+    await reconcileKnown();
+    await restoreReady();
+  }
+  function recoverable(task){
+    const old=records.get(task.task_id);
+    return typeof recover==="function"&&restored.has(task.task_id)&&
+      !recoveryAttempted.has(task.task_id)&&old&&
+      ["FAILED","DISPATCHED"].includes(old.status)&&ready(task);
   }
   let fatal=null;
+  function startRecovery(task){
+    const old=records.get(task.task_id),dependencies=depsOf(task);
+    recoveryAttempted.add(task.task_id);
+    const job=(async()=>{
+      if(old.binding!==bindingFor(task,dependencies))throw Error("WORK_GRAPH_RESTORE_BINDING_MISMATCH");
+      const observation=await recover(task,dependencies,old);
+      if(observation!==null&&observation!==undefined)
+        await persist(task,{status:"RESULT",binding:old.binding,observation});
+    })().catch(error=>{fatal??=error;}).finally(()=>{active.delete(task.task_id);activeResources.delete(task.task_id);});
+    active.set(task.task_id,job);activeResources.set(task.task_id,resources.get(task.task_id));
+  }
   function start(task){
     const dependencies=depsOf(task),binding=bindingFor(task,dependencies);
     const job=(async()=>{
@@ -129,14 +132,18 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
     if(!fatal){
       try{
         await settleKnown();
-        const eligible=graph.filter(task=>!records.has(task.task_id)&&!active.has(task.task_id)&&ready(task));
+        const eligible=graph.filter(task=>!active.has(task.task_id)&&ready(task)&&(!records.has(task.task_id)||recoverable(task)));
+        // Existing pinned recovery admission precedes a fresh dispatch when
+        // both are ready. Thereafter resource-aware selection remains shared.
+        eligible.sort((a,b)=>Number(Boolean(recoverable(b)))-Number(Boolean(recoverable(a))));
         while(!fatal&&eligible.length&&active.size<concurrency){
           // Prefer a free model lane (or deterministic work) over another queued
           // task for a busy lane. If no alternative is ready, use the free graph
           // capacity and let the existing physical Gate serialize inference.
           const busy=new Set([...activeResources.values()].filter(v=>v!==null));
           const free=eligible.findIndex(task=>!busy.has(resources.get(task.task_id)));
-          const [task]=eligible.splice(free<0?0:free,1);start(task);
+          const [task]=eligible.splice(free<0?0:free,1);
+          if(recoverable(task))startRecovery(task);else start(task);
         }
       }catch(error){
         // Preserve the first failure, but settle already admitted operations
