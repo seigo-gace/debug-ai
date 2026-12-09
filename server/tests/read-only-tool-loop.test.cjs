@@ -865,3 +865,13 @@ test("R2 factors common observation metadata without dropping any selected sourc
  assert.equal(calls,2);assert.equal(out.tool_loop.total_calls,1);assert.deepEqual(observed.conditions,conditions);assert.equal(out.validated_output.research_status,"INSUFFICIENT_EVIDENCE");
  }finally{f.cleanup();}
  });
+
+ test("personal Researcher uses structured acquisition after a blocking discovery gap",async()=>{
+ const f=fixture();try{
+ let observed;const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace}),evidenceSearch:{search:async x=>{observed=x;return [{source_ref:"official",excerpt:"observed"}];}}});
+ const conditions=[{class:"CORE",field:"text",operator:"CONTAINS",expected_value:"version"}];
+ let calls=0;const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(role,opts)=>{calls++;if(calls===1){assert.equal(opts.outputEnvelope,require("../control/invocation-compiler.js").SCOUT_ACQUIRE_ENVELOPE);assert.match(opts.system,/EXTERNAL_QUALITY_GAP/);return {content:JSON.stringify({tool_requests:[{tool:"authority.search",arguments:{query:"official version",topics:["original request"],conditions},reason:"verify missing version"}]})};}return {content:JSON.stringify({research_status:"INSUFFICIENT_EVIDENCE",answer:"UNKNOWN",evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null})};}};
+ const out=await runRoleWithReadOnlyTools({aiCore,role:"researcher",user:JSON.stringify({task:"Research official version",evidence_gap:true,official_quality_diagnostic:{status:"REJECTED_BLOCKING",blocking_reasons:["NO_EVIDENCE_CANDIDATE"],score_bp:1750}}),toolRuntime:runtime,strictEvidenceRefs:true});
+ assert.equal(calls,2);assert.equal(out.tool_loop.total_calls,1);assert.deepEqual(observed.conditions,conditions);assert.equal(out.validated_output.research_status,"INSUFFICIENT_EVIDENCE");
+ }finally{f.cleanup();}
+ });
