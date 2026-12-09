@@ -1,0 +1,58 @@
+"use strict";
+// Isolated real-model measurement of a saved R4 capacity refusal.
+// Never modifies the original Run or calls source acquisition tools.
+const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict");
+const {decodeEnvelope}=require("../orchestrator/durable-primitives.js");
+const {contentHash}=require("../orchestrator/durable-contracts.js");
+const {loadDurableWorkflowStage}=require("../server/control/durable-workflow-stage.js");
+const {loadDurableAnalysisInput,assertExecutionRouteBinding}=require("../server/control/durable-workflow-input.js");
+const {assertCheckpointIntegrity}=require("../orchestrator/role-checkpoint.js");
+const {assertConsumable}=require("../orchestrator/role-result.js");
+const {assertToolResultIntegrity}=require("../server/control/read-only-tool-runtime.js");
+const {collectEvidenceIds,mergeEvidenceIds}=require("../server/control/tool-loop.js");
+const {validateEvidenceRecords}=require("../server/control/role-work-item-evidence.js");
+const {evidencePromptView,canonicalToolEvidence,dapHintProtocol}=require("../server/workflow.js");
+const {createPersonalReviewerBenchmarkAdapter}=require("../server/control/local-reviewer-benchmark.js");
+const {makeResearcherContinuationInvoke}=require("../server/control/role-work-item/adapters/researcher-work-item-adapter.js");
+const {getRoleModule}=require("../server/role-modules/index.js");
+const {personalRoleModelForPlan,executionModelForRole}=require("../server/roles.js");
+function find(dir,name){const found=[];for(const e of fs.readdirSync(dir,{withFileTypes:true})){const p=path.join(dir,e.name);if(e.isSymbolicLink())continue;if(e.isDirectory())found.push(...find(p,name));else if(e.name===name)found.push(p);}return found;}
+async function main(){
+ const [old,out,head]=process.argv.slice(2),runId="run_mxgfbuxu_f543e5d844";
+ assert.ok(/^[a-f0-9]{40}$/.test(head));
+ const states=find(old,runId+".json").filter(p=>path.basename(path.dirname(p))==="run-state-v2");assert.equal(states.length,1);
+ const root=fs.realpathSync(path.resolve(path.dirname(states[0]),"../.."));
+ const read=(ref,opts={})=>{const p=fs.realpathSync(path.resolve(root,ref));assert.ok(p.startsWith(root+path.sep));return decodeEnvelope(fs.readFileSync(p),{expectedSchema:opts.expectedSchema??null});};
+ const authority={readDurableRecord:read};
+ const state=decodeEnvelope(fs.readFileSync(states[0]));assert.equal(state.generation,32);assert.equal(state.job_status,"BLOCKED");
+ const manifest=read("durable/execution-manifest/"+state.execution_ref.manifest_id+".json"),refs=manifest.workflow_input_refs;
+ const input=loadDurableAnalysisInput({authority,recordPath:refs.analysis_input});assert.equal(input.record.run_id,runId);assert.equal(input.payload.execution_profile,"PERSONAL_DEVELOPMENT");
+ const ctx=loadDurableWorkflowStage({authority,recordPath:refs.research_context,expectedKey:"research_context"}).payload;
+ const rr=Object.values(manifest.role_execution_refs).filter(r=>r.role==="researcher");assert.equal(rr.length,1);
+ const cp=read(rr[0].latest_checkpoint_ref,{expectedSchema:"role-checkpoint/v1"});assertCheckpointIntegrity(cp);
+ const d=read(cp.work_result_refs["researcher.D"],{expectedSchema:"role-result/v1"});assertConsumable({roleResult:d});assert.equal(d.run_id,runId);assert.equal(d.input_binding_digest,rr[0].input_binding_digest);
+ const original={task:input.payload.raw_request,failure:input.payload.failure,dap_hint:ctx.dap_hint||null,...(d.payload.A||{}),...(d.payload.B||{}),...(d.payload.C||{})};
+ const key="role_limit_2620e62f91c68e02c36085c77eb89a8a7606d082",stage=loadDurableWorkflowStage({authority,recordPath:refs[key],expectedKey:key}).payload;
+ assert.equal(stage.binding.slice(0,40),key.slice(11));assert.equal(stage.reason,"CONTEXT_LIMIT");
+ const observations=stage.state.observations,tools=observations.flatMap(o=>o.results.map(i=>i.result));assert.equal(tools.length,6);
+ for(const r of tools){assert.equal(r.status,"OK");assertToolResultIntegrity(r);}
+ assert.equal(tools.filter(r=>r.tool==="authority.github.read").length,3);assert.equal(tools.filter(r=>r.tool==="source.verify").length,3);
+ const records=validateEvidenceRecords([...(ctx.local_records||[]),...(ctx.knowledge_records||[]),...(ctx.official_records||[])]);
+ const registeredToolEvidence=canonicalToolEvidence(ctx.scout_tool_evidence||[]),base=ctx.research_base||[];
+ const ids=mergeEvidenceIds(base,collectEvidenceIds(observations));
+ const system=["Researcher. Select decisive evidence. Return JSON only with exactly these top-level keys: research_status, answer, evidence_refs, rejected_source_refs, contradictions, bound_version. research_status must be SUPPORTED, CONTRADICTORY_EVIDENCE, or INSUFFICIENT_EVIDENCE. Keep answer concise without truncating decisive findings; use at most 3 focused items per array, and cite registered evidence IDs for supported conclusions. Keep contradictions and evidence gaps explicit. Use only registered evidence IDs. If evidence_gap is true, do not treat official evidence as confirmed; local evidence remains available and must be evaluated on its own merits.",dapHintProtocol(ctx.dap_hint||null)].filter(Boolean).join("\n");
+ const aiCore=createPersonalReviewerBenchmarkAdapter();assertExecutionRouteBinding(input.payload,aiCore.local_role_route_binding);
+ const executionModel=personalRoleModelForPlan("researcher",input.payload.execution_profile,input.payload.command_plan?.candidate),preferred=executionModelForRole("researcher",input.payload.execution_profile);
+ const route={executionModel,...(executionModel!==preferred?{personalModelOverride:executionModel}:{})};
+ const packet={task:{original_system:system,original_user:JSON.stringify(original),completed_tool_observations:observations,registered_tool_evidence:registeredToolEvidence},registered_evidence:evidencePromptView(records)};
+ const hashes=tools.map(r=>r.integrity.result_sha256),binding=contentHash({role:"researcher",system,user:packet.task.original_user,baseEvidenceIds:base,registeredEvidence:[...records,...registeredToolEvidence],route,thinkingOverride:null});
+ const info={authority:"SAVED_EVIDENCE_REAL_MODEL_MEASUREMENT_ONLY",head,runId,stage_key:key,original_input_digest:input.record.payload_digest,original_role_binding_match:binding===stage.binding,source_ids:tools.map(r=>r.evidence_id),source_hashes:hashes,model:executionModel};
+ fs.writeFileSync(path.join(out,"measurement-input.json"),JSON.stringify(info)+"\n",{flag:"wx",mode:0o600});
+ let calls=0;const started=Date.now();
+ const invoke=makeResearcherContinuationInvoke(async prompt=>{calls++;const result=await getRoleModule("researcher").execution.invokeDirect({aiCore,...route,...prompt});return JSON.parse(result.content);},ids);
+ let progress={},result;do{result=await invoke({system:"Existing Researcher continuation",user:JSON.stringify(packet)},{previousProgress:progress});progress=result.progress||{};fs.writeFileSync(path.join(out,"measurement-progress.json"),JSON.stringify({calls,status:result.status,progress})+"\n",{mode:0o600});}while(result.status==="CONTINUE");
+ const report={...info,calls,duration_ms:Date.now()-started,status:result.status,result:result.result||null,reason:result.reason||null};
+ fs.writeFileSync(path.join(out,"measurement-result.json"),JSON.stringify(report)+"\n",{flag:"wx",mode:0o600});
+ process.stdout.write(JSON.stringify({status:result.status,calls,duration_ms:report.duration_ms,research_status:result.result?.research_status||null,evidence_refs:result.result?.evidence_refs||[],source_reacquisition_count:0})+"\n");
+}
+main().catch(e=>{process.stderr.write(JSON.stringify({code:String(e.code||e.message||"FAILED").split(":")[0],http_status:e.meta?.status??null,upstream_reported_code:e.meta?.upstream_reported_code??null,token_budget:e.meta?.upstream_token_budget??null})+"\n");process.exitCode=1;});
