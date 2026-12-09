@@ -751,7 +751,25 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     // sibling result on resume; never replay an unresolved execution effect.
     const graphVerification=new Map();
     const recoveredVerification=general?graph.filter(t=>t.kind==="verification").map(load).filter(Boolean):[];
-    const results=await executeWorkGraph({graph,load,save,bindingFor,concurrency:2,dispatch:async(task,deps)=>{
+    // A crash can leave one verification task DISPATCHED while its sibling
+    // has durably stored the shared full-inventory verification receipt.
+    // Reconcile only that exact candidate chain; never rerun a lost effect.
+    const reconcileGraphVerification=general?async(task)=>{
+      if(task.kind!=="verification")return null;
+      const ancestors=new Map();
+      function collect(id){if(ancestors.has(id))return;const n=graph.find(x=>x.task_id===id),r=n&&load(n);if(r?.status!=="RESULT")return;ancestors.set(id,r.observation);for(const p of n.depends_on)collect(p);}
+      for(const id of task.depends_on)collect(id);
+      const original=[...ancestors.values()].find(x=>x.result?.candidate_id&&x.result?.candidate_hash&&!x.result?.verification)?.result;
+      if(!original)return null;
+      const sibling=graph.filter(n=>n.kind==="verification"&&n.task_id!==task.task_id).map(load).find(r=>r?.status==="RESULT"&&r.observation?.result?.initial_candidate_id===original.candidate_id&&r.observation?.result?.initial_candidate_hash===original.candidate_hash);
+      if(!sibling)return null;
+      const observed=sibling.observation,result=observed.result,final=patchService.load(result.candidate_id),initial=patchService.load(original.candidate_id);
+      if(final.candidate_hash!==result.candidate_hash||initial.candidate_hash!==original.candidate_hash||final.repo!==targetRepo||initial.repo!==targetRepo||final.requirement_binding?.payload?.run_id!==runId||initial.requirement_binding?.payload?.run_id!==runId||!Array.isArray(result.verification?.checks)||result.verification.checks.some(c=>c.patch_candidate_id!==final.id||c.patch_candidate_hash!==final.candidate_hash))throw Error("GRAPH_CANDIDATE_BINDING_MISMATCH");
+      for(const rec of observed.records||[])require("./control/evidence-registry.js").assertEvidenceRecord(rec);
+      assertRevision();
+      return {...observed,evidence_refs:mergeEvidenceIds(...[...ancestors.values()].map(x=>x.evidence_refs),observed.evidence_refs)};
+    }:null;
+    const results=await executeWorkGraph({graph,load,save,bindingFor,concurrency:2,reconcile:reconcileGraphVerification,dispatch:async(task,deps)=>{
       assertRevision();
       const assignedScout=capability&&task.kind==="research"&&task.role==="code_scout";
       const initial=initialInvestigationEvidence(targetRepo,{request:[task.paths.join(" "),task.deliverable,...(assignedScout?[]:[input.rawRequest])].join("\n"),preferNamedSource:true,...(general&&task.kind==="candidate"?{candidatePaths:task.paths}:{})});

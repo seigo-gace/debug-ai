@@ -123,3 +123,20 @@ test("explicit planning graph accepts necessary reads, deliverable and independe
  assert.equal(supportsPlanningGraph(p(graph)),true);assert.equal(supportsReadOnlyGraph(p(graph)),false);assert.equal(supportsDevelopmentGraph(p(graph)),false);
  for(const g of [[graph[0],{...graph[1],depends_on:[]},graph[2]],[graph[0],graph[1],{...graph[2],depends_on:["read"]}],[...graph,t("write","candidate","patch_engineer")],[graph[0],graph[1]], [graph[0],graph[1],{...graph[2],depends_on:["review"]}]])assert.equal(supportsPlanningGraph(p(g)),false);
 });
+
+test("reconcile an existing exact verification receipt without re-dispatching unknown effects",async()=>{
+ const graph=[task("candidate"),task("first",["candidate"]),task("sibling",["candidate"]),task("review",["first","sibling"])],records=new Map(),calls=[];
+ const f=fixture(graph,async t=>{calls.push(t.task_id);return t.task_id;},records);
+ const candidate={status:"RESULT",binding:f.bindingFor(graph[0],[]),observation:{candidate_hash:"same"}};
+ records.set("candidate",candidate);
+ records.set("first",{status:"DISPATCHED",binding:f.bindingFor(graph[1],[candidate])});
+ const receipt={status:"RESULT",binding:f.bindingFor(graph[2],[candidate]),observation:{candidate_hash:"same",checks:["observed"]}};
+ records.set("sibling",receipt);
+ const out=await executeWorkGraph({...f,reconcile:async(t,deps)=>t.task_id==="first"&&deps[0].observation.candidate_hash===receipt.observation.candidate_hash?receipt.observation:null});
+ assert.deepEqual(calls,["review"]);assert.equal(out[1].status,"RESULT");assert.deepEqual(out[1].observation,receipt.observation);
+});
+test("no reconciled result leaves original effect unresolved without a replacement dispatch",async()=>{
+ const graph=[task("a"),task("b",["a"])],records=new Map(),calls=[],f=fixture(graph,async t=>{calls.push(t.task_id);return 1;},records);
+ records.set("a",{status:"DISPATCHED",binding:f.bindingFor(graph[0],[])});
+ const out=await executeWorkGraph({...f,reconcile:async()=>null});assert.deepEqual(calls,[]);assert.deepEqual(out.map(x=>x.status),["DISPATCHED","DEPENDENCY_PENDING"]);
+});

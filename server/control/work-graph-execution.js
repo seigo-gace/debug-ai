@@ -14,7 +14,7 @@ function taskFailureCode(error){
   const category=typeof error?.message==="string"?error.message.split(":")[0]:"";
   return category.length<=80&&(FAILURE_CATEGORY.test(category)||CANDIDATE_FAILURE_CODES.has(category))?category:"TASK_EXECUTION_FAILED";
 }
-async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency=2}){
+async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency=2,reconcile=null}){
   if(!Array.isArray(graph)||typeof load!=="function"||typeof save!=="function"||typeof dispatch!=="function"||typeof bindingFor!=="function"||!Number.isSafeInteger(concurrency)||concurrency<1)throw Error("WORK_GRAPH_PORT_INVALID");
   const byId=new Map(graph.map(t=>[t.task_id,t]));
   if(byId.size!==graph.length||graph.some(t=>t.depends_on.some(d=>!byId.has(d))))throw Error("WORK_GRAPH_INVALID");
@@ -36,6 +36,25 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
       records.set(task.task_id,saved);changed=true;
     }
   }
+  // A previously dispatched effect may be settled ONLY from a positively
+  // bound existing receipt. The owning workflow supplies that receipt;
+  // an absent result is not permission to dispatch the operation again.
+  async function reconcileKnown(){
+    if(typeof reconcile!=="function")return;
+    let changed=true;
+    while(changed){changed=false;
+      for(const task of graph){
+        const old=records.get(task.task_id);
+        if(old?.status!=="DISPATCHED"||!ready(task)||active.has(task.task_id))continue;
+        const dependencies=depsOf(task);
+        if(old.binding!==bindingFor(task,dependencies))throw Error("WORK_GRAPH_RESTORE_BINDING_MISMATCH");
+        const observation=await reconcile(task,dependencies,old);
+        if(observation===null||observation===undefined)continue;
+        await persist(task,{status:"RESULT",binding:old.binding,observation});changed=true;
+      }
+    }
+  }
+  await reconcileKnown();
   let fatal=null;
   function start(task){
     const dependencies=depsOf(task),binding=bindingFor(task,dependencies);
@@ -60,6 +79,7 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
     }
     if(!active.size)break;
     await Promise.race(active.values());
+    if(!fatal)await reconcileKnown();
   }
   if(fatal)throw fatal;
   return graph.map(task=>({task_id:task.task_id,...(records.get(task.task_id)||{status:"DEPENDENCY_PENDING"})}));
