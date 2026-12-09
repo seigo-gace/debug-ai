@@ -59,11 +59,13 @@ function scoutRecoveryInput(prompt,ids){
   if(!units.length)return null;
   return {requirement,system:w.original_system,units,binding:digest({requirement,system:w.original_system,units})};
 }
+// Use the smaller active page; this is not a cap on total evidence or output.
+const SCOUT_INITIAL_PAGE_CHARS=4500;
 function makeScoutContinuationInvoke(callModel,ids){
   return async(prompt,ctx)=>{
     const scope=scoutRecoveryInput(prompt,ids);
     if(!scope)return callModel(prompt,ctx);
-    const state=ctx.previousProgress?.scout_recovery??{binding:scope.binding,cursor:0,offset:0,findings:[],pending:[],synthesis:[],page_budget:9000};
+    const state=ctx.previousProgress?.scout_recovery??{binding:scope.binding,cursor:0,offset:0,findings:[],pending:[],synthesis:[],page_budget:SCOUT_INITIAL_PAGE_CHARS};
     if(state.binding!==scope.binding||!Number.isSafeInteger(state.cursor)||state.cursor<0||state.cursor>scope.units.length||!Number.isSafeInteger(state.offset)||state.offset<0||!Array.isArray(state.findings)||!Array.isArray(state.pending)||!Array.isArray(state.synthesis)||!Number.isSafeInteger(state.page_budget)||state.page_budget<1||state.page_budget>9000)throw new ContinuationError("SCOUT_RECOVERY_CHECKPOINT_INVALID");
     const prior=state.findings.map(v=>canonical(v,ids)),pending=state.pending.map(v=>canonical(v,ids));
     const progress=(next,remaining)=>({status:"CONTINUE",progress:{evidence_refs:ids,remaining_work:remaining,scout_recovery:next}});
@@ -99,7 +101,7 @@ function makeScoutContinuationInvoke(callModel,ids){
         }
         return {cursor,offset,pages};
       }
-      let size=state.page_budget,response,active,partitioned=false;
+      let size=Math.min(state.page_budget,SCOUT_INITIAL_PAGE_CHARS),response,active,partitioned=false;
       // A capacity refusal reduces only the active batch. Every original byte
       // will still be visited; no cap on total evidence, findings or steps.
       while(true){

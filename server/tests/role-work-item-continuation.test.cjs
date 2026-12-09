@@ -339,7 +339,7 @@ test("R2 synthesis capacity fallback incorporates every saved group using durabl
  },[]);
  let previousProgress={},out;
  for(let i=0;i<12;i++){out=await invoke(prompt,{previousProgress});if(out.status==="COMPLETE")break;previousProgress=JSON.parse(JSON.stringify(out.progress));}
- assert.equal(out.status,"COMPLETE");assert.equal(full,1);assert.equal(pages,3);assert.equal(groups.length,3);assert.deepEqual(groups.map(g=>g.start),[0,1,2]);assert.deepEqual(out.result.relevant_files,["file1.js","file2.js","file3.js"]);
+ assert.equal(out.status,"COMPLETE");assert.equal(full,1);assert.equal(pages,6);assert.equal(groups.length,2);assert.deepEqual(groups.map(g=>g.start),[0,3]);assert.deepEqual(out.result.relevant_files,Array.from({length:6},(_,i)=>`file${i+1}.js`));
 });
 test("R2 synthesis repair requires real distinct findings and preserves earlier partials",async()=>{
  const {makeScoutContinuationInvoke}=require("../control/role-work-item/adapters/code-scout-work-item-adapter.js");
@@ -367,12 +367,12 @@ test("R2 actual failure shape: saved pending findings survive narrowing a stalle
   const input=JSON.parse(p.user);calls++;
   if(!input.evidence_pages)return {status:"COMPLETE",result:finding};
   const n=input.evidence_pages.reduce((n,x)=>n+x.content.length,0);
-  if(calls===1||n>4500)return {status:"CONTINUE",progress:{completed_result:finding}};
+  if(calls===1||n>2250)return {status:"CONTINUE",progress:{completed_result:finding}};
   if(finished.length===0)assert.deepEqual(input.previous_page_findings,[finding]);
   finished.push(...input.evidence_pages);return {status:"COMPLETE",result:empty};
  },[]);
  let out=await invoke(prompt,{previousProgress:{}});assert.equal(out.progress.scout_recovery.cursor,0);assert.equal(out.progress.scout_recovery.pending.length,1);
- out=await invoke(prompt,{previousProgress:out.progress});assert.equal(out.status,"CONTINUE");assert.equal(out.progress.scout_recovery.offset,4500);assert.deepEqual(out.progress.scout_recovery.findings[0],finding);assert.equal(out.progress.scout_recovery.pending.length,0);assert.equal(calls,3,"one stalled large-page invocation then narrower range, not a duplicate expensive retry");
+ out=await invoke(prompt,{previousProgress:out.progress});assert.equal(out.status,"CONTINUE");assert.equal(out.progress.scout_recovery.offset,2250);assert.deepEqual(out.progress.scout_recovery.findings[0],finding);assert.equal(out.progress.scout_recovery.pending.length,0);assert.equal(calls,3,"one stalled large-page invocation then narrower range, not a duplicate expensive retry");
  for(let i=0;i<8&&out.status!=="COMPLETE";i++)out=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(out.progress))});
  assert.equal(out.status,"COMPLETE");assert.equal(finished.map(p=>p.content).join(""),JSON.stringify({content:"a".repeat(12000)}));assert.deepEqual(out.result,finding);
 });
@@ -422,8 +422,8 @@ test("R2 narrows a stalled multi-finding synthesis group and keeps all committed
  },[]);
  let out=await invoke(prompt,{previousProgress:{}});
  for(let i=0;i<15&&out.status==="CONTINUE";i++)out=await invoke(prompt,{previousProgress:out.progress});
- assert.equal(out.status,"COMPLETE");assert.equal(full,1);assert.equal(pages,4);assert.equal(stalled,1);
- assert.deepEqual(completed,[0,1,2,3]);assert.deepEqual(out.result.relevant_files,["file1.js","file2.js","file3.js","file4.js"]);
+ assert.equal(out.status,"COMPLETE");assert.equal(full,1);assert.equal(pages,8);assert.equal(stalled,2);
+ assert.deepEqual(completed,[0,1,2,3,4,5,6,7]);assert.deepEqual(out.result.relevant_files,Array.from({length:8},(_,i)=>`file${i+1}.js`));
 });
 
 
@@ -484,3 +484,22 @@ test("R7 scoped receipts retain observed facts without inventing case outcomes a
  assert.equal(source.progress.completed_claims.at(-1).type,"INFERENCE");
  assert.equal(source.progress.completed_claims.some(c=>c.statement.includes("ran twice")),false);
 });
+
+ test("R2 preserves prior checkpoint and examines all remaining original bytes with smaller pages",async()=>{
+ const {makeScoutContinuationInvoke}=require("../control/role-work-item/adapters/code-scout-work-item-adapter.js");
+ const empty={relevant_files:[],call_path:[],excluded_files:[],unknowns:[],contract_mismatch:null,claims:[]};
+ const finding={...empty,relevant_files:["saved.js"]};
+ const original={content:"x".repeat(17000)};
+ const prompt={system:"Continue",user:JSON.stringify({task:{original_system:"Read source",original_user:JSON.stringify({task:"Trace source",evidence:[original]}),completed_tool_observations:[],registered_tool_evidence:[]},registered_evidence:[]})};
+ const pages=[];
+ const invoke=makeScoutContinuationInvoke(async p=>{const v=JSON.parse(p.user);if(v.evidence_pages){pages.push(...v.evidence_pages);return {status:"COMPLETE",result:finding};}return {status:"COMPLETE",result:finding};},[]);
+ let out=await invoke(prompt,{previousProgress:{}});
+ const saved=out.progress.scout_recovery;
+ assert.equal(saved.offset,4500);
+ // A legacy checkpoint has already committed the first 9000 characters.
+ out=await invoke(prompt,{previousProgress:{...out.progress,scout_recovery:{...saved,offset:9000,page_budget:9000}}});
+ assert.equal(pages[1].offset_chars,9000);assert.equal(out.progress.scout_recovery.offset,13500);
+ assert.deepEqual(out.progress.scout_recovery.findings,[finding]);
+ for(let i=0;i<8&&out.status==="CONTINUE";i++)out=await invoke(prompt,{previousProgress:out.progress});
+ assert.equal(out.status,"COMPLETE");assert.equal(pages.slice(1).map(p=>p.content).join(""),JSON.stringify(original).slice(9000));assert.deepEqual(out.result,finding);
+ });
