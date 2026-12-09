@@ -212,3 +212,20 @@ test("existing acquisition envelope reaches the Researcher compiler without enab
  assert.match(x.system,/do not bypass admission/);
  assert.throws(()=>compileInvocation("patch_engineer",{outputEnvelope:SCOUT_ACQUIRE_ENVELOPE}),/INVOCATION_OUTPUT_ENVELOPE_INVALID/);
 });
+
+for(const capability of ["design","planning"]){
+ test("actual "+capability+" uses a separate local deliverable contract, not a future execution graph",async()=>{
+  const {localTaskPacket,PLANNING_DELIVERABLE_FIELDS,PERSONAL_DESIGN_DELIVERABLE_ENVELOPE,PERSONAL_PLAN_DELIVERABLE_ENVELOPE}=require("../command-module/index.js");
+  const packet=localTaskPacket({case_id:"actual_"+capability,instruction:JSON.stringify({capability,task:"Return the requested deliverable without mutation"}),context:"Actual research",evidence:[{evidence_id:"source",observation:"Observed source"}],data_class:"LOCAL_ONLY"});
+  const output={disposition:"PLAN",capability,sections:Object.fromEntries(PLANNING_DELIVERABLE_FIELDS[capability].map(k=>[k,"Observed and proposed "+k])),evidence_refs:["source"],unknowns:[]};
+  const calls=[],ai={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async(_,opts)=>{calls.push(opts);return{content:JSON.stringify(output)};}};
+  const result=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024},planningDeliverable:true});
+  assert.deepEqual(result.selected_candidate,output);
+  assert.equal(calls[0].outputEnvelope,capability==="design"?PERSONAL_DESIGN_DELIVERABLE_ENVELOPE:PERSONAL_PLAN_DELIVERABLE_ENVELOPE);
+  assert.match(calls[0].system,/not a selection or execution graph/);
+  assert.equal(calls.length,1);
+  delete output.sections[PLANNING_DELIVERABLE_FIELDS[capability][0]];
+  const rejected=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024},planningDeliverable:true});
+  assert.equal(rejected.selected_candidate,null);assert.equal(rejected.reason,"PERSONAL_PLANNING_DELIVERABLE_SECTIONS_INVALID");
+ });
+}

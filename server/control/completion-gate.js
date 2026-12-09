@@ -99,11 +99,12 @@ function developmentGraphCandidateObserved({candidate,evidenceGap,checks,reviews
 
 function evaluatePlanningCompletion({capability,deliverable,reviews,allTasksObserved,evidenceGap,repositoryRevision,patchApplied}={}){
   const candidate=deliverable?.candidate,artifact=deliverable?.deliverable_ref,request=deliverable?.request_ref;
+  const fields=require("../command-module/index.js").PLANNING_DELIVERABLE_FIELDS[capability];
   const cited=r=>new Set((r.claims||[]).filter(c=>["FACT","INFERENCE"].includes(c.type)).flatMap(c=>c.evidence_refs||[]));
   const checks={
     capability_bound:["design","planning"].includes(capability)&&deliverable?.capability===capability,
     repository_bound:nonEmptyString(repositoryRevision)&&deliverable?.repository_revision===repositoryRevision,
-    deliverable_observed:candidate?.disposition==="PLAN"&&Array.isArray(candidate.unknowns)&&candidate.unknowns.length===0&&Array.isArray(candidate.action_plan)&&candidate.action_plan.length>0&&["expected_decision","tool_selection","correction","verification","completion_criteria"].every(k=>nonEmptyString(candidate[k]))&&nonEmptyString(deliverable?.model),
+    deliverable_observed:candidate?.disposition==="PLAN"&&candidate.capability===capability&&Array.isArray(candidate.unknowns)&&candidate.unknowns.length===0&&Array.isArray(fields)&&candidate.sections&&Object.keys(candidate.sections).length===fields.length&&fields.every(k=>nonEmptyString(candidate.sections[k])&&candidate.sections[k].trim())&&nonEmptyString(deliverable?.model),
     original_requirement_bound:nonEmptyString(artifact)&&nonEmptyString(request)&&artifact!==request,
     all_tasks_observed:allTasksObserved===true,
     evidence_sufficient:evidenceGap===false&&Array.isArray(candidate?.evidence_refs)&&candidate.evidence_refs.some(id=>id!==request),
