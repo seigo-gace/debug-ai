@@ -994,3 +994,16 @@ test("Scout rejects wrong-file citation even when the actual source was read",as
  assert.deepEqual(scoutSourceIssues({...base,claims:[{type:"FACT",statement:"continuePatchEngineerWorkItem calls continueRoleWorkItem.",evidence_refs:[wrapper]}]},obs,null,null,records),[]);
  }finally{f.cleanup();}
 });
+
+test("confirmed Scout context refusal partitions without replaying the rejected model packet",async()=>{
+ const f=fixture();try{
+ const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+ const error=Object.assign(Error("context"),{code:"COMMAND_GATE_INFERENCE_HTTP",meta:{status:422,dispatch_mode:"model_gates",upstream_reported_code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT",upstream_token_budget:{context_tokens:8192,input_tokens:9383,requested_max_tokens:4096,effective_max_tokens:0}}});
+ let calls=0;const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async()=>{calls++;throw error;}};
+ const options={aiCore,role:"code_scout",user:JSON.stringify({task:"Restrict this request to a.js and b.js",initial_scope:{source_paths:["a.js","b.js"]}}),toolRuntime:runtime,requireSourceRead:true,allowWindowContinuation:true,durableHooks:{onRoundCommitted:()=>{}}};
+ let state;await assert.rejects(runRoleWithReadOnlyTools(options),e=>{assert.equal(e,error);state=e.roleContinuationState;return true;});
+ assert.equal(calls,1);assert.equal(state.total_calls,2);
+ await assert.rejects(runRoleWithReadOnlyTools({...options,continuationState:state,acquireOnlyAfterContext:true}),e=>{assert.equal(e.code,"ROLE_TOOL_WINDOW_CONTINUE");assert.equal(e.roleContinuationState.total_calls,2);return true;});
+ assert.equal(calls,1);
+ }finally{f.cleanup();}
+});

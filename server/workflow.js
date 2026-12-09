@@ -474,9 +474,9 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     // before hitting the output boundary. Never replay the original unrestricted request.
     const canResumeTools=()=>windowedReviewer&&checkpoint.payload.state&&(checkpoint.payload.state.observations?.length>0||checkpoint.payload.source_proof_issues?.length>0)&&checkpoint.payload.tool_recovery_exhausted!==true;
     while(!scoutResume&&canResumeTools()){
-      const previous=checkpoint.payload,before=previous.state,priorIds=collectEvidenceIds(before.observations);
+      const previous=checkpoint.payload,before=previous.state,priorIds=collectEvidenceIds(before.observations),contextOnly=previous.reason==="CONTEXT_LIMIT";
       const proofFeedback=previous.source_proof_issues?.length?"\nSCOUT_PROOF_RECOVERY_DATA_ONLY="+JSON.stringify(previous.source_proof_issues)+". Resolve these exact failed proof checks with admitted tools or a source-supported corrected answer. This feedback is not source evidence.":"";
-      try{return await getRoleModule(role).execution.invokeReadOnly({aiCore:adapter,...route,system:system+(role==="code_scout"?"\nSCOUT_TOOL_RECOVERY: Preserve verified source observations. Read only the still-uninspected material paths or search for missing targets, then return the complete canonical Code Scout result. Do not repeat satisfied tool requests.":"\\nREVIEW_TOOL_RECOVERY: Preserve completed observations. Request only missing decisive evidence with admitted read-only tools, then return the canonical review. Do not repeat completed review prose or already satisfied tool requests.")+proofFeedback,user:recoveryPrompt(runId,role,user),toolRuntime:observeToolCalls({toolRuntime,runId,runtimeEvidence,onEvent:logRuntime}),baseEvidenceIds,registeredEvidence,strictEvidenceRefs,continuationState:before,durableHooks:reviewerHooks,progressQualification,thinkingOverride,requireSourceRead,expectedContract,scoutProofIssues:previous.source_proof_issues??[],allowWindowContinuation:true});}
+      try{return await getRoleModule(role).execution.invokeReadOnly({aiCore:adapter,...route,system:system+(role==="code_scout"?"\nSCOUT_TOOL_RECOVERY: Preserve verified source observations. Read only the still-uninspected material paths or search for missing targets, then return the complete canonical Code Scout result. Do not repeat satisfied tool requests.":"\\nREVIEW_TOOL_RECOVERY: Preserve completed observations. Request only missing decisive evidence with admitted read-only tools, then return the canonical review. Do not repeat completed review prose or already satisfied tool requests.")+proofFeedback,user:recoveryPrompt(runId,role,user),toolRuntime:observeToolCalls({toolRuntime,runId,runtimeEvidence,onEvent:logRuntime}),baseEvidenceIds,registeredEvidence,strictEvidenceRefs,continuationState:before,durableHooks:reviewerHooks,progressQualification,thinkingOverride,requireSourceRead,expectedContract,scoutProofIssues:previous.source_proof_issues??[],allowWindowContinuation:true,acquireOnlyAfterContext:contextOnly});}
       catch(error){
         if(!isCapacityBoundary(error)&&!isWindowBoundary(error)&&!isProofBoundary(error))throw error;
         const next=error.roleContinuationState??checkpoint.payload.state;
@@ -485,7 +485,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         const priorIssues=new Set((previous.source_proof_issues??[]).map(stableStringify));
         const reduced=proof&&priorIssues.size>issues.length&&issues.every(x=>priorIssues.has(stableStringify(x)));
         const firstProof=proof&&priorIssues.size===0;
-        await persistRecovery(next,!(added||reduced||firstProof),recoveryReason(error),issues);
+        await persistRecovery(next,!(added||reduced||firstProof),contextOnly&&isWindowBoundary(error)?"CONTEXT_LIMIT":recoveryReason(error),issues);
       }
     }
     if(checkpoint.payload.reason==="SOURCE_PROOF"&&checkpoint.payload.tool_recovery_exhausted===true)throw Object.assign(Error("CODE_SCOUT_SOURCE_PROOF_REQUIRED"),{code:"CODE_SCOUT_SOURCE_PROOF_REQUIRED",meta:{role,retryable:false,source_proof_issues:checkpoint.payload.source_proof_issues}});

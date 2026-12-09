@@ -583,7 +583,7 @@ function scoutMissingSourceRequests(issues,observations,seen,remaining,tools){
   return [...new Set(issues.filter(i=>i?.reason==="MISSING_SOURCE_READ"&&typeof i.path==="string"&&i.path).map(i=>i.path))].filter(p=>!acquired.has(p)).map(path=>({tool:"source.read",arguments:{path,max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Resolve validated missing source read"})).filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))).slice(0,Math.min(3,remaining));
 }
 
-async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRuntime=null,maxToolRounds=null,maxToolCalls=null,baseEvidenceIds=[],registeredEvidence=[],strictEvidenceRefs=false,continuationState=null,durableHooks=null,progressQualification=null,thinkingOverride=null,allowWindowContinuation=false,requireSourceRead=false,expectedContract=null,scoutQuoteCorrection=null,scoutProofIssues=[],reviewCitationTarget=null}={}){
+async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRuntime=null,maxToolRounds=null,maxToolCalls=null,baseEvidenceIds=[],registeredEvidence=[],strictEvidenceRefs=false,continuationState=null,durableHooks=null,progressQualification=null,thinkingOverride=null,allowWindowContinuation=false,requireSourceRead=false,expectedContract=null,scoutQuoteCorrection=null,scoutProofIssues=[],reviewCitationTarget=null,acquireOnlyAfterContext=false}={}){
   if(!Array.isArray(scoutProofIssues)||scoutProofIssues.length&&(!requireSourceRead||role!=="code_scout"||!continuationState))throw new Error("SCOUT_PROOF_RECOVERY_BINDING_INVALID");
   if(!Array.isArray(registeredEvidence))throw new Error("ROLE_REGISTERED_EVIDENCE_INVALID");
   if(progressQualification!==null&&(typeof progressQualification!=="object"||typeof progressQualification.verify!=="function"))throw new Error("ROLE_PROGRESS_QUALIFICATION_INVALID");
@@ -616,6 +616,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   if(!Number.isInteger(rounds)||rounds<1||rounds>3)throw new Error("TOOL_ROUNDS_INVALID");
   if(!Number.isInteger(calls)||calls<1||calls>8)throw new Error("TOOL_CALL_BUDGET_INVALID");
   const windowed=allowWindowContinuation===true&&(role==="local_reviewer"||role==="code_scout"&&requireSourceRead)&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&typeof durableHooks?.onRoundCommitted==="function";
+  if(acquireOnlyAfterContext&&(!windowed||!continuationState))throw Error("ROLE_CONTEXT_ACQUISITION_BINDING_INVALID");
   const resume=normalizeContinuationState(continuationState,{allowWindowContinuation:windowed});
   // A quote-only correction may synthesize from actual preserved reads, not replay them.
   const quoteOnly=scoutQuoteCorrection!==null;
@@ -706,8 +707,17 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     if(initialRequests.length){
       parsed={tool_requests:initialRequests};
     }else{
+    // An actual 422 context refusal has already been observed by the owning
+    // workflow. Finish only the known deterministic acquisition, then hand
+    // the existing snapshot to its paged work item instead of resending the
+    // same over-capacity prompt.
+    if(acquireOnlyAfterContext){
+      const error=Object.assign(Error("ROLE_TOOL_WINDOW_CONTINUE"),{code:"ROLE_TOOL_WINDOW_CONTINUE"});
+      error.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds});
+      throw error;
+    }
     try{last=await invoke();}catch(error){
-      const smaller=contextPressureRetryUser(error,baseUser,currentUser,observations,{finalRound,used:capacityRetryUsed,sourceLean});
+      const smaller=windowed&&requireSourceRead&&isReviewContextLimit(error)?null:contextPressureRetryUser(error,baseUser,currentUser,observations,{finalRound,used:capacityRetryUsed,sourceLean});
       if(smaller===null||Date.now()>=deadlineAt){
         // A confirmed output boundary is not an unknown tool effect. Preserve
         // completed observations; never treat unfinished model text as evidence.
@@ -872,7 +882,10 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     const toolEvidenceIds=collectEvidenceIds(observations),progressState=progress.observe({evidenceIds:toolEvidenceIds,completedWorkIds:[...completedWorkIds],completedEffectIds:[...completedEffectIds],qualifiedProgressIds:[...qualifiedProgressIds]});
     const committed=continuationSnapshot({roundsCompleted:round+1,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds});
     await callHook(durableHooks,"onRoundCommitted",{role,round:round+1,progress:progressState,continuationState:committed});
-    if(progressState.stop)throw new Error(`ROLE_TOOL_NO_PROGRESS:${role}:PROGRESS_DELTA_0`);
+    if(progressState.stop){
+      if(acquireOnlyAfterContext){const error=Object.assign(Error("ROLE_TOOL_WINDOW_CONTINUE"),{code:"ROLE_TOOL_WINDOW_CONTINUE",roleContinuationState:committed});throw error;}
+      throw new Error(`ROLE_TOOL_NO_PROGRESS:${role}:PROGRESS_DELTA_0`);
+    }
     currentUser=renderObservations(baseUser,observations,{telemetry:last?.telemetry||null,contextLimitTokens:last?.control_plane?.runtime_context_tokens??aiCore?.runtime_context_tokens??null});
   }
   throw new Error(`ROLE_TOOL_LOOP_UNREACHABLE:${role}`);
