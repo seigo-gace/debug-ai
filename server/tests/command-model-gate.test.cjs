@@ -529,7 +529,8 @@ test("Researcher acquisition uses typed existing tool arguments without admittin
  const github=variants[1].properties.arguments;
  assert.equal(github.additionalProperties,false);
  assert.deepEqual(github.required,["repository","ref","path"]);
- assert.deepEqual(Object.keys(github.properties),["repository","ref","path","offset_chars","max_chars"]);
+ assert.deepEqual(Object.keys(github.properties),["repository","ref","path","offset_chars","max_chars","anchor"]);
+ assert.equal(github.properties.anchor.type,"string");
  const authority=variants[0].properties.arguments;
  assert.equal(authority.additionalProperties,false);
  assert.deepEqual(authority.required,["query"]);

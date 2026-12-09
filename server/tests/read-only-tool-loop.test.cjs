@@ -1077,3 +1077,16 @@ test("versioned Node documentation uses existing admitted original acquisition b
  assert.ok(result.tool_loop.observations.flatMap(o=>o.results).every(i=>i.result.status==="OK"&&i.result.data.version==="v24.20.0"));
  }finally{f.cleanup();}
 });
+
+test("R2 coalesces planned overlapping symbol reads without dropping later disjoint occurrences",async()=>{
+ const f=fixture();try{
+ const source="function reviewPolicy(){return 1;}\n"+"// nearby reviewPolicy\n".repeat(6)+"// unrelated padding\n".repeat(150)+"function caller(){return reviewPolicy();}\nmodule.exports={caller};\n";
+ fs.writeFileSync(path.join(f.repo,"a.js"),source);
+ const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+ const reads=[],wrapped={...runtime,execute:async x=>{if(x.tool==="source.read")reads.push(x.arguments);return runtime.execute(x);}};
+ const answer={relevant_files:["a.js"],call_path:["a.js:reviewPolicy","a.js:caller"],contract_mismatch:null,excluded_files:[],unknowns:[]};
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{assert.match(opts.user,/function reviewPolicy/);assert.match(opts.user,/function caller/);return{content:JSON.stringify(answer)};}};
+ const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:JSON.stringify({task:{task:"Trace reviewPolicy",contract:"Preserve the observed behavior."}}),toolRuntime:wrapped,requireSourceRead:true,expectedContract:"Preserve the observed behavior.",allowWindowContinuation:true,durableHooks:{onRoundCommitted:()=>{}}});
+ assert.equal(reads.length,2);assert.ok(reads[1].offset_chars>2400);assert.deepEqual(out.validated_output,answer);
+ }finally{f.cleanup();}
+});

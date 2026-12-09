@@ -547,10 +547,20 @@ function scoutExplicitSymbolRequests(user,observations,seen,remaining,tools){
     const offset=h.match_offset_chars-p.offset_chars;
     return p.path===h.path&&p.sha256===h.sha256&&offset>=0&&offset+h.symbol.length<=p.content.length&&p.content.slice(offset,offset+h.symbol.length)===h.symbol;
   }));
-  const requests=uncovered.map(h=>({tool:"source.read",arguments:{path:h.path,offset_chars:Math.max(0,h.match_offset_chars-400),max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Inspect actual source around a verified search location"}));
-  // Keep the existing bounded workset and deduplicate identical page requests,
-  // not different requested identifiers in the same file.
-  return [...new Map(requests.map(r=>[toolFingerprint(r.tool,r.arguments),r])).entries()].filter(([key])=>!seen.has(key)).map(([,r])=>r).slice(0,capacity);
+  // Schedule one read for nearby occurrences on the same file/version. The
+  // planned range is not evidence: on the next round actual returned bytes
+  // are checked above, and an uncovered occurrence is still eligible.
+  const requests=[],planned=[];
+  for(const h of uncovered){
+    const begin=Math.max(0,h.match_offset_chars-400);
+    if(planned.some(p=>p.path===h.path&&p.sha256===h.sha256&&h.match_offset_chars>=p.start&&
+      h.match_offset_chars+h.symbol.length<=p.end))continue;
+    const request={tool:"source.read",arguments:{path:h.path,offset_chars:begin,max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Inspect actual source around a verified search location"};
+    if(seen.has(toolFingerprint(request.tool,request.arguments)))continue;
+    requests.push(request);planned.push({path:h.path,sha256:h.sha256,start:begin,end:begin+TOOL_OBSERVATION_MAX_EXCERPT_CHARS});
+    if(requests.length===capacity)break;
+  }
+  return requests;
 }
 
 // Like Scout's deterministic acquisition, read explicitly selected baseline
