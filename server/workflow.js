@@ -89,7 +89,7 @@ function hypothesisFeedback({external,local,availableEvidenceIds=[]}={}){
   const externalVerdict=String(external?.json?.verdict||"").toUpperCase();
   const review=external&&(externalVerdict==="PASS"||externalVerdict==="FAIL")?external:(local||external);
   const json=review?.json,verdict=String(json?.verdict||"").toUpperCase();
-  if(verdict!=="FAIL"&&!(local&&verdict==="INSUFFICIENT_EVIDENCE"))return null;
+  if(verdict!=="FAIL")return null;
   const allowed=new Set(availableEvidenceIds);
   const claims=Array.isArray(json?.claims)?json.claims.filter(c=>{
     if(!c||typeof (c.statement||c.text)!=="string"||!(c.statement||c.text).trim())return false;
