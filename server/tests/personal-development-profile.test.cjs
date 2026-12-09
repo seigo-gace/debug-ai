@@ -175,7 +175,7 @@ test("personal command gate forwards existing cache setting for both planner and
    if(o.method==="GET")return new Response(JSON.stringify({object:"list",data:[{object:"model",id:spec.model_id}]}));
    sent.push(JSON.parse(o.body));return new Response(JSON.stringify({model:spec.model_id,choices:[{message:{content:"{}"},finish_reason:"stop"}]}));
   };
-  const a=createAiCoreAdapter({apiKey:"test",dispatchMode:"model_gates",personalDevelopment:true,commandModelGates,fetchImpl,promptCache});
+  const a=createAiCoreAdapter({baseUrl:"http://127.0.0.1:18187",apiKey:"test",dispatchMode:"model_gates",personalDevelopment:true,commandModelGates,fetchImpl,promptCache,runtimeContextTokens:8192,dispatcher:{}});
   await a.callCommandModel("deepseek4b",{system:"test",user:"test",maxTokens:64,deadlineAt:Date.now()+10000,dataClass:"LOCAL_ONLY"});
   await a.callRoleModel("researcher","qwen38",{system:"test",user:"test",maxTokens:64,deadlineAt:Date.now()+10000});
   assert.deepEqual(sent.map(x=>x.cache_prompt),[promptCache,promptCache]);
