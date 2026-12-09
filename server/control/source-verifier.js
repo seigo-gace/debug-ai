@@ -74,13 +74,24 @@ function versionStatus(payload,expectedVersion){
   const needle=normalizeCasefold(expected);
   return candidates.some(item=>normalizeCasefold(item)===needle)?STATUS.VERIFIED:STATUS.FAIL;
 }
+function originalSourceText(payload,sourceType){
+  const source=payload&&typeof payload==="object"&&!Array.isArray(payload)?payload:{};
+  if(sourceType==="OFFICIAL_EXTERNAL")return source.excerpt;
+  if(sourceType==="TOOL_RESULT:source.read")return source.content;
+  if(sourceType==="TOOL_RESULT:authority.github.read"&&source.retrieval_status==="VERIFIED_BLOB")return source.excerpt;
+  return null;
+}
 function quoteStatus(payload,requiredQuote,sourceType){
-  const quote=boundedString(requiredQuote,"SOURCE_VERIFY_REQUIRED_QUOTE");
-  if(!quote)return STATUS.NOT_REQUESTED;
-  // A source quote must be checked against the admitted original, not a derived claim or summary.
-  const needle=normalizeCasefold(quote),candidates=authoritativeClaimCandidates(payload,sourceType);
-  if(!candidates.length)return STATUS.UNKNOWN;
-  return candidates.some(item=>normalizeCasefold(item).includes(needle))?STATUS.VERIFIED:STATUS.FAIL;
+  if(requiredQuote==null||requiredQuote==="")return STATUS.NOT_REQUESTED;
+  if(typeof requiredQuote!=="string")throw new Error("SOURCE_VERIFY_REQUIRED_QUOTE_INVALID");
+  if(requiredQuote.length>MAX_TEXT)throw new Error("SOURCE_VERIFY_REQUIRED_QUOTE_TOO_LONG");
+  if(!requiredQuote.trim())return STATUS.NOT_REQUESTED;
+  // Verbatim quotes retain case, whitespace and Unicode. The registered
+  // source is already bounded by Tool/Evidence admission; do not discard
+  // an otherwise valid source page merely because it exceeds claim length.
+  const source=originalSourceText(payload,sourceType);
+  if(typeof source!=="string"||!source.length)return STATUS.UNKNOWN;
+  return source.includes(requiredQuote)?STATUS.VERIFIED:STATUS.FAIL;
 }
 function claimSupportStatus(payload,claim,sourceType){
   const requested=boundedString(claim,"SOURCE_VERIFY_CLAIM");

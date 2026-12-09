@@ -163,3 +163,21 @@ test("personal plan pins an explicit resident role-model selection and rejects i
  await getRoleModule("code_scout").execution.invokeDirect({...opts,personalModelOverride:model});assert.deepEqual(calls,[["code_scout","qwen38"]]);
  assert.throws(()=>getRoleModule("code_scout").execution.invokeDirect({...opts,executionModel:"dasd4b",personalModelOverride:"dasd4b"}),/ROLE_MODEL_NOT_ADMITTED/);
 });
+
+test("personal command gate forwards existing cache setting for both planner and specialist",async()=>{
+ const {createAiCoreAdapter}=require("../adapters/ai-core.js");
+ const {PERSONAL_MODEL_IDS,PERSONAL_MODEL_PORTS}=require("../roles.js");
+ const commandModelGates=Object.fromEntries(Object.entries(PERSONAL_MODEL_IDS).map(([k,model_id])=>[k,{model_id,origin:"http://127.0.0.1:"+PERSONAL_MODEL_PORTS[k],runtime_context_tokens:8192,max_output_tokens:2048}]));
+ for(const promptCache of [true,false]){
+  const sent=[];
+  const fetchImpl=async(url,o)=>{
+   const spec=Object.values(commandModelGates).find(s=>url.startsWith(s.origin+"/"));
+   if(o.method==="GET")return new Response(JSON.stringify({object:"list",data:[{object:"model",id:spec.model_id}]}));
+   sent.push(JSON.parse(o.body));return new Response(JSON.stringify({model:spec.model_id,choices:[{message:{content:"{}"},finish_reason:"stop"}]}));
+  };
+  const a=createAiCoreAdapter({apiKey:"test",dispatchMode:"model_gates",personalDevelopment:true,commandModelGates,fetchImpl,promptCache});
+  await a.callCommandModel("deepseek4b",{system:"test",user:"test",maxTokens:64,deadlineAt:Date.now()+10000,dataClass:"LOCAL_ONLY"});
+  await a.callRoleModel("researcher","qwen38",{system:"test",user:"test",maxTokens:64,deadlineAt:Date.now()+10000});
+  assert.deepEqual(sent.map(x=>x.cache_prompt),[promptCache,promptCache]);
+ }
+});

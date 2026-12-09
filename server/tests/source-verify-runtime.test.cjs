@@ -135,3 +135,12 @@ test("source.verify never accepts a required quote found only in derived metadat
     assert.equal(unknown.data.usable_for_supported_claim,false);
   }finally{f.cleanup();}
 });
+
+test("verbatim source quote preserves case, indentation and Unicode, even in a larger admitted source page",()=>{
+  const args={evidenceId:"TRE_"+"a".repeat(24),sourceType:"TOOL_RESULT:source.read",sourceRef:"source.read",integrityDigest:"a".repeat(64),payload:{content:"x".repeat(4500)+"\n  const Value = 'Ａ';\n"}};
+  for(const required_quote of ["const value = 'Ａ';","const Value = 'A';","const  Value = 'Ａ';"]){
+    const r=verifySourceBoundary({...args,args:{required_quote}});
+    assert.equal(r.required_quote_status,STATUS.FAIL);assert.equal(r.verification_decision,DECISION.REJECTED_BOUNDARY);
+  }
+  assert.equal(verifySourceBoundary({...args,args:{required_quote:"  const Value = 'Ａ';"}}).required_quote_status,STATUS.VERIFIED);
+});

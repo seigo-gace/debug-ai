@@ -187,7 +187,10 @@ function scoutSourceIssues(value,observations,expectedContract=null,user=null,re
   }
   // Every asserted implementation path must have its own actual source read.
   for(const file of files)if(!reads.some(r=>r.data.path===file))issues.push({reason:"MISSING_SOURCE_READ",path:file});
-  for(const file of excluded)if(files.includes(file))issues.push({reason:"CONFLICTING_EXCLUSION",path:file});
+  for(const file of excluded){
+    if(files.includes(file))issues.push({reason:"CONFLICTING_EXCLUSION",path:file});
+    else if(!requested.includes(file)&&!reads.some(r=>r.data.path===file))issues.push({reason:"MISSING_SOURCE_READ",path:file});
+  }
   // Bind file-qualified call-path nodes to inspected implementation paths.
   // A matching source identifier is a locator, not proof of execution.
   for(const node of calls){

@@ -1007,3 +1007,11 @@ test("confirmed Scout context refusal partitions without replaying the rejected 
  assert.equal(calls,1);
  }finally{f.cleanup();}
 });
+
+test("Scout cannot exclude an uninspected path outside explicit scope",()=>{
+ const {scoutSourceIssues}=require("../control/tool-loop.js"),{makeToolResult}=require("../control/read-only-tool-runtime-base.js");
+ const source=path=>makeToolResult("source.read",{path,content:"module.exports=1"});
+ const observations=[{results:[{result:source("a.js")}]}],value={relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:["b.js"],unknowns:[]};
+ assert.deepEqual(scoutSourceIssues(value,observations),[{reason:"MISSING_SOURCE_READ",path:"b.js"}]);
+ assert.deepEqual(scoutSourceIssues(value,[{results:[{result:source("a.js")},{result:source("b.js")}]}]),[]);
+});
