@@ -1024,3 +1024,15 @@ test("public GitHub original projection retains actual full visible page and imm
  const item=observationPromptView([{round:1,results:[{result}]}]).evidence_window.items[0];
  assert.equal(item.excerpt,original.slice(0,2400));assert.ok(item.excerpt.endsWith("LAST QUOTE"));assert.equal(item.range.next_offset_chars,2400);assert.equal(item.range.end_offset_chars,2400);assert.equal(item.repository_revision,revision);assert.equal(item.range.blob_sha,blob);assert.equal(item.range.content_sha256,hash);assert.equal(item.version,"v1.2.3");assert.equal(item.projection_completeness,"PARTIAL");
 });
+
+
+test("personal researcher corrects a locally rejected acquisition rather than treating it as missing source",async()=>{
+ const f=fixture();try{
+  let searches=0,modelCalls=0;const error=Object.assign(Error("contract rejected"),{code:"EVIDENCE_SEARCH_REQUEST_CONTRACT",meta:{code:"NO_CORE_CONDITION"}});
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace}),evidenceSearch:{search:async()=>{searches++;if(searches===1)throw error;return [{source_ref:"official",excerpt:"actual"}];}}});
+  const insufficient={research_status:"INSUFFICIENT_EVIDENCE",answer:"UNKNOWN",evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null};
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(role,opts)=>{modelCalls++;if(modelCalls===1)return {content:JSON.stringify({tool_requests:[{tool:"authority.search",arguments:{query:"original version"}}]})};if(modelCalls===2)return {content:JSON.stringify(insufficient)};if(modelCalls===3){assert.match(opts.system,/recorded search request failed its local input contract/);return {content:JSON.stringify({tool_requests:[{tool:"authority.search",arguments:{query:"official original version exact documentation"}}]})};}return {content:JSON.stringify(insufficient)};}};
+  const out=await runRoleWithReadOnlyTools({aiCore,role:"researcher",user:"Research official version documentation",toolRuntime:runtime,strictEvidenceRefs:true,maxToolRounds:3});
+  assert.equal(searches,2);assert.equal(modelCalls,4);assert.equal(out.tool_loop.observations[0].results[0].result.status,"ERROR");assert.equal(out.tool_loop.observations[1].results[0].result.status,"OK");assert.equal(out.validated_output.research_status,"INSUFFICIENT_EVIDENCE");
+ }finally{f.cleanup();}
+});

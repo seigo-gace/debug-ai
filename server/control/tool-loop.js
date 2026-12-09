@@ -800,9 +800,10 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       }
       // Do not terminate a personal research request before trying available evidence.
       // An honest insufficiency remains valid after the bounded acquisition opportunity.
-      if(personalResearch&&!finalRound&&!researchAcquisitionRetryUsed&&validated.research_status==="INSUFFICIENT_EVIDENCE"&&observations.length===0&&selected.tools.length){
+      const contractRejection=personalResearch&&observations.flatMap(o=>o.results||[]).some(i=>i.result?.status==="ERROR"&&i.result.error_code==="EVIDENCE_SEARCH_REQUEST_CONTRACT"&&["NO_CORE_CONDITION","INVALID_UPSTREAM_SEARCH_PLAN","COUNTER_ROLE_REQUIRED_BY_DESIGN"].includes(i.result.acquisition_diagnostic?.upstream_code));
+      if(personalResearch&&!finalRound&&!researchAcquisitionRetryUsed&&validated.research_status==="INSUFFICIENT_EVIDENCE"&&(observations.length===0||contractRejection)&&selected.tools.length){
         researchAcquisitionRetryUsed=true;
-        claimRepairFeedback="RESEARCH_ACQUISITION_REQUIRED: No evidence tool has been attempted. Check the original task and admitted tools. If relevant evidence can be obtained, request the exact necessary source or evidence now; otherwise retain INSUFFICIENT_EVIDENCE. An external search gap does not prohibit local source.read. Never invent evidence or use an unrelated or prohibited tool.";
+        claimRepairFeedback=(contractRejection?"RESEARCH_ACQUISITION_REQUIRED: The recorded search request failed its local input contract before acquisition. Correct the exact diagnostic: supply a real CORE condition when conditions are provided, a COUNTER query for every claim when providing a custom query plan, or use the provider default plan by omitting optional plan fields only if all original requirements remain in the focused query. Alternatively use authority.github.read for a positively identified public repository, exact version and original file. Do not repeat the invalid request. A rejected request is not evidence of absence. ":"")+"RESEARCH_ACQUISITION_REQUIRED:  Check the original task and admitted tools. If relevant evidence can be obtained, request the exact necessary source or evidence now; otherwise retain INSUFFICIENT_EVIDENCE. An external search gap does not prohibit local source.read. Never invent evidence or use an unrelated or prohibited tool.";
         continue;
       }
       if((quoteOnly||scoutQuoteSynthesisOnly)&&!validated.contract_mismatch)throw new Error("CODE_SCOUT_CORRECTION_MISMATCH_REQUIRED");
