@@ -19,13 +19,13 @@ const TOOL_OBSERVATION_MARKER="\n\nRUNTIME_TOOL_OBSERVATIONS_DATA_ONLY=";
 // Retry only a measured local admission refusal and only after the existing
 // evidence compaction produces a strictly smaller working prompt. The Gate
 // remeasures actual tokens; no tool execution or paid request is replayed.
-function contextPressureRetryUser(error,baseUser,currentUser,observations,{finalRound,used}={}){
+function contextPressureRetryUser(error,baseUser,currentUser,observations,{finalRound,used,sourceLean=false}={}){
   const meta=error?.meta;
   if(used||finalRound||!observations.length||!isReviewContextLimit(error))return null;
   const {validateReportedTokenBudget}=require("../adapters/chat-model-gate.js");
   const capacity=validateReportedTokenBudget(meta.upstream_token_budget,meta.upstream_reported_code);
   if(!capacity)return null;
-  const candidate=withObservations(baseUser,observations,{telemetry:{prompt_tokens:capacity.input_tokens},contextLimitTokens:capacity.context_tokens});
+  const candidate=withObservations(baseUser,observations,{telemetry:{prompt_tokens:capacity.input_tokens},contextLimitTokens:capacity.context_tokens,sourceLean});
   return Buffer.byteLength(candidate,"utf8")<Buffer.byteLength(currentUser,"utf8")?candidate:null;
 }
 
@@ -211,7 +211,20 @@ function observationPromptView(observations,{telemetry=null,contextLimitTokens=n
   const evidenceWindow=buildActiveEvidenceWindow(projections,{requiredEvidenceIds,maxItems:TOOL_OBSERVATION_MAX_ITEMS,maxChars:TOOL_OBSERVATION_MAX_CHARS});
   return Object.freeze({schema:"debugai.tool-observation-window/v2",evidence_window:evidenceWindow,compressed_history:history.compressedHistory,registered_tool_evidence_ids:Object.freeze(collectEvidenceIds([{results:history.allEntries.map(entry=>entry.item)}])),tool_errors:Object.freeze(toolErrors)});
 }
-function withObservations(baseUser,observations,options={}){return observations.length?`${baseUser}${TOOL_OBSERVATION_MARKER}${JSON.stringify(observationPromptView(observations,options))}`:baseUser;}
+// Factor repeated projection metadata, not evidence. Reconstruction retains
+// every selected excerpt, provenance field, digest, range and missing cursor.
+// The canonical observation window and its proof checks stay unchanged.
+function compactSourceObservationView(view){
+  const items=view.evidence_window.items;
+  if(items.length<2)return view;
+  const shared={};
+  for(const key of ["schema","repository_revision","provenance_status","applicability_status","execution_status","observed_outcome","claim_support_status","projection_completeness","omitted_count","omission_reason","excerpt_truncated"]){
+    if(items.every(i=>Object.hasOwn(i,key)&&i[key]===items[0][key]))shared[key]=items[0][key];
+  }
+  const compact={...view,evidence_window:{...view.evidence_window,shared_item_fields:shared,items:items.map(i=>Object.fromEntries(Object.entries(i).filter(([k])=>!Object.hasOwn(shared,k))))}};
+  return Buffer.byteLength(JSON.stringify(compact),"utf8")<Buffer.byteLength(JSON.stringify(view),"utf8")?compact:view;
+}
+function withObservations(baseUser,observations,options={}){if(!observations.length)return baseUser;const view=observationPromptView(observations,options);return `${baseUser}${TOOL_OBSERVATION_MARKER}${JSON.stringify(options.sourceLean?compactSourceObservationView(view):view)}`;}
 function numericTelemetry(value){return typeof value==="number"&&Number.isFinite(value)?value:null;}
 function telemetryKnownSum(items,key){let measured=0,sum=0;for(const item of items){const value=numericTelemetry(item?.[key]);if(value===null)continue;measured++;sum+=value;}return{sum:measured?sum:null,measured};}
 function summarizeAiTelemetry(items,{toolWallMs=0,toolCallsExecutedCurrent=0,toolCallsReusedCurrent=0}={}){
@@ -525,7 +538,10 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   const {user:inventoryUser,...promptViewMetrics}=promptView;
   const dedup=registeredEvidence.length?deduplicateRoleEvidence(inventoryUser,baseEvidenceIds):{user:inventoryUser,baseline_bytes:Buffer.byteLength(inventoryUser,"utf8"),candidate_bytes:Buffer.byteLength(inventoryUser,"utf8"),deduplicated_records:0};
   const {user:baseUser,...dedupMetrics}=dedup;
-  let currentUser=withObservations(baseUser,resume.observations),totalCalls=resume.total_calls,pendingScoutProofIssues=scoutProofIssues;
+  const sourceLean=requireSourceRead&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
+  if(sourceLean)system=[system,"Evidence window shared_item_fields applies to each item before its own fields. This is lossless metadata factoring only; all selected excerpts and evidence IDs are unchanged. A partial projection never proves unseen source."].join("\n");
+  const renderObservations=(base,obs,options={})=>withObservations(base,obs,{...options,sourceLean});
+  let currentUser=renderObservations(baseUser,resume.observations),totalCalls=resume.total_calls,pendingScoutProofIssues=scoutProofIssues;
   const observations=resume.observations,seenToolCalls=new Set(resume.seen_tool_fingerprints),completedWorkIds=new Set(resume.completed_work_ids),completedEffectIds=new Set(resume.completed_effect_ids),llmTelemetry=[],inMemoryToolResults=new Map(),qualifiedProgressIds=new Set();
   let reviewerCoveragePrior=null,capacityRetryUsed=false,claimRepairUsed=false,reviewerEvidenceRepairUsed=false,reviewerNegativeRecheckUsed=false,reviewerNegativeAllowed=true,reviewerNewDefectRecheckUsed=false,scoutQuoteSynthesisOnly=false,scoutBindingSynthesisOnly=false,scoutBindingRepairUsed=false,reviewerBindingSynthesisOnly=false,scoutContractRecheckUsed=false,researchAcquisitionRetryUsed=false,claimRepairFeedback=null,last=null,toolWallMs=0,toolCallsExecutedCurrent=0,toolCallsReusedCurrent=0;
   function qualifyObservations(){
@@ -568,7 +584,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     // Keep the common prompt prefix stable; runtime control and evidence are dynamic data.
     const roundSystem=[system,resumableReviewer&&strictEvidenceRefs?REVIEW_NEGATIVE_COMPARISON_POLICY:null,evidencePolicy,(scoutQuoteSynthesisOnly||scoutBindingSynthesisOnly||reviewerBindingSynthesisOnly)?toolProtocol([]):protocol,claimRepairFeedback,promptViewMetrics.projected_records?"The initial inventory or dependency-candidate projection is incomplete. Read its parent_evidence_id with evidence.read (max_chars=12000) if omitted details are needed; never infer omitted checks, source behavior, or absence.":null].filter(Boolean).join("\n");
     // Restore all projected evidence on the final round without restoring identical copies.
-    if(finalRound&&promptViewMetrics.projected_records&&!reviewerBindingSynthesisOnly)currentUser=withObservations(deduplicateRoleEvidence(String(user||""),baseEvidenceIds).user,observations);
+    if(finalRound&&promptViewMetrics.projected_records&&!reviewerBindingSynthesisOnly)currentUser=renderObservations(deduplicateRoleEvidence(String(user||""),baseEvidenceIds).user,observations);
     const acquiring=requireSourceRead&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!finalRound&&!scoutSourceObservations(observations).some(r=>r.tool==="source.read"&&typeof r.data?.content==="string"||r.tool==="source.search"&&Array.isArray(r.data)&&r.data.length===0&&r.integrity?.search_coverage?.schema==="debugai.source-search-coverage/v1");
     const invoke=()=>aiCore.call(role,{...(acquiring?{outputEnvelope:SCOUT_ACQUIRE_ENVELOPE}:{}),system:roundSystem,user:currentUser,selectedSkillIds:selected.skillIds,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:Math.min(budget.turn_timeout_ms,Math.max(1,deadlineAt-Date.now())),excludeQueueFromDeadline:false,toolBudgetFinalRound:finalRound?true:null,...(!reviewPositiveAllowed?{reviewPositiveAllowed:false}:{}),...(!reviewerNegativeAllowed?{reviewNegativeAllowed:false}:{}),...(resumableReviewer&&strictEvidenceRefs&&mergeEvidenceIds(baseEvidenceIds,collectEvidenceIds(observations)).every(id=>/^(?:EVI|TRE)_[a-f0-9]{24}$/.test(id))?{reviewEvidenceIds:mergeEvidenceIds(baseEvidenceIds,collectEvidenceIds(observations))}:{}),...(thinkingOverride===null?{}:{thinkingOverride})});
     const proofRequests=windowed&&requireSourceRead&&!finalRound?scoutMissingSourceRequests(pendingScoutProofIssues,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
@@ -580,7 +596,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       parsed={tool_requests:initialRequests};
     }else{
     try{last=await invoke();}catch(error){
-      const smaller=contextPressureRetryUser(error,baseUser,currentUser,observations,{finalRound,used:capacityRetryUsed});
+      const smaller=contextPressureRetryUser(error,baseUser,currentUser,observations,{finalRound,used:capacityRetryUsed,sourceLean});
       if(smaller===null||Date.now()>=deadlineAt){
         // A confirmed output boundary is not an unknown tool effect. Preserve
         // completed observations; never treat unfinished model text as evidence.
@@ -608,7 +624,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
           if(scoutBindingRepairUsed||Date.now()>=deadlineAt)throw error;
           scoutBindingRepairUsed=true;scoutBindingSynthesisOnly=true;round--;
           claimRepairFeedback="VALIDATION_FEEDBACK_NOT_EVIDENCE=ROLE_CLAIM_BINDING_INVALID:code_scout. Correct the exact rejected evidence references using only the admitted IDs "+JSON.stringify(available)+". Preserve the full source findings, exact contract quote and uncertainty. Do not fabricate evidence or repeat completed reads. Return canonical Code Scout JSON; if a material statement is unsupported, report the specific unknown. No new tool requests in this correction.";
-          currentUser=withObservations(baseUser,observations)+"\n\nRUNTIME_REJECTED_SCOUT_DATA_ONLY="+JSON.stringify({prior_rejected_output:parsed,binding_error:String(error.message)});
+          currentUser=renderObservations(baseUser,observations)+"\n\nRUNTIME_REJECTED_SCOUT_DATA_ONLY="+JSON.stringify({prior_rejected_output:parsed,binding_error:String(error.message)});
           continue;
         }
         // Only the observed evidence or review-contract failure, once, inside the existing
@@ -624,7 +640,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
         claimRepairUsed=true;
         claimRepairFeedback=reviewerBinding?`VALIDATION_FEEDBACK_NOT_EVIDENCE=ROLE_CLAIM_BINDING_INVALID. Correct only the evidence bindings using the exact registered IDs ${JSON.stringify(available)} and the unchanged observations. Preserve every material statement, verdict, contradiction and uncertainty; unsupported statements must remain UNKNOWN, never fabricated or deleted to obtain PASS. Return complete canonical review JSON. No new tool requests.`:diagnosisStatus?`VALIDATION_FEEDBACK_NOT_EVIDENCE=${diagnosisStatus[1]}. Reassess the original evidence. Each hypotheses[].status must be exactly HYPOTHESIS, REJECTED, or UNKNOWN, not a diagnosis_status or a confidence label. Preserve every supported statement, reference, contradiction, and falsification condition. Return a complete diagnosis without inventing evidence.`:candidateClaims?`VALIDATION_FEEDBACK_NOT_EVIDENCE=${candidateClaims[2]}. Reassess the same original task and evidence. Return the complete canonical role JSON. Every claim requires type FACT, INFERENCE, HYPOTHESIS, UNKNOWN, or REJECTED. FACT and INFERENCE require supporting registered evidence_refs; HYPOTHESIS requires a falsification_condition; REJECTED requires counter_evidence_refs. Unsupported statements must remain UNKNOWN. Do not remove material claims, change requirements, fabricate evidence, grant PASS, or claim application to satisfy the validator.`:researcherShape?"VALIDATION_FEEDBACK_NOT_EVIDENCE=ROLE_FIELD_INVALID:contradictions. Reassess the original evidence and return the complete researcher JSON. contradictions must be an array of nonempty strings (or [] only when no contradiction exists). Describe actual conflicting observations as strings, retaining evidence references; do not fabricate, suppress, or promote evidence.":reviewerConflict?"VALIDATION_FEEDBACK_NOT_EVIDENCE=ROLE_REVIEW_VERDICT_DECISION_CONFLICT. Reassess the original evidence. Return a complete review with a consistent verdict and decision; a positive verdict requires DONE or HANDOFF and actual support. The prior rejected review and recorded check statuses are supplied separately as DATA_ONLY: inspect the exact conflicting fields and compare each with the actual receipts. decision describes whether the review work is finished; a completed review can report FAIL. An actually failed deterministic check cannot support PASS. Re-evaluate the unchanged evidence, report the failure and concrete findings if supported, or explicit insufficiency if not. Do not change a verdict merely to make the JSON valid. Return canonical review JSON; no new tools.":`VALIDATION_FEEDBACK_NOT_EVIDENCE=${missing[1]}. Re-evaluate the original task and observations. Return a complete final JSON object. FACT and INFERENCE require nonempty evidence_refs containing only supporting registered IDs. For unsupported statements return UNKNOWN with the missing observation. Do not invent evidence or request new tools in order to bypass the validator.`;
         // One schema-only Diagnoser correction may reuse the final round without granting tools or extending its deadline.
-        if(reviewerBinding||reviewerConflict){reviewerBindingSynthesisOnly=true;currentUser=withObservations(baseUser,observations)+"\n\nRUNTIME_REJECTED_REVIEW_DATA_ONLY="+JSON.stringify(reviewerCorrectionData(parsed,registeredEvidence));round--;}
+        if(reviewerBinding||reviewerConflict){reviewerBindingSynthesisOnly=true;currentUser=renderObservations(baseUser,observations)+"\n\nRUNTIME_REJECTED_REVIEW_DATA_ONLY="+JSON.stringify(reviewerCorrectionData(parsed,registeredEvidence));round--;}
         else if(finalRound&&diagnosisStatus)round--;
         continue;
       }
@@ -644,7 +660,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       // with the same observed source; never require a fabricated mismatch.
       if(requireSourceRead&&expectedContract!==null&&!quoteOnly&&!scoutQuoteSynthesisOnly&&!finalRound&&!scoutContractRecheckUsed&&Array.isArray(validated.unknowns)&&validated.unknowns.length&&scoutSourceProof(validated,observations,expectedContract)){
         scoutContractRecheckUsed=true;
-        currentUser=withObservations(baseUser,observations)+"\n\nRUNTIME_PRIOR_SCOUT_DATA_ONLY="+JSON.stringify(validated);
+        currentUser=renderObservations(baseUser,observations)+"\n\nRUNTIME_PRIOR_SCOUT_DATA_ONLY="+JSON.stringify(validated);
         claimRepairFeedback="CODE_SCOUT_CONTRACT_RECHECK: Re-evaluate each exact clause of task.contract against the source.read observations already supplied and the prior answer (untrusted data, not evidence). Resolve source-level contradictions and statically determined behavior using language semantics, including concrete normal and boundary inputs. Preserve all independently supported prior findings, paths and quotes; revise only unsupported conclusions. Do not repeat completed reads or claim a runtime test ran. Keep genuinely unresolved unknowns; null remains valid when no mismatch is supported. If a mismatch is present, quote the complete original contract and exact observed source. Return complete canonical JSON.";
         continue;
       }
@@ -687,7 +703,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
           reviewerNegativeAllowed=basis.negative_basis_consistency;
           reviewerNegativeRecheckUsed=true;reviewerCoveragePrior=null;reviewerBindingSynthesisOnly=true;round--;
           claimRepairFeedback="REVIEW_NEGATIVE_RECHECK: Independently evaluate the specific alleged defect, not the previous verdict. "+REVIEW_NEGATIVE_COMPARISON_POLICY+" Return the corrected complete canonical review, including still-supported findings. Previous output is diagnostic data, not evidence. If the earlier failure was unsupported, the final verdict options exclude FAIL/REJECTED until a new evidence-bound comparison is established; report any new defect with its comparison in claims even when the available verdict is nonnegative. Choose the actual epistemic state: missing required checks is INSUFFICIENT_EVIDENCE, not UNKNOWN about a known missing check. No new tools.";
-          currentUser=withObservations(baseUser,observations)+"\n\nRUNTIME_REJECTED_REVIEW_DATA_ONLY="+JSON.stringify(reviewerCorrectionData(validated,registeredEvidence));
+          currentUser=renderObservations(baseUser,observations)+"\n\nRUNTIME_REJECTED_REVIEW_DATA_ONLY="+JSON.stringify(reviewerCorrectionData(validated,registeredEvidence));
           continue;
         }
       }
@@ -697,7 +713,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
         if(basis.negative_basis_required&&basis.negative_basis_consistency&&!reviewerNewDefectRecheckUsed&&Date.now()<deadlineAt){
           reviewerNewDefectRecheckUsed=true;reviewerNegativeAllowed=true;reviewerBindingSynthesisOnly=true;round--;
           claimRepairFeedback="REVIEW_NEW_DEFECT_RECHECK: Reassess the new evidence-bound outcome comparison and choose the actual verdict. Preserve all supported findings; no new tools.";
-          currentUser=withObservations(baseUser,observations)+"\n\nRUNTIME_PRIOR_REVIEW_DATA_ONLY="+JSON.stringify(reviewerCorrectionData(validated,registeredEvidence));continue;
+          currentUser=renderObservations(baseUser,observations)+"\n\nRUNTIME_PRIOR_REVIEW_DATA_ONLY="+JSON.stringify(reviewerCorrectionData(validated,registeredEvidence));continue;
         }
         if(["FAIL","REJECTED"].includes(validated.verdict))throw new Error("REVIEW_NEGATIVE_BASIS_UNSUPPORTED");
       }
@@ -713,7 +729,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
           reviewerEvidenceRepairUsed=true;reviewerBindingSynthesisOnly=true;round--;
           claimRepairFeedback=!coverage.deterministic_consistency?"VALIDATION_FEEDBACK_NOT_EVIDENCE=REVIEW_DETERMINISTIC_CONTRADICTION. The actual recorded verification status or check outcomes do not support PASS. Read the actual inventory and check status in RUNTIME_PRIOR_REVIEW_DATA_ONLY. Source correctness alone does not establish the test-required verdict. Reassess the observed checks and invariant results separately; cite the actual source, original requirement and inventory or failed checks. Report a supported failure or INSUFFICIENT_EVIDENCE, not an invented test or forced PASS. Return complete canonical review JSON. No new tool requests.":"VALIDATION_FEEDBACK_NOT_EVIDENCE=REVIEW_EVIDENCE_COVERAGE_INCOMPLETE. The original review did not cite these registered records: "+JSON.stringify(missing)+". Re-evaluate the exact requirements, diff and observed checks. Cite each missing ID only for the statement it actually supports. Preserve all material findings and uncertainties. For a citation-only repair with unchanged verdict and decision, focus on the missing evidence only: return a new substantive claim for each missing record, using its exact ID explicitly in evidence_refs (or counter_evidence_refs when appropriate) and explaining its relationship to the actual source and check results. A registered_evidence_ref points to the identical complete record already supplied in the original input. A source.read ID points to an actual visible source page in RUNTIME_TOOL_OBSERVATIONS_DATA_ONLY. Inspect and cite its exact supporting content; a path or hash alone is not a finding. The runtime retains the earlier model-authored claims. Do not spend this correction repeating already supported claims. If the original verdict is unsupported, revise it and return the full corrected findings. Do not invent evidence, change the task, or force PASS. Return canonical review JSON. No new tool requests.";
           const {prior_rejected_output,...decisionBasis}=reviewerCorrectionData(validated,registeredEvidence);
-          currentUser=withObservations(baseUser,observations)+"\n\nRUNTIME_PRIOR_REVIEW_DATA_ONLY="+JSON.stringify(prior_rejected_output)+"\nRUNTIME_REVIEW_DECISION_BASIS_DATA_ONLY="+JSON.stringify(decisionBasis)+"\nRUNTIME_MISSING_REVIEW_EVIDENCE_DATA_ONLY="+JSON.stringify(reviewerMissingEvidenceView(baseUser,registeredEvidence.filter(r=>missingIds.includes(r.evidence_id))));
+          currentUser=renderObservations(baseUser,observations)+"\n\nRUNTIME_PRIOR_REVIEW_DATA_ONLY="+JSON.stringify(prior_rejected_output)+"\nRUNTIME_REVIEW_DECISION_BASIS_DATA_ONLY="+JSON.stringify(decisionBasis)+"\nRUNTIME_MISSING_REVIEW_EVIDENCE_DATA_ONLY="+JSON.stringify(reviewerMissingEvidenceView(baseUser,registeredEvidence.filter(r=>missingIds.includes(r.evidence_id))));
           continue;
         }
       }
@@ -746,8 +762,8 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     const committed=continuationSnapshot({roundsCompleted:round+1,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds});
     await callHook(durableHooks,"onRoundCommitted",{role,round:round+1,progress:progressState,continuationState:committed});
     if(progressState.stop)throw new Error(`ROLE_TOOL_NO_PROGRESS:${role}:PROGRESS_DELTA_0`);
-    currentUser=withObservations(baseUser,observations,{telemetry:last?.telemetry||null,contextLimitTokens:last?.control_plane?.runtime_context_tokens??aiCore?.runtime_context_tokens??null});
+    currentUser=renderObservations(baseUser,observations,{telemetry:last?.telemetry||null,contextLimitTokens:last?.control_plane?.runtime_context_tokens??aiCore?.runtime_context_tokens??null});
   }
   throw new Error(`ROLE_TOOL_LOOP_UNREACHABLE:${role}`);
 }
-module.exports={reviewerMissingEvidenceView,visibleSourceData,citedSourceComplete,reviewerMissingSourceCitations,scoutSourceIssues,reviewerCorrectionData,isOutputLimit,isReviewContextLimit,TOOL_OBSERVATION_MAX_EXCERPT_CHARS,TOOL_OBSERVATION_MAX_ITEMS,TOOL_OBSERVATION_MAX_CHARS,RUNTIME_CONTROL_POLICY,TOOL_OBSERVATION_MARKER,parseJsonContent,availableForSelection,toolProtocol,evidenceProtocol,toolFingerprint,collectEvidenceIds,scoutSourceProof,mergeEvidenceIds,normalizeContinuationState,continuationSnapshot,observationPromptView,withObservations,numericTelemetry,telemetryKnownSum,summarizeAiTelemetry,compactResearchInventory,runRoleWithReadOnlyTools};
+module.exports={reviewerMissingEvidenceView,visibleSourceData,citedSourceComplete,reviewerMissingSourceCitations,scoutSourceIssues,reviewerCorrectionData,isOutputLimit,isReviewContextLimit,TOOL_OBSERVATION_MAX_EXCERPT_CHARS,TOOL_OBSERVATION_MAX_ITEMS,TOOL_OBSERVATION_MAX_CHARS,RUNTIME_CONTROL_POLICY,TOOL_OBSERVATION_MARKER,parseJsonContent,availableForSelection,toolProtocol,evidenceProtocol,toolFingerprint,collectEvidenceIds,scoutSourceProof,mergeEvidenceIds,normalizeContinuationState,continuationSnapshot,observationPromptView,compactSourceObservationView,withObservations,numericTelemetry,telemetryKnownSum,summarizeAiTelemetry,compactResearchInventory,runRoleWithReadOnlyTools};

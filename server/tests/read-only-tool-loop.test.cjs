@@ -847,3 +847,11 @@ test("R2 explicitly located implementation spans are acquired beyond the current
   assert.ok(out);assert.equal(new Set(read).size,6);assert.equal(read.length,6);
  }finally{f.cleanup();}
 });
+
+test("R2 factors common observation metadata without dropping any selected source or provenance",()=>{
+ const {compactSourceObservationView}=require("../control/tool-loop.js");
+ const common={schema:"debugai.evidence-projection/v1",repository_revision:null,provenance_status:"VERIFIED",applicability_status:"UNKNOWN",execution_status:"EXECUTED",observed_outcome:"UNKNOWN",claim_support_status:"UNKNOWN",projection_completeness:"COMPLETE",omitted_count:0,omission_reason:null,excerpt_truncated:false};
+ const items=Array.from({length:8},(_,i)=>({...common,parent_evidence_id:"TRE_"+i,parent_digest:"d".repeat(64),range:{path:"src/f"+i+".js",offset_chars:0,next_offset_chars:null},excerpt:"source"+i}));
+ const view={schema:"debugai.tool-observation-window/v2",evidence_window:{items,selected_count:8,required_evidence_ids:items.map(i=>i.parent_evidence_id)},registered_tool_evidence_ids:items.map(i=>i.parent_evidence_id),tool_errors:[]};
+ const compact=compactSourceObservationView(view);assert.ok(JSON.stringify(compact).length<JSON.stringify(view).length);assert.deepEqual(compact.evidence_window.items.map(i=>({...compact.evidence_window.shared_item_fields,...i})),items);assert.deepEqual(compact.registered_tool_evidence_ids,view.registered_tool_evidence_ids);assert.equal(view.evidence_window.items[0].schema,common.schema);
+});
