@@ -875,3 +875,16 @@ test("R2 factors common observation metadata without dropping any selected sourc
  assert.equal(calls,2);assert.equal(out.tool_loop.total_calls,1);assert.deepEqual(observed.conditions,conditions);assert.equal(out.validated_output.research_status,"INSUFFICIENT_EVIDENCE");
  }finally{f.cleanup();}
  });
+
+
+test("R2 explicitly bounded named-source investigation avoids global symbol prefetch",async()=>{
+ const f=fixture();try{
+ const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})}),tools=[],calls=[],original=runtime.execute;
+ const wrapped={...runtime,execute:async args=>{tools.push(args);return original(args);}};
+ const user=JSON.stringify({task:"Trace alpha in a.js and b.js. Restrict this request to those two files.",initial_scope:{source_paths:["a.js","b.js","package.json"]}});
+ const answer={relevant_files:["a.js","b.js"],call_path:["a.js:alpha","b.js:b"],contract_mismatch:null,excluded_files:[],unknowns:[]};
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{calls.push(opts);assert.match(opts.user,/function alpha/);assert.match(opts.user,/function b/);return{content:JSON.stringify(answer)};}};
+ const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user,toolRuntime:wrapped,requireSourceRead:true,allowWindowContinuation:true,durableHooks:{onRoundCommitted:()=>{}}});
+ assert.equal(calls.length,1);assert.deepEqual(tools.map(x=>[x.tool,x.arguments.path]),[["source.read","a.js"],["source.read","b.js"]]);assert.deepEqual(out.validated_output,answer);
+ }finally{f.cleanup();}
+});

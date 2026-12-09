@@ -297,6 +297,22 @@ function reviewerMissingEvidenceView(baseUser,records){
 // its bounded initial inventory. Dispatch the exact existing source.read
 // through the normal admission/effect path before asking a model to rediscover
 // them. Missing paths still require investigation, not an absence assertion.
+// Optimize explicit bounded source investigations without expanding the caller's
+// scope. Unrestricted investigations retain normal symbol/dep discovery.
+function explicitlyBoundedScoutPaths(user){
+  let p;try{p=JSON.parse(user);}catch{return [];}
+  const task=typeof p?.task==="string"?p.task:p?.task?.task;
+  if(typeof task!=="string"||!Array.isArray(p?.initial_scope?.source_paths))return [];
+  if(!/\brestrict (?:this |the )?(?:request|investigation|analysis|scope) to\b|\b(?:only|limit(?:ed)? to) (?:these|those|the named|the specified)\b|(?:指定|記載|上記)(?:の)?(?:ファイル|パス)(?:だけ|のみ|に限定)/iu.test(task))return [];
+  const names=[...new Set(task.match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php)\b/g)||[])];
+  const known=new Set(p.initial_scope.source_paths);
+  return names.length&&names.every(x=>known.has(x))?names:[];
+}
+function boundedScoutReadRequests(user,observations,seen,remaining,tools){
+  if(!tools.includes("source.read")||remaining<1)return [];
+  const paths=explicitlyBoundedScoutPaths(user),read=scoutSourceObservations(observations).filter(r=>r.tool==="source.read"&&typeof r.data?.content==="string").map(r=>r.data);
+  return paths.filter(path=>!read.some(r=>r.path===path)).map(path=>({tool:"source.read",arguments:{path,max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Read explicitly bounded named source"})).filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))).slice(0,Math.min(3,remaining));
+}
 function initialScoutReadRequests(user,remaining,tools){
   let packet;try{packet=JSON.parse(user);}catch{return [];}
   const task=typeof packet?.task==="string"?packet.task:packet?.task?.task;
@@ -594,9 +610,11 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     const acquiring=!finalRound&&((externalQualityGap&&observations.length===0)||(requireSourceRead&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!scoutSourceObservations(observations).some(r=>r.tool==="source.read"&&typeof r.data?.content==="string"||r.tool==="source.search"&&Array.isArray(r.data)&&r.data.length===0&&r.integrity?.search_coverage?.schema==="debugai.source-search-coverage/v1")));
     const invoke=()=>aiCore.call(role,{...(acquiring?{outputEnvelope:SCOUT_ACQUIRE_ENVELOPE}:{}),system:roundSystem,user:currentUser,selectedSkillIds:selected.skillIds,maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:Math.min(budget.turn_timeout_ms,Math.max(1,deadlineAt-Date.now())),excludeQueueFromDeadline:false,toolBudgetFinalRound:finalRound?true:null,...(!reviewPositiveAllowed?{reviewPositiveAllowed:false}:{}),...(!reviewerNegativeAllowed?{reviewNegativeAllowed:false}:{}),...(resumableReviewer&&strictEvidenceRefs&&mergeEvidenceIds(baseEvidenceIds,collectEvidenceIds(observations)).every(id=>/^(?:EVI|TRE)_[a-f0-9]{24}$/.test(id))?{reviewEvidenceIds:mergeEvidenceIds(baseEvidenceIds,collectEvidenceIds(observations))}:{}),...(thinkingOverride===null?{}:{thinkingOverride})});
     const proofRequests=windowed&&requireSourceRead&&!finalRound?scoutMissingSourceRequests(pendingScoutProofIssues,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
-    const fallbackRequests=windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&!claimRepairFeedback?scoutUnresolvedEntryRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
-    const symbolRequests=windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&!claimRepairFeedback?scoutExplicitSymbolRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
-    const initialRequests=proofRequests.length?proofRequests:fallbackRequests.length?fallbackRequests:symbolRequests.length?symbolRequests:windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&round===0&&observations.length===0?initialScoutReadRequests(user,calls-totalCalls,selected.tools):windowed&&resumableReviewer&&strictEvidenceRefs&&!finalRound&&!claimRepairFeedback?initialReviewerReadRequests(registeredEvidence,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
+    const boundedPaths=windowed&&requireSourceRead?explicitlyBoundedScoutPaths(user):[];
+    const boundedRequests=boundedPaths.length&&!quoteOnly&&!finalRound&&!claimRepairFeedback?boundedScoutReadRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
+    const fallbackRequests=!boundedPaths.length&&windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&!claimRepairFeedback?scoutUnresolvedEntryRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
+    const symbolRequests=!boundedPaths.length&&windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&!claimRepairFeedback?scoutExplicitSymbolRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
+    const initialRequests=proofRequests.length?proofRequests:boundedRequests.length?boundedRequests:fallbackRequests.length?fallbackRequests:symbolRequests.length?symbolRequests:windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&round===0&&observations.length===0?initialScoutReadRequests(user,calls-totalCalls,selected.tools):windowed&&resumableReviewer&&strictEvidenceRefs&&!finalRound&&!claimRepairFeedback?initialReviewerReadRequests(registeredEvidence,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     let parsed;
     if(initialRequests.length){
       parsed={tool_requests:initialRequests};
