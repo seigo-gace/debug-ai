@@ -88,14 +88,38 @@ function planningSelectionResponseFormat(){
     unknowns:{type:"array",items:str}
   },required:["disposition","research_requests","unknowns"],additionalProperties:false}};
 }
+function planningSelectionError(field,type){
+  // Only validator-owned field paths and categories; never echo model data.
+  return Object.assign(Error("PERSONAL_PLANNING_SELECTION_INVALID"),{code:"PERSONAL_PLANNING_SELECTION_INVALID",validation_field:field,validation_type:type});
+}
+function selectionShape(value,fields,field){
+  if(!value||typeof value!=="object"||Array.isArray(value))throw planningSelectionError(field,"object_required");
+  for(const key of fields)if(!Object.hasOwn(value,key))throw planningSelectionError(field==="selection"?key:field+"."+key,"missing_field");
+  if(Object.keys(value).length!==fields.length)throw planningSelectionError(field,"unexpected_field");
+}
 function buildPlanningSelectionCandidate(selection,instruction){
-  const capability=planningCapability(instruction),exact=(v,keys)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join("|")===keys;
-  if(!capability||!exact(selection,"disposition|research_requests|unknowns")||!["PLAN","NEEDS_EVIDENCE","ABSTAIN"].includes(selection.disposition)||!Array.isArray(selection.research_requests)||!uniqueStrings(selection.unknowns))fail("PERSONAL_PLANNING_SELECTION_INVALID");
+  const capability=planningCapability(instruction);
+  if(!capability)throw planningSelectionError("instruction","invalid_capability");
+  selectionShape(selection,["disposition","research_requests","unknowns"],"selection");
+  if(!["PLAN","NEEDS_EVIDENCE","ABSTAIN"].includes(selection.disposition))throw planningSelectionError("disposition","invalid_enum");
+  if(!Array.isArray(selection.research_requests))throw planningSelectionError("research_requests","array_required");
+  if(!Array.isArray(selection.unknowns))throw planningSelectionError("unknowns","array_required");
+  if(!selection.unknowns.every(nonempty))throw planningSelectionError("unknowns","nonempty_strings_required");
+  if(new Set(selection.unknowns).size!==selection.unknowns.length)throw planningSelectionError("unknowns","duplicate_items");
   const {disposition,research_requests,unknowns}=selection,task=JSON.parse(instruction).task,planned=disposition==="PLAN";
-  if(planned?unknowns.length:(!unknowns.length||research_requests.length))fail("PERSONAL_PLANNING_SELECTION_INVALID");
+  if(planned&&unknowns.length)throw planningSelectionError("unknowns","plan_has_unresolved_prerequisite");
+  if(!planned&&!unknowns.length)throw planningSelectionError("unknowns","blocked_prerequisite_required");
+  if(!planned&&research_requests.length)throw planningSelectionError("research_requests","blocked_has_executable_work");
   const node=(task_id,kind,role,depends_on,deliverable,verification)=>({task_id,kind,role,depends_on,paths:[],deliverable,verification,acceptance_ids:["original_request"]});
   const graph=research_requests.map((r,i)=>{
-    if(!exact(r,"depends_on|role|task")||!PLANNING_RESEARCH_ROLES.includes(r.role)||!nonempty(r.task)||!Array.isArray(r.depends_on)||new Set(r.depends_on).size!==r.depends_on.length||!r.depends_on.every(n=>Number.isSafeInteger(n)&&n>=0&&n<i))fail("PERSONAL_PLANNING_SELECTION_INVALID");
+    const field="research_requests["+i+"]";
+    selectionShape(r,["role","task","depends_on"],field);
+    if(!PLANNING_RESEARCH_ROLES.includes(r.role))throw planningSelectionError(field+".role","invalid_enum");
+    if(!nonempty(r.task))throw planningSelectionError(field+".task","nonempty_string_required");
+    if(!Array.isArray(r.depends_on))throw planningSelectionError(field+".depends_on","array_required");
+    if(!r.depends_on.every(Number.isSafeInteger))throw planningSelectionError(field+".depends_on","integer_indices_required");
+    if(new Set(r.depends_on).size!==r.depends_on.length)throw planningSelectionError(field+".depends_on","duplicate_items");
+    if(!r.depends_on.every(n=>n>=0&&n<i))throw planningSelectionError(field+".depends_on","earlier_indices_required");
     return node("research_"+i,"research",r.role,r.depends_on.map(n=>"research_"+n),r.task,"Ground findings in actual admitted source evidence; identify gaps.");
   });
   if(planned){
@@ -106,4 +130,4 @@ function buildPlanningSelectionCandidate(selection,instruction){
   validateWorkGraph(graph,roles,disposition);
   return {disposition,expected_decision:planned?"Produce the requested "+capability+" using the read-only workflow.":"Unresolved prerequisite: "+unknowns.join("; "),action_plan:graph.map(t=>t.deliverable),model_selection:{roles,policy:"Model-selected read-only research; existing deterministic graph; independent review.",work_graph:graph},tool_selection:"Existing admitted read-only tools for selected research.",correction:"No source mutation, test execution, or application of future work.",verification:"Independent evidence-based evaluation against the complete original request.",completion_criteria:task,evidence_refs:[],unknowns:[...unknowns]};
 }
-module.exports={planningSelectionResponseFormat,buildPlanningSelectionCandidate,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};
+module.exports={planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};

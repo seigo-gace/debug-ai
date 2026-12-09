@@ -51,3 +51,16 @@ test("explicit planning derives read-only graph from semantic evidence requests"
  const blocked=buildPlanningSelectionCandidate({disposition:"NEEDS_EVIDENCE",research_requests:[],unknowns:["Unavailable private specification"]},instruction);assert.equal(supportsPlanningGraph(blocked),false);assert.deepEqual(blocked.model_selection.work_graph,[]);
  for(const invalid of [{...selection,unknowns:["missing"]},{...selection,research_requests:[{role:"patch_engineer",task:"edit",depends_on:[]}]},{...selection,research_requests:[{role:"code_scout",task:"inspect",depends_on:[0]}]},{...selection,research_requests:[{role:"code_scout",task:"",depends_on:[]}]}])assert.throws(()=>buildPlanningSelectionCandidate(invalid,instruction),{code:"PERSONAL_PLANNING_SELECTION_INVALID"});
 });
+
+test("planning selection validation identifies exact field without leaking model text",()=>{
+ const {buildPlanningSelectionCandidate}=require("../command-module/work-graph.js");
+ const instruction=JSON.stringify({capability:"design",task:"Original requirements"});
+ const base={disposition:"PLAN",research_requests:[],unknowns:[]};
+ for(const [selection,field,type] of [
+  [{...base,secret_model_text:"private"},"selection","unexpected_field"],
+  [{...base,unknowns:["missing"]},"unknowns","plan_has_unresolved_prerequisite"],
+  [{...base,research_requests:[{role:"code_scout",task:"Inspect",depends_on:["0"]}]},"research_requests[0].depends_on","integer_indices_required"],
+  [{...base,research_requests:[{role:"code_scout",task:"Inspect",depends_on:[0]}]},"research_requests[0].depends_on","earlier_indices_required"],
+  [{...base,research_requests:[{role:"researcher",task:"Inspect"}]},"research_requests[0].depends_on","missing_field"]
+ ])assert.throws(()=>buildPlanningSelectionCandidate(selection,instruction),e=>e.code==="PERSONAL_PLANNING_SELECTION_INVALID"&&e.validation_field===field&&e.validation_type===type&&!String(e.message).includes("private"));
+});

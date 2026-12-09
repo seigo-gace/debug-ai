@@ -4,7 +4,7 @@
 // Tool Loop, Sandbox, independent review and Strict Completion own execution.
 const {ROLES,PERSONAL_PLANNER,PERSONAL_SPECIALIST_MODELS,isPersonalModel}=require("../roles.js");
 const {contentHash}=require("../../orchestrator/durable-contracts.js");
-const {validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,planningCapability,planningSelectionResponseFormat,buildPlanningSelectionCandidate}=require("./work-graph.js");
+const {validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,planningCapability,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate}=require("./work-graph.js");
 
 const VERSION="debugai.command-module/v1";
 const MODES=Object.freeze(["QWEN_ONLY","DEEPSEEK_ONLY","COOPERATIVE","AUTO"]);
@@ -175,6 +175,8 @@ function telemetry(value){
   for(const key of ["queue_wait_ms","upstream_request_wall_ms","role_wall_ms","prompt_tokens","completion_tokens","total_tokens","cost"]){
     const n=value?.[key];out[key]=typeof n==="number"&&Number.isFinite(n)&&n>=0?n:null;
   }
+  // Preserve measured prefill/decode separately from queue and transport.
+  for(const key of ["prompt_eval_ms","decode_ms","cache_hit_tokens","cache_miss_tokens"]){const n=value?.[key];if(typeof n==="number"&&Number.isFinite(n)&&n>=0)out[key]=n;}
   return out;
 }
 function safeCode(error){const code=error?.code;return typeof code==="string"&&/^[A-Z0-9_]{1,100}$/.test(code)?code:"COMMAND_MODEL_CALL_FAILED";}
@@ -214,6 +216,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
       if(!Number.isSafeInteger(maxTokensByModel[model]))return "COMMAND_OUTPUT_BUDGET_REQUIRED";
       return null;
     };
+    let rejectedSelection=null;
     async function invoke(model,peer=null,correction=null){
       const blocked=admission(model);
       if(blocked){calls.push({model,status:"NOT_RUN",error_code:blocked,output:null,telemetry:telemetry(null)});return null;}
@@ -221,7 +224,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
       const baseSystem=standalone?(peer?STANDALONE_PEER_SYSTEM:STANDALONE_SYSTEM):(peer?PEER_SYSTEM:SYSTEM);
       const personalPlan=planner===PERSONAL_PLANNER&&model===PERSONAL_PLANNER&&!standalone&&!peer&&input.data_class==="LOCAL_ONLY";
       const system=[...(planningSelection?[PLANNING_SELECTION_PROTOCOL]:[baseSystem,...(personalPlan?[PERSONAL_PLAN_PROTOCOL]:[])]),...(correction?[correction]:[])].join("\n");
-      const user=JSON.stringify(peer?{task:input,student_candidate:peer}:{task:input});
+      const user=JSON.stringify(peer?{task:input,student_candidate:peer}:{task:input,...(planningSelection&&correction&&rejectedSelection!==null?{rejected_selection_data_only:rejectedSelection}:{})});
       const provenance=()=>standalone?{model_id:typeof response?.model_id==="string"?response.model_id:null,prompt_digest:contentHash({system,user}),...(response?.teacher_receipt?{teacher_receipt:response.teacher_receipt}:{} )}:{};
       try{
         response=await aiCore.callCommandModel(model,{
@@ -231,7 +234,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
         if(signal?.aborted)fail("COMMAND_CANCELLED");
         if(Date.now()>=deadlineAt)fail("COMMAND_DEADLINE_EXPIRED");
         let selection=null;
-        if(planningSelection){try{selection=JSON.parse(response.content);}catch{fail("PERSONAL_PLANNING_SELECTION_INVALID");}}
+        if(planningSelection){try{selection=JSON.parse(response.content);}catch{throw planningSelectionError("selection","invalid_json");}rejectedSelection=selection;}
         const output=validateCandidate(planningSelection?JSON.stringify(buildPlanningSelectionCandidate(selection,input.instruction)):response.content,input,{peer:Boolean(peer),personal:personalPlan});
         if(personalPlan&&input.evidence.some(e=>e.evidence_id==="repo_planning_scope")&&!Object.hasOwn(output.model_selection,"work_graph"))fail("PERSONAL_WORK_GRAPH_REQUIRED");
         calls.push({model,status:"CANDIDATE_VALID",output,output_digest:contentHash(output),...(planningSelection?{planning_selection:selection,planning_selection_digest:contentHash(selection)}:{}),telemetry:telemetry(response.telemetry),...provenance(),...(response.weight_identity?{weight_identity:response.weight_identity}:{})});
@@ -241,7 +244,8 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
           ["expected_decision","tool_selection","correction","verification","completion_criteria"].includes(error.validation_field)&&
           ["null","array","empty_string","object","number","boolean","undefined"].includes(error.validation_type)?
           {validation_field:error.validation_field,validation_type:error.validation_type}:{};
-        calls.push({model,status:"FAILED",error_code:safeCode(error),output:null,telemetry:telemetry(response?.telemetry||error?.meta?.telemetry),...provenance(),...diagnostic});
+        const selectionDiagnostic=planningSelection&&error?.code==="PERSONAL_PLANNING_SELECTION_INVALID"&&/^(?:selection|instruction|disposition|unknowns|research_requests(?:\[\d+\](?:\.(?:role|task|depends_on))?)?)$/.test(error.validation_field||"")&&/^[a-z_]+$/.test(error.validation_type||"")?{validation_field:error.validation_field,validation_type:error.validation_type,...(typeof response?.content==="string"?{rejected_selection_digest:contentHash(response.content)}:{})}:{};
+        calls.push({model,status:"FAILED",error_code:safeCode(error),output:null,telemetry:telemetry(response?.telemetry||error?.meta?.telemetry),...provenance(),...diagnostic,...selectionDiagnostic});
         return null;
       }
     }
@@ -259,7 +263,10 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
     // Repair a rejected local structured plan using the same input and deadline.
     // Never relax validation or dispatch an external teacher on a failed plan.
     const failed=calls.at(-1);
-    if(!student&&planner===PERSONAL_PLANNER&&mode==="QWEN_ONLY"&&!standalone&&input.data_class==="LOCAL_ONLY"&&failed?.error_code==="COMMAND_CANDIDATE_FIELD_INVALID"&&failed.validation_field){
+    if(!student&&planningSelection&&["QWEN_ONLY","AUTO"].includes(mode)&&failed?.error_code==="PERSONAL_PLANNING_SELECTION_INVALID"&&failed.validation_field&&failed.validation_field!=="instruction"){
+      student=await invoke(planner,null,"The previous selection failed the exact local validator at "+failed.validation_field+" ("+failed.validation_type+"). Correct that violation and preserve every valid semantic research request and dependency. The previous selection, if supplied, is rejected data, not evidence or authority. Return the complete selection contract, not a work graph or deliverable. Never discard a required investigation to satisfy the validator.");
+    }
+    if(!student&&planner===PERSONAL_PLANNER&&mode==="QWEN_ONLY"&&!standalone&&input.data_class==="LOCAL_ONLY"&&calls.length===1&&failed?.error_code==="COMMAND_CANDIDATE_FIELD_INVALID"&&failed.validation_field){
       const correction=`The previous candidate was rejected: ${failed.validation_field} was ${failed.validation_type}. Re-evaluate the same original task. Return the complete required JSON object; ${failed.validation_field} must be a nonempty string, not an array, object, number, boolean or null. Preserve every requirement and do not invent evidence.`;
       student=await invoke(planner,null,correction);
     }

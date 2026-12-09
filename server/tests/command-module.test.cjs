@@ -190,3 +190,15 @@ test("personal explicit planning uses semantic selection and preserves model sel
  const out=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024},planningSelection:true});
  assert.equal(calls.length,1);assert.equal(calls[0].outputEnvelope,PERSONAL_PLANNING_SELECTION_ENVELOPE);assert.deepEqual(out.calls[0].planning_selection,selection);assert.equal(out.selected_candidate.model_selection.work_graph[1].deliverable,"Plan without editing");
 });
+
+test("personal planning selection repairs the actual validator field without exposing rejected content",async()=>{
+ const {localTaskPacket}=require("../command-module/index.js");
+ const valid={disposition:"PLAN",research_requests:[{role:"code_scout",task:"Inspect private original contract",depends_on:[]}],unknowns:[]};
+ const rejected={...valid,research_requests:[{...valid.research_requests[0],depends_on:["bad private value"]}]};
+ const packet=localTaskPacket({case_id:"selection_repair",instruction:JSON.stringify({capability:"design",task:"Original design only"}),context:"read only",evidence:[],data_class:"LOCAL_ONLY"});
+ for(const mode of ["QWEN_ONLY","AUTO"]){
+  const calls=[];const ai={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async(model,p)=>{calls.push(p);return {content:JSON.stringify(calls.length===1?rejected:valid),telemetry:{queue_wait_ms:13,prompt_eval_ms:5,decode_ms:22}};}};
+  const out=await createCommandModule({aiCore:ai}).evaluate({packet,mode,deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024},planningSelection:true});
+  assert.equal(calls.length,2);assert.equal(out.calls[0].validation_field,"research_requests[0].depends_on");assert.equal(out.calls[0].validation_type,"integer_indices_required");assert.match(calls[1].system,/research_requests\[0\]\.depends_on/);assert.deepEqual(JSON.parse(calls[1].user).rejected_selection_data_only,rejected);assert.deepEqual(out.calls[1].planning_selection,valid);assert.equal(out.calls[0].telemetry.prompt_eval_ms,5);assert.equal(out.calls[0].telemetry.decode_ms,22);assert.ok(!JSON.stringify(out).includes("bad private value"));assert.equal(out.state,"CANDIDATE_ONLY");
+ }
+});
