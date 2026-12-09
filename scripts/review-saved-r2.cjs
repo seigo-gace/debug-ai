@@ -1,0 +1,72 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const [old,out,head]=process.argv.slice(2),source=path.resolve(__dirname,'..'); assert.ok(/^[a-f0-9]{40}$/.test(head)); const runId='run_mxfpo6db_26b912fd5d';
+const req=(root,file)=>require(path.join(root,file));
+const {decodeEnvelope}=req(source,'orchestrator/durable-primitives.js');
+const {contentHash,stableStringify}=req(source,'orchestrator/durable-contracts.js');
+const {loadDurableAnalysisInput}=req(source,'server/control/durable-workflow-input.js');
+const {loadDurableWorkflowStage}=req(source,'server/control/durable-workflow-stage.js');
+function find(dir,name){const out=[];for(const ent of fs.readdirSync(dir,{withFileTypes:true})){if(ent.isSymbolicLink())continue;const p=path.join(dir,ent.name);if(ent.isDirectory())out.push(...find(p,name));else if(ent.name===name)out.push(p);}return out;}
+const states=find(old,runId+'.json').filter(p=>path.basename(path.dirname(p))==='run-state-v2');assert.equal(states.length,1);
+const root=fs.realpathSync(path.resolve(path.dirname(states[0]),'../..'));
+const read=(ref,opts={})=>{const p=fs.realpathSync(path.resolve(root,ref));assert.ok(p.startsWith(root+path.sep));return decodeEnvelope(fs.readFileSync(p),{expectedSchema:opts.expectedSchema??null});};
+const authority={readDurableRecord:read};const state=decodeEnvelope(fs.readFileSync(states[0]));assert.equal(state.generation,26);assert.equal(state.job_status,'BLOCKED');
+const manifest=read('durable/execution-manifest/'+state.execution_ref.manifest_id+'.json'),refs=manifest.workflow_input_refs;
+const input=loadDurableAnalysisInput({authority,recordPath:refs.analysis_input});assert.equal(input.record.run_id,runId);assert.equal(input.payload.execution_profile,'PERSONAL_DEVELOPMENT');assert.deepEqual(input.payload.research_roles,['code_scout']);
+const pin=manifest.policy_refs.personal_scout_checkpoint_recovery;assert.equal(pin.input_digest,input.record.payload_digest);assert.equal(pin.checkpoint_ref,refs[pin.work_item_key]);
+const stage=loadDurableWorkflowStage({authority,recordPath:pin.checkpoint_ref,expectedKey:pin.work_item_key}).payload;assert.equal(stage.binding.slice(0,40),pin.work_item_key.slice(11));
+const repo=fs.realpathSync(state.project_dir),revision=manifest.snapshot_refs.repository_snapshot_id;
+const baseSystem='Code Scout. Return the complete canonical JSON. Preserve every material implementation path, dependency edge, original requirement, observed source quote and unresolved unknown. Be concise without omitting material content or repeating claims.';
+const directPolicy=' Direct source inspection: relevant_files contains repository-relative implementation or configuration paths materially involved in the requested behavior and dependency chain. Distinguish files that IMPLEMENT the requested behavior from files read only to locate, configure a test of, or document it. relevant_files is the implementation scope, not a transcript of every successful source.read. For example, a reproduction script that only invokes the public entry and a manifest that only names a test script belong in excluded_files if neither defines the requested runtime behavior. Do include a test or manifest when the actual task concerns its own behavior or its settings materially change the implementation. Keep all actual tool receipts regardless of this classification. A lexical dependency candidate is a locator, not a proven call edge. Trace actual symbols and call edges. When the task identifies an existing entry file, read that file and trace its outgoing calls before treating the dependency chain as complete. Search for an explicitly missing entry or implementation path; package metadata alone cannot establish an implementation call. Use file:symbol nodes and actual source for each relevant file. If a target cannot be located, perform bounded source.search and report what remains unknown.';
+const tail='Use the initial scope only to locate actual source; execute source.read on relevant implementation, including the mismatch file, before returning final JSON.';
+function build(src){
+ const w=req(src,'server/workflow.js'),runtime=req(src,'server/control/read-only-tool-runtime.js'),registry=req(src,'server/control/evidence-registry.js'),roles=req(src,'server/roles.js');
+ assert.equal(w.repositorySnapshotId(repo,{allowMissingGitMarker:true}),revision);
+ const original=input.payload.raw_request,failure=input.payload.failure;let task=original;try{const x=JSON.parse(original);if(x&&typeof x==='object'&&!Array.isArray(x)&&typeof x.task==='string'&&typeof x.contract==='string'&&x.contract.trim())task=x;}catch{}
+ const rawInitial=runtime.initialInvestigationEvidence(repo,{request:original||failure?.message,failure,checks:[],preferNamedSource:true});
+ const initial=w.addBoundedTestDependencyEvidence(repo,rawInitial),records=registry.registerEvidenceList('LOCAL_RUNTIME',[...(input.payload.local_evidence||[]),...initial.records]),ids=registry.evidenceIds(records);
+ const scope={...initial.scope,repository_revision:revision,known_evidence_ids:ids},promptEvidence=w.codeScoutEvidencePromptView(records,repo,revision),projected=promptEvidence.some(x=>x?.omission_reason==='BOUNDED_SOURCE_READ');
+ const recoveryPolicy=manifest.policy_refs?.g3_code_scout_truncation_recovery_used===true?' Previous output reached the generation limit and was discarded. Return the complete canonical role JSON, with each distinct material path, call edge, mismatch, exclusion and unknown represented once. Use exact path/symbol references instead of repeating source snippets or long narratives. Preserve all material evidence, uncertainty and required fields. Do not add a transcript, duplicate entries or prose outside JSON.':'';
+ const system=(projected?baseSystem+' For PARTIAL source projections, source is a repository-relative path and version is its SHA-256. Use the existing source.read tool for omitted bytes when needed; never infer omitted source.':baseSystem)+recoveryPolicy+directPolicy+'\n'+tail;
+ const user=JSON.stringify({task,failure,evidence:promptEvidence,initial_scope:scope,dap_hint:null});
+ const model=roles.personalRoleModelForPlan('code_scout',input.payload.execution_profile,input.payload.command_plan?.candidate),preferred=roles.executionModelForRole('code_scout',input.payload.execution_profile);
+ const route={executionModel:model,...(model!==preferred?{personalModelOverride:model}:{})};
+ const packet={role:'code_scout',system,user,baseEvidenceIds:ids,registeredEvidence:records,route,thinkingOverride:null};
+ const raw=contentHash(packet),canonical=contentHash({...packet,user:stableStringify(JSON.parse(user))});
+ const sorted=JSON.stringify({task,failure,evidence:JSON.parse(stableStringify(promptEvidence)),initial_scope:JSON.parse(stableStringify(scope)),dap_hint:null});
+ const sortedInner=contentHash({...packet,user:sorted});
+ return {user,system,records,ids,route,raw,canonical,sortedInner,expectedContract:typeof task==='object'?task.contract:null};
+}
+async function main(){
+ const p=build(source);
+ const {assertToolResultIntegrity}=req(source,'server/control/read-only-tool-runtime.js');
+ const {collectEvidenceIds,mergeEvidenceIds,scoutSourceIssues}=req(source,'server/control/tool-loop.js');
+ const {evidencePromptView}=req(source,'server/workflow.js');
+ const {makeScoutContinuationInvoke}=req(source,'server/control/role-work-item/adapters/code-scout-work-item-adapter.js');
+ const {createPersonalReviewerBenchmarkAdapter}=req(source,'server/control/local-reviewer-benchmark.js');
+ const {assertExecutionRouteBinding}=req(source,'server/control/durable-workflow-input.js');
+ const {getRoleModule}=req(source,'server/role-modules/index.js');
+ const observations=stage.state.observations,tools=observations.flatMap(o=>o.results.map(i=>i.result));
+ for(const r of tools)if(r.status==='OK')assertToolResultIntegrity(r);
+ assert.equal(tools.filter(r=>r.tool==='source.read'&&r.status==='OK').length,8);
+ assert.equal(tools.filter(r=>r.tool==='source.search'&&r.status==='OK').length,1);
+ const ids=mergeEvidenceIds(p.ids,collectEvidenceIds(observations));
+ const packet={task:{original_system:p.system,original_user:p.user,completed_tool_observations:observations,registered_tool_evidence:[],...(stage.source_proof_issues?.length?{unresolved_source_proof_issues:stage.source_proof_issues}:{})},registered_evidence:evidencePromptView(p.records)};
+ const aiCore=createPersonalReviewerBenchmarkAdapter();assertExecutionRouteBinding(input.payload,aiCore.local_role_route_binding);
+ const info={authority:'SAVED_EVIDENCE_INDEPENDENT_MEASUREMENT_ONLY',head,runId,original_input_digest:input.record.payload_digest,original_role_binding_match:[p.raw,p.canonical,p.sortedInner].includes(stage.binding),packet_digest:contentHash(packet),source_ids:tools.filter(r=>r.status==='OK').map(r=>r.evidence_id),source_hashes:tools.filter(r=>r.status==='OK').map(r=>r.integrity.result_sha256),model:p.route.executionModel,source_reacquisition_count:0};
+ fs.writeFileSync(path.join(out,'measurement-input.json'),JSON.stringify(info)+'\n',{flag:'wx',mode:0o600});
+ let calls=0,progress={},result;const started=Date.now();
+ const invoke=makeScoutContinuationInvoke(async prompt=>{calls++;const r=await getRoleModule('code_scout').execution.invokeDirect({aiCore,...p.route,...prompt,scoutWorkItem:true});return JSON.parse(r.content);},ids);
+ do{
+  result=await invoke({system:'Role: code_scout. Continue the exact original assigned work item. Return the canonical work-item envelope with all material evidence and unknowns; no tools or mutation.',user:JSON.stringify(packet)},{previousProgress:progress});
+  progress=result.progress||{};
+  const dest=path.join(out,'measurement-progress.json'),temp=dest+'.tmp';
+  fs.writeFileSync(temp,JSON.stringify({calls,status:result.status,progress})+'\n',{mode:0o600});
+  fs.renameSync(temp,dest);
+ }while(result.status==='CONTINUE');
+ const issues=result.status==='COMPLETE'?scoutSourceIssues(result.result,observations,p.expectedContract,p.user,p.records):null;
+ const report={...info,calls,duration_ms:Date.now()-started,status:result.status,result:result.result||null,reason:result.reason||null,source_proof_issues:issues};
+ fs.writeFileSync(path.join(out,'measurement-result.json'),JSON.stringify(report)+'\n',{flag:'wx',mode:0o600});
+ console.log(JSON.stringify({status:report.status,calls,duration_ms:report.duration_ms,source_proof_issues:issues,source_reacquisition_count:0}));
+}
+main().catch(e=>{console.error(JSON.stringify({code:String(e.code||e.message||'FAILED').split(':')[0],http_status:e.meta?.status??null,upstream_reported_code:e.meta?.upstream_reported_code??null,token_budget:e.meta?.upstream_token_budget??null}));process.exitCode=1;});
