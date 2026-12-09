@@ -57,7 +57,7 @@ function contextEvidenceRecord(context,evidenceId){
   if(!record)throw new Error(`SOURCE_VERIFY_EVIDENCE_NOT_REGISTERED:${id}`);
   if(record.schema==="debugai.evidence-record/v1"){const normalized=base.normalizeRegisteredEvidence(record);return{evidenceId:normalized.evidence_id,sourceType:normalized.source_type,sourceRef:normalized.source_ref,payload:normalized.payload,integrityDigest:normalized.integrity.content_sha256};}
   assertToolResultIntegrity(record);if(record.tool==="source.verify")throw new Error("SOURCE_VERIFY_RECURSIVE_INPUT_FORBIDDEN");
-  return{evidenceId:record.evidence_id,sourceType:`TOOL_RESULT:${record.tool}`,sourceRef:record.tool,payload:record.data,integrityDigest:record.integrity.result_sha256};
+  return{evidenceId:record.evidence_id,sourceType:`TOOL_RESULT:${record.tool}`,sourceRef:record.tool==="authority.github.read"?record.data.source_ref:record.tool,payload:record.data,integrityDigest:record.integrity.result_sha256};
 }
 function filterBaseObservations(observations){return(Array.isArray(observations)?observations:[]).map(observation=>({...observation,results:(observation?.results||[]).filter(item=>!EXTENDED_TOOL_SET.has(String(item?.result?.tool||"")))}));}
 function addExtendedView(map,raw,allowed){

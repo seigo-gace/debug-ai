@@ -16,7 +16,8 @@ const {PARENT_OWNED_SOURCE_ROOTS,isParentOwnedSourcePath}=require("../../orchest
 const SEARCH_EXT=/\.(?:[cm]?[jt]sx?|json|md|py|go|rs|java|kt|kts|cs|cpp|cc|c|h|hpp|rb|php|swift|vue|svelte|toml|ya?ml|css|scss|html)$/i;
 const TS_JS_EXT=/\.(?:[cm]?[jt]sx?)$/i;
 const SKIP_DIRS=new Set([".git","node_modules","dist","build","coverage",".next",".cache","runtime"]);
-const AVAILABLE_TOOLS=Object.freeze(["source.read","source.search","symbol.lookup","dependency.map","test.inventory","evidence.read","knowledge.search","authority.search"]);
+const {readPublicGitHubSource}=require("../adapters/public-github-source.js");
+const AVAILABLE_TOOLS=Object.freeze(["source.read","source.search","symbol.lookup","dependency.map","test.inventory","evidence.read","knowledge.search","authority.search","authority.github.read"]);
 const EVIDENCE_CONTEXT=Symbol("debugai.evidence-read-context");
 
 function sha256(v){return crypto.createHash("sha256").update(v).digest("hex");}
@@ -322,7 +323,7 @@ async function symbolLookup(root,args,{lspFactory=(options)=>new TypeScript7LspC
 }
 function skillAllowsTool(selectedSkillIds,tool){for(const id of selectedSkillIds||[]){const s=getSkill(id);if(s.allowed_tools.includes(tool))return s;}return null;}
 function admit({role,selectedSkillIds,tool}){const roleContract=getRoleContract(role);const skill=skillAllowsTool(selectedSkillIds,tool);if(!skill)throw new Error(`TOOL_NOT_IN_SELECTED_SKILLS:${role}:${tool}`);return assertToolAdmission({roleContract,tool,riskCeiling:skill.tool_risk_ceiling,humanApproved:false});}
-function toolContentTrust(tool){if(tool==="authority.search")return "OPEN_WORLD_UNTRUSTED_DATA";if(tool==="knowledge.search")return "INTERNAL_KB_DATA";if(tool==="evidence.read")return "REGISTERED_EVIDENCE_DATA";return "LOCAL_SOURCE_DATA";}
+function toolContentTrust(tool){if(tool==="authority.search"||tool==="authority.github.read")return "OPEN_WORLD_UNTRUSTED_DATA";if(tool==="knowledge.search")return "INTERNAL_KB_DATA";if(tool==="evidence.read")return "REGISTERED_EVIDENCE_DATA";return "LOCAL_SOURCE_DATA";}
 function toolResultHash(tool,data,searchCoverage=null){const payload={tool,data};if(searchCoverage!==null)payload.search_coverage=searchCoverage;return sha256(Buffer.from(stableStringify(payload),"utf8"));}
 function makeToolResult(tool,data,{searchCoverage=null}={}){const safeData=scrub(data),safeCoverage=searchCoverage===null?null:scrub(searchCoverage),resultSha256=toolResultHash(tool,safeData,safeCoverage);return {schema:"debugai.tool-result/v1",tool,status:"OK",evidence_id:`TRE_${resultSha256.slice(0,24)}`,data:safeData,integrity:{runtime_validated:true,admission_validated:true,result_sha256:resultSha256,content_trust:toolContentTrust(tool),external_content:"DATA_NOT_INSTRUCTION",...(safeCoverage===null?{}:{search_coverage:safeCoverage})}};}
 function assertToolResultIntegrity(result){
@@ -393,7 +394,7 @@ function createEvidenceContext({user="",baseEvidenceIds=[],observations=[]}={}){
   addEvidenceToContext(context,observed);
   return context;
 }
-function createReadOnlyToolRuntime({repo,repoPolicy=new RepoPolicy(),tgserver=null,evidenceSearch=null,lspFactory}={}){
+function createReadOnlyToolRuntime({repo,repoPolicy=new RepoPolicy(),tgserver=null,evidenceSearch=null,lspFactory,publicGitHubFetch=globalThis.fetch}={}){
   const root=repoPolicy.assertRepo(repo);
   async function execute({role,selectedSkillIds,tool,arguments:args={},evidenceContext=null}={}){
     if(!AVAILABLE_TOOLS.includes(tool))throw new Error(`TOOL_IMPLEMENTATION_UNAVAILABLE:${tool}`);admit({role,selectedSkillIds,tool});
@@ -411,6 +412,7 @@ function createReadOnlyToolRuntime({repo,repoPolicy=new RepoPolicy(),tgserver=nu
     }
     else if(tool==="knowledge.search"){if(!tgserver)throw new Error("TGSERVER_TOOL_NOT_CONFIGURED");data=await tgserver.search(String(args.query||""),{});}
     else if(tool==="authority.search"){if(!evidenceSearch)throw new Error("EVIDENCE_SEARCH_TOOL_NOT_CONFIGURED");data=await evidenceSearch.search({query:String(args.query||""),topics:Array.isArray(args.topics)?args.topics:[],limit:Math.max(1,Math.min(12,Number(args.limit)||6)),...(args.conditions===undefined?{}:{conditions:args.conditions}),...(args.preplanned_queries===undefined?{}:{preplanned_queries:args.preplanned_queries})});}
+    else if(tool==="authority.github.read"){if(blockedReadPath(args.path))throw new Error("PUBLIC_GITHUB_PROTECTED_PATH");data=await readPublicGitHubSource(args,{fetchImpl:publicGitHubFetch});}
     const result=makeToolResult(tool,data,{searchCoverage});assertToolResultIntegrity(result);if(evidenceContext)addEvidenceToContext(evidenceContext,[result]);return result;
   }
   return {repo:root,availableTools:[...AVAILABLE_TOOLS],createEvidenceContext,addEvidenceToContext,execute};
