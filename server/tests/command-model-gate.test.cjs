@@ -525,7 +525,11 @@ test("R7 synthesis grammar preserves multi-evidence verdict choices and excludes
 test("Researcher acquisition uses typed existing tool arguments without admitting evidence",()=>{
  const {researcherAcquisitionResponseFormat,validateRequest}=require("../adapters/command-model-gate.js"),{SCOUT_ACQUIRE_ENVELOPE}=require("../control/invocation-compiler.js"),{PERSONAL_MODEL_IDS}=require("../roles.js");
  const root=researcherAcquisitionResponseFormat().schema,variants=root.properties.tool_requests.items.anyOf;
- assert.deepEqual(variants.map(v=>v.properties.tool.enum[0]),["authority.search","knowledge.search","source.read","evidence.read"]);
+ assert.deepEqual(variants.map(v=>v.properties.tool.enum[0]),["authority.search","authority.github.read","knowledge.search","source.read","evidence.read"]);
+ const github=variants[1].properties.arguments;
+ assert.equal(github.additionalProperties,false);
+ assert.deepEqual(github.required,["repository","ref","path"]);
+ assert.deepEqual(Object.keys(github.properties),["repository","ref","path","offset_chars","max_chars"]);
  const authority=variants[0].properties.arguments;
  assert.equal(authority.additionalProperties,false);
  assert.deepEqual(authority.required,["query"]);
