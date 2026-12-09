@@ -1,7 +1,7 @@
 "use strict";
 // Isolated real-model measurement of a saved R4 capacity refusal.
 // Never modifies the original Run or calls source acquisition tools.
-const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict");
+const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict"),crypto=require("node:crypto");
 const {decodeEnvelope}=require("../orchestrator/durable-primitives.js");
 const {contentHash}=require("../orchestrator/durable-contracts.js");
 const {loadDurableWorkflowStage}=require("../server/control/durable-workflow-stage.js");
@@ -13,12 +13,12 @@ const {collectEvidenceIds,mergeEvidenceIds}=require("../server/control/tool-loop
 const {validateEvidenceRecords}=require("../server/control/role-work-item-evidence.js");
 const {evidencePromptView,canonicalToolEvidence,dapHintProtocol}=require("../server/workflow.js");
 const {createPersonalReviewerBenchmarkAdapter}=require("../server/control/local-reviewer-benchmark.js");
-const {makeResearcherContinuationInvoke}=require("../server/control/role-work-item/adapters/researcher-work-item-adapter.js");
+const {makeResearcherContinuationInvoke,beginResearcherSourceCoverageRepair}=require("../server/control/role-work-item/adapters/researcher-work-item-adapter.js");
 const {getRoleModule}=require("../server/role-modules/index.js");
 const {personalRoleModelForPlan,executionModelForRole}=require("../server/roles.js");
 function find(dir,name){const found=[];for(const e of fs.readdirSync(dir,{withFileTypes:true})){const p=path.join(dir,e.name);if(e.isSymbolicLink())continue;if(e.isDirectory())found.push(...find(p,name));else if(e.name===name)found.push(p);}return found;}
 async function main(){
- const [old,out,head]=process.argv.slice(2),runId="run_mxgfbuxu_f543e5d844";
+ const [old,out,head,previousReport,previousReportSha]=process.argv.slice(2),runId="run_mxgfbuxu_f543e5d844";
  assert.ok(/^[a-f0-9]{40}$/.test(head));
  const states=find(old,runId+".json").filter(p=>path.basename(path.dirname(p))==="run-state-v2");assert.equal(states.length,1);
  const root=fs.realpathSync(path.resolve(path.dirname(states[0]),"../.."));
@@ -47,10 +47,28 @@ async function main(){
  const packet={task:{original_system:system,original_user:JSON.stringify(original),completed_tool_observations:observations,registered_tool_evidence:registeredToolEvidence},registered_evidence:evidencePromptView(records)};
  const hashes=tools.map(r=>r.integrity.result_sha256),binding=contentHash({role:"researcher",system,user:packet.task.original_user,baseEvidenceIds:base,registeredEvidence:[...records,...registeredToolEvidence],route,thinkingOverride:null});
  const info={authority:"SAVED_EVIDENCE_REAL_MODEL_MEASUREMENT_ONLY",head,runId,stage_key:key,original_input_digest:input.record.payload_digest,original_role_binding_match:binding===stage.binding,source_ids:tools.map(r=>r.evidence_id),source_hashes:hashes,model:executionModel};
+ const prompt={system:"Existing Researcher continuation",user:JSON.stringify(packet)};
+ let progress={};
+ if(previousReport){
+  assert.match(previousReportSha||"",/^[a-f0-9]{64}$/);
+  const bytes=fs.readFileSync(previousReport);
+  assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"),previousReportSha);
+  const prior=JSON.parse(bytes);
+  assert.equal(prior.authority,"SAVED_EVIDENCE_REAL_MODEL_MEASUREMENT_ONLY");
+  assert.equal(prior.status,"COMPLETE");assert.match(prior.head,/^[a-f0-9]{40}$/);
+  for(const k of ["runId","stage_key","original_input_digest","source_ids","source_hashes","model"])assert.deepEqual(prior[k],info[k]);
+  assert.ok(Number.isSafeInteger(prior.calls)&&prior.calls>0);
+  progress=beginResearcherSourceCoverageRepair(prompt,ids,prior.result);
+  Object.assign(info,{prior_measurement_sha256:previousReportSha,prior_measurement_head:prior.head,prior_measurement_calls:prior.calls,source_reacquisition_count:0});
+ }else assert.equal(previousReportSha,undefined);
  fs.writeFileSync(path.join(out,"measurement-input.json"),JSON.stringify(info)+"\n",{flag:"wx",mode:0o600});
  let calls=0;const started=Date.now();
  const invoke=makeResearcherContinuationInvoke(async prompt=>{calls++;const result=await getRoleModule("researcher").execution.invokeDirect({aiCore,...route,...prompt});return JSON.parse(result.content);},ids);
- let progress={},result;do{result=await invoke({system:"Existing Researcher continuation",user:JSON.stringify(packet)},{previousProgress:progress});progress=result.progress||{};fs.writeFileSync(path.join(out,"measurement-progress.json"),JSON.stringify({calls,status:result.status,progress})+"\n",{mode:0o600});}while(result.status==="CONTINUE");
+ let result;do{
+  result=await invoke(prompt,{previousProgress:progress});progress=result.progress||progress;
+  const dest=path.join(out,"measurement-progress.json"),temp=dest+".tmp";
+  fs.writeFileSync(temp,JSON.stringify({calls,status:result.status,progress})+"\n",{mode:0o600});fs.renameSync(temp,dest);
+ }while(result.status==="CONTINUE");
  const report={...info,calls,duration_ms:Date.now()-started,status:result.status,result:result.result||null,reason:result.reason||null};
  fs.writeFileSync(path.join(out,"measurement-result.json"),JSON.stringify(report)+"\n",{flag:"wx",mode:0o600});
  process.stdout.write(JSON.stringify({status:result.status,calls,duration_ms:report.duration_ms,research_status:result.result?.research_status||null,evidence_refs:result.result?.evidence_refs||[],source_reacquisition_count:0})+"\n");

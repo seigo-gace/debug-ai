@@ -196,4 +196,18 @@ async function continueResearcherWorkItem(props){
   return continueRoleWorkItem({...rest,role:"researcher",maxTotalSteps:null,maxProgressBytes:null,maxStepResponseBytes:null,
     invokeRole:makeResearcherContinuationInvoke(rest.invokeRole,researcherRecoveryEvidenceIds)});
 }
-module.exports={continueResearcherWorkItem,makeResearcherContinuationInvoke};
+// A caller that independently authenticated a completed prior measurement may
+// compare its existing synthesis against the same saved source packet without
+// replaying acquisition or page inference. This creates only benchmark input;
+// it grants no authority to mutate an existing Run or accept its result.
+function beginResearcherSourceCoverageRepair(prompt,ids,priorResult){
+  const scope=recoveryScope(prompt,ids),candidate=canonical(priorResult,ids);
+  const accounted=new Set([...candidate.evidence_refs,...candidate.rejected_source_refs]);
+  const target=scope?.primarySources.find(s=>!accounted.has(s.evidence_id));
+  if(!target||candidate.research_status==="INSUFFICIENT_EVIDENCE")
+    throw new ContinuationError("RESEARCH_RECOVERY_NO_OMITTED_PRIMARY_SOURCE");
+  return {evidence_refs:ids,remaining_work:"Compare unaccounted primary sources from a completed measurement",
+    research_recovery:{binding:scope.binding,cursor:scope.units.length,offset:0,page_chars:INITIAL_PAGE,findings:[],pending:[],
+      source_repair:{candidate,target:target.evidence_id,pending:[]}}};
+}
+module.exports={continueResearcherWorkItem,makeResearcherContinuationInvoke,beginResearcherSourceCoverageRepair};

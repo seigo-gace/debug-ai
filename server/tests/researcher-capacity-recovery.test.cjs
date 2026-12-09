@@ -93,3 +93,17 @@ test("Researcher preserves an honest insufficient final answer without upgrading
  do{out=await invoke(prompt,{previousProgress:progress});progress=out.progress;assert.ok(++steps<30);}while(out.status==="CONTINUE");
  assert.equal(out.result.research_status,"INSUFFICIENT_EVIDENCE");assert.ok(out.result.answer.includes(a.data.source_ref));
 });
+
+test("a completed prior measurement can compare omitted primary sources without page replay",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture();
+ const {beginResearcherSourceCoverageRepair}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const prior=supported("guide only",[a.evidence_id],[c.evidence_id]);
+ const progress=beginResearcherSourceCoverageRepair(prompt,ids,prior);let calls=0;
+ const invoke=makeResearcherContinuationInvoke(async p=>{
+  calls++;const x=JSON.parse(p.user);assert.equal(x.evidence_pages,undefined);
+  assert.equal(x.unaccounted_source.evidence_id,b.evidence_id);assert.deepEqual(x.prior_synthesis,prior);
+  return {status:"COMPLETE",result:supported("Guide and license conclusions. Unrelated source is outside scope.",[a.evidence_id,b.evidence_id],[c.evidence_id])};
+ },ids);
+ const out=await invoke(prompt,{previousProgress:progress});assert.equal(calls,1);assert.equal(out.status,"COMPLETE");
+ assert.ok(out.result.answer.includes(b.data.source_ref));assert.throws(()=>beginResearcherSourceCoverageRepair(prompt,ids,out.result),/NO_OMITTED_PRIMARY_SOURCE/);
+});
