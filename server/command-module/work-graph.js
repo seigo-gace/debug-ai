@@ -28,17 +28,19 @@ function workGraphSchema(roleIds){
 // Historical plans did not have a graph. Keep their replay contract unchanged.
 function permitsReadOnlyResearch(decision){
   const graph=decision?.model_selection?.work_graph;
-  return graph===undefined||graph.every(t=>t.kind==="research"||t.kind==="review"||t.kind==="verification"&&t.role==="local_reviewer");
+  return graph===undefined||(Array.isArray(graph)&&graph.every(t=>t&&typeof t==="object"&&(t.kind==="research"||t.kind==="review"||t.kind==="verification"&&t.role==="local_reviewer")));
 }
 // Existing standalone verification executes the deterministic suite and a local review.
 function permitsReadOnlyVerification(decision){
   const graph=decision?.model_selection?.work_graph;
-  return graph===undefined||(graph.some(t=>t.kind==="verification")&&graph.every(t=>t.kind==="verification"&&["tool","local_reviewer"].includes(t.role)||t.kind==="review"&&t.role==="local_reviewer"));
+  return graph===undefined||(Array.isArray(graph)&&graph.some(t=>t&&t.kind==="verification")&&graph.every(t=>t&&typeof t==="object"&&(t.kind==="verification"&&["tool","local_reviewer"].includes(t.role)||t.kind==="review"&&t.role==="local_reviewer")));
 }
 // A fully specified candidate scope constrains writes, but is never source evidence.
 function declaredCandidatePaths(decision){
-  const tasks=decision?.model_selection?.work_graph?.filter(t=>t.kind==="candidate")||[];
-  return tasks.length&&tasks.every(t=>t.paths.length)?[...new Set(tasks.flatMap(t=>t.paths))]:null;
+  const graph=decision?.model_selection?.work_graph;
+  if(graph!==undefined&&!Array.isArray(graph))return null;
+  const tasks=graph?.filter(t=>t&&typeof t==="object"&&t.kind==="candidate")||[];
+  return tasks.length&&tasks.every(t=>uniqueStrings(t.paths,safePath)&&t.paths.length)?[...new Set(tasks.flatMap(t=>t.paths))]:null;
 }
 // The first graph adapter handles pure investigation and review. Never admit
 // candidate, test or design tasks to this adapter merely to avoid PLAN_ONLY.
