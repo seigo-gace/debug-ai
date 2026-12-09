@@ -520,3 +520,15 @@ test("R2 prioritizes actual source over large locator coverage without mutating 
  assert.equal(out.status,"COMPLETE");assert.equal(pages.length,2);const first=JSON.parse(pages[0].content),locator=JSON.parse(pages[1].content).result;
  assert.equal(first.result.evidence_id,read.evidence_id);assert.equal(first.result.data.content,source);assert.equal(locator.evidence_id,search.evidence_id);assert.deepEqual(locator.data,search.data);assert.equal(locator.search_coverage.inspected_paths_count,433);assert.equal(locator.search_coverage.raw_receipt_evidence_id,search.evidence_id);assert.equal(locator.original_result_sha256,search.integrity.result_sha256);assert.equal(locator.search_coverage.inspected_paths,undefined);assert.equal(stableStringify(task),before);
 });
+
+test("R7 reuses actual check and derived gate records without extra model narration",async()=>{
+ const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const {deterministicGateChecks}=require("../../orchestrator/verify-core.js");
+ const check={kind:"deterministic_sandbox_check",name:"unit",check_type:"UNIT",command:"node test",configured:true,executed:true,timed_out:false,status:"PASS",code:0,exit_code:0};const inv={pass:true,failures:[],checked_paths:1};
+ const records=registerEvidenceList("LOCAL_RUNTIME",[check,{kind:"observed_candidate_source",value:{files:[{path:"a.js",source:"function f(fn){return fn();}"}]}},{kind:"invariants",value:inv},{kind:"gates",value:deterministicGateChecks([check],inv)}]);
+ const ids=records.map(r=>r.evidence_id),views=records.map(({integrity,...r})=>r),task={original_system:"Review",original_user:{requirement_input:{raw_request:"Review f"},verification_evidence:{registered_evidence_refs:ids}},completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"Continue"};
+ const prompt={system:"Review",user:JSON.stringify({task,registered_evidence:views,registered_evidence_ids:ids})};let calls=0;
+ const run=makeReviewerContinuationInvoke(async packet=>{calls++;const data=JSON.parse(packet.user);if(calls===1){assert.deepEqual(data.registered_evidence_ids,[ids[1]]);return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"f returns its invocation.",evidence_refs:[ids[1]]}]}};}assert.ok(data.committed_claims.some(c=>c.evidence_refs.includes(ids[3])));return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[]}};},ids,records);
+ let out=await run(prompt,{previousProgress:{}});assert.equal(calls,0);assert.equal(out.progress.completed_claims.length,3);assert.ok(out.progress.completed_claims.every(c=>c.type==="FACT"));assert.match(out.progress.completed_claims.find(c=>c.evidence_refs.includes(ids[3])).statement,/not additional executed input cases/);out=await run(prompt,{previousProgress:out.progress});assert.equal(calls,1);out=await run(prompt,{previousProgress:out.progress});assert.equal(out.status,"COMPLETE");assert.equal(calls,2);assert.equal(out.result.claims.length,4);
+});

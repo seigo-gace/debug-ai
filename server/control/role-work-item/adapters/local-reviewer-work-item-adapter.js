@@ -96,6 +96,18 @@ function verificationScopes(prompt,ids){
 // unlisted inputs or source behavior from a scoped PASS/FAIL receipt.
 function scopedCheckObservation(record){
   const p=record?.payload;
+  // Existing verified runtime summaries are observations, not extra model
+  // review tasks. Preserve their evidence IDs and exact reported fields.
+  if(p?.kind==="invariants"&&typeof p.value?.pass==="boolean"){
+    const facts={pass:p.value.pass,...(Array.isArray(p.value.failures)?{failures:p.value.failures}:{}),...(Number.isSafeInteger(p.value.checked_paths)?{checked_paths:p.value.checked_paths}:{}),...(Number.isSafeInteger(p.value.checked_receipts)?{checked_receipts:p.value.checked_receipts}:{})};
+    return {verdict:facts.pass?"PASS":"FAIL",claim:{type:"FACT",statement:"Recorded invariant result: "+JSON.stringify(facts)+". This records only the invariant result, not individual input execution.",evidence_refs:[record.evidence_id]}};
+  }
+  if(p?.kind==="gates"&&Array.isArray(p.value)&&p.value.length&&p.value.every(g=>g&&typeof g.name==="string"&&typeof g.check_type==="string"&&typeof g.configured==="boolean"&&typeof g.executed==="boolean"&&["PASS","FAIL"].includes(g.status)&&Number.isSafeInteger(g.exit_code))){
+    const facts=p.value.map(g=>({name:g.name,check_type:g.check_type,status:g.status,configured:g.configured,executed:g.executed,exit_code:g.exit_code,reason:g.reason??null,...(Number.isSafeInteger(g.total)?{total:g.total}:{}),...(Number.isSafeInteger(g.failed)?{failed:g.failed}:{})}));
+    const actual=facts.filter(g=>g.configured&&g.executed);
+    const verdict=actual.some(g=>g.status==="FAIL"&&g.exit_code!==0)?"FAIL":actual.length===facts.length&&actual.every(g=>g.status==="PASS"&&g.exit_code===0)?"PASS":"UNKNOWN";
+    return {verdict,claim:{type:"FACT",statement:"Recorded derived verification gates: "+JSON.stringify(facts)+". These are summaries of the recorded checks, not additional executed input cases.",evidence_refs:[record.evidence_id]}};
+  }
   if(!p||p.kind!=="deterministic_sandbox_check"||typeof p.name!=="string"||typeof p.check_type!=="string"||
      p.configured!==true||p.executed!==true||p.timed_out!==false||!Number.isSafeInteger(p.exit_code)||
      p.code!==undefined&&p.code!==p.exit_code||
@@ -306,8 +318,11 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
       if(restored?.page)return pagedRecord(next,done,priorForScope);
       const observation=scopedCheckObservation(next);
       if(observation){
-        scopeState={completed:[...done,{evidence_id:id,verdict:observation.verdict}]};
-        return {status:"CONTINUE",progress:{completed_claims:[observation.claim],evidence_refs:[id],remaining_work:"Review remaining records or synthesize overall review"}};
+        // One existing checkpoint can preserve every remaining mechanically
+        // observed receipt; only source/requirement semantics need inference.
+        const observed=scope.records.filter(r=>!done.some(x=>x.evidence_id===r.evidence_id)).map(r=>({id:r.evidence_id,observation:scopedCheckObservation(r)})).filter(x=>x.observation);
+        scopeState={completed:[...done,...observed.map(x=>({evidence_id:x.id,verdict:x.observation.verdict}))]};
+        return {status:"CONTINUE",progress:{completed_claims:observed.map(x=>x.observation.claim),evidence_refs:observed.map(x=>x.id),remaining_work:"Review remaining records or synthesize overall review"}};
       }
       const sourceTexts=sourceScopeTexts(next);
       const packet={...original,...(sourceTexts?{reviewSourceScope:true}:{}),system:original.system+"\nREVIEW_SCOPE: Inspect only the supplied evidence record against the original requirement. COMPLETE means this individual record is reviewed, NOT the overall work item. Cite its exact evidence ID. A scoped PASS must not assert overall completion."+(sourceTexts?"\n"+SOURCE_SCOPE_POLICY:""),user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...toolContext,verification_evidence:[next],registered_evidence_ids:[id],previous_scope_claims:priorForScope})};
