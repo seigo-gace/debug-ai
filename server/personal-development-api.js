@@ -5,7 +5,7 @@ const crypto=require("node:crypto");
 const {runDevelopTurn}=require("./chat/develop-lane.js");
 const {PERSONAL_MODEL_IDS,PERSONAL_PLANNER,PERSONAL_DIRECT_ROLES,ROLE_EXECUTION_PROFILES}=require("./roles.js");
 const {validateCandidate}=require("./command-module/index.js");
-const {supportsDevelopmentGraph}=require("./command-module/work-graph.js");
+const {supportsDevelopmentGraph,planningCapability}=require("./command-module/work-graph.js");
 const {parseDirectReviewRequest}=require("./control/sandbox-patch-candidate.js");
 const hash=v=>crypto.createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -63,6 +63,11 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
       const reproduced=checks.some(c=>c.status==="FAIL"&&c.executed===true&&!c.timed_out&&c.sandbox?.backend==="sidecar+landlock+seccomp");
       const reviewed=reproduced&&d.state==="HYPOTHESIS_APPROVED"&&d.local_hypothesis_review?.json?.verdict==="PASS";
       return {schema:"debugai.personal-development/v1",request_id:task.id,state:reviewed?"DIAGNOSIS_REVIEWED":"DIAGNOSIS_UNVERIFIED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:false,execution_finished:true,followup_required:true};
+    }
+    const capability=task.role===null?planningCapability(task.rawRequest):null;
+    if(capability&&settled&&research?.schema==="debugai.read-only-research/v1"&&research.run_id===found.run_id&&research.planning_capability===capability){
+      const g=research.planning_completion,done=research.mission_complete===true&&research.patch_applied===false&&g?.schema==="debugai.planning-completion/v1"&&g.capability===capability&&g.complete===true;
+      return {schema:"debugai.personal-development/v1",request_id:task.id,state:done?"PLANNING_DELIVERABLE_COMPLETE":"PLANNING_DELIVERABLE_UNVERIFIED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",planning_capability:capability,complete:done,execution_finished:true,followup_required:!done};
     }
     if(settled&&research?.schema==="debugai.read-only-research/v1"&&research.run_id===found.run_id){
       readOnlyOutcome=research.evidence_gap===true||research.source_result_status==="INSUFFICIENT_EVIDENCE"||research.research?.research_status==="INSUFFICIENT_EVIDENCE"||research.local_review?.verdict==="INSUFFICIENT_EVIDENCE"?"READ_ONLY_INSUFFICIENT_EVIDENCE":"READ_ONLY_RESULT_UNVERIFIED";
@@ -126,7 +131,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
           return;
         }
         const result=await develop({aiCore,workflow,instruction:task.rawRequest,targetRepo:task.repo,chatOrigin:task.origin,commandMode:"QWEN_ONLY",deadlineAt:Date.now()+600000,collectHostEvidence:false,expectedRepositorySnapshotId});
-        remember(task.key,{schema:"debugai.personal-development/v1",request_id:task.id,state:result.develop?.workflow_state??(result.develop?.state==="BLOCKED"?"PLANNING_FAILED_OR_UNCERTAIN":"PLAN_ONLY"),run_id:result.develop?.run_id??null,...(result.develop?.state==="BLOCKED"?{error_code:result.develop.reason||"PERSONAL_DEVELOPMENT_PLANNING_FAILED"}:{}),...(result.develop?.planning_capability?{planning_capability:result.develop.planning_capability,execution_finished:true,followup_required:true}:{}),plan:result.content,development:result.develop,execution_profile:"PERSONAL_DEVELOPMENT",complete:false});
+        remember(task.key,{schema:"debugai.personal-development/v1",request_id:task.id,state:result.develop?.workflow_state??(result.develop?.state==="BLOCKED"?"PLANNING_FAILED_OR_UNCERTAIN":"PLAN_ONLY"),run_id:result.develop?.run_id??null,...(result.develop?.state==="BLOCKED"?{error_code:result.develop.reason||"PERSONAL_DEVELOPMENT_PLANNING_FAILED"}:{}),...(result.develop?.planning_capability?{planning_capability:result.develop.planning_capability,...(!result.develop.run_id?{execution_finished:true,followup_required:true}:{})}:{}),plan:result.content,development:result.develop,execution_profile:"PERSONAL_DEVELOPMENT",complete:false});
       }catch(error){
         const code=typeof error?.code==="string"&&/^[A-Z0-9_]{1,120}$/.test(error.code)?error.code:"PERSONAL_DEVELOPMENT_PLANNING_FAILED";
         remember(task.key,{schema:"debugai.personal-development/v1",request_id:task.id,state:"PLANNING_FAILED_OR_UNCERTAIN",run_id:null,error_code:code,complete:false});

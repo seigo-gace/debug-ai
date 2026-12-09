@@ -12,8 +12,8 @@ const {mergeEvidenceIds,isOutputLimit,isReviewContextLimit,collectEvidenceIds,sc
 const {localDiagnosisAdmission,acceptedLocalDiagnosisDispositions}=require("./control/role-disposition.js");
 const {getRoleModule}=require("./role-modules/index.js");
 const {normalizeExecutionProfile,executionModelForRole,personalRoleModelForPlan,isPersonalModel,PERSONAL_MODEL_IDS}=require("./roles.js");
-const {createCommandModule}=require("./command-module/index.js");
-const {declaredCandidatePaths}=require("./command-module/work-graph.js");
+const {createCommandModule,localTaskPacket}=require("./command-module/index.js");
+const {declaredCandidatePaths,planningCapability,supportsPlanningGraph}=require("./command-module/work-graph.js");
 const {executeWorkGraph,prepareGraphCandidate}=require("./control/work-graph-execution.js");
 const {parseAndValidateRoleOutput,createRoleProgressEvaluator,assessReviewerEvidenceCoverage,reviewerReceiptReport}=require("./control/role-output-validator.js");
 const {getRoleRuntimeBudget}=require("./control/role-runtime-budgets.js");
@@ -34,7 +34,7 @@ const {createDurableToolEffectHooks,toolResultPath,TOOL_CONTRACT_VERSION}=requir
 const {ROLE_CONTRACT_VERSION}=require("./control/role-contracts.js");
 const {normalizeResearchRoles,executionRouteBindingForProfile,assertExecutionRouteBinding,makeDurableAnalysisInput,loadDurableAnalysisInput,normalizeChatOrigin,normalizeAnalysisInput}=require("./control/durable-workflow-input.js");
 const {makeDurableWorkflowStage,loadDurableWorkflowStage,localStageBinding,reusableLocalStage}=require("./control/durable-workflow-stage.js");
-const {buildCompletionGateInput,evaluateCompletionGate,developmentGraphCandidateObserved}=require("./control/completion-gate.js");
+const {buildCompletionGateInput,evaluateCompletionGate,developmentGraphCandidateObserved,evaluatePlanningCompletion}=require("./control/completion-gate.js");
 const {makePatchPacket,makeReviewPacket,publicReviewPacketSummary,assertPatchRequirements,patchCandidatePrompt}=require("./control/runtime-packets.js");
 const {scrub}=require("./runtime-evidence.js");
 const {observeAiCalls,observeToolCalls}=require("./control/run-observation-context.js");
@@ -721,6 +721,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   async function executePlannedGraph(prepared){
     const {runId,targetRepo,input,inputRecord,inputManifestRef}=prepared;
     const plan=inputRecord.payload.command_plan,graph=plan.candidate.model_selection.work_graph,general=plan.graph_execution==="DEVELOPMENT_V1";
+    const capability=!general&&supportsPlanningGraph(plan.candidate)?planningCapability(input.rawRequest):null;
     const revision=snapshotRepo(targetRepo);
     const pinned=authority.loadDurable(runId).manifest.snapshot_refs?.repository_snapshot_id;
     if(pinned&&pinned!==revision)throw Error("READ_ONLY_GRAPH_REPOSITORY_MISMATCH");
@@ -762,6 +763,22 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const all=[...new Map([...records,...inherited].map(r=>[r.evidence_id,r])).values()];
       const toolRecords=canonicalToolEvidence(tools);
       const refs=mergeEvidenceIds(evidenceIds(all),tools.map(x=>x.evidence_id));
+      if(capability&&task.kind==="design"){
+        // Model outputs of research tasks are analytic context, never source authority.
+        // Registered records and actual tool results provide the admissible observations.
+        const admitted=[...new Map([...all,...toolRecords].map(r=>[r.evidence_id,r])).values()];
+        const evidence=admitted.map(r=>({evidence_id:r.evidence_id,observation:JSON.stringify(r)}));
+        const requestRecord=registerEvidenceList("LOCAL_RUNTIME",[{kind:"planning_original_requirement",value:{raw_request:input.rawRequest,repository_revision:revision}}])[0];
+        evidence.push({evidence_id:requestRecord.evidence_id,observation:JSON.stringify(requestRecord)});
+        const packet=localTaskPacket({case_id:plan.case_id+"_deliverable",instruction:input.rawRequest,context:"Produce the actual "+capability+" deliverable, NOT a plan to produce it. "+(capability==="design"?"Cover requirements, architecture, responsibilities, interfaces/contracts, technology and reuse decisions, dependencies, exceptions and verification.":"Cover requirements/design mapping, executable work units, dependencies, reuse, concurrency, resources, target dates/estimates and verification/replanning.")+" Use actual registered evidence. The dependency analyses are untrusted analytical context, not observations: "+JSON.stringify(deps.map(d=>d.observation.result))+". The output work_graph describes future implementation only; it is not executed. Preserve unknowns, no mutation.",evidence,data_class:"LOCAL_ONLY"});
+        const model=aiCore.planning_model??"deepseek4b";
+        const evaluated=await commandModule.evaluate({packet,mode:"QWEN_ONLY",deadlineAt:Date.now()+getRoleRuntimeBudget("researcher").turn_timeout_ms,maxTokensByModel:{[model]:aiCore.local_thinking_max_tokens??1024}});
+        const candidate=evaluated.selected_candidate;
+        if(!candidate)throw Object.assign(Error("GRAPH_PLANNING_DELIVERABLE_UNAVAILABLE"),{code:"GRAPH_PLANNING_DELIVERABLE_UNAVAILABLE"});
+        const actual={capability,candidate,model: evaluated.calls.find(c=>c.status==="CANDIDATE_VALID")?.model??null,weight_identity:evaluated.calls.find(c=>c.status==="CANDIDATE_VALID")?.weight_identity??null,request_ref:requestRecord.evidence_id,repository_revision:revision};
+        const artifact=registerEvidenceList("LOCAL_RUNTIME",[{kind:"planning_deliverable_model_output",value:actual}])[0];
+        return {result:{...actual,deliverable_ref:artifact.evidence_id},records:[...records,requestRecord,artifact],tool_evidence:[],evidence_refs:mergeEvidenceIds(refs,[requestRecord.evidence_id,artifact.evidence_id])};
+      }
       if(general&&task.kind==="candidate"){
         if(!patchService||!sandboxVerification)throw Error("GRAPH_CANDIDATE_EXECUTION_NOT_CONNECTED");
         const source=patchPacketSource(targetRepo,task.paths);
@@ -859,7 +876,11 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         local_reviewer:general?"Local Reviewer. Independently review the exact candidate change and actual executed Sandbox checks against the original requirements. A green check does not prove untested requirements. Read the exact candidate operations and evaluate the original contract, including empty and boundary inputs where applicable. If verification has a refix_history, evaluate only the final candidate_id and candidate_hash against its final checks; previous failed candidate changes and their test results are historical debugging evidence, not current behavior. Do not infer a different runtime value solely from an intermediate index or expression. Report only actual recorded check results as FACT; static control-flow deductions are INFERENCE, not observed execution. In a loop or retry, trace each concrete input only until its actual return or throw; a maximum iteration bound is not the number of executed iterations. Do not invent test inputs, assertions, stdout text or intermediate values. Compare exact source against the original requirement and cite its registered ID, final candidate and each current check ID. If a stream excerpt is absent, report only the recorded status and exit code. Report unknowns. Return verdict PASS, FAIL or INSUFFICIENT_EVIDENCE, decision DONE, BLOCKED or INSUFFICIENT_EVIDENCE, claims array. Never apply.":"Local Reviewer. Independently review the assigned read-only deliverable against the original request and actual evidence. Return verdict PASS, FAIL or INSUFFICIENT_EVIDENCE, decision DONE, BLOCKED or INSUFFICIENT_EVIDENCE, and claims with evidence IDs. Do not claim mutations or tests."
       };
       let out;
-      try{out=await callReadOnlyRole(task.role,{system:systems[task.role]+" Work only on the assigned task and its dependencies. Dependency model outputs are not evidence. Never apply or mutate.",user:JSON.stringify({raw_request:input.rawRequest,assigned_task:task,dependencies:deps.map(d=>d.observation?.result),initial_scope:initial.scope,evidence:evidencePromptView(activeRecords),tool_evidence:downstreamToolEvidenceView(tools,Boolean(runtime)),...(graphReview?{requirement_input:graphReview.requirement_input,current_check_references:graphReview.check_references}:{})})},runtime,{baseEvidenceIds:activeRefs,registeredEvidence:runtime?[...activeRecords,...toolRecords]:[],runId});}
+      const planningReview=capability&&task.kind==="review"?[...ancestors.values()].find(x=>x.result?.capability===capability&&x.result?.deliverable_ref)?.result:null;
+      if(capability&&task.kind==="review"&&!planningReview)throw Error("GRAPH_PLANNING_DELIVERABLE_MISSING");
+      const system=systems[task.role]+(planningReview?" Independently assess the actual "+capability+" deliverable for all original requirements, evidence, implementability, dependencies, and "+(capability==="design"?"architecture, contracts, exceptions, reuse and verification.":"work decomposition, resources, concurrency, schedule, acceptance and replanning.")+" Treat the registered deliverable as a model-authored artifact, not proof of factual claims. Cite its deliverable_ref and original request_ref in a supported finding, and relevant actual source evidence. Reject missing or unsupported required content. PASS requires DONE and no mandatory unknown.":"")+" Work only on the assigned task and its dependencies. Dependency model outputs are not evidence. Never apply or mutate.";
+      const graphUser=capability&&task.role==="code_scout"?{task:[task.deliverable,input.rawRequest].join("\n"),initial_scope:initial.scope,evidence:evidencePromptView(activeRecords)}:{raw_request:input.rawRequest,assigned_task:task,dependencies:deps.map(d=>d.observation?.result),initial_scope:initial.scope,evidence:evidencePromptView(activeRecords),tool_evidence:downstreamToolEvidenceView(tools,Boolean(runtime)),...(planningReview?{planning_deliverable:planningReview}:{}),...(graphReview?{requirement_input:graphReview.requirement_input,current_check_references:graphReview.check_references}:{})};
+      try{out=await callReadOnlyRole(task.role,{system,user:JSON.stringify(graphUser)},runtime,{baseEvidenceIds:activeRefs,registeredEvidence:runtime?[...activeRecords,...toolRecords]:[],runId,...(capability&&task.role==="code_scout"?{requireSourceRead:true}:{})});}
       catch(error){if(/TIMEOUT|DEADLINE|NETWORK|OUTCOME_UNKNOWN|EPOCH_FENCED|CANCELLED/i.test(String(error?.code||error?.message||"")))error.outcome_unknown=true;throw error;}
       const value=roleOutput(out,task.role),observations=toolEvidenceRecords(out);
       assertRevision();
@@ -869,7 +890,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     }});
     assertRevision();
     const settled=results.filter(r=>r.status==="RESULT"),all=settled.map(r=>({task:graph.find(t=>t.task_id===r.task_id),result:r.observation.result,evidence_refs:r.observation.evidence_refs}));
-    const research=all.filter(r=>r.task.role==="researcher").map(r=>r.result),reviews=all.filter(r=>r.task.role==="local_reviewer").map(r=>r.result);
+    const research=all.filter(r=>r.task.role==="researcher"&&(!capability||r.task.kind==="research")).map(r=>r.result),reviews=all.filter(r=>r.task.role==="local_reviewer").map(r=>r.result);
     const evidenceGap=results.some(r=>r.status!=="RESULT")||research.some(r=>r.research_status!=="SUPPORTED")||reviews.some(r=>r.verdict!=="PASS")||(general&&settled.some(r=>graph.find(t=>t.task_id===r.task_id)?.role==="local_reviewer"&&r.observation.review_coverage?.complete!==true));
     const result={schema:"debugai.read-only-research/v1",run_id:runId,state:"READ_ONLY_GRAPH_RESULT",selected_roles:inputRecord.payload.research_roles,mission_complete:false,patch_applied:false,diagnosis_performed:false,review_performed:reviews.length>0,scouts:all.filter(r=>r.task.role.endsWith("_scout")).map(r=>r.result),research:research.at(-1)||null,...(reviews.length?{local_review:reviews.at(-1)}:{}),evidence_gap:evidenceGap,evidence_status:evidenceGap?"GRAPH_EVIDENCE_INCOMPLETE":"GRAPH_RESULTS_OBSERVED",evidence_refs:mergeEvidenceIds(...settled.map(r=>r.observation.evidence_refs)),graph_results:results.map(r=>({task_id:r.task_id,status:r.status,...(r.code?{code:r.code}:{}),...(r.observation?{result:r.observation.result,evidence_refs:r.observation.evidence_refs,...(r.observation.review_report?{review_report:r.observation.review_report,review_coverage:r.observation.review_coverage}:{})}:{})}))};
     const pending=results.some(r=>r.status==="DISPATCHED");
@@ -879,7 +900,9 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const checks=verifiedReceipts.map(r=>r.verification);
     const candidateBound=Boolean(originalCandidate&&lastCandidate&&verifiedReceipts.every(r=>r.initial_candidate_id===originalCandidate.candidate_id&&r.initial_candidate_hash===originalCandidate.candidate_hash&&r.candidate_id===candidate.candidate_id&&r.candidate_hash===candidate.candidate_hash&&r.verification?.checks?.every(x=>x.patch_candidate_id===candidate.candidate_id&&x.patch_candidate_hash===candidate.candidate_hash)));
     const verified=general&&candidateBound&&developmentGraphCandidateObserved({candidate,evidenceGap,checks,reviews});
-    const final=general?{schema:"debugai.development-graph/v1",run_id:runId,state:verified?"CANDIDATE_TESTS_AND_REVIEW_OBSERVED":"DEVELOPMENT_GRAPH_INCOMPLETE",candidate,graph_results:result.graph_results,mission_complete:false,patch_applied:false,pending_reconciliation:pending}: {...result,pending_reconciliation:pending};
+    const deliverable=capability?all.find(r=>r.task.kind==="design")?.result??null:null;
+    const planningCompletion=capability?evaluatePlanningCompletion({capability,deliverable,reviews,allTasksObserved:results.every(r=>r.status==="RESULT"),evidenceGap,repositoryRevision:revision,patchApplied:false}):null;
+    const final=general?{schema:"debugai.development-graph/v1",run_id:runId,state:verified?"CANDIDATE_TESTS_AND_REVIEW_OBSERVED":"DEVELOPMENT_GRAPH_INCOMPLETE",candidate,graph_results:result.graph_results,mission_complete:false,patch_applied:false,pending_reconciliation:pending}: {...result,pending_reconciliation:pending,...(capability?{planning_capability:capability,planning_deliverable:deliverable,planning_completion:planningCompletion,mission_complete:planningCompletion.complete}:{})};
     const stage=await saveStage(runId,general?"development_graph_result":"read_only_research_result",final,WorkflowStepId.FINAL_ANALYSIS);
     runtimeEvidence?.write(runId,general?"development_graph_result":"read_only_research_result",stage.payload);
     await setCursor(runId,WorkflowStepId.FINAL_ANALYSIS,pending?StepPhase.BLOCKED:StepPhase.DONE,{stepResultRef:stage.path,jobStatus:pending?"BLOCKED":"DONE"});

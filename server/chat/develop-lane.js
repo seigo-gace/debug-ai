@@ -5,7 +5,7 @@ const {executionModelForRole}=require("../roles.js");
 const {coderWeightBindingFromStatus}=require("../command-module/teaching-weight-registry.js");
 const {createCommandModule,localTaskPacket,MODES,resolveDiagnosisRoles,selectResearchRoles}=require("../command-module/index.js");
 
-const {supportsReadOnlyGraph,supportsDevelopmentGraph}=require("../command-module/work-graph.js");
+const {supportsReadOnlyGraph,supportsDevelopmentGraph,planningCapability,supportsPlanningGraph}=require("../command-module/work-graph.js");
 
 const BASELINE_COMMANDS=Object.freeze([
   {evidence_id:"host_health",command_id:"service.debug_ai_health",arguments:[]},
@@ -19,12 +19,6 @@ function clip(value,max=3500){
   return raw.length>max?raw.slice(0,max)+"\n…(truncated)":raw;
 }
 function fail(code){const e=new Error(code);e.code=code;throw e;}
-// Explicit output-only request through the existing raw request string.
-// No new role ID, state store, or execution path for legacy requests.
-function planningCapability(instruction){
-  let v;try{v=JSON.parse(instruction);}catch{return null;}
-  return v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join("|")==="capability|task"&&["design","planning"].includes(v.capability)&&typeof v.task==="string"&&v.task.trim()?v.capability:null;
-}
 function assertDevelopActive(signal,deadlineAt){
   if(signal?.aborted)fail("CHAT_CANCELLED");
   if(deadlineAt!=null&&(!Number.isSafeInteger(deadlineAt)||Date.now()>=deadlineAt))fail("CHAT_DEADLINE_EXPIRED");
@@ -110,7 +104,7 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
   const packet=localTaskPacket({
     case_id:"chat_dev_"+crypto.randomBytes(8).toString("hex"),
     instruction:executionProfile==="PERSONAL_DEVELOPMENT"?instruction:instruction.trim(),
-    context:(explicitPlanning?`Explicit ${explicitPlanning} deliverable only. Do not execute implementation, tests or apply changes for this request. Preserve the caller task exactly; ${explicitPlanning==="design"?"provide requirements, architecture, responsibilities, interfaces/contracts, technology and asset reuse decisions, constraints and unresolved evidence":"provide work units, dependencies, reuse, concurrency, acceptance, verification and replanning conditions"}. Put the substantive deliverable in the existing candidate fields; graph tasks describe proposed future work. Identify any necessary research not yet performed, never invent observations. `:"")+(targetRepo?(executionProfile==="PERSONAL_DEVELOPMENT"?"Master指定の対象Repo。repo_planning_scopeは既存の読取Toolによる事前観測で、全体調査ではない。既存Workflowが必要な役割とToolを実行する。未取得のソースは調査作業として選定し、取得不能な前提とは区別する。変更承認は別工程。":"Masterが対象Repoを明示した。既存Workflowの役割契約と必要な役割を選定する。診断実行と変更承認は区別する。"):"Masterは Contabo上のDebugAIへ開発作業を依頼している。対象Repo未指定のため計画候補のみ。"),
+    context:(explicitPlanning?`Explicit ${explicitPlanning} deliverable only. Do not execute implementation, tests or apply changes for this request. Preserve the caller task exactly; ${explicitPlanning==="design"?"provide requirements, architecture, responsibilities, interfaces/contracts, technology and asset reuse decisions, constraints and unresolved evidence":"provide work units, dependencies, reuse, concurrency, acceptance, verification and replanning conditions"}. This first response is the execution graph to produce the requested deliverable, not a future implementation plan. Select only necessary read-only research tasks (code_scout or researcher), exactly one design task with researcher role (runtime invokes the existing Command Module to synthesize the actual design or plan), and one or more independent local_reviewer review tasks depending on design. Design depends on every necessary research task, directly or transitively. Do not add candidate, diagnosis, tool or verification tasks; do not run future implementation work. The final deliverable is generated after research. Identify any genuinely unavailable prerequisite, never invent observations. `:"")+(targetRepo?(executionProfile==="PERSONAL_DEVELOPMENT"?"Master指定の対象Repo。repo_planning_scopeは既存の読取Toolによる事前観測で、全体調査ではない。既存Workflowが必要な役割とToolを実行する。未取得のソースは調査作業として選定し、取得不能な前提とは区別する。変更承認は別工程。":"Masterが対象Repoを明示した。既存Workflowの役割契約と必要な役割を選定する。診断実行と変更承認は区別する。"):"Masterは Contabo上のDebugAIへ開発作業を依頼している。対象Repo未指定のため計画候補のみ。"),
     evidence,
     data_class:"LOCAL_ONLY"
   });
@@ -124,11 +118,16 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
   const decision=evaluated.selected_candidate||evaluated.calls?.find(c=>c.status==="CANDIDATE_VALID")?.output||null;
   if(decision&&["CANDIDATE_ONLY","AGREEMENT_CANDIDATE"].includes(evaluated.state)){
     let answer=formatDevelopAnswer({instruction,evidence,decision,mode:commandMode,state:evaluated.state,reason:evaluated.reason});
-    // Explicit design/planning returns the existing validated model candidate,
-    // not a claim that proposed graph tasks were executed or accepted.
     if(explicitPlanning){
-      const ready=decision.disposition==="PLAN"&&Array.isArray(decision.unknowns)&&decision.unknowns.length===0;
-      return {content:answer,model_id:"debugai-develop-lane",finish_reason:"stop",develop:{planning_weight_identity:planningWeight,command_mode:commandMode,state:ready?evaluated.state:"BLOCKED",reason:ready?(evaluated.reason??null):"PERSONAL_DEVELOPMENT_EVIDENCE_PENDING",planning_capability:explicitPlanning,candidate:decision,evidence_ids:evidence.map(e=>e.evidence_id)}};
+      if(!targetRepo||!evaluated.selected_candidate||!supportsPlanningGraph(evaluated.selected_candidate)){
+        return {content:answer,model_id:"debugai-develop-lane",finish_reason:"stop",develop:{planning_weight_identity:planningWeight,command_mode:commandMode,state:"BLOCKED",reason:decision.disposition==="NEEDS_EVIDENCE"?"PERSONAL_DEVELOPMENT_EVIDENCE_PENDING":"PERSONAL_PLANNING_GRAPH_REQUIRED",planning_capability:explicitPlanning,candidate:decision,evidence_ids:evidence.map(e=>e.evidence_id)}};
+      }
+      const candidate=evaluated.selected_candidate;
+      const accepted=await workflow.startAnalysis({repo:targetRepo,rawRequest:instruction,executionProfile,localEvidence:evidence.map(value=>({kind:"chat_host_observation",value}))},{chatOrigin,commandMode,admissionSignal:signal,...(expectedRepositorySnapshotId?{expectedRepositorySnapshotId}:{}),researchRoles:candidate.model_selection.roles,commandPlan:{case_id:packet.case_id,planning_deadline_at:deadlineAt??null,candidate,planning_weight_identity:planningWeight,graph_execution:"READ_ONLY_V1"}});
+      if(accepted?.schema!=="debugai.run-accepted/v1"||!accepted.run_id||!["RUNNING","ALREADY_RUNNING","ALREADY_ACCEPTED"].includes(accepted.state))fail("CHAT_DEVELOP_RUN_RECEIPT_INVALID");
+      const meta={command_mode:commandMode,run_id:accepted.run_id,workflow_state:accepted.state,execution_profile:executionProfile,execution_stage:"READ_ONLY_GRAPH",planning_capability:explicitPlanning,planning_weight_identity:planningWeight};
+      if(onAccepted)await onAccepted(meta);
+      return {content:answer+"\n\nRead-only deliverable workflow accepted: "+accepted.run_id+". Independent evaluation is still required.",model_id:"debugai-develop-lane",finish_reason:"stop",develop:{...meta,state:evaluated.state,candidate,evidence_ids:evidence.map(e=>e.evidence_id)}};
     }
     let accepted=null;
     const generalGraph=executionProfile==="PERSONAL_DEVELOPMENT"&&supportsDevelopmentGraph(evaluated.selected_candidate);

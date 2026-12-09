@@ -115,3 +115,11 @@ test("explicit missing candidate is not replayed as malformed JSON or treated as
   assert.equal(calls,1);
  }
 });
+
+test("explicit planning graph accepts necessary reads, deliverable and independent review only",()=>{
+ const {supportsPlanningGraph,supportsReadOnlyGraph,supportsDevelopmentGraph}=require("../command-module/work-graph.js");
+ const t=(task_id,kind,role,depends_on=[])=>({task_id,kind,role,depends_on,paths:[],deliverable:kind,verification:"actual",acceptance_ids:["A1"]});
+ const graph=[t("read","research","code_scout"),t("design","design","researcher",["read"]),t("review","review","local_reviewer",["design"])];const p=g=>({disposition:"PLAN",unknowns:[],model_selection:{roles:["code_scout","researcher","local_reviewer"],work_graph:g}});
+ assert.equal(supportsPlanningGraph(p(graph)),true);assert.equal(supportsReadOnlyGraph(p(graph)),false);assert.equal(supportsDevelopmentGraph(p(graph)),false);
+ for(const g of [[graph[0],{...graph[1],depends_on:[]},graph[2]],[graph[0],graph[1],{...graph[2],depends_on:["read"]}],[...graph,t("write","candidate","patch_engineer")],[graph[0],graph[1]], [graph[0],graph[1],{...graph[2],depends_on:["review"]}]])assert.equal(supportsPlanningGraph(p(g)),false);
+});

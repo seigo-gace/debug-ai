@@ -61,4 +61,20 @@ function supportsDevelopmentGraph(decision){
   const ancestors=task=>{const found=new Set();function visit(id){if(found.has(id))return;found.add(id);for(const d of byId.get(id)?.depends_on||[])visit(d);}for(const id of task.depends_on)visit(id);return found;};
   return checks.every(t=>ancestors(t).has(candidate.task_id))&&reviews.every(t=>checks.some(c=>ancestors(t).has(c.task_id)))&&checks.every(c=>reviews.some(t=>ancestors(t).has(c.task_id)));
 }
-module.exports={validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};
+function planningCapability(instruction){
+  let v;try{v=JSON.parse(instruction);}catch{return null;}
+  return v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join("|")==="capability|task"&&["design","planning"].includes(v.capability)&&typeof v.task==="string"&&v.task.trim()?v.capability:null;
+}
+function supportsPlanningGraph(decision){
+  const graph=decision?.model_selection?.work_graph,roles=decision?.model_selection?.roles;
+  if(decision?.disposition!=="PLAN"||!Array.isArray(decision.unknowns)||decision.unknowns.length||!Array.isArray(graph)||!Array.isArray(roles))return false;
+  try{validateWorkGraph(graph,roles,"PLAN");}catch{return false;}
+  if(!graph.every(t=>t.kind==="research"&&["code_scout","researcher"].includes(t.role)||t.kind==="design"&&t.role==="researcher"||t.kind==="review"&&t.role==="local_reviewer"))return false;
+  if(!roles.every(r=>graph.some(t=>t.role===r)))return false;
+  const design=graph.filter(t=>t.kind==="design"),reviews=graph.filter(t=>t.kind==="review"),research=graph.filter(t=>t.kind==="research");
+  if(design.length!==1||!reviews.length)return false;
+  const byId=new Map(graph.map(t=>[t.task_id,t]));
+  const ancestors=t=>{const found=new Set();function visit(id){if(found.has(id))return;found.add(id);for(const x of byId.get(id).depends_on)visit(x);}for(const id of t.depends_on)visit(id);return found;};
+  return research.every(t=>ancestors(design[0]).has(t.task_id))&&reviews.every(t=>ancestors(t).has(design[0].task_id))&&research.every(t=>!graph.some(x=>x.kind!=="research"&&ancestors(t).has(x.task_id)));
+}
+module.exports={planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};

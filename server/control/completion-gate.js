@@ -97,4 +97,20 @@ function developmentGraphCandidateObserved({candidate,evidenceGap,checks,reviews
   return Boolean(candidate&&evidenceGap===false&&Array.isArray(checks)&&checks.length>0&&checks.every(v=>v?.status==="FINAL_VALID"&&Array.isArray(v.checks)&&v.checks.length>0&&v.checks.every(c=>c?.executed===true&&c.status==="PASS"&&!c.timed_out))&&Array.isArray(reviews)&&reviews.length>0&&reviews.every(r=>r?.verdict==="PASS"&&r.decision==="DONE"&&Array.isArray(r.claims)&&r.claims.length>0));
 }
 
-module.exports={REQUIRED_TRUE,reviewVerdict,completionChecksPass,completionGatesPass,buildCompletionGateInput,evaluateCompletionGate,assertCompletionGate,developmentGraphCandidateObserved};
+function evaluatePlanningCompletion({capability,deliverable,reviews,allTasksObserved,evidenceGap,repositoryRevision,patchApplied}={}){
+  const candidate=deliverable?.candidate,artifact=deliverable?.deliverable_ref,request=deliverable?.request_ref;
+  const cited=r=>new Set((r.claims||[]).filter(c=>["FACT","INFERENCE"].includes(c.type)).flatMap(c=>c.evidence_refs||[]));
+  const checks={
+    capability_bound:["design","planning"].includes(capability)&&deliverable?.capability===capability,
+    repository_bound:nonEmptyString(repositoryRevision)&&deliverable?.repository_revision===repositoryRevision,
+    deliverable_observed:candidate?.disposition==="PLAN"&&Array.isArray(candidate.unknowns)&&candidate.unknowns.length===0&&Array.isArray(candidate.action_plan)&&candidate.action_plan.length>0&&["expected_decision","tool_selection","correction","verification","completion_criteria"].every(k=>nonEmptyString(candidate[k]))&&nonEmptyString(deliverable?.model),
+    original_requirement_bound:nonEmptyString(artifact)&&nonEmptyString(request)&&artifact!==request,
+    all_tasks_observed:allTasksObserved===true,
+    evidence_sufficient:evidenceGap===false&&Array.isArray(candidate?.evidence_refs)&&candidate.evidence_refs.some(id=>id!==request),
+    independent_review_pass:Array.isArray(reviews)&&reviews.length>0&&reviews.every(r=>r?.verdict==="PASS"&&r.decision==="DONE"&&Array.isArray(r.claims)&&r.claims.length>0&&!r.claims.some(c=>c.type==="UNKNOWN")&&cited(r).has(artifact)&&cited(r).has(request)),
+    no_mutation:patchApplied===false
+  };
+  const failed=Object.keys(checks).filter(k=>!checks[k]);
+  return Object.freeze({schema:"debugai.planning-completion/v1",capability,complete:failed.length===0,checks:Object.freeze(checks),failed_requirements:Object.freeze(failed)});
+}
+module.exports={evaluatePlanningCompletion,REQUIRED_TRUE,reviewVerdict,completionChecksPass,completionGatesPass,buildCompletionGateInput,evaluateCompletionGate,assertCompletionGate,developmentGraphCandidateObserved};
