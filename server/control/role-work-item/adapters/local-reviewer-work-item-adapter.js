@@ -192,6 +192,12 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
       // A new cross-scope conclusion is inference, never an observed FACT.
       const committed=new Set(prior.filter(c=>c.type==="FACT").map(c=>stableStringify(c)));
       async function invokeSynthesis(p){
+        const input=JSON.parse(p.user);
+        const outcomes=[...(input.scope_results??input.page_results??[]),...(input.previous_synthesis?[input.previous_synthesis]:[]),...(input.findings_to_incorporate??[]).filter(x=>x.kind==="review_outcome").map(x=>x.value)];
+        // Match the existing contradiction validator before inference.
+        // Do not alter saved findings or generate a synthetic verdict.
+        if(outcomes.some(x=>["FAIL","REJECTED","BLOCKED"].includes(String(x?.verdict??"").trim().toUpperCase())))
+          p={...p,reviewPositiveAllowed:false,system:p.system+"\nA saved negative scope cannot become a positive verdict. Return an evidence-supported negative verdict or honest insufficiency; preserve uncertainty."};
         const system=p.system+"\nSYNTHESIS_EVIDENCE_BOUNDARY: Return verdict and decision with claims:[] unless a genuinely new material inference or unresolved contradiction is necessary. The runtime retains all committed facts. No new observations occur during synthesis; never introduce a new FACT. Static deductions remain INFERENCE.";
         const invalidFacts=result=>{
           const claims=result?.status==="COMPLETE"?result.result?.claims:result?.status==="CONTINUE"?result.progress?.completed_claims:null;

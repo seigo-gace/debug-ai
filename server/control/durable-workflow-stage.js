@@ -88,4 +88,22 @@ function requalifyPinnedGraphReview(original,current,binding){
   return contentHash(originalEffect)===contentHash(currentEffect)?{...current,binding}:null;
 }
 
-module.exports={requalifyPinnedGraphReview,resolveStructuredRoleCheckpoint,workflowStagePath,normalizeStagePayload,makeDurableWorkflowStage,loadDurableWorkflowStage,LOCAL_STAGE_MAX_AGE_MS,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding};
+// Re-arm only a previously admitted graph whose immutable effects have not
+// changed. Artifact bindings must already be valid under the current policy.
+function assertPinnedGraphBindingRecovery(graph,pin,original,current){
+  const deny=()=>{throw Error("GRAPH_REVIEW_RECOVERY_EVIDENCE_DENIED");};
+  if(!Array.isArray(graph)||!pin||!original||!current)deny();
+  for(const task of graph){
+    const a=original.get(task.task_id),b=current.get(task.task_id);
+    if(task.task_id===pin.review_task&&task.kind==="review"&&task.role==="local_reviewer"){
+      if(!requalifyPinnedGraphReview(a,b,b?.binding))deny();
+    }else{
+      if(!["candidate","verification"].includes(task.kind)||a?.status!=="RESULT"||b?.status!=="RESULT"||!a.observation||!b.observation)deny();
+      const {binding:ab,...ae}=a,{binding:bb,...be}=b;
+      const deps=task.depends_on.map(id=>current.get(id));
+      if(deps.some(d=>d?.status!=="RESULT")||contentHash(ae)!==contentHash(be)||
+         bb!==contentHash({artifactBinding:pin.artifact_binding,task,dependencies:deps.map(d=>contentHash(d.observation))}))deny();
+    }
+  }
+}
+module.exports={assertPinnedGraphBindingRecovery,requalifyPinnedGraphReview,resolveStructuredRoleCheckpoint,workflowStagePath,normalizeStagePayload,makeDurableWorkflowStage,loadDurableWorkflowStage,LOCAL_STAGE_MAX_AGE_MS,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding};

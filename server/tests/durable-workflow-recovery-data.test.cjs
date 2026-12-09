@@ -127,3 +127,18 @@ test("already admitted pinned review may rebind after restart but never alter it
  for(const bad of [{...current,status:"RESULT",observation:{verdict:"PASS"}},{...current,code:"DIFFERENT_EFFECT"},{...current,observation:{}},{...current,binding:"invalid"}])
   assert.equal(requalifyPinnedGraphReview(original,bad,next),null);
 });
+
+test("pinned binding-only recovery preserves completed effects and refuses changed artifacts",()=>{
+ const {assertPinnedGraphBindingRecovery}=require("../control/durable-workflow-stage.js");
+ const {contentHash}=require("../control/durable-contracts.js");
+ const graph=[{task_id:"candidate",kind:"candidate",depends_on:[]},{task_id:"verification",kind:"verification",depends_on:["candidate"]},{task_id:"review",kind:"review",role:"local_reviewer",depends_on:["verification"]}];
+ const pin={review_task:"review",artifact_binding:"a".repeat(64)};
+ const original=new Map([["candidate",{status:"RESULT",binding:"b".repeat(64),observation:{result:{candidate_id:"c"}}}],["verification",{status:"RESULT",binding:"c".repeat(64),observation:{result:{status:"PASS"}}}],["review",{status:"DISPATCHED",binding:"d".repeat(64)}]]);
+ const current=new Map();
+ for(const task of graph){const v=original.get(task.task_id);current.set(task.task_id,{...v,binding:task.kind==="review"?"e".repeat(64):contentHash({artifactBinding:pin.artifact_binding,task,dependencies:task.depends_on.map(id=>contentHash(current.get(id).observation))})});}
+ assert.doesNotThrow(()=>assertPinnedGraphBindingRecovery(graph,pin,original,current));
+ for(const [id,change] of [["candidate",{observation:{result:{candidate_id:"other"}}}],["verification",{binding:"f".repeat(64)}],["review",{status:"RESULT"}]]){
+  const bad=new Map(current);bad.set(id,{...bad.get(id),...change});
+  assert.throws(()=>assertPinnedGraphBindingRecovery(graph,pin,original,bad),/GRAPH_REVIEW_RECOVERY_EVIDENCE_DENIED/);
+ }
+});
