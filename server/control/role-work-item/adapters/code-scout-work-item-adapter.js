@@ -19,7 +19,7 @@ function mergeParts(parts,ids){
   out.contract_mismatch=mismatches[0]??null;
   return canonical(out,ids);
 }
-function scoutRecoveryInput(prompt,ids){
+function scoutRecoveryInput(prompt,ids,projectLocators=false){
   const input=JSON.parse(prompt.user),w=input.task;
   if(!w||!Array.isArray(w.completed_tool_observations)||!Array.isArray(w.registered_tool_evidence)||typeof w.original_system!=="string")return null;
   const original=typeof w.original_user==="string"?JSON.parse(w.original_user):w.original_user;
@@ -57,14 +57,35 @@ function scoutRecoveryInput(prompt,ids){
   }
   add("initial_scope",initial_scope);add("unresolved_source_proof_issues",w.unresolved_source_proof_issues);
   if(!units.length)return null;
-  return {requirement,system:w.original_system,units,binding:digest({requirement,system:w.original_system,units})};
+  // The raw authenticated observations remain in the existing durable task.
+  // The coverage receipt's inspected-path inventory is navigation/absence
+  // metadata, not source text. Do not make a semantic model re-read hundreds
+  // of path names before the source that was already acquired.
+  const sourceRead=u=>u.kind==="tool_observation"&&u.value.result?.tool==="source.read"&&u.value.result?.status==="OK";
+  const hasRead=units.some(sourceRead);
+  const taskText=typeof requirement.task==="string"?requirement.task:typeof requirement.task?.task==="string"?requirement.task.task:"";
+  const coverageRequested=/inspected.paths|coverage|searched.files|search.scope|検索範囲|検索対象|調査対象一覧|網羅/i.test(taskText);
+  const originalBinding=digest({requirement,system:w.original_system,units});
+  if(!projectLocators||!hasRead||coverageRequested)return {requirement,system:w.original_system,units,binding:originalBinding};
+  const projected=units.map(u=>{
+    const r=u.kind==="tool_observation"?u.value.result:null,c=r?.integrity?.search_coverage;
+    if(r?.tool!=="source.search"||r.status!=="OK"||!Array.isArray(r.data)||!r.data.length||!Array.isArray(c?.inspected_paths))return u;
+    const {inspected_paths,...coverage}=c;
+    const value={round:u.value.round,request:u.value.request,result:{schema:"debugai.scout-locator-view/v1",tool:r.tool,status:r.status,evidence_id:r.evidence_id,original_result_sha256:r.integrity.result_sha256,data:r.data,search_coverage:{...coverage,inspected_paths_count:inspected_paths.length,inspected_paths_sha256:digest(inspected_paths),raw_receipt_evidence_id:r.evidence_id},authority:"LOCATOR_ONLY_NOT_SOURCE_READ; full inspected-path inventory remains in the original runtime receipt; do not infer individual omitted paths"}};
+    return {...u,value,sha256:digest(value)};
+  }).sort((a,b)=>Number(sourceRead(b))-Number(sourceRead(a)));
+  return {requirement,system:w.original_system,units:projected,binding:digest({originalBinding,units:projected})};
 }
 // Use the smaller active page; this is not a cap on total evidence or output.
 const SCOUT_INITIAL_PAGE_CHARS=4500;
 function makeScoutContinuationInvoke(callModel,ids){
   return async(prompt,ctx)=>{
-    const scope=scoutRecoveryInput(prompt,ids);
+    let scope=scoutRecoveryInput(prompt,ids,true);
     if(!scope)return callModel(prompt,ctx);
+    // Old work items retain the original byte ordering and binding; a new
+    // prompt view never silently reinterprets their committed cursor.
+    const priorBinding=ctx.previousProgress?.scout_recovery?.binding;
+    if(priorBinding&&priorBinding!==scope.binding)scope=scoutRecoveryInput(prompt,ids,false);
     const state=ctx.previousProgress?.scout_recovery??{binding:scope.binding,cursor:0,offset:0,findings:[],pending:[],synthesis:[],page_budget:SCOUT_INITIAL_PAGE_CHARS};
     if(state.binding!==scope.binding||!Number.isSafeInteger(state.cursor)||state.cursor<0||state.cursor>scope.units.length||!Number.isSafeInteger(state.offset)||state.offset<0||!Array.isArray(state.findings)||!Array.isArray(state.pending)||!Array.isArray(state.synthesis)||!Number.isSafeInteger(state.page_budget)||state.page_budget<1||state.page_budget>9000)throw new ContinuationError("SCOUT_RECOVERY_CHECKPOINT_INVALID");
     const prior=state.findings.map(v=>canonical(v,ids)),pending=state.pending.map(v=>canonical(v,ids));

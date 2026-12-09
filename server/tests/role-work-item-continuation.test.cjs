@@ -503,3 +503,20 @@ test("R7 scoped receipts retain observed facts without inventing case outcomes a
  for(let i=0;i<8&&out.status==="CONTINUE";i++)out=await invoke(prompt,{previousProgress:out.progress});
  assert.equal(out.status,"COMPLETE");assert.equal(pages.slice(1).map(p=>p.content).join(""),JSON.stringify(original).slice(9000));assert.deepEqual(out.result,finding);
  });
+
+test("R2 prioritizes actual source over large locator coverage without mutating raw evidence",async()=>{
+ const {makeScoutContinuationInvoke}=require("../control/role-work-item/adapters/code-scout-work-item-adapter.js");
+ const {makeToolResult}=require("../control/read-only-tool-runtime-base.js");
+ const {stableStringify}=require("../control/evidence-registry.js");
+ const empty={relevant_files:[],call_path:[],excluded_files:[],unknowns:[],contract_mismatch:null,claims:[]};
+ const source="function reviewPositiveAllowed(){return true;}";
+ const inspected=Array.from({length:433},(_,i)=>"server/long-directory/path-"+i+".js");
+ const search=makeToolResult("source.search",[{path:"a.js",excerpt:source,match_offset_chars:9,sha256:"a".repeat(64)}],{searchCoverage:{schema:"debugai.source-search-coverage/v1",query:"reviewpositiveallowed",state:"COMPLETE_WITHIN_SEARCH_SCOPE",inspected_paths:inspected,inspected_files:433,matches:1}});
+ const read=makeToolResult("source.read",{path:"a.js",content:source,sha256:"a".repeat(64),size:source.length,truncated:false});
+ const task={original_system:"Read source",original_user:JSON.stringify({task:"Trace reviewPositiveAllowed"}),completed_tool_observations:[{round:1,results:[{request:{tool:"source.search"},result:search}]},{round:2,results:[{request:{tool:"source.read"},result:read}]}],registered_tool_evidence:[],continuation_instruction:"Continue"};
+ const ids=[search.evidence_id,read.evidence_id],prompt={system:"Continue",user:JSON.stringify({task,registered_evidence:[]})};const before=stableStringify(task),pages=[];
+ const run=makeScoutContinuationInvoke(async p=>{const q=JSON.parse(p.user);if(q.evidence_pages)pages.push(...q.evidence_pages);return {status:"COMPLETE",result:empty};},ids);
+ let out=await run(prompt,{previousProgress:{}});for(let i=0;i<10&&out.status==="CONTINUE";i++)out=await run(prompt,{previousProgress:JSON.parse(JSON.stringify(out.progress))});
+ assert.equal(out.status,"COMPLETE");assert.equal(pages.length,2);const first=JSON.parse(pages[0].content),locator=JSON.parse(pages[1].content).result;
+ assert.equal(first.result.evidence_id,read.evidence_id);assert.equal(first.result.data.content,source);assert.equal(locator.evidence_id,search.evidence_id);assert.deepEqual(locator.data,search.data);assert.equal(locator.search_coverage.inspected_paths_count,433);assert.equal(locator.search_coverage.raw_receipt_evidence_id,search.evidence_id);assert.equal(locator.original_result_sha256,search.integrity.result_sha256);assert.equal(locator.search_coverage.inspected_paths,undefined);assert.equal(stableStringify(task),before);
+});

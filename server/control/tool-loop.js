@@ -384,9 +384,11 @@ function scoutExplicitSymbolRequests(user,observations,seen,remaining,tools){
   // A code-shaped identifier in the actual request, not in source/evidence text.
   const symbols=[...new Set((task.match(/\b[A-Za-z_$][A-Za-z0-9_$]*\b/g)||[]).filter(s=>/[a-z][A-Z]/.test(s)&&s.length>=4))];
   if(!symbols.length)return [];
-  const records=scoutSourceObservations(observations),view=observationPromptView(observations).evidence_window;
-  if(view.omitted_count||view.excerpt_chars>=TOOL_OBSERVATION_MAX_CHARS)return [];
-  const capacity=Math.min(3,remaining,TOOL_OBSERVATION_MAX_ITEMS-view.selected_count);
+  const records=scoutSourceObservations(observations);
+  // The bounded prompt window is not the acquisition inventory. Exact named
+  // symbol reads can continue within the existing tool budget; old receipts
+  // remain in durable observations and the existing history compression owns visibility.
+  const capacity=Math.min(3,remaining);
   if(capacity<1)return [];
   // Do not repeat an already attempted search, including failed observations.
   const searches=symbols.map(query=>({tool:"source.search",arguments:{query,limit:20,max_files:1000},reason:"Locate explicitly requested code identifier"})).filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))&&!records.some(x=>x.tool==="source.search"&&x.integrity?.search_coverage?.query===r.arguments.query.toLowerCase()));
@@ -409,7 +411,7 @@ function scoutExplicitSymbolRequests(user,observations,seen,remaining,tools){
   const requests=uncovered.map(h=>({tool:"source.read",arguments:{path:h.path,offset_chars:Math.max(0,h.match_offset_chars-400),max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Inspect actual source around a verified search location"}));
   // Keep the existing bounded workset and deduplicate identical page requests,
   // not different requested identifiers in the same file.
-  return [...new Map(requests.map(r=>[toolFingerprint(r.tool,r.arguments),r])).entries()].filter(([key])=>!seen.has(key)).map(([,r])=>r).slice(0,Math.min(capacity,Math.floor((TOOL_OBSERVATION_MAX_CHARS-view.excerpt_chars)/TOOL_OBSERVATION_MAX_EXCERPT_CHARS)));
+  return [...new Map(requests.map(r=>[toolFingerprint(r.tool,r.arguments),r])).entries()].filter(([key])=>!seen.has(key)).map(([,r])=>r).slice(0,capacity);
 }
 
 // Like Scout's deterministic acquisition, read explicitly selected baseline
