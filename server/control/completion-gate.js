@@ -97,7 +97,7 @@ function developmentGraphCandidateObserved({candidate,evidenceGap,checks,reviews
   return Boolean(candidate&&evidenceGap===false&&Array.isArray(checks)&&checks.length>0&&checks.every(v=>v?.status==="FINAL_VALID"&&Array.isArray(v.checks)&&v.checks.length>0&&v.checks.every(c=>c?.executed===true&&c.status==="PASS"&&!c.timed_out))&&Array.isArray(reviews)&&reviews.length>0&&reviews.every(r=>r?.verdict==="PASS"&&r.decision==="DONE"&&Array.isArray(r.claims)&&r.claims.length>0));
 }
 
-function evaluatePlanningCompletion({capability,deliverable,reviews,allTasksObserved,evidenceGap,repositoryRevision,patchApplied}={}){
+function evaluatePlanningCompletion({capability,deliverable,reviews,allTasksObserved,evidenceGap,unresolvedResearch=[],repositoryRevision,patchApplied}={}){
   const candidate=deliverable?.candidate,artifact=deliverable?.deliverable_ref,request=deliverable?.request_ref;
   const fields=require("../command-module/index.js").PLANNING_DELIVERABLE_FIELDS[capability];
   const cited=r=>new Set((r.claims||[]).filter(c=>["FACT","INFERENCE"].includes(c.type)).flatMap(c=>c.evidence_refs||[]));
@@ -115,12 +115,12 @@ function evaluatePlanningCompletion({capability,deliverable,reviews,allTasksObse
     deliverable_observed:candidate?.disposition==="PLAN"&&candidate.capability===capability&&Array.isArray(candidate.unknowns)&&candidate.unknowns.length===0&&Array.isArray(fields)&&candidate.sections&&Object.keys(candidate.sections).length===fields.length&&fields.every(k=>nonEmptyString(candidate.sections[k])&&candidate.sections[k].trim())&&nonEmptyString(deliverable?.model),
     original_requirement_bound:nonEmptyString(artifact)&&nonEmptyString(request)&&artifact!==request,
     all_tasks_observed:allTasksObserved===true,
-    evidence_sufficient:evidenceGap===false&&Array.isArray(candidate?.evidence_refs)&&candidate.evidence_refs.some(id=>id!==request),
+    evidence_sufficient:evidenceGap===false&&Array.isArray(unresolvedResearch)&&unresolvedResearch.length===0&&Array.isArray(candidate?.evidence_refs)&&candidate.evidence_refs.some(id=>id!==request),
     independent_section_coverage:Array.isArray(fields)&&fields.every(field=>coverage[field]===true),
     independent_review_pass:Array.isArray(reviews)&&reviews.length>0&&reviews.every(r=>r?.verdict==="PASS"&&r.decision==="DONE"&&Array.isArray(r.claims)&&r.claims.length>0&&!r.claims.some(c=>c.type==="UNKNOWN")&&cited(r).has(artifact)&&cited(r).has(request)),
     no_mutation:patchApplied===false
   };
   const failed=Object.keys(checks).filter(k=>!checks[k]);
-  return Object.freeze({schema:"debugai.planning-completion/v1",capability,complete:failed.length===0,checks:Object.freeze(checks),section_review_coverage:Object.freeze(coverage),failed_requirements:Object.freeze(failed)});
+  return Object.freeze({schema:"debugai.planning-completion/v1",capability,complete:failed.length===0,checks:Object.freeze(checks),section_review_coverage:Object.freeze(coverage),unresolved_research:Object.freeze(Array.isArray(unresolvedResearch)?[...unresolvedResearch]:[]),failed_requirements:Object.freeze(failed)});
 }
 module.exports={evaluatePlanningCompletion,REQUIRED_TRUE,reviewVerdict,completionChecksPass,completionGatesPass,buildCompletionGateInput,evaluateCompletionGate,assertCompletionGate,developmentGraphCandidateObserved};

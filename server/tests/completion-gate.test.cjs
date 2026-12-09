@@ -43,6 +43,10 @@ test("read-only design or planning completion requires exact deliverable, source
  const review={verdict:"PASS",decision:"DONE",claims:Object.keys(candidate.sections).map(key=>({type:"INFERENCE",statement:"SECTION "+key+": independent comparison to requested scope",evidence_refs:["EVI_artifact","EVI_request","EVI_source"]}))};
  const ok={capability:"design",deliverable:d,reviews:[review],allTasksObserved:true,evidenceGap:false,repositoryRevision:"rev",patchApplied:false};
  assert.equal(evaluatePlanningCompletion(ok).complete,true);
+ // A deliverable and reviewer cannot erase an unresolved selected research task.
+ const unresolved=evaluatePlanningCompletion({...ok,unresolvedResearch:[{task_id:"research_0",unknown:"Actual interface contract remains unread"}]});
+ assert.equal(unresolved.complete,false);assert.equal(unresolved.checks.evidence_sufficient,false);
+ assert.deepEqual(unresolved.unresolved_research,[{task_id:"research_0",unknown:"Actual interface contract remains unread"}]);
  assert.equal(evaluatePlanningCompletion({...ok,reviews:[{...review,claims:[{type:"INFERENCE",statement:"General approval",evidence_refs:["EVI_artifact","EVI_request","EVI_source"]}]}]}).checks.independent_section_coverage,false);
  const partial=evaluatePlanningCompletion({...ok,reviews:[{...review,claims:review.claims.slice(1)}]});
  assert.equal(partial.complete,false);assert.equal(partial.section_review_coverage.requirements,false);
