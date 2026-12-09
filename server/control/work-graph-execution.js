@@ -113,15 +113,21 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
   }
   while(true){
     if(!fatal){
-      await settleKnown();
-      const eligible=graph.filter(task=>!records.has(task.task_id)&&!active.has(task.task_id)&&ready(task));
-      while(eligible.length&&active.size<concurrency){
-        // Prefer a free model lane (or deterministic work) over another queued
-        // task for a busy lane. If no alternative is ready, use the free graph
-        // capacity and let the existing physical Gate serialize inference.
-        const busy=new Set([...activeResources.values()].filter(v=>v!==null));
-        const free=eligible.findIndex(task=>!busy.has(resources.get(task.task_id)));
-        const [task]=eligible.splice(free<0?0:free,1);start(task);
+      try{
+        await settleKnown();
+        const eligible=graph.filter(task=>!records.has(task.task_id)&&!active.has(task.task_id)&&ready(task));
+        while(!fatal&&eligible.length&&active.size<concurrency){
+          // Prefer a free model lane (or deterministic work) over another queued
+          // task for a busy lane. If no alternative is ready, use the free graph
+          // capacity and let the existing physical Gate serialize inference.
+          const busy=new Set([...activeResources.values()].filter(v=>v!==null));
+          const free=eligible.findIndex(task=>!busy.has(resources.get(task.task_id)));
+          const [task]=eligible.splice(free<0?0:free,1);start(task);
+        }
+      }catch(error){
+        // Preserve the first failure, but settle already admitted operations
+        // before returning it to the RunAuthority. No new work is dispatched.
+        fatal??=error;
       }
     }
     if(!active.size)break;

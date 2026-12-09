@@ -201,3 +201,15 @@ test("a newly visible downstream result with incompatible binding fails closed",
  records.set("verify",{status:"RESULT",binding:"wrong",observation:"stale"});
  await assert.rejects(executeWorkGraph({...f,reconcile:async()=>({hash:"same"})}),/WORK_GRAPH_RESTORE_BINDING_MISMATCH/);
 });
+
+
+for(const fault of ["restore","binding"])test("graph settles independent active work before returning "+fault+" failure",async()=>{
+ let releaseSlow,signalFault;const slow=new Promise(r=>releaseSlow=r),faultSeen=new Promise(r=>signalFault=r),calls=[],records=new Map();
+ const graph=[task("slow"),task("fast"),task("bad",["fast"]),task("after",["slow"])];
+ const expected=Error("invalid recovered graph binding");
+ const opts={graph,concurrency:2,load:async t=>{if(t.task_id==="bad"&&fault==="restore"){signalFault();throw expected;}return null;},save:async(t,r)=>{records.set(t.task_id,r);return r;},bindingFor:(t,ds)=>{if(t.task_id==="bad"&&fault==="binding"){signalFault();throw expected;}return JSON.stringify([t,ds]);},dispatch:async t=>{calls.push(t.task_id);if(t.task_id==="slow")await slow;return t.task_id;}};
+ let settled=false;const outcome=executeWorkGraph(opts).then(()=>null,e=>e).finally(()=>settled=true);
+ await faultSeen;await new Promise(setImmediate);
+ const early=settled;releaseSlow();const error=await outcome;
+ assert.equal(early,false,"failure returned before admitted sibling settled");assert.equal(error,expected);assert.equal(records.get("slow").status,"RESULT");assert.deepEqual(calls,["slow","fast"]);
+});
