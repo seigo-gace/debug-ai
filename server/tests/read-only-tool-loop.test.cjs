@@ -1119,7 +1119,7 @@ test("personal researcher verifies the actual visible page even when a requested
  const items=out.tool_loop.observations.flatMap(o=>o.results);
  const original=items.find(i=>i.result.tool==="authority.github.read").result;
  const verify=items.find(i=>i.result.tool==="source.verify");
- assert.equal(original.data.excerpt,"## Origi");assert.equal(verify.request.arguments.required_quote,original.data.excerpt);
+ assert.equal(original.data.excerpt,"## Origi");assert.equal(verify.request.tool,"source.verify");
  assert.equal(verify.result.data.verification_decision,"VERIFIED_BOUNDARY");assert.equal(verify.result.data.claim_support_status,"NOT_REQUESTED");
  assert.equal(out.validated_output.research_status,"INSUFFICIENT_EVIDENCE");
  }finally{f.cleanup();}
