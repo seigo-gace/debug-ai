@@ -841,7 +841,7 @@ test("R2 explicit identifiers in separate spans of one file both receive source 
 test("R2 explicitly located implementation spans are acquired beyond the current prompt window",async()=>{
  const f=fixture();try{
   const files=Array.from({length:6},(_,i)=>"located-"+i+".js");for(const file of files)fs.writeFileSync(path.join(f.repo,file),"// padding\n".repeat(300)+"function findTargetSymbol(){return 1;}\n"+"// tail\n".repeat(300));
-  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});const read=[];const wrapped={...runtime,execute:async x=>{if(x.tool==="source.read")read.push(x.arguments.path);return runtime.execute(x);}};
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace,allowlist:"repo"})});const read=[];const wrapped={...runtime,execute:async x=>{if(x.tool==="source.read")read.push(x.arguments.path);return runtime.execute(x);}};
   const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async()=>{assert.deepEqual([...new Set(read)].sort(),files);return {content:JSON.stringify({relevant_files:files,call_path:[],excluded_files:[],unknowns:[],contract_mismatch:null})};}};
   let state,out;for(let i=0;i<10&&!out;i++){try{out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:JSON.stringify({task:"Trace findTargetSymbol"}),toolRuntime:wrapped,requireSourceRead:true,allowWindowContinuation:true,continuationState:state,durableHooks:{onRoundCommitted:()=>{}}});}catch(e){if(e.code!=="ROLE_TOOL_WINDOW_CONTINUE")throw e;state=e.roleContinuationState;}}
   assert.ok(out);assert.equal(new Set(read).size,6);assert.equal(read.length,6);
