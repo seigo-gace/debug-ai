@@ -1,6 +1,6 @@
 'use strict';
-const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const [old,out,head,alternateModel]=process.argv.slice(2),source=path.resolve(__dirname,'..'); assert.ok(/^[a-f0-9]{40}$/.test(head)); const runId='run_mxfpo6db_26b912fd5d';
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),crypto=require('node:crypto');
+const [old,out,head,alternateModel,previousReport,previousReportSha]=process.argv.slice(2),source=path.resolve(__dirname,'..'); assert.ok(/^[a-f0-9]{40}$/.test(head)); const runId='run_mxfpo6db_26b912fd5d';
 const req=(root,file)=>require(path.join(root,file));
 const {decodeEnvelope}=req(source,'orchestrator/durable-primitives.js');
 const {contentHash,stableStringify}=req(source,'orchestrator/durable-contracts.js');
@@ -42,7 +42,7 @@ async function main(){
  const {assertToolResultIntegrity}=req(source,'server/control/read-only-tool-runtime.js');
  const {collectEvidenceIds,mergeEvidenceIds,scoutSourceIssues}=req(source,'server/control/tool-loop.js');
  const {evidencePromptView}=req(source,'server/workflow.js');
- const {makeScoutContinuationInvoke}=req(source,'server/control/role-work-item/adapters/code-scout-work-item-adapter.js');
+ const {makeScoutContinuationInvoke,beginScoutSourceProofRepair}=req(source,'server/control/role-work-item/adapters/code-scout-work-item-adapter.js');
  const {createPersonalReviewerBenchmarkAdapter}=req(source,'server/control/local-reviewer-benchmark.js');
  const {assertExecutionRouteBinding}=req(source,'server/control/durable-workflow-input.js');
  const {getRoleModule}=req(source,'server/role-modules/index.js');
@@ -62,11 +62,22 @@ async function main(){
   p.route={executionModel:alternateModel,personalModelOverride:alternateModel};
  }
  const info={authority:'SAVED_EVIDENCE_INDEPENDENT_MEASUREMENT_ONLY',head,runId,original_input_digest:input.record.payload_digest,original_role_binding_match:[p.raw,p.canonical,p.sortedInner].includes(stage.binding),packet_digest:contentHash(packet),source_ids:tools.filter(r=>r.status==='OK').map(r=>r.evidence_id),source_hashes:tools.filter(r=>r.status==='OK').map(r=>r.integrity.result_sha256),model:p.route.executionModel,original_model:originalRoute.executionModel,independent_model_comparison:alternateModel!==undefined,source_reacquisition_count:0};
- fs.writeFileSync(path.join(out,'measurement-input.json'),JSON.stringify(info)+'\n',{flag:'wx',mode:0o600});
+ const prompt={system:'Role: code_scout. Continue the exact original assigned work item. Return the canonical work-item envelope with all material evidence and unknowns; no tools or mutation.',user:JSON.stringify(packet)};
  let calls=0,progress={},result;const started=Date.now();
- const invoke=makeScoutContinuationInvoke(async prompt=>{calls++;const r=await getRoleModule('code_scout').execution.invokeDirect({aiCore,...p.route,...prompt,scoutWorkItem:true});return JSON.parse(r.content);},ids);
+ if(previousReport){
+  assert.match(previousReportSha||"",/^[a-f0-9]{64}$/);const bytes=fs.readFileSync(previousReport);
+  assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"),previousReportSha);
+  const prior=JSON.parse(bytes);assert.equal(prior.authority,info.authority);assert.equal(prior.status,"COMPLETE");
+  for(const k of ["runId","original_input_digest","packet_digest","source_ids","source_hashes","model","original_model","independent_model_comparison"])assert.deepEqual(prior[k],info[k]);
+  assert.ok(Number.isSafeInteger(prior.calls)&&prior.calls>0);assert.ok(prior.source_proof_issues?.length);
+  assert.deepEqual(scoutSourceIssues(prior.result,observations,p.expectedContract,p.user,p.records),prior.source_proof_issues);
+  progress=beginScoutSourceProofRepair(prompt,ids,p.records,prior.result);
+  Object.assign(info,{prior_measurement_sha256:previousReportSha,prior_measurement_head:prior.head,prior_measurement_calls:prior.calls});
+ }else assert.equal(previousReportSha,undefined);
+ fs.writeFileSync(path.join(out,'measurement-input.json'),JSON.stringify(info)+'\n',{flag:'wx',mode:0o600});
+ const invoke=makeScoutContinuationInvoke(async prompt=>{calls++;const r=await getRoleModule('code_scout').execution.invokeDirect({aiCore,...p.route,...prompt,scoutWorkItem:true});return JSON.parse(r.content);},ids,p.records);
  do{
-  result=await invoke({system:'Role: code_scout. Continue the exact original assigned work item. Return the canonical work-item envelope with all material evidence and unknowns; no tools or mutation.',user:JSON.stringify(packet)},{previousProgress:progress});
+  result=await invoke(prompt,{previousProgress:progress});
   progress=result.progress||{};
   const dest=path.join(out,'measurement-progress.json'),temp=dest+'.tmp';
   fs.writeFileSync(temp,JSON.stringify({calls,status:result.status,progress})+'\n',{mode:0o600});

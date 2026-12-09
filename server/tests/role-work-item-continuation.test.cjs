@@ -567,3 +567,16 @@ test("R7 context recovery folds tool history instead of replaying it in every sy
  assert.equal(full,2);assert.equal(out.status,"COMPLETE");assert.deepEqual(seen,observations);
  assert.equal(ranges.at(-1).end,ranges.at(-1).total);assert.deepEqual(out.result.claims,[finding]);
 });
+
+ test("R2 repairs the observed unsupported path and symbol using saved source without page replay",async()=>{
+ const {makeScoutContinuationInvoke,beginScoutSourceProofRepair}=require("../control/role-work-item/adapters/code-scout-work-item-adapter.js");
+ const {makeToolResult}=require("../control/read-only-tool-runtime-base.js");
+ const content="function actual(){return true;}";const read=makeToolResult("source.read",{path:"a.js",content,sha256:"a".repeat(64),size:content.length,truncated:false});
+ const task={original_system:"Trace actual source",original_user:JSON.stringify({task:"Trace actual"}),completed_tool_observations:[{round:1,results:[{request:{tool:"source.read"},result:read}]}],registered_tool_evidence:[]};
+ const ids=[read.evidence_id],prompt={system:"Continue",user:JSON.stringify({task,registered_evidence:[]})};
+ const bad={relevant_files:["a.js",".test.cjs"],call_path:["a.js:invented"],excluded_files:[],unknowns:[],contract_mismatch:null,claims:[]},good={...bad,relevant_files:["a.js"],call_path:["a.js:actual"]};
+ const progress=beginScoutSourceProofRepair(prompt,ids,[],bad);let calls=0;
+ const invoke=makeScoutContinuationInvoke(async p=>{calls++;const x=JSON.parse(p.user);assert.equal(x.evidence_pages,undefined);assert.deepEqual(x.rejected_synthesis_data_only,bad);assert.equal(x.actual_source_locators[0].path,"a.js");assert.equal(x.source_proof_issues.length,2);return {status:"COMPLETE",result:good};},ids,[]);
+ const out=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(progress))});assert.equal(calls,1);assert.equal(out.status,"COMPLETE");assert.deepEqual(out.result,good);
+ const stuck=makeScoutContinuationInvoke(async()=>({status:"COMPLETE",result:bad}),ids,[]);await assert.rejects(stuck(prompt,{previousProgress:progress}),/SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE/);
+});

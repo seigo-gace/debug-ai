@@ -229,3 +229,17 @@ for(const capability of ["design","planning"]){
   assert.equal(rejected.selected_candidate,null);assert.equal(rejected.reason,"PERSONAL_PLANNING_DELIVERABLE_SECTIONS_INVALID");
  });
 }
+
+ test("planning disposition repair resolves the observed empty-blocker rejection without waiving validation",async()=>{
+ const {localTaskPacket}=require("../command-module/index.js");
+ const research_requests=[{role:"code_scout",task:"Read actual API and dependency contract",depends_on:[]}];
+ const invalid={disposition:"NEEDS_EVIDENCE",research_requests,unknowns:[]},valid={...invalid,disposition:"PLAN"};
+ const packet=localTaskPacket({case_id:"actual_empty_blocker",instruction:JSON.stringify({capability:"design",task:"Design API boundary without editing"}),context:"read only",evidence:[],data_class:"LOCAL_ONLY"});
+ for(const corrected of [valid,invalid]){
+  const calls=[];const ai={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async(model,p)=>{calls.push(p);return {content:JSON.stringify(calls.length===1?invalid:corrected),telemetry:{}};}};
+  const out=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024},planningSelection:true});
+  assert.equal(calls.length,2);assert.equal(out.calls[0].validation_type,"blocked_prerequisite_required");assert.match(calls[1].system,/PLAN \+ unknowns=\[\]/);assert.match(calls[1].system,/Do not invent a prerequisite/);
+  if(corrected===valid){assert.equal(out.state,"CANDIDATE_ONLY");assert.equal(out.selected_candidate.model_selection.work_graph[0].deliverable,research_requests[0].task);}
+  else {assert.equal(out.state,"BLOCKED");assert.equal(out.reason,"PERSONAL_PLANNING_SELECTION_INVALID");}
+ }
+});

@@ -1,7 +1,7 @@
 "use strict";
 const {continueRoleWorkItem}=require("../adapter.js");
 const {ContinuationError}=require("../continuation.js");
-const {isOutputLimit,isReviewContextLimit}=require("../../tool-loop.js");
+const {isOutputLimit,isReviewContextLimit,scoutSourceIssues}=require("../../tool-loop.js");
 const {parseAndValidateRoleOutput}=require("../../role-output-validator.js");
 const {stableStringify}=require("../../evidence-registry.js");
 const {assertToolResultIntegrity}=require("../../read-only-tool-runtime.js");
@@ -78,7 +78,31 @@ function scoutRecoveryInput(prompt,ids,projectLocators=false){
 }
 // Use the smaller active page; this is not a cap on total evidence or output.
 const SCOUT_INITIAL_PAGE_CHARS=4500;
-function makeScoutContinuationInvoke(callModel,ids){
+function proofScope(prompt,records){
+  const task=JSON.parse(prompt.user).task,raw=task.original_user,original=typeof raw==="string"?JSON.parse(raw):raw;
+  const expected=typeof original?.task?.contract==="string"&&original.task.contract.trim()?original.task.contract:null;
+  const observations=task.completed_tool_observations;
+  return {issues:result=>scoutSourceIssues(result,observations,expected,typeof raw==="string"?raw:JSON.stringify(raw),records),
+    observations,expected};
+}
+function proofLocators(proof,candidate,issues){
+  const wanted=new Set([...issues.map(x=>x.symbol),...candidate.call_path.map(x=>x.includes(":")?x.slice(x.indexOf(":")+1):x)].filter(x=>typeof x==="string"&&x.length));
+  return proof.observations.flatMap(o=>(o.results||[]).map(x=>x.result)).filter(r=>r?.tool==="source.read"&&r.status==="OK").map(r=>{
+    assertToolResultIntegrity(r);
+    const text=String(r.data.content??"");
+    return {path:r.data.path,evidence_id:r.evidence_id,exact_symbol_locators:[...wanted].flatMap(symbol=>{
+      const i=text.indexOf(symbol);return i<0?[]:[{symbol,excerpt:text.slice(Math.max(0,i-90),Math.min(text.length,i+symbol.length+90))}];
+    })};
+  });
+}
+function beginScoutSourceProofRepair(prompt,ids,records,prior){
+  const scope=scoutRecoveryInput(prompt,ids,true);
+  if(!scope)throw new ContinuationError("SCOUT_RECOVERY_CHECKPOINT_INVALID");
+  const candidate=canonical(prior,ids),issues=proofScope(prompt,records).issues(candidate);
+  if(!issues.length)throw new ContinuationError("SCOUT_RECOVERY_NO_PROOF_REPAIR");
+  return {evidence_refs:ids,remaining_work:"Correct unsupported source claims against saved receipts",scout_recovery:{binding:scope.binding,cursor:scope.units.length,offset:0,findings:[],pending:[],synthesis:[],page_budget:SCOUT_INITIAL_PAGE_CHARS,proof_repair:{candidate,issues}}};
+}
+function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null){
   return async(prompt,ctx)=>{
     let scope=scoutRecoveryInput(prompt,ids,true);
     if(!scope)return callModel(prompt,ctx);
@@ -159,13 +183,32 @@ function makeScoutContinuationInvoke(callModel,ids){
     // Prefer the existing synthesis. Actual capacity/no-progress failure
     // falls back to a durable fold of saved findings, not source replay.
     const synthesis=state.synthesis.map(v=>canonical(v,ids));
+    const proof=sourceProofRecords===null?null:proofScope(prompt,sourceProofRecords);
+    const finish=result=>{
+      const issues=proof?proof.issues(result):[];
+      return issues.length?progress({...state,proof_repair:{candidate:result,issues}},"Correct unsupported source claims against saved receipts"):{status:"COMPLETE",result};
+    };
+    if(state.proof_repair){
+      if(!proof)throw new ContinuationError("SCOUT_RECOVERY_CHECKPOINT_INVALID");
+      const candidate=canonical(state.proof_repair.candidate,ids),issues=proof.issues(candidate);
+      if(!issues.length||stableStringify(issues)!==stableStringify(state.proof_repair.issues))throw new ContinuationError("SCOUT_RECOVERY_CHECKPOINT_INVALID");
+      const response=await invoke({rejected_synthesis_data_only:candidate,source_proof_issues:issues,actual_source_locators:proofLocators(proof,candidate,issues),exact_required_contract:proof.expected},
+        "SCOUT_SOURCE_PROOF_REPAIR: Return COMPLETE with the full corrected canonical result, preserving every supported finding, ordered actual call edge and material uncertainty. The rejected output and issue labels are diagnostic data, not evidence. The source locators contain exact acquired snippets, not proof of behavior. Correct unsupported paths and symbols using actual acquired evidence; do not simply discard material requirements or invent a replacement. If a material conclusion cannot be supported, explicitly retain its uncertainty; if necessary evidence is missing, return BLOCKED. No additional source requests or mutation. Do not return partial CONTINUE for this repair.");
+      if(response?.status==="BLOCKED")return response;
+      if(response?.status!=="COMPLETE")throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE");
+      const result=partOf(response),remaining=proof.issues(result);
+      if(!remaining.length)return {status:"COMPLETE",result};
+      const old=new Set(issues.map(stableStringify));
+      if(remaining.length>=issues.length||remaining.some(x=>!old.has(stableStringify(x))))throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE");
+      return progress({...state,proof_repair:{candidate:result,issues:remaining}},"Correct remaining unsupported source claims");
+    }
     const policy="SCOUT_RECOVERY_SYNTHESIS: All raw evidence batches have been examined. Reconcile the findings against the exact original task. Trace actual cross-file call edges in order, separate implementation paths from locators, preserve material uncertainty, and select the supported mismatch or null. COMPLETE.result is the final canonical result. For a longer result return CONTINUE.progress.completed_result with only newly resolved canonical findings; do not repeat saved synthesis.";
     if(!state.synthesis_fold){
       try{
         const response=await invokeProgress({findings:prior,completed_synthesis:synthesis},policy,synthesis,"SYNTHESIS");
         const part=partOf(response);if(!part)return response;
         if(response.status==="CONTINUE")return progress({...state,synthesis:unique([...synthesis,part])},"Reconcile remaining findings");
-        return {status:"COMPLETE",result:synthesis.length?mergeParts([...synthesis,part],ids):part};
+        return finish(synthesis.length?mergeParts([...synthesis,part],ids):part);
       }catch(e){if(!capacity(e)&&e?.code!=="NO_SEMANTIC_PROGRESS")throw e;}
     }
     // Raw findings remain immutable in the existing checkpoint. Only the
@@ -191,13 +234,13 @@ function makeScoutContinuationInvoke(callModel,ids){
     const part=partOf(response);if(!part)return response;
     if(response.status==="CONTINUE")return progress({...state,synthesis_fold:{...fold,batch_size:size,pending:unique([...partial,part])}},"Continue current synthesis group");
     const next=partial.length?mergeParts([...partial,part],ids):part;
-    if(groupEnd===units.length)return {status:"COMPLETE",result:next};
+    if(groupEnd===units.length)return finish(next);
     return progress({...state,synthesis_fold:{binding,cursor:groupEnd,batch_size:size,carry:next,pending:[]}},"Incorporate remaining saved findings");
   };
 }
 async function continueCodeScoutWorkItem(props){
-  const {scoutRecoveryEvidenceIds,...rest}=props;
+  const {scoutRecoveryEvidenceIds,scoutSourceProofRecords=null,...rest}=props;
   if(scoutRecoveryEvidenceIds===undefined)return continueRoleWorkItem({...rest,role:"code_scout"});
-  return continueRoleWorkItem({...rest,role:"code_scout",maxTotalSteps:null,maxProgressBytes:null,maxStepResponseBytes:null,invokeRole:makeScoutContinuationInvoke(rest.invokeRole,scoutRecoveryEvidenceIds)});
+  return continueRoleWorkItem({...rest,role:"code_scout",maxTotalSteps:null,maxProgressBytes:null,maxStepResponseBytes:null,invokeRole:makeScoutContinuationInvoke(rest.invokeRole,scoutRecoveryEvidenceIds,scoutSourceProofRecords)});
 }
-module.exports={continueCodeScoutWorkItem,makeScoutContinuationInvoke};
+module.exports={continueCodeScoutWorkItem,makeScoutContinuationInvoke,beginScoutSourceProofRepair};

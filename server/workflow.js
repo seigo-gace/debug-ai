@@ -601,7 +601,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const continueViaRole=ROLE_WORK_ITEM_ADAPTERS[role]||continueRoleWorkItem;
     return continueViaRole({authority,runId,role,workItemId,inputBinding:boundTask,maxStepsPerCall,maxTotalSteps:role==="local_reviewer"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!evaluator?null:maxTotalSteps,signal,
       ...(role==="local_reviewer"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!evaluator?{reviewerEvidenceIds:evidence,reviewerVerificationRecords:validatedRecords}:{}),
-      ...(role==="code_scout"&&scoutRecovery&&!evaluator?{scoutRecoveryEvidenceIds:evidence}:{}),
+      ...(role==="code_scout"&&scoutRecovery&&!evaluator?{scoutRecoveryEvidenceIds:evidence,scoutSourceProofRecords:validatedRecords}:{}),
       ...(role==="researcher"&&researcherRecovery&&!evaluator?{researcherRecoveryEvidenceIds:evidence}:{}),
       buildStepPrompt:async({step,previousProgress})=>({
         // Keep fixed task/evidence/criteria ahead of changing step/progress for
