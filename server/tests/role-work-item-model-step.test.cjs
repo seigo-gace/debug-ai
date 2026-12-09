@@ -250,7 +250,7 @@ test("R7 synthesis rejects a new FACT that restates an unexecuted source predict
  const ctx={previousProgress:{completed_claims:[claim],evidence_refs:[id],review_scope:{completed:[{evidence_id:id,verdict:"PASS"}]}}};
  let attempts=0;
  const invalid={status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[{...claim,type:"FACT"}]}};
- const bad=makeReviewerContinuationInvoke(async p=>{attempts++;assert.match(p.system,/SYNTHESIS_EVIDENCE_BOUNDARY/);return invalid;},[id]);
+ const bad=makeReviewerContinuationInvoke(async p=>{attempts++;assert.match(p.system,/SYNTHESIS_EVIDENCE_BOUNDARY/);assert.equal(p.reviewSynthesis,true);return invalid;},[id]);
  await assert.rejects(bad(prompt,structuredClone(ctx)),{code:"REVIEW_SYNTHESIS_FACT_UNSUPPORTED"});assert.equal(attempts,2);
  let correctedCalls=0;const correction=makeReviewerContinuationInvoke(async p=>{if(++correctedCalls===1)return invalid;assert.deepEqual(JSON.parse(p.user).runtime_rejected_review_data_only.invalid_synthesis_facts,invalid.result.claims);return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[]}};},[id]);
  assert.deepEqual((await correction(prompt,structuredClone(ctx))).result.claims,[claim]);assert.equal(correctedCalls,2);
