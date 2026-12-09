@@ -389,3 +389,41 @@ test("personal direct Scout recovery is generation-fenced and retains the exact 
   await assert.rejects(w.resumeAnalysis(request),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
   assert.equal(proposed,null);
 });
+
+test("initial Scout source checkpoint recovery admits exact pre-work-item evidence without a fake work item",async()=>{
+  const {makeDurableWorkflowStage}=require("../control/durable-workflow-stage.js");
+  const {makeDurableAnalysisInput,executionRouteBindingForProfile}=require("../control/durable-workflow-input.js");
+  const {makeToolResult}=require("../control/read-only-tool-runtime.js");
+  const runId="run_initial_scout",route="a".repeat(64),revision="git_"+"b".repeat(64),binding="c".repeat(64),key="role_limit_"+binding.slice(0,40);
+  const input=makeDurableAnalysisInput({runId,rawRequest:"trace source",executionProfile:"PERSONAL_DEVELOPMENT",
+    executionRouteBinding:executionRouteBindingForProfile("PERSONAL_DEVELOPMENT",route),researchRoles:["code_scout"],
+    chatOrigin:{chat_id:"00000000-0000-4000-8000-000000000001",turn_id:"00000000-0000-4000-8000-000000000002"},commandMode:"QWEN_ONLY"});
+  const fail=makeDurableWorkflowStage({runId,key:"last_execution_failure",payload:{code:"COMMAND_GATE_INFERENCE_HTTP",role:"code_scout",model:"mimo9b",dispatch_mode:"model_gates",upstream_http_status:503,upstream_reported_code:"UPSTREAM_UNAVAILABLE"}});
+  const result=makeToolResult("source.read",{path:"src/index.js",content:"module.exports=1;",sha256:"d".repeat(64),truncated:false});
+  const makeStage=r=>makeDurableWorkflowStage({runId,key,payload:{binding,reason:"CONTEXT_LIMIT",state:{observations:[{results:[{request:{tool:"source.read"},result:r}]}]},tool_recovery_exhausted:false}});
+  let stage=makeStage(result),proposal=null,actualRevision=revision;
+  const refs={analysis_input:input.path,last_execution_failure:fail.path,[key]:stage.path};
+  const manifest={cancellation:null,policy_refs:{},workflow_cursor:{step_id:"CODE_SCOUT",step_phase:"BLOCKED"},workflow_input_refs:refs,snapshot_refs:{repository_snapshot_id:revision},role_execution_refs:{}};
+  const authority={durableEnabled:()=>true,loadDurable:()=>({state:{job_status:"BLOCKED",generation:22,project_dir:"/repo"},manifest}),
+    readDurableRecord:p=>{for(const s of [input,fail,stage])if(s.path===p)return s.record;throw Error("UNEXPECTED_RECORD");},
+    bumpDurableEpoch:async p=>{proposal=p;throw Error("TEST_STOP_BEFORE_MUTATION");}};
+  const w=createWorkflow({authority,repoPolicy:{assertRepo:p=>p},repositorySnapshot:()=>actualRevision,
+    aiCore:{active_role_profile:"PERSONAL_DEVELOPMENT",local_role_route_binding:route,call:async()=>{throw Error("UNEXPECTED_MODEL");}}});
+  const request={runId,recovery:{expected_generation:22,expected_step:"CODE_SCOUT",failure_code:"PERSONAL_SCOUT_INITIAL_TRANSPORT_RECOVERY"}};
+  await assert.rejects(w.resumeAnalysis(request),/TEST_STOP_BEFORE_MUTATION/);
+  const pin=proposal.manifestPatch.policy_refs.personal_scout_checkpoint_recovery;
+  assert.equal(pin.method,"SCOUT_INITIAL_SOURCE_CHECKPOINT_V1");
+  assert.equal(pin.checkpoint_ref,stage.path);assert.equal(pin.work_item_ref,null);assert.equal(pin.work_item_revision,0);
+  assert.equal(pin.failure_ref,fail.path);assert.equal(proposal.expectedGeneration,22);
+  assert.deepEqual(proposal.manifestPatch.policy_refs.personal_scout_transport_recovery,pin);
+  assert.equal(Object.hasOwn(proposal.manifestPatch,"workflow_input_refs"),false);
+  proposal=null;manifest.policy_refs.personal_scout_transport_recovery=pin;
+  await assert.rejects(w.resumeAnalysis(request),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
+  delete manifest.policy_refs.personal_scout_transport_recovery;
+  actualRevision="git_"+"f".repeat(64);
+  await assert.rejects(w.resumeAnalysis(request),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
+  actualRevision=revision;
+  stage=makeStage({...result,data:{...result.data,content:"tampered"}});refs[key]=stage.path;
+  await assert.rejects(w.resumeAnalysis(request),/TOOL_RESULT_HASH_MISMATCH/);
+  assert.equal(proposal,null);
+});

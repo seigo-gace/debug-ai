@@ -1738,6 +1738,35 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           items.push({work_item_key:tuple[2],checkpoint_ref:stage.path,work_item_ref:ref,
              work_item_revision:item.revision,input_binding:item.input_binding});
         }
+        // A local transport failure can precede the first work-item commit.
+        // Reuse the existing source checkpoint; never invent an old work item.
+        if(initialScoutTransport&&items.length===0){
+          const model=personalRoleModelForPlan("code_scout",input.payload.execution_profile,input.payload.command_plan?.candidate);
+          const keys=Object.keys(refs).filter(k=>/^role_limit_[a-f0-9]{40}$/.test(k));
+          if(policy.personal_scout_checkpoint_recovery||policy.personal_scout_transport_recovery||
+             !isPersonalModel(model)||![model,PERSONAL_MODEL_IDS[model]].includes(previous.model)||
+             keys.length!==1||Object.keys(refs).some(k=>!["analysis_input","last_execution_failure",keys[0]].includes(k)))deny();
+          const key=keys[0],stage=loadStageRef(runId,key),state=stage?.payload.state;
+          if(!stage||!/^[a-f0-9]{64}$/.test(stage.payload.binding)||stage.payload.binding.slice(0,40)!==key.slice(11)||
+             !["CONTEXT_LIMIT","TOOL_PROGRESS","TOOL_WINDOW","OUTPUT_LIMIT"].includes(stage.payload.reason)||
+             !Array.isArray(state?.observations)||!state.observations.length)deny();
+          const results=state.observations.flatMap(o=>Array.isArray(o?.results)?o.results:[]);
+          const successful=results.filter(i=>i?.result?.status==="OK");
+          if(!successful.some(i=>i.request?.tool==="source.read"&&i.result.tool==="source.read"&&typeof i.result.data?.content==="string"))deny();
+          for(const i of successful){
+            if(!["source.read","source.search","symbol.lookup","dependency.map","test.inventory","evidence.read"].includes(i.request?.tool)||i.request.tool!==i.result.tool)deny();
+            assertToolResultIntegrity(i.result);
+          }
+          const pin={work_item_key:key,checkpoint_ref:stage.path,work_item_ref:null,work_item_revision:0,
+            from_generation:loaded.state.generation,failure_ref:refs.last_execution_failure,
+            input_digest:input.record.payload_digest,repository_revision:revision,model,method:"SCOUT_INITIAL_SOURCE_CHECKPOINT_V1"};
+          // Re-entry derives the original checkpoint key from the same input
+          // and route before dispatch; the adapter owns revision 1 creation.
+          await authority.bumpDurableEpoch({runId,expectedGeneration:loaded.state.generation,
+            manifestPatch:{job:{status:"RUNNING"},workflow_cursor:{step_phase:StepPhase.PENDING},
+              policy_refs:{personal_scout_checkpoint_recovery:pin,personal_scout_transport_recovery:pin}},runStatePatch:{job_status:"RUNNING"}});
+          return startAnalysis({runId});
+        }
         if(items.length!==1)deny();
         // Upgrade only an actually failed legacy attempt to the new page-local
         // result protocol. The existing durable task and all committed findings
