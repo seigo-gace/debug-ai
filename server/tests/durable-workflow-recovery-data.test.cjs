@@ -96,3 +96,24 @@ test("explicit Coder qualification routes every existing role to Coder and binds
   assert.equal(executionModelForRole("local_reviewer","CODER_DEVELOPMENT"),"qwen35");
   assert.equal(executionRouteBindingForProfile("QWEN_CODER",base),base);
 });
+
+
+test("read-only role checkpoint identity survives JSON key-order round trips without losing literal content",()=>{
+ const {resolveStructuredRoleCheckpoint:resolve}=require("../control/durable-workflow-stage.js");
+ const input={role:"code_scout",system:"inspect",user:'{"task":"keep  spaces","evidence":[{"z":2,"a":"source"}]}',route:{executionModel:"mimo9b"},baseEvidenceIds:["id"]};
+ const a=resolve(input,()=>null),b=resolve({...input,user:'{"evidence":[{"a":"source","z":2}],"task":"keep  spaces"}'},()=>null);
+ assert.equal(a.key,b.key);assert.equal(a.binding,b.binding);assert.equal(a.user,b.user);assert.deepEqual(JSON.parse(a.user),JSON.parse(input.user));
+ assert.notEqual(resolve({...input,user:'{"task":"changed"}'},()=>null).key,a.key);
+ assert.notEqual(resolve({...input,route:{executionModel:"qwen38"}},()=>null).key,a.key);
+});
+
+test("exact legacy read-only role binding is preserved and ambiguous or mismatched records fail closed",()=>{
+ const {resolveStructuredRoleCheckpoint:resolve}=require("../control/durable-workflow-stage.js");
+ const {contentHash}=require("../../orchestrator/durable-contracts.js");
+ const input={role:"researcher",system:"inspect",user:'{"task":"original","evidence":[]}',route:{executionModel:"qwen38"}};
+ const legacyBinding=contentHash(input),legacyKey="role_limit_"+legacyBinding.slice(0,40),old={payload:{binding:legacyBinding},path:"old"};
+ const fresh=resolve(input,()=>null);assert.notEqual(fresh.key,legacyKey);
+ const saved=resolve(input,k=>k===legacyKey?old:null);assert.equal(saved.user,input.user);assert.equal(saved.key,legacyKey);assert.equal(saved.checkpoint,old);
+ assert.throws(()=>resolve(input,k=>k===legacyKey?old:k===fresh.key?{payload:{binding:fresh.binding},path:"new"}:null),/ROLE_CHECKPOINT_BINDING_AMBIGUOUS/);
+ assert.throws(()=>resolve(input,k=>k===legacyKey?{payload:{binding:"changed"}}:null),/ROLE_CHECKPOINT_INPUT_BINDING_MISMATCH/);
+});

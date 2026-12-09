@@ -1,6 +1,6 @@
 "use strict";
 
-const {contentHash,makeWorkflowData}=require("../../orchestrator/durable-contracts.js");
+const {contentHash,stableStringify,makeWorkflowData}=require("../../orchestrator/durable-contracts.js");
 const {scrub}=require("../runtime-evidence.js");
 const fs=require("node:fs"),path=require("node:path");
 const {sourceTreeSnapshotId}=require("./repository-snapshot.js");
@@ -57,4 +57,21 @@ function loadDurableWorkflowStage({authority,recordPath,expectedKey}={}){
   return{record,payload:normalizeStagePayload(record.payload),key:record.refs?.stage||null};
 }
 
-module.exports={workflowStagePath,normalizeStagePayload,makeDurableWorkflowStage,loadDurableWorkflowStage,LOCAL_STAGE_MAX_AGE_MS,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding};
+// Structured read-only role input must have the same identity after a durable
+// JSON round trip. Preserve any exact historical key; never rebind a legacy
+// checkpoint or prefer one of two ambiguous stored records.
+function resolveStructuredRoleCheckpoint(input,loadCheckpoint){
+  const raw={...input};
+  let normalized=raw.user;
+  try{const p=JSON.parse(raw.user);if(p&&typeof p==="object"&&!Array.isArray(p))normalized=stableStringify(p);}catch{}
+  const bind=user=>{const binding=contentHash({...raw,user});const key="role_limit_"+binding.slice(0,40);const checkpoint=loadCheckpoint(key);
+    if(checkpoint&&checkpoint.payload?.binding!==binding)throw new Error("ROLE_CHECKPOINT_INPUT_BINDING_MISMATCH");
+    return {user,binding,key,checkpoint};};
+  const canonical=bind(normalized);
+  if(normalized===raw.user)return canonical;
+  const legacy=bind(raw.user);
+  if(canonical.checkpoint&&legacy.checkpoint)throw new Error("ROLE_CHECKPOINT_BINDING_AMBIGUOUS");
+  return legacy.checkpoint?legacy:canonical;
+}
+
+module.exports={resolveStructuredRoleCheckpoint,workflowStagePath,normalizeStagePayload,makeDurableWorkflowStage,loadDurableWorkflowStage,LOCAL_STAGE_MAX_AGE_MS,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding};

@@ -34,7 +34,7 @@ const ROLE_WORK_ITEM_ADAPTERS=Object.freeze({code_scout:continueCodeScoutWorkIte
 const {createDurableToolEffectHooks,toolResultPath,TOOL_CONTRACT_VERSION}=require("./control/durable-tool-effects.js");
 const {ROLE_CONTRACT_VERSION}=require("./control/role-contracts.js");
 const {normalizeResearchRoles,executionRouteBindingForProfile,assertExecutionRouteBinding,makeDurableAnalysisInput,loadDurableAnalysisInput,normalizeChatOrigin,normalizeAnalysisInput}=require("./control/durable-workflow-input.js");
-const {makeDurableWorkflowStage,loadDurableWorkflowStage,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding}=require("./control/durable-workflow-stage.js");
+const {makeDurableWorkflowStage,loadDurableWorkflowStage,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding,resolveStructuredRoleCheckpoint}=require("./control/durable-workflow-stage.js");
 const {buildCompletionGateInput,evaluateCompletionGate,developmentGraphCandidateObserved,evaluatePlanningCompletion}=require("./control/completion-gate.js");
 const {makePatchPacket,makeReviewPacket,publicReviewPacketSummary,assertPatchRequirements,patchCandidatePrompt,graphPatchPromptView}=require("./control/runtime-packets.js");
 const {scrub}=require("./runtime-evidence.js");
@@ -474,12 +474,15 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const eligible=runId&&authority?.durableEnabled?.()&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
     // Same run + role + immutable task/evidence/route; not a new provider,
     // model, retry loop or work-item store. Restore before the original call.
-    const binding=eligible?contentHash({role,system,user,baseEvidenceIds,registeredEvidence,route,thinkingOverride,...(reviewCitationTarget!==null?{reviewCitationTarget}:{})}):null;
+    const roleInput={role,system,user,baseEvidenceIds,registeredEvidence,route,thinkingOverride,...(reviewCitationTarget!==null?{reviewCitationTarget}:{})};
+    const resolved=eligible&&(role==="researcher"||role==="code_scout"&&requireSourceRead)?resolveStructuredRoleCheckpoint(roleInput,k=>loadStageRef(runId,k)):null;
+    if(resolved)user=resolved.user;
+    const binding=eligible?(resolved?.binding??contentHash(roleInput)):null;
     const diagnosticRole=role==="causal_scout"||role==="diagnoser"||role==="local_reviewer"&&system.startsWith("REVIEW_PHASE=HYPOTHESIS");
     const diagnosticUser=diagnosticRole?attachDiagnosticObservationAnchors(user,diagnosticRecords??registeredEvidence,baseEvidenceIds):user;
     const diagnosticPolicy=diagnosticUser!==user?DIAGNOSTIC_OBSERVATION_POLICY:"";
     const key=binding?"role_limit_"+binding.slice(0,40):null;
-    let checkpoint=key?loadStageRef(runId,key):null;
+    let checkpoint=resolved?resolved.checkpoint:key?loadStageRef(runId,key):null;
     if(requiredCheckpoint&&(role!=="local_reviewer"||key!==requiredCheckpoint.stage_index||checkpoint?.path!==requiredCheckpoint.checkpoint_ref||checkpoint.payload.reason!=="CONTEXT_LIMIT"))throw Error("GRAPH_REVIEW_RECOVERY_CHECKPOINT_MISMATCH");
     const scoutResume=eligible&&role==="code_scout"?authority.loadDurable(runId).manifest.policy_refs?.personal_scout_checkpoint_recovery:null;
     // On the repaired run, fail closed rather than create a different work
