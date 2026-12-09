@@ -783,7 +783,9 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       assertRevision();
       return {...observed,evidence_refs:mergeEvidenceIds(...[...ancestors.values()].map(x=>x.evidence_refs),observed.evidence_refs)};
     }:null;
-    const results=await executeWorkGraph({graph,load,save,bindingFor,concurrency:2,reconcile:reconcileGraphVerification,dispatch:async(task,deps)=>{
+    const personalGraph=inputRecord.payload.execution_profile==="PERSONAL_DEVELOPMENT"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
+    const graphResources=personalGraph?task=>task.role==="tool"?null:capability&&task.kind==="design"?(aiCore.planning_model??"deepseek4b"):executionModelForRun(task.role,runId):null;
+    const results=await executeWorkGraph({graph,load,save,bindingFor,concurrency:personalGraph?Object.keys(PERSONAL_MODEL_IDS).length:2,resourceFor:graphResources,reconcile:reconcileGraphVerification,dispatch:async(task,deps)=>{
       assertRevision();
       const assignedScout=capability&&task.kind==="research"&&task.role==="code_scout";
       const initial=initialInvestigationEvidence(targetRepo,{request:[task.paths.join(" "),task.deliverable,...(assignedScout?[]:[input.rawRequest])].join("\n"),preferNamedSource:true,...(general&&task.kind==="candidate"?{candidatePaths:task.paths}:{})});

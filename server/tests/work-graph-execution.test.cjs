@@ -140,3 +140,21 @@ test("no reconciled result leaves original effect unresolved without a replaceme
  records.set("a",{status:"DISPATCHED",binding:f.bindingFor(graph[0],[])});
  const out=await executeWorkGraph({...f,reconcile:async()=>null});assert.deepEqual(calls,[]);assert.deepEqual(out.map(x=>x.status),["DISPATCHED","DEPENDENCY_PENDING"]);
 });
+
+test("existing graph prioritizes independent model lanes and deterministic work without reserving model slots",async()=>{
+ const graph=[task("same-first"),task("same-second"),task("same-third"),task("other-a"),task("other-b"),task("tool")],starts=[],releases=new Map();
+ const pending=new Promise(resolve=>{const f=fixture(graph,async t=>{starts.push(t.task_id);await new Promise(r=>releases.set(t.task_id,r));return t.task_id;});
+  const done=executeWorkGraph({...f,concurrency:4,resourceFor:t=>t.task_id.startsWith("same")?"mimo9b":t.task_id==="other-a"?"qwen38":t.task_id==="other-b"?"deepseek4b":null});
+  resolve(done);
+ });
+ for(let i=0;i<100&&starts.length<4;i++)await new Promise(r=>setImmediate(r));
+ assert.deepEqual(starts,["same-first","other-a","other-b","tool"]);
+ releases.get("tool")();
+ for(let i=0;i<100&&starts.length<5;i++)await new Promise(r=>setImmediate(r));
+ assert.equal(starts[4],"same-second");
+ releases.get("other-a")();
+ for(let i=0;i<100&&starts.length<6;i++)await new Promise(r=>setImmediate(r));
+ assert.equal(starts[5],"same-third");
+ for(const release of releases.values())release();
+ assert.ok((await pending).every(r=>r.status==="RESULT"));
+});

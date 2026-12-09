@@ -14,11 +14,14 @@ function taskFailureCode(error){
   const category=typeof error?.message==="string"?error.message.split(":")[0]:"";
   return category.length<=80&&(FAILURE_CATEGORY.test(category)||CANDIDATE_FAILURE_CODES.has(category))?category:"TASK_EXECUTION_FAILED";
 }
-async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency=2,reconcile=null}){
-  if(!Array.isArray(graph)||typeof load!=="function"||typeof save!=="function"||typeof dispatch!=="function"||typeof bindingFor!=="function"||!Number.isSafeInteger(concurrency)||concurrency<1)throw Error("WORK_GRAPH_PORT_INVALID");
+async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency=2,reconcile=null,resourceFor=null}){
+  if(!Array.isArray(graph)||typeof load!=="function"||typeof save!=="function"||typeof dispatch!=="function"||typeof bindingFor!=="function"||!Number.isSafeInteger(concurrency)||concurrency<1||(resourceFor!==null&&typeof resourceFor!=="function"))throw Error("WORK_GRAPH_PORT_INVALID");
   const byId=new Map(graph.map(t=>[t.task_id,t]));
   if(byId.size!==graph.length||graph.some(t=>t.depends_on.some(d=>!byId.has(d))))throw Error("WORK_GRAPH_INVALID");
-  const records=new Map(),active=new Map();
+  const records=new Map(),active=new Map(),activeResources=new Map();
+  // Resource labels only prioritize independently runnable work. Physical model
+  // admission remains with the existing AI Core queue; no new slot or reservation.
+  const resources=new Map(graph.map(task=>[task.task_id,resourceFor?.(task)??null]));
   // All immutable result commits use the same owner. Model/tool operations
   // may overlap; record writes are serialized even when two finish together.
   let tail=Promise.resolve();
@@ -69,13 +72,20 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
         await persist(task,{status:"FAILED",binding,code:taskFailureCode(error)});return;
       }
       await persist(task,{status:"RESULT",binding,observation});
-    })().catch(error=>{fatal??=error;}).finally(()=>active.delete(task.task_id));
-    active.set(task.task_id,job);
+    })().catch(error=>{fatal??=error;}).finally(()=>{active.delete(task.task_id);activeResources.delete(task.task_id);});
+    active.set(task.task_id,job);activeResources.set(task.task_id,resources.get(task.task_id));
   }
   while(true){
-    if(!fatal)for(const task of graph){
-      if(active.size>=concurrency)break;
-      if(!records.has(task.task_id)&&!active.has(task.task_id)&&ready(task))start(task);
+    if(!fatal){
+      const eligible=graph.filter(task=>!records.has(task.task_id)&&!active.has(task.task_id)&&ready(task));
+      while(eligible.length&&active.size<concurrency){
+        // Prefer a free model lane (or deterministic work) over another queued
+        // task for a busy lane. If no alternative is ready, use the free graph
+        // capacity and let the existing physical Gate serialize inference.
+        const busy=new Set([...activeResources.values()].filter(v=>v!==null));
+        const free=eligible.findIndex(task=>!busy.has(resources.get(task.task_id)));
+        const [task]=eligible.splice(free<0?0:free,1);start(task);
+      }
     }
     if(!active.size)break;
     await Promise.race(active.values());
