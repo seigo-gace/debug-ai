@@ -1684,7 +1684,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         policy.g3_code_scout_truncation_recovery_used!==true;
       // A repaired direct Scout may continue its existing read-only work item.
       // Never grant a new task, tool, model, repository, or patch permission.
-      const localScoutTransport=codeScout&&recovery.failure_code==="COMMAND_GATE_INFERENCE_HTTP";
+      const initialScoutTransport=codeScout&&recovery.failure_code==="PERSONAL_SCOUT_INITIAL_TRANSPORT_RECOVERY";
+      const localScoutTransport=codeScout&&(recovery.failure_code==="COMMAND_GATE_INFERENCE_HTTP"||initialScoutTransport);
       if(codeScout&&(recovery.failure_code==="NO_SEMANTIC_PROGRESS"||localScoutTransport)){
         const refs=loaded.manifest.workflow_input_refs||{};
         const deny=()=>{throw new Error("BLOCKED_RECOVERY_EVIDENCE_DENIED");};
@@ -1742,6 +1743,41 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         // result protocol. The existing durable task and all committed findings
         // stay bound; a second attempt of this same method is not admitted.
         const oldPin=policy.personal_scout_checkpoint_recovery,current=items[0];
+        if(initialScoutTransport){
+          // Initial recovery is a distinct explicit operation. Authenticate
+          // the already admitted read-only source work, not an invented prior pin.
+          // The ordinary transport path and every previous guard stay intact.
+          const model=personalRoleModelForPlan("code_scout",input.payload.execution_profile,input.payload.command_plan?.candidate);
+          if(oldPin||policy.personal_scout_transport_recovery||!isPersonalModel(model)||
+             ![model,PERSONAL_MODEL_IDS[model]].includes(previous.model)||
+             !/^[a-f0-9]{64}$/.test(current.input_binding))deny();
+          const stage=loadStageRef(runId,current.work_item_key);
+          const frozen=loadStageRef(runId,"scout_input_context");
+          const item=authority.readDurableRecord(current.work_item_ref);
+          if(!frozen||frozen.payload.initial_scope?.repository_revision!==revision||
+             !/^[a-f0-9]{64}$/.test(stage.payload.binding)||
+             !/^[a-f0-9]{64}$/.test(item.progress.scout_recovery.binding)||
+             !Array.isArray(stage.payload.state?.observations))deny();
+          const observations=stage.payload.state.observations;
+          const results=observations.flatMap(o=>Array.isArray(o?.results)?o.results:[]);
+          const successful=results.filter(i=>i?.result?.status==="OK");
+          if(!successful.some(i=>i.request?.tool==="source.read"&&i.result.tool==="source.read"&&typeof i.result.data?.content==="string"))deny();
+          for(const i of successful){
+            if(!["source.read","source.search","symbol.lookup","dependency.map","test.inventory","evidence.read"].includes(i.request?.tool)||i.request.tool!==i.result.tool)deny();
+            assertToolResultIntegrity(i.result);
+          }
+          const admitted=new Set([...evidenceIds(validateEvidenceRecords(frozen.payload.local_records)),...collectEvidenceIds(observations)]);
+          if(!Array.isArray(item.progress.evidence_refs)||!item.progress.evidence_refs.every(id=>admitted.has(id)))deny();
+          const pin={...current,from_generation:loaded.state.generation,failure_ref:refs.last_execution_failure,
+            input_digest:input.record.payload_digest,repository_revision:revision,model,method:"SCOUT_INITIAL_LOCAL_TRANSPORT_V1"};
+          // At re-entry the original checkpoint key is re-derived from the
+          // actual role input, and the durable adapter independently checks
+          // its full work-item input binding before any model call.
+          await authority.bumpDurableEpoch({runId,expectedGeneration:loaded.state.generation,
+            manifestPatch:{job:{status:"RUNNING"},workflow_cursor:{step_phase:StepPhase.PENDING},
+              policy_refs:{personal_scout_checkpoint_recovery:pin,personal_scout_transport_recovery:pin}},runStatePatch:{job_status:"RUNNING"}});
+          return startAnalysis({runId});
+        }
         if(localScoutTransport){
           // Reuse the already authorized checkpoint recovery identity. The
           // caller explicitly re-arms the same generation after diagnosing the

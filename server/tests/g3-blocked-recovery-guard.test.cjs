@@ -365,6 +365,10 @@ test("personal direct Scout recovery is generation-fenced and retains the exact 
   refs.last_execution_failure=transportFailure.path;
   delete manifest.policy_refs.personal_scout_checkpoint_recovery;
   await assert.rejects(w.resumeAnalysis(transportRequest),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
+  // Initial recovery is explicit and still denies absent authenticated
+  // source observations and frozen repository scope.
+  await assert.rejects(w.resumeAnalysis({runId,recovery:{...request.recovery,failure_code:"PERSONAL_SCOUT_INITIAL_TRANSPORT_RECOVERY"}}),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
+  assert.equal(proposed,null);
   manifest.policy_refs.personal_scout_checkpoint_recovery=savedPin;
   refs.chat_patch_intent="existing";
   await assert.rejects(w.resumeAnalysis(transportRequest),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
