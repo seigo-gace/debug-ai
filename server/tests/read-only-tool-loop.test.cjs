@@ -972,3 +972,25 @@ test("R2 explicit or assigned scope cannot finish with unattempted named files",
  }
  }finally{f.cleanup();}
 });
+
+test("Scout rejects wrong-file citation even when the actual source was read",async()=>{
+ const f=fixture();try{
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const {scoutSourceIssues}=require("../control/tool-loop.js");
+ const contents={"wrapper.js":'const {continueRoleWorkItem}=require("./adapter.js");\nfunction continuePatchEngineerWorkItem(){return continueRoleWorkItem();}',"adapter.js":'function continueRoleWorkItem(){const executeStep=makeModelStepExecutor();return continueWorkItem(executeStep);}'};
+ for(const [file,content] of Object.entries(contents))fs.writeFileSync(path.join(f.repo,file),content);
+ const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+ const results=[];for(const file of Object.keys(contents))results.push({result:await runtime.execute({role:"code_scout",selectedSkillIds:["failure-scope-reduction"],tool:"source.read",arguments:{path:file,max_chars:2400}})});
+ const records=registerEvidenceList("LOCAL_RUNTIME",Object.entries(contents).map(([path,content])=>({kind:"initial_source",value:{path,content}})));
+ const [wrapper,adapter]=records.map(x=>x.evidence_id);
+ const base={relevant_files:Object.keys(contents),call_path:[],excluded_files:[],unknowns:[],contract_mismatch:null};
+ const statements=["continueRoleWorkItem in adapter.js constructs the executor.","continueRoleWorkItem constructs makeModelStepExecutor and delegates to continueWorkItem."];
+ const claims=statements.map(statement=>({type:"FACT",statement,evidence_refs:[wrapper]}));
+ const obs=[{round:1,results}];
+ const issues=scoutSourceIssues({...base,claims},obs,null,null,records);
+ assert.ok(issues.some(x=>x.reason==="CLAIM_SOURCE_REFERENCE_MISMATCH"&&x.claim_index===0&&x.path==="adapter.js"));
+ assert.ok(issues.some(x=>x.reason==="CLAIM_SYMBOL_REFERENCE_MISMATCH"&&x.claim_index===1&&x.symbol==="makeModelStepExecutor"));
+ assert.deepEqual(scoutSourceIssues({...base,claims:claims.map(c=>({...c,evidence_refs:[adapter]}))},obs,null,null,records),[]);
+ assert.deepEqual(scoutSourceIssues({...base,claims:[{type:"FACT",statement:"continuePatchEngineerWorkItem calls continueRoleWorkItem.",evidence_refs:[wrapper]}]},obs,null,null,records),[]);
+ }finally{f.cleanup();}
+});
