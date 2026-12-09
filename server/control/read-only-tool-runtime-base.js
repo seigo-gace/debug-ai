@@ -202,7 +202,7 @@ function observedStackLocations(repo,checks,{maxFrames=8,jobRoot=process.env.DEB
   }
   return frames;
 }
-function initialInvestigationEvidence(repo,{request="",failure=null,checks=[],preferNamedSource=false}={}){
+function initialInvestigationEvidence(repo,{request="",failure=null,checks=[],preferNamedSource=false,candidatePaths=null}={}){
   const explicit=[...(Array.isArray(failure?.source_paths)?failure.source_paths:[]),...(Array.isArray(failure?.test_paths)?failure.test_paths:[])];
   const mentioned=String(request||failure?.message||"").match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php)\b/g)||[];
   const records=[],unavailable=[];let inventory=null;
@@ -210,7 +210,11 @@ function initialInvestigationEvidence(repo,{request="",failure=null,checks=[],pr
   catch(error){if(!String(error?.message||"").startsWith("READ_FILE_NOT_FOUND:"))throw error;}
   const configuredTest=inventory?.checks?.find(item=>item.name==="test"&&item.configured);
   const testPaths=String(configuredTest?.command||"").match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py)\b/g)||[];
-  const named=new Set(mentioned.map(String)),paths=[...new Set([...explicit,...mentioned,...testPaths].map(String))].slice(0,4);
+  // For candidate work, the declared targets and actual configured caller take
+  // priority over path-like strings in untrusted historical failure logs.
+  // Keep the existing read bound and normal investigation behavior.
+  const priority=Array.isArray(candidatePaths)?[...candidatePaths,...explicit,...testPaths,...mentioned]:[...explicit,...mentioned,...testPaths];
+  const named=new Set(mentioned.map(String)),paths=[...new Set(priority.map(String))].slice(0,4);
   const namedCount=paths.filter(name=>named.has(name)).length;
   // Named read-only work uses the existing bounded source reader directly,
   // not a repository-wide search for a file that the request already names.

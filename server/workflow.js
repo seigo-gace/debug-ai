@@ -745,7 +745,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const recoveredVerification=general?graph.filter(t=>t.kind==="verification").map(load).filter(Boolean):[];
     const results=await executeWorkGraph({graph,load,save,bindingFor,concurrency:2,dispatch:async(task,deps)=>{
       assertRevision();
-      const initial=initialInvestigationEvidence(targetRepo,{request:[task.paths.join(" "),task.deliverable,input.rawRequest].join("\n"),preferNamedSource:true});
+      const initial=initialInvestigationEvidence(targetRepo,{request:[task.paths.join(" "),task.deliverable,input.rawRequest].join("\n"),preferNamedSource:true,...(general&&task.kind==="candidate"?{candidatePaths:task.paths}:{})});
       const records=registerEvidenceList("LOCAL_RUNTIME",initial.records);
       // Only own observations are stored on each task. Resolve ancestor
       // evidence by the same graph IDs instead of copying full source trees.
@@ -1692,7 +1692,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const prior=runtimeEvidence.list(runId,{types:[prefix+"_attempt"],limit:128});
     if(prior.length>=(graphRepair?MAX_AUTOMATIC_REFIX_ATTEMPTS:1))return generated;
     const failedChecks=failures.map(reviewableVerificationCheck),failedCandidate=graphRepair?failedCandidateEvidence(candidate):null;
-    const callerEvidence=graphRepair?initialInvestigationEvidence(targetRepo,{request:task,checks:failures,preferNamedSource:false}).records:[];
+    const callerEvidence=graphRepair?initialInvestigationEvidence(targetRepo,{request:task,checks:failures,preferNamedSource:false,candidatePaths:selectedPaths}).records:[];
     const records=registerEvidenceList("LOCAL_RUNTIME",[...failedChecks,...(failedCandidate?[failedCandidate]:[]),...callerEvidence]),failedIds=evidenceIds(records),admitted=mergeEvidenceIds(refs,failedIds);
     const attempt=prior.length+1;
     runtimeEvidence.write(runId,prefix+"_attempt",{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,evidence_ids:failedIds,attempt});

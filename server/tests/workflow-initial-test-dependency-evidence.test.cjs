@@ -60,3 +60,20 @@ test("bounded first-hop candidate selection never traverses transitive dependenc
   assert.equal(actual.records.length,initial.records.length+2);
  });
 });
+
+test("candidate source collection keeps configured callers ahead of incidental failure paths",()=>{
+ fixture(root=>{
+  fs.writeFileSync(path.join(root,"package.json"),JSON.stringify({scripts:{test:"node reproduce.cjs"}}));
+  for(const file of ["a.js","b.js","c.js","d.js","target.cjs"])fs.writeFileSync(path.join(root,file),"module.exports=1;\n");
+  fs.writeFileSync(path.join(root,"reproduce.cjs"),'const api=require("./target.cjs"); api(1,1);\n');
+  const request="a.js b.js c.js d.js target.cjs";
+  const normal=initialInvestigationEvidence(root,{request});
+  const selected=initialInvestigationEvidence(root,{request,candidatePaths:["target.cjs"]});
+  const sources=x=>x.records.filter(r=>r.kind==="initial_source").map(r=>r.value);
+  assert.equal(sources(normal).some(r=>r.path==="reproduce.cjs"),false);
+  assert.deepEqual(sources(selected).map(r=>r.path),["target.cjs","reproduce.cjs","a.js","b.js"]);
+  assert.match(sources(selected)[1].content,/api\(1,1\)/);
+  assert.match(sources(selected)[1].sha256,/^[0-9a-f]{64}$/);
+  assert.equal(selected.scope.coverage,"PARTIAL");
+ });
+});
