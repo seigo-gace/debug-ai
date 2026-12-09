@@ -61,6 +61,16 @@ function supportsDevelopmentGraph(decision){
   const ancestors=task=>{const found=new Set();function visit(id){if(found.has(id))return;found.add(id);for(const d of byId.get(id)?.depends_on||[])visit(d);}for(const id of task.depends_on)visit(id);return found;};
   return checks.every(t=>ancestors(t).has(candidate.task_id))&&reviews.every(t=>checks.some(c=>ancestors(t).has(c.task_id)))&&checks.every(c=>reviews.some(t=>ancestors(t).has(c.task_id)));
 }
+// Consultation is an advisory subgraph of the already admitted task. It
+// cannot introduce a write, test, reviewer approval, model override or role.
+function consultationResearchGraph(candidate,allowedRoles,availableEvidenceIds){
+  if(candidate?.disposition!=="PLAN"||candidate.unknowns?.length!==0||!Array.isArray(candidate.evidence_refs)||!candidate.evidence_refs.length||candidate.evidence_refs.some(id=>!availableEvidenceIds.includes(id)))return null;
+  const selection=candidate.model_selection,roles=selection?.roles,graph=selection?.work_graph;
+  if(!Array.isArray(roles)||!roles.length||new Set(roles).size!==roles.length||roles.some(role=>!["code_scout","causal_scout","researcher"].includes(role)||!allowedRoles.includes(role))||selection.role_models?.length)return null;
+  try{validateWorkGraph(graph,roles,"PLAN");}catch{return null;}
+  if(!graph.every(t=>t.kind==="research"&&roles.includes(t.role))||!roles.every(r=>graph.some(t=>t.role===r)))return null;
+  return graph;
+}
 function planningCapability(instruction){
   let v;try{v=JSON.parse(instruction);}catch{return null;}
   return v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join("|")==="capability|task"&&["design","planning"].includes(v.capability)&&typeof v.task==="string"&&v.task.trim()?v.capability:null;
@@ -135,4 +145,4 @@ function buildPlanningSelectionCandidate(selection,instruction){
   validateWorkGraph(graph,roles,executionDisposition);
   return {disposition:executionDisposition,expected_decision:planned?"Produce the requested "+capability+" using the read-only workflow."+pendingPolicy:"Unresolved prerequisite: "+unknowns.join("; "),action_plan:graph.map(t=>t.deliverable),model_selection:{roles,policy:"Model-selected read-only research; existing deterministic graph; independent review.",work_graph:graph},tool_selection:"Existing admitted read-only tools for selected research.",correction:"No source mutation, test execution, or application of future work.",verification:"Independent evidence-based evaluation against the complete original request."+pendingPolicy,completion_criteria:task,evidence_refs:[],unknowns:planned?[]:[...unknowns]};
 }
-module.exports={planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};
+module.exports={consultationResearchGraph,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};

@@ -23,3 +23,22 @@ test("lost or invalid result cannot replay the same inference or fabricate evide
  const r=await boundedHypothesisFeedback(h.args);assert.equal(r.accepted,false);assert.equal(r.state,"OUTCOME_UNCERTAIN");assert.deepEqual(h.calls,{diagnose:1,review:0});
  const bad=harness({revised:diagnosis("forged",["EVI_FAKE"])});await assert.rejects(boundedHypothesisFeedback(bad.args),/ROLE_CLAIM_BINDING_INVALID/);assert.equal(bad.calls.review,0);
 });
+
+
+test("only grounded material disagreement invokes advisory consultation and fresh review still owns approval",async()=>{
+ const h=harness({verdict:"FAIL"});let consults=0;
+ h.args.initialReview.external.json.claims=[{type:"INFERENCE",statement:"The observed value contradicts the first cause",evidence_refs:["EVI_1"],counter_evidence_refs:["EVI_2"]}];
+ h.args.consult=async()=>{consults++;return {state:"ARBITRATED",authority:"ADVISORY_ONLY",arbitration:{expected_decision:"Investigate the contradiction"}};};
+ const original=h.args.diagnose;h.args.diagnose=async(feedback,consultation)=>{assert.equal(consultation.authority,"ADVISORY_ONLY");return original(feedback);};
+ const out=await boundedHypothesisFeedback(h.args);assert.equal(consults,1);assert.equal(out.consultation.state,"ARBITRATED");assert.equal(out.accepted,false);assert.equal(h.calls.review,1);await boundedHypothesisFeedback(h.args);assert.equal(consults,1);
+ const ordinary=harness();ordinary.args.consult=async()=>{assert.fail("ungrounded review must not start consultation");};await boundedHypothesisFeedback(ordinary.args);
+});
+test("consultation selects only existing authorized read-only graph tasks and preserves dependencies",()=>{
+ const {consultationResearchGraph}=require("../command-module/work-graph.js");
+ const node=(task_id,role,depends_on=[])=>({task_id,kind:"research",role,depends_on,paths:[],deliverable:"Resolve cited disagreement",verification:"Actual evidence only",acceptance_ids:["original"]});
+ const graph=[node("source","code_scout"),node("cause","causal_scout"),node("counter","code_scout",["cause"])];
+ const candidate={disposition:"PLAN",unknowns:[],evidence_refs:["EVI_1"],model_selection:{roles:["code_scout","causal_scout"],work_graph:graph}};
+ assert.deepEqual(consultationResearchGraph(candidate,["code_scout","causal_scout"],["EVI_1"]),graph);
+ assert.equal(consultationResearchGraph(candidate,["code_scout"],["EVI_1"]),null);assert.equal(consultationResearchGraph(candidate,["code_scout","causal_scout"],["EVI_2"]),null);
+ assert.equal(consultationResearchGraph({...candidate,model_selection:{...candidate.model_selection,work_graph:[{...graph[0],kind:"tool"}]}},["code_scout","causal_scout"],["EVI_1"]),null);
+});
