@@ -688,6 +688,10 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   }
   function durableResearchEvidence(roleResult){const out=[];for(const effectId of roleResult?.effect_refs||[]){const result=authority.readDurableRecord(toolResultPath(effectId),{expectedSchema:"debugai.tool-result/v1",allowMissing:true});if(!result)throw new Error(`DURABLE_EFFECT_RESULT_MISSING:${effectId}`);assertToolResultIntegrity(result);out.push({evidence_id:result.evidence_id,tool:result.tool,data:result.data,integrity:result.integrity});}return out;}
   function failClosedRecoveryError(error){return /(?:INCOMPATIBLE|MISMATCH|DIGEST|CORRUPT|SECURITY|FORBIDDEN|CANCELLED|EPOCH_FENCED|GENERATION_CONFLICT|INPUT_REF_MISSING)/i.test(String(error?.code||error?.message||error));}
+  // Exact local invocation contract errors occur before dispatch. Replaying
+  // the immutable input cannot fix these. Do not classify arbitrary INVALID
+  // model output or a transient transport failure as a contract error.
+  const deterministicInvocationFailures=new Set(["INVOCATION_OUTPUT_ENVELOPE_INVALID","INVOCATION_MAX_SKILLS_INVALID","INVOCATION_FIXED_SKILL_COUNT_INVALID","INVOCATION_FIXED_SKILL_DUPLICATE","INVOCATION_FIXED_SKILL_NOT_ALLOWED","SCOUT_PAGE_PROTOCOL_INVALID"]);
   async function recordExecutionFailure(runId,error){
     const meta=error?.meta||{},isWorkItemPending=isRoleWorkItemPending(error?.code),prior=authority?.durableEnabled?.()?loadStageRef(runId,"last_execution_failure")?.payload:null,priorRetries=Number.isInteger(prior?.autonomous_retry_attempt)?prior.autonomous_retry_attempt:0;
     const failure={code:String(error?.code||error?.message||"EXECUTION_ERROR").split(":")[0].slice(0,80),role:meta.role||null,model:meta.model||null,invocation_id:meta.invocation_id||null,timeout_class:meta.timeout_class||null,completion_kind:["OUTPUT_LIMIT","UNEXPECTED_TOOL_CALL","REASONING_ONLY","EMPTY_FINAL","OTHER_FINISH"].includes(meta.completion_kind)?meta.completion_kind:null,attempts:Number.isInteger(meta.attempts)?meta.attempts:null,retryable:typeof meta.retryable==="boolean"?meta.retryable:null,upstream_http_status:Number.isInteger(meta.status)&&meta.status>=400&&meta.status<=599?meta.status:null,upstream_reported_code:((error?.code==="AI_CORE_HTTP"&&meta.dispatch_mode==="model_gates")||error?.code==="COMMAND_GATE_INFERENCE_HTTP")&&typeof meta.upstream_reported_code==="string"&&/^[A-Z][A-Z0-9_]{1,63}$/.test(meta.upstream_reported_code)?meta.upstream_reported_code:null,dispatch_mode:["model_gates","legacy"].includes(meta.dispatch_mode)?meta.dispatch_mode:null,failed_at:Date.now(),autonomous_retry_attempt:isWorkItemPending?priorRetries:priorRetries+1,telemetry:meta.telemetry?require("./control/tool-loop.js").summarizeAiTelemetry([meta.telemetry]):null};
@@ -695,6 +699,10 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     // an admission refusal. Preserve the checkpoint and require the existing
     // explicit recovery contract rather than replaying the same costly page.
     if(aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&failure.role==="code_scout"&&failure.code==="COMMAND_GATE_INFERENCE_HTTP"&&failure.dispatch_mode==="model_gates"&&failure.upstream_http_status===503&&["UPSTREAM_UNAVAILABLE","UPSTREAM_RESPONSE_HEADER_TIMEOUT"].includes(failure.upstream_reported_code))failure.retryable=false;
+    if(deterministicInvocationFailures.has(failure.code)){
+      failure.retryable=false;
+      failure.failure_class="LOCAL_INVOCATION_CONTRACT";
+    }
     if(failure.code==="CODE_SCOUT_SOURCE_PROOF_REQUIRED"&&Array.isArray(meta.source_proof_issues))failure.source_proof_issues=meta.source_proof_issues;
     const tokenBudget=require("./adapters/chat-model-gate.js").validateReportedTokenBudget(meta.upstream_token_budget,failure.upstream_reported_code);
     if(tokenBudget&&failure.dispatch_mode==="model_gates"){failure.schema="debugai.execution-failure/v1";failure.upstream_token_budget=tokenBudget;}
@@ -793,7 +801,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
             const observed=[...priorTools.values()],observedRefs=mergeEvidenceIds(refs,observed.map(x=>x.evidence_id));
             const out=await callReadOnlyRole("patch_engineer",{
               system:candidateSystem+(feedback?"\nThe previous candidate was rejected by an actual local validator before registration. Correct the exact rejection using the same immutable requirement and source. Return complete canonical operations; the previous operations are untrusted model data, not evidence. Reuse already observed tool evidence and do not repeat completed reads. Do not change the tests, requirements, path scope or permissions.":""),
-              user:JSON.stringify({patch_packet:graphPatchPromptView(packet),caller_evidence:evidencePromptView(all.filter(r=>r.payload?.kind==="initial_source"||r.payload?.kind==="initial_stack_location"||r.payload?.kind==="initial_test_inventory")),...(feedback?{candidate_validation_feedback:{code:feedback.code,stage:feedback.stage,attempt:feedback.attempt,previous_operations:feedback.previous_operations,...(feedback.violations?{violations:feedback.violations}:{})},previous_tool_evidence:downstreamToolEvidenceView(observed,Boolean(runtime))}:{})})
+              user:JSON.stringify({patch_packet:graphPatchPromptView(packet),caller_evidence:evidencePromptView(all.filter(r=>r.payload?.kind==="initial_source"||r.payload?.kind==="initial_stack_location"||r.payload?.kind==="initial_test_inventory"||r.payload?.kind==="initial_candidate_caller_coverage")),...(feedback?{candidate_validation_feedback:{code:feedback.code,stage:feedback.stage,attempt:feedback.attempt,previous_operations:feedback.previous_operations,...(feedback.violations?{violations:feedback.violations}:{})},previous_tool_evidence:downstreamToolEvidenceView(observed,Boolean(runtime))}:{})})
             },runtime,{baseEvidenceIds:observedRefs,registeredEvidence:runtime?[...all,...canonicalToolEvidence([...tools,...observed])]:[],runId});
             for(const item of toolEvidenceRecords(out))priorTools.set(item.evidence_id,item);
             return out;
@@ -1701,7 +1709,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const repairInput=graphRepair?{
       // Exact failing caller first, candidate and check records once each.
       // Original requirements remain immutable in the patch packet.
-      caller_evidence:evidencePromptView(records.filter(r=>r.payload?.kind==="initial_source"||r.payload?.kind==="initial_stack_location"||r.payload?.kind==="initial_test_inventory")),
+      caller_evidence:evidencePromptView(records.filter(r=>r.payload?.kind==="initial_source"||r.payload?.kind==="initial_stack_location"||r.payload?.kind==="initial_test_inventory"||r.payload?.kind==="initial_candidate_caller_coverage")),
       previous_candidate:evidencePromptView(records.filter(r=>r.payload?.kind==="failed_candidate_change"))[0],
       failed_checks:evidencePromptView(records.filter(r=>r.payload?.kind==="deterministic_sandbox_check")),
       patch_packet:graphPatchPromptView(patchPacket),diagnosis:analysis.diagnosis

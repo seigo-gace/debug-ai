@@ -77,3 +77,29 @@ test("candidate source collection keeps configured callers ahead of incidental f
   assert.equal(selected.scope.coverage,"PARTIAL");
  });
 });
+
+test("four selected targets do not evict the configured caller from the initial window",()=>{
+ fixture(root=>{
+  fs.writeFileSync(path.join(root,"package.json"),JSON.stringify({scripts:{test:"node caller.cjs"}}));
+  for(const f of ["a.js","b.js","c.js","d.js"])fs.writeFileSync(path.join(root,f),"module.exports=1;\n");
+  fs.writeFileSync(path.join(root,"caller.cjs"),'const f=require("./a.js"); f();\n');
+  const initial=initialInvestigationEvidence(root,{request:"modify a.js b.js c.js d.js",candidatePaths:["a.js","b.js","c.js","d.js"]});
+  const sources=initial.records.filter(r=>r.kind==="initial_source");
+  assert.equal(sources.length,4);
+  assert.equal(sources[1].value.path,"caller.cjs");
+  assert.match(sources[1].value.content,/f\(\)/);
+  assert.equal(initial.scope.coverage,"PARTIAL");
+ });
+});
+test("unread configured callers are explicitly identified without expanding the initial window",()=>{
+ fixture(root=>{
+  const callers=Array.from({length:5},(_,i)=>"caller"+i+".cjs");
+  fs.writeFileSync(path.join(root,"package.json"),JSON.stringify({scripts:{test:"node --test "+callers.join(" ")}}));
+  for(const f of ["target.js",...callers])fs.writeFileSync(path.join(root,f),"module.exports=1;\n");
+  const initial=initialInvestigationEvidence(root,{request:"modify target.js",candidatePaths:["target.js"]});
+  assert.equal(initial.records.filter(r=>r.kind==="initial_source").length,4);
+  const coverage=initial.records.find(r=>r.kind==="initial_candidate_caller_coverage").value;
+  assert.deepEqual(coverage.pending_paths,callers.slice(3));
+  assert.equal(coverage.coverage,"PARTIAL");
+ });
+});

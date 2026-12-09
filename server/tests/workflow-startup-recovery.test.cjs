@@ -1088,3 +1088,21 @@ for(const replacement of [false,true])test("direct reviewer recovers missing req
  await assert.rejects(workflow.resumeAnalysis({runId,recovery:{...recovery,expected_generation:live.state.generation}}),/PERSONAL_REVIEW_COVERAGE_STATE_MISMATCH/);
  assert.equal(fs.readFileSync(path.join(repo,"a.js"),"utf8"),"module.exports=42;\n");
 });
+
+test("deterministic invocation envelope failure is blocked at the first failure, without replay",async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-contract-failure-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");t.after(()=>fs.rmSync(root,{recursive:true,force:true}));initializeRepo(repo);
+ const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io}),events=[];
+ let failures=0;
+ const aiCore={call:async role=>{if(role==="causal_scout"){failures++;throw Error("INVOCATION_OUTPUT_ENVELOPE_INVALID");}return{content:JSON.stringify({relevant_files:[],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};}};
+ const wf=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture",runtimeEvidence:{write:(runId,type,payload)=>events.push({runId,type,payload})}});
+ const accepted=await wf.startAnalysis({repo,projectId:"P",rawRequest:"diagnose contract failure",failure:{message:"fixture"}});
+ let state;for(let i=0;i<100;i++){state=authority.loadDurable(accepted.run_id);if(["BLOCKED","RETRY_WAIT"].includes(state.state.job_status))break;await new Promise(r=>setTimeout(r,10));}
+ assert.equal(state.state.job_status,"BLOCKED");
+ assert.equal(failures,1);
+ const saved=io.readRecord(state.manifest.workflow_input_refs.last_execution_failure).payload;
+ assert.equal(saved.code,"INVOCATION_OUTPUT_ENVELOPE_INVALID");
+ assert.equal(saved.failure_class,"LOCAL_INVOCATION_CONTRACT");
+ assert.equal(saved.retryable,false);
+ assert.equal(saved.autonomous_retry_attempt,1);
+ await assert.rejects(wf.resumeAnalysis({runId:accepted.run_id}),/RUN_NOT_RECOVERABLE:BLOCKED/);
+});

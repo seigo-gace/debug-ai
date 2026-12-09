@@ -213,7 +213,7 @@ function initialInvestigationEvidence(repo,{request="",failure=null,checks=[],pr
   // For candidate work, the declared targets and actual configured caller take
   // priority over path-like strings in untrusted historical failure logs.
   // Keep the existing read bound and normal investigation behavior.
-  const priority=Array.isArray(candidatePaths)?[...candidatePaths,...explicit,...testPaths,...mentioned]:[...explicit,...mentioned,...testPaths];
+  const priority=Array.isArray(candidatePaths)?[...candidatePaths.slice(0,1),...testPaths,...candidatePaths.slice(1),...explicit,...mentioned]:[...explicit,...mentioned,...testPaths];
   const named=new Set(mentioned.map(String)),paths=[...new Set(priority.map(String))].slice(0,4);
   const namedCount=paths.filter(name=>named.has(name)).length;
   // Named read-only work uses the existing bounded source reader directly,
@@ -244,6 +244,15 @@ function initialInvestigationEvidence(repo,{request="",failure=null,checks=[],pr
       try{const source=readText(repo,rel,{maxChars:3000});if(!existing.has(source.path)){records.push({kind:"initial_source",value:source});existing.add(source.path);}}catch{}
     }
     records.push({kind:"initial_named_source_fallback",value:{missing_paths:missing.map(item=>item.path),basename_candidates:matches,package_entry_points:entryPoints,discovered_files:files.length,coverage:"PARTIAL",file_limit_reached:coverage.file_limit_reached,directory_errors:coverage.directory_errors,repository_absence_proven:false}});
+  }
+  // The patch packet already retains every selected target. Keep the
+  // configured test callers visible even when the initial four-file window
+  // is filled, and explicitly identify callers needing further source reads.
+  if(Array.isArray(candidatePaths)){
+    const observed=new Map(records.filter(r=>r.kind==="initial_source").map(r=>[r.value.path,r.value]));
+    const callers=[...new Set(testPaths)].filter(p=>{try{return !blockedReadPath(normalizeRel(p));}catch{return false;}});
+    const pending=callers.filter(p=>!observed.has(normalizeRel(p))||observed.get(normalizeRel(p)).truncated);
+    if(pending.length)records.push({kind:"initial_candidate_caller_coverage",value:{configured_caller_paths:callers,pending_paths:pending,coverage:"PARTIAL",authority:"SOURCE_READ_REQUIRED_NOT_CALL_PROOF"}});
   }
   const stackLocations=observedStackLocations(repo,checks);
   for(const frame of stackLocations){
