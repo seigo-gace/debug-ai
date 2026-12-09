@@ -61,7 +61,18 @@ function recoveryScope(prompt,ids){
     if(!ids.includes(record?.evidence_id))throw new ContinuationError("RESEARCH_RECOVERY_EVIDENCE_NOT_ADMITTED");
     add("registered_evidence",record);
   }
-  return units.length?{requirement,system:task.original_system,units,binding:hash({requirement,system:task.original_system,units})}:null;
+  // Preserve the identity of retrieved primary sources separately from their
+  // possibly partitioned excerpts. A verification receipt proves the boundary,
+  // not that a particular conclusion is supported.
+  const verified=new Set([...observed.values()].filter(r=>r.tool==="source.verify"&&
+    r.data?.provenance_status==="VERIFIED"&&r.data?.source_identity_status==="VERIFIED"&&
+    r.data?.version_applicability_status==="VERIFIED").map(r=>r.data.evidence_id));
+  const primarySources=[...observed.values()].filter(r=>r.tool==="authority.github.read"&&
+    verified.has(r.evidence_id)&&r.data?.retrieval_status==="VERIFIED_BLOB"&&
+    typeof r.data.source_ref==="string"&&/^https:\/\//.test(r.data.source_ref)&&typeof r.data.excerpt==="string")
+    .map(r=>({evidence_id:r.evidence_id,source_ref:r.data.source_ref,version:r.data.version??null,
+      revision:r.data.revision??null,path:r.data.path??null,excerpt:r.data.excerpt}));
+  return units.length?{requirement,system:task.original_system,units,primarySources,binding:hash({requirement,system:task.original_system,units})}:null;
 }
 const INITIAL_PAGE=5200;
 const unique=xs=>[...new Map(xs.map(x=>[hash(x),x])).values()];
@@ -80,6 +91,39 @@ function makeResearcherContinuationInvoke(callModel,ids){
       user:JSON.stringify({original_requirement:scope.requirement,original_system:scope.system,registered_evidence_ids:ids,...data})},ctx);
     const part=r=>r?.status==="COMPLETE"?canonical(r.result,ids):r?.status==="CONTINUE"?canonical(r.progress?.completed_result,ids):null;
     const addNew=(prior,p)=>{if(prior.some(x=>hash(x)===hash(p)))throw new ContinuationError("NO_SEMANTIC_PROGRESS");return [...prior,p];};
+    const sourceIndex=scope.primarySources.map(({excerpt,...identity})=>identity);
+    const accounted=result=>new Set([...result.evidence_refs,...result.rejected_source_refs]);
+    const unaccounted=result=>scope.primarySources.filter(source=>!accounted(result).has(source.evidence_id));
+    const complete=result=>{
+      // Render only links whose cited evidence IDs were admitted and
+      // retrieved. Do not invent a source, a quotation, or a verdict.
+      const links=scope.primarySources.filter(s=>result.evidence_refs.includes(s.evidence_id)&&
+        !result.answer.includes(s.source_ref)).map(s=>s.source_ref);
+      return {status:"COMPLETE",result:links.length?{...result,answer:result.answer+"\n\nSources:\n"+[...new Set(links)].join("\n")}:result};
+    };
+    const sourceRepair=state.source_repair;
+    if(sourceRepair!==undefined){
+      if(state.cursor!==scope.units.length||!sourceRepair||!Array.isArray(sourceRepair.pending))
+        throw new ContinuationError("RESEARCH_RECOVERY_SOURCE_CHECKPOINT_INVALID");
+      const candidate=canonical(sourceRepair.candidate,ids),missing=unaccounted(candidate),target=missing[0];
+      if(candidate.research_status==="INSUFFICIENT_EVIDENCE"||!target||target.evidence_id!==sourceRepair.target)
+        throw new ContinuationError("RESEARCH_RECOVERY_SOURCE_CHECKPOINT_INVALID");
+      const prior=sourceRepair.pending.map(v=>canonical(v,ids));
+      // The next unresolved verified source and the current model-authored
+      // synthesis suffice. Reuse exact saved excerpt; do not repeat acquisition
+      // or the entire page/fold history. Persist any unfinished response.
+      const response=await invoke({prior_synthesis:candidate,verified_primary_sources:sourceIndex,
+        unaccounted_source:target,completed_source_findings:prior},
+        "RESEARCH_SOURCE_COVERAGE_REPAIR: A previously retrieved verified primary source is absent from the cumulative answer. Compare its actual excerpt with every original requirement. Integrate its relevant findings, version, license, limitations and applicability where requested; cite its ID and exact URL. If not relevant or not sufficient, explicitly explain why and list the ID in rejected_source_refs. Preserve all still-supported earlier conclusions and all previously accounted source IDs. Do not replace an answered requirement with another. Do not treat a verification receipt as semantic support. No fixed citation-count limit may discard material evidence. Return the cumulative canonical result, or CONTINUE only with new material findings. If material evidence is insufficient, state that instead of claiming support.");
+      const p=part(response);if(!p)return response;
+      if(response.status==="CONTINUE")return progress({...state,source_repair:{...sourceRepair,pending:addNew(prior,p)}},"Complete the missing primary-source comparison");
+      if(p.research_status==="INSUFFICIENT_EVIDENCE")return complete(p);
+      const next=accounted(p);
+      if(!next.has(target.evidence_id)||sourceIndex.some(s=>accounted(candidate).has(s.evidence_id)&&!next.has(s.evidence_id)))
+        throw new ContinuationError("RESEARCH_RECOVERY_SOURCE_COVERAGE_INCOMPLETE");
+      const remaining=unaccounted(p);
+      return remaining.length?progress({...state,source_repair:{candidate:p,target:remaining[0].evidence_id,pending:[]}},"Compare remaining unaccounted primary sources"):complete(p);
+    }
     if(state.cursor<scope.units.length){
       function batch(size){
         let cursor=state.cursor,offset=state.offset,left=size;const pages=[];
@@ -124,8 +168,8 @@ function makeResearcherContinuationInvoke(callModel,ids){
     while(true){
       end=Math.min(findings.length,fold.cursor+size);
       try{
-        response=await invoke({synthesis_range:{start:fold.cursor,end,total:findings.length},prior_synthesis:carry,completed_synthesis:prior,findings:findings.slice(fold.cursor,end)},
-          policy+" COMPLETE means cumulative synthesis of the supplied groups; it is the final result only when the last group is reached. A CONTINUE must add new material findings.");
+        response=await invoke({synthesis_range:{start:fold.cursor,end,total:findings.length},prior_synthesis:carry,completed_synthesis:prior,findings:findings.slice(fold.cursor,end),verified_primary_sources:sourceIndex},
+          policy+" Preserve the original requirement's complete scope, including applicability, version, license and limits when requested. Account for each verified primary source as cited evidence or explicitly rejected with a reason; use exact source URLs, not invented references. No fixed citation-count limit may discard material evidence. COMPLETE means cumulative synthesis of the supplied groups; it is the final result only when the last group is reached. A CONTINUE must add new material findings.");
         if(response?.status==="CONTINUE"&&prior.some(x=>hash(x)===hash(part(response))))throw new ContinuationError("NO_SEMANTIC_PROGRESS");
         break;
       }catch(e){
@@ -137,7 +181,12 @@ function makeResearcherContinuationInvoke(callModel,ids){
     if(response.status==="CONTINUE")return progress({...state,fold:{...fold,size,pending:addNew(prior,p)}},"Finish current synthesis group");
     // A final response must integrate the saved partial findings; do not
     // manufacture a verdict by concatenating partial answers or votes.
-    if(end===findings.length)return {status:"COMPLETE",result:p};
+    if(end===findings.length){
+      const missing=unaccounted(p);
+      if(p.research_status!=="INSUFFICIENT_EVIDENCE"&&missing.length)
+        return progress({...state,source_repair:{candidate:p,target:missing[0].evidence_id,pending:[]}},"Compare unaccounted primary sources");
+      return complete(p);
+    }
     return progress({...state,fold:{cursor:end,size,carry:p,pending:[]}},"Synthesize remaining findings");
   };
 }

@@ -42,3 +42,54 @@ test("Researcher recovery binds its saved cursor to the exact original input",as
   const raw=JSON.parse(prompt.user);raw.task.original_user=JSON.stringify({task:"different"});
   await assert.rejects(invoke({...prompt,user:JSON.stringify(raw)},{previousProgress:first.progress}),/RESEARCH_RECOVERY_CHECKPOINT_INVALID/);
 });
+
+function sourceFixture(){
+ const mk=(name)=>makeToolResult("authority.github.read",{path:name,source_ref:"https://github.com/example/project/blob/rev/"+name,version:"v1",revision:"rev",excerpt:"actual text for "+name,retrieval_status:"VERIFIED_BLOB"});
+ const a=mk("guide.md"),b=mk("LICENSE"),c=mk("unrelated.md");
+ const verify=r=>makeToolResult("source.verify",{evidence_id:r.evidence_id,source_identity_status:"VERIFIED",provenance_status:"VERIFIED",version_applicability_status:"VERIFIED"});
+ const rows=[a,b,c,verify(a),verify(b),verify(c)],ids=rows.map(r=>r.evidence_id);
+ const task={original_system:"Preserve all material evidence",original_user:JSON.stringify({task:"Compare use, version and license; cite primary-source URLs."}),completed_tool_observations:[{round:0,results:rows.map(r=>({request:{tool:r.tool},result:r}))}],registered_tool_evidence:[]};
+ return {a,b,c,ids,prompt:{system:"existing",user:JSON.stringify({task,registered_evidence:[]})}};
+}
+const supported=(answer,refs,rejected=[])=>({research_status:"SUPPORTED",answer,evidence_refs:refs,rejected_source_refs:rejected,contradictions:[],bound_version:"v1"});
+test("Researcher repairs omitted verified primary source using saved excerpt and preserves admitted citations",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture();let repairs=[],progress={},out,steps=0;
+ const invoke=makeResearcherContinuationInvoke(async p=>{
+  const x=JSON.parse(p.user);
+  if(x.evidence_pages)return {status:"COMPLETE",result:result("page",[])};
+  if(x.unaccounted_source){
+   repairs.push(x.unaccounted_source.evidence_id);
+   assert.ok(!x.evidence_pages);assert.equal(x.verified_primary_sources.length,3);
+   if(x.unaccounted_source.evidence_id===b.evidence_id){
+    assert.equal(x.unaccounted_source.excerpt,b.data.excerpt);
+    return {status:"COMPLETE",result:supported("Guide and license findings",[a.evidence_id,b.evidence_id])};
+   }
+   return {status:"COMPLETE",result:supported("Guide and license findings. Unrelated document does not address the requirement.",[a.evidence_id,b.evidence_id],[c.evidence_id])};
+  }
+  assert.ok(x.verified_primary_sources.every(s=>s.source_ref.startsWith("https://")));
+  return {status:"COMPLETE",result:supported("Guide finding",[a.evidence_id])};
+ },ids);
+ do{out=await invoke(prompt,{previousProgress:progress});progress=out.progress;assert.ok(++steps<30);}while(out.status==="CONTINUE");
+ assert.equal(out.status,"COMPLETE");assert.deepEqual(repairs,[b.evidence_id,c.evidence_id]);
+ assert.deepEqual(out.result.evidence_refs,[a.evidence_id,b.evidence_id]);assert.deepEqual(out.result.rejected_source_refs,[c.evidence_id]);
+ assert.ok(out.result.answer.includes(a.data.source_ref));assert.ok(out.result.answer.includes(b.data.source_ref));assert.ok(!out.result.answer.includes(c.data.source_ref));
+});
+test("Researcher source repair cannot silently replace a previously accounted source",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture();let progress={},out;
+ const invoke=makeResearcherContinuationInvoke(async p=>{
+  const x=JSON.parse(p.user);
+  return {status:"COMPLETE",result:x.evidence_pages?result("page",[]):x.unaccounted_source?supported("license only",[b.evidence_id]):supported("guide",[a.evidence_id],[c.evidence_id])};
+ },ids);
+ for(let i=0;i<20;i++){out=await invoke(prompt,{previousProgress:progress});progress=out.progress;if(progress?.research_recovery?.source_repair)break;}
+ assert.equal(progress.research_recovery.source_repair.target,b.evidence_id);
+ await assert.rejects(invoke(prompt,{previousProgress:progress}),/RESEARCH_RECOVERY_SOURCE_COVERAGE_INCOMPLETE/);
+});
+test("Researcher preserves an honest insufficient final answer without upgrading or replaying sources",async()=>{
+ const {a,ids,prompt}=sourceFixture();let progress={},out,steps=0;
+ const invoke=makeResearcherContinuationInvoke(async p=>{
+  const x=JSON.parse(p.user);assert.equal(x.unaccounted_source,undefined);
+  return {status:"COMPLETE",result:result(x.evidence_pages?"page":"insufficient",[a.evidence_id])};
+ },ids);
+ do{out=await invoke(prompt,{previousProgress:progress});progress=out.progress;assert.ok(++steps<30);}while(out.status==="CONTINUE");
+ assert.equal(out.result.research_status,"INSUFFICIENT_EVIDENCE");assert.ok(out.result.answer.includes(a.data.source_ref));
+});
