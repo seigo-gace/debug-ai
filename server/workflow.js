@@ -542,7 +542,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const task=JSON.stringify({original_system:system,original_user:user,completed_tool_observations:observations,...(checkpoint.payload.source_proof_issues?.length?{unresolved_source_proof_issues:checkpoint.payload.source_proof_issues}:{}),registered_tool_evidence:registeredEvidence.filter(r=>r?.schema==="debugai.tool-result/v1"),continuation_instruction:"The previous response exhausted its output window. Continue the SAME assigned work in explicit semantic steps. Return CONTINUE with evidence_refs, remaining_work and completed findings in progress before exhausting the next window. Preserve all material findings and evidence in the final canonical result. Do not invent unfinished output or claim missing observations; if more tools are essential report insufficiency."});
     let stage;
     do{
-      stage=await continueRoleTask({runId,role,workItemId:key,inputBinding:binding,task,baseEvidenceIds:refs,evidenceRecords:registeredEvidence.filter(r=>r?.schema==="debugai.evidence-record/v1"),structuredTask:true,scoutRecovery:role==="code_scout"&&requireSourceRead});
+      stage=await continueRoleTask({runId,role,workItemId:key,inputBinding:binding,task,baseEvidenceIds:refs,evidenceRecords:registeredEvidence.filter(r=>r?.schema==="debugai.evidence-record/v1"),structuredTask:true,scoutRecovery:role==="code_scout"&&requireSourceRead,researcherRecovery:role==="researcher"&&eligible});
     }while(stage.status==="CONTINUE");
     const value=assertHorizontalStageComplete(role,stage);
     if(requireSourceRead){const issues=scoutSourceIssues(value,observations,expectedContract,user,registeredEvidence);if(issues.length)throw Object.assign(Error("CODE_SCOUT_SOURCE_PROOF_REQUIRED"),{code:"CODE_SCOUT_SOURCE_PROOF_REQUIRED",meta:{role,source_proof_issues:issues}});}
@@ -563,7 +563,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     return stage.result;
   }
   async function continueRoleTask({runId,role,workItemId,inputBinding,task,baseEvidenceIds=[],
-    evidenceRecords=[],semanticCriteria=null,requireSemanticProgress=false,maxStepsPerCall=1,maxTotalSteps=12,signal=null,structuredTask=false,scoutRecovery=false}={}){
+    evidenceRecords=[],semanticCriteria=null,requireSemanticProgress=false,maxStepsPerCall=1,maxTotalSteps=12,signal=null,structuredTask=false,scoutRecovery=false,researcherRecovery=false}={}){
     if(!CONTINUABLE_ROLES.includes(role))throw new Error("ROLE_NOT_ALLOWED");
     if(!authority?.durableEnabled?.())throw new Error("ROLE_DURABLE_AUTHORITY_REQUIRED");
     if(typeof task!=="string"||!task.trim())throw new Error("ROLE_TASK_REQUIRED");
@@ -592,6 +592,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     return continueViaRole({authority,runId,role,workItemId,inputBinding:boundTask,maxStepsPerCall,maxTotalSteps:role==="local_reviewer"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!evaluator?null:maxTotalSteps,signal,
       ...(role==="local_reviewer"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!evaluator?{reviewerEvidenceIds:evidence,reviewerVerificationRecords:validatedRecords}:{}),
       ...(role==="code_scout"&&scoutRecovery&&!evaluator?{scoutRecoveryEvidenceIds:evidence}:{}),
+      ...(role==="researcher"&&researcherRecovery&&!evaluator?{researcherRecoveryEvidenceIds:evidence}:{}),
       buildStepPrompt:async({step,previousProgress})=>({
         // Keep fixed task/evidence/criteria ahead of changing step/progress for
         // backend prefix reuse. Cache is never a semantic completion authority.
