@@ -79,3 +79,22 @@ test("executable evidence selection remains read-only work, not a fabricated com
  assert.throws(()=>buildPlanningSelectionCandidate({...selection,disposition:"ABSTAIN"},instruction),{code:"PERSONAL_PLANNING_SELECTION_INVALID"});
  assert.throws(()=>buildPlanningSelectionCandidate({...selection,unknowns:[]},instruction),{code:"PERSONAL_PLANNING_SELECTION_INVALID"});
 });
+
+test("malformed model graph cannot crash or authorize read-only routing",()=>{
+ const {permitsReadOnlyVerification,declaredCandidatePaths}=require("../command-module/work-graph.js");
+ for(const malformed of [null,{},42,"research",[null],[{kind:"research"},null]]){
+  const decision={model_selection:{work_graph:malformed}};
+  assert.equal(permitsReadOnlyResearch(decision),false);
+  assert.equal(permitsReadOnlyVerification(decision),false);
+  assert.equal(declaredCandidatePaths(decision),null);
+ }
+ assert.equal(permitsReadOnlyResearch({model_selection:{roles:["code_scout"]}}),true);
+ assert.equal(permitsReadOnlyVerification({model_selection:{roles:["local_reviewer"]}}),true);
+});
+test("unvalidated candidate paths cannot grant an escaped or malformed write scope",()=>{
+ const {declaredCandidatePaths}=require("../command-module/work-graph.js");
+ const decision=paths=>({model_selection:{work_graph:[{...graph[2],paths}]}});
+ for(const paths of [null,["../outside"],["/absolute"],["src/../outside"],["src/ok","src/ok"],["src/ok",42]])
+  assert.equal(declaredCandidatePaths(decision(paths)),null);
+ assert.deepEqual(declaredCandidatePaths(decision(["src/valid.cjs"])),["src/valid.cjs"]);
+});
