@@ -31,7 +31,7 @@ test("actual HTTP transport exposes the same API only for personal profile",asyn
  try{
  const url="http://127.0.0.1:"+server.address().port;
  const caps=await (await fetch(url+"/v1/develop/capabilities")).json();
- assert.equal(caps.planner,"deepseek4b");assert.equal(Object.keys(caps.roles).length,6);
+ assert.equal(caps.product_name,"Lord");assert.equal(caps.schema,"debugai.personal-development-capabilities/v1");assert.equal(caps.planner,"deepseek4b");assert.equal(Object.keys(caps.roles).length,6);
  const post=(route,body=input)=>fetch(url+"/v1/develop/"+route,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
  const start=await post("start");assert.equal(start.status,202);assert.equal((await start.json()).state,"PLANNING");
  assert.equal((await (await post("lookup")).json()).run_id,"run_a");

@@ -1,4 +1,6 @@
-# Personal development API / Cursor MCP
+# Lord — Personal development API / Cursor MCP
+
+Lord is the user-facing product name. Existing `debugai_*` MCP tool names, API routes, role IDs, schema identifiers and stored Run identities remain unchanged for compatibility.
 
 Use the existing private loopback listener (owner-only isolated deployment 18787) and existing stdio MCP. No public listener, second workflow or agent scheduler. No learning or external teacher calls. The UI is optional.
 

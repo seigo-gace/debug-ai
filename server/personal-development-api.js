@@ -95,7 +95,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     }
     return {schema:"debugai.personal-development/v1",request_id:task.id,state:readOnlyOutcome??found.state??"ACCEPTED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete,...(readOnlyOutcome?{execution_finished:true,followup_required:!complete}:{})};
   }
-  function capabilities(){return {schema:"debugai.personal-development-capabilities/v1",profile:"PERSONAL_DEVELOPMENT",planner:PERSONAL_PLANNER,models:Object.keys(PERSONAL_MODEL_IDS),roles:ROLE_EXECUTION_PROFILES.PERSONAL_DEVELOPMENT,transport:"local_api",direct_roles:[...PERSONAL_DIRECT_ROLES],capability_contracts:{
+  function capabilities(){return {schema:"debugai.personal-development-capabilities/v1",product_name:"Lord",profile:"PERSONAL_DEVELOPMENT",planner:PERSONAL_PLANNER,models:Object.keys(PERSONAL_MODEL_IDS),roles:ROLE_EXECUTION_PROFILES.PERSONAL_DEVELOPMENT,transport:"local_api",direct_roles:[...PERSONAL_DIRECT_ROLES],capability_contracts:{
     design:{responsibility:"planning",route:"planner",request:{capability:"design",task:"string"},deliverable:"requirements, architecture, contracts, technology and reuse choices"},
     planning:{responsibility:"planning",route:"planner",request:{capability:"planning",task:"string"},deliverable:"work, dependencies, acceptance and verification plan"},
     internal_research:{responsibility:"research",role:"code_scout"},
