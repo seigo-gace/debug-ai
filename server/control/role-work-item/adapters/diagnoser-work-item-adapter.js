@@ -24,7 +24,7 @@ async function continueDiagnoserWorkItem({
       instruction:"Continue the SAME diagnosis work item from verified saved progress. Return short JSON status and either explicit bounded progress or final role diagnosis. Do not invent evidence. Never claim completion without satisfying the caller's diagnosis contract."
     }),
     validateIntermediate,
-    validateFinal:validateDiagnosis
+    validateFinal:validateDiagnosis,repairIntermediate:true
   });
   return continueWorkItem({
     runId,role:"diagnoser",workItemId,inputBinding,

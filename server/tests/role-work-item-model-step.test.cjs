@@ -258,3 +258,18 @@ test("R7 synthesis rejects a new FACT that restates an unexecuted source predict
  const good=makeReviewerContinuationInvoke(async()=>({status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[]}}),[id]);
  const result=await good(prompt,structuredClone(ctx));assert.equal(result.result.verdict,"PASS");assert.deepEqual(result.result.claims,[claim]);
 });
+
+test("causal diagnosis intermediate rejection gets one contract-specific correction without accepting invalid evidence",async()=>{
+ const calls=[],ctx={previousProgress:{evidence_refs:["E1"]}},prompt={system:"causal evidence contract",user:"original exact evidence"};
+ const execute=makeModelStepExecutor({buildPrompt:async()=>prompt,repairIntermediate:true,
+  callModel:async(p,c)=>{calls.push(p);assert.equal(c,ctx);return calls.length===1?{status:"CONTINUE",progress:{evidence_refs:["invented"]}}:{status:"CONTINUE",progress:{evidence_refs:["E1"],remaining_work:"check counterexample"}};},
+  validateIntermediate:async({progress})=>progress.evidence_refs?.every(x=>x==="E1")&&Boolean(progress.remaining_work),validateFinal:async()=>false});
+ const result=await execute(ctx);assert.deepEqual(result.progress,{evidence_refs:["E1"],remaining_work:"check counterexample"});
+ assert.equal(calls.length,2);assert.equal(calls[1].user,prompt.user);assert.match(calls[1].system,/INTERMEDIATE_CONTRACT_REJECTED/);
+ let n=0;
+ const rejected=makeModelStepExecutor({buildPrompt:async()=>prompt,repairIntermediate:true,callModel:async()=>{n++;return{status:"CONTINUE",progress:{}};},validateIntermediate:async()=>false,validateFinal:async()=>false});
+ await assert.rejects(rejected(ctx),{code:"MODEL_INTERMEDIATE_REJECTED"});assert.equal(n,2);
+ n=0;
+ const transport=makeModelStepExecutor({buildPrompt:async()=>prompt,repairIntermediate:true,callModel:async()=>{n++;throw Object.assign(Error("upstream"),{code:"COMMAND_GATE_INFERENCE_HTTP"});},validateIntermediate:async()=>false,validateFinal:async()=>false});
+ await assert.rejects(transport(ctx),{code:"COMMAND_GATE_INFERENCE_HTTP"});assert.equal(n,1);
+});
