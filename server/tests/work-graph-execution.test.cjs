@@ -158,3 +158,21 @@ test("existing graph prioritizes independent model lanes and deterministic work 
  for(const release of releases.values())release();
  assert.ok((await pending).every(r=>r.status==="RESULT"));
 });
+
+
+test("requalify only a bound prior observation and continue missing review without regeneration",async()=>{
+ const graph=[task("candidate"),task("verification",["candidate"]),task("review",["verification"])],records=new Map(),calls=[];
+ const f=fixture(graph,async()=>assert.fail("must not replay"),records);
+ records.set("candidate",{status:"RESULT",binding:"previous-candidate",observation:{hash:"candidate"}});
+ records.set("verification",{status:"RESULT",binding:"previous-checks",observation:{checks:["actual"]}});
+ records.set("review",{status:"DISPATCHED",binding:"previous-review"});
+ f.restore=async(t,deps,old,binding)=>({...old,binding});
+ f.recover=async(t,deps,old)=>{calls.push(t.task_id);assert.equal(old.status,"DISPATCHED");assert.deepEqual(deps[0].observation.checks,["actual"]);return {verdict:"PASS"};};
+ const out=await executeWorkGraph(f);assert.deepEqual(calls,["review"]);assert.ok(out.every(r=>r.status==="RESULT"));
+ await executeWorkGraph(f);assert.deepEqual(calls,["review"]);
+});
+test("migration cannot replace an existing observation or turn an unknown effect into success",async()=>{
+ const graph=[task("a")],records=new Map([["a",{status:"DISPATCHED",binding:"previous"}]]),f=fixture(graph,async()=>assert.fail("unknown replay"),records);
+ f.restore=async(t,deps,old,binding)=>({status:"RESULT",binding,observation:"invented"});
+ await assert.rejects(executeWorkGraph(f),/WORK_GRAPH_RESTORE_BINDING_MISMATCH/);
+});

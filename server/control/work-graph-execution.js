@@ -14,8 +14,8 @@ function taskFailureCode(error){
   const category=typeof error?.message==="string"?error.message.split(":")[0]:"";
   return category.length<=80&&(FAILURE_CATEGORY.test(category)||CANDIDATE_FAILURE_CODES.has(category))?category:"TASK_EXECUTION_FAILED";
 }
-async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency=2,reconcile=null,resourceFor=null}){
-  if(!Array.isArray(graph)||typeof load!=="function"||typeof save!=="function"||typeof dispatch!=="function"||typeof bindingFor!=="function"||!Number.isSafeInteger(concurrency)||concurrency<1||(resourceFor!==null&&typeof resourceFor!=="function"))throw Error("WORK_GRAPH_PORT_INVALID");
+async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency=2,reconcile=null,resourceFor=null,restore=null,recover=null}){
+  if(!Array.isArray(graph)||typeof load!=="function"||typeof save!=="function"||typeof dispatch!=="function"||typeof bindingFor!=="function"||!Number.isSafeInteger(concurrency)||concurrency<1||(resourceFor!==null&&typeof resourceFor!=="function")||(restore!==null&&typeof restore!=="function")||(recover!==null&&typeof recover!=="function"))throw Error("WORK_GRAPH_PORT_INVALID");
   const byId=new Map(graph.map(t=>[t.task_id,t]));
   if(byId.size!==graph.length||graph.some(t=>t.depends_on.some(d=>!byId.has(d))))throw Error("WORK_GRAPH_INVALID");
   const records=new Map(),active=new Map(),activeResources=new Map();
@@ -33,9 +33,19 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
   while(changed){changed=false;
     for(const task of graph){
       if(records.has(task.task_id)||!ready(task))continue;
-      const saved=await load(task);
+      let saved=await load(task);
       if(!saved)continue;
-      if(saved.binding!==bindingFor(task,depsOf(task))||!["DISPATCHED","RESULT","FAILED"].includes(saved.status))throw Error("WORK_GRAPH_RESTORE_BINDING_MISMATCH");
+      const binding=bindingFor(task,depsOf(task));
+      if(!["DISPATCHED","RESULT","FAILED"].includes(saved.status))throw Error("WORK_GRAPH_RESTORE_BINDING_MISMATCH");
+      if(saved.binding!==binding){
+        // Only the owner can requalify an immutable prior record. The
+        // observation/status must survive verbatim; no inferred success.
+        const replacement=typeof restore==="function"?await restore(task,depsOf(task),saved,binding):null;
+        if(!replacement||replacement.binding!==binding||replacement.status!==saved.status||
+           JSON.stringify(replacement.observation??null)!==JSON.stringify(saved.observation??null)||
+           replacement.code!==saved.code)throw Error("WORK_GRAPH_RESTORE_BINDING_MISMATCH");
+        saved=await persist(task,replacement);
+      }
       records.set(task.task_id,saved);changed=true;
     }
   }
@@ -58,6 +68,18 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
     }
   }
   await reconcileKnown();
+  // Recover only a positively admitted, previously interrupted task. The
+  // owning port must reconcile the prior effect or execute a different,
+  // explicitly bound continuation; it must never blindly retry.
+  if(typeof recover==="function"){
+    for(const task of graph){
+      const old=records.get(task.task_id);
+      if(!old||!["FAILED","DISPATCHED"].includes(old.status)||!ready(task))continue;
+      const deps=depsOf(task),observation=await recover(task,deps,old);
+      if(observation!==null&&observation!==undefined)
+        await persist(task,{status:"RESULT",binding:old.binding,observation});
+    }
+  }
   let fatal=null;
   function start(task){
     const dependencies=depsOf(task),binding=bindingFor(task,dependencies);
