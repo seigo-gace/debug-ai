@@ -131,21 +131,30 @@ function scoutSourceIssues(value,observations,expectedContract=null,user=null){
   const reads=scoutSourceSpans(records);const issues=[];
   const files=Array.isArray(value?.relevant_files)?value.relevant_files:[],mismatch=value?.contract_mismatch;
   const calls=Array.isArray(value?.call_path)?value.call_path:[],excluded=Array.isArray(value?.excluded_files)?value.excluded_files:[];
+  // Account for the entire explicitly selected scope, not only successful
+  // reads. An unattempted path is not evidence of absence; a failed read
+  // supports explicit uncertainty only and never a source conclusion.
+  const requested=[...new Set([...explicitlyBoundedScoutPaths(user),...assignedScoutPaths(user)])];
+  for(const file of requested){
+    const read=reads.some(r=>r.data.path===file);
+    const unknown=Array.isArray(value?.unknowns)&&value.unknowns.some(x=>typeof x==="string"&&x.includes(file));
+    if(!read){
+      const attempted=observations.some(o=>(o.results||[]).some(item=>{
+        if(item.result?.status!=="ERROR"||item.request?.tool!=="source.read"||typeof item.request_fingerprint!=="string"||!item.request_fingerprint.startsWith("source.read:"))return false;
+        try{return JSON.parse(item.request_fingerprint.slice("source.read:".length)).path===file;}catch{return false;}
+      }));
+      if(!attempted||!unknown||files.includes(file)||excluded.includes(file))issues.push({reason:"MISSING_SOURCE_READ",path:file});
+    }else if(!files.includes(file)&&!excluded.includes(file)&&!unknown)issues.push({reason:"REQUESTED_SCOPE_UNACCOUNTED",path:file});
+  }
   // A bounded empty search supports an unresolved result, never a repository
   // absence claim or an invented call path. Keep the real search coverage.
-  if(!files.length)return !mismatch&&!calls.length&&!excluded.length&&Array.isArray(value?.unknowns)&&value.unknowns.some(x=>typeof x==="string"&&x.trim())&&records.some(r=>r.tool==="source.search"&&Array.isArray(r.data)&&r.data.length===0&&r.integrity?.search_coverage?.schema==="debugai.source-search-coverage/v1")?[]:[{reason:"NO_BOUND_SOURCE_OR_UNRESOLVED_SEARCH"}];
+  if(!files.length){
+    if(!mismatch&&!calls.length&&!excluded.length&&Array.isArray(value?.unknowns)&&value.unknowns.some(x=>typeof x==="string"&&x.trim())&&records.some(r=>r.tool==="source.search"&&Array.isArray(r.data)&&r.data.length===0&&r.integrity?.search_coverage?.schema==="debugai.source-search-coverage/v1"))return issues;
+    return [...issues,{reason:"NO_BOUND_SOURCE_OR_UNRESOLVED_SEARCH"}];
+  }
   // Every asserted implementation path must have its own actual source read.
   for(const file of files)if(!reads.some(r=>r.data.path===file))issues.push({reason:"MISSING_SOURCE_READ",path:file});
   for(const file of excluded)if(files.includes(file))issues.push({reason:"CONFLICTING_EXCLUSION",path:file});
-  // A bounded request can legitimately exclude an inspected file or retain
-  // an explicit unknown, but it cannot silently drop an acquired named file.
-  // This is scope reconciliation, not evidence that the stated call path is
-  // semantically correct. The independent oracle remains mandatory.
-  for(const file of explicitlyBoundedScoutPaths(user)){
-    if(!reads.some(r=>r.data.path===file))continue;
-    if(!files.includes(file)&&!excluded.includes(file)&&!value.unknowns?.some(x=>typeof x==="string"&&x.includes(file)))
-      issues.push({reason:"REQUESTED_SCOPE_UNACCOUNTED",path:file});
-  }
   // Bind file-qualified call-path nodes to inspected implementation paths.
   // A matching source identifier is a locator, not proof of execution.
   for(const node of calls){
@@ -160,7 +169,7 @@ function scoutSourceIssues(value,observations,expectedContract=null,user=null){
     if(expectedContract!==null&&mismatch.expected!==expectedContract)issues.push({reason:"EXACT_CONTRACT_REQUIRED"});
     if(!files.includes(mismatch.file)||typeof mismatch.observed!=="string"||!mismatch.observed.length||!reads.some(r=>r.data.path===mismatch.file&&r.data.content.includes(mismatch.observed)))issues.push({reason:"EXACT_OBSERVED_QUOTE_REQUIRED",path:mismatch.file});
   }
-  return issues;
+  return [...new Map(issues.map(issue=>[stableJson(issue),issue])).values()];
 }
 function scoutSourceProof(value,observations,expectedContract=null){return scoutSourceIssues(value,observations,expectedContract).length===0;}
 // Previous model output is diagnostic data, never a verified observation.
@@ -327,11 +336,14 @@ function boundedScoutReadRequests(user,observations,seen,remaining,tools){
 // For a selected graph investigation, acquire exact already located paths
 // before global symbol search. The original requirement remains separately
 // available to the model; the assigned subtask alone drives pre-acquisition.
-function assignedScoutReadRequests(user,observations,seen,remaining,tools){
-  if(!tools.includes("source.read")||remaining<1)return [];
+function assignedScoutPaths(user){
   let p;try{p=JSON.parse(user);}catch{return [];}
   if(p?.task?.assigned_graph_research!==true||typeof p.task.task!=="string"||!Array.isArray(p.initial_scope?.source_paths))return [];
-  const names=[...new Set(p.task.task.match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php)\b/g)||[])];
+  return [...new Set(p.task.task.match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php)\b/g)||[])];
+}
+function assignedScoutReadRequests(user,observations,seen,remaining,tools){
+  if(!tools.includes("source.read")||remaining<1)return [];
+  const names=assignedScoutPaths(user);
   const observed=new Set(scoutSourceObservations(observations).filter(r=>r.tool==="source.read").map(r=>r.data?.path));
   // The initial inventory is capped. Use the exact assigned file names,
   // including names outside that cap. The existing runtime admits or rejects

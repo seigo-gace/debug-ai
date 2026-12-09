@@ -953,3 +953,22 @@ test("bounded source scope cannot silently drop an already acquired named file",
   assert.deepEqual(scoutSourceIssues({...partial,unknowns:["b.js: relationship unknown"]},obs,null,user),[]);
  }finally{f.cleanup();}
 });
+
+test("R2 explicit or assigned scope cannot finish with unattempted named files",async()=>{
+ const f=fixture();try{
+ const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+ const {scoutSourceIssues,toolFingerprint}=require("../control/tool-loop.js");
+ const read=await runtime.execute({role:"code_scout",selectedSkillIds:["failure-scope-reduction"],tool:"source.read",arguments:{path:"a.js",max_chars:2400}});
+ const obs=[{round:1,results:[{result:read}]}];
+ const partial={relevant_files:["a.js"],call_path:[],excluded_files:[],unknowns:[],contract_mismatch:null};
+ for(const task of ["Restrict this request to a.js and missing.js",{task:"Inspect a.js and missing.js",assigned_graph_research:true,original_request:"Inspect the assigned files"}]){
+  const user=JSON.stringify({task,initial_scope:{source_paths:["a.js"]}});
+  assert.deepEqual(scoutSourceIssues(partial,obs,null,user),[{reason:"MISSING_SOURCE_READ",path:"missing.js"}]);
+  assert.deepEqual(scoutSourceIssues({...partial,unknowns:["missing.js: not known"]},obs,null,user),[{reason:"MISSING_SOURCE_READ",path:"missing.js"}]);
+  const failed={request:{tool:"source.read"},request_fingerprint:toolFingerprint("source.read",{path:"missing.js",max_chars:2400}),result:{status:"ERROR",error_code:"READ_FILE_NOT_FOUND"}};
+  const attempted=[...obs,{round:2,results:[failed]}];
+  assert.deepEqual(scoutSourceIssues({...partial,unknowns:["missing.js: read failed"]},attempted,null,user),[]);
+  assert.deepEqual(scoutSourceIssues({...partial,excluded_files:["missing.js"]},attempted,null,user),[{reason:"MISSING_SOURCE_READ",path:"missing.js"}]);
+ }
+ }finally{f.cleanup();}
+});
