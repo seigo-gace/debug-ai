@@ -544,3 +544,26 @@ test("graph candidate operations are admitted as source scope without treating p
  const first=await invoke({system:"Review",user},{previousProgress:{}});assert.equal(first.status,"CONTINUE");assert.equal(first.progress.completed_claims[0].type,"INFERENCE");
  const out=await invoke({system:"Review",user},{previousProgress:first.progress});assert.equal(out.status,"CONTINUE");assert.ok(out.progress.completed_claims.some(c=>c.type==="FACT"&&c.evidence_refs.includes(ids[1])));assert.equal(calls,1);
 });
+
+test("R7 context recovery folds tool history instead of replaying it in every synthesis group",async()=>{
+ const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"initial_source",value:{content:"module.exports=()=>1;"}}]),ids=records.map(r=>r.evidence_id),views=records.map(({integrity,...r})=>r);
+ const finding={type:"INFERENCE",statement:"The inspected function returns 1.",evidence_refs:ids};
+ const observations=Array.from({length:6},(_,i)=>({round:i+1,results:[{request:{tool:"source.read",arguments:{path:"missing"+i+".js"}},result:{status:"ERROR",error_code:"SOURCE_NOT_FOUND"}}]}));
+ const task={original_system:"Review the source",original_user:{verification_evidence:{registered_evidence_refs:ids}},completed_tool_observations:observations,registered_tool_evidence:[],continuation_instruction:"Continue"};
+ const prompt={system:"Review",user:JSON.stringify({task,registered_evidence:views,registered_evidence_ids:ids})};
+ let full=0;const seen=[];const ranges=[];
+ const run=makeReviewerContinuationInvoke(async packet=>{
+  const data=JSON.parse(packet.user);
+  if(!data.synthesis_range){full++;throw Object.assign(Error("Output limit"),{code:"AI_CORE_OUTPUT_TRUNCATED"});}
+  assert.equal(data.tool_observation_context,undefined);
+  ranges.push(data.synthesis_range);
+  for(const item of data.findings_to_incorporate)if(item.kind==="tool_observation")seen.push(item.value);
+  return {status:"COMPLETE",result:{verdict:"INSUFFICIENT_EVIDENCE",decision:"DONE",claims:[]}};
+ },ids,records);
+ let progress={completed_claims:[finding],evidence_refs:ids,review_scope:{completed:[{evidence_id:ids[0],verdict:"UNKNOWN"}]}},out;
+ for(let i=0;i<20;i++){out=await run(prompt,{previousProgress:progress});if(out.status==="COMPLETE")break;progress=out.progress;}
+ assert.equal(full,2);assert.equal(out.status,"COMPLETE");assert.deepEqual(seen,observations);
+ assert.equal(ranges.at(-1).end,ranges.at(-1).total);assert.deepEqual(out.result.claims,[finding]);
+});

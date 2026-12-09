@@ -1036,3 +1036,13 @@ test("personal researcher corrects a locally rejected acquisition rather than tr
   assert.equal(searches,2);assert.equal(modelCalls,4);assert.equal(out.tool_loop.observations[0].results[0].result.status,"ERROR");assert.equal(out.tool_loop.observations[1].results[0].result.status,"OK");assert.equal(out.validated_output.research_status,"INSUFFICIENT_EVIDENCE");
  }finally{f.cleanup();}
 });
+
+test("personal researcher uses provider default compilation for empty optional search plan arrays",async()=>{
+ const f=fixture();try{
+  const seen=[];let modelCalls=0;
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace}),evidenceSearch:{search:async args=>{seen.push(args);return [];}}});
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async()=>({content:JSON.stringify(++modelCalls===1?{tool_requests:[{tool:"authority.search",arguments:{query:"official release documentation",topics:["version and license"],conditions:[],preplanned_queries:[]},reason:"Find original"}]}:{research_status:"INSUFFICIENT_EVIDENCE",answer:"UNKNOWN",evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null})})};
+  await runRoleWithReadOnlyTools({aiCore,role:"researcher",user:"Research official release documentation, version and license",toolRuntime:runtime,strictEvidenceRefs:true,maxToolRounds:3});
+  assert.equal(seen.length,1);assert.equal(seen[0].conditions,undefined);assert.equal(seen[0].preplanned_queries,undefined);assert.deepEqual(seen[0].topics,["version and license"]);assert.equal(seen[0].query,"official release documentation");
+ }finally{f.cleanup();}
+});

@@ -209,7 +209,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
         try{return await invokeSynthesis(packet);}
         catch(error){
           if(!isReviewLimit(error))throw error;
-          try{return await invokeSynthesis({...packet,system:packet.system+"\nREVIEW_SYNTHESIS_OUTPUT_RECOVERY: Return only the required verdict and decision, with claims:[] unless an indispensable NEW contradiction must be recorded. The runtime retains all committed claims. If more analysis remains, return a small CONTINUE with one new evidence-bound finding. Do not omit uncertainty or promote a failure."});}
+          if(!isReviewContextLimit(error))try{return await invokeSynthesis({...packet,system:packet.system+"\nREVIEW_SYNTHESIS_OUTPUT_RECOVERY: Return only the required verdict and decision, with claims:[] unless an indispensable NEW contradiction must be recorded. The runtime retains all committed claims. If more analysis remains, return a small CONTINUE with one new evidence-bound finding. Do not omit uncertainty or promote a failure."});}
           catch(retryError){if(!isReviewLimit(retryError))throw retryError;}
         }
       }
@@ -217,11 +217,24 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
       // order, using the existing work-item checkpoint. Never claim that a
       // partial fold is the final result. All original and newly found
       // material claims remain in the final artifact.
-      const input=JSON.parse(packet.user),{scope_results,page_results,committed_claims,...fixed}=input;
+      const input=JSON.parse(packet.user),{scope_results,page_results,committed_claims,tool_observation_context,...fixed}=input;
       const allowed=input.registered_evidence_ids;
       if(!Array.isArray(allowed)||allowed.some(id=>!ids.includes(id))||!Array.isArray(committed_claims))
         throw new ContinuationError("REVIEW_SYNTHESIS_INPUT_INVALID");
       const units=[...(scope_results??page_results??[]).map(value=>({kind:"review_outcome",value})),...committed_claims.map(value=>({kind:"committed_claim",value}))];
+      // Preserve exact receipt fields, ordering and input binding without
+      // repeating the complete tool history in every synthesis group.
+      // Append after the original units so legacy checkpoint cursors retain
+      // their meaning. The unchanged input hash authenticates all units.
+      if(tool_observation_context){
+        for(const ref of tool_observation_context.registered_tool_evidence_refs)
+          units.push({kind:"registered_tool_evidence_ref",value:ref});
+        for(const observation of tool_observation_context.completed_tool_observations){
+          const {results,...metadata}=observation;
+          if(!results.length)units.push({kind:"tool_observation",value:{...metadata,results:[]}});
+          for(const item of results)units.push({kind:"tool_observation",value:{...metadata,results:[item]}});
+        }
+      }
       if(!units.length)throw new ContinuationError("REVIEW_SYNTHESIS_INPUT_UNAVAILABLE");
       const binding=createHash("sha256").update(stableStringify(input),"utf8").digest("hex");
       let state=restored?.synthesis??{binding,cursor:0,batch_size:Math.max(1,Math.floor(units.length/2)),carry:null,findings:[],pending:[]};
@@ -236,7 +249,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
       while(true){
         end=Math.min(units.length,state.cursor+size);
         try{
-          response=await invokeSynthesis({...packet,system:packet.system+"\nREVIEW_SYNTHESIS_PARTITION: Reconcile the prior accumulated conclusion with this exact next group of saved findings against the unchanged requirement. COMPLETE means this group is incorporated, not the entire review unless no groups remain. Return the cumulative verdict, decision and concise material findings or unresolved contradictions needed by the next group. Do not reproduce already saved raw claims. Preserve any new material finding in canonical claims with admitted evidence. A prior decisive failure cannot become a positive verdict. If more analysis of this group is necessary return CONTINUE with distinct material findings.",user:JSON.stringify({...fixed,synthesis_range:{start:state.cursor,end,total:units.length},previous_synthesis:state.carry,previous_group_findings:pending,findings_to_incorporate:units.slice(state.cursor,end)})});
+          response=await invokeSynthesis({...packet,system:packet.system+"\nREVIEW_SYNTHESIS_PARTITION: Reconcile the prior accumulated conclusion with this exact next group of saved findings against the unchanged requirement. COMPLETE means this group is incorporated, not the entire review unless no groups remain. Return the cumulative verdict, decision and concise material findings or unresolved contradictions needed by the next group. Do not reproduce already saved raw claims. Preserve any new material finding in canonical claims with admitted evidence. A prior decisive failure cannot become a positive verdict. Tool observation units retain original receipt fields and order; an ERROR is not a successful tool effect or source evidence. If more analysis of this group is necessary return CONTINUE with distinct material findings.",user:JSON.stringify({...fixed,synthesis_range:{start:state.cursor,end,total:units.length},previous_synthesis:state.carry,previous_group_findings:pending,findings_to_incorporate:units.slice(state.cursor,end)})});
           break;
         }catch(error){
           if(!isReviewLimit(error)||size<=1||end-state.cursor<=1)throw error;
