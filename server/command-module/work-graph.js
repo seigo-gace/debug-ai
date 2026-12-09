@@ -77,4 +77,33 @@ function supportsPlanningGraph(decision){
   const ancestors=t=>{const found=new Set();function visit(id){if(found.has(id))return;found.add(id);for(const x of byId.get(id).depends_on)visit(x);}for(const id of t.depends_on)visit(id);return found;};
   return research.every(t=>ancestors(design[0]).has(t.task_id))&&reviews.every(t=>ancestors(t).has(design[0].task_id))&&research.every(t=>!graph.some(x=>x.kind!=="research"&&ancestors(t).has(x.task_id)));
 }
-module.exports={planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};
+// The model decides evidence acquisition; the established read-only execution
+// contract owns IDs, dependencies, synthesis and independent review.
+const PLANNING_RESEARCH_ROLES=["code_scout","researcher"];
+function planningSelectionResponseFormat(){
+  const str={type:"string"};
+  return {type:"json_object",schema:{type:"object",properties:{
+    disposition:{type:"string",enum:["PLAN","NEEDS_EVIDENCE","ABSTAIN"]},
+    research_requests:{type:"array",items:{type:"object",properties:{role:{type:"string",enum:PLANNING_RESEARCH_ROLES},task:str,depends_on:{type:"array",items:{type:"integer"}}},required:["role","task","depends_on"],additionalProperties:false}},
+    unknowns:{type:"array",items:str}
+  },required:["disposition","research_requests","unknowns"],additionalProperties:false}};
+}
+function buildPlanningSelectionCandidate(selection,instruction){
+  const capability=planningCapability(instruction),exact=(v,keys)=>v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join("|")===keys;
+  if(!capability||!exact(selection,"disposition|research_requests|unknowns")||!["PLAN","NEEDS_EVIDENCE","ABSTAIN"].includes(selection.disposition)||!Array.isArray(selection.research_requests)||!uniqueStrings(selection.unknowns))fail("PERSONAL_PLANNING_SELECTION_INVALID");
+  const {disposition,research_requests,unknowns}=selection,task=JSON.parse(instruction).task,planned=disposition==="PLAN";
+  if(planned?unknowns.length:(!unknowns.length||research_requests.length))fail("PERSONAL_PLANNING_SELECTION_INVALID");
+  const node=(task_id,kind,role,depends_on,deliverable,verification)=>({task_id,kind,role,depends_on,paths:[],deliverable,verification,acceptance_ids:["original_request"]});
+  const graph=research_requests.map((r,i)=>{
+    if(!exact(r,"depends_on|role|task")||!PLANNING_RESEARCH_ROLES.includes(r.role)||!nonempty(r.task)||!Array.isArray(r.depends_on)||new Set(r.depends_on).size!==r.depends_on.length||!r.depends_on.every(n=>Number.isSafeInteger(n)&&n>=0&&n<i))fail("PERSONAL_PLANNING_SELECTION_INVALID");
+    return node("research_"+i,"research",r.role,r.depends_on.map(n=>"research_"+n),r.task,"Ground findings in actual admitted source evidence; identify gaps.");
+  });
+  if(planned){
+    graph.push(node("deliverable","design","researcher",graph.map(t=>t.task_id),task,"Produce the requested "+capability+" with evidence and unresolved constraints."));
+    graph.push(node("independent_review","review","local_reviewer",["deliverable"],"Independently evaluate the complete original request and generated "+capability+".","Check requirement coverage, evidence, feasibility, and uncertainty; no implementation."));
+  }
+  const roles=[...new Set(graph.map(t=>t.role))];
+  validateWorkGraph(graph,roles,disposition);
+  return {disposition,expected_decision:planned?"Produce the requested "+capability+" using the read-only workflow.":"Unresolved prerequisite: "+unknowns.join("; "),action_plan:graph.map(t=>t.deliverable),model_selection:{roles,policy:"Model-selected read-only research; existing deterministic graph; independent review.",work_graph:graph},tool_selection:"Existing admitted read-only tools for selected research.",correction:"No source mutation, test execution, or application of future work.",verification:"Independent evidence-based evaluation against the complete original request.",completion_criteria:task,evidence_refs:[],unknowns:[...unknowns]};
+}
+module.exports={planningSelectionResponseFormat,buildPlanningSelectionCandidate,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};

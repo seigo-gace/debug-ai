@@ -181,3 +181,12 @@ test("standalone reports bounded invalid field type for correction learning with
   assert.equal(out.calls[0].output,null);
   assert.ok(!JSON.stringify(out).includes("private malformed response"));
 });
+
+test("personal explicit planning uses semantic selection and preserves model selection provenance",async()=>{
+ const {localTaskPacket,PERSONAL_PLANNING_SELECTION_ENVELOPE}=require("../command-module/index.js");
+ const selection={disposition:"PLAN",research_requests:[{role:"code_scout",task:"Inspect existing adapter",depends_on:[]}],unknowns:[]};
+ const calls=[];const ai={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async(model,p)=>{calls.push(p);return {content:JSON.stringify(selection),telemetry:{}};}};
+ const packet=localTaskPacket({case_id:"explicit",instruction:JSON.stringify({capability:"planning",task:"Plan without editing"}),context:"read only",evidence:[],data_class:"LOCAL_ONLY"});
+ const out=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024},planningSelection:true});
+ assert.equal(calls.length,1);assert.equal(calls[0].outputEnvelope,PERSONAL_PLANNING_SELECTION_ENVELOPE);assert.deepEqual(out.calls[0].planning_selection,selection);assert.equal(out.selected_candidate.model_selection.work_graph[1].deliverable,"Plan without editing");
+});

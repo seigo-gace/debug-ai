@@ -177,11 +177,21 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
     // An output boundary may require a narrower response, not omission of
     // evidence or regeneration of the committed claims. Keep the original input.
     async function synthesize(packet,scopeOnly=false){
+      // This phase receives committed findings, not fresh source/test observations.
+      // A new cross-scope conclusion is inference, never an observed FACT.
+      const committed=new Set(prior.filter(c=>c.type==="FACT").map(c=>stableStringify(c)));
+      async function invokeSynthesis(p){
+        const system=p.system+"\nSYNTHESIS_EVIDENCE_BOUNDARY: Return verdict and decision with claims:[] unless a genuinely new material inference or unresolved contradiction is necessary. The runtime retains all committed facts. No new observations occur during synthesis; never introduce a new FACT. Static deductions remain INFERENCE.";
+        const result=await invoke({...p,system},ctx,scopeOnly);
+        const claims=result?.status==="COMPLETE"?result.result?.claims:result?.status==="CONTINUE"?result.progress?.completed_claims:null;
+        if(Array.isArray(claims)&&claims.some(c=>c?.type==="FACT"&&!committed.has(stableStringify(c))))throw new ContinuationError("REVIEW_SYNTHESIS_FACT_UNSUPPORTED");
+        return result;
+      }
       if(!restored?.synthesis){
-        try{return await invoke(packet,ctx,scopeOnly);}
+        try{return await invokeSynthesis(packet);}
         catch(error){
           if(!isReviewLimit(error))throw error;
-          try{return await invoke({...packet,system:packet.system+"\nREVIEW_SYNTHESIS_OUTPUT_RECOVERY: Return only the required verdict and decision, with claims:[] unless an indispensable NEW contradiction must be recorded. The runtime retains all committed claims. If more analysis remains, return a small CONTINUE with one new evidence-bound finding. Do not omit uncertainty or promote a failure."},ctx,scopeOnly);}
+          try{return await invokeSynthesis({...packet,system:packet.system+"\nREVIEW_SYNTHESIS_OUTPUT_RECOVERY: Return only the required verdict and decision, with claims:[] unless an indispensable NEW contradiction must be recorded. The runtime retains all committed claims. If more analysis remains, return a small CONTINUE with one new evidence-bound finding. Do not omit uncertainty or promote a failure."});}
           catch(retryError){if(!isReviewLimit(retryError))throw retryError;}
         }
       }
@@ -207,7 +217,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
       while(true){
         end=Math.min(units.length,state.cursor+size);
         try{
-          response=await invoke({...packet,system:packet.system+"\nREVIEW_SYNTHESIS_PARTITION: Reconcile the prior accumulated conclusion with this exact next group of saved findings against the unchanged requirement. COMPLETE means this group is incorporated, not the entire review unless no groups remain. Return the cumulative verdict, decision and concise material findings or unresolved contradictions needed by the next group. Do not reproduce already saved raw claims. Preserve any new material finding in canonical claims with admitted evidence. A prior decisive failure cannot become a positive verdict. If more analysis of this group is necessary return CONTINUE with distinct material findings.",user:JSON.stringify({...fixed,synthesis_range:{start:state.cursor,end,total:units.length},previous_synthesis:state.carry,previous_group_findings:pending,findings_to_incorporate:units.slice(state.cursor,end)})},ctx,scopeOnly);
+          response=await invokeSynthesis({...packet,system:packet.system+"\nREVIEW_SYNTHESIS_PARTITION: Reconcile the prior accumulated conclusion with this exact next group of saved findings against the unchanged requirement. COMPLETE means this group is incorporated, not the entire review unless no groups remain. Return the cumulative verdict, decision and concise material findings or unresolved contradictions needed by the next group. Do not reproduce already saved raw claims. Preserve any new material finding in canonical claims with admitted evidence. A prior decisive failure cannot become a positive verdict. If more analysis of this group is necessary return CONTINUE with distinct material findings.",user:JSON.stringify({...fixed,synthesis_range:{start:state.cursor,end,total:units.length},previous_synthesis:state.carry,previous_group_findings:pending,findings_to_incorporate:units.slice(state.cursor,end)})});
           break;
         }catch(error){
           if(!isReviewLimit(error)||size<=1||end-state.cursor<=1)throw error;

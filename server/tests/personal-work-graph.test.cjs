@@ -40,3 +40,14 @@ test("candidate paths constrain write proposals without inventing scope for lega
   assert.equal(declaredCandidatePaths({model_selection:{roles}}),null);
   assert.equal(declaredCandidatePaths(decision([graph[0]])),null);
 });
+
+test("explicit planning derives read-only graph from semantic evidence requests",()=>{
+ const {buildPlanningSelectionCandidate,supportsPlanningGraph}=require("../command-module/work-graph.js");
+ const instruction=JSON.stringify({capability:"design",task:"Keep all original requirements"});
+ const selection={disposition:"PLAN",research_requests:[{role:"code_scout",task:"Inspect actual interface",depends_on:[]},{role:"researcher",task:"Find versioned upstream authority",depends_on:[]},{role:"code_scout",task:"Check compatibility with upstream",depends_on:[0,1]}],unknowns:[]};
+ const c=buildPlanningSelectionCandidate(selection,instruction),g=c.model_selection.work_graph;
+ assert.equal(supportsPlanningGraph(c),true);assert.deepEqual(g.map(t=>t.kind),["research","research","research","design","review"]);assert.deepEqual(g[2].depends_on,["research_0","research_1"]);assert.deepEqual(g[3].depends_on,["research_0","research_1","research_2"]);assert.equal(g[3].deliverable,"Keep all original requirements");assert.deepEqual(g[4].depends_on,["deliverable"]);assert.deepEqual(c.evidence_refs,[]);
+ assert.equal(supportsPlanningGraph(buildPlanningSelectionCandidate({...selection,research_requests:[]},instruction)),true);
+ const blocked=buildPlanningSelectionCandidate({disposition:"NEEDS_EVIDENCE",research_requests:[],unknowns:["Unavailable private specification"]},instruction);assert.equal(supportsPlanningGraph(blocked),false);assert.deepEqual(blocked.model_selection.work_graph,[]);
+ for(const invalid of [{...selection,unknowns:["missing"]},{...selection,research_requests:[{role:"patch_engineer",task:"edit",depends_on:[]}]},{...selection,research_requests:[{role:"code_scout",task:"inspect",depends_on:[0]}]},{...selection,research_requests:[{role:"code_scout",task:"",depends_on:[]}]}])assert.throws(()=>buildPlanningSelectionCandidate(invalid,instruction),{code:"PERSONAL_PLANNING_SELECTION_INVALID"});
+});

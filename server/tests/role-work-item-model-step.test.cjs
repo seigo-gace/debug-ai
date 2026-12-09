@@ -241,3 +241,15 @@ test("review continuation corrects invalid evidence binding without accepting or
  const prompt={system:"review",user:JSON.stringify({registered_evidence_ids:[id]})};
  const out=await invoke(prompt,{previousProgress:{}});assert.equal(calls.length,2);const {runtime_rejected_review_data_only:feedback,...original}=JSON.parse(calls[1].user);assert.deepEqual(original,JSON.parse(prompt.user));assert.deepEqual(feedback.prior_rejected_output.result.claims,[{...claim,evidence_refs:["EVI_invalid"]}]);assert.match(calls[1].system,/ROLE_CLAIM_BINDING_INVALID/);assert.deepEqual(out.result.claims,[claim]);assert.equal(out.result.verdict,"FAIL");
 });
+
+test("R7 synthesis rejects a new FACT that restates an unexecuted source prediction",async()=>{
+ const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");const {makeEvidenceRecord}=require("../control/evidence-registry.js");
+ const record=makeEvidenceRecord("LOCAL_RUNTIME",{kind:"initial_source",value:{content:"return 7;"}}),{integrity,...view}=record,id=record.evidence_id;
+ const claim={type:"INFERENCE",statement:"Static path returns 7",evidence_refs:[id]};
+ const prompt={system:"review",user:JSON.stringify({task:{original_system:"Review",original_user:JSON.stringify({verification_evidence:[record]}),completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"continue"},registered_evidence:[view],registered_evidence_ids:[id]})};
+ const ctx={previousProgress:{completed_claims:[claim],evidence_refs:[id],review_scope:{completed:[{evidence_id:id,verdict:"PASS"}]}}};
+ const bad=makeReviewerContinuationInvoke(async p=>{assert.match(p.system,/SYNTHESIS_EVIDENCE_BOUNDARY/);return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[{...claim,type:"FACT"}]}};},[id]);
+ await assert.rejects(bad(prompt,structuredClone(ctx)),{code:"REVIEW_SYNTHESIS_FACT_UNSUPPORTED"});
+ const good=makeReviewerContinuationInvoke(async()=>({status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[]}}),[id]);
+ const result=await good(prompt,structuredClone(ctx));assert.equal(result.result.verdict,"PASS");assert.deepEqual(result.result.claims,[claim]);
+});
