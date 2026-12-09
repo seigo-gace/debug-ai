@@ -1070,7 +1070,7 @@ test("versioned Node documentation uses existing admitted original acquisition b
  const crypto=require("node:crypto"),revision="a".repeat(40),calls=[],task="Research Node.js v24.20.0 test runner and CLI documentation for selective execution by test name, nested tests, and license.";
  const originals={"doc/api/test.md":"# Test runner\n"+"x".repeat(70000)+"\n## Filtering tests by name\nobserved test docs\n","doc/api/cli.md":"# CLI\n### \`--test-name-pattern\`\nobserved CLI docs\n","LICENSE":"observed license\n"};
  const publicGitHubFetch=async(url)=>{calls.push(url);if(url.endsWith("/nodejs/node"))return new Response(JSON.stringify({private:false,visibility:"public",full_name:"nodejs/node"}));if(url.includes("/commits/"))return new Response(JSON.stringify({sha:revision}));const p=url.split("/contents/")[1].split("?")[0],bytes=Buffer.from(originals[p]),sha=crypto.createHash("sha1").update(Buffer.concat([Buffer.from("blob "+bytes.length+"\0"),bytes])).digest("hex");return new Response(JSON.stringify({type:"file",path:p,size:bytes.length,sha,encoding:"base64",content:bytes.toString("base64")}));};
- const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace}),publicGitHubFetch});
+ const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace,allowlist:"repo"}),publicGitHubFetch});
  let n=0;const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(role,opts)=>{n++;assert.ok(opts.user.includes(task));assert.ok(opts.user.includes("observed test docs"));assert.ok(opts.user.includes("observed CLI docs"));assert.ok(opts.user.includes("observed license"));return{content:JSON.stringify({research_status:"INSUFFICIENT_EVIDENCE",answer:"not qualified by this unit test",evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null})};}};
  const result=await runRoleWithReadOnlyTools({aiCore,role:"researcher",user:JSON.stringify({task,evidence_gap:true}),toolRuntime:runtime,strictEvidenceRefs:true});
  assert.equal(n,1);assert.equal(calls.length,9);assert.equal(result.tool_loop.total_calls,3);
@@ -1082,11 +1082,27 @@ test("R2 coalesces planned overlapping symbol reads without dropping later disjo
  const f=fixture();try{
  const source="function reviewPolicy(){return 1;}\n"+"// nearby reviewPolicy\n".repeat(6)+"// unrelated padding\n".repeat(150)+"function caller(){return reviewPolicy();}\nmodule.exports={caller};\n";
  fs.writeFileSync(path.join(f.repo,"a.js"),source);
- const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+ const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace,allowlist:"repo"})});
  const reads=[],wrapped={...runtime,execute:async x=>{if(x.tool==="source.read")reads.push(x.arguments);return runtime.execute(x);}};
  const answer={relevant_files:["a.js"],call_path:["a.js:reviewPolicy","a.js:caller"],contract_mismatch:null,excluded_files:[],unknowns:[]};
  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{assert.match(opts.user,/function reviewPolicy/);assert.match(opts.user,/function caller/);return{content:JSON.stringify(answer)};}};
  const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:JSON.stringify({task:{task:"Trace reviewPolicy",contract:"Preserve the observed behavior."}}),toolRuntime:wrapped,requireSourceRead:true,expectedContract:"Preserve the observed behavior.",allowWindowContinuation:true,durableHooks:{onRoundCommitted:()=>{}}});
  assert.equal(reads.length,2);assert.ok(reads[1].offset_chars>2400);assert.deepEqual(out.validated_output,answer);
+ }finally{f.cleanup();}
+});
+
+test("explicit multi-occurrence source search preserves file coverage and bounded honesty",async()=>{
+ const f=fixture();try{
+ fs.writeFileSync(path.join(f.repo,"a.js"),"let marker=1;\n"+"marker++;\n".repeat(20));
+ fs.writeFileSync(path.join(f.repo,"b.js"),"function caller(){return marker;}\n");
+ const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace,allowlist:"repo"})});
+ const call=arguments_=>runtime.execute({role:"code_scout",selectedSkillIds:["failure-scope-reduction"],tool:"source.search",arguments:arguments_});
+ const ordinary=await call({query:"marker",limit:5});assert.equal(ordinary.data.length,2);
+ const multiple=await call({query:"marker",limit:5,all_matches:true});assert.equal(multiple.data.length,5);
+ assert.deepEqual(multiple.data.slice(0,2).map(r=>r.path).sort(),["a.js","b.js"]);
+ assert.equal(multiple.integrity.search_coverage.match_limit_reached,true);
+ assert.equal(multiple.integrity.search_coverage.repository_absence_proven,false);
+ assert.equal(multiple.integrity.search_coverage.occurrence_mode,"ALL_WITHIN_BOUNDED_SCOPE");
+ await assert.rejects(()=>call({query:"marker",all_matches:"true"}),/SOURCE_SEARCH_MODE_INVALID/);
  }finally{f.cleanup();}
 });

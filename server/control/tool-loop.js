@@ -530,7 +530,7 @@ function scoutExplicitSymbolRequests(user,observations,seen,remaining,tools){
   const capacity=Math.min(3,remaining);
   if(capacity<1)return [];
   // Do not repeat an already attempted search, including failed observations.
-  const searches=symbols.map(query=>({tool:"source.search",arguments:{query,limit:20,max_files:1000},reason:"Locate explicitly requested code identifier"})).filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))&&!records.some(x=>x.tool==="source.search"&&x.integrity?.search_coverage?.query===r.arguments.query.toLowerCase()));
+  const searches=symbols.map(query=>({tool:"source.search",arguments:{query,limit:20,max_files:1000,all_matches:true},reason:"Locate explicitly requested code identifier"})).filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))&&!records.some(x=>x.tool==="source.search"&&x.integrity?.search_coverage?.query===r.arguments.query.toLowerCase()));
   if(searches.length)return searches.slice(0,capacity);
   const hits=records.filter(r=>r.tool==="source.search"&&Array.isArray(r.data)).flatMap(r=>{
     const symbol=symbols.find(s=>s.toLowerCase()===r.integrity?.search_coverage?.query);

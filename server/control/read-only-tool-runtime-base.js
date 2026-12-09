@@ -73,27 +73,52 @@ function walkFiles(repo,{maxFiles=500,coverage=null}={}){
   return out;
 }
 function excerpt(text,index,limit=900){const start=Math.max(0,index-250),end=Math.min(text.length,start+limit);return text.slice(start,end);}
-function searchSource(repo,query,{limit=12,maxFiles=500,coverage=null}={}){
+function searchSource(repo,query,{limit=12,maxFiles=500,coverage=null,allMatches=false}={}){
   const q=String(query||"").trim().toLowerCase();if(q.length<2)throw new Error("SOURCE_SEARCH_QUERY_REQUIRED");const hits=[];
   const receipt={schema:"debugai.source-search-coverage/v1",state:"INCOMPLETE",scope:"SEARCHABLE_REGULAR_FILES_ONLY",repository_absence_proven:false,query:q,max_files:maxFiles,match_limit:limit,max_content_chars:128000,file_limit_reached:false,match_limit_reached:false,directory_errors:0,read_errors:0,truncated_files:0,inspected_paths:[],excluded_directories:[...SKIP_DIRS],excluded_root_directories:[...PARENT_OWNED_SOURCE_ROOTS],search_extensions:SEARCH_EXT.source};
-  const files=walkFiles(repo,{maxFiles,coverage:receipt});
+  const files=walkFiles(repo,{maxFiles,coverage:receipt}),additional=[];
+  if(allMatches)receipt.occurrence_mode="ALL_WITHIN_BOUNDED_SCOPE";
   for(const rel of files){
     if(hits.length>=limit){receipt.match_limit_reached=true;break;}
     let item;try{item=readText(repo,rel,{maxChars:receipt.max_content_chars});}catch{receipt.read_errors++;continue;}
     receipt.inspected_paths.push(rel);if(item.truncated)receipt.truncated_files++;
     const folded=item.content.toLowerCase(),match=folded.indexOf(q);if(match<0)continue;
-    let idx=match;
-    // Matching uses lowercase coordinates; excerpts retain original UTF-16 text.
-    // Expanding mappings (such as U+0130) require translating the hit position.
-    if(folded.length!==item.content.length){
-      let originalOffset=0,foldedOffset=0;
-      for(const character of item.content){
-        const foldedWidth=character.toLowerCase().length;
-        if(foldedOffset+foldedWidth>match){idx=originalOffset;break;}
-        originalOffset+=character.length;foldedOffset+=foldedWidth;
+    function hit(at){
+      let idx=at;
+      // Translate folded positions into original UTF-16 offsets.
+      if(folded.length!==item.content.length){
+        let originalOffset=0,foldedOffset=0;
+        for(const character of item.content){
+          const foldedWidth=character.toLowerCase().length;
+          if(foldedOffset+foldedWidth>at){idx=originalOffset;break;}
+          originalOffset+=character.length;foldedOffset+=foldedWidth;
+        }
       }
+      return {path:rel,sha256:item.sha256,excerpt:excerpt(item.content,idx),match_offset_chars:idx,truncated:item.truncated};
     }
-    hits.push({path:rel,sha256:item.sha256,excerpt:excerpt(item.content,idx),match_offset_chars:idx,truncated:item.truncated});
+    hits.push(hit(match));
+    // Preserve the legacy first occurrence in every discovered file before
+    // allocating the remaining match budget to additional occurrences.
+    if(allMatches){
+      const later=[];
+      for(let pos=folded.indexOf(q,match+q.length);pos>=0;pos=folded.indexOf(q,pos+q.length)){
+        if(later.length>=limit){receipt.match_limit_reached=true;break;}
+        later.push(hit(pos));
+      }
+      if(later.length)additional.push(later);
+    }
+  }
+  if(allMatches){
+    // Round-robin secondary matches avoids exhausting the whole budget on
+    // one implementation file. Every returned hit remains a locator only.
+    for(let n=0;additional.some(group=>group.length>n);n++){
+      for(const group of additional){
+        if(n>=group.length)continue;
+        if(hits.length>=limit){receipt.match_limit_reached=true;break;}
+        hits.push(group[n]);
+      }
+      if(hits.length>=limit){if(additional.some(group=>group.length>n+1))receipt.match_limit_reached=true;break;}
+    }
   }
   receipt.discovered_files=files.length;receipt.inspected_files=receipt.inspected_paths.length;receipt.matches=hits.length;
   if(!receipt.file_limit_reached&&!receipt.match_limit_reached&&!receipt.directory_errors&&!receipt.read_errors&&!receipt.truncated_files)receipt.state="COMPLETE_WITHIN_SEARCH_SCOPE";
@@ -400,7 +425,7 @@ function createReadOnlyToolRuntime({repo,repoPolicy=new RepoPolicy(),tgserver=nu
     if(!AVAILABLE_TOOLS.includes(tool))throw new Error(`TOOL_IMPLEMENTATION_UNAVAILABLE:${tool}`);admit({role,selectedSkillIds,tool});
     let data,searchCoverage=null;
     if(tool==="source.read")data=readText(root,args.path,{maxChars:Math.max(500,Math.min(20000,Number(args.max_chars)||12000)),offsetChars:args.offset_chars??0});
-    else if(tool==="source.search"){searchCoverage={};data=searchSource(root,args.query,{limit:Math.max(1,Math.min(20,Number(args.limit)||12)),maxFiles:Math.max(50,Math.min(1000,Number(args.max_files)||500)),coverage:searchCoverage});}
+    else if(tool==="source.search"){if(args.all_matches!==undefined&&typeof args.all_matches!=="boolean")throw Error("SOURCE_SEARCH_MODE_INVALID");searchCoverage={};data=searchSource(root,args.query,{limit:Math.max(1,Math.min(20,Number(args.limit)||12)),maxFiles:Math.max(50,Math.min(1000,Number(args.max_files)||500)),coverage:searchCoverage,allMatches:args.all_matches===true});}
     else if(tool==="symbol.lookup")data=await symbolLookup(root,args,{lspFactory:lspFactory||((options)=>new TypeScript7LspClient(options))});
     else if(tool==="dependency.map")data=localDependencyMap(root,args.path);
     else if(tool==="test.inventory")data=testInventory(root);
