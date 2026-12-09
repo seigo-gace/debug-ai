@@ -926,3 +926,30 @@ test("Researcher receives safe acquisition rejection details, not a fake source"
  assert.equal(out.tool_loop.total_calls,1);assert.deepEqual(out.tool_loop.evidence_ids,[]);
  }finally{f.cleanup();}
 });
+
+test("assigned graph research obtains explicitly named files outside the initial inventory",async()=>{
+ const f=fixture();try{
+  const files=Array.from({length:6},(_,i)=>"assigned-"+i+".js");
+  for(const file of files)fs.writeFileSync(path.join(f.repo,file),"module.exports=1;\n");
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const reads=[],wrapped={...runtime,execute:async x=>{if(x.tool==="source.read")reads.push(x.arguments.path);return runtime.execute(x);}};
+  const answer={relevant_files:files,call_path:[],excluded_files:[],unknowns:[],contract_mismatch:null};
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async()=>{assert.deepEqual([...new Set(reads)].sort(),files);return {content:JSON.stringify(answer)};}};
+  const user=JSON.stringify({task:{task:"Inspect "+files.join(", "),assigned_graph_research:true,original_request:"Retain all requirements"},initial_scope:{source_paths:files.slice(0,4)}});
+  let state,out;for(let i=0;i<10&&!out;i++){try{out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user,toolRuntime:wrapped,requireSourceRead:true,allowWindowContinuation:true,continuationState:state,durableHooks:{onRoundCommitted:()=>{}}});}catch(e){if(e.code!=="ROLE_TOOL_WINDOW_CONTINUE")throw e;state=e.roleContinuationState;}}
+  assert.ok(out);assert.deepEqual(out.validated_output,answer);
+ }finally{f.cleanup();}
+});
+test("bounded source scope cannot silently drop an already acquired named file",async()=>{
+ const f=fixture();try{
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const {scoutSourceIssues}=require("../control/tool-loop.js");
+  const user=JSON.stringify({task:"Restrict this request to a.js and b.js",initial_scope:{source_paths:["a.js","b.js"]}});
+  const records=[];for(const path of ["a.js","b.js"]){const result=await runtime.execute({role:"code_scout",selectedSkillIds:["failure-scope-reduction"],tool:"source.read",arguments:{path,max_chars:2400}});records.push({result});}
+  const obs=[{round:1,results:records}];
+  const partial={relevant_files:["a.js"],call_path:[],excluded_files:[],unknowns:[],contract_mismatch:null};
+  assert.deepEqual(scoutSourceIssues(partial,obs,null,user),[{reason:"REQUESTED_SCOPE_UNACCOUNTED",path:"b.js"}]);
+  assert.deepEqual(scoutSourceIssues({...partial,excluded_files:["b.js"]},obs,null,user),[]);
+  assert.deepEqual(scoutSourceIssues({...partial,unknowns:["b.js: relationship unknown"]},obs,null,user),[]);
+ }finally{f.cleanup();}
+});

@@ -486,7 +486,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       stage=await continueRoleTask({runId,role,workItemId:key,inputBinding:binding,task,baseEvidenceIds:refs,evidenceRecords:registeredEvidence.filter(r=>r?.schema==="debugai.evidence-record/v1"),structuredTask:true,scoutRecovery:role==="code_scout"&&requireSourceRead});
     }while(stage.status==="CONTINUE");
     const value=assertHorizontalStageComplete(role,stage);
-    if(requireSourceRead){const issues=scoutSourceIssues(value,observations,expectedContract);if(issues.length)throw Object.assign(Error("CODE_SCOUT_SOURCE_PROOF_REQUIRED"),{code:"CODE_SCOUT_SOURCE_PROOF_REQUIRED",meta:{role,source_proof_issues:issues}});}
+    if(requireSourceRead){const issues=scoutSourceIssues(value,observations,expectedContract,user);if(issues.length)throw Object.assign(Error("CODE_SCOUT_SOURCE_PROOF_REQUIRED"),{code:"CODE_SCOUT_SOURCE_PROOF_REQUIRED",meta:{role,source_proof_issues:issues}});}
     if(progressQualification?.validateFinal&&progressQualification.validateFinal({result:value})!==true)throw Error("ROLE_COMPLETION_NOT_QUALIFIED:"+role);
     return {content:JSON.stringify(value),validated_output:value,tool_loop:{rounds:state?.rounds_completed??0,total_calls:state?.total_calls??0,observations,evidence_ids:refs,tool_evidence_ids:toolRefs,base_evidence_ids:baseEvidenceIds,progress:state?.progress??null,parse_status:"FINAL",continuation_state:state},role_work_item:{key,revision:stage.revision,steps:stage.steps,status:stage.status}};
   }

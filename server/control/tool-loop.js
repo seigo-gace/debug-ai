@@ -126,7 +126,7 @@ function scoutSourceSpans(records){
   }
   return spans;
 }
-function scoutSourceIssues(value,observations,expectedContract=null){
+function scoutSourceIssues(value,observations,expectedContract=null,user=null){
   const records=scoutSourceObservations(observations);
   const reads=scoutSourceSpans(records);const issues=[];
   const files=Array.isArray(value?.relevant_files)?value.relevant_files:[],mismatch=value?.contract_mismatch;
@@ -137,6 +137,15 @@ function scoutSourceIssues(value,observations,expectedContract=null){
   // Every asserted implementation path must have its own actual source read.
   for(const file of files)if(!reads.some(r=>r.data.path===file))issues.push({reason:"MISSING_SOURCE_READ",path:file});
   for(const file of excluded)if(files.includes(file))issues.push({reason:"CONFLICTING_EXCLUSION",path:file});
+  // A bounded request can legitimately exclude an inspected file or retain
+  // an explicit unknown, but it cannot silently drop an acquired named file.
+  // This is scope reconciliation, not evidence that the stated call path is
+  // semantically correct. The independent oracle remains mandatory.
+  for(const file of explicitlyBoundedScoutPaths(user)){
+    if(!reads.some(r=>r.data.path===file))continue;
+    if(!files.includes(file)&&!excluded.includes(file)&&!value.unknowns?.some(x=>typeof x==="string"&&x.includes(file)))
+      issues.push({reason:"REQUESTED_SCOPE_UNACCOUNTED",path:file});
+  }
   // Bind file-qualified call-path nodes to inspected implementation paths.
   // A matching source identifier is a locator, not proof of execution.
   for(const node of calls){
@@ -323,9 +332,11 @@ function assignedScoutReadRequests(user,observations,seen,remaining,tools){
   let p;try{p=JSON.parse(user);}catch{return [];}
   if(p?.task?.assigned_graph_research!==true||typeof p.task.task!=="string"||!Array.isArray(p.initial_scope?.source_paths))return [];
   const names=[...new Set(p.task.task.match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php)\b/g)||[])];
-  const known=new Set(p.initial_scope.source_paths);
   const observed=new Set(scoutSourceObservations(observations).filter(r=>r.tool==="source.read").map(r=>r.data?.path));
-  return names.filter(path=>known.has(path)&&!observed.has(path)).map(path=>({tool:"source.read",arguments:{path,max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Read located source required by assigned graph research"})).filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))).slice(0,Math.min(3,remaining));
+  // The initial inventory is capped. Use the exact assigned file names,
+  // including names outside that cap. The existing runtime admits or rejects
+  // each read, and ordinary missing-path search remains available.
+  return names.filter(path=>!observed.has(path)).map(path=>({tool:"source.read",arguments:{path,max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Read located source required by assigned graph research"})).filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))).slice(0,Math.min(3,remaining));
 }
 function candidateCallerReadRequests(records,observations,seen,remaining,tools){
   if(!tools.includes("source.read")||remaining<1)return [];
@@ -727,7 +738,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       }
       if((quoteOnly||scoutQuoteSynthesisOnly)&&!validated.contract_mismatch)throw new Error("CODE_SCOUT_CORRECTION_MISMATCH_REQUIRED");
       if(requireSourceRead){
-        const issues=scoutSourceIssues(validated,observations,expectedContract);
+        const issues=scoutSourceIssues(validated,observations,expectedContract,user);
         if(issues.length){
           if(finalRound){const error=Object.assign(Error("CODE_SCOUT_SOURCE_PROOF_REQUIRED"),{code:"CODE_SCOUT_SOURCE_PROOF_REQUIRED",meta:{role,source_proof_issues:issues}});error.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds});throw error;}
           // Preserve the observed rejection before another inference can time out.
