@@ -888,3 +888,28 @@ test("R2 explicitly bounded named-source investigation avoids global symbol pref
  assert.equal(calls.length,1);assert.deepEqual(tools.map(x=>[x.tool,x.arguments.path]),[["source.read","a.js"],["source.read","b.js"]]);assert.deepEqual(out.validated_output,answer);
  }finally{f.cleanup();}
 });
+
+test("R2 bounded scope larger than initial inventory acquires every explicitly named source",async()=>{
+ const f=fixture();try{
+  const files=Array.from({length:6},(_,i)=>"scope-"+i+".js");
+  for(const file of files)fs.writeFileSync(path.join(f.repo,file),"module.exports=1;\n");
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const reads=[],wrapped={...runtime,execute:async x=>{if(x.tool==="source.read")reads.push(x.arguments.path);return runtime.execute(x);}};
+  const answer={relevant_files:files,call_path:[],excluded_files:[],unknowns:[],contract_mismatch:null};
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async()=>{assert.deepEqual([...new Set(reads)].sort(),files);return {content:JSON.stringify(answer)};}};
+  let state,out;
+  for(let i=0;i<10&&!out;i++){try{out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:JSON.stringify({task:"Restrict this request to "+files.join(", "),initial_scope:{source_paths:files.slice(0,4)}}),toolRuntime:wrapped,requireSourceRead:true,allowWindowContinuation:true,continuationState:state,durableHooks:{onRoundCommitted:()=>{}}});}catch(e){if(e.code!=="ROLE_TOOL_WINDOW_CONTINUE")throw e;state=e.roleContinuationState;}}
+  assert.ok(out);assert.deepEqual(out.validated_output,answer);
+ }finally{f.cleanup();}
+});
+test("assigned design investigation reads its actual named source before inference without expanding to unrelated original request paths",async()=>{
+ const f=fixture();try{
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const reads=[],wrapped={...runtime,execute:async x=>{reads.push(x);return runtime.execute(x);}};
+  const task={task:"Inspect a.js",assigned_graph_research:true,original_request:"Design based on a.js and b.js; retain both requirements."};
+  const answer={relevant_files:["a.js"],call_path:[],excluded_files:[],unknowns:[],contract_mismatch:null};
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{assert.match(opts.user,/original_request/);assert.match(opts.user,/b.js/);assert.deepEqual(reads.map(r=>[r.tool,r.arguments.path]),[["source.read","a.js"]]);return {content:JSON.stringify(answer)};}};
+  const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:JSON.stringify({task,initial_scope:{source_paths:["a.js","b.js"]}}),toolRuntime:wrapped,requireSourceRead:true,allowWindowContinuation:true,durableHooks:{onRoundCommitted:()=>{}}});
+  assert.deepEqual(out.validated_output,answer);
+ }finally{f.cleanup();}
+});

@@ -305,13 +305,41 @@ function explicitlyBoundedScoutPaths(user){
   if(typeof task!=="string"||!Array.isArray(p?.initial_scope?.source_paths))return [];
   if(!/\brestrict (?:this |the )?(?:request|investigation|analysis|scope) to\b|\b(?:only|limit(?:ed)? to) (?:these|those|the named|the specified)\b|(?:指定|記載|上記)(?:の)?(?:ファイル|パス)(?:だけ|のみ|に限定)/iu.test(task))return [];
   const names=[...new Set(task.match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php)\b/g)||[])];
-  const known=new Set(p.initial_scope.source_paths);
-  return names.length&&names.every(x=>known.has(x))?names:[];
+  // The initial inventory is a bounded locator, not the complete named scope.
+  // Actual source.read admission handles missing or protected paths; never
+  // discard the caller's explicit scope merely because it exceeds that inventory.
+  return names;
 }
 function boundedScoutReadRequests(user,observations,seen,remaining,tools){
   if(!tools.includes("source.read")||remaining<1)return [];
   const paths=explicitlyBoundedScoutPaths(user),read=scoutSourceObservations(observations).filter(r=>r.tool==="source.read"&&typeof r.data?.content==="string").map(r=>r.data);
   return paths.filter(path=>!read.some(r=>r.path===path)).map(path=>({tool:"source.read",arguments:{path,max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Read explicitly bounded named source"})).filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))).slice(0,Math.min(3,remaining));
+}
+// For a selected graph investigation, acquire exact already located paths
+// before global symbol search. The original requirement remains separately
+// available to the model; the assigned subtask alone drives pre-acquisition.
+function assignedScoutReadRequests(user,observations,seen,remaining,tools){
+  if(!tools.includes("source.read")||remaining<1)return [];
+  let p;try{p=JSON.parse(user);}catch{return [];}
+  if(p?.task?.assigned_graph_research!==true||typeof p.task.task!=="string"||!Array.isArray(p.initial_scope?.source_paths))return [];
+  const names=[...new Set(p.task.task.match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php)\b/g)||[])];
+  const known=new Set(p.initial_scope.source_paths);
+  const observed=new Set(scoutSourceObservations(observations).filter(r=>r.tool==="source.read").map(r=>r.data?.path));
+  return names.filter(path=>known.has(path)&&!observed.has(path)).map(path=>({tool:"source.read",arguments:{path,max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Read located source required by assigned graph research"})).filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))).slice(0,Math.min(3,remaining));
+}
+function candidateCallerReadRequests(records,observations,seen,remaining,tools){
+  if(!tools.includes("source.read")||remaining<1)return [];
+  const pending=records.filter(r=>r.payload?.kind==="initial_candidate_caller_coverage").flatMap(r=>Array.isArray(r.payload.value?.pending_paths)?r.payload.value.pending_paths:[]);
+  const read=scoutSourceObservations(observations).filter(r=>r.tool==="source.read").map(r=>r.data);
+  // One next page per missing caller, before inference. Larger material
+  // stays on the ordinary admitted source.read pagination route.
+  const window=observationPromptView(observations).evidence_window;
+  const capacity=Math.max(0,Math.min(3,remaining,TOOL_OBSERVATION_MAX_ITEMS-window.selected_count,Math.floor((TOOL_OBSERVATION_MAX_CHARS-window.excerpt_chars)/TOOL_OBSERVATION_MAX_EXCERPT_CHARS)));
+  return [...new Set(pending)].filter(path=>typeof path==="string"&&!read.some(r=>r?.path===path)).map(path=>{
+    const initial=records.find(r=>r.payload?.kind==="initial_source"&&r.payload.value?.path===path)?.payload.value;
+    const offset=initial?.truncated===true&&typeof initial.content==="string"?(initial.offset_chars??0)+initial.content.length:0;
+    return {tool:"source.read",arguments:{path,max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS,...(offset?{offset_chars:offset}:{})},reason:"Read missing configured caller evidence before candidate generation"};
+  }).filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))).slice(0,capacity);
 }
 function initialScoutReadRequests(user,remaining,tools){
   let packet;try{packet=JSON.parse(user);}catch{return [];}
@@ -612,9 +640,11 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     const proofRequests=windowed&&requireSourceRead&&!finalRound?scoutMissingSourceRequests(pendingScoutProofIssues,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     const boundedPaths=windowed&&requireSourceRead?explicitlyBoundedScoutPaths(user):[];
     const boundedRequests=boundedPaths.length&&!quoteOnly&&!finalRound&&!claimRepairFeedback?boundedScoutReadRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
+    const assignedRequests=!boundedPaths.length&&windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&!claimRepairFeedback?assignedScoutReadRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
+    const callerRequests=role==="patch_engineer"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!finalRound&&!claimRepairFeedback?candidateCallerReadRequests(registeredEvidence,observations,seenToolCalls,calls-totalCalls,selected.tools):[];
     const fallbackRequests=!boundedPaths.length&&windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&!claimRepairFeedback?scoutUnresolvedEntryRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     const symbolRequests=!boundedPaths.length&&windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&!claimRepairFeedback?scoutExplicitSymbolRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
-    const initialRequests=proofRequests.length?proofRequests:boundedRequests.length?boundedRequests:fallbackRequests.length?fallbackRequests:symbolRequests.length?symbolRequests:windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&round===0&&observations.length===0?initialScoutReadRequests(user,calls-totalCalls,selected.tools):windowed&&resumableReviewer&&strictEvidenceRefs&&!finalRound&&!claimRepairFeedback?initialReviewerReadRequests(registeredEvidence,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
+    const initialRequests=proofRequests.length?proofRequests:boundedRequests.length?boundedRequests:assignedRequests.length?assignedRequests:callerRequests.length?callerRequests:fallbackRequests.length?fallbackRequests:symbolRequests.length?symbolRequests:windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&round===0&&observations.length===0?initialScoutReadRequests(user,calls-totalCalls,selected.tools):windowed&&resumableReviewer&&strictEvidenceRefs&&!finalRound&&!claimRepairFeedback?initialReviewerReadRequests(registeredEvidence,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     let parsed;
     if(initialRequests.length){
       parsed={tool_requests:initialRequests};
