@@ -503,3 +503,12 @@ test("personal candidate grammar retains create, replace, delete, tools and expl
  assert.deepEqual(final[1].properties.patch_status.enum,["INSUFFICIENT_EVIDENCE","BLOCKED"]);
  assert.notEqual(PERSONAL_PATCH_ENGINEER,PERSONAL_FINAL_PATCH_ENGINEER);
 });
+
+test("R7 existing source-only grammar leaves semantic decisions to the model and excludes observed FACT narration",()=>{
+ const {reviewerWorkItemResponseFormat}=require("../adapters/command-model-gate.js");
+ const id="EVI_"+"a".repeat(24),full=reviewerWorkItemResponseFormat([id]).schema.oneOf,source=reviewerWorkItemResponseFormat([id],true,true,true).schema.oneOf;
+ assert.ok(full[0].properties.progress.properties.completed_claims.items.properties.type.enum.includes("FACT"));
+ for(const result of source[1].properties.result.anyOf){assert.ok(result.properties.claims.items.properties.type.enum.includes("INFERENCE"));assert.ok(!result.properties.claims.items.properties.type.enum.includes("FACT"));}
+ assert.ok(!source[0].properties.progress.properties.completed_claims.items.properties.type.enum.includes("FACT"));
+ assert.deepEqual(source[1].properties.result.anyOf.map(x=>x.properties.verdict),full[1].properties.result.anyOf.map(x=>x.properties.verdict));
+});

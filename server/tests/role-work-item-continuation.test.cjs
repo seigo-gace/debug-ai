@@ -468,7 +468,7 @@ test("R7 scoped receipts retain observed facts without inventing case outcomes a
   calls++;
   const data=JSON.parse(packet.user);
   assert.deepEqual(data.registered_evidence_ids,[ids[1]]);
-  assert.match(packet.system,/SOURCE_SCOPE_OBSERVATION_BOUNDARY/);
+  assert.match(packet.system,/SOURCE_SCOPE_OBSERVATION_BOUNDARY/);assert.equal(packet.reviewSourceScope,true);
   const incorrect={type:"FACT",statement:"The function ran twice and returned 7.",evidence_refs:[ids[1]]};
   if(calls===1)return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[incorrect]}};
   assert.match(packet.system,/SOURCE_SCOPE_FACT_UNSUPPORTED/);
