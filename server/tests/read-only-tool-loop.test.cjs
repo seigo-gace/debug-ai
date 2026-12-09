@@ -1077,7 +1077,8 @@ test("versioned Node documentation uses existing admitted original acquisition b
  const canonical=require("../control/tool-loop.js").observationPromptView(result.tool_loop.observations);
  const shared=modelView.evidence_window.shared_item_fields;
  assert.ok(shared&&Object.keys(shared).length>0);
- assert.deepEqual(modelView.evidence_window.items.map(item=>({...shared,...item})),canonical.evidence_window.items);
+ const groups=modelView.evidence_window.shared_kind_fields||{};
+ assert.deepEqual(modelView.evidence_window.items.map(item=>({...shared,...groups[item.evidence_kind],...item})),canonical.evidence_window.items);
  assert.deepEqual(modelView.registered_tool_evidence_ids,canonical.registered_tool_evidence_ids);
  assert.ok(Buffer.byteLength(JSON.stringify(modelView))<Buffer.byteLength(JSON.stringify(canonical)));
  const records=result.tool_loop.observations.flatMap(o=>o.results).map(i=>i.result);
@@ -1129,4 +1130,15 @@ test("personal researcher verifies the actual visible page even when a requested
  assert.equal(verify.result.data.verification_decision,"VERIFIED_BOUNDARY");assert.equal(verify.result.data.claim_support_status,"NOT_REQUESTED");
  assert.equal(out.validated_output.research_status,"INSUFFICIENT_EVIDENCE");
  }finally{f.cleanup();}
+});
+
+test("mixed source and verification evidence factoring is lossless and keeps original order",()=>{
+ const {compactSourceObservationView}=require("../control/tool-loop.js");
+ const items=Array.from({length:6},(_,i)=>({schema:"debugai.evidence-projection/v1",evidence_kind:i%2?"TOOL_RESULT:source.verify":"TOOL_RESULT:authority.github.read",repository_revision:i%2?null:"a".repeat(40),source:i%2?"source.verify":"public-source-"+i,version:i%2?null:"v24.20.0",provenance_status:"VERIFIED",execution_status:"EXECUTED",parent_evidence_id:"TRE_"+i,excerpt:"exact excerpt "+i,range:{offset_chars:i}}));
+ const view={evidence_window:{items},registered_tool_evidence_ids:items.map(x=>x.parent_evidence_id)};
+ const out=compactSourceObservationView(view),w=out.evidence_window;
+ assert.ok(w.shared_kind_fields);
+ assert.deepEqual(w.items.map(item=>({...w.shared_item_fields,...w.shared_kind_fields[item.evidence_kind],...item})),items);
+ assert.deepEqual(out.registered_tool_evidence_ids,view.registered_tool_evidence_ids);
+ assert.ok(JSON.stringify(out).length<JSON.stringify(view).length);
 });

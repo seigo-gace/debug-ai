@@ -298,8 +298,22 @@ function compactSourceObservationView(view){
   for(const key of ["schema","repository_revision","provenance_status","applicability_status","execution_status","observed_outcome","claim_support_status","projection_completeness","omitted_count","omission_reason","excerpt_truncated"]){
     if(items.every(i=>Object.hasOwn(i,key)&&i[key]===items[0][key]))shared[key]=items[0][key];
   }
-  const compact={...view,evidence_window:{...view.evidence_window,shared_item_fields:shared,items:items.map(i=>Object.fromEntries(Object.entries(i).filter(([k])=>!Object.hasOwn(shared,k))))}};
-  return Buffer.byteLength(JSON.stringify(compact),"utf8")<Buffer.byteLength(JSON.stringify(view),"utf8")?compact:view;
+  const flatItems=items.map(i=>Object.fromEntries(Object.entries(i).filter(([k])=>!Object.hasOwn(shared,k))));
+  const compact={...view,evidence_window:{...view.evidence_window,shared_item_fields:shared,items:flatItems}};
+  // Different evidence kinds share different metadata. Factor within each
+  // kind without reordering the evidence or changing any selected excerpt.
+  const byKind=new Map();
+  for(const item of flatItems){const kind=item.evidence_kind;if(typeof kind!=="string")continue;if(!byKind.has(kind))byKind.set(kind,[]);byKind.get(kind).push(item);}
+  const groups={};
+  for(const [kind,members] of byKind){
+    if(members.length<2)continue;
+    const fields=Object.fromEntries(Object.entries(members[0]).filter(([key,value])=>
+      !["evidence_kind","parent_evidence_id","parent_digest","projection_id","projection_digest","excerpt","range"].includes(key)&&
+      (value===null||["string","number","boolean"].includes(typeof value))&&members.every(m=>Object.hasOwn(m,key)&&m[key]===value)));
+    if(Object.keys(fields).length)Object.defineProperty(groups,kind,{value:fields,enumerable:true});
+  }
+  const grouped={...compact,evidence_window:{...compact.evidence_window,shared_kind_fields:groups,items:flatItems.map(i=>Object.fromEntries(Object.entries(i).filter(([k])=>!Object.hasOwn(groups,i.evidence_kind)||!Object.hasOwn(groups[i.evidence_kind],k))))}};
+  return [view,compact,grouped].reduce((best,next)=>Buffer.byteLength(JSON.stringify(next),"utf8")<Buffer.byteLength(JSON.stringify(best),"utf8")?next:best);
 }
 function withObservations(baseUser,observations,options={}){if(!observations.length)return baseUser;const view=observationPromptView(observations,options);return `${baseUser}${TOOL_OBSERVATION_MARKER}${JSON.stringify(options.sourceLean?compactSourceObservationView(view):view)}`;}
 function numericTelemetry(value){return typeof value==="number"&&Number.isFinite(value)?value:null;}
@@ -725,7 +739,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
   // Personal research can reuse the same lossless projection factoring as Scout.
   // This preserves every selected original excerpt, immutable identity and receipt.
   const sourceLean=personalResearch||requireSourceRead&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
-  if(sourceLean)system=[system,"Evidence window shared_item_fields applies to each item before its own fields. This is lossless metadata factoring only; all selected excerpts and evidence IDs are unchanged. A partial projection never proves unseen source."].join("\n");
+  if(sourceLean)system=[system,"Evidence window shared_item_fields applies to each item, then shared_kind_fields[item.evidence_kind] if present, then its own fields. This is lossless metadata factoring only; all selected excerpts and evidence IDs are unchanged. A partial projection never proves unseen source."].join("\n");
   const renderObservations=(base,obs,options={})=>withObservations(base,obs,{...options,sourceLean});
   let currentUser=renderObservations(baseUser,resume.observations),totalCalls=resume.total_calls,pendingScoutProofIssues=scoutProofIssues;
   const observations=resume.observations,seenToolCalls=new Set(resume.seen_tool_fingerprints),completedWorkIds=new Set(resume.completed_work_ids),completedEffectIds=new Set(resume.completed_effect_ids),llmTelemetry=[],inMemoryToolResults=new Map(),qualifiedProgressIds=new Set();
