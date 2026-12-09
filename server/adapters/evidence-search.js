@@ -68,7 +68,7 @@ function qualityDiagnostic(envelope){
   const bp=value=>Number.isInteger(value)&&value>=0&&value<=10000?value:null;
   const hash=value=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value)?value:null;
   const scores={};for(const key of ["accuracy","provenance","suitability","corroboration","freshness","conflict_coverage"]){const v=bp(q.criterion_scores?.[key]);if(v!==null)scores[key]=v;}
-  return {status:code(q.status),score_bp:bp(q.score_bp),initial_minimum_bp:bp(q.gates?.initial_minimum_bp),final_minimum_bp:bp(q.gates?.final_minimum_bp),criterion_scores:scores,result_hash:hash(envelope.result_hash)};
+  return {status:code(q.status),score_bp:bp(q.score_bp),initial_minimum_bp:bp(q.gates?.initial_minimum_bp),final_minimum_bp:bp(q.gates?.final_minimum_bp),criterion_scores:scores,blocking_reasons:Array.isArray(q.blocking_reasons)&&q.blocking_reasons.every(x=>code(x)!==null)?[...new Set(q.blocking_reasons)]:null,result_hash:hash(envelope.result_hash)};
 }
 function createEvidenceSearchAdapter(options={}){
   const baseUrl=options.baseUrl||process.env.DEBUG_AI_EVIDENCE_SEARCH_URL;

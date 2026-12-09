@@ -512,3 +512,12 @@ test("R7 existing source-only grammar leaves semantic decisions to the model and
  assert.ok(!source[0].properties.progress.properties.completed_claims.items.properties.type.enum.includes("FACT"));
  assert.deepEqual(source[1].properties.result.anyOf.map(x=>x.properties.verdict),full[1].properties.result.anyOf.map(x=>x.properties.verdict));
 });
+
+
+test("R7 synthesis grammar preserves multi-evidence verdict choices and excludes new FACT claims",()=>{
+ const {reviewerWorkItemResponseFormat}=require("../adapters/command-model-gate.js");
+ const ids=["EVI_"+"a".repeat(24),"EVI_"+"b".repeat(24)];
+ const full=reviewerWorkItemResponseFormat(ids).schema.oneOf, synthesis=reviewerWorkItemResponseFormat(ids,true,true,true).schema.oneOf;
+ for(const v of synthesis[1].properties.result.anyOf){assert.ok(!v.properties.claims.items.properties.type.enum.includes("FACT"));assert.ok(v.properties.claims.items.properties.type.enum.includes("UNKNOWN"));}
+ assert.deepEqual(synthesis[1].properties.result.anyOf.map(x=>x.properties.verdict),full[1].properties.result.anyOf.map(x=>x.properties.verdict));
+});

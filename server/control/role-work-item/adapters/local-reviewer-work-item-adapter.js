@@ -186,10 +186,10 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
           const claims=result?.status==="COMPLETE"?result.result?.claims:result?.status==="CONTINUE"?result.progress?.completed_claims:null;
           return Array.isArray(claims)?claims.filter(c=>c?.type==="FACT"&&!committed.has(stableStringify(c))):[];
         };
-        let result=await invoke({...p,system},ctx,scopeOnly);
+        let result=await invoke({...p,system,reviewSynthesis:true},ctx,scopeOnly);
         const invalid=invalidFacts(result);
         if(invalid.length){
-          result=await invoke({...p,system:system+"\nREVIEW_SYNTHESIS_FACT_UNSUPPORTED: Reassess the actual verdict using the saved findings. Do not repeat or relabel prior claims; new static judgments are INFERENCE, not FACT. Preserve any genuine new contradiction or uncertainty.",user:JSON.stringify({...JSON.parse(p.user),runtime_rejected_review_data_only:{invalid_synthesis_facts:invalid}})},ctx,scopeOnly);
+          result=await invoke({...p,reviewSynthesis:true,system:system+"\nREVIEW_SYNTHESIS_FACT_UNSUPPORTED: Reassess the actual verdict using the saved findings. Do not repeat or relabel prior claims; new static judgments are INFERENCE, not FACT. Preserve any genuine new contradiction or uncertainty.",user:JSON.stringify({...JSON.parse(p.user),runtime_rejected_review_data_only:{invalid_synthesis_facts:invalid}})},ctx,scopeOnly);
           if(invalidFacts(result).length)throw new ContinuationError("REVIEW_SYNTHESIS_FACT_UNSUPPORTED");
         }
         return result;
