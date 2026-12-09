@@ -202,3 +202,13 @@ test("personal planning selection repairs the actual validator field without exp
   assert.equal(calls.length,2);assert.equal(out.calls[0].validation_field,"research_requests[0].depends_on");assert.equal(out.calls[0].validation_type,"integer_indices_required");assert.match(calls[1].system,/research_requests\[0\]\.depends_on/);assert.deepEqual(JSON.parse(calls[1].user).rejected_selection_data_only,rejected);assert.deepEqual(out.calls[1].planning_selection,valid);assert.equal(out.calls[0].telemetry.prompt_eval_ms,5);assert.equal(out.calls[0].telemetry.decode_ms,22);assert.ok(!JSON.stringify(out).includes("bad private value"));assert.equal(out.state,"CANDIDATE_ONLY");
  }
 });
+
+
+test("existing acquisition envelope reaches the Researcher compiler without enabling mutation",()=>{
+ const {compileInvocation,SCOUT_ACQUIRE_ENVELOPE}=require("../control/invocation-compiler.js");
+ const x=compileInvocation("researcher",{outputEnvelope:SCOUT_ACQUIRE_ENVELOPE,task:"Research official version"});
+ assert.match(x.system,/SOURCE_ACQUISITION_PHASE/);
+ assert.match(x.system,/Return only a nonempty tool_requests array/);
+ assert.match(x.system,/do not bypass admission/);
+ assert.throws(()=>compileInvocation("patch_engineer",{outputEnvelope:SCOUT_ACQUIRE_ENVELOPE}),/INVOCATION_OUTPUT_ENVELOPE_INVALID/);
+});

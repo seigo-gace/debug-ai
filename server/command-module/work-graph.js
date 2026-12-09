@@ -106,9 +106,14 @@ function buildPlanningSelectionCandidate(selection,instruction){
   if(!Array.isArray(selection.unknowns))throw planningSelectionError("unknowns","array_required");
   if(!selection.unknowns.every(nonempty))throw planningSelectionError("unknowns","nonempty_strings_required");
   if(new Set(selection.unknowns).size!==selection.unknowns.length)throw planningSelectionError("unknowns","duplicate_items");
-  const {disposition,research_requests,unknowns}=selection,task=JSON.parse(instruction).task,planned=disposition==="PLAN";
-  if(planned&&unknowns.length)throw planningSelectionError("unknowns","plan_has_unresolved_prerequisite");
-  if(!planned&&!unknowns.length)throw planningSelectionError("unknowns","blocked_prerequisite_required");
+  const {disposition,research_requests,unknowns}=selection,task=JSON.parse(instruction).task;
+  // NEEDS_EVIDENCE describes the current epistemic state. An explicitly selected
+  // executable read-only acquisition graph is not a final deliverable or PASS.
+  const acquisitionPending=disposition==="NEEDS_EVIDENCE"&&research_requests.length>0&&unknowns.length>0;
+  const planned=disposition==="PLAN"||acquisitionPending,executionDisposition=planned?"PLAN":disposition;
+  const pendingPolicy=acquisitionPending?" Resolve or explicitly retain these model-reported prerequisites against actual retrieved evidence before completion: "+JSON.stringify(unknowns)+". A still unresolved material prerequisite prevents acceptance.":"";
+  if(disposition==="PLAN"&&unknowns.length)throw planningSelectionError("unknowns","plan_has_unresolved_prerequisite");
+  if(disposition!=="PLAN"&&!unknowns.length)throw planningSelectionError("unknowns","blocked_prerequisite_required");
   if(!planned&&research_requests.length)throw planningSelectionError("research_requests","blocked_has_executable_work");
   const node=(task_id,kind,role,depends_on,deliverable,verification)=>({task_id,kind,role,depends_on,paths:[],deliverable,verification,acceptance_ids:["original_request"]});
   const graph=research_requests.map((r,i)=>{
@@ -123,11 +128,11 @@ function buildPlanningSelectionCandidate(selection,instruction){
     return node("research_"+i,"research",r.role,r.depends_on.map(n=>"research_"+n),r.task,"Ground findings in actual admitted source evidence; identify gaps.");
   });
   if(planned){
-    graph.push(node("deliverable","design","researcher",graph.map(t=>t.task_id),task,"Produce the requested "+capability+" with evidence and unresolved constraints."));
-    graph.push(node("independent_review","review","local_reviewer",["deliverable"],"Independently evaluate the complete original request and generated "+capability+".","Check requirement coverage, evidence, feasibility, and uncertainty; no implementation."));
+    graph.push(node("deliverable","design","researcher",graph.map(t=>t.task_id),task,"Produce the requested "+capability+" with evidence and unresolved constraints."+pendingPolicy));
+    graph.push(node("independent_review","review","local_reviewer",["deliverable"],"Independently evaluate the complete original request and generated "+capability+".","Check requirement coverage, evidence, feasibility, and uncertainty; no implementation."+pendingPolicy));
   }
   const roles=[...new Set(graph.map(t=>t.role))];
-  validateWorkGraph(graph,roles,disposition);
-  return {disposition,expected_decision:planned?"Produce the requested "+capability+" using the read-only workflow.":"Unresolved prerequisite: "+unknowns.join("; "),action_plan:graph.map(t=>t.deliverable),model_selection:{roles,policy:"Model-selected read-only research; existing deterministic graph; independent review.",work_graph:graph},tool_selection:"Existing admitted read-only tools for selected research.",correction:"No source mutation, test execution, or application of future work.",verification:"Independent evidence-based evaluation against the complete original request.",completion_criteria:task,evidence_refs:[],unknowns:[...unknowns]};
+  validateWorkGraph(graph,roles,executionDisposition);
+  return {disposition:executionDisposition,expected_decision:planned?"Produce the requested "+capability+" using the read-only workflow."+pendingPolicy:"Unresolved prerequisite: "+unknowns.join("; "),action_plan:graph.map(t=>t.deliverable),model_selection:{roles,policy:"Model-selected read-only research; existing deterministic graph; independent review.",work_graph:graph},tool_selection:"Existing admitted read-only tools for selected research.",correction:"No source mutation, test execution, or application of future work.",verification:"Independent evidence-based evaluation against the complete original request."+pendingPolicy,completion_criteria:task,evidence_refs:[],unknowns:planned?[]:[...unknowns]};
 }
 module.exports={planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};

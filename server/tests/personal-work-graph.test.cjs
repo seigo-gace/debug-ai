@@ -64,3 +64,18 @@ test("planning selection validation identifies exact field without leaking model
   [{...base,research_requests:[{role:"researcher",task:"Inspect"}]},"research_requests[0].depends_on","missing_field"]
  ])assert.throws(()=>buildPlanningSelectionCandidate(selection,instruction),e=>e.code==="PERSONAL_PLANNING_SELECTION_INVALID"&&e.validation_field===field&&e.validation_type===type&&!String(e.message).includes("private"));
 });
+
+
+test("executable evidence selection remains read-only work, not a fabricated completed design",()=>{
+ const {buildPlanningSelectionCandidate,supportsPlanningGraph}=require("../command-module/work-graph.js");
+ const instruction=JSON.stringify({capability:"design",task:"Design based on the actual interface"});
+ const selection={disposition:"NEEDS_EVIDENCE",research_requests:[{role:"code_scout",task:"Inspect exact interface",depends_on:[]}],unknowns:["Actual interface contract"]};
+ const candidate=buildPlanningSelectionCandidate(selection,instruction);
+ assert.equal(supportsPlanningGraph(candidate),true);
+ assert.equal(candidate.disposition,"PLAN");
+ assert.deepEqual(candidate.evidence_refs,[]);
+ assert.deepEqual(candidate.model_selection.work_graph.map(t=>t.kind),["research","design","review"]);
+ for(const task of candidate.model_selection.work_graph.slice(1))assert.match(task.verification,/Actual interface contract/);
+ assert.throws(()=>buildPlanningSelectionCandidate({...selection,disposition:"ABSTAIN"},instruction),{code:"PERSONAL_PLANNING_SELECTION_INVALID"});
+ assert.throws(()=>buildPlanningSelectionCandidate({...selection,unknowns:[]},instruction),{code:"PERSONAL_PLANNING_SELECTION_INVALID"});
+});
