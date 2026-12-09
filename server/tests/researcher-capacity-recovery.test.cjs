@@ -82,7 +82,10 @@ test("Researcher source repair cannot silently replace a previously accounted so
  },ids);
  for(let i=0;i<20;i++){out=await invoke(prompt,{previousProgress:progress});progress=out.progress;if(progress?.research_recovery?.source_repair)break;}
  assert.equal(progress.research_recovery.source_repair.target,b.evidence_id);
- await assert.rejects(invoke(prompt,{previousProgress:progress}),/RESEARCH_RECOVERY_SOURCE_COVERAGE_INCOMPLETE/);
+ const repaired=await invoke(prompt,{previousProgress:progress});
+ assert.equal(repaired.status,"COMPLETE");assert.deepEqual(repaired.result.evidence_refs,[a.evidence_id,b.evidence_id]);
+ assert.deepEqual(repaired.result.rejected_source_refs,[c.evidence_id]);
+ assert.ok(repaired.result.answer.includes("guide"));assert.ok(repaired.result.answer.includes("license only"));
 });
 test("Researcher preserves an honest insufficient final answer without upgrading or replaying sources",async()=>{
  const {a,ids,prompt}=sourceFixture();let progress={},out,steps=0;
@@ -106,4 +109,13 @@ test("a completed prior measurement can compare omitted primary sources without 
  },ids);
  const out=await invoke(prompt,{previousProgress:progress});assert.equal(calls,1);assert.equal(out.status,"COMPLETE");
  assert.ok(out.result.answer.includes(b.data.source_ref));assert.throws(()=>beginResearcherSourceCoverageRepair(prompt,ids,out.result),/NO_OMITTED_PRIMARY_SOURCE/);
+});
+
+test("Researcher focused repair fails closed if target omitted or earlier source disposition conflicts",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture();
+ const {beginResearcherSourceCoverageRepair}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const progress=beginResearcherSourceCoverageRepair(prompt,ids,supported("guide",[a.evidence_id],[c.evidence_id]));
+ for(const [answer,pattern] of [[supported("missing license",[a.evidence_id]),/SOURCE_COVERAGE_INCOMPLETE/],[supported("changed disposition",[b.evidence_id,c.evidence_id]),/SOURCE_DISPOSITION_CONFLICT/]]){
+  await assert.rejects(makeResearcherContinuationInvoke(async()=>({status:"COMPLETE",result:answer}),ids)(prompt,{previousProgress:progress}),pattern);
+ }
 });

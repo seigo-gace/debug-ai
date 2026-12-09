@@ -114,15 +114,30 @@ function makeResearcherContinuationInvoke(callModel,ids){
       // or the entire page/fold history. Persist any unfinished response.
       const response=await invoke({prior_synthesis:candidate,verified_primary_sources:sourceIndex,
         unaccounted_source:target,completed_source_findings:prior},
-        "RESEARCH_SOURCE_COVERAGE_REPAIR: A previously retrieved verified primary source is absent from the cumulative answer. Compare its actual excerpt with every original requirement. Integrate its relevant findings, version, license, limitations and applicability where requested; cite its ID and exact URL. If not relevant or not sufficient, explicitly explain why and list the ID in rejected_source_refs. Preserve all still-supported earlier conclusions and all previously accounted source IDs. Do not replace an answered requirement with another. Do not treat a verification receipt as semantic support. No fixed citation-count limit may discard material evidence. Return the cumulative canonical result, or CONTINUE only with new material findings. If material evidence is insufficient, state that instead of claiming support.");
+        "RESEARCH_SOURCE_COVERAGE_REPAIR: A previously retrieved verified primary source is absent from the cumulative answer. Compare its actual excerpt with every original requirement. Return a focused supplemental finding for this source, including its relevant findings, version, license, limitations and applicability where requested; cite its ID and exact URL. The runtime preserves the previous answer and citations; do not rewrite earlier findings. If not relevant or not sufficient, explicitly explain why and list the ID in rejected_source_refs. Preserve all still-supported earlier conclusions and all previously accounted source IDs. Do not replace an answered requirement with another. Do not treat a verification receipt as semantic support. No fixed citation-count limit may discard material evidence. Return the canonical source-specific result, or CONTINUE only with new material findings. A source-specific result is not whole-task acceptance. If material evidence is insufficient, state that instead of claiming support.");
       const p=part(response);if(!p)return response;
       if(response.status==="CONTINUE")return progress({...state,source_repair:{...sourceRepair,pending:addNew(prior,p)}},"Complete the missing primary-source comparison");
-      if(p.research_status==="INSUFFICIENT_EVIDENCE")return complete(p);
-      const next=accounted(p);
-      if(!next.has(target.evidence_id)||sourceIndex.some(s=>accounted(candidate).has(s.evidence_id)&&!next.has(s.evidence_id)))
+      // A focused source result need not repeat previously verified IDs or
+      // rewrite a prior answer. Preserve both model-authored analyses, without
+      // manufacturing support or silently changing an earlier disposition.
+      const next=accounted(p),oldRefs=new Set(candidate.evidence_refs),oldRejected=new Set(candidate.rejected_source_refs);
+      if(p.research_status!=="INSUFFICIENT_EVIDENCE"&&!next.has(target.evidence_id))
         throw new ContinuationError("RESEARCH_RECOVERY_SOURCE_COVERAGE_INCOMPLETE");
-      const remaining=unaccounted(p);
-      return remaining.length?progress({...state,source_repair:{candidate:p,target:remaining[0].evidence_id,pending:[]}},"Compare remaining unaccounted primary sources"):complete(p);
+      if(p.evidence_refs.some(id=>oldRejected.has(id)||p.rejected_source_refs.includes(id))||
+         p.rejected_source_refs.some(id=>oldRefs.has(id))||
+         (candidate.bound_version&&p.bound_version&&candidate.bound_version!==p.bound_version))
+        throw new ContinuationError("RESEARCH_RECOVERY_SOURCE_DISPOSITION_CONFLICT");
+      const status=p.research_status==="INSUFFICIENT_EVIDENCE"?"INSUFFICIENT_EVIDENCE":
+        candidate.research_status==="CONTRADICTORY_EVIDENCE"||p.research_status==="CONTRADICTORY_EVIDENCE"?"CONTRADICTORY_EVIDENCE":candidate.research_status;
+      const merged=canonical({...candidate,research_status:status,
+        answer:candidate.answer+"\n\nSupplemental source analysis ("+target.source_ref+"):\n"+p.answer,
+        evidence_refs:[...new Set([...candidate.evidence_refs,...p.evidence_refs])],
+        rejected_source_refs:[...new Set([...candidate.rejected_source_refs,...p.rejected_source_refs])],
+        contradictions:unique([...candidate.contradictions,...p.contradictions]),
+        bound_version:candidate.bound_version??p.bound_version},ids);
+      if(status==="INSUFFICIENT_EVIDENCE")return complete(merged);
+      const remaining=unaccounted(merged);
+      return remaining.length?progress({...state,source_repair:{candidate:merged,target:remaining[0].evidence_id,pending:[]}},"Compare remaining unaccounted primary sources"):complete(merged);
     }
     if(state.cursor<scope.units.length){
       function batch(size){
