@@ -42,3 +42,16 @@ test("consultation selects only existing authorized read-only graph tasks and pr
  assert.equal(consultationResearchGraph(candidate,["code_scout"],["EVI_1"]),null);assert.equal(consultationResearchGraph(candidate,["code_scout","causal_scout"],["EVI_2"]),null);
  assert.equal(consultationResearchGraph({...candidate,model_selection:{...candidate.model_selection,work_graph:[{...graph[0],kind:"tool"}]}},["code_scout","causal_scout"],["EVI_1"]),null);
 });
+
+
+test("feedback recovery reuses saved diagnosis and does not replay an unobserved review",async()=>{
+ const h=harness();h.args.review=async()=>{h.calls.review++;throw Error("review effect unknown");};
+ await assert.rejects(boundedHypothesisFeedback(h.args),/review effect unknown/);
+ assert.equal(h.store.get("hypothesis_feedback_diagnosis_result").state,"RESULT");
+ const resumed=await boundedHypothesisFeedback(h.args);assert.equal(resumed.state,"OUTCOME_UNCERTAIN");assert.equal(resumed.unknown_stage,"review");assert.deepEqual(h.calls,{diagnose:1,review:1});
+});
+test("feedback recovery continues a genuinely not-started review after a saved diagnosis",async()=>{
+ const h=harness();const save=h.args.save;h.args.save=async(key,v)=>{if(key==="hypothesis_feedback_review_intent")throw Error("before review intent");return save(key,v);};
+ await assert.rejects(boundedHypothesisFeedback(h.args),/before review intent/);assert.equal(h.calls.review,0);h.args.save=save;
+ const r=await boundedHypothesisFeedback(h.args);assert.equal(r.accepted,true);assert.deepEqual(h.calls,{diagnose:1,review:1});
+});

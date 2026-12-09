@@ -532,3 +532,14 @@ test("R7 reuses actual check and derived gate records without extra model narrat
  const run=makeReviewerContinuationInvoke(async packet=>{calls++;const data=JSON.parse(packet.user);if(calls===1){assert.deepEqual(data.registered_evidence_ids,[ids[1]]);return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"f returns its invocation.",evidence_refs:[ids[1]]}]}};}assert.ok(data.committed_claims.some(c=>c.evidence_refs.includes(ids[3])));return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[]}};},ids,records);
  let out=await run(prompt,{previousProgress:{}});assert.equal(calls,0);assert.equal(out.progress.completed_claims.length,3);assert.ok(out.progress.completed_claims.every(c=>c.type==="FACT"));assert.match(out.progress.completed_claims.find(c=>c.evidence_refs.includes(ids[3])).statement,/not additional executed input cases/);out=await run(prompt,{previousProgress:out.progress});assert.equal(calls,1);out=await run(prompt,{previousProgress:out.progress});assert.equal(out.status,"COMPLETE");assert.equal(calls,2);assert.equal(out.result.claims.length,4);
 });
+
+
+test("graph candidate operations are admitted as source scope without treating predicted behavior as FACT",async()=>{
+ const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"isolated_candidate_change",value:{operations:[{type:"create",path:"a.js",content:"module.exports=()=>1;"}]}},{kind:"deterministic_sandbox_check",name:"sandbox:test",check_type:"UNIT",configured:true,executed:true,timed_out:false,exit_code:0,status:"PASS"}]);
+ const ids=records.map(r=>r.evidence_id),views=records.map(({integrity,...r})=>r);
+ const user=JSON.stringify({task:{original_system:"Review",original_user:JSON.stringify({verification_evidence:views}),continuation_instruction:"Continue",completed_tool_observations:[],registered_tool_evidence:[]},registered_evidence:views,registered_evidence_ids:ids});
+ const invoke=makeReviewerContinuationInvoke(async()=>{assert.fail("mechanical receipt should not invoke model");},ids,records);
+ const out=await invoke({system:"Review",user},{previousProgress:{}});assert.equal(out.status,"CONTINUE");assert.equal(out.progress.completed_claims[0].type,"FACT");assert.deepEqual(out.progress.evidence_refs,[ids[1]]);
+});
