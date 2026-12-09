@@ -16,8 +16,22 @@ function taskFailureCode(error){
 }
 async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency=2,reconcile=null,resourceFor=null,restore=null,recover=null}){
   if(!Array.isArray(graph)||typeof load!=="function"||typeof save!=="function"||typeof dispatch!=="function"||typeof bindingFor!=="function"||!Number.isSafeInteger(concurrency)||concurrency<1||(resourceFor!==null&&typeof resourceFor!=="function")||(restore!==null&&typeof restore!=="function")||(recover!==null&&typeof recover!=="function"))throw Error("WORK_GRAPH_PORT_INVALID");
+  // The runtime also consumes restored/owner-supplied graph records, not just
+  // newly validated command plans. Reject malformed/cyclic graphs before effects.
+  if(graph.some(t=>!t||typeof t!=="object"||Array.isArray(t)||typeof t.task_id!=="string"||!t.task_id.trim()||
+    !Array.isArray(t.depends_on)||t.depends_on.some(d=>typeof d!=="string"||!d.trim())||
+    new Set(t.depends_on).size!==t.depends_on.length))throw Error("WORK_GRAPH_INVALID");
   const byId=new Map(graph.map(t=>[t.task_id,t]));
   if(byId.size!==graph.length||graph.some(t=>t.depends_on.some(d=>!byId.has(d))))throw Error("WORK_GRAPH_INVALID");
+  const unresolved=new Map(graph.map(t=>[t.task_id,t.depends_on.length]));
+  const dependents=new Map(graph.map(t=>[t.task_id,[]]));
+  for(const task of graph)for(const dep of task.depends_on)dependents.get(dep).push(task.task_id);
+  const roots=graph.filter(t=>unresolved.get(t.task_id)===0).map(t=>t.task_id);
+  for(let i=0;i<roots.length;i++)for(const id of dependents.get(roots[i])){
+    const remaining=unresolved.get(id)-1;unresolved.set(id,remaining);
+    if(remaining===0)roots.push(id);
+  }
+  if(roots.length!==graph.length)throw Error("WORK_GRAPH_INVALID");
   const records=new Map(),active=new Map(),activeResources=new Map();
   // Resource labels only prioritize independently runnable work. Physical model
   // admission remains with the existing AI Core queue; no new slot or reservation.

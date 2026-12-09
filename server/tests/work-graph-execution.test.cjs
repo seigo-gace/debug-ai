@@ -213,3 +213,17 @@ for(const fault of ["restore","binding"])test("graph settles independent active 
  const early=settled;releaseSlow();const error=await outcome;
  assert.equal(early,false,"failure returned before admitted sibling settled");assert.equal(error,expected);assert.equal(records.get("slow").status,"RESULT");assert.deepEqual(calls,["slow","fast"]);
 });
+
+test("execution rejects malformed or cyclic recovered graphs before any effects",async()=>{
+ const badGraphs=[[null],[{task_id:"a",depends_on:null}],[{task_id:"",depends_on:[]}],
+  [task("a"),task("b",["a","a"])],[task("a",["a"])],
+  [task("independent"),task("a",["b"]),task("b",["a"])]];
+ for(const graph of badGraphs){
+  const effects=[];
+  const f={graph,load:async()=>{effects.push("load");return null;},save:async()=>{effects.push("save");},
+   dispatch:async()=>{effects.push("dispatch");},bindingFor:()=>{effects.push("binding");return "binding";},
+   resourceFor:()=>{effects.push("resource");return null;}};
+  await assert.rejects(executeWorkGraph(f),{message:"WORK_GRAPH_INVALID"});
+  assert.deepEqual(effects,[]);
+ }
+});
