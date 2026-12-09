@@ -47,7 +47,7 @@ function declaredCandidatePaths(decision){
 function supportsReadOnlyGraph(decision){
   const graph=decision?.model_selection?.work_graph;
   return decision?.disposition==="PLAN"&&Array.isArray(decision.unknowns)&&!decision.unknowns.length&&Array.isArray(graph)&&graph.length>0&&
-    graph.every(t=>t.kind==="research"&&["code_scout","causal_scout","researcher"].includes(t.role)||t.kind==="review"&&t.role==="local_reviewer"&&t.depends_on.length>0)&&graph.some(t=>t.kind==="research")&&Array.isArray(decision.model_selection.roles)&&decision.model_selection.roles.every(role=>graph.some(t=>t.role===role));
+    graph.every(t=>t&&typeof t==="object"&&!Array.isArray(t)&&(t.kind==="research"&&["code_scout","causal_scout","researcher"].includes(t.role)||t.kind==="review"&&t.role==="local_reviewer"&&Array.isArray(t.depends_on)&&t.depends_on.length>0))&&graph.some(t=>t.kind==="research")&&Array.isArray(decision.model_selection.roles)&&decision.model_selection.roles.every(role=>graph.some(t=>t.role===role));
 }
 // Initial general development adapter: one isolated candidate on the pinned
 // snapshot, deterministic verification and independent review. The existing
@@ -55,6 +55,7 @@ function supportsReadOnlyGraph(decision){
 function supportsDevelopmentGraph(decision){
   const graph=decision?.model_selection?.work_graph,roles=decision?.model_selection?.roles;
   if(decision?.disposition!=="PLAN"||!Array.isArray(decision.unknowns)||decision.unknowns.length||!Array.isArray(graph)||!Array.isArray(roles))return false;
+  try{validateWorkGraph(graph,roles,"PLAN");}catch{return false;}
   if(!graph.every(t=>t.kind==="research"&&["code_scout","researcher"].includes(t.role)||t.kind==="design"&&t.role==="researcher"||t.kind==="candidate"&&t.role==="patch_engineer"&&t.paths.length>0||t.kind==="verification"&&t.role==="tool"||t.kind==="review"&&t.role==="local_reviewer"))return false;
   if(!roles.every(role=>graph.some(t=>t.role===role)))return false;
   const candidates=graph.filter(t=>t.kind==="candidate"),checks=graph.filter(t=>t.kind==="verification"),reviews=graph.filter(t=>t.kind==="review");
