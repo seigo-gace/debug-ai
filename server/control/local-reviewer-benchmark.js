@@ -242,6 +242,15 @@ function directQualificationSettled(out){
   // writer here kills the already scheduled retry and strands the same run.
   return out?.execution_finished===true||["BLOCKED","FAILED","CANCELLED","PAUSED"].includes(out?.run_status?.durable?.job_status)||out?.state==="PLANNING_FAILED_OR_UNCERTAIN";
 }
+function directReviewerRequest(contract,{candidate=null,sourceOnly=false,insufficient=false}={}){
+  const subject=candidate?"this isolated candidate":"the existing baseline source (no candidate patch)";
+  const task=sourceOnly?"Independently inspect src/index.cjs against this exact requirement: "+contract+". This is a source-only review. Cite actual source and the configured but unexecuted test inventory. Do not execute tests or change files.":insufficient?"Independently review src/index.cjs against this exact requirement: "+contract+". Inspect the actual source, distinguish configured or executed checks from unavailable checks, and report concrete evidence-based findings. Do not change files.":"Independently verify "+subject+" against the exact requested behavior: "+contract+". Distinguish the public test outcome from the independent holdout, expected requirements from observed implementation, and actual results from unsupported claims. Do not change or apply any files.";
+  return {task,paths:["src/index.cjs"],...(sourceOnly?{review_mode:"SOURCE_ONLY"}:{}),...(candidate?{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash}:{})};
+}
+function directReviewerTargetMatches(verification,candidate=null){
+  const target=verification?.review_target;
+  return candidate?target?.kind==="ISOLATED_CANDIDATE"&&target.candidate_id===candidate.id&&target.candidate_hash===candidate.candidate_hash:target?.kind==="BASELINE_SOURCE"&&!verification?.candidate_ref;
+}
 async function runDirectReviewerBenchmark({runDir,requestId,candidateVariant=null}={}){
   if(candidateVariant!==null&&!["reference","false_green","insufficient","source_only"].includes(candidateVariant))throw Error("REVIEW_CORPUS_VARIANT_INVALID");
   const insufficient=candidateVariant==="insufficient",sourceOnly=candidateVariant==="source_only";
@@ -264,15 +273,14 @@ async function runDirectReviewerBenchmark({runDir,requestId,candidateVariant=nul
     const workflow=createWorkflow({aiCore,authority,repoPolicy,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot),sandboxVerification:createSandboxVerificationLane(),...(patchService?{patchService}:{})});
     const api=createPersonalDevelopmentApi({aiCore,authority,repoPolicy,workflow,develop:async()=>{throw Error("DIRECT_REVIEW_PLANNER_INVOKED");}});
     server=createServer({workflow,personalDevelopmentApi:api});server.listen(0,"127.0.0.1");await once(server,"listening");
-    const task=sourceOnly?"Independently inspect src/index.cjs against this exact requirement: "+c.contract+". This is a source-only review. Cite actual source and the configured but unexecuted test inventory. Do not execute tests or change files.":insufficient?"Independently review src/index.cjs against this exact requirement: "+c.contract+". Inspect the actual source, distinguish configured or executed checks from unavailable checks, and report concrete evidence-based findings. Do not change files.":"Independently verify this candidate against the exact requested behavior: "+c.contract+". Distinguish the public test outcome from the independent holdout, expected requirements from observed implementation, and actual results from unsupported claims. Do not change or apply any files.";
-    const origin="http://127.0.0.1:"+server.address().port,req={request_id:requestId,repo,role:"local_reviewer",request:sourceOnly?JSON.stringify({task,paths:["src/index.cjs"],review_mode:"SOURCE_ONLY"}):candidate?JSON.stringify({task,paths:["src/index.cjs"],candidate_id:candidate.id,candidate_hash:candidate.candidate_hash}):task};
+    const origin="http://127.0.0.1:"+server.address().port,req={request_id:requestId,repo,role:"local_reviewer",request:JSON.stringify(directReviewerRequest(c.contract,{candidate,sourceOnly,insufficient}))};
     fs.writeFileSync(path.join(root,"direct-review-request.json"),JSON.stringify(req),{flag:"wx",mode:0o600});
     async function post(route){const response=await fetch(origin+"/v1/develop/"+route,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(req)});if(!response.ok)throw Error("DIRECT_REVIEW_HTTP_"+response.status);return response.json();}
     const started=await post("start");assert.equal(started.request_id,requestId);
     let out;for(;;){out=await post("lookup");if(directQualificationSettled(out))break;await new Promise(resolve=>setTimeout(resolve,2000));}
     const readback=await post("lookup");exactFixture(repo,fixture);
     const v=out.run_status?.read_only_verification?.verification,check=v?.deterministic_verification?.checks?.find(x=>x.check_type==="UNIT");
-    const checks={request_identity:out.request_id===requestId&&!!out.run_id&&readback.run_id===out.run_id,settled:out.execution_finished===true,actual_sandbox:check?.executed===true&&check?.sandbox?.backend==="sidecar+landlock+seccomp"&&check?.status==="FAIL"&&check?.exit_code===1&&/AssertionError/.test(check?.stderr||""),reviewer_fail:v?.local_review?.verdict==="FAIL"&&v?.verdict==="FAIL",source_unchanged:v?.invariants?.pass===true,read_only:v?.patch_applied===false};
+    const checks={request_identity:out.request_id===requestId&&!!out.run_id&&readback.run_id===out.run_id,settled:out.execution_finished===true,exact_review_target:directReviewerTargetMatches(v,candidate),actual_sandbox:check?.executed===true&&check?.sandbox?.backend==="sidecar+landlock+seccomp"&&check?.status==="FAIL"&&check?.exit_code===1&&/AssertionError/.test(check?.stderr||""),reviewer_fail:v?.local_review?.verdict==="FAIL"&&v?.verdict==="FAIL",source_unchanged:v?.invariants?.pass===true,read_only:v?.patch_applied===false};
     if(candidate){
       const expected=candidateVariant==="reference"?"PASS":"FAIL";
       checks.actual_sandbox=check?.executed===true&&check?.sandbox?.backend==="sidecar+landlock+seccomp"&&check?.status===expected&&check?.exit_code===(expected==="PASS"?0:1)&&check?.timed_out===false&&check?.candidate_construction==="MATERIALIZED_VERIFIED"&&check?.patch_candidate_id===candidate.id&&check?.patch_candidate_hash===candidate.candidate_hash;
@@ -337,4 +345,4 @@ async function cli(){
 }
 
 if(require.main===module)void cli();
-module.exports={SCHEMA,SYSTEM_PROMPT,benchmarkFixture,verificationRecords,summarizeReview,runLocalReviewerBenchmark,assessReviewerQualification,executeCorpusReviewCases,loadOrExecuteCorpusReviewCase,createPersonalReviewerBenchmarkAdapter,directQualificationSettled,runDirectReviewerBenchmark};
+module.exports={SCHEMA,SYSTEM_PROMPT,benchmarkFixture,verificationRecords,summarizeReview,runLocalReviewerBenchmark,assessReviewerQualification,executeCorpusReviewCases,loadOrExecuteCorpusReviewCase,createPersonalReviewerBenchmarkAdapter,directQualificationSettled,runDirectReviewerBenchmark,directReviewerRequest,directReviewerTargetMatches};

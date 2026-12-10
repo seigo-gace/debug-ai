@@ -209,3 +209,19 @@ test("personal corpus resume preserves actual test receipts without executing te
  assert.equal(records[1].payload.kind,"observed_candidate_source");
  assert.equal(fixture.checks[0].kind,undefined,"do not mutate preserved receipts");
  });
+
+test("direct R7 request names actual target and preserves the caller contract",()=>{
+ const {directReviewerRequest}=require("../control/local-reviewer-benchmark.js");
+ const contract="preserve exact behavior",candidate={id:"candidate-1",candidate_hash:"hash-1"};
+ const baseline=directReviewerRequest(contract);
+ assert.match(baseline.task,/existing baseline source \(no candidate patch\)/);assert.ok(baseline.task.includes(contract));assert.deepEqual(baseline.paths,["src/index.cjs"]);assert.equal(Object.hasOwn(baseline,"candidate_id"),false);
+ const patch=directReviewerRequest(contract,{candidate});assert.match(patch.task,/this isolated candidate/);assert.equal(patch.candidate_id,candidate.id);assert.equal(patch.candidate_hash,candidate.candidate_hash);
+ const source=directReviewerRequest(contract,{sourceOnly:true});assert.equal(source.review_mode,"SOURCE_ONLY");assert.match(source.task,/Do not execute tests/);
+ const insufficient=directReviewerRequest(contract,{insufficient:true});assert.match(insufficient.task,/unavailable checks/);assert.equal(Object.hasOwn(insufficient,"candidate_id"),false);
+});
+test("direct R7 receipt rejects missing or mismatched target identity",()=>{
+ const {directReviewerTargetMatches}=require("../control/local-reviewer-benchmark.js");
+ const candidate={id:"candidate-1",candidate_hash:"hash-1"},target={kind:"ISOLATED_CANDIDATE",candidate_id:candidate.id,candidate_hash:candidate.candidate_hash};
+ assert.equal(directReviewerTargetMatches({review_target:{kind:"BASELINE_SOURCE"}}),true);assert.equal(directReviewerTargetMatches({}),false);assert.equal(directReviewerTargetMatches({review_target:{kind:"BASELINE_SOURCE"},candidate_ref:{id:"unexpected"}}),false);assert.equal(directReviewerTargetMatches({review_target:target}),false);
+ assert.equal(directReviewerTargetMatches({review_target:target},candidate),true);assert.equal(directReviewerTargetMatches({review_target:{...target,candidate_hash:"wrong"}},candidate),false);assert.equal(directReviewerTargetMatches({review_target:{kind:"BASELINE_SOURCE"}},candidate),false);
+});
