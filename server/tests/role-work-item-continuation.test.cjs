@@ -637,3 +637,26 @@ test("R7 direct API review target stays bound through existing scoped source and
   assert.equal(fallback,1);
  }
 });
+
+test("R2 source-proof correction uses actual rejected output and preserves the ordered supported nodes",async()=>{
+ const {makeScoutContinuationInvoke,beginScoutSourceProofRepair}=require("../control/role-work-item/adapters/code-scout-work-item-adapter.js");
+ const {makeToolResult}=require("../control/read-only-tool-runtime-base.js");
+ const source="function caller(){return actual();} function actual(){return final();} function final(){return 1;}";
+ const read=makeToolResult("source.read",{path:"a.js",content:source,sha256:"a".repeat(64),size:source.length,truncated:false});
+ const task={original_system:"Trace actual source",original_user:JSON.stringify({task:"Trace the call from caller to final"}),completed_tool_observations:[{round:1,results:[{request:{tool:"source.read"},result:read}]}],registered_tool_evidence:[]};
+ const ids=[read.evidence_id],prompt={system:"Continue",user:JSON.stringify({task,registered_evidence:[]})};
+ const candidate={relevant_files:["a.js"],call_path:["a.js:caller","a.js:invented","a.js:final"],excluded_files:[],unknowns:["No external callers inspected"],contract_mismatch:null,claims:[]};
+ const partial={relevant_files:[],call_path:["a.js:caller","a.js:actual","a.js:final"],excluded_files:[],unknowns:[],contract_mismatch:null,claims:[]};
+ const reversed={...partial,call_path:["a.js:final","a.js:actual","a.js:caller"]};
+ const prior=beginScoutSourceProofRepair(prompt,ids,[],candidate);let calls=0;
+ const invoke=makeScoutContinuationInvoke(async p=>{
+  const input=JSON.parse(p.user);calls++;
+  assert.ok(input.unresolved_source_spans.some(x=>x.content.includes("actual")));
+  if(calls===1)return {status:"COMPLETE",result:reversed};
+  assert.equal(input.proof_repair_feedback.reason,"SUPPORTED_CALL_PATH_ORDER_OR_NODE_LOST");
+  assert.deepEqual(input.proof_repair_feedback.rejected_output_data_only.result,reversed);
+  return {status:"COMPLETE",result:partial};
+ },ids,[]);
+ const out=await invoke(prompt,{previousProgress:prior});
+ assert.equal(calls,2);assert.deepEqual(out,{status:"COMPLETE",result:{...candidate,call_path:partial.call_path}});
+});

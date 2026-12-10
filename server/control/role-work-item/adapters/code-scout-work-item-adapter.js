@@ -313,17 +313,41 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scout
           spanBudget=Math.max(1,Math.floor(spanBudget/2));
         }
       }
-      if(response?.status==="BLOCKED")return response;
-      if(response?.status!=="COMPLETE")throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE");
-      const part=partOf(response);
-      if(focused){
-        const bad=new Set(issues.map(x=>x.path+":"+x.symbol));
-        if(!part.call_path.length||["relevant_files","excluded_files","unknowns","claims"].some(k=>part[k]?.length)||part.contract_mismatch!==null||candidate.call_path.some(n=>!bad.has(n)&&!part.call_path.includes(n)))throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE");
+      // A failed source-proof repair is not permission to discard the saved
+      // investigation. Give the model one bounded correction of the actual
+      // rejected response, with the same admitted evidence and ordered anchors.
+      const preserved=focused?candidate.call_path.filter(n=>!issues.some(i=>i.path+":"+i.symbol===n)):[];
+      function assessRepair(reply){
+        if(reply?.status==="BLOCKED")return {blocked:reply};
+        if(reply?.status!=="COMPLETE")return {reason:"COMPLETE_REQUIRED"};
+        const part=partOf(reply);
+        if(focused){
+          if(!part.call_path.length||["relevant_files","excluded_files","unknowns","claims"].some(k=>part[k]?.length)||part.contract_mismatch!==null)
+            return {reason:"FOCUSED_RESPONSE_FIELDS"};
+          let next=0;
+          for(const node of part.call_path)if(node===preserved[next])next++;
+          if(next!==preserved.length)return {reason:"SUPPORTED_CALL_PATH_ORDER_OR_NODE_LOST"};
+        }
+        const result=focused?canonical({...candidate,call_path:part.call_path},admittedIds):part;
+        const remaining=repairProof.issues(result);
+        const old=new Set(issues.map(stableStringify));
+        if(remaining.length>=issues.length||remaining.some(x=>!old.has(stableStringify(x))))
+          return {reason:"SOURCE_PROOF_NOT_IMPROVED",remaining};
+        return {result,remaining};
       }
-      const result=focused?canonical({...candidate,call_path:part.call_path},admittedIds):part,remaining=repairProof.issues(result);
+      let checked=assessRepair(response);
+      if(checked.reason){
+        // Do not re-read source, restart the task, or treat an unsupported
+        // replacement as progress. The model must repair its own result.
+        const spans=focused?unresolvedSourceSpans.map(s=>({...s,content:s.content.slice(0,Math.max(256,Math.floor((TOOL_OBSERVATION_MAX_EXCERPT_CHARS*spanBudget)/Math.max(1,unresolvedSourceSpans.length))))})):unresolvedSourceSpans;
+        const data=focused?{...repairPayload,unresolved_source_spans:spans}:repairPayload;
+        response=await invoke({...data,proof_repair_feedback:{reason:checked.reason,remaining_issues:checked.remaining??issues,preserved_ordered_call_path:preserved,rejected_output_data_only:response}},repairPolicy+"\nSCOUT_PROOF_RESPONSE_CORRECTION: Correct the actual rejected response without replaying saved investigation. Preserve supported call-path nodes in their original order. Return only the requested canonical fields and an evidence-supported correction; if no correction can be established, return BLOCKED.",focused);
+        checked=assessRepair(response);
+      }
+      if(checked.blocked)return checked.blocked;
+      if(checked.reason)throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE","SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE:"+checked.reason);
+      const {result,remaining}=checked;
       if(!remaining.length)return {status:"COMPLETE",result};
-      const old=new Set(issues.map(stableStringify));
-      if(remaining.length>=issues.length||remaining.some(x=>!old.has(stableStringify(x))))throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE");
       return progress({...state,proof_repair:{candidate:result,issues:remaining}},"Correct remaining unsupported source claims");
     }
     const policy="SCOUT_RECOVERY_SYNTHESIS: All raw evidence batches have been examined. Reconcile the findings against the exact original task. Trace actual cross-file call edges in order, separate implementation paths from locators, preserve material uncertainty, and select the supported mismatch or null. COMPLETE.result is the final canonical result. For a longer result return CONTINUE.progress.completed_result with only newly resolved canonical findings; do not repeat saved synthesis.";
