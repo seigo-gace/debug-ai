@@ -57,13 +57,15 @@ function recoveryScope(prompt,ids){
     }else{
       if(record?.status==="OK")assertToolResultIntegrity(record);
       if(!ids.includes(record?.evidence_id))throw new ContinuationError("RESEARCH_RECOVERY_EVIDENCE_NOT_ADMITTED");
-      if(!observed.has(record.evidence_id)||hash(observed.get(record.evidence_id))!==hash(record))add("registered_tool_evidence",record);
+      if(observed.has(record.evidence_id)&&hash(observed.get(record.evidence_id))!==hash(record))
+        throw new ContinuationError("RESEARCH_RECOVERY_EVIDENCE_CONFLICT");
+      if(!observed.has(record.evidence_id))add("registered_tool_evidence",record);
     }
   }
   for(const record of packet.registered_evidence||[]){
     if(!ids.includes(record?.evidence_id))throw new ContinuationError("RESEARCH_RECOVERY_EVIDENCE_NOT_ADMITTED");
     if(record?.status==="OK")assertToolResultIntegrity(record);
-    if(observed.has(record.evidence_id)&&record?.status==="OK"&&hash(observed.get(record.evidence_id))!==hash(record))throw new ContinuationError("RESEARCH_RECOVERY_EVIDENCE_CONFLICT");
+    if(observed.has(record.evidence_id)&&hash(observed.get(record.evidence_id))!==hash(record))throw new ContinuationError("RESEARCH_RECOVERY_EVIDENCE_CONFLICT");
     add("registered_evidence",record);
   }
   // Preserve the identity of retrieved primary sources separately from their
