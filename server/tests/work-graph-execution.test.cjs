@@ -255,3 +255,26 @@ test("unresolved pinned recovery keeps its original receipt and consumes only on
  assert.deepEqual(records.get("pending"),receipt);
  assert.deepEqual(result.map(r=>r.status),["DISPATCHED","RESULT","DEPENDENCY_PENDING"]);
 });
+
+test("labelled graph prefers the chain that unlocks downstream delivery, without changing legacy order",async()=>{
+ const graph=[task("isolated"),task("root"),task("middle",["root"]),task("final",["middle"])],calls=[];
+ const f=fixture(graph,async t=>{calls.push(t.task_id);return t.task_id;});
+ await executeWorkGraph({...f,concurrency:1,resourceFor:()=> "qwen38"});
+ assert.deepEqual(calls,["root","middle","isolated","final"]);
+ calls.length=0;
+ await executeWorkGraph({...fixture(graph,async t=>{calls.push(t.task_id);return t.task_id;}),concurrency:1});
+ assert.deepEqual(calls,["isolated","root","middle","final"]);
+});
+test("same-lane queued work cannot consume the slot needed by an imminent independent successor",async()=>{
+ const graph=[task("slow"),task("predecessor"),task("queued"),task("successor",["predecessor"])],starts=[],release=new Map();
+ const f=fixture(graph,async t=>{starts.push(t.task_id);await new Promise(r=>release.set(t.task_id,r));return t.task_id;});
+ const run=executeWorkGraph({...f,concurrency:3,resourceFor:t=>t.task_id==="predecessor"?"qwen38":t.task_id==="successor"?"deepseek4b":"mimo9b"});
+ const tick=()=>new Promise(r=>setImmediate(r));
+ for(let i=0;i<100&&starts.length<2;i++)await tick();
+ assert.deepEqual(starts,["predecessor","slow"]);assert.equal(release.has("queued"),false);
+ release.get("predecessor")();
+ for(let i=0;i<100&&starts.length<4;i++)await tick();
+ assert.deepEqual(starts,["predecessor","slow","successor","queued"]);
+ for(const r of release.values())r();
+ assert.ok((await run).every(x=>x.status==="RESULT"));
+});

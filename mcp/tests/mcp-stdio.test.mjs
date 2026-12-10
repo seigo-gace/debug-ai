@@ -21,6 +21,13 @@ async function createHealthServer() {
       res.end(JSON.stringify({ ok: true, source: 'mcp-stdio-test' }));
       return;
     }
+    if(req.method==='POST'&&req.url==='/v1/runs/resume'){
+      let raw='';for await(const chunk of req)raw+=chunk;
+      const body=JSON.parse(raw);requests.push({path:req.url,body});
+      const valid=body.runId==='run_original'&&body.recovery?.expected_generation===20&&body.recovery?.expected_step==='CODE_SCOUT'&&body.recovery?.failure_code==='PERSONAL_GRAPH_REVIEW_CONTEXT_RECOVERY';
+      res.writeHead(valid?202:409,{'content-type':'application/json'});
+      res.end(JSON.stringify(valid?{run_id:body.runId,state:'RUNNING'}:{error:'GRAPH_REVIEW_RECOVERY_STATE_MISMATCH'}));return;
+    }
     if (req.method === 'POST' && /^\/v1\/develop\/(start|lookup)$/.test(req.url)) {
       let raw = '';
       for await (const chunk of req) raw += chunk;
@@ -91,6 +98,18 @@ test('real stdio MCP handshake lists guarded tools and calls health', { timeout:
     const invalid = await client.callTool({ name:'debugai_develop', arguments:{operation:'start',request_id:'44444444-4444-4444-8444-444444444444',repo:'/workspace/debug-ai',request:'inspect',role:'not_a_role'} });
     assert.equal(invalid.isError, true);
     assert.equal(mock.requests.length, before+4);
+    const resume=listed.tools.find(tool=>tool.name==='debugai_resume');
+    assert.deepEqual(Object.keys(resume.inputSchema.properties).sort(),['recovery','run_id']);
+    assert.equal(resume.inputSchema.additionalProperties,false);
+    const recovery={expected_generation:20,expected_step:'CODE_SCOUT',failure_code:'PERSONAL_GRAPH_REVIEW_CONTEXT_RECOVERY'};
+    const oldCount=mock.requests.length;
+    const resumed=await client.callTool({name:'debugai_resume',arguments:{run_id:'run_original',recovery}});
+    assert.notEqual(resumed.isError,true);assert.equal(JSON.parse(resumed.content[0].text).result.run_id,'run_original');
+    assert.deepEqual(mock.requests.at(-1),{path:'/v1/runs/resume',body:{runId:'run_original',recovery}});
+    const stale=await client.callTool({name:'debugai_resume',arguments:{run_id:'run_original',recovery:{...recovery,expected_generation:19}}});
+    assert.equal(stale.isError,true);assert.equal(JSON.parse(stale.content[0].text).error,'GRAPH_REVIEW_RECOVERY_STATE_MISMATCH');
+    const malformed=await client.callTool({name:'debugai_resume',arguments:{run_id:'run_original',recovery:{...recovery,apply:true}}});
+    assert.equal(malformed.isError,true);assert.equal(mock.requests.length,oldCount+2);
     const health = await client.callTool({ name: 'debugai_health', arguments: {} });
     assert.notEqual(health.isError, true);
     const text = health.content.find((block) => block.type === 'text')?.text;
