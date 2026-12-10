@@ -89,3 +89,22 @@ test('proof repair still requires model when acquisition cannot satisfy symbol',
   assert.equal(out.status,'COMPLETE');
   assert.deepEqual(out.result.call_path,fixed.call_path);
 });
+test('proof receipts are append-only, exact-ID-bound and reusable after continuation restart',async()=>{
+  const {validateScoutProofExtension}=require('../control/scout-proof-acquire-port.js');
+  const partial=makeToolResult('source.read',{path:relPath,content:source.slice(0,400),sha256:sha,size:Buffer.byteLength(source,'utf8'),truncated:true,offset_chars:0,next_offset_chars:400,source_length_chars:source.length});
+  const observations=[{round:1,results:[{request:{tool:'source.read',arguments:{path:relPath}},result:partial}]}];
+  const ids=[partial.evidence_id],prompt={system:'Continue',user:JSON.stringify({task:{original_system:'Trace',original_user:JSON.stringify({task:'Trace bindModel'}),completed_tool_observations:observations,registered_tool_evidence:[]},registered_evidence:[]})};
+  const candidate={relevant_files:[relPath],call_path:[relPath+':bindModel'],excluded_files:[],unknowns:[],contract_mismatch:null,claims:[]};
+  const progress=beginScoutSourceProofRepair(prompt,ids,[],candidate);
+  const issues=scoutSourceIssues(candidate,observations);
+  const saved=await makeWorkflowStylePort(repo)({issues,observations});
+  assert.deepEqual(validateScoutProofExtension(observations,saved.observations),saved.evidence_ids);
+  let acquisitions=0,modelCalls=0;
+  const restored=makeScoutContinuationInvoke(async()=>{modelCalls++;throw Error('must not infer')},ids,[],async()=>{acquisitions++;throw Error('must not reread')},null,()=>JSON.parse(JSON.stringify(saved.observations)));
+  assert.deepEqual(await restored(prompt,{previousProgress:JSON.parse(JSON.stringify(progress))}),{status:'COMPLETE',result:candidate});
+  assert.equal(acquisitions,0);assert.equal(modelCalls,0);
+  const changed=structuredClone(saved.observations);changed[0].round=0;
+  assert.throws(()=>validateScoutProofExtension(observations,changed),/SCOUT_PROOF_OBSERVATION_BINDING_MISMATCH/);
+  const forged=async()=>({...saved,evidence_ids:[...saved.evidence_ids,'TRE_'+'f'.repeat(24)]});
+  await assert.rejects(invokeScoutProofAcquire({prompt,admittedIds:[...ids],records:[],issues,observations,port:forged}),/SCOUT_RECOVERY_EVIDENCE_NOT_ADMITTED/);
+});

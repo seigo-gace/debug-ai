@@ -3,7 +3,44 @@ const {readText}=require("./read-only-tool-runtime-base.js");
 const {assertToolResultIntegrity}=require("./read-only-tool-runtime.js");
 const {toolFingerprint,TOOL_OBSERVATION_MAX_EXCERPT_CHARS}=require("./tool-loop.js");
 
+const {stableStringify}=require("./evidence-registry.js");
 const SCOUT_PROOF_MAX_ACQUIRES=6;
+
+// Proof acquisition is append-only and can be reused after a work-item restart.
+// An acquisition port must never replace an earlier receipt or admit a new ID
+// that is not backed by an actual admitted tool result.
+function validateScoutProofExtension(base,extended){
+  const fail=()=>{throw Error("SCOUT_PROOF_OBSERVATION_BINDING_MISMATCH");};
+  if(!Array.isArray(base)||!Array.isArray(extended)||extended.length<base.length||
+     base.some((o,i)=>stableStringify(o)!==stableStringify(extended[i])))fail();
+  const hashes=new Map(),ids=[];
+  for(const o of base)for(const item of o.results||[]){
+    const r=item.result;
+    if(r?.tool==="source.read"&&r.status==="OK"){
+      assertToolResultIntegrity(r);
+      const prior=hashes.get(r.data.path);
+      if(prior!==undefined&&prior!==r.data.sha256)fail();
+      hashes.set(r.data.path,r.data.sha256);
+    }
+  }
+  let round=base.length?Math.max(...base.map(o=>Number(o.round)||0)):0;
+  for(const o of extended.slice(base.length)){
+    if(!Number.isSafeInteger(o?.round)||o.round<=round||!Array.isArray(o.results)||!o.results.length)fail();
+    round=o.round;
+    for(const item of o.results){
+      const r=item?.result;
+      if(!["source.read","source.search","symbol.lookup"].includes(r?.tool)||item.request?.tool!==r.tool)fail();
+      assertToolResultIntegrity(r);
+      if(r.tool==="source.read"){
+        const prior=hashes.get(r.data.path);
+        if(item.request.arguments?.path!==r.data.path||prior!==undefined&&prior!==r.data.sha256)fail();
+        hashes.set(r.data.path,r.data.sha256);
+      }
+      if(!ids.includes(r.evidence_id))ids.push(r.evidence_id);
+    }
+  }
+  return ids;
+}
 
 function seenToolFingerprints(observations){
   const seen=new Set();
@@ -19,7 +56,7 @@ function locateSymbolInFile(repo,relPath,symbol,{maxChunks=48}={}){
   for(let i=0;i<maxChunks;i++){
     let page;
     try{page=readText(repo,relPath,{maxChars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS,offsetChars:offset});}
-    catch{return binding;}
+    catch{return null;}
     binding={sha256:page.sha256,size:page.size,source_length_chars:page.source_length_chars};
     const local=page.content.indexOf(symbol);
     if(local>=0)return {...binding,offset_chars:offset+local};
@@ -57,7 +94,7 @@ async function runScoutProofAcquire({execute,repoPath,issues,observations,record
       return args;
     };
     const tryRead=async args=>{
-      if(!args)return null;
+      if(!args||acquired>=maxAcquires)return null;
       const result=await execute({tool:"source.read",arguments:args});
       assertToolResultIntegrity(result);
       seen.add(toolFingerprint("source.read",args));
@@ -70,7 +107,7 @@ async function runScoutProofAcquire({execute,repoPath,issues,observations,record
     };
     const located=locateSymbolInFile(repoPath,issue.path,issue.symbol);
     let readResult=await tryRead(located?scheduleRead(issue.path,located.offset_chars):null);
-    if(readResult&&issueStillOpen(nextObs,issue,records)&&located&&/\.(?:[cm]?[jt]sx?)$/i.test(issue.path)){
+    if(acquired<maxAcquires&&readResult&&issueStillOpen(nextObs,issue,records)&&located&&/\.(?:[cm]?[jt]sx?)$/i.test(issue.path)){
       const lookupArgs={path:issue.path,symbol:issue.symbol,mode:"definition",offset_chars:located.offset_chars,expected_sha256:located.sha256};
       const fp=toolFingerprint("symbol.lookup",lookupArgs);
       if(!seen.has(fp)){
@@ -92,7 +129,7 @@ async function runScoutProofAcquire({execute,repoPath,issues,observations,record
         }catch{/* bounded locator */}
       }
     }
-    if(!readResult||issueStillOpen(nextObs,issue,records)){
+    if(acquired<maxAcquires&&(!readResult||issueStillOpen(nextObs,issue,records))){
       const searchArgs={query:issue.symbol,limit:20,max_files:1000,all_matches:true};
       const searchFp=toolFingerprint("source.search",searchArgs);
       if(!seen.has(searchFp)){
@@ -103,8 +140,7 @@ async function runScoutProofAcquire({execute,repoPath,issues,observations,record
           nextObs=appendObservation(nextObs,{tool:"source.search",arguments:searchArgs,reason:"Locate call-path symbol before admitted source.read"},search);
           if(!evidence_ids.includes(search.evidence_id))evidence_ids.push(search.evidence_id);
           acquired++;
-          const hit=(Array.isArray(search.data)?search.data:[]).find(h=>h.path===issue.path&&Number.isSafeInteger(h.match_offset_chars)&&String(h.excerpt||"").includes(issue.symbol))
-            ??(Array.isArray(search.data)?search.data:[]).find(h=>Number.isSafeInteger(h.match_offset_chars)&&String(h.excerpt||"").includes(issue.symbol));
+          const hit=(Array.isArray(search.data)?search.data:[]).find(h=>h.path===issue.path&&Number.isSafeInteger(h.match_offset_chars)&&String(h.excerpt||"").includes(issue.symbol));
           if(hit)await tryRead(scheduleRead(issue.path,hit.match_offset_chars));
         }catch{/* bounded search */}
       }
@@ -113,4 +149,4 @@ async function runScoutProofAcquire({execute,repoPath,issues,observations,record
   return {observations:nextObs,acquired_spans:acquiredSpans,evidence_ids};
 }
 
-module.exports={runScoutProofAcquire,SCOUT_PROOF_MAX_ACQUIRES,locateSymbolInFile};
+module.exports={runScoutProofAcquire,validateScoutProofExtension,SCOUT_PROOF_MAX_ACQUIRES,locateSymbolInFile};

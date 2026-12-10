@@ -2,7 +2,7 @@
 const {continueRoleWorkItem}=require("../adapter.js");
 const {ContinuationError}=require("../continuation.js");
 const {isOutputLimit,isReviewContextLimit,scoutSourceIssues,visibleSourceData,TOOL_OBSERVATION_MAX_EXCERPT_CHARS}=require("../../tool-loop.js");
-const {SCOUT_PROOF_MAX_ACQUIRES}=require("../../scout-proof-acquire-port.js");
+const {SCOUT_PROOF_MAX_ACQUIRES,validateScoutProofExtension}=require("../../scout-proof-acquire-port.js");
 const {parseAndValidateRoleOutput}=require("../../role-output-validator.js");
 const {stableStringify}=require("../../evidence-registry.js");
 const {assertToolResultIntegrity}=require("../../read-only-tool-runtime.js");
@@ -128,22 +128,13 @@ async function invokeScoutProofAcquire({prompt,admittedIds,records,issues,observ
   if(typeof port!=="function")return null;
   const targets=scoutProofAcquireTargets(issues,observations,records);
   if(!targets.length)return null;
-  const beforeLen=observations.length;
   const acquired=await port({issues:targets,observations});
   if(!acquired||!Array.isArray(acquired.observations)||!Array.isArray(acquired.evidence_ids))throw new ContinuationError("SCOUT_RECOVERY_CHECKPOINT_INVALID");
-  if(acquired.observations.length<beforeLen)throw new ContinuationError("SCOUT_RECOVERY_CHECKPOINT_INVALID");
-  const returnedIds=new Set(acquired.evidence_ids.map(String).filter(Boolean));
-  for(let i=beforeLen;i<acquired.observations.length;i++){
-    const observation=acquired.observations[i];
-    for(const item of observation.results||[]){
-      const result=item.result;
-      if(result?.status==="OK"){
-        assertToolResultIntegrity(result);
-        if(!returnedIds.has(result.evidence_id))throw new ContinuationError("SCOUT_RECOVERY_EVIDENCE_NOT_ADMITTED");
-      }
-    }
-  }
-  for(const id of returnedIds)if(typeof id==="string"&&id&&!admittedIds.includes(id))admittedIds.push(id);
+  const verifiedIds=validateScoutProofExtension(observations,acquired.observations);
+  const returnedIds=new Set(acquired.evidence_ids);
+  if(returnedIds.size!==acquired.evidence_ids.length||verifiedIds.length!==returnedIds.size||
+     verifiedIds.some(id=>!returnedIds.has(id)))throw new ContinuationError("SCOUT_RECOVERY_EVIDENCE_NOT_ADMITTED");
+  for(const id of verifiedIds)if(!admittedIds.includes(id))admittedIds.push(id);
   const acquiredSpans=Array.isArray(acquired.acquired_spans)?acquired.acquired_spans:[];
   return {prompt:promptWithObservations(prompt,acquired.observations),observations:acquired.observations,acquired:acquiredSpans.length||returnedIds.size,acquired_spans:acquiredSpans};
 }
@@ -171,7 +162,7 @@ function beginScoutSourceProofRepair(prompt,ids,records,prior){
   if(!issues.length)throw new ContinuationError("SCOUT_RECOVERY_NO_PROOF_REPAIR");
   return {evidence_refs:ids,remaining_work:"Correct unsupported source claims against saved receipts",scout_recovery:{binding:scope.binding,cursor:scope.units.length,offset:0,findings:[],pending:[],synthesis:[],page_budget:SCOUT_INITIAL_PAGE_CHARS,proof_repair:{candidate,issues}}};
 }
-function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scoutProofAcquire=null,onProofSourceAcquired=null){
+function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scoutProofAcquire=null,onProofSourceAcquired=null,scoutProofRead=null){
   const admittedIds=[...ids];
   const admitId=id=>{if(typeof id==="string"&&id&&!admittedIds.includes(id))admittedIds.push(id);};
   return async(prompt,ctx)=>{
@@ -254,22 +245,40 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scout
     // Prefer the existing synthesis. Actual capacity/no-progress failure
     // falls back to a durable fold of saved findings, not source replay.
     const synthesis=state.synthesis.map(v=>canonical(v,admittedIds));
-    const proof=sourceProofRecords===null?null:proofScope(prompt,sourceProofRecords);
+    // Original work-item input and page cursor stay bound to the original
+    // evidence. The workflow-owned receipt stage adds only authenticated
+    // proof observations to the final proof view, not to the old cursor.
+    let proofPrompt=prompt,extendedProof=false;
+    if(sourceProofRecords!==null&&typeof scoutProofRead==="function"){
+      const original=JSON.parse(prompt.user).task.completed_tool_observations;
+      const extended=scoutProofRead();
+      const additions=validateScoutProofExtension(original,extended);
+      for(const id of additions)admitId(id);
+      extendedProof=extended.length>original.length;
+      if(extendedProof)proofPrompt=promptWithObservations(prompt,extended);
+    }
+    const proof=sourceProofRecords===null?null:proofScope(proofPrompt,sourceProofRecords);
     const finish=result=>{
       const issues=proof?proof.issues(result):[];
       return issues.length?progress({...state,proof_repair:{candidate:result,issues}},"Correct unsupported source claims against saved receipts"):{status:"COMPLETE",result};
     };
     if(state.proof_repair){
       if(!proof)throw new ContinuationError("SCOUT_RECOVERY_CHECKPOINT_INVALID");
-      let repairPrompt=prompt,repairProof=proof;
+      let repairPrompt=proofPrompt,repairProof=proof;
       const candidate=canonical(state.proof_repair.candidate,admittedIds);
       let issues=repairProof.issues(candidate);
-      if(!issues.length||stableStringify(issues)!==stableStringify(state.proof_repair.issues))throw new ContinuationError("SCOUT_RECOVERY_CHECKPOINT_INVALID");
+      const savedIssues=new Set((state.proof_repair.issues||[]).map(stableStringify));
+      // A receipt may have committed just before the prior model step stopped.
+      // Only a monotonic reduction proved by those saved receipts is valid.
+      if(!Array.isArray(state.proof_repair.issues)||
+         (stableStringify(issues)!==stableStringify(state.proof_repair.issues)&&
+          (!extendedProof||issues.length>=savedIssues.size||issues.some(x=>!savedIssues.has(stableStringify(x))))))
+        throw new ContinuationError("SCOUT_RECOVERY_CHECKPOINT_INVALID");
+      if(!issues.length)return {status:"COMPLETE",result:candidate};
       const acquisition=await invokeScoutProofAcquire({prompt:repairPrompt,admittedIds,records:sourceProofRecords,issues,observations:repairProof.observations,port:scoutProofAcquire});
       if(acquisition){
         if(typeof onProofSourceAcquired==="function")onProofSourceAcquired(acquisition.acquired);
         repairPrompt=acquisition.prompt;repairProof=proofScope(repairPrompt,sourceProofRecords);
-        scope=scoutRecoveryInput(repairPrompt,admittedIds,true)||scope;
         issues=repairProof.issues(candidate);
         state.proof_acquired_spans=unique([...(state.proof_acquired_spans||[]),...acquisition.acquired_spans]);
         if(!issues.length)return {status:"COMPLETE",result:candidate};
@@ -354,8 +363,8 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scout
   };
 }
 async function continueCodeScoutWorkItem(props){
-  const {scoutRecoveryEvidenceIds,scoutSourceProofRecords=null,scoutProofAcquire=null,...rest}=props;
+  const {scoutRecoveryEvidenceIds,scoutSourceProofRecords=null,scoutProofAcquire=null,scoutProofRead=null,...rest}=props;
   if(scoutRecoveryEvidenceIds===undefined)return continueRoleWorkItem({...rest,role:"code_scout"});
-  return continueRoleWorkItem({...rest,role:"code_scout",maxTotalSteps:null,maxProgressBytes:null,maxStepResponseBytes:null,invokeRole:makeScoutContinuationInvoke(rest.invokeRole,scoutRecoveryEvidenceIds,scoutSourceProofRecords,scoutProofAcquire,rest.onProofSourceAcquired??null)});
+  return continueRoleWorkItem({...rest,role:"code_scout",maxTotalSteps:null,maxProgressBytes:null,maxStepResponseBytes:null,invokeRole:makeScoutContinuationInvoke(rest.invokeRole,scoutRecoveryEvidenceIds,scoutSourceProofRecords,scoutProofAcquire,rest.onProofSourceAcquired??null,scoutProofRead)});
 }
 module.exports={continueCodeScoutWorkItem,makeScoutContinuationInvoke,beginScoutSourceProofRepair,scoutProofAcquireTargets,invokeScoutProofAcquire};

@@ -17,4 +17,8 @@ function evidencePromptView(records){
     return view;
   });
 }
-module.exports={validateEvidenceRecords,mergeBaseEvidenceWithRecords,evidencePromptView};
+function personalReviewerModelEvidenceIds(admitted,requested){
+  const selected=Array.isArray(requested)&&requested.every(id=>admitted.includes(id))?requested:admitted;
+  return [...new Set(selected.filter(id=>typeof id==="string"&&/^(?:EVI|TRE)_[a-f0-9]{24}$/.test(id)))];
+}
+module.exports={validateEvidenceRecords,mergeBaseEvidenceWithRecords,evidencePromptView,personalReviewerModelEvidenceIds};
