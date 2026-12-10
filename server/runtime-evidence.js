@@ -199,14 +199,37 @@ class RuntimeEvidenceStore {
       return leftTs !== rightTs ? rightTs - leftTs : right.localeCompare(left);
     });
     const out = [];
-    for (const filename of filenames) {
-      if (out.length >= boundedLimit) break;
-      const candidate = this._readManagedRecord(runId, filename);
-      if (candidate === null) continue;
-      if (allowed !== null && !allowed.has(candidate.record.type)) continue;
-      const record=scrub(candidate.record);
-      if(match!==null&&!match(record))continue;
-      out.push(record);
+    // Random record UUIDs are not a temporal ordering. Read the entire
+    // equal-millisecond bucket before applying the limit, and order events
+    // of the same invocation by their durable sequence, not by UUID.
+    // Independent invocation order remains unspecified within that tick.
+    for (let start=0;start<filenames.length&&out.length<boundedLimit;) {
+      let end=start+1;
+      const tick=this._parseTimestamp(filenames[start]);
+      while(end<filenames.length&&this._parseTimestamp(filenames[end])===tick)end++;
+      const bucket=[];
+      for(const filename of filenames.slice(start,end)){
+        const candidate=this._readManagedRecord(runId,filename);
+        if(candidate===null||allowed!==null&&!allowed.has(candidate.record.type))continue;
+        const record=scrub(candidate.record);
+        if(match!==null&&!match(record))continue;
+        bucket.push(record);
+      }
+      const groups=new Map();
+      for(const [index,record] of bucket.entries()){
+        const p=record.payload;
+        if(!["ai_invocation","tool_invocation"].includes(record.type)||
+           typeof p?.invocation_id!=="string"||!Number.isSafeInteger(p.event_sequence)||p.event_sequence<1)continue;
+        const key=record.type+":"+p.invocation_id;
+        if(!groups.has(key))groups.set(key,[]);
+        groups.get(key).push(index);
+      }
+      for(const slots of groups.values()){
+        const ordered=slots.map(i=>bucket[i]).sort((a,b)=>b.payload.event_sequence-a.payload.event_sequence);
+        slots.forEach((i,j)=>{bucket[i]=ordered[j];});
+      }
+      out.push(...bucket.slice(0,boundedLimit-out.length));
+      start=end;
     }
     return out;
   }
