@@ -129,3 +129,24 @@ test('saved independent Scout supplement is digest and snapshot bound, without r
   const wrongBytes=Buffer.from(JSON.stringify(wrong));
   assert.throws(()=>restoreSavedScoutProofSpans({...input,bytes:wrongBytes,sha256:crypto.createHash('sha256').update(wrongBytes).digest('hex')}),/SCOUT_SAVED_PROOF_BINDING_MISMATCH/);
 });
+
+test("wrong-file Scout symbol retains actual cross-file call and definition excerpts; LSP locators do not assert an edge",async()=>{
+ const a="const m=require('./b.js'); function entry(){return m.invokeDirect();}",b="function bindModel(){return 1;} exports.invokeDirect=()=>bindModel();";
+ const read=(path,content)=>makeToolResult("source.read",{path,content,sha256:crypto.createHash("sha256").update(content).digest("hex"),size:Buffer.byteLength(content),offset_chars:0,source_length_chars:content.length,next_offset_chars:null,truncated:false});
+ const ar=read("a.js",a),br=read("b.js",b);
+ const lsp=makeToolResult("symbol.lookup",{path:"b.js",symbol:"bindModel",mode:"references",source_sha256:br.data.sha256,source_offset_chars:b.indexOf("bindModel"),authority:"EXACT_SOURCE_LOCATION_NOT_CALL_EDGE",locations:[{path:"b.js",range:{start:{line:0,character:9},end:{line:0,character:18}}}]});
+ const observations=[{round:1,results:[ar,br,lsp].map(result=>({request:{tool:result.tool},result}))}];
+ const ids=[ar,br,lsp].map(r=>r.evidence_id),task={original_system:"Trace call",original_user:JSON.stringify({task:"Trace entry to bindModel"}),completed_tool_observations:observations,registered_tool_evidence:[]};
+ const candidate={relevant_files:["a.js","b.js"],call_path:["a.js:entry","a.js:bindModel"],excluded_files:[],unknowns:[],claims:[],contract_mismatch:null};
+ const prompt={system:"Continue",user:JSON.stringify({task,registered_evidence:[]})};
+ let calls=0;
+ const invoke=makeScoutContinuationInvoke(async p=>{
+  calls++;const input=JSON.parse(p.user);
+  assert.ok(input.unresolved_source_spans.some(s=>s.path==="a.js"&&s.content.includes("m.invokeDirect()")));
+  assert.ok(input.unresolved_source_spans.some(s=>s.path==="b.js"&&s.location_kind==="ALTERNATE_OBSERVED_SYMBOL_LOCATION"&&s.content.includes("()=>bindModel()")));
+  assert.equal(input.relationship_locators[0].authority,"SOURCE_NAVIGATION_ONLY_NOT_DYNAMIC_CALL_EDGE");
+  return {status:"COMPLETE",result:{relevant_files:[],call_path:["a.js:entry","b.js:invokeDirect","b.js:bindModel"],excluded_files:[],unknowns:[],claims:[],contract_mismatch:null}};
+ },ids,[]);
+ const out=await invoke(prompt,{previousProgress:beginScoutSourceProofRepair(prompt,ids,[],candidate)});
+ assert.equal(calls,1);assert.equal(out.status,"COMPLETE");assert.deepEqual(out.result.call_path,["a.js:entry","b.js:invokeDirect","b.js:bindModel"]);
+});

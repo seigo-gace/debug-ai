@@ -1,6 +1,7 @@
 "use strict";
 const {readText}=require("./read-only-tool-runtime-base.js");
 const {createHash}=require("node:crypto");
+const {exactSymbolAt}=require("../adapters/typescript-lsp.js");
 const {assertToolResultIntegrity}=require("./read-only-tool-runtime.js");
 const {toolFingerprint,TOOL_OBSERVATION_MAX_EXCERPT_CHARS}=require("./tool-loop.js");
 
@@ -149,6 +150,42 @@ async function runScoutProofAcquire({execute,repoPath,issues,observations,record
             }
           }
         }catch{/* bounded locator */}
+      }
+    }
+    // A symbol assigned to the wrong file cannot be proved by reading that
+    // file again. Reuse actual saved occurrences in already-inspected files.
+    // Resolve precise positions with the existing LSP, not a lexical guess.
+    // Definition/reference receipts are navigation observations, not proof
+    // that a dynamic call necessarily executes or resolves to that target.
+    if(!located&&acquired<maxAcquires){
+      const alternatives=[];
+      for(const o of nextObs)for(const item of o.results||[]){
+        const r=item.result,d=r?.data;
+        if(r?.tool!=="source.read"||r.status!=="OK"||d?.path===issue.path||typeof d?.content!=="string"||!Number.isSafeInteger(d.offset_chars)||! /^[a-f0-9]{64}$/.test(d.sha256||"")||! /\.(?:[cm]?[jt]sx?)$/i.test(d.path))continue;
+        assertToolResultIntegrity(r);
+        const i=d.content.indexOf(issue.symbol);
+        if(i>=0&&exactSymbolAt(d.content,issue.symbol,i))
+          alternatives.push({path:d.path,symbol:issue.symbol,offset_chars:d.offset_chars+i,expected_sha256:d.sha256});
+      }
+      const seenLocations=new Set();
+      for(const location of alternatives){
+        const key=location.path+":"+location.offset_chars;
+        if(seenLocations.has(key))continue;
+        seenLocations.add(key);
+        for(const mode of ["definition","references"]){
+          if(acquired>=maxAcquires)break;
+          const args={...location,mode},fp=toolFingerprint("symbol.lookup",args);
+          if(seen.has(fp))continue;
+          try{
+            const lookup=await execute({tool:"symbol.lookup",arguments:args});
+            assertToolResultIntegrity(lookup);
+            if(lookup.data?.source_sha256!==location.expected_sha256||lookup.data?.source_offset_chars!==location.offset_chars)throw Error("SCOUT_PROOF_LSP_SOURCE_BINDING_MISMATCH");
+            nextObs=appendObservation(nextObs,{tool:"symbol.lookup",arguments:args,reason:"Resolve existing cross-file symbol occurrence without inventing a call edge"},lookup);
+            seen.add(fp);if(!evidence_ids.includes(lookup.evidence_id))evidence_ids.push(lookup.evidence_id);
+            acquired++;
+          }catch{/* unavailable or unbound locator cannot establish a relationship */}
+        }
+        if(acquired>=maxAcquires)break;
       }
     }
     if(acquired<maxAcquires&&(!readResult||issueStillOpen(nextObs,issue,records))){
