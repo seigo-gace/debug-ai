@@ -861,7 +861,7 @@ test("R2 factors common observation metadata without dropping any selected sourc
  let observed;const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace}),evidenceSearch:{search:async x=>{observed=x;return [{source_ref:"official",excerpt:"observed"}];}}});
  const conditions=[{class:"CORE",field:"text",operator:"CONTAINS",expected_value:"version"}];
  let calls=0;const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(role,opts)=>{calls++;if(calls===1){assert.equal(opts.outputEnvelope,require("../control/invocation-compiler.js").SCOUT_ACQUIRE_ENVELOPE);assert.match(opts.system,/EXTERNAL_QUALITY_GAP/);return {content:JSON.stringify({tool_requests:[{tool:"authority.search",arguments:{query:"official version",topics:["original request"],conditions},reason:"verify missing version"}]})};}return {content:JSON.stringify({research_status:"INSUFFICIENT_EVIDENCE",answer:"UNKNOWN",evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null})};}};
- const out=await runRoleWithReadOnlyTools({aiCore,role:"researcher",user:JSON.stringify({task:"Research official version",evidence_gap:true,official_quality_diagnostic:{status:"REJECTED_INITIAL_QUALITY",score_bp:6475}}),toolRuntime:runtime,strictEvidenceRefs:true});
+ const out=await runRoleWithReadOnlyTools({aiCore,role:"researcher",user:JSON.stringify({task:"Research official version",evidence_gap:true,official_search:{admitted:false,diagnostic_kind:"QUALITY_REJECTED",meaning:"No admissible external search result."}}),toolRuntime:runtime,strictEvidenceRefs:true});
  assert.equal(calls,2);assert.equal(out.tool_loop.total_calls,1);assert.deepEqual(observed.conditions,conditions);assert.equal(out.validated_output.research_status,"INSUFFICIENT_EVIDENCE");
  }finally{f.cleanup();}
  });
@@ -871,7 +871,7 @@ test("R2 factors common observation metadata without dropping any selected sourc
  let observed;const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace}),evidenceSearch:{search:async x=>{observed=x;return [{source_ref:"official",excerpt:"observed"}];}}});
  const conditions=[{class:"CORE",field:"text",operator:"CONTAINS",expected_value:"version"}];
  let calls=0;const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(role,opts)=>{calls++;if(calls===1){assert.equal(opts.outputEnvelope,require("../control/invocation-compiler.js").SCOUT_ACQUIRE_ENVELOPE);assert.match(opts.system,/EXTERNAL_QUALITY_GAP/);return {content:JSON.stringify({tool_requests:[{tool:"authority.search",arguments:{query:"official version",topics:["original request"],conditions},reason:"verify missing version"}]})};}return {content:JSON.stringify({research_status:"INSUFFICIENT_EVIDENCE",answer:"UNKNOWN",evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null})};}};
- const out=await runRoleWithReadOnlyTools({aiCore,role:"researcher",user:JSON.stringify({task:"Research official version",evidence_gap:true,official_quality_diagnostic:{status:"REJECTED_BLOCKING",blocking_reasons:["NO_EVIDENCE_CANDIDATE"],score_bp:1750}}),toolRuntime:runtime,strictEvidenceRefs:true});
+ const out=await runRoleWithReadOnlyTools({aiCore,role:"researcher",user:JSON.stringify({task:"Research official version",evidence_gap:true,official_search:{admitted:false,diagnostic_kind:"QUALITY_REJECTED",meaning:"No admissible external search result."}}),toolRuntime:runtime,strictEvidenceRefs:true});
  assert.equal(calls,2);assert.equal(out.tool_loop.total_calls,1);assert.deepEqual(observed.conditions,conditions);assert.equal(out.validated_output.research_status,"INSUFFICIENT_EVIDENCE");
  }finally{f.cleanup();}
  });
@@ -1049,12 +1049,12 @@ test("personal researcher uses provider default compilation for empty optional s
 
 test("external discovery acquisition keeps original requirement and diagnostic but restores full evidence for synthesis",async()=>{
  const f=fixture();try{
- const raw={task:"Verify official version, exact quotation and counter evidence",evidence_gap:true,evidence_status:"REJECTED",official_quality_diagnostic:{status:"REJECTED_BLOCKING",blocking_reasons:["NO_EVIDENCE_CANDIDATE"]},localEvidence:[{content:"x".repeat(12000)}]};
+ const raw={task:"Verify official version, exact quotation and counter evidence",evidence_gap:true,evidence_status:"REJECTED",official_search:{admitted:false,diagnostic_kind:"QUALITY_REJECTED",meaning:"No admissible external search result."},localEvidence:[{content:"x".repeat(12000)}]};
  const inputs=[];
  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace}),evidenceSearch:{search:async()=>[{source_ref:"official",excerpt:"observed"}]}});
  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(role,opts)=>{
   inputs.push(opts.user);
-  if(inputs.length===1){const a=JSON.parse(opts.user);assert.equal(a.task,raw.task);assert.deepEqual(a.official_quality_diagnostic,raw.official_quality_diagnostic);assert.equal(a.phase,"AUTHORITY_ACQUISITION_ONLY");assert.equal(Object.hasOwn(a,"localEvidence"),false);
+  if(inputs.length===1){const a=JSON.parse(opts.user);assert.equal(a.task,raw.task);assert.deepEqual(a.official_search,raw.official_search);assert.equal(a.phase,"AUTHORITY_ACQUISITION_ONLY");assert.equal(Object.hasOwn(a,"localEvidence"),false);
     return {content:JSON.stringify({tool_requests:[{tool:"authority.search",arguments:{query:"official version",topics:[raw.task]},reason:"missing original"}]})};}
   assert.ok(opts.user.includes("x".repeat(12000)));
   return {content:JSON.stringify({research_status:"INSUFFICIENT_EVIDENCE",answer:"UNKNOWN",bound_version:null,contradictions:[],evidence_refs:[],rejected_source_refs:[]})};

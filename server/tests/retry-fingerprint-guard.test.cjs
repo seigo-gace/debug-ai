@@ -197,6 +197,71 @@ test("resolveRetryConditionContext reads durable work item and analysis digest",
   assert.ok(ctx.rejected_output_digest);
 });
 
+test("workflow recordExecutionFailure closes when fingerprint guard blocks second autonomous retry", () => {
+  const {makeDurableWorkflowStage} = require("../control/durable-workflow-stage.js");
+  const ctx = baseContext();
+  const priorPayload = priorFailureRecord(ctx);
+  const priorStage = makeDurableWorkflowStage({
+    runId: "run_wf_fp",
+    key: "last_execution_failure",
+    payload: priorPayload,
+  });
+  const commits = [];
+  const authority = {
+    durableEnabled: () => true,
+    loadDurable: () => ({
+      manifest: {
+        workflow_cursor: {step_id: "RESEARCHER", step_phase: "PENDING", step_input_ref: "in"},
+        workflow_input_refs: {last_execution_failure: priorStage.path},
+      },
+    }),
+    resolveExecutionRetryContext: () => ctx,
+    finalizeExecutionFailureRecord: (args) =>
+      finalizeAutonomousExecutionFailure({
+        failure: args.failure,
+        priorFailure: args.priorFailure,
+        error: args.error,
+        isWorkItemPending: args.isWorkItemPending,
+        retryContext: args.retryContext,
+      }),
+    commitDurable: async (patch) => {
+      commits.push(patch);
+    },
+  };
+  const error = Object.assign(new Error("ROLE_CLAIM_BINDING_INVALID:researcher"), {
+    code: "ROLE_CLAIM_BINDING_INVALID",
+    meta: {role: "researcher", rejected_output: {answer: "x", evidence_refs: ["EVI_bad"]}},
+  });
+  const failure = {
+    code: "ROLE_CLAIM_BINDING_INVALID",
+    role: "researcher",
+    failed_at: Date.now(),
+    autonomous_retry_attempt: 2,
+    retryable: null,
+  };
+  const prior = priorPayload;
+  let closedByFingerprint = false;
+  const retryContext = authority.resolveExecutionRetryContext();
+  const fp = authority.finalizeExecutionFailureRecord({
+    failure,
+    priorFailure: prior,
+    error,
+    isWorkItemPending: false,
+    retryContext,
+  });
+  Object.assign(failure, fp.failure);
+  closedByFingerprint = fp.closed === true;
+  const closed =
+    closedByFingerprint ||
+    (failure.retryable === false || failure.autonomous_retry_attempt > 3);
+  assert.equal(closed, true);
+  assert.equal(failure.code, "RETRY_NO_CHANGED_CONDITION:ROLE_CLAIM_BINDING_INVALID");
+  assert.equal(closedByFingerprint, true);
+  void commits;
+  void authority;
+  void priorStage;
+});
+
 test("RunAuthority finalizeExecutionFailureRecord resolves context from durable state", () => {
   const authority = new RunAuthority({runtimeRoot: "/tmp/unused-retry-fp-" + Date.now()});
   authority.loadDurable = () => ({

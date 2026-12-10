@@ -219,7 +219,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
   const planner=aiCore.planning_model??"qwen35";
   if(planner!=="qwen35"&&planner!==PERSONAL_PLANNER)fail("COMMAND_PLANNER_INVALID");
   function status(){return {schema:VERSION,configured_models:(planner==="qwen35"?MODELS:[planner]).filter(x=>configured().has(x)),external_qualification_enabled:allowExternalQualification,execution_authority:"NONE",quality_status:"NOT_VERIFIED"};}
-  async function evaluate({packet,mode,deadlineAt,maxTokensByModel,signal=null,planningSelection=false,planningDeliverable=false}={}){
+  async function evaluate({packet,mode,deadlineAt,maxTokensByModel,signal=null,planningSelection=false,planningDeliverable=false,commandModel=null}={}){
     const input=makePacket(packet);
     if(typeof planningSelection!=="boolean"||(planningSelection&&(planner!==PERSONAL_PLANNER||standalone||input.data_class!=="LOCAL_ONLY"||!planningCapability(input.instruction))))fail("PERSONAL_PLANNING_SELECTION_NOT_ADMITTED");
     const deliverableCapability=planningDeliverable?planningCapability(input.instruction):null;
@@ -277,7 +277,8 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
         return null;
       }
     }
-    const required=mode==="QWEN_ONLY"?[planner]:mode==="DEEPSEEK_ONLY"?["deepseek"]:mode==="COOPERATIVE"?MODELS:[];
+    const localPlanner=(typeof commandModel==="string"&&allowedBudgetModel(commandModel)&&configured().has(commandModel))?commandModel:planner;
+    const required=mode==="QWEN_ONLY"?[localPlanner]:mode==="DEEPSEEK_ONLY"?["deepseek"]:mode==="COOPERATIVE"?MODELS:[];
     // Explicit comparisons require their declared models; do not silently
     // execute one half of a cooperative run or incur unnecessary provider fees.
     for(const model of required){
@@ -287,7 +288,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
       const teacher=await invoke("deepseek");
       return teacher?result("CANDIDATE_ONLY",teacher):result("BLOCKED",null,calls.at(-1)?.error_code);
     }
-    let student=await invoke(planner);
+    let student=await invoke(localPlanner);
     // Repair a rejected local structured plan using the same input and deadline.
     // Never relax validation or dispatch an external teacher on a failed plan.
     const failed=calls.at(-1);
