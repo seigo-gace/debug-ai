@@ -1121,7 +1121,7 @@ test("deterministic invocation envelope failure is blocked at the first failure,
  await assert.rejects(wf.resumeAnalysis({runId:accepted.run_id}),/RUN_NOT_RECOVERABLE:BLOCKED/);
 });
 
-for(const {redFirst,dispute,reviewFirst=false} of [{redFirst:false,dispute:false},{redFirst:true,dispute:false},{redFirst:true,dispute:true},{redFirst:false,dispute:false,reviewFirst:true}])test("compound graph connects source and external research, reviewed design, reviewed plan, candidate and shared Sandbox receipts; repair="+redFirst+"; dispute="+dispute+"; final review repair="+reviewFirst,async t=>{
+for(const {redFirst,dispute,reviewFirst=false,viaApi=false} of [{redFirst:false,dispute:false},{redFirst:true,dispute:false},{redFirst:true,dispute:true},{redFirst:false,dispute:false,reviewFirst:true},{redFirst:true,dispute:true,viaApi:true}])test("compound graph connects source and external research, reviewed design, reviewed plan, candidate and shared Sandbox receipts; repair="+redFirst+"; dispute="+dispute+"; final review repair="+reviewFirst+"; HTTP ingress="+viaApi,async t=>{
  const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto");
  const {PLANNING_DELIVERABLE_FIELDS}=require("../command-module/index.js");
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-compound-graph-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
@@ -1129,7 +1129,7 @@ for(const {redFirst,dispute,reviewFirst=false} of [{redFirst:false,dispute:false
  const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
  const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})}),patchService=new PatchService({runtimeRoot,repoPolicy:policy});
  const rawRequest="Read a.js, research CommonJS export contract, produce design and development plan for b.js exporting 43, independently review each, create and test candidate without applying. Use exactly one export assignment.";
- const calls=[],candidateChecks=[],fixtureErrors=[];let reads=0,searches=0;
+ const calls=[],candidateChecks=[],fixtureErrors=[];let reads=0,searches=0,plannerCalls=0;
  const external={title:"CommonJS modules",url:"https://nodejs.org/api/modules.html",authority:"REGISTERED_PUBLIC_KB",excerpt:"module.exports defines the exported value.",source_ref:"fixture-node-modules",version:"v22",canonical_record_id:"fixture-node-v22"};
  const evidenceSearch={collect:async()=>{searches++;return {official:[external],evidence_gap:false,request_id:"fixture-external",missing_conditions:[],collection:{status:"COLLECTED",result_limit_reached:false,assessment:{conditions:[]}}};}};
  // Model transport is a fixture; all workflow, evidence records, dependency
@@ -1137,6 +1137,7 @@ for(const {redFirst,dispute,reviewFirst=false} of [{redFirst:false,dispute:false
  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),
   callCommandModel:async(model,opts)=>{
    const p=JSON.parse(opts.user).task;
+   if(viaApi&&p.case_id.startsWith("chat_dev_")){assert.equal(model,"deepseek4b");assert.equal(p.instruction,rawRequest);assert.ok(p.evidence.some(e=>e.evidence_id==="repo_planning_scope"));plannerCalls++;return {content:JSON.stringify(plan)};}
    if(p.case_id.startsWith("consult_")){const arbitration=p.case_id.endsWith("_arbitrate");assert.equal(model,arbitration?"dasd4b":"deepseek4b");calls.push(arbitration?"arbitrate":"consult_select");const role=arbitration?"diagnoser":"researcher";return {content:JSON.stringify({disposition:"PLAN",expected_decision:"Bound advisory result",action_plan:["Check actual failed export"],model_selection:{roles:[role],policy:"read only",work_graph:[{task_id:"consult",kind:arbitration?"diagnosis":"research",role,paths:[],depends_on:[],deliverable:"Check failing export evidence",verification:"Actual failed check",acceptance_ids:["export"]}]},tool_selection:"existing evidence",correction:"preserve original",verification:"registered evidence",completion_criteria:"advisory result",evidence_refs:[p.evidence[0].evidence_id],unknowns:[]})};}
    assert.equal(model,"deepseek4b");const cap=JSON.parse(p.instruction).capability;
    calls.push(cap);
@@ -1205,7 +1206,20 @@ for(const {redFirst,dispute,reviewFirst=false} of [{redFirst:false,dispute:false
  const graph=[node("source","research","code_scout",["a.js"]),node("external","research","researcher"),node("design","design","researcher",[],["source","external"]),node("design_review","review","local_reviewer",[],["design"]),node("planning","planning","researcher",[],["design_review"]),node("planning_review","review","local_reviewer",[],["planning"]),node("candidate","candidate","patch_engineer",["b.js"],["planning_review"]),node("verify_a","verification","tool",[],["candidate"]),node("verify_b","verification","tool",[],["candidate"]),node("candidate_review","review","local_reviewer",[],["verify_a","verify_b"])];
  const plan={disposition:"PLAN",expected_decision:"Reviewed compound development",action_plan:graph.map(t=>t.deliverable),model_selection:{roles:["code_scout","researcher","patch_engineer","local_reviewer"],policy:"candidate only",work_graph:graph},tool_selection:"existing source, evidence and Sandbox",correction:"candidate only",verification:"actual checks and independent reviews",completion_criteria:rawRequest,evidence_refs:[],unknowns:[]};
  const input={repo,rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},opts={chatOrigin:{chat_id:randomUUID(),turn_id:randomUUID()},commandMode:"QWEN_ONLY",commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:null,candidate:plan,graph_execution:"DEVELOPMENT_V1"}};
- const accepted=await w.startAnalysis(input,opts);
+ let accepted,apiLookup=null,apiStart=null;
+ if(viaApi){
+  const {createPersonalDevelopmentApi}=require("../personal-development-api.js"),{createServer}=require("../http.js"),{once}=require("node:events");
+  const api=createPersonalDevelopmentApi({aiCore,workflow:w,repoPolicy:policy,authority});
+  const server=createServer({workflow:w,personalDevelopmentApi:api});server.listen(0,"127.0.0.1");await once(server,"listening");t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const payload={request_id:opts.chatOrigin.chat_id,repo,request:rawRequest},url="http://127.0.0.1:"+server.address().port;
+  const post=async(route,body=payload)=>{const response=await fetch(url+"/v1/develop/"+route,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});return {http:response.status,receipt:await response.json()};};
+  apiLookup=async()=>{const out=await post("lookup");assert.equal(out.http,200);return out.receipt;};
+  apiStart=async()=>{const out=await post("start");assert.equal(out.http,202);return out.receipt;};
+  const first=await apiStart();assert.equal(first.state,"PLANNING");await apiStart();
+  for(let i=0;i<600;i++){accepted=await apiLookup();if(accepted.run_id||accepted.state==="PLANNING_FAILED_OR_UNCERTAIN")break;await new Promise(r=>setTimeout(r,10));}
+  assert.ok(accepted?.run_id,JSON.stringify(accepted));
+  const conflict=await post("start",{...payload,request:rawRequest+" changed"});assert.equal(conflict.http,409);
+ }else accepted=await w.startAnalysis(input,opts);
  for(let i=0;i<600;i++){const st=w.status(accepted.run_id);if(["DONE","BLOCKED","FAILED"].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
  const st=w.status(accepted.run_id),result=st.development_graph;
  assert.equal(st.durable.job_status,"DONE",JSON.stringify(st.durable));
@@ -1221,6 +1235,8 @@ for(const {redFirst,dispute,reviewFirst=false} of [{redFirst:false,dispute:false
  if(redFirst||reviewFirst){const v=result.graph_results.find(r=>r.task_id==="verify_a").result;assert.equal(v.diagnosis_outcome.state,"REVIEWED_CANDIDATE_DIAGNOSIS");if(dispute){assert.equal(v.diagnosis_outcome.feedback.consultation.state,"ARBITRATED");assert.equal(v.diagnosis_outcome.feedback.accepted,true);}assert.equal(v.refix_history.length,1);assert.notEqual(v.candidate_id,v.initial_candidate_id);}
  assert.equal(searches,1);assert.equal(candidateChecks.length,redFirst||reviewFirst?2:1);
  assert.equal(fs.existsSync(path.join(repo,"b.js")),false);
- assert.equal((await w.startAnalysis(input,opts)).run_id,accepted.run_id);
+ if(viaApi){
+  const receipt=await apiLookup();assert.equal(receipt.run_id,accepted.run_id);assert.equal(receipt.execution_finished,true);assert.equal(receipt.complete,false);assert.equal(receipt.followup_required,true);assert.equal(receipt.state,"CANDIDATE_TESTS_AND_REVIEW_OBSERVED");assert.deepEqual(receipt.run_status.development_graph,result);assert.equal((await apiStart()).run_id,accepted.run_id);assert.equal(plannerCalls,1);
+ }else assert.equal((await w.startAnalysis(input,opts)).run_id,accepted.run_id);
  assert.equal(candidateChecks.length,redFirst||reviewFirst?2:1);assert.equal(searches,1);
 });
