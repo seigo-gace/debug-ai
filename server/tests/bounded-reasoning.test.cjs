@@ -101,3 +101,14 @@ test("qwen chat path remains single completion",async()=>{
   assert.equal(bodies.length,1);
   assert.equal(bodies[0].stream,false);
 });
+test("phase-1 stream requests usage so reasoning tokens are measured; command path is deterministic",async()=>{
+  const {runBoundedReasoningCompletion}=require("../adapters/bounded-reasoning.js");
+  const modelId="/models/DASD-4B-Thinking.Q4_K_M.gguf";let body;
+  const sse=[{model:modelId,choices:[{delta:{reasoning_content:"think"}}]},{model:modelId,choices:[{delta:{content:"answer"},finish_reason:"stop"}]},{model:modelId,choices:[],usage:{prompt_tokens:5,completion_tokens:7,total_tokens:12}}].map(x=>"data: "+JSON.stringify(x)+"\n\n").join("")+"data: [DONE]\n\n";
+  const fetchImpl=async(_u,o)=>{body=JSON.parse(o.body);return new Response(sse,{status:200,headers:{"content-type":"text/event-stream"}});};
+  const out=await runBoundedReasoningCompletion({model:"dasd4b",spec:{origin:"http://x"},messages:[{role:"user",content:"q"}],budgets:{reasoning_budget_tokens:100,answer_budget_tokens:50,prefill_reasoning_max_chars:1000},fetchImpl,req:{},headers:{},modelId,expectedBinding:null,temperature:0}).catch(e=>({error:e.code||e.message}));
+  assert.deepEqual(body.stream_options,{include_usage:true});
+  assert.equal(body.temperature,0);
+  assert.equal(out.error,undefined);
+  assert.equal(out.bounded_reasoning?.phases?.[0]?.reasoning_tokens??out.telemetry?.phases?.[0]?.reasoning_tokens,7);
+});

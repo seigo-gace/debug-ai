@@ -103,7 +103,8 @@ async function runBoundedReasoningCompletion({
   expectedBinding,
   onDelta=null,
   streamPhaseOne=true,
-  responseFormat=null
+  responseFormat=null,
+  temperature=0.2
 }){
   const started=performance.now();
   const telemetry={phases:[],reasoning_char_length:0,reasoning_digest:null};
@@ -112,8 +113,9 @@ async function runBoundedReasoningCompletion({
     model:modelId,
     messages,
     max_tokens:budgets.reasoning_budget_tokens,
-    temperature:0.2,
+    temperature,
     stream:streamPhaseOne,
+    ...(streamPhaseOne?{stream_options:{include_usage:true}}:{}),
     chat_template_kwargs:{enable_thinking:false},
     ...(responseFormat?{response_format:responseFormat}:{})
   };
@@ -125,7 +127,7 @@ async function runBoundedReasoningCompletion({
   const phaseOneStarted=performance.now();
   let phaseOne;
   if(streamPhaseOne){
-    phaseOne=await readReasoningPhaseOneStream(phaseOneResponse,modelId,onDelta);
+    phaseOne=await readReasoningPhaseOneStream(phaseOneResponse,modelId,onDelta,{includeMetrics:true});
   }else{
     const envelope=await readJson(phaseOneResponse,2*1024*1024);
     const choice=envelope.choices?.[0];
@@ -169,7 +171,7 @@ async function runBoundedReasoningCompletion({
     model:modelId,
     messages:phaseTwoMessages,
     max_tokens:budgets.answer_budget_tokens,
-    temperature:0.2,
+    temperature,
     stream:false,
     chat_template_kwargs:{enable_thinking:false},
     ...(responseFormat?{response_format:responseFormat}:{})
@@ -254,10 +256,11 @@ async function executeBoundedReasoningForCommand({model,spec,options,fetchImpl,a
     req,
     headers,
     modelId:spec.model_id,
-    expectedBinding:null,
+    expectedBinding:options.expectedWeightBinding??null,
     onDelta:null,
     streamPhaseOne:true,
-    responseFormat
+    responseFormat,
+    temperature:0
   });
 }
 
