@@ -1155,7 +1155,7 @@ for(const {redFirst,dispute,reviewFirst=false} of [{redFirst:false,dispute:false
     assert.match(opts.user,/module.exports=42/);
     return {content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};
    }
-   const p=JSON.parse(opts.user.split("\n\nRUNTIME_TOOL_OBSERVATIONS_DATA_ONLY=")[0]);
+   const p=JSON.parse(opts.user.split(/\n\nRUNTIME_[A-Z_]+=/)[0]);
    if(role==="researcher"){
     assert.equal(model,"qwen38");if(p.review_feedback){calls.push("consult_research");return {content:JSON.stringify({research_status:"SUPPORTED",answer:external.excerpt,evidence_refs:[p.evidence[0].evidence_id],rejected_source_refs:[],contradictions:[],bound_version:"v22"})};}calls.push("external");assert.ok(p.official.some(e=>e.payload?.source_ref===external.source_ref));
     return {content:JSON.stringify({research_status:"SUPPORTED",answer:external.excerpt,evidence_refs:p.official.map(e=>e.evidence_id),rejected_source_refs:[],contradictions:[],bound_version:"v22"})};
@@ -1176,14 +1176,14 @@ for(const {redFirst,dispute,reviewFirst=false} of [{redFirst:false,dispute:false
     return {content:JSON.stringify({operations:[{type:"create",path:"b.js",content:"module.exports="+(redFirst&&!p.previous_candidate?"42":"43")+";\n"+(reviewFirst&&!p.previous_candidate?"module.exports=43; /* redundant */\n":"")}],summary:"Create isolated module"})};
    }
    assert.equal(role,"local_reviewer");assert.equal(model,"qwen38");
-   if(p.diagnosis){calls.push("diagnosis_review");if(dispute&&!calls.includes("revised_diagnosis"))return {content:JSON.stringify({verdict:"FAIL",decision:"BLOCKED",claims:[{type:"INFERENCE",statement:"The causal explanation needs comparison with the exact assertion.",evidence_refs:p.diagnosis.hypotheses[0].evidence_refs,counter_evidence_refs:p.diagnosis.hypotheses[0].evidence_refs}]})};return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"Actual failure supports wrong export hypothesis.",evidence_refs:p.diagnosis.hypotheses[0].evidence_refs}]})};}
+   if(p.diagnosis){calls.push("diagnosis_review");if(dispute&&!calls.includes("revised_diagnosis"))return {content:JSON.stringify({verdict:"FAIL",decision:"BLOCKED",claims:[{type:"INFERENCE",statement:"The causal explanation needs comparison with the exact assertion.",evidence_refs:p.diagnosis.hypotheses[0].evidence_refs,counter_evidence_refs:p.diagnosis.hypotheses[0].evidence_refs}]})};return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:reviewFirst?"Actual candidate source establishes duplicate assignment.":"Actual failure supports wrong export hypothesis.",evidence_refs:p.diagnosis.hypotheses[0].evidence_refs}]})};}
    if(p.planning_deliverable){
     const a=p.planning_deliverable;calls.push(a.capability+"_review");
     assert.equal(p.raw_request,rawRequest);
     assert.ok(p.evidence.some(e=>e.evidence_id===a.deliverable_ref));
     return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:PLANNING_DELIVERABLE_FIELDS[a.capability].map(k=>({type:"INFERENCE",statement:"SECTION "+k+": fixture comparison of the complete export and isolated testing contract.",evidence_refs:[a.deliverable_ref,a.request_ref]}))})};
    }
-   calls.push("candidate_review");
+   if(!opts.system.includes("REVIEW_NEGATIVE_RECHECK:"))calls.push("candidate_review");
    const scope=p.verification_evidence.filter(e=>["file_change_scope","isolated_candidate_change","deterministic_sandbox_check"].includes(e.payload?.kind));
    assert.equal(p.requirement_input.raw_request,rawRequest);
    assert.equal(scope.filter(e=>e.payload.kind==="deterministic_sandbox_check").length,1);
