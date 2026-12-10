@@ -108,3 +108,24 @@ test('proof receipts are append-only, exact-ID-bound and reusable after continua
   const forged=async()=>({...saved,evidence_ids:[...saved.evidence_ids,'TRE_'+'f'.repeat(24)]});
   await assert.rejects(invokeScoutProofAcquire({prompt,admittedIds:[...ids],records:[],issues,observations,port:forged}),/SCOUT_RECOVERY_EVIDENCE_NOT_ADMITTED/);
 });
+
+test('saved independent Scout supplement is digest and snapshot bound, without repeating source acquisition',()=>{
+  const {restoreSavedScoutProofSpans}=require('../control/scout-proof-acquire-port.js');
+  const {readText}=require('../control/read-only-tool-runtime-base.js');
+  const partial=makeToolResult('source.read',readText(repo,relPath,{maxChars:400,offsetChars:0}));
+  const span=makeToolResult('source.read',readText(repo,relPath,{maxChars:200,offsetChars:source.indexOf('function bindModel')}));
+  const original=[{round:1,results:[{request:{tool:'source.read',arguments:{path:relPath}},result:partial}]}];
+  const saved={kind:'R2_PINNED_MISSING_SOURCE_SPANS',run_id:'original_run',revision:'original_revision',observations:[{symbol:'function bindModel',result:span}]};
+  const bytes=Buffer.from(JSON.stringify(saved)),sha256=crypto.createHash('sha256').update(bytes).digest('hex');
+  const input={observations:original,bytes,sha256,runId:saved.run_id,revision:saved.revision};
+  const restored=restoreSavedScoutProofSpans(input);
+  assert.deepEqual(restored.evidence_ids,[span.evidence_id]);
+  assert.deepEqual(restored.observations[0],original[0]);
+  const candidate={relevant_files:[relPath],call_path:[relPath+':bindModel'],excluded_files:[],unknowns:[],contract_mismatch:null,claims:[]};
+  assert.equal(scoutSourceIssues(candidate,restored.observations).length,0);
+  assert.throws(()=>restoreSavedScoutProofSpans({...input,revision:'other'}),/SCOUT_SAVED_PROOF_BINDING_MISMATCH/);
+  assert.throws(()=>restoreSavedScoutProofSpans({...input,bytes:Buffer.concat([bytes,Buffer.from(' ')])}),/SCOUT_SAVED_PROOF_BINDING_MISMATCH/);
+  const wrong={...saved,observations:[{symbol:'function bindModel',result:makeToolResult('source.read',{...span.data,sha256:'f'.repeat(64)})}]};
+  const wrongBytes=Buffer.from(JSON.stringify(wrong));
+  assert.throws(()=>restoreSavedScoutProofSpans({...input,bytes:wrongBytes,sha256:crypto.createHash('sha256').update(wrongBytes).digest('hex')}),/SCOUT_SAVED_PROOF_BINDING_MISMATCH/);
+});

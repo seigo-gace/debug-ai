@@ -1,5 +1,6 @@
 "use strict";
 const {readText}=require("./read-only-tool-runtime-base.js");
+const {createHash}=require("node:crypto");
 const {assertToolResultIntegrity}=require("./read-only-tool-runtime.js");
 const {toolFingerprint,TOOL_OBSERVATION_MAX_EXCERPT_CHARS}=require("./tool-loop.js");
 
@@ -40,6 +41,27 @@ function validateScoutProofExtension(base,extended){
     }
   }
   return ids;
+}
+
+// Import an already captured, digest-bound supplement for independent measurement.
+// This is not a new acquisition, and cannot add files absent from the original
+// admitted snapshot. It is deliberately not an authority for live Run recovery.
+function restoreSavedScoutProofSpans({observations,bytes,sha256,runId,revision}){
+  const fail=()=>{throw Error("SCOUT_SAVED_PROOF_BINDING_MISMATCH");};
+  if(!Buffer.isBuffer(bytes)||! /^[a-f0-9]{64}$/.test(sha256||"")||createHash("sha256").update(bytes).digest("hex")!==sha256)fail();
+  const saved=JSON.parse(bytes.toString("utf8"));
+  if(saved?.kind!=="R2_PINNED_MISSING_SOURCE_SPANS"||saved.run_id!==runId||saved.revision!==revision||!Array.isArray(saved.observations)||!saved.observations.length)fail();
+  const originals=observations.flatMap(o=>(o.results||[]).map(x=>x.result)).filter(r=>r?.tool==="source.read"&&r.status==="OK");
+  const seen=new Set(originals.map(r=>r.evidence_id));let extended=observations;
+  for(const row of saved.observations){
+    const r=row?.result,d=r?.data;
+    assertToolResultIntegrity(r);
+    if(r.tool!=="source.read"||typeof row.symbol!=="string"||!row.symbol||typeof d?.content!=="string"||!d.content.includes(row.symbol)||!Number.isSafeInteger(d.offset_chars)||d.offset_chars<0||seen.has(r.evidence_id)||
+       !originals.some(old=>old.data.path===d.path&&old.data.sha256===d.sha256&&old.data.size===d.size))fail();
+    seen.add(r.evidence_id);
+    extended=appendObservation(extended,{tool:"source.read",arguments:{path:d.path,offset_chars:d.offset_chars,max_chars:d.content.length},reason:"Restore digest-bound saved source receipt; no new tool execution"},r);
+  }
+  return {observations:extended,evidence_ids:validateScoutProofExtension(observations,extended)};
 }
 
 function seenToolFingerprints(observations){
@@ -149,4 +171,4 @@ async function runScoutProofAcquire({execute,repoPath,issues,observations,record
   return {observations:nextObs,acquired_spans:acquiredSpans,evidence_ids};
 }
 
-module.exports={runScoutProofAcquire,validateScoutProofExtension,SCOUT_PROOF_MAX_ACQUIRES,locateSymbolInFile};
+module.exports={runScoutProofAcquire,validateScoutProofExtension,restoreSavedScoutProofSpans,SCOUT_PROOF_MAX_ACQUIRES,locateSymbolInFile};

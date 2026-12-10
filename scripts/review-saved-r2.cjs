@@ -51,6 +51,11 @@ async function main(){
  assert.equal(tools.filter(r=>r.tool==='source.read'&&r.status==='OK').length,8);
  assert.equal(tools.filter(r=>r.tool==='source.search'&&r.status==='OK').length,1);
  const ids=mergeEvidenceIds(p.ids,collectEvidenceIds(observations));
+ const {restoreSavedScoutProofSpans,validateScoutProofExtension}=req(source,'server/control/scout-proof-acquire-port.js');
+ const savedSpansFile=process.env.LORD_R2_SAVED_SPANS_FILE,savedSpansSha=process.env.LORD_R2_SAVED_SPANS_SHA256;
+ assert.equal(Boolean(savedSpansFile),Boolean(savedSpansSha));
+ const supplement=savedSpansFile?restoreSavedScoutProofSpans({observations,bytes:fs.readFileSync(savedSpansFile),sha256:savedSpansSha,runId,revision}):null;
+ let proofObservations=supplement?.observations??observations;
  const packet={task:{original_system:p.system,original_user:p.user,completed_tool_observations:observations,registered_tool_evidence:[],...(stage.source_proof_issues?.length?{unresolved_source_proof_issues:stage.source_proof_issues}:{})},registered_evidence:evidencePromptView(p.records)};
  const aiCore=createPersonalReviewerBenchmarkAdapter();assertExecutionRouteBinding(input.payload,aiCore.local_role_route_binding);
  const originalRoute=p.route;
@@ -63,6 +68,7 @@ async function main(){
  }
  const roleBindingMatch=[p.raw,p.canonical,p.sortedInner].includes(stage.binding);
  const info={authority:'SAVED_EVIDENCE_INDEPENDENT_MEASUREMENT_ONLY',head,runId,original_input_digest:input.record.payload_digest,original_role_binding_match:roleBindingMatch,original_role_binding_mismatch_reason:roleBindingMatch?null:'checkpoint binding is contentHash(callReadOnlyRole roleInput) with workflow scout system/joins; harness rebuild omits hintProtocol tails and uses a measurement packet, not the identical roleInput envelope',packet_digest:contentHash(packet),source_ids:tools.filter(r=>r.status==='OK').map(r=>r.evidence_id),source_hashes:tools.filter(r=>r.status==='OK').map(r=>r.integrity.result_sha256),model:p.route.executionModel,original_model:originalRoute.executionModel,independent_model_comparison:alternateModel!==undefined,source_reacquisition_count:0};
+ if(supplement)Object.assign(info,{saved_source_spans_sha256:savedSpansSha,supplemental_source_ids:supplement.evidence_ids,supplemental_source_hashes:proofObservations.slice(observations.length).flatMap(o=>o.results.map(x=>x.result.integrity.result_sha256))});
  const prompt={system:'Role: code_scout. Continue the exact original assigned work item. Return the canonical work-item envelope with all material evidence and unknowns; no tools or mutation.',user:JSON.stringify(packet)};
  let calls=0,progress={},result;const started=Date.now();
  if(previousReport){
@@ -80,7 +86,15 @@ async function main(){
   const checkpointInput=readChecked("measurement-input.json",checkpointInputSha),saved=readChecked("measurement-progress.json",checkpointProgressSha);
   for(const k of ["authority","runId","original_input_digest","packet_digest","source_ids","source_hashes","model","original_model","independent_model_comparison","prior_measurement_sha256"])assert.deepEqual(checkpointInput[k],info[k]);
   assert.equal(saved.status,"CONTINUE");assert.ok(Number.isSafeInteger(saved.calls)&&saved.calls>0);assert.equal(saved.progress.scout_recovery.binding,progress.scout_recovery.binding);
-  const repair=saved.progress.scout_recovery.proof_repair;assert.ok(repair?.issues?.length);assert.deepEqual(scoutSourceIssues(repair.candidate,observations,p.expectedContract,p.user,p.records),repair.issues);
+  const repair=saved.progress.scout_recovery.proof_repair;assert.ok(repair?.issues?.length);
+  if(saved.proof_observations){
+   for(const k of ["saved_source_spans_sha256","supplemental_source_ids","supplemental_source_hashes"])assert.deepEqual(checkpointInput[k],info[k]);
+   validateScoutProofExtension(proofObservations,saved.proof_observations);proofObservations=saved.proof_observations;
+   assert.deepEqual(scoutSourceIssues(repair.candidate,proofObservations,p.expectedContract,p.user,p.records),repair.issues);
+  }else{
+   assert.equal(checkpointInput.saved_source_spans_sha256,undefined);
+   assert.deepEqual(scoutSourceIssues(repair.candidate,observations,p.expectedContract,p.user,p.records),repair.issues);
+  }
   progress=saved.progress;Object.assign(info,{resumed_checkpoint_input_sha256:checkpointInputSha,resumed_checkpoint_progress_sha256:checkpointProgressSha,resumed_checkpoint_calls:saved.calls});
  }else{assert.equal(checkpointInputSha,undefined);assert.equal(checkpointProgressSha,undefined);}
  fs.writeFileSync(path.join(out,'measurement-input.json'),JSON.stringify(info)+'\n',{flag:'wx',mode:0o600});
@@ -90,18 +104,21 @@ async function main(){
  const {compileInvocation}=req(source,'server/control/invocation-compiler.js');
  const scoutSkills=compileInvocation('code_scout',{task:JSON.parse(p.user).task}).selected_skill_ids;
  const proofRuntime=createReadOnlyToolRuntime({repo,repoPolicy:new RepoPolicy({workspaceRoot:process.env.DEBUG_AI_WORKSPACE_ROOT||path.dirname(source)})});
- const scoutProofAcquire=async({issues,observations})=>runScoutProofAcquire({execute:({tool,arguments:args})=>proofRuntime.execute({role:'code_scout',selectedSkillIds:scoutSkills,tool,arguments:args}),repoPath:proofRuntime.repo,issues,observations});
+ const scoutProofAcquire=async({issues,observations})=>{
+  const result=await runScoutProofAcquire({execute:({tool,arguments:args})=>proofRuntime.execute({role:'code_scout',selectedSkillIds:scoutSkills,tool,arguments:args}),repoPath:proofRuntime.repo,issues,observations});
+  validateScoutProofExtension(proofObservations,result.observations);proofObservations=result.observations;return result;
+ };
  let sourceReacquisitionCount=0;
- const invoke=makeScoutContinuationInvoke(async prompt=>{calls++;const r=await getRoleModule('code_scout').execution.invokeDirect({aiCore,...p.route,...prompt,scoutWorkItem:true});return JSON.parse(r.content);},ids,p.records,scoutProofAcquire,n=>{sourceReacquisitionCount+=n;});
+ const invoke=makeScoutContinuationInvoke(async prompt=>{calls++;const r=await getRoleModule('code_scout').execution.invokeDirect({aiCore,...p.route,...prompt,scoutWorkItem:true});return JSON.parse(r.content);},ids,p.records,scoutProofAcquire,n=>{sourceReacquisitionCount+=n;},()=>proofObservations);
  do{
   result=await invoke(prompt,{previousProgress:progress});
   progress=result.progress||{};
   const dest=path.join(out,'measurement-progress.json'),temp=dest+'.tmp';
-  fs.writeFileSync(temp,JSON.stringify({calls,status:result.status,progress})+'\n',{mode:0o600});
+  fs.writeFileSync(temp,JSON.stringify({calls,status:result.status,progress,proof_observations:proofObservations})+'\n',{mode:0o600});
   fs.renameSync(temp,dest);
  }while(result.status==='CONTINUE');
- const issues=result.status==='COMPLETE'?scoutSourceIssues(result.result,observations,p.expectedContract,p.user,p.records):null;
- const report={...info,source_reacquisition_count:sourceReacquisitionCount,calls,duration_ms:Date.now()-started,status:result.status,result:result.result||null,reason:result.reason||null,source_proof_issues:issues};
+ const issues=result.status==='COMPLETE'?scoutSourceIssues(result.result,proofObservations,p.expectedContract,p.user,p.records):null;
+ const report={...info,final_proof_evidence_ids:collectEvidenceIds(proofObservations),source_reacquisition_count:sourceReacquisitionCount,calls,duration_ms:Date.now()-started,status:result.status,result:result.result||null,reason:result.reason||null,source_proof_issues:issues};
  fs.writeFileSync(path.join(out,'measurement-result.json'),JSON.stringify(report)+'\n',{flag:'wx',mode:0o600});
  console.log(JSON.stringify({status:report.status,calls,duration_ms:report.duration_ms,source_proof_issues:issues,source_reacquisition_count:sourceReacquisitionCount}));
 }
