@@ -1206,14 +1206,14 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           }else{
             graphVerification.set(original.candidate_hash,(async()=>{
               const verification=await verifyCandidateBeforeApproval(runId,original);
-              let generated={targetRepo,refs,patchPacket:packet,candidate:original,candidateVerification:verification,graph_refix_history:[]};
+              let generated={targetRepo,refs,patchPacket:packet,candidate:original,candidateVerification:verification,graph_refix_history:[],upstreamRecords:all,upstreamTools:tools};
               // Reuse the existing isolated candidate repair path. Only actual
               // candidate-bound failures trigger R6; no fixture answers, no apply.
               if(packet){
                 assertPatchRequirements(packet,{repositoryRevision:revision,sourceHashes:patchPacketSource(targetRepo,packet.payload.paths).preconditionHashes,availableEvidenceIds:refs});
                 for(let i=0;i<MAX_AUTOMATIC_REFIX_ATTEMPTS&&generated.candidateVerification.status==="FINAL_INVALID";i++){
                   const old=generated;
-                  generated=await repairIsolatedSyntax({runId,analysis:{diagnosis:null},selectedPaths:packet.payload.paths,task:input.rawRequest,generated,stage:"personal-development-graph-refix",graphRepair:true});
+                  generated=await repairIsolatedSyntax({runId,analysis:{diagnosis:null},selectedPaths:packet.payload.paths,task:input.rawRequest,generated,stage:"personal-development-graph-refix",graphRepair:true,requireDiagnosis:compoundPlanning});
                   if(generated.candidate.id===old.candidate.id)break;
                 }
               }
@@ -1222,7 +1222,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
               const priorEvidence=history.flatMap(x=>[...x.failed_checks,...(x.failed_candidate?[x.failed_candidate]:[])]);
               const finalEvidence=[...(history.length?[{kind:"isolated_candidate_change",value:failedCandidateEvidence(candidate).value}]:[]),...(checked.checks||[]).map(reviewableVerificationCheck)];
               const proof=registerEvidenceList("LOCAL_RUNTIME",[...priorEvidence,...finalEvidence]);
-              return {result:{initial_candidate_id:original.id,initial_candidate_hash:original.candidate_hash,candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,files:candidate.files,verification:{status:checked.status,checks:(checked.checks||[]).map(reviewableVerificationCheck)},refix_history:history.map(({failed_checks,failed_candidate,...entry})=>entry),patch_applied:false},records:proof,tool_evidence:[],evidence_refs:mergeEvidenceIds(refs,evidenceIds(proof))};
+              const repairRecords=generated.repairRecords||[],repairTools=generated.repairTools||[];
+              return {result:{initial_candidate_id:original.id,initial_candidate_hash:original.candidate_hash,candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,files:candidate.files,verification:{status:checked.status,checks:(checked.checks||[]).map(reviewableVerificationCheck)},refix_history:history.map(({failed_checks,failed_candidate,...entry})=>entry),...(generated.diagnosisOutcome?{diagnosis_outcome:generated.diagnosisOutcome}:{}),patch_applied:false},records:[...new Map([...proof,...repairRecords].map(r=>[r.evidence_id,r])).values()],tool_evidence:repairTools,evidence_refs:mergeEvidenceIds(refs,evidenceIds(proof),evidenceIds(repairRecords),repairTools.map(r=>r.evidence_id))};
             })());
           }
         }
@@ -2254,7 +2255,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const candidate=persist?patchService.persistCandidate(prepared.candidate):prepared.candidate;
     return {...prepared,candidate};
   }
-  async function repairIsolatedSyntax({runId,analysis,selectedPaths,task,generated,persist=true,stage="debug-repair",graphRepair=false}){
+  async function repairIsolatedSyntax({runId,analysis,selectedPaths,task,generated,persist=true,stage="debug-repair",graphRepair=false,requireDiagnosis=false}){
     const {targetRepo,refs,patchPacket,candidate,candidateVerification}=generated;
     if(candidateVerification.status!=="FINAL_INVALID"||!runtimeEvidence?.list||!runtimeEvidence?.write||!patchService?.create)return generated;
     const failures=graphRepair?qualifiedCandidateFailures(candidate,candidateVerification):(candidateVerification.checks||[]).filter(c=>c.status==="FAIL");
@@ -2264,10 +2265,36 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(prior.length>=(graphRepair?MAX_AUTOMATIC_REFIX_ATTEMPTS:1))return generated;
     const failedChecks=failures.map(reviewableVerificationCheck),failedCandidate=graphRepair?failedCandidateEvidence(candidate):null;
     const callerEvidence=graphRepair?initialInvestigationEvidence(targetRepo,{request:task,checks:failures,preferNamedSource:false,candidatePaths:selectedPaths}).records:[];
-    const records=registerEvidenceList("LOCAL_RUNTIME",[...failedChecks,...(failedCandidate?[failedCandidate]:[]),...callerEvidence]),failedIds=evidenceIds(records),admitted=mergeEvidenceIds(refs,failedIds);
+    const records=registerEvidenceList("LOCAL_RUNTIME",[...failedChecks,...(failedCandidate?[failedCandidate]:[]),...callerEvidence]),failedIds=evidenceIds(records);
+    const upstream=graphRepair?[...new Map([...(generated.upstreamRecords||[]),...(generated.repairRecords||[])].map(r=>[r.evidence_id,r])).values()]:[];
+    const upstreamTools=graphRepair?[...new Map([...(generated.upstreamTools||[]),...(generated.repairTools||[])].map(r=>[r.evidence_id,r])).values()]:[];
+    let admitted=mergeEvidenceIds(refs,failedIds,evidenceIds(upstream),upstreamTools.map(r=>r.evidence_id));
     const attempt=prior.length+1;
     runtimeEvidence.write(runId,prefix+"_attempt",{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,evidence_ids:failedIds,attempt});
     const syntaxToolRuntime=makeReadOnlyToolRuntime(targetRepo,runId);
+    const evidenceRecords=[...new Map([...records,...upstream,...canonicalToolEvidence(upstreamTools)].map(r=>[r.evidence_id,r])).values()];
+    let diagnosis=analysis.diagnosis,diagnosisOutcome=null,diagnosisTools=[];
+    if(requireDiagnosis){
+      // Reuse the normal diagnosis and independent local Reviewer. A failed
+      // check establishes a failure, never a cause. No candidate generation
+      // until the existing hypothesis contract and independent review agree.
+      const diagnosticInput={task,patch_packet:graphPatchPromptView(patchPacket),failed_checks:evidencePromptView(records),upstream_evidence:evidencePromptView(upstream),upstream_tool_evidence:downstreamToolEvidenceView(upstreamTools,Boolean(syntaxToolRuntime))};
+      const call=await callReadOnlyRole("diagnoser",{system:"Diagnose the actual failed isolated candidate against the unchanged original requirement, reviewed design and plan. Return canonical diagnosis_status, hypotheses with concrete statements, registered evidence_refs, counter_evidence_refs and falsification_condition, confirmed_root_cause and unsupported_claims. Preserve uncertainty. Never apply.",user:JSON.stringify(diagnosticInput)},syntaxToolRuntime,{baseEvidenceIds:admitted,registeredEvidence:evidenceRecords,diagnosticRecords:[...records,...upstream],runId,repositoryPath:targetRepo});
+      diagnosis=roleOutput(call,"diagnoser");diagnosisTools=toolEvidenceRecords(call);
+      admitted=mergeEvidenceIds(admitted,diagnosisTools.map(r=>r.evidence_id));
+      const failureRefs=new Set(failedIds),active=activeHypothesisMaterial(diagnosis);
+      if(analysisReviewBlockReason(diagnosis)||!active.length||active.some(h=>!h.statement||!h.falsification_condition||!h.evidence_refs.some(id=>failureRefs.has(id)))){
+        diagnosisOutcome={state:"INSUFFICIENT_CANDIDATE_DIAGNOSIS",diagnosis,accepted:false};
+      }else{
+        const reviewRecords=[...new Map([...evidenceRecords,...canonicalToolEvidence(diagnosisTools)].map(r=>[r.evidence_id,r])).values()];
+        const reviewed=await reviewWithLocalFallback("hypothesis",{},async()=>roleOutput(await callReadOnlyRole("local_reviewer",{system:"REVIEW_PHASE=HYPOTHESIS\\nIndependently review the proposed cause of the exact failed isolated candidate against the original requirements and actual failure. Cite supporting registered evidence, including the actual failed check. PASS requires a supported cause and DONE. Never apply.",user:JSON.stringify({task,diagnosis,failed_checks:evidencePromptView(records),evidence:evidencePromptView(reviewRecords)})},syntaxToolRuntime,{baseEvidenceIds:admitted,registeredEvidence:reviewRecords,diagnosticRecords:[...records,...upstream],runId,repositoryPath:targetRepo}),"local_reviewer"),{localOnly:true});
+        const review=reviewed.local?.json;
+        const accepted=review?.verdict==="PASS"&&review.decision==="DONE"&&review.claims?.some(c=>["FACT","INFERENCE"].includes(c.type)&&c.evidence_refs?.some(id=>failureRefs.has(id)))&&!review.claims?.some(c=>c.type==="UNKNOWN");
+        diagnosisOutcome={state:accepted?"REVIEWED_CANDIDATE_DIAGNOSIS":"CANDIDATE_DIAGNOSIS_NOT_APPROVED",diagnosis,review,accepted:Boolean(accepted)};
+      }
+      runtimeEvidence.write(runId,"graph_candidate_diagnosis",{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,packet_digest:patchPacket.packet_digest,...diagnosisOutcome});
+      if(!diagnosisOutcome.accepted)return {...generated,diagnosisOutcome,repairRecords:[...new Map([...(generated.repairRecords||[]),...records].map(r=>[r.evidence_id,r])).values()],repairTools:[...new Map([...(generated.repairTools||[]),...diagnosisTools].map(r=>[r.evidence_id,r])).values()]};
+    }
     const repairSystem=graphRepair?"CANDIDATE_PHASE=ISOLATED_REFIX\nDebug the actual failed isolated candidate using its executed failing checks and exact prior change. A patch_packet prompt_projection only aliases repeated identical text; resolve it using verbatim_task. Identify the concrete implementation defect by comparing the caller_evidence exact source and failed_checks with previous_candidate operations. A caller invoking an imported value directly requires a callable export, not merely a named function inside an object; distinguish direct calls, property calls and destructuring from actual source. Do not copy the prior rejected code from the original request or the candidate. The original requirement stays unchanged; the rejected candidate is evidence of failure, not the target output. For a newly created file, create the corrected complete file against the original absent source; do not require that the rejected candidate has been applied. Generate a different complete candidate against the original pinned source. Preserve every original requirement and selected path. Do not weaken or change the test oracle. Never claim a test has executed unless supplied as evidence. JSON only, never apply.":"Repair the concrete syntax defect in the prior isolated candidate only. Preserve the original causal hypothesis, source scope, and requirement contract; do not weaken any test. Produce a complete replacement candidate against the original source. JSON only, never apply.";
     const repairInput=graphRepair?{
       // Exact failing caller first, candidate and check records once each.
@@ -2275,12 +2302,12 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       caller_evidence:evidencePromptView(records.filter(r=>r.payload?.kind==="initial_source"||r.payload?.kind==="initial_stack_location"||r.payload?.kind==="initial_test_inventory"||r.payload?.kind==="initial_candidate_caller_coverage")),
       previous_candidate:evidencePromptView(records.filter(r=>r.payload?.kind==="failed_candidate_change"))[0],
       failed_checks:evidencePromptView(records.filter(r=>r.payload?.kind==="deterministic_sandbox_check")),
-      patch_packet:graphPatchPromptView(patchPacket),diagnosis:analysis.diagnosis
+      patch_packet:graphPatchPromptView(patchPacket),diagnosis,...(diagnosisOutcome?{diagnosis_review:diagnosisOutcome.review}:{}),upstream_evidence:evidencePromptView(upstream),upstream_tool_evidence:downstreamToolEvidenceView([...upstreamTools,...diagnosisTools],Boolean(syntaxToolRuntime))
     }:{patch_packet:patchPacket,diagnosis:analysis.diagnosis,previous_candidate:{id:candidate.id,hash:candidate.candidate_hash,diff:candidate.diff},failed_checks:evidencePromptView(records)};
-    let next;
+    let next,repairToolEvidence=[];
     try{
-      const prepared=await prepareReadOnlyPatchCandidate({runId,system:repairSystem,input:repairInput,toolRuntime:syntaxToolRuntime,baseEvidenceIds:admitted,registeredEvidence:records,targetRepo,selectedPaths,task,patchPacket,stage,persist,previousCandidate:candidate,graphRepair});
-      next=prepared.candidate;
+      const prepared=await prepareReadOnlyPatchCandidate({runId,system:repairSystem,input:repairInput,toolRuntime:syntaxToolRuntime,baseEvidenceIds:admitted,registeredEvidence:[...new Map([...evidenceRecords,...canonicalToolEvidence(diagnosisTools)].map(r=>[r.evidence_id,r])).values()],targetRepo,selectedPaths,task,patchPacket,stage,persist,previousCandidate:candidate,graphRepair});
+      next=prepared.candidate;repairToolEvidence=toolEvidenceRecords(prepared.output);
     }catch(error){
       if(error?.outcome_unknown===true||error?.message!=="PATCH_CANDIDATE_NO_DELTA")throw error;
       runtimeEvidence.write(runId,prefix+"_result",{status:"NO_CANDIDATE_DELTA",candidate_id:candidate.id,attempt});
@@ -2290,7 +2317,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const checked=await verifyCandidateBeforeApproval(runId,next);
     const retry={attempt,previous_candidate_id:candidate.id,candidate_id:next.id,failed_evidence_ids:failedIds,result_status:checked.status};
     runtimeEvidence.write(runId,prefix+"_result",retry);
-    if(graphRepair)return {...generated,refs:admitted,candidate:next,candidateVerification:checked,graph_refix_history:[...(generated.graph_refix_history||[]),{...retry,previous_candidate_hash:candidate.candidate_hash,candidate_hash:next.candidate_hash,failed_checks:failedChecks,failed_candidate:failedCandidate}]};
+    if(graphRepair)return {...generated,refs:mergeEvidenceIds(admitted,repairToolEvidence.map(r=>r.evidence_id)),candidate:next,candidateVerification:checked,...(diagnosisOutcome?{diagnosisOutcome}:{}),repairRecords:[...new Map([...(generated.repairRecords||[]),...records].map(r=>[r.evidence_id,r])).values()],repairTools:[...new Map([...(generated.repairTools||[]),...diagnosisTools,...repairToolEvidence].map(r=>[r.evidence_id,r])).values()],graph_refix_history:[...(generated.graph_refix_history||[]),{...retry,previous_candidate_hash:candidate.candidate_hash,candidate_hash:next.candidate_hash,failed_checks:failedChecks,failed_candidate:failedCandidate}]};
     return {...generated,candidate:next,candidateVerification:checked,syntax_refix:retry};
   }
   async function generateIsolatedCandidate({runId,analysis,repo,selectedPaths,context,task,persist=true,stage="debug-repair"}){

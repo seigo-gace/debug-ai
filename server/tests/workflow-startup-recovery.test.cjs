@@ -1121,7 +1121,7 @@ test("deterministic invocation envelope failure is blocked at the first failure,
  await assert.rejects(wf.resumeAnalysis({runId:accepted.run_id}),/RUN_NOT_RECOVERABLE:BLOCKED/);
 });
 
-test("compound graph connects source and external research, reviewed design, reviewed plan, candidate and shared Sandbox receipts",async t=>{
+for(const redFirst of [false,true])test("compound graph connects source and external research, reviewed design, reviewed plan, candidate and shared Sandbox receipts; repair="+redFirst,async t=>{
  const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto");
  const {PLANNING_DELIVERABLE_FIELDS}=require("../command-module/index.js");
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-compound-graph-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
@@ -1158,14 +1158,23 @@ test("compound graph connects source and external research, reviewed design, rev
     assert.equal(model,"qwen38");calls.push("external");assert.ok(p.official.some(e=>e.payload?.source_ref===external.source_ref));
     return {content:JSON.stringify({research_status:"SUPPORTED",answer:external.excerpt,evidence_refs:p.official.map(e=>e.evidence_id),rejected_source_refs:[],contradictions:[],bound_version:"v22"})};
    }
+   if(role==="diagnoser"){
+    assert.equal(model,"deepseek4b");calls.push("diagnosis");
+    assert.ok(p.upstream_evidence.some(e=>e.payload?.kind==="planning_deliverable_model_output"&&e.payload.value.capability==="planning"));
+    assert.ok(p.upstream_evidence.some(e=>e.source_type==="OFFICIAL_EXTERNAL"));
+    const failed=p.failed_checks.find(e=>e.payload?.kind==="deterministic_sandbox_check");assert.equal(failed.payload.status,"FAIL");
+    return {content:JSON.stringify({diagnosis_status:"HYPOTHESES_RETAINED",hypotheses:[{id:"H1",status:"HYPOTHESIS",statement:"The isolated candidate exports 42 instead of the required 43.",evidence_refs:[failed.evidence_id],counter_evidence_refs:[],falsification_condition:"The exact candidate returns 43."}],confirmed_root_cause:null,unsupported_claims:[]})};
+   }
    if(role==="patch_engineer"){
-    assert.equal(model,"mimo9b");calls.push("candidate");
+    assert.equal(model,"mimo9b");calls.push(p.previous_candidate?"repair":"candidate");
+    if(p.previous_candidate){assert.equal(p.diagnosis.hypotheses[0].id,"H1");assert.equal(p.diagnosis_review.verdict,"PASS");assert.ok(p.upstream_evidence.some(e=>e.source_type==="OFFICIAL_EXTERNAL"));assert.ok(p.upstream_tool_evidence.some(e=>e.tool==="source.read"||e.evidence_id?.startsWith("TRE_")));}
     const context=p.patch_packet.payload.requirement_contract.input.verbatim_context;
     assert.deepEqual(context.planning_deliverables.map(a=>a.capability).sort(),["design","planning"]);
     assert.equal(p.patch_packet.payload.requirement_contract.input.verbatim_request,rawRequest);
-    return {content:JSON.stringify({operations:[{type:"create",path:"b.js",content:"module.exports=43;\n"}],summary:"Create isolated module"})};
+    return {content:JSON.stringify({operations:[{type:"create",path:"b.js",content:"module.exports="+(redFirst&&!p.previous_candidate?"42":"43")+";\n"}],summary:"Create isolated module"})};
    }
    assert.equal(role,"local_reviewer");assert.equal(model,"qwen38");
+   if(p.diagnosis){calls.push("diagnosis_review");return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"Actual failure supports wrong export hypothesis.",evidence_refs:p.diagnosis.hypotheses[0].evidence_refs}]})};}
    if(p.planning_deliverable){
     const a=p.planning_deliverable;calls.push(a.capability+"_review");
     assert.equal(p.raw_request,rawRequest);
@@ -1185,7 +1194,7 @@ test("compound graph connects source and external research, reviewed design, rev
    candidateChecks.push(candidate.id);assert.equal(fs.existsSync(path.join(repo,"b.js")),false);
    const isolated=fs.mkdtempSync(path.join(root,"candidate-"));fs.writeFileSync(path.join(isolated,"b.js"),candidate.operations[0].content);
    const run=require("node:child_process").spawnSync(process.execPath,["-e","require('node:assert/strict').equal(require('./b.js'),43)"],{cwd:isolated,encoding:"utf8"});
-   return {status:run.status===0?"FINAL_VALID":"FINAL_INVALID",checks:[{kind:"deterministic_sandbox_check",check_type:"UNIT",name:"fixture:required-export",status:run.status===0?"PASS":"FAIL",executed:true,timed_out:false,exit_code:run.status,stdout:run.stdout,stderr:run.stderr,patch_candidate_id:candidate.id,patch_candidate_hash:candidate.candidate_hash}]};
+   return {status:run.status===0?"FINAL_VALID":"FINAL_INVALID",checks:[{kind:"deterministic_sandbox_check",check_type:"UNIT",name:"fixture:required-export",status:run.status===0?"PASS":"FAIL",executed:true,timed_out:false,exit_code:run.status,stdout:run.stdout,stderr:run.stderr,patch_candidate_id:candidate.id,patch_candidate_hash:candidate.candidate_hash,sandbox:{backend:"sidecar+landlock+seccomp"},candidate_construction:"MATERIALIZED_VERIFIED"}]};
  }};
  const w=createWorkflow({aiCore,authority,repoPolicy:policy,patchService,sandboxVerification,evidenceSearch,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot)});
  const node=(task_id,kind,role,paths=[],depends_on=[])=>({task_id,kind,role,paths,depends_on,deliverable:task_id==="source"?"Inspect a.js":task_id==="external"?"Research Node CommonJS export contract":task_id,verification:"Preserve original export and exact test evidence",acceptance_ids:["export"]});
@@ -1203,9 +1212,10 @@ test("compound graph connects source and external research, reviewed design, rev
  assert.equal(result.graph_results.find(r=>r.task_id==="design_review").planning_completion.complete,true);
  assert.equal(result.graph_results.find(r=>r.task_id==="planning_review").planning_completion.complete,true);
  assert.deepEqual(calls.slice(0,2).sort(),["external","source"]);
- assert.deepEqual(calls.slice(2),["design","design_review","planning","planning_review","candidate","candidate_review"]);
- assert.equal(searches,1);assert.equal(candidateChecks.length,1);
+ assert.deepEqual(calls.slice(2),["design","design_review","planning","planning_review","candidate",...(redFirst?["diagnosis","diagnosis_review","repair"]:[]),"candidate_review"]);
+ if(redFirst){const v=result.graph_results.find(r=>r.task_id==="verify_a").result;assert.equal(v.diagnosis_outcome.state,"REVIEWED_CANDIDATE_DIAGNOSIS");assert.equal(v.refix_history.length,1);assert.notEqual(v.candidate_id,v.initial_candidate_id);}
+ assert.equal(searches,1);assert.equal(candidateChecks.length,redFirst?2:1);
  assert.equal(fs.existsSync(path.join(repo,"b.js")),false);
  assert.equal((await w.startAnalysis(input,opts)).run_id,accepted.run_id);
- assert.equal(candidateChecks.length,1);assert.equal(searches,1);
+ assert.equal(candidateChecks.length,redFirst?2:1);assert.equal(searches,1);
 });
