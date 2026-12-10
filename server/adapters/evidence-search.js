@@ -2,6 +2,10 @@
 const fs=require("node:fs");
 const crypto=require("node:crypto");
 
+const BOUNDED_STRING_ARRAY_MAX_ITEMS=32;
+const BOUNDED_STRING_MAX_LEN=512;
+const STRUCTURED_QUESTION_MAX_LEN=200;
+
 class EvidenceSearchError extends Error{
   constructor(code,msg,meta={}){super(msg);this.name="EvidenceSearchError";this.code=code;this.meta=meta;}
 }
@@ -60,16 +64,203 @@ function mapEvidence(item){
   };
 }
 
+function boundedToken(value){return typeof value==="string"&&/^[A-Z0-9_]{1,100}$/.test(value)?value:null;}
+function boundedProviderCode(value){return typeof value==="string"&&/^[A-Za-z0-9_.-]{1,100}$/.test(value)?value:null;}
+function boundedBp(value){return Number.isInteger(value)&&value>=0&&value<=10000?value:null;}
+function boundedHash64(value){return typeof value==="string"&&/^[a-f0-9]{64}$/.test(value)?value:null;}
+function dedupeStrings(values,max=BOUNDED_STRING_ARRAY_MAX_ITEMS){
+  const out=[],seen=new Set();
+  for(const value of values){
+    const s=String(value||"").trim();
+    if(!s||s.length>BOUNDED_STRING_MAX_LEN||seen.has(s))continue;
+    seen.add(s);out.push(s);
+    if(out.length>=max)break;
+  }
+  return out;
+}
+function validateBoundedStringArray(fieldName,value){
+  if(value===undefined)return undefined;
+  if(!Array.isArray(value))throw new EvidenceSearchError("EVIDENCE_SEARCH_REQUEST_CONTRACT",`${fieldName} must be an array`,{code:"INVALID_UPSTREAM_SEARCH_PLAN"});
+  if(value.length>BOUNDED_STRING_ARRAY_MAX_ITEMS)throw new EvidenceSearchError("EVIDENCE_SEARCH_REQUEST_CONTRACT",`${fieldName} exceeds maximum length`,{code:"INVALID_UPSTREAM_SEARCH_PLAN"});
+  const out=[];
+  for(const item of value){
+    if(typeof item!=="string")throw new EvidenceSearchError("EVIDENCE_SEARCH_REQUEST_CONTRACT",`${fieldName} elements must be strings`,{code:"INVALID_UPSTREAM_SEARCH_PLAN"});
+    const s=item.trim();
+    if(!s||s.length>BOUNDED_STRING_MAX_LEN)throw new EvidenceSearchError("EVIDENCE_SEARCH_REQUEST_CONTRACT",`${fieldName} element out of bounds`,{code:"INVALID_UPSTREAM_SEARCH_PLAN"});
+    out.push(s);
+  }
+  return dedupeStrings(out);
+}
+
+function firstSentenceGoal(text){
+  const raw=String(text||"").trim();
+  if(!raw)return"";
+  const match=raw.match(/^[\s\S]*?(?:[.!?](?=\s|$)|$)/);
+  const sentence=(match?match[0]:raw).trim();
+  return sentence.length>STRUCTURED_QUESTION_MAX_LEN?sentence.slice(0,STRUCTURED_QUESTION_MAX_LEN).trim():sentence;
+}
+
+function literalCliOptionTokens(text){
+  return dedupeStrings([...String(text||"").matchAll(/(?<![\w-])--[a-z][a-z0-9-]*/gi)].map(m=>m[0]));
+}
+function literalVersion(text){
+  const match=String(text||"").match(/(?<![\w.])(v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)(?![\w.])/);
+  return match?match[1]:null;
+}
+// Literal module specifiers (node:test, npm:pkg, std:fs) and backticked code spans; URLs excluded.
+function literalCodeTokens(text){
+  const full=String(text||"");
+  const specifiers=[...full.matchAll(/(?<![\w/.:])([a-z][a-z0-9_-]{1,31}:[A-Za-z0-9_][A-Za-z0-9_./-]{0,63})(?![\w:])/g)].map(m=>m[1]).filter(x=>!/^(https?|ftp|file|mailto|data):/i.test(x)&&!x.includes("//"));
+  const spans=[...full.matchAll(/`([^`\n]{1,64})`/g)].map(m=>m[1].trim()).filter(Boolean);
+  return [...specifiers,...spans];
+}
+function verifiedSourceIdentifiers(source){
+  if(!source||typeof source!=="object")return [];
+  const identifiers=[];
+  const repo=typeof source.repository==="string"?source.repository.trim():"";
+  const version=typeof source.version==="string"?source.version.trim():"";
+  const revision=typeof source.revision==="string"?source.revision.trim():"";
+  const ref=typeof source.ref==="string"?source.ref.trim():"";
+  const pathValue=typeof source.path==="string"?source.path.trim():"";
+  const sourceRef=typeof source.source_ref==="string"?source.source_ref.trim():"";
+  if(repo&&version)identifiers.push(`${repo}@${version}`);
+  else if(repo&&ref)identifiers.push(`${repo}@${ref}`);
+  if(/^[a-f0-9]{40}$/i.test(revision))identifiers.push(revision.toLowerCase());
+  if(sourceRef)identifiers.push(sourceRef);
+  if(pathValue)identifiers.push(pathValue);
+  return identifiers;
+}
+
+function buildStructuredEvidenceQuery({rawRequest="",failure=null,verifiedSources=[]}={}){
+  const full=String(rawRequest||failure?.message||failure?.summary||"").trim();
+  const query=firstSentenceGoal(full)||"debug failure";
+  const topics=full?[full]:[];
+  const cliTokens=literalCliOptionTokens(full);
+  const aliases=dedupeStrings([
+    ...cliTokens,
+    ...literalCodeTokens(full)
+  ]);
+  const identifiers=dedupeStrings([
+    ...cliTokens,
+    ...(Array.isArray(verifiedSources)?verifiedSources.flatMap(verifiedSourceIdentifiers):[])
+  ]);
+  const version=literalVersion(full);
+  const conditions=[];
+  for(const token of cliTokens){
+    conditions.push({class:"CORE",field:"text",operator:"CONTAINS",expected_value:token});
+  }
+  if(version)conditions.push({class:"REQUIRED_CONTEXT",field:"version",operator:"EQ",expected_value:version});
+  const hasCore=conditions.some(c=>c?.class==="CORE");
+  return {
+    query,
+    topics,
+    ...(identifiers.length?{identifiers}:{}),
+    ...(aliases.length?{aliases}:{}),
+    ...(hasCore?{conditions}:{})
+  };
+}
+
 // Non-final results are diagnostic data only, never admitted evidence.
 function qualityDiagnostic(envelope){
   const q=envelope?.quality?.final;
   if(!q||typeof q!=="object")return null;
-  const code=value=>typeof value==="string"&&/^[A-Z0-9_]{1,100}$/.test(value)?value:null;
-  const bp=value=>Number.isInteger(value)&&value>=0&&value<=10000?value:null;
-  const hash=value=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value)?value:null;
-  const scores={};for(const key of ["accuracy","provenance","suitability","corroboration","freshness","conflict_coverage"]){const v=bp(q.criterion_scores?.[key]);if(v!==null)scores[key]=v;}
-  return {status:code(q.status),score_bp:bp(q.score_bp),initial_minimum_bp:bp(q.gates?.initial_minimum_bp),final_minimum_bp:bp(q.gates?.final_minimum_bp),criterion_scores:scores,blocking_reasons:Array.isArray(q.blocking_reasons)&&q.blocking_reasons.every(x=>code(x)!==null)?[...new Set(q.blocking_reasons)]:null,result_hash:hash(envelope.result_hash)};
+  const scores={};for(const key of ["accuracy","provenance","suitability","corroboration","freshness","conflict_coverage"]){const v=boundedBp(q.criterion_scores?.[key]);if(v!==null)scores[key]=v;}
+  return {status:boundedToken(q.status),score_bp:boundedBp(q.score_bp),initial_minimum_bp:boundedBp(q.gates?.initial_minimum_bp),final_minimum_bp:boundedBp(q.gates?.final_minimum_bp),criterion_scores:scores,blocking_reasons:Array.isArray(q.blocking_reasons)&&q.blocking_reasons.every(x=>boundedToken(x)!==null)?[...new Set(q.blocking_reasons.map(x=>boundedToken(x)).filter(Boolean))]:null,result_hash:boundedHash64(envelope.result_hash)};
 }
+
+const PROVIDER_OUTCOMES=new Set(["FOUND","NOT_FOUND","RETRIEVAL_FAILED","SKIPPED","NOT_APPLICABLE","CHALLENGE"]);
+function validateProviderRecord(record){
+  if(!record||typeof record!=="object")return null;
+  const provider_id=boundedProviderCode(record.provider_id);
+  const statusRaw=typeof record.status==="string"?record.status.toUpperCase():typeof record.outcome==="string"?record.outcome.toUpperCase():null;
+  const status=statusRaw&&PROVIDER_OUTCOMES.has(statusRaw)?statusRaw:null;
+  if(!provider_id||!status)return null;
+  const error_code=boundedToken(record.error_code);
+  const candidate_count=Number.isInteger(record.candidate_count)&&record.candidate_count>=0&&record.candidate_count<=100000?record.candidate_count:null;
+  const out={provider_id,status};
+  if(error_code)out.error_code=error_code;
+  if(candidate_count!==null)out.candidate_count=candidate_count;
+  return out;
+}
+function validateQueryExecutionPhase(phase){
+  if(!Array.isArray(phase))return null;
+  const queries=[];
+  for(const item of phase){
+    if(!item||typeof item!=="object")continue;
+    const query_id=boundedProviderCode(item.query_id);
+    const role=boundedToken(item.role);
+    const statusRaw=typeof item.status==="string"?item.status.toUpperCase():null;
+    const status=statusRaw&&PROVIDER_OUTCOMES.has(statusRaw)?statusRaw:null;
+    const provider_records=Array.isArray(item.provider_records)?item.provider_records.map(validateProviderRecord).filter(Boolean):[];
+    if(!query_id&&!role&&!status&&!provider_records.length)continue;
+    const out={};
+    if(query_id)out.query_id=query_id;
+    if(role)out.role=role;
+    if(status)out.status=status;
+    if(provider_records.length)out.provider_records=provider_records.slice(0,64);
+    queries.push(out);
+    if(queries.length>=32)break;
+  }
+  return queries.length?queries:null;
+}
+function validateProviderExecution(items){
+  if(!Array.isArray(items))return null;
+  const records=items.map(validateProviderRecord).filter(Boolean).slice(0,64);
+  return records.length?records:null;
+}
+function searchDiagnostic(envelope){
+  if(!envelope||typeof envelope!=="object")return null;
+  const out={};
+  const planHash=boundedHash64(envelope.query_plan_hash);
+  if(planHash)out.query_plan_hash=planHash;
+  const coverage=envelope.coverage;
+  if(coverage&&typeof coverage==="object"&&!Array.isArray(coverage)){
+    const cov={};
+    for(const[key,value]of Object.entries(coverage)){
+      if(key==="evidence_id"||key==="excerpt")continue;
+      if(Number.isInteger(value)&&value>=0&&value<=1000000)cov[key]=value;
+    }
+    if(Object.keys(cov).length)out.coverage=cov;
+  }
+  const qe=envelope.query_execution;
+  if(qe&&typeof qe==="object"){
+    const initial=validateQueryExecutionPhase(qe.initial);
+    const reinforcement=validateQueryExecutionPhase(qe.reinforcement);
+    const exec={};
+    if(initial)exec.initial=initial;
+    if(reinforcement)exec.reinforcement=reinforcement;
+    if(Object.keys(exec).length)out.query_execution=exec;
+  }
+  const provider_execution=validateProviderExecution(envelope.provider_execution);
+  if(provider_execution)out.provider_execution=provider_execution;
+  return Object.keys(out).length?out:null;
+}
+
+function collectProviderStatuses(searchDiagnostic){
+  const statuses=[];
+  const phases=searchDiagnostic?.query_execution;
+  if(phases&&typeof phases==="object"){
+    for(const phase of ["initial","reinforcement"]){
+      for(const query of phases[phase]||[]){
+        if(query?.status)statuses.push(String(query.status).toUpperCase());
+        for(const record of query?.provider_records||[])if(record?.status)statuses.push(String(record.status).toUpperCase());
+      }
+    }
+  }
+  for(const record of searchDiagnostic?.provider_execution||[])if(record?.status)statuses.push(String(record.status).toUpperCase());
+  return statuses;
+}
+function classifyDiagnosticKind({search_diagnostic=null,quality_diagnostic=null}={}){
+  const statuses=collectProviderStatuses(search_diagnostic);
+  if(!statuses.length)return"NOT_SEARCHED";
+  if(statuses.every(s=>s==="SKIPPED"||s==="NOT_APPLICABLE"))return"NOT_SEARCHED";
+  if(statuses.some(s=>s==="RETRIEVAL_FAILED"||s==="CHALLENGE"))return"RETRIEVAL_FAILED";
+  if(statuses.some(s=>s==="FOUND")&&quality_diagnostic?.status&&String(quality_diagnostic.status).startsWith("REJECTED"))return"QUALITY_REJECTED";
+  if(statuses.some(s=>s==="NOT_FOUND")&&!statuses.some(s=>s==="FOUND"))return"SEARCHED_NOT_FOUND";
+  if(quality_diagnostic?.status&&String(quality_diagnostic.status).startsWith("REJECTED"))return"QUALITY_REJECTED";
+  return"UNKNOWN";
+}
+
 // Validate only existing upstream invariants before dispatch. Missing
 // conditions/queries keep the upstream default compiler; do not fabricate
 // COUNTER queries, loosen source requirements, or silently discard input.
@@ -111,9 +302,11 @@ function createEvidenceSearchAdapter(options={}){
   const endpoint=new URL("/internal/v1/evidence/search",baseUrl).toString();
   const healthEndpoint=new URL("/healthz",baseUrl).toString();
 
-  async function search({query,topics=[],limit=8,conditions,preplanned_queries}){
+  async function search({query,topics=[],limit=8,conditions,preplanned_queries,identifiers,aliases}){
     const question=String(query||"").trim();
     if(!question)throw new EvidenceSearchError("QUERY_REQUIRED","query required");
+    const validatedIdentifiers=validateBoundedStringArray("identifiers",identifiers);
+    const validatedAliases=validateBoundedStringArray("aliases",aliases);
     validateAcquisitionPlan({conditions,preplanned_queries});
     const requestId=`debugai_${crypto.randomUUID()}`;
     const payload={
@@ -125,6 +318,8 @@ function createEvidenceSearchAdapter(options={}){
       paid_search:{enabled:false},
       ...(conditions===undefined?{}:{conditions}),
       ...(preplanned_queries===undefined?{}:{preplanned_queries}),
+      ...(validatedIdentifiers===undefined?{}:{identifiers:validatedIdentifiers}),
+      ...(validatedAliases===undefined?{}:{aliases:validatedAliases}),
       maximum_results:Math.max(1,Math.min(128,Number(limit)||8)),
       deadline_ms:Math.max(1000,Math.min(60000,timeoutMs))
     };
@@ -143,7 +338,18 @@ function createEvidenceSearchAdapter(options={}){
       if(!r.ok)throw new EvidenceSearchError("EVIDENCE_SEARCH_HTTP",`Evidence Search HTTP ${r.status}`,{status:r.status,code:envelope?.code||null,request_id:requestId});
       if(envelope?.schema_version!=="astera.evidence-search.result.v1")throw new EvidenceSearchError("EVIDENCE_SEARCH_SCHEMA","unexpected Evidence Search schema");
       if(envelope?.ai_used!==false||envelope?.payment_executed!==false)throw new EvidenceSearchError("EVIDENCE_SEARCH_POLICY","Evidence Search violated non-AI/free-only contract");
-      if(envelope?.status!=="FINAL_VALID")throw new EvidenceSearchError("EVIDENCE_SEARCH_NOT_FINAL",`Evidence Search status ${String(envelope?.status||"UNKNOWN")}`,{status:envelope?.status||null,request_id:envelope?.request_id||requestId,quality_diagnostic:qualityDiagnostic(envelope)});
+      if(envelope?.status!=="FINAL_VALID"){
+        const quality_diagnostic=qualityDiagnostic(envelope);
+        const search_diagnostic=searchDiagnostic(envelope);
+        const diagnostic_kind=classifyDiagnosticKind({search_diagnostic,quality_diagnostic});
+        throw new EvidenceSearchError("EVIDENCE_SEARCH_NOT_FINAL",`Evidence Search status ${String(envelope?.status||"UNKNOWN")}`,{
+          status:envelope?.status||null,
+          request_id:envelope?.request_id||requestId,
+          quality_diagnostic,
+          ...(search_diagnostic?{search_diagnostic}:{}),
+          diagnostic_kind
+        });
+      }
       return(Array.isArray(envelope.evidence)?envelope.evidence:[]).map(mapEvidence).filter(Boolean);
     }catch(e){
       if(e?.name==="AbortError")throw new EvidenceSearchError("EVIDENCE_SEARCH_TIMEOUT",`Evidence Search timeout after ${timeoutMs}ms`);
@@ -164,4 +370,15 @@ function createEvidenceSearchAdapter(options={}){
   return{endpoint,healthEndpoint,search,health};
 }
 
-module.exports={EvidenceSearchError,createEvidenceSearchAdapter,stableStringify,internalHeaders,mapEvidence,acquisitionErrorDiagnostic};
+module.exports={
+  EvidenceSearchError,
+  createEvidenceSearchAdapter,
+  stableStringify,
+  internalHeaders,
+  mapEvidence,
+  acquisitionErrorDiagnostic,
+  buildStructuredEvidenceQuery,
+  searchDiagnostic,
+  classifyDiagnosticKind,
+  qualityDiagnostic
+};
