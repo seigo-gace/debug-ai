@@ -250,8 +250,12 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
       let response;
       const baseSystem=standalone?(peer?STANDALONE_PEER_SYSTEM:STANDALONE_SYSTEM):(peer?PEER_SYSTEM:SYSTEM);
       const personalPlan=planner===PERSONAL_PLANNER&&model===PERSONAL_PLANNER&&!standalone&&!peer&&input.data_class==="LOCAL_ONLY";
+      // DASD is admitted only as an advisory arbitrator here. Its existing
+      // JSON transport is unchanged; validate the exact same graph contract
+      // used by the planner, then constrain it to a diagnosis-only handoff.
+      const personalArbitration=planner===PERSONAL_PLANNER&&model==="dasd4b"&&commandModel==="dasd4b"&&!standalone&&!peer&&!planningSelection&&!planningDeliverable&&mode==="QWEN_ONLY"&&input.data_class==="LOCAL_ONLY"&&/^consult_[a-f0-9]{24}_arbitrate$/.test(input.case_id);
       const deliverableProtocol=deliverableCapability?"Produce the actual requested "+deliverableCapability+" in JSON, not a selection or execution graph. Populate every sections field with concrete technical content tied to the original request and admitted evidence: "+PLANNING_DELIVERABLE_FIELDS[deliverableCapability].join(", ")+". Use only supplied evidence IDs. Distinguish proposals from observed facts. Identify unresolved material prerequisites in unknowns and disposition NEEDS_EVIDENCE; never invent facts, omit mandatory requirements, execute future work or claim permission. PLAN denotes a complete proposed artifact for independent review, not completed implementation.":null;
-      const system=[...(planningDeliverable?[deliverableProtocol]:planningSelection?[PLANNING_SELECTION_PROTOCOL]:[baseSystem,...(personalPlan?[PERSONAL_PLAN_PROTOCOL]:[])]),...(correction?[correction]:[])].join("\n");
+      const system=[...(planningDeliverable?[deliverableProtocol]:planningSelection?[PLANNING_SELECTION_PROTOCOL]:[baseSystem,...(personalPlan?[PERSONAL_PLAN_PROTOCOL]:[]),...(personalArbitration?[PERSONAL_PLAN_PROTOCOL,"Advisory arbitration only. Return a PLAN with exactly one diagnosis task, role diagnoser, no dependencies or model override, and registered evidence_refs, or NEEDS_EVIDENCE with concrete unknowns. No execution or approval authority."]:[])]),...(correction?[correction]:[])].join("\n");
       const user=JSON.stringify(peer?{task:input,student_candidate:peer}:{task:input,...(planningSelection&&correction&&rejectedSelection!==null?{rejected_selection_data_only:rejectedSelection}:{})});
       const provenance=()=>standalone?{model_id:typeof response?.model_id==="string"?response.model_id:null,prompt_digest:contentHash({system,user}),...(response?.teacher_receipt?{teacher_receipt:response.teacher_receipt}:{} )}:{};
       try{
@@ -263,7 +267,11 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
         if(Date.now()>=deadlineAt)fail("COMMAND_DEADLINE_EXPIRED");
         let selection=null;
         if(planningSelection){try{selection=JSON.parse(response.content);}catch{throw planningSelectionError("selection","invalid_json");}rejectedSelection=selection;}
-        const output=planningDeliverable?validatePlanningDeliverable(response.content,input,deliverableCapability):validateCandidate(planningSelection?JSON.stringify(buildPlanningSelectionCandidate(selection,input.instruction)):response.content,input,{peer:Boolean(peer),personal:personalPlan});
+        const output=planningDeliverable?validatePlanningDeliverable(response.content,input,deliverableCapability):validateCandidate(planningSelection?JSON.stringify(buildPlanningSelectionCandidate(selection,input.instruction)):response.content,input,{peer:Boolean(peer),personal:personalPlan||personalArbitration});
+        if(personalArbitration&&output.disposition==="PLAN"){
+          const sel=output.model_selection,graph=sel.work_graph;
+          if(sel.roles.length!==1||sel.roles[0]!=="diagnoser"||sel.role_models?.length||graph?.length!==1||graph[0].kind!=="diagnosis"||graph[0].role!=="diagnoser"||graph[0].depends_on.length||!output.evidence_refs.length||output.unknowns.length)fail("PERSONAL_ARBITRATION_HANDOFF_INVALID");
+        }
         if(personalPlan&&!planningDeliverable&&input.evidence.some(e=>e.evidence_id==="repo_planning_scope")&&!Object.hasOwn(output.model_selection,"work_graph"))fail("PERSONAL_WORK_GRAPH_REQUIRED");
         if(personalPlan&&!planningDeliverable&&!planningSelection&&output.disposition==="PLAN"&&output.model_selection.work_graph?.some(t=>["design","planning"].includes(t.kind))&&output.model_selection.work_graph.some(t=>t.kind==="candidate")&&!supportsDevelopmentPlanning(output))fail("PERSONAL_WORK_GRAPH_COMPOSITE_INVALID");
         calls.push({model,status:"CANDIDATE_VALID",output,output_digest:contentHash(output),...(planningSelection?{planning_selection:selection,planning_selection_digest:contentHash(selection)}:{}),telemetry:telemetry(response.telemetry),...provenance(),...(response.weight_identity?{weight_identity:response.weight_identity}:{})});
