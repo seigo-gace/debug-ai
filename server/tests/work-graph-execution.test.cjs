@@ -285,3 +285,26 @@ test("same-lane queued work cannot consume the slot needed by an imminent indepe
  for(const r of release.values())r();
  assert.ok((await run).every(x=>x.status==="RESULT"));
 });
+
+test("personal graph admits at most two independent 4B tasks and runs 9B exclusively without blocking tool work",async()=>{
+ const {personalGraphResourceAvailable}=require("../roles.js");
+ const graph=[task("first"),task("second"),task("nine"),task("third"),task("tool")],labels={first:"deepseek4b",second:"qwen38",nine:"mimo9b",third:"dasd4b",tool:null},starts=[],release=new Map(),live=new Set();
+ const f=fixture(graph,async t=>{const model=labels[t.task_id];if(model){assert.equal(personalGraphResourceAvailable(model,[...live]),true);live.add(model);}
+  starts.push(t.task_id);await new Promise(r=>release.set(t.task_id,r));if(model)live.delete(model);return t.task_id;});
+ const run=executeWorkGraph({...f,concurrency:4,resourceFor:t=>labels[t.task_id],resourceAvailable:personalGraphResourceAvailable});
+ const tick=()=>new Promise(r=>setImmediate(r));
+ for(let i=0;i<100&&starts.length<3;i++)await tick();
+ assert.deepEqual(starts,["first","second","tool"]);
+ release.get("first")();
+ for(let i=0;i<100&&starts.length<4;i++)await tick();
+ assert.deepEqual(starts,["first","second","tool","third"]);
+ release.get("second")();for(let i=0;i<10;i++)await tick();assert.equal(release.has("nine"),false);
+ release.get("third")();
+ for(let i=0;i<100&&starts.length<5;i++)await tick();
+ assert.deepEqual(starts,["first","second","tool","third","nine"]);
+ assert.equal(live.size,1);release.get("nine")();release.get("tool")();
+ assert.ok((await run).every(r=>r.status==="RESULT"));assert.equal(live.size,0);
+ assert.equal(personalGraphResourceAvailable(null,["mimo9b"]),true);
+ assert.throws(()=>personalGraphResourceAvailable("unregistered",[]),/PERSONAL_GRAPH_RESOURCE_INVALID/);
+ await assert.rejects(executeWorkGraph({...fixture([task("a")],async()=>1),resourceAvailable:()=>false}),/WORK_GRAPH_RESOURCE_ADMISSION_DEADLOCK/);
+});

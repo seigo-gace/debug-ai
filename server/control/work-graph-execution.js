@@ -14,8 +14,8 @@ function taskFailureCode(error){
   const category=typeof error?.message==="string"?error.message.split(":")[0]:"";
   return category.length<=80&&(FAILURE_CATEGORY.test(category)||CANDIDATE_FAILURE_CODES.has(category))?category:"TASK_EXECUTION_FAILED";
 }
-async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency=2,reconcile=null,resourceFor=null,restore=null,recover=null}){
-  if(!Array.isArray(graph)||typeof load!=="function"||typeof save!=="function"||typeof dispatch!=="function"||typeof bindingFor!=="function"||!Number.isSafeInteger(concurrency)||concurrency<1||(resourceFor!==null&&typeof resourceFor!=="function")||(restore!==null&&typeof restore!=="function")||(recover!==null&&typeof recover!=="function"))throw Error("WORK_GRAPH_PORT_INVALID");
+async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency=2,reconcile=null,resourceFor=null,resourceAvailable=null,restore=null,recover=null}){
+  if(!Array.isArray(graph)||typeof load!=="function"||typeof save!=="function"||typeof dispatch!=="function"||typeof bindingFor!=="function"||!Number.isSafeInteger(concurrency)||concurrency<1||(resourceFor!==null&&typeof resourceFor!=="function")||(resourceAvailable!==null&&typeof resourceAvailable!=="function")||(restore!==null&&typeof restore!=="function")||(recover!==null&&typeof recover!=="function"))throw Error("WORK_GRAPH_PORT_INVALID");
   // The runtime also consumes restored/owner-supplied graph records, not just
   // newly validated command plans. Reject malformed/cyclic graphs before effects.
   if(graph.some(t=>!t||typeof t!=="object"||Array.isArray(t)||typeof t.task_id!=="string"||!t.task_id.trim()||
@@ -147,8 +147,11 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
           // settles: otherwise local queuing consumes the request's timeout.
           // Unlabelled deterministic work remains independently eligible.
           const busy=new Set([...activeResources.values()].filter(v=>v!==null));
-          const free=eligible.findIndex(task=>!busy.has(resources.get(task.task_id)));
-          if(free<0)break;
+          const free=eligible.findIndex(task=>!busy.has(resources.get(task.task_id))&&(!resourceAvailable||resourceAvailable(resources.get(task.task_id),[...busy])));
+          if(free<0){
+            if(!active.size)throw Error("WORK_GRAPH_RESOURCE_ADMISSION_DEADLOCK");
+            break;
+          }
           const [task]=eligible.splice(free,1);
           if(recoverable(task))startRecovery(task);else start(task);
         }

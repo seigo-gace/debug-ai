@@ -19,6 +19,14 @@ const PERSONAL_PLANNER="deepseek4b";
 // Explicit caller-selected roles connected to the existing workflow.
 const PERSONAL_DIRECT_ROLES=Object.freeze(["local_reviewer","code_scout","patch_engineer","diagnoser","researcher","causal_scout"]);
 const isPersonalModel=model=>Object.hasOwn(PERSONAL_MODEL_IDS,model);
+// Graph-local admission mirrors the approved physical profile, without
+// acquiring or reserving a global model slot. AI Core remains authoritative.
+function personalGraphResourceAvailable(model,active){
+  if(model===null)return true;
+  if(!isPersonalModel(model)||!Array.isArray(active)||active.some(m=>!isPersonalModel(m)))throw Error("PERSONAL_GRAPH_RESOURCE_INVALID");
+  if(active.includes(model))return false;
+  return model==="mimo9b"?active.length===0:!active.includes("mimo9b")&&active.length<2;
+}
 const ROLE_EXECUTION_PROFILES=Object.freeze({PERSONAL_DEVELOPMENT:Object.freeze({
   code_scout:"mimo9b",causal_scout:"deepseek4b",researcher:"qwen38",
   diagnoser:"deepseek4b",patch_engineer:"mimo9b",local_reviewer:"qwen38"
@@ -64,4 +72,4 @@ function assertRoleContract(){
   if(EXTERNAL_REVIEW_POINTS.join(",")!=="hypothesis,final") throw new Error("EXTERNAL_REVIEW_BOUNDARY_INVALID");
   return true;
 }
-module.exports={ROLES,PERSONAL_MODEL_IDS,PERSONAL_MODEL_PORTS,PERSONAL_PLANNER,PERSONAL_DIRECT_ROLES,PERSONAL_SPECIALIST_MODELS,personalRoleModelForPlan,isPersonalModel,ROLE_EXECUTION_PROFILES,normalizeExecutionProfile,executionModelForRole,EXTERNAL_REVIEW_POINTS,assertRoleContract};
+module.exports={ROLES,PERSONAL_MODEL_IDS,PERSONAL_MODEL_PORTS,PERSONAL_PLANNER,PERSONAL_DIRECT_ROLES,PERSONAL_SPECIALIST_MODELS,personalRoleModelForPlan,isPersonalModel,personalGraphResourceAvailable,ROLE_EXECUTION_PROFILES,normalizeExecutionProfile,executionModelForRole,EXTERNAL_REVIEW_POINTS,assertRoleContract};

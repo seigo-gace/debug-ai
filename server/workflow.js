@@ -11,7 +11,7 @@ const {makeEvidenceProjection}=require("./control/evidence-projection.js");
 const {mergeEvidenceIds,isOutputLimit,isReviewContextLimit,collectEvidenceIds,scoutSourceProof,scoutSourceIssues,visibleSourceData,citedSourceComplete}=require("./control/tool-loop.js");
 const {localDiagnosisAdmission,acceptedLocalDiagnosisDispositions}=require("./control/role-disposition.js");
 const {getRoleModule}=require("./role-modules/index.js");
-const {normalizeExecutionProfile,executionModelForRole,personalRoleModelForPlan,isPersonalModel,PERSONAL_MODEL_IDS}=require("./roles.js");
+const {normalizeExecutionProfile,executionModelForRole,personalRoleModelForPlan,isPersonalModel,PERSONAL_MODEL_IDS,personalGraphResourceAvailable}=require("./roles.js");
 const {createCommandModule,localTaskPacket}=require("./command-module/index.js");
 const {declaredCandidatePaths,planningCapability,supportsPlanningGraph,consultationResearchGraph,validateWorkGraph}=require("./command-module/work-graph.js");
 const {executeWorkGraph,prepareGraphCandidate}=require("./control/work-graph-execution.js");
@@ -1089,7 +1089,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       }
       return dispatchGraphTask(task,deps,true);
     }:null;
-    const results=await executeWorkGraph({graph,load,save,bindingFor,concurrency:personalGraph?Object.keys(PERSONAL_MODEL_IDS).length:2,resourceFor:graphResources,reconcile:reconcileGraphVerification,restore,recover,dispatch:(task,deps)=>dispatchGraphTask(task,deps)});
+    const results=await executeWorkGraph({graph,load,save,bindingFor,concurrency:personalGraph?Object.keys(PERSONAL_MODEL_IDS).length:2,resourceFor:graphResources,resourceAvailable:personalGraph?personalGraphResourceAvailable:null,reconcile:reconcileGraphVerification,restore,recover,dispatch:(task,deps)=>dispatchGraphTask(task,deps)});
     assertRevision();
     const settled=results.filter(r=>r.status==="RESULT"),all=settled.map(r=>({task:graph.find(t=>t.task_id===r.task_id),result:r.observation.result,evidence_refs:r.observation.evidence_refs}));
     const research=all.filter(r=>r.task.role==="researcher"&&(!capability||r.task.kind==="research")).map(r=>r.result),reviews=all.filter(r=>r.task.role==="local_reviewer").map(r=>r.result);
