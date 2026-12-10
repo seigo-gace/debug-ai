@@ -1184,6 +1184,7 @@ for(const {redFirst,dispute,reviewFirst=false} of [{redFirst:false,dispute:false
     return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:PLANNING_DELIVERABLE_FIELDS[a.capability].map(k=>({type:"INFERENCE",statement:"SECTION "+k+": fixture comparison of the complete export and isolated testing contract.",evidence_refs:[a.deliverable_ref,a.request_ref]}))})};
    }
    if(!opts.system.includes("REVIEW_NEGATIVE_RECHECK:"))calls.push("candidate_review");
+   assert.ok(p.tool_evidence?.some(e=>e.evidence_id?.startsWith("TRE_")),"actual inherited source Tool evidence is visible to compound reviewer");
    const scope=p.verification_evidence.filter(e=>["file_change_scope","isolated_candidate_change","deterministic_sandbox_check"].includes(e.payload?.kind));
    assert.equal(p.requirement_input.raw_request,rawRequest);
    assert.equal(scope.filter(e=>e.payload.kind==="deterministic_sandbox_check").length,1);
