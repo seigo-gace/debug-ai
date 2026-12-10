@@ -1,0 +1,82 @@
+# Lord v1.3 — Cursor用・監修済み実行マッピング / 2026-12-10
+対象: seigo-gace/debug-ai PR #115（Draft）/ Current #41。基準コード f6780c23ba0568c88ea5e10e2553e89d5676b619。Core PR12 477e5f8d8366b416ba49a2a055bb0face13aaa45（Draft、共有提供元への変更許可ではない）。
+設計・計画: [設計全文](LORD_DESIGN_V1_3.md)・[計画全文](LORD_DEVELOPMENT_PLAN_V1_3.md)。両原本のv1.3を優先し、旧順序・旧ターン期限・旧IDE先行は履歴。原試験の詳細は計画§3、設計§7/§9を読むこと。資料の再作成・全マッピングの再調査を作業にしない。変更されたHEAD・対象関数・未確定証拠だけ更新する。
+
+## 実行入口・所有権
+Masterの今回の明示許可: Cursor主担当は利用可能なClaude Opus 5.5（High、既存契約範囲）、Composerをサブエージェントとして必ず実利用する。Composerをどの作業・何人・何回・どのタイミングで使用するかはCursor主担当の判断に全面委任する。固定分担・固定チェーン・別Provider・新規費用・自動PRレビューなし。Lord製品の物理モデル構成は変更しない。
+このブランチは監修の参照資料＋PR115の確認済み実コードからの隔離作業用。PR115/他CHATとの同一ファイル・Host/モデル競合を避ける。Cursorはserver-core README→LOAD_SCOPE→Manifest→Rule #16→Currentを適用し、通常のeditor/shell/testを使用する。CHAT専用#17/Notion/CHAT Host経路を必須にしない。既存Repoの中のowned branch/linked worktreeのみ。新規top-level sibling禁止、実path/common-dir/branch確認。PR115への非強制統合は所有者と最新HEADを照合した上で監修側に引き渡す。既存の安全性拒否・保護・Secret・権限・費用・本番承認を迂回しない。既存認証値は出力/commitしない。
+
+## 直近の実行結果（監修回収）
+- Current #41: https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7572817716 、 https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7573070640 、 https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7573155201 。最新PRのHEAD、6コミット/10変更ファイル（196c078→f6780c2、behind0）をGitHubで確認。
+- exact HEAD CI 5/5 success: Verify 48458543249、Core Verify 48458543263、Public Readiness Audit 48458543247、Runtime Volume Gate 48458543244、Targeted TGserver Logging 48458543313。製品受入ではない。
+- 6b7c31b: 相談資源制御・全祖先証拠・裁定復旧・独立review維持。90d286a: HTTPまで待機期限と同じRun維持。bc399dc: claim grammar（当該中間CIは失敗あり）。868285b: R4 source-local insufficiencyとCLI期限境界。350e8ac/f6780c2: R4 immutable checkpoint/保存済みprefixの限定再測定。これらを作り直さない。
+- R2: 既存E02のみ正式合格。R2原本9 receipts 35,811B、追加6 spans 18,840B（artifact16357374606、https://github.com/G-ACE-inc/server-core/issues/380#issuecomment-7572606084）。不足のbindModel/invokeDirect/command-model-gateの呼出・原文を取得済み。独立測定のoriginal_role_binding_match=false、原R2未合格。固定原文/role/model bindingと意味根拠を成立させる。
+- R4: 旧独立測定 qwen38、3追加calls/421.852秒、source再取得0、exit0だがINSUFFICIENT_EVIDENCE/E06未合格、original_role_binding_match=false。https://github.com/G-ACE-inc/server-core/issues/380#issuecomment-7572890254 。最終資料が先行証拠を否定する問題を修正済み、実機意味未証明。最新起動req_ea56abd17cec8642fd8f1f62、観測req_96c7db2067dc1bcef6ecafce、https://github.com/G-ACE-inc/server-core/issues/380#issuecomment-7573107981 、 https://github.com/G-ACE-inc/server-core/issues/380#issuecomment-7573136990 。後者Host PASS/2420B SHA256 a4963c6ec92e5c2db72598e96c3fa5a534f81ff9f13058716b40c299b4bc3922、原本終端未確認。同一既存output/IDのexit/result/hashを回収し、意味判定を確認。重複起動しない。
+- W2 run_mxfp4sd7_e3eb4f5eb3 gen28 BLOCKED。保存候補/構文/unit PASS、独立review未達（INFERENCE_EVIDENCE_REQUIRED）。拒否req_af4eb884a1588fbf9643818bは再送・別経路迂回なし。候補/実試験を保全、許可された通常source/testで根因是正、正当な復旧契約以外は保留。
+- W3 run_mxgsn63u_3bc8780595 gen62 BLOCKED、13nodes: 11 Scout研究（3 RESULT/1 FAILED/7 DISPATCHED）、設計・review未実行、queue timeout 600003ms反復。既存3結果/10 source checkpoints保全。完全一致重複排除だけでは11件は減らない。必要調査粒度、真の依存、資源競合、receipt reconciliationを是正し実成果へ。未確定7件を無条件再送しない。
+- D2 Core PR12は既存候補で未採用。4B最大2/9B排他/同一モデル1、CPU6/High34/Max36GiB、3常駐+DASD必要時を保持。E09の1〜4モデルは原課題と物理排他を両方守り、実同時実行可能な組合せ・待ちと重複時間を実測し、9B排他を破って4同時としない。原受入の解釈衝突が残れば監修へ証拠付き返却、勝手に合格させない。
+- 正式: 0/4責務、0/7能力、0/16本体、1/22（E02のみ）、A-G未達。F1だけ後続。W1/W2 12/9 18時未達、W3 12/10 12時目標の達成未確認、W4 18時維持。期限を理由に検証削減なし。
+
+## 17作業ID → 既存実装・試験・残り成果（全数）
+各pathは上記基準コードの実在treeを照合した。関数名は下記の取得済み原本で確認した範囲。個別のsource/test存在は全挙動の検証ではない。Wの順番は成果目標であり、独立作業の待機Gateではない。
+
+| ID | 工程 | 責務 | 実装参照 | 既存試験 | 原受入 | 残作業 |
+|---|---|---|---|---|---|---|
+| A1 | P0/W4 | 共通受付・永続UUID/原要求・revision binding | `server/personal-development-api.js` / `server/run-authority.js` / `server/http.js` | `server/tests/personal-development-api.test.cjs` / `server/tests/run-authority-durable.test.cjs` | E08,E14 | 既存受付/衝突/復帰を維持し実Runの要求→成果を確認 |
+| A2 | W4 | 既存MCP/CLI/Cursor・VS Code | `bin/debugai.js` / `bin/debugai-mcp.mjs` / `mcp/server.mjs` | `server/tests/cli-contract.test.cjs` / `mcp/tests/mcp-durable-continuation.test.mjs` / `mcp/tests/mcp-stdio.test.mjs` | E10 | 90d286a/868285b期限修正を保全し実IDEで成果取得 |
+| A3 | P0/W4 | 物理4モデル/3常駐+DASD | `server/control/model-profiles.js` / `server/adapters/ai-core.js` / `server/adapters/chat-model-gate.js` | `server/tests/personal-physical-budget.test.cjs` / `server/tests/model-profiles.test.cjs` / `server/tests/ai-core-gate-preflight.test.cjs` | E00,E09,E13 | Core PR12実binding/資源/実推論・切替を検証 |
+| B1 | W4 | GitHub/Host受付・回収・委任 | `server/control/server-command-request.js` / `server/control/gitops-request.js` / `server/control/actions-artifact-evidence.js` / `server/run-authority.js` | `server/tests/server-command-request.test.cjs` / `server/tests/actions-artifact-evidence.test.cjs` / `ops/tests/gitops-standing-delegation.test.cjs` | E11,E08 | 既存共通Host経路・同ID・権限の実成果 |
+| B2 | W1-W4 | 4責務7能力の直接利用 | `server/personal-development-api.js` / `server/role-modules/index.js` / `server/chat/develop-lane.js` | `server/tests/personal-development-api.test.cjs` / `server/tests/personal-development-profile.test.cjs` | R1-R7,E10,E11 | 能力別結果、診断のみ/修正依頼、設計/計画のみを区別 |
+| C1 | W3 | 指示役/graph/相談選択・裁定 | `server/command-module/index.js` / `server/command-module/work-graph.js` / `server/workflow.js` / `server/control/work-graph-execution.js` | `server/tests/command-module.test.cjs` / `server/tests/personal-work-graph.test.cjs` / `server/tests/hypothesis-feedback-recovery.test.cjs` | R1,E01,E04,E05,E12 | 6b7c31bを保全、W3未解決dispatch確定、実設計8項目/計画9項目、§9相談 |
+| C2 | P0/W1 | 役割/物理モデル/Skill/Tool/phase | `server/control/role-contracts.js` / `server/control/invocation-compiler.js` / `server/control/skill-registry.js` / `server/control/tool-risk.js` / `server/control/read-only-tool-runtime.js` / `server/role-modules/index.js` | `server/tests/role-contract-correctness.test.cjs` / `server/tests/skill-procedures.test.cjs` / `server/tests/read-only-tool-loop.test.cjs` | R1-R7,E00,E09 | 元role bindingを維持し不足の契約・実Tool実行のみ是正 |
+| C3 | P0/W2-W4 | 継続/復旧/再計画/相談binding | `server/workflow.js` / `server/run-authority.js` / `server/control/work-graph-execution.js` / `server/control/role-work-item/continuation.js` / `server/control/durable-workflow-stage.js` | `server/tests/work-graph-execution.test.cjs` / `server/tests/durable-workflow-recovery-data.test.cjs` / `server/tests/role-work-item-continuation.test.cjs` / `server/tests/g3-blocked-recovery-guard.test.cjs` | E07,E08,E09,E14 | 同一Run・世代・効果/receipt照合、未確定効果の再dispatch禁止 |
+| C4 | W2/W3 | 生成/Debug/試験/独立評価/完成判定 | `server/workflow.js` / `server/control/completion-gate.js` / `server/control/sandbox-verification.js` / `server/control/sandbox-patch-candidate.js` / `server/control/role-work-item/adapters/local-reviewer-work-item-adapter.js` | `server/tests/workflow-strict-completion-gate.test.cjs` / `server/tests/sandbox-candidate-verification.test.cjs` / `server/tests/workflow-automatic-refix.test.cjs` / `server/tests/local-reviewer-benchmark.test.cjs` | R6,R7,E01-E05,E07,E12 | W2保存候補/試験を保持、bc399dc根拠契約、独立レビューとholdoutを実成立 |
+| D1 | P0/W4 | 物理資源/性能/並列 | `server/control/work-graph-execution.js` / `server/control/model-profiles.js` / `server/adapters/ai-core.js` / `server/control/role-runtime-budgets.js` | `server/tests/personal-physical-budget.test.cjs` / `server/tests/work-graph-execution.test.cjs` / `server/tests/runtime-telemetry-aggregation.test.cjs` | E09,E13 | 4B最大2・9B排他・同一モデル1と実測、queue/TTFT/prefill/decode/CPU/RAM |
+| D2 | P0/W4 | 既存JCV/Jev/fern限定判断 | `server/adapters/command-model-gate.js` / `server/adapters/ai-core.js` | `server/tests/command-model-gate.test.cjs` / `server/tests/model-ab-benchmark.test.cjs` | E13 | AI Core既存候補の互換・棄却/通常fallback・品質速度実測、未採用 |
+| D3 | P0/W1 | LSP/調査/原文/文脈/cache | `server/adapters/typescript-lsp.js` / `server/control/tool-loop.js` / `server/control/evidence-projection.js` / `server/control/source-verifier.js` / `server/adapters/public-github-source.js` / `server/adapters/evidence-search.js` / `server/control/role-work-item/adapters/code-scout-work-item-adapter.js` / `server/control/role-work-item/adapters/researcher-work-item-adapter.js` | `server/tests/dependency-map-local-candidates.test.cjs` / `server/tests/scout-registered-evidence-integrity.test.cjs` / `server/tests/researcher-registered-evidence-integrity.test.cjs` / `server/tests/researcher-capacity-recovery.test.cjs` / `server/tests/prompt-cache-runtime.test.cjs` | R2,R4,R7,E06,E13 | R2不足6原文/R4保存prefix再利用、出典意味・版・参照を独立評価 |
+| E1 | W2/W3 | 独立検証・corpus/holdout | `scripts/real-debug-corpus.json` / `scripts/real-debug-suite.cjs` / `server/control/real-debug-benchmark.js` / `server/control/sandbox-verification.js` / `server/control/completion-gate.js` | `server/tests/real-debug-benchmark.test.cjs` / `server/tests/real-debug-suite.test.cjs` / `server/tests/completion-gate.test.cjs` | R3,R5,R6,R7,E01-E07,E12-E14 | 実再現・red/green・独立holdout、自己採点禁止 |
+| E2 | W1-W3 | 7能力/相談の実モデル受入 | `scripts/review-saved-r2.cjs` / `scripts/review-saved-r4.cjs` / `scripts/review-saved-e03.cjs` / `scripts/qualify-command-module.cjs` / `server/control/resumable-skill-effect-suite.js` | `server/tests/resumable-skill-effect-suite.test.cjs` / `server/tests/local-reviewer-benchmark.test.cjs` / `server/tests/hypothesis-feedback-recovery.test.cjs` | R1-R7,E01-E07,E12-E14 | 原課題の全判定、旧限定証拠の適用性、独立意味判定 |
+| E3 | W4 | 直接API/IDE/GitHubの実用 | `server/personal-development-api.js` / `server/http.js` / `bin/debugai.js` / `mcp/server.mjs` / `docs/PERSONAL_DEVELOPMENT_API.md` / `docs/MCP_ADAPTER.md` | `server/tests/personal-development-api.test.cjs` / `mcp/tests/mcp-stdio.test.mjs` / `mcp/tests/mcp-adapter.test.mjs` | E10,E11,E12 | 本体能力を実利用、fixtureやinitializeだけでは未受入 |
+| F1 | 後続 | 専用アプリ共通API接続 | `server/chat/index.html` / `server/chat/ui.js` / `server/chat/ui.css` | `server/tests/chat.test.cjs` | 後続Gアプリ部分 | 現段階対象外・未受入。既存資産保全 |
+| F2 | W4 | 正式採用/配備/安全/復帰/読戻し | `compose.yaml` / `Dockerfile` / `scripts/live-runtime-readback.cjs` / `scripts/host-gitops-runner.sh` / `server/control/gitops-request.js` | `server/tests/live-runtime-readback.test.cjs` / `server/tests/runtime-image-assets.test.cjs` / `server/tests/durable-real-process-restart.test.cjs` | A-G本体 | 既存承認・正確なsource/image/model/settings/health/復帰を実証。F1待ちなし |
+
+### 主要関数・再利用接点（基準SHAでソース実読）
+- A1/B2: personal-development-api.js: createPersonalDevelopmentApi/directPatchPlan/directDebugPlan、run-authority.js: bindPersonalDevelopmentRequest/assertPersonalDevelopmentRevision/personalDevelopmentOutcome/commitDurable/claimRecoverableRun。
+- C1/C3: command-module/work-graph.js: validateWorkGraph/consultationResearchGraph/buildPlanningSelectionCandidate、work-graph-execution.js: executeWorkGraph/prepareGraphCandidate、chat/develop-lane.js: runDevelopTurn。
+- C1/C4/D1: workflow.js: difficultHypothesisConflict/consultationDependencyEvidence/boundedHypothesisFeedback、completion-gate.js: evaluatePlanningCompletion/developmentGraphCandidateObserved。
+- W1a: code-scout-work-item-adapter.js: scoutRecoveryInput/beginScoutSourceProofRepair/makeScoutContinuationInvoke/continueCodeScoutWorkItem。
+- W1b: researcher-work-item-adapter.js: recoveryScope/makeResearcherContinuationInvoke/beginResearcherSourceCoverageRepair/continueResearcherWorkItem、scripts/review-saved-r4.cjs。
+- W2/W3 R7: local-reviewer-work-item-adapter.js: validatedClaims/makeReviewerContinuationInvoke/continueLocalReviewerWorkItem。workflow.js: toolEvidenceRecords/graphCandidateReviewEvidence 等の既存証拠処理を維持。
+- AI Core既存候補（別所有Repo、上記Core SHAでtree照合済）: `runtime/model_gate.py` / `runtime/decision_inference.py` / `runtime/decision_fern.py` / `runtime/third_party/fern/UPSTREAM.md` / `runtime/third_party/trainjev/UPSTREAM.md` / `tests/test_model_gate.py` / `tests/test_decision_inference.py` / `tests/test_decision_fern.py` / `router/scripts/resource_ceiling_gate.py`。既存API経由利用・適合性評価を優先。共有提供元の無断変更、新基盤、新規学習禁止。
+
+## 22原試験の全数（仕様は計画§3）
+| 試験 | 工程 | 既存ID | 実合格要旨 | 状態 |
+|---|---|---|---|---|
+| R1 | W3 | C1,C3,C4,E2 | 設計8項目・計画9項目を別成果、元要求・必要調査・独立評価 | 未受入 |
+| R2 | W1a | C2,D3,E2 | 実Repo原本・symbol/caller/dependency/契約/影響/未探索範囲と意味判定 | 未受入 |
+| R3 | W2 | C2,C4,E1,E2 | 競合原因仮説・反証・実証拠 | 未受入 |
+| R4 | W1b | C2,D3,E1,E2 | 版付き公式原本・引用/主張・矛盾/互換/ライセンス | 未受入 |
+| R5 | W2 | C4,E1,E2 | 実再現・原因oracle・解決方向 | 未受入 |
+| R6 | W2 | C3,C4,E1,E2 | 実コード生成/修正・実機能/回帰・holdout | 未受入 |
+| R7 | W3 | C4,D3,E1,E2 | 正常/欠陥/誤合格/不足/実Repo独立review | 未受入 |
+| E00 | W4/P0 | A3,C2,D1 | 4物理モデル実binding、常駐/必要時 | 未受入 |
+| E01 | W2/W3 | C1,C4,E1,E2 | 原新規CLI実成果 | 未受入 |
+| E02 | W2 | C4,E1,E2 | 既存機能追加の正式合格を適用範囲内で保持 | 既存正式合格（適用範囲維持） |
+| E03 | W2 | C4,E1,E2 | 複数ファイルDebug、red/green/holdout/独立review | 未受入 |
+| E04 | W2/W3 | C1,C4,E1,E2 | 原API連携実装・実試験 | 未受入 |
+| E05 | W2/W3 | C1,C4,E1,E2 | 原責務分離・機能互換・実試験 | 未受入 |
+| E06 | W1b/W2/W3 | C2,D3,C4,E1,E2 | 公開技術の版/根拠/互換/ライセンス・実採用と実装 | 未受入 |
+| E07 | W2 | C3,C4,E1 | 同一Run失敗修正・独立検証 | 未受入 |
+| E08 | W4 | A1,B1,C3,F2 | 切断/失敗/再起動から同一Run復帰・重複効果なし | 未受入 |
+| E09 | W4/P0 | A3,C2,C3,D1 | 複数依頼、1〜4モデルの許可範囲での実並列・資源 | 未受入 |
+| E10 | W4 | A2,B2,E3 | 実Cursor/VS Code、既存MCPで原要求→成果 | 未受入 |
+| E11 | W4 | B1,B2,E3 | 実GPT/GitHub委任、受付回収・継続 | 未受入 |
+| E12 | W3/W4 | C1,C3,C4,E1,E2,E3 | 複合開発・相談選択/独立提案/裁定/復帰 | 未受入 |
+| E13 | P0/W4 | A3,D1,D2,D3,E1 | JCV/Jev/fern、生成速度、品質/資源・相談比較 | 未受入 |
+| E14 | W4 | A1,C3,E1,F2 | 異常/安全、境界拒否・未確定効果/復帰 | 未受入 |
+
+## A〜G・4責務・7能力の完成照合
+A: A3/D1/E00/E09/E13、B: B2/C1-C4/D1/D3/E1/E2とR1-R7・§9、C: A2/B1/B2/E3/E10/E11、D: C1-C4/E1/E2/E01-E09/E12、E: A1/C3/F2/E07/E08/E14、F: D1-D3/E13、G: F2/E08/E14（F1/Gアプリ部分のみ後続）。原文の全条件は設計§7。4責務は司令塔（企画設計/開発計画）、調査（内部/外部）、開発（生成/Debug）、独立レビュー（独立レビュー）。7能力各々を直接実利用し統合する。難問相談は§9/ E12/E13/E14・独立レビュー代替不可。公開資産候補は設計v1.3の表の通り。既存→旧DebugAI→設定/接続→適合公開資産→不足Skill/Tool、license/版/互換を確認。必要な追加以外は再開発しない。
+
+## Cursorへの実行指示
+読込後はマッピングの再作成ではなく実装・Debug・実試験を開始する。優先は本体能力完成、P0/W1/W2/W3の独立工程とW4の独立準備を進め、同一Run/共有資源/書込の実依存のみ調停する。独立可能な作業の選定・並列化・Composerの利用方法はCursor主担当が決める。既存候補・原本・テスト・成果を再利用し、合格済み項目の無意味な全面再試験禁止。コードを直しCIを通すだけで終了しない。原22試験・A-G・相談・高速化・実利用・採用/配備readbackまでの許可済み作業を進める。実機アクセス/承認がない場合は該当操作のみ保留、他の実装・検証を続ける。未完なら正確な差分、試験実行結果、実機証拠、残条件、障害、次の実操作、Composer実利用の事実を返す。架空結果/固定oracle/ダミー/skip/品質低下/テスト弱体化禁止。統合対象PR115、正式採用/本番の真の承認境界を維持。
