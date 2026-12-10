@@ -276,3 +276,26 @@ test("same UUID exposes idle failed and blocked runs without fabricating a resul
  assert.equal(blocked.run_id,"run_a");assert.equal(blocked.execution_finished,false);assert.equal(blocked.followup_required,true);assert.equal(blocked.complete,false);
  assert.equal(calls.length,1);
 });
+
+test("candidate-only API delivers exact graph evidence without granting mission completion or apply authority",async()=>{
+ const {api,workflow}=fixture(),direct={...input,role:"patch_engineer",request:JSON.stringify({task:"Correct the exported value",paths:["src/index.cjs"]})};let accepted=null;
+ workflow.startAnalysis=async(args,internal)=>{accepted={origin:internal.chatOrigin,run_id:"patch_delivery",state:"RESOLVING"};return accepted;};
+ const id="patch_"+"a".repeat(24),hash="a".repeat(64),candidate={candidate_id:id,candidate_hash:hash,files:["src/index.cjs"],patch_applied:false};
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const [evidence]=registerEvidenceList("LOCAL_RUNTIME",[{kind:"isolated_candidate_change",value:{candidate_id:id,candidate_hash:hash,files:candidate.files,operations:[{type:"create",path:"src/index.cjs",content:"module.exports=1;"}]}}]);
+ const receipt={initial_candidate_id:id,initial_candidate_hash:hash,candidate_id:id,candidate_hash:hash,verification:{status:"FINAL_VALID",checks:[{patch_candidate_id:id,patch_candidate_hash:hash,executed:true,status:"PASS",timed_out:false}]}};
+ const review={verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"Candidate satisfies the requirement",evidence_refs:[evidence.evidence_id]}]};
+ const graph={schema:"debugai.development-graph/v1",run_id:"patch_delivery",state:"CANDIDATE_TESTS_AND_REVIEW_OBSERVED",candidate,mission_complete:false,patch_applied:false,pending_reconciliation:false,result_evidence:[evidence],graph_results:[{task_id:"candidate",status:"RESULT",result:candidate},{task_id:"verify",status:"RESULT",result:receipt},{task_id:"review",status:"RESULT",result:review,review_coverage:{complete:true}}]};
+ let current=graph,job="DONE";
+ workflow.findChatAnalysis=origin=>JSON.stringify(accepted?.origin)===JSON.stringify(origin)?{...accepted,durable:{job_status:job,active_in_process:false},development_graph:current}:null;
+ await api.start(direct);await new Promise(r=>setImmediate(r));
+ const out=await api.lookup(direct);assert.equal(out.candidate_delivery.status,"VERIFIED_CANDIDATE_AVAILABLE");assert.deepEqual(out.candidate_delivery.candidate_evidence,evidence);assert.equal(out.candidate_delivery.apply_authority,"NONE");assert.equal(out.complete,false);assert.equal(out.followup_required,true);
+ for(const bad of [
+   {...graph,pending_reconciliation:true},
+   {...graph,result_evidence:[]},
+   {...graph,result_evidence:[{...evidence,payload:{...evidence.payload,value:{...evidence.payload.value,operations:[{type:"create",path:"src/index.cjs",content:"changed"}]}}}]},
+   {...graph,graph_results:graph.graph_results.map(x=>x.task_id==="review"?{...x,review_coverage:{complete:false}}:x)},
+   {...graph,graph_results:graph.graph_results.map(x=>x.task_id==="verify"?{...x,result:{...receipt,candidate_hash:"b".repeat(64)}}:x)},
+ ]){current=bad;const got=await api.lookup(direct);assert.equal(got.candidate_delivery.status,"CANDIDATE_UNVERIFIED");assert.equal(got.complete,false);assert.equal(got.candidate_delivery.apply_authority,"NONE");}
+ current=graph;job="BLOCKED";assert.equal((await api.lookup(direct)).candidate_delivery.status,"CANDIDATE_UNVERIFIED");
+});

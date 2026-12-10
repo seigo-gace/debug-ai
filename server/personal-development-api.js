@@ -63,6 +63,29 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     return {repo,request,rawRequest:input.request,role,patchPlan,debugPlan,reviewRequest,origin,id:input.request_id,key:hash(origin)};
   }
   function bind(task,claim=false){return authority.bindPersonalDevelopmentRequest({requestId:task.id,repo:task.repo,rawRequest:task.rawRequest,role:task.role,claim});}
+  // A direct Patch Engineer request is candidate delivery, not permission to
+  // apply. Return the exact admitted candidate bytes from the authoritative
+  // graph evidence, while leaving mission completion and approval unchanged.
+  function directCandidateDelivery(task,graph,settled){
+    if(!task.patchPlan)return null;
+    const incomplete={status:"CANDIDATE_UNVERIFIED",patch_applied:false,apply_authority:"NONE"};
+    if(!settled||graph.pending_reconciliation||graph.state!=="CANDIDATE_TESTS_AND_REVIEW_OBSERVED"||graph.patch_applied!==false||graph.mission_complete!==false)return incomplete;
+    const candidate=graph.candidate,rows=graph.graph_results;
+    if(!candidate||candidate.patch_applied!==false||!Array.isArray(rows)||rows.length!==3||rows.some(r=>r.status!=="RESULT"))return incomplete;
+    const initial=rows.find(r=>r.task_id==="candidate")?.result,verify=rows.find(r=>r.task_id==="verify")?.result,review=rows.find(r=>r.task_id==="review");
+    if(!initial||!verify||!review||verify.initial_candidate_id!==initial.candidate_id||verify.initial_candidate_hash!==initial.candidate_hash||
+      verify.candidate_id!==candidate.candidate_id||verify.candidate_hash!==candidate.candidate_hash||review.review_coverage?.complete!==true||
+      !Array.isArray(candidate.files)||!candidate.files.length||candidate.files.some(f=>!task.patchPlan.model_selection.work_graph[0].paths.includes(f))||
+      !Array.isArray(verify.verification?.checks)||!verify.verification.checks.every(c=>c.patch_candidate_id===candidate.candidate_id&&c.patch_candidate_hash===candidate.candidate_hash)||
+      !require("./control/completion-gate.js").developmentGraphCandidateObserved({candidate,evidenceGap:false,checks:[verify.verification],reviews:[review.result]}))return incomplete;
+    const matched=(graph.result_evidence||[]).filter(r=>r.payload?.kind==="isolated_candidate_change"&&r.payload.value?.candidate_id===candidate.candidate_id&&r.payload.value?.candidate_hash===candidate.candidate_hash);
+    if(matched.length!==1)return incomplete;
+    const record=matched[0],v=record.payload.value;
+    try{require("./control/evidence-registry.js").assertEvidenceRecord(record);}catch{return incomplete;}
+    if(!Array.isArray(v.files)||JSON.stringify([...v.files].sort())!==JSON.stringify([...candidate.files].sort())||!Array.isArray(v.operations)||!v.operations.length||
+      v.operations.some(op=>!v.files.includes(op.path)))return incomplete;
+    return {status:"VERIFIED_CANDIDATE_AVAILABLE",candidate_id:candidate.candidate_id,candidate_hash:candidate.candidate_hash,files:candidate.files,candidate_evidence:record,patch_applied:false,apply_authority:"NONE"};
+  }
   function receipt(task,found){
     // A completed read-only stage is not necessarily an accepted mission.
     // Preserve the authoritative state, expose the actual terminal result to
@@ -72,7 +95,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     const research=found.read_only_research,verification=found.read_only_verification?.verification;
     let readOnlyOutcome=null;
     const graph=found.development_graph;
-    if(graph?.schema==="debugai.development-graph/v1"&&graph.run_id===found.run_id&&found.durable?.active_in_process===false&&(settled||found.durable?.job_status==="BLOCKED"))return {schema:"debugai.personal-development/v1",request_id:task.id,state:graph.pending_reconciliation?"DEVELOPMENT_GRAPH_RECONCILIATION_REQUIRED":graph.state,run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:false,execution_finished:settled,followup_required:true};
+    if(graph?.schema==="debugai.development-graph/v1"&&graph.run_id===found.run_id&&found.durable?.active_in_process===false&&(settled||found.durable?.job_status==="BLOCKED")){const delivery=directCandidateDelivery(task,graph,settled);return {schema:"debugai.personal-development/v1",request_id:task.id,state:graph.pending_reconciliation?"DEVELOPMENT_GRAPH_RECONCILIATION_REQUIRED":graph.state,run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:false,execution_finished:settled,followup_required:true,...(delivery?{candidate_delivery:delivery}:{})};}
     if(found.durable?.job_status==="BLOCKED"&&found.durable?.active_in_process===false&&research?.schema==="debugai.read-only-research/v1"&&research.run_id===found.run_id&&research.pending_reconciliation===true){
       return {schema:"debugai.personal-development/v1",request_id:task.id,state:"READ_ONLY_GRAPH_RECONCILIATION_REQUIRED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:false,execution_finished:false,followup_required:true};
     }
