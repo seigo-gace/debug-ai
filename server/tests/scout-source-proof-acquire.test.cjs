@@ -163,3 +163,25 @@ test("restored exact navigation rejects modified position, unrelated source and 
  const wrong=structuredClone(nav);wrong.results[0].receipt=makeToolResult('symbol.lookup',{...data,source_offset_chars:0});assert.throws(()=>restore(wrong),/SCOUT_SAVED_NAVIGATION_BINDING_MISMATCH/);
  const dep=structuredClone(nav);dep.results[1].receipt=makeToolResult('dependency.map',{path:'a.js',sha256:'f'.repeat(64),local_candidates:[]});assert.throws(()=>restore(dep),/SCOUT_SAVED_NAVIGATION_BINDING_MISMATCH/);
 });
+
+test("navigation-assisted Scout repair supplies contiguous local windows instead of resending entire source pages",async()=>{
+ const padding="// "+ "unrelated ".repeat(160)+"\n",a=padding+"function entry(){return m.invokeDirect();}\n"+padding,b=padding+"function bindModel(){return 1;} exports.invokeDirect=()=>bindModel();\n"+padding;
+ const read=(path,content)=>makeToolResult("source.read",{path,content,sha256:crypto.createHash("sha256").update(content).digest("hex"),size:Buffer.byteLength(content),offset_chars:0,source_length_chars:content.length,next_offset_chars:null,truncated:false});
+ const ar=read("a.js",a),br=read("b.js",b);
+ const lsp=makeToolResult("symbol.lookup",{path:"a.js",symbol:"invokeDirect",mode:"definition",source_sha256:ar.data.sha256,source_offset_chars:a.indexOf("invokeDirect"),authority:"EXACT_SOURCE_LOCATION_NOT_CALL_EDGE",locations:[{path:"b.js",range:{start:{line:1,character:40},end:{line:1,character:52}}}]});
+ const observations=[{round:1,results:[ar,br,lsp].map(result=>({request:{tool:result.tool},result}))}];
+ const ids=[ar,br,lsp].map(r=>r.evidence_id),task={original_system:"Trace call",original_user:JSON.stringify({task:"Trace entry to bindModel"}),completed_tool_observations:observations,registered_tool_evidence:[]};
+ const candidate={relevant_files:["a.js","b.js"],call_path:["a.js:entry","a.js:bindModel"],excluded_files:[],unknowns:[],claims:[],contract_mismatch:null};
+ const prompt={system:"Continue",user:JSON.stringify({task,registered_evidence:[]})};
+ const invoke=makeScoutContinuationInvoke(async p=>{
+  const data=JSON.parse(p.user),spans=data.unresolved_source_spans;
+  assert.ok(spans.some(s=>s.path==="a.js"&&s.content.includes("m.invokeDirect()")));
+  assert.ok(spans.some(s=>s.path==="b.js"&&s.content.includes("()=>bindModel()")));
+  assert.ok(spans.reduce((sum,s)=>sum+s.content.length,0)<1500);
+  for(const s of spans)assert.equal(s.content,(s.path==="a.js"?a:b).slice(s.offset_chars,s.offset_chars+s.content.length));
+  assert.ok(data.actual_source_locators.every(r=>!Object.hasOwn(r,"exact_symbol_locators")));
+  return {status:"COMPLETE",result:{relevant_files:[],call_path:["a.js:entry","b.js:invokeDirect","b.js:bindModel"],excluded_files:[],unknowns:[],claims:[],contract_mismatch:null}};
+ },ids,[]);
+ const out=await invoke(prompt,{previousProgress:beginScoutSourceProofRepair(prompt,ids,[],candidate)});
+ assert.equal(out.status,"COMPLETE");
+});

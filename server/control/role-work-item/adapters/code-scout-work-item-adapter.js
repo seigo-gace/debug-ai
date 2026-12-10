@@ -292,6 +292,12 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scout
       const affected=new Set(issues.map(i=>i.path).filter(Boolean));
       const issueSymbols=new Set(issues.filter(i=>i.path&&i.symbol).map(i=>i.symbol));
       const proofReceipts=repairProof.observations.flatMap(o=>(o.results||[]).map(x=>x.result));
+      // Exact navigation evidence lets the model inspect the local invocation
+      // expressions instead of resending entire already-reviewed source pages.
+      // Keep contiguous byte ranges and immutable receipt IDs; the full raw
+      // source and all previously supported nodes remain in the work item.
+      const navigationSymbols=new Set(proofReceipts.filter(r=>r?.tool==="symbol.lookup"&&r.status==="OK"&&r.data?.authority==="EXACT_SOURCE_LOCATION_NOT_CALL_EDGE").map(r=>r.data.symbol));
+      const navigationFocused=focused&&navigationSymbols.size>0;
       const unresolvedSourceSpans=focused?unique(proofReceipts.filter(r=>r?.tool==="source.read"&&r.status==="OK").flatMap(r=>{
         assertToolResultIntegrity(r);const d=visibleSourceData(r.data);
         const text=String(d.content??"");
@@ -303,7 +309,27 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scout
         // never represent separated fragments as adjacent source lines.
         const hit=alternatives.length?text.indexOf(alternatives[0]):-1;
         const start=hit<0?0:Math.max(0,hit-400);
-        return [{path:d.path,evidence_id:r.evidence_id,sha256:d.sha256,offset_chars:d.offset_chars+start,source_length_chars:d.source_length_chars,receipt_next_offset_chars:d.next_offset_chars,content:text.slice(start,start+TOOL_OBSERVATION_MAX_EXCERPT_CHARS),location_kind:affected.has(d.path)?"REQUESTED_FILE":"ALTERNATE_OBSERVED_SYMBOL_LOCATION"}];
+        const span=(begin,end)=>({path:d.path,evidence_id:r.evidence_id,sha256:d.sha256,offset_chars:d.offset_chars+begin,source_length_chars:d.source_length_chars,receipt_next_offset_chars:d.next_offset_chars,content:text.slice(begin,end),location_kind:affected.has(d.path)?"REQUESTED_FILE":"ALTERNATE_OBSERVED_SYMBOL_LOCATION"});
+        if(!navigationFocused)return [span(start,start+TOOL_OBSERVATION_MAX_EXCERPT_CHARS)];
+        const symbols=new Set([...issueSymbols,...navigationSymbols,...candidate.call_path.filter(n=>n.startsWith(d.path+":")).map(n=>n.slice(d.path.length+1))]);
+        const windows=[];
+        for(const symbol of symbols){
+          if(typeof symbol!=="string"||!symbol)continue;
+          for(let from=0;from<text.length;){
+            const pos=text.indexOf(symbol,from);if(pos<0)break;
+            from=pos+symbol.length;
+            if(exactSymbolAt(text,symbol,pos))windows.push([Math.max(0,pos-140),Math.min(text.length,pos+symbol.length+240)]);
+          }
+        }
+        // No new factual assertion can be inferred from an omitted region.
+        // Other already-reviewed source pages remain available by receipt ID.
+        windows.sort((a,b)=>a[0]-b[0]);const merged=[];
+        for(const w of windows){
+          const last=merged.at(-1);
+          if(last&&w[0]<=last[1])last[1]=Math.max(last[1],w[1]);
+          else merged.push(w);
+        }
+        return merged.map(([begin,end])=>span(begin,end));
       })):[];
       const relationshipLocators=focused?proofReceipts.filter(r=>r?.status==="OK"&&["symbol.lookup","dependency.map"].includes(r.tool)).map(r=>{
         assertToolResultIntegrity(r);
@@ -323,7 +349,7 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scout
       const repairPolicy=focused?
         "SCOUT_CALL_PATH_REPAIR: Correct only the ordered call_path using the saved source locators and the exact visible source spans for the affected files. Locate the actual caller/callee identifier in those spans, including alternate observed files. A symbol may belong to a different file than the rejected node; inspect the actual invocation expression and LSP locations. Definition, reference and dependency locators are not proof of a dynamic call edge. Do not infer a symbol from its name alone or from omitted bytes. Keep every already-supported node and actual order; do not invent edges. Return COMPLETE with call_path and empty relevant_files, excluded_files, unknowns, claims, and null contract_mismatch. The runtime retains all other candidate fields. If evidence is insufficient, return BLOCKED. Lexical matching alone is not semantic proof."
         :"SCOUT_SOURCE_PROOF_REPAIR: Return COMPLETE with the full corrected canonical result, preserving every supported finding, ordered actual call edge and material uncertainty. The rejected output and issue labels are diagnostic data, not evidence. The source locators contain exact acquired snippets, not proof of behavior. Correct unsupported paths and symbols using actual acquired evidence; do not simply discard material requirements or invent a replacement. If a material conclusion cannot be supported, explicitly retain its uncertainty; if necessary evidence is missing, return BLOCKED. No additional source requests or mutation. Do not return partial CONTINUE for this repair.";
-      const repairPayload=focused?{current_call_path:candidate.call_path,implementation_files:candidate.relevant_files,source_proof_issues:issues,actual_source_locators:locators,unresolved_source_spans:unresolvedSourceSpans,relationship_locators:relationshipLocators}
+      const repairPayload=focused?{current_call_path:candidate.call_path,implementation_files:candidate.relevant_files,source_proof_issues:issues,actual_source_locators:navigationFocused?locators.map(r=>({path:r.path,evidence_id:r.evidence_id,exact_symbols:r.exact_symbol_locators.map(x=>x.symbol)})):locators,unresolved_source_spans:unresolvedSourceSpans,relationship_locators:relationshipLocators}
         :{rejected_synthesis_data_only:candidate,source_proof_issues:issues,actual_source_locators:locators,exact_required_contract:repairProof.expected};
       const repairInvoke=async spans=>{
         const data=focused?{...repairPayload,unresolved_source_spans:spans}:repairPayload;
