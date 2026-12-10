@@ -425,12 +425,16 @@ test("personal reviewer grammar binds only admitted evidence in direct and conti
   assert.deepEqual(claim.evidence_refs.items.enum,ids);assert.deepEqual(claim.counter_evidence_refs.items.enum,ids);
  }
  const variants=reviewerWorkItemResponseFormat(ids).schema.oneOf;
- assert.deepEqual(variants[0].properties.progress.properties.completed_claims.items.properties.evidence_refs.items.enum,ids);
+ const continued=variants[0].properties.progress.properties.completed_claims;
  assert.deepEqual(variants[0].properties.progress.properties.evidence_refs.items.enum,ids);
+ for(const claim of continued.items.anyOf){
+  assert.deepEqual(claim.properties.evidence_refs.items.enum,ids);
+  assert.deepEqual(claim.properties.counter_evidence_refs.items.enum,ids);
+ }
  for(const variant of variants[1].properties.result.anyOf){
-  assert.deepEqual(variant.properties.claims.items.properties.counter_evidence_refs.items.enum,ids);
+  assert.deepEqual(variant.properties.claims,continued);
   const original=final.anyOf.find(v=>v.properties.verdict.enum.includes(variant.properties.verdict.enum[0]));
-  assert.deepEqual(variant,{...original,additionalProperties:true});
+  assert.deepEqual(variant,{...original,additionalProperties:true,properties:{...original.properties,claims:continued}});
  }
  for(const variant of personalReviewerResponseFormat(true,true,[]).schema.anyOf)assert.equal(variant.properties.claims.items.properties.evidence_refs.maxItems,0);
  for(const variant of personalReviewerResponseFormat(true).schema.anyOf)assert.equal(variant.properties.claims.items.properties.evidence_refs.items.enum,undefined);
@@ -507,9 +511,10 @@ test("personal candidate grammar retains create, replace, delete, tools and expl
 test("R7 existing source-only grammar leaves semantic decisions to the model and excludes observed FACT narration",()=>{
  const {reviewerWorkItemResponseFormat}=require("../adapters/command-model-gate.js");
  const id="EVI_"+"a".repeat(24),full=reviewerWorkItemResponseFormat([id]).schema.oneOf,source=reviewerWorkItemResponseFormat([id],true,true,true).schema.oneOf;
- assert.ok(full[0].properties.progress.properties.completed_claims.items.properties.type.enum.includes("FACT"));
- for(const result of source[1].properties.result.anyOf){assert.ok(result.properties.claims.items.properties.type.enum.includes("INFERENCE"));assert.ok(!result.properties.claims.items.properties.type.enum.includes("FACT"));}
- assert.ok(!source[0].properties.progress.properties.completed_claims.items.properties.type.enum.includes("FACT"));
+ const types=claims=>claims.items.anyOf.flatMap(v=>v.properties.type.enum);
+ assert.ok(types(full[0].properties.progress.properties.completed_claims).includes("FACT"));
+ for(const result of source[1].properties.result.anyOf){assert.ok(types(result.properties.claims).includes("INFERENCE"));assert.ok(!types(result.properties.claims).includes("FACT"));}
+ assert.ok(!types(source[0].properties.progress.properties.completed_claims).includes("FACT"));
  assert.deepEqual(source[1].properties.result.anyOf.map(x=>x.properties.verdict),full[1].properties.result.anyOf.map(x=>x.properties.verdict));
 });
 
@@ -518,7 +523,7 @@ test("R7 synthesis grammar preserves multi-evidence verdict choices and excludes
  const {reviewerWorkItemResponseFormat}=require("../adapters/command-model-gate.js");
  const ids=["EVI_"+"a".repeat(24),"EVI_"+"b".repeat(24)];
  const full=reviewerWorkItemResponseFormat(ids).schema.oneOf, synthesis=reviewerWorkItemResponseFormat(ids,true,true,true).schema.oneOf;
- for(const v of synthesis[1].properties.result.anyOf){assert.ok(!v.properties.claims.items.properties.type.enum.includes("FACT"));assert.ok(v.properties.claims.items.properties.type.enum.includes("UNKNOWN"));}
+ for(const v of synthesis[1].properties.result.anyOf){const types=v.properties.claims.items.anyOf.flatMap(c=>c.properties.type.enum);assert.ok(!types.includes("FACT"));assert.ok(types.includes("UNKNOWN"));}
  assert.deepEqual(synthesis[1].properties.result.anyOf.map(x=>x.properties.verdict),full[1].properties.result.anyOf.map(x=>x.properties.verdict));
 });
 
@@ -565,4 +570,25 @@ test("R4 structured quote grammar restricts selection to actual offered lines",(
  const spec={model_id:PERSONAL_MODEL_IDS.qwen38,max_output_tokens:4096},input={system:"repair",user:"original request",maxTokens:1024,deadlineAt:Date.now()+10000,dataClass:"LOCAL_ONLY",outputEnvelope:WORK_ITEM_ENVELOPE,researchSourceTarget:id,researchQuoteLineIndices:[2,4]};
  assert.doesNotThrow(()=>validateRequest("qwen38",spec,input,false));
  assert.throws(()=>validateRequest("qwen38",spec,{...input,researchQuoteLineIndices:[2,2]},false),/COMMAND_GATE_RESEARCH_QUOTE_LINES_INVALID/);
+});
+
+test("continued reviewer grammar requires actual admitted citations for facts and inferences in progress and completion",()=>{
+ const {reviewerWorkItemResponseFormat}=require("../adapters/command-model-gate.js");
+ const ids=["EVI_"+"a".repeat(24),"TRE_"+"b".repeat(24)];
+ for(const admitted of [ids,[]]){
+  const work=reviewerWorkItemResponseFormat(admitted).schema.oneOf;
+  const progress=work[0].properties.progress.properties.completed_claims;
+  for(const claims of [progress,...work[1].properties.result.anyOf.map(x=>x.properties.claims)]){
+   const byType=type=>claims.items.anyOf.find(v=>v.properties.type.enum.includes(type));
+   for(const type of ["FACT","INFERENCE","REJECTED"]){
+    const schema=byType(type);
+    if(!admitted.length){assert.equal(schema,undefined);continue;}
+    const field=type==="REJECTED"?"counter_evidence_refs":"evidence_refs";
+    assert.ok(schema.required.includes(field));assert.equal(schema.properties[field].minItems,1);
+    assert.deepEqual(schema.properties[field].items.enum,ids);
+   }
+   assert.ok(byType("HYPOTHESIS").required.includes("falsification_condition"));
+   assert.ok(!byType("UNKNOWN").required.includes("evidence_refs"));
+  }
+ }
 });

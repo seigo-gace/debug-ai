@@ -71,9 +71,21 @@ function personalReviewerResponseFormat(finalOnly=false,positiveAllowed=true,evi
  const variants=finalOnly?results:[...results,personalToolRequestSchema()];
  return {type:"json_object",schema:variants.length===1?variants[0]:{anyOf:variants}};
 }
+// Match the existing claim contract at generation time for the continued
+// Reviewer. Inference is not execution evidence, and an unknown remains legal.
+// Never invent an evidence ID, auto-fill a citation, or qualify a verdict here.
 function reviewerWorkItemResponseFormat(evidenceIds,positiveAllowed=true,negativeAllowed=true,sourceScope=false){
- const results=reviewerResultVariants(positiveAllowed,evidenceIds,true,negativeAllowed,sourceScope),claims=results[0].properties.claims;
- return workItemResponseFormat({result:{anyOf:results},progress:{type:"object",properties:{completed_claims:claims,evidence_refs:claims.items.properties.evidence_refs,remaining_work:{type:"string"}},required:["completed_claims","evidence_refs","remaining_work"],additionalProperties:true}});
+ const variants=reviewerResultVariants(positiveAllowed,evidenceIds,true,negativeAllowed,sourceScope);
+ const base=variants[0].properties.claims,item=base.items,refs=item.properties.evidence_refs;
+ const typed=(types,requiredField=null,fieldSchema=null)=>({...item,properties:{...item.properties,type:{type:"string",enum:types},...(requiredField?{[requiredField]:fieldSchema}:{})},required:[...item.required,...(requiredField?[requiredField]:[])]});
+ const admitted=evidenceIds==null||evidenceIds.length>0;
+ const claims={...base,items:{anyOf:[
+   ...(admitted?[typed(sourceScope?["INFERENCE"]:["FACT","INFERENCE"],"evidence_refs",{...refs,minItems:1}),typed(["REJECTED"],"counter_evidence_refs",{...item.properties.counter_evidence_refs,minItems:1})]:[]),
+   typed(["HYPOTHESIS"],"falsification_condition",{type:"string",minLength:1}),
+   typed(["UNKNOWN"])
+ ]}};
+ const results=variants.map(v=>({...v,properties:{...v.properties,claims}}));
+ return workItemResponseFormat({result:{anyOf:results},progress:{type:"object",properties:{completed_claims:claims,evidence_refs:refs,remaining_work:{type:"string"}},required:["completed_claims","evidence_refs","remaining_work"],additionalProperties:true}});
 }
 function personalFinalCodeScoutResponseFormat(){
  const str={type:"string"},strings={type:"array",items:str};
