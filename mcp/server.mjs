@@ -38,8 +38,11 @@ export function buildCliArgs(toolName, input = {}) {
     }
     case 'debugai_start':
       return ['start', input.request, '--repo', input.repo];
-    case 'debugai_resume':
-      return ['resume', '--run-id', input.run_id];
+    case 'debugai_resume': {
+      const args=['resume','--run-id',input.run_id];
+      if(input.recovery!==undefined)args.push('--recovery-json',JSON.stringify(input.recovery));
+      return args;
+    }
     case 'debugai_wait': {
       const args = ['wait', input.run_id];
       if (input.interval_ms !== undefined) args.push('--interval-ms', String(input.interval_ms));
@@ -135,8 +138,8 @@ export function createDebugAIMcpServer({ execute = defaultExecute, env = process
   }, invoke('debugai_start'));
 
   server.registerTool('debugai_resume', {
-    description: 'Resume an existing durable DebugAI analysis run by exact run_id.',
-    inputSchema: z.object({ run_id: runIdSchema }),
+    description: 'Resume an existing durable DebugAI analysis run by exact run_id. For an explicitly recoverable blocked run, supply the exact observed generation, step and server recovery code. The existing server validates admission; no new run, automatic retry, approval or apply is authorized.',
+    inputSchema: z.strictObject({ run_id: runIdSchema, recovery: z.strictObject({ expected_generation:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), expected_step:z.string().min(1), failure_code:z.string().min(1) }).optional() }),
   }, invoke('debugai_resume'));
 
   server.registerTool('debugai_wait', {

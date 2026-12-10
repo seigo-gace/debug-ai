@@ -13,7 +13,7 @@ function usage(){return [
   'debugai develop <start|lookup> --input-json <request-id/repo/request JSON>',
   'debugai analyze "<request>" [--repo <server-visible-path>] [--run-id <id>]',
   'debugai start "<request>" [--repo <server-visible-path>]',
-  'debugai resume [--run-id <id>]',
+  'debugai resume [--run-id <id>] [--recovery-json <exact server recovery contract>]',
   'debugai wait [<run-id>] [--interval-ms <n>] [--timeout-ms <n>]',
   'debugai patch "<purpose>" [--run-id <id>] [--paths <a,b>]',
   "debugai verify [--repo <server-visible-path>] [--paths <a,b>]",
@@ -119,7 +119,19 @@ async function execute(argv,{env=process.env,cwd=process.cwd()}={}){
     saveState(sessionFile,{server:base,run_id:result.run_id,repo,updated_at:new Date().toISOString()});
   }else if(command==="resume"){
     const runId=String(parsed.flags["run-id"]||parsed.positional[0]||session?.run_id||"");if(!runId)throw new Error("RESUME_RUN_ID_REQUIRED");
-    result=await requestJson(base,"/v1/runs/resume",{method:"POST",body:{runId}});const repo=session?.repo||null;saveState(sessionFile,{server:base,run_id:runId,repo,updated_at:new Date().toISOString()});
+    const body={runId};
+    if(Object.hasOwn(parsed.flags,"recovery-json")){
+      // An explicit blocked recovery is bound to the exact run and server
+      // generation; do not resolve it through implicit CLI session state.
+      if(typeof parsed.flags["run-id"]!=="string"||!parsed.flags["run-id"].trim()||typeof parsed.flags["recovery-json"]!=="string")throw Error("RESUME_RECOVERY_INPUT_INVALID");
+      let recovery;try{recovery=JSON.parse(parsed.flags["recovery-json"]);}catch{throw Error("RESUME_RECOVERY_INPUT_INVALID");}
+      if(!recovery||typeof recovery!=="object"||Array.isArray(recovery)||Object.keys(recovery).sort().join("|")!=="expected_generation|expected_step|failure_code"||
+        !Number.isSafeInteger(recovery.expected_generation)||recovery.expected_generation<0||
+        typeof recovery.expected_step!=="string"||!recovery.expected_step.trim()||
+        typeof recovery.failure_code!=="string"||!recovery.failure_code.trim())throw Error("RESUME_RECOVERY_INPUT_INVALID");
+      body.recovery=recovery;
+    }
+    result=await requestJson(base,"/v1/runs/resume",{method:"POST",body});const repo=session?.repo||null;saveState(sessionFile,{server:base,run_id:runId,repo,updated_at:new Date().toISOString()});
   }else if(command==="patch"){
     const task=parsed.positional.join(" ").trim();if(!task)throw new Error("PATCH_PURPOSE_REQUIRED");const runId=String(parsed.flags["run-id"]||session?.run_id||"");if(!runId)throw new Error("PATCH_RUN_ID_REQUIRED");const [inspection,status]=await Promise.all([requestJson(base,`/v1/inspect/${encodeURIComponent(runId)}`),requestJson(base,`/v1/status/${encodeURIComponent(runId)}`)]);const analysis=inspection?.artifacts?.analysis?.payload;if(!analysis)throw new Error("PATCH_ANALYSIS_ARTIFACT_REQUIRED");result=await requestJson(base,"/v1/patch-candidate",{method:"POST",body:{runId,analysis,repo:status.project_dir,selectedPaths:splitList(parsed.flags.paths),context:task,task}});saveState(sessionFile,{server:base,run_id:runId,repo:status.project_dir,updated_at:new Date().toISOString()});
   }else if(command==="verify"){
