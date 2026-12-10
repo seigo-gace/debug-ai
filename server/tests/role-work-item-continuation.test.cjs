@@ -610,3 +610,30 @@ test("R2 repairs only unsupported call nodes while retaining all existing candid
  const refused=makeReviewerContinuationInvoke(async()=>({status:"CONTINUE",progress:{completed_claims:[claim],evidence_refs:[],remaining_work:"Review other paths"}}),ids,[]);
  await assert.rejects(refused(prompt,ctx),/INFERENCE_EVIDENCE_REQUIRED:0/);
  });
+
+test("R7 direct API review target stays bound through existing scoped source and receipt continuation",async()=>{
+ const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const check={kind:"deterministic_sandbox_check",name:"unit",check_type:"UNIT",configured:true,executed:true,timed_out:false,status:"PASS",code:0,exit_code:0};
+ for(const candidate of [false,true]){
+  const target=candidate?{kind:"ISOLATED_CANDIDATE",candidate_id:"patch_"+"a".repeat(24),candidate_hash:"b".repeat(64)}:{kind:"BASELINE_SOURCE"};
+  const source=candidate?{kind:"isolated_candidate_change",value:{candidate_id:target.candidate_id,candidate_hash:target.candidate_hash,operations:[{type:"create",path:"a.js",content:"module.exports=()=>1;"}]}}:{kind:"initial_source",value:{path:"a.js",content:"module.exports=()=>1;"}};
+  const records=registerEvidenceList("LOCAL_RUNTIME",[check,source]),ids=records.map(r=>r.evidence_id),views=records.map(({integrity,...r})=>r);
+  const task={original_system:"Review the actual target",original_user:{review_target:target,verification_evidence:{registered_evidence_refs:ids}},completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"Continue"};
+  const prompt={system:"Review",user:JSON.stringify({task,registered_evidence:views,registered_evidence_ids:ids})};
+  let calls=0;const run=makeReviewerContinuationInvoke(async p=>{
+   calls++;const input=JSON.parse(p.user);assert.deepEqual(input.review_target,target);
+   if(calls===1){assert.equal(p.reviewSourceScope,true);assert.deepEqual(input.registered_evidence_ids,[ids[1]]);return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"The function returns 1.",evidence_refs:[ids[1]]}]}};}
+   assert.ok(input.committed_claims.some(c=>c.evidence_refs.includes(ids[0])));
+   return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[]}};
+  },ids,records);
+  let out=await run(prompt,{previousProgress:{}});assert.equal(calls,0);assert.equal(out.progress.completed_claims.length,1);
+  out=await run(prompt,{previousProgress:JSON.parse(JSON.stringify(out.progress))});assert.equal(calls,1);assert.equal(out.status,"CONTINUE");
+  out=await run(prompt,{previousProgress:JSON.parse(JSON.stringify(out.progress))});assert.equal(calls,2);assert.equal(out.status,"COMPLETE");
+  // A forged target cannot enter the scoped path. The original wrapper is retained.
+  const mismatched={...task,original_user:{...task.original_user,review_target:candidate?{...target,candidate_hash:"wrong"}:{kind:"BASELINE_SOURCE",candidate_id:"unexpected"}}};
+  let fallback=0;
+  await makeReviewerContinuationInvoke(async p=>{fallback++;assert.equal(p.reviewSourceScope,undefined);assert.equal(JSON.parse(p.user).task.original_user.review_target.kind,target.kind);return {status:"COMPLETE",result:{verdict:"UNKNOWN",decision:"DONE",claims:[]}};},ids,records)({...prompt,user:JSON.stringify({task:mismatched,registered_evidence:views,registered_evidence_ids:ids})},{previousProgress:{}});
+  assert.equal(fallback,1);
+ }
+});

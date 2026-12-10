@@ -26,7 +26,7 @@ function verificationScopes(prompt,ids){
     if(!task||Object.keys(task).sort().join("|")!=="completed_tool_observations|continuation_instruction|original_system|original_user|registered_tool_evidence"||
       !Array.isArray(task.completed_tool_observations)||!Array.isArray(task.registered_tool_evidence))return null;
     const original=typeof task.original_user==="string"?JSON.parse(task.original_user):task.original_user;
-    if(!original||Object.keys(original).some(k=>!["requirement_input","verification_evidence","review_reference_index"].includes(k)))return null;
+    if(!original||Object.keys(original).some(k=>!["requirement_input","verification_evidence","review_reference_index","review_target"].includes(k)))return null;
     const views=packet.registered_evidence;
     if(!Array.isArray(views)||!views.length)return null;
     const lookup=new Map(views.map(record=>[record.evidence_id,record]));
@@ -50,6 +50,22 @@ function verificationScopes(prompt,ids){
     if(Object.hasOwn(original,"review_reference_index")){
       const expected=selected.filter(r=>["file_change_scope","isolated_candidate_change","deterministic_sandbox_check"].includes(r.payload?.kind)).map(r=>({evidence_id:r.evidence_id,kind:r.payload.kind,...(r.payload.name?{check:r.payload.name,status:r.payload.status}:{})}));
       if(!Array.isArray(original.review_reference_index)||stableStringify(original.review_reference_index)!==stableStringify(expected))return null;
+    }
+    // The direct API supplies a runtime-owned target. Validate it against the
+    // admitted candidate record before using the existing bounded review path.
+    // Old wrappers without a target retain their previous input and binding.
+    const target=original.review_target;
+    if(Object.hasOwn(original,"review_target")){
+      const candidates=selected.filter(r=>r.payload?.kind==="isolated_candidate_change");
+      if(!target||typeof target!=="object"||Array.isArray(target))return null;
+      if(target.kind==="BASELINE_SOURCE"){
+        if(Object.keys(target).length!==1||candidates.length)return null;
+      }else if(target.kind==="ISOLATED_CANDIDATE"){
+        if(Object.keys(target).sort().join("|")!=="candidate_hash|candidate_id|kind"||
+           typeof target.candidate_id!=="string"||typeof target.candidate_hash!=="string"||
+           candidates.length!==1||candidates[0].payload.value?.candidate_id!==target.candidate_id||
+           candidates[0].payload.value?.candidate_hash!==target.candidate_hash)return null;
+      }else return null;
     }
     const all=new Map(selected.map(r=>[r.evidence_id,r]));
     for(const record of selected)normalizeRegisteredEvidence(record);
@@ -89,7 +105,7 @@ function verificationScopes(prompt,ids){
         return item; // Failure is not evidence of successful execution.
       })};
     });
-    return {requirement:original.requirement_input??null,system:task.original_system,records:[...all.values()],toolContext:registered.length||observations.length?{registered_tool_evidence_refs:registered,completed_tool_observations:observations}:null};
+    return {requirement:original.requirement_input??null,system:task.original_system,...(target?{target}:{}),records:[...all.values()],toolContext:registered.length||observations.length?{registered_tool_evidence_refs:registered,completed_tool_observations:observations}:null};
   }catch{return null;}
 }
 // The receipt owns execution facts. Do not ask a generative model to infer
@@ -312,7 +328,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
       }
       scopeState={completed:done,page};
       if(offset===content.length){
-        const response=await synthesize({...original,system:original.system+"\nREVIEW_RECORD_SYNTHESIS: All pages of this one record have been inspected. Reconcile the page findings against the original requirement. Return this record's verdict, NOT the overall review. Do not repeat committed claims.",user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...toolContextFor(id),evidence_id:id,content_sha256:digest,page_results:page.outcomes,committed_claims:priorForScope,registered_evidence_ids:[id]})},true);
+        const response=await synthesize({...original,system:original.system+"\nREVIEW_RECORD_SYNTHESIS: All pages of this one record have been inspected. Reconcile the page findings against the original requirement. Return this record's verdict, NOT the overall review. Do not repeat committed claims.",user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...(scope.target?{review_target:scope.target}:{}),...toolContextFor(id),evidence_id:id,content_sha256:digest,page_results:page.outcomes,committed_claims:priorForScope,registered_evidence_ids:[id]})},true);
         rejectPositiveContradiction(response,page.outcomes);
         if(response?.status!=="COMPLETE"){
           if(response?.status==="CONTINUE")validatedClaims(response.progress?.completed_claims,[id]);
@@ -335,7 +351,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
         const projection=makeEvidenceProjection({parentEvidenceId:id,parentDigest:digest,evidenceKind:isTool?"TOOL_RESULT:"+next.tool:next.source_type,source:isTool?next.tool:next.source_ref,content,maxExcerptChars:end-offset,offsetChars:offset,range:{unit:"UTF16_CODE_UNITS",offset_chars:offset,end_offset_chars:end,next_offset_chars:end<content.length?end:null},provenanceStatus:"VERIFIED",projectionCompleteness:partial?"PARTIAL":"COMPLETE",omittedCount:partial?1:0,omissionReason:partial?"REVIEW_RECORD_PAGE":null});
         try{
           const pageTexts=sourceScopeTexts(next)?[content.slice(offset,end)]:null;
-          response=await invoke({...original,...(pageTexts?{reviewSourceScope:true}:{}),system:original.system+"\nREVIEW_SCOPE_PAGE: Inspect exactly the visible page of the original registered record. COMPLETE means only this page is inspected, never the whole record or review. Cite the original evidence ID; do not infer missing text. Preserve one material finding or an explicit evidence-bound statement of no finding in this visible page. If more output is necessary return CONTINUE with one new finding."+(pageTexts?"\n"+SOURCE_SCOPE_POLICY:""),user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...toolContextFor(id),verification_evidence:[projection],registered_evidence_ids:[id],previous_page_claims:prior.slice(claimStart).filter(c=>refsForClaims([c]).includes(id))})},ctx,true);
+          response=await invoke({...original,...(pageTexts?{reviewSourceScope:true}:{}),system:original.system+"\nREVIEW_SCOPE_PAGE: Inspect exactly the visible page of the original registered record. COMPLETE means only this page is inspected, never the whole record or review. Cite the original evidence ID; do not infer missing text. Preserve one material finding or an explicit evidence-bound statement of no finding in this visible page. If more output is necessary return CONTINUE with one new finding."+(pageTexts?"\n"+SOURCE_SCOPE_POLICY:""),user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...(scope.target?{review_target:scope.target}:{}),...toolContextFor(id),verification_evidence:[projection],registered_evidence_ids:[id],previous_page_claims:prior.slice(claimStart).filter(c=>refsForClaims([c]).includes(id))})},ctx,true);
           if(invalidSourceScopeFacts(response,pageTexts).length)throw new ContinuationError("REVIEW_SOURCE_SCOPE_FACT_UNSUPPORTED");
           break;
         }catch(error){
@@ -370,7 +386,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
       if(!next){
         // All source records have been individually inspected. Reuse their
         // persisted findings rather than forcing regeneration of every claim.
-        const synthesis=await synthesize({...original,system:original.system+"\nREVIEW_SYNTHESIS: Every listed scope has been individually reviewed. Decide the OVERALL verdict against the original requirement and committed findings. Do not repeat committed claims. If evidence is insufficient, state that explicitly; never turn a failed scope into a positive overall verdict.",user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...toolContext,scope_results:done,committed_claims:prior,registered_evidence_ids:ordered})});
+        const synthesis=await synthesize({...original,system:original.system+"\nREVIEW_SYNTHESIS: Every listed scope has been individually reviewed. Decide the OVERALL verdict against the original requirement and committed findings. Do not repeat committed claims. If evidence is insufficient, state that explicitly; never turn a failed scope into a positive overall verdict.",user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...(scope.target?{review_target:scope.target}:{}),...toolContext,scope_results:done,committed_claims:prior,registered_evidence_ids:ordered})});
         rejectPositiveContradiction(synthesis,done);
         return synthesis;
       }
@@ -385,7 +401,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
         return {status:"CONTINUE",progress:{completed_claims:observed.map(x=>x.observation.claim),evidence_refs:observed.map(x=>x.id),remaining_work:"Review remaining records or synthesize overall review"}};
       }
       const sourceTexts=sourceScopeTexts(next);
-      const packet={...original,...(sourceTexts?{reviewSourceScope:true}:{}),system:original.system+"\nREVIEW_SCOPE: Inspect only the supplied evidence record against the original requirement. COMPLETE means this individual record is reviewed, NOT the overall work item. Cite its exact evidence ID. A scoped PASS must not assert overall completion."+(sourceTexts?"\n"+SOURCE_SCOPE_POLICY:""),user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...toolContextFor(id),verification_evidence:[next],registered_evidence_ids:[id],previous_scope_claims:priorForScope})};
+      const packet={...original,...(sourceTexts?{reviewSourceScope:true}:{}),system:original.system+"\nREVIEW_SCOPE: Inspect only the supplied evidence record against the original requirement. COMPLETE means this individual record is reviewed, NOT the overall work item. Cite its exact evidence ID. A scoped PASS must not assert overall completion."+(sourceTexts?"\n"+SOURCE_SCOPE_POLICY:""),user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...(scope.target?{review_target:scope.target}:{}),...toolContextFor(id),verification_evidence:[next],registered_evidence_ids:[id],previous_scope_claims:priorForScope})};
       let response;
       try{
         response=await invoke(packet,ctx,true);
