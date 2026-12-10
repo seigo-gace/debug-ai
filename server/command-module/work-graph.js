@@ -110,6 +110,38 @@ function selectionShape(value,fields,field){
   for(const key of fields)if(!Object.hasOwn(value,key))throw planningSelectionError(field==="selection"?key:field+"."+key,"missing_field");
   if(Object.keys(value).length!==fields.length)throw planningSelectionError(field,"unexpected_field");
 }
+function extractPlanningTaskPaths(text){
+  const paths=[],seen=new Set();
+  const add=rel=>{
+    if(!safePath(rel)||seen.has(rel))return;
+    seen.add(rel);paths.push(rel);
+  };
+  for(const m of String(text||"").matchAll(/`([^`]+)`/g))add(String(m[1]).trim().replace(/\\/g,"/"));
+  for(const m of String(text||"").matchAll(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php|ya?ml|json|md|cjs|mjs)\b/g))add(m[0]);
+  return paths.slice(0,32);
+}
+// Research requests with the same role and dependencies compete for the same
+// physical model slot. Combine their questions and paths into one task;
+// every original question is kept verbatim.
+function mergePlanningResearchByScope(research){
+  const sorted=[...research].sort((a,b)=>{const ai=Number(a.task_id.split("_")[1]??0),bi=Number(b.task_id.split("_")[1]??0);return ai-bi||a.task_id.localeCompare(b.task_id);});
+  const groups=new Map();
+  for(const t of sorted){
+    const key=JSON.stringify([t.role,[...t.depends_on].sort()]);
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(t);
+  }
+  const remap=new Map(),merged=[];
+  for(const tasks of groups.values()){
+    const primary=tasks[0];
+    for(const t of tasks)remap.set(t.task_id,primary.task_id);
+    if(tasks.length===1){merged.push({...primary,paths:[...new Set([...primary.paths,...extractPlanningTaskPaths(primary.deliverable)])]});continue;}
+    merged.push({...primary,deliverable:tasks.map(t=>t.deliverable).join("\n\n"),paths:[...new Set(tasks.flatMap(t=>[...t.paths,...extractPlanningTaskPaths(t.deliverable)]))]});
+  }
+  const remapDeps=(task,deps)=>[...new Set(deps.map(id=>remap.get(id)||id).filter(id=>id&&id!==task.task_id))];
+  for(const t of merged)t.depends_on=remapDeps(t,t.depends_on);
+  return {research:merged,remap};
+}
 function buildPlanningSelectionCandidate(selection,instruction){
   const capability=planningCapability(instruction);
   if(!capability)throw planningSelectionError("instruction","invalid_capability");
@@ -128,7 +160,7 @@ function buildPlanningSelectionCandidate(selection,instruction){
   if(disposition==="PLAN"&&unknowns.length)throw planningSelectionError("unknowns","plan_has_unresolved_prerequisite");
   if(disposition!=="PLAN"&&!unknowns.length)throw planningSelectionError("unknowns","blocked_prerequisite_required");
   if(!planned&&research_requests.length)throw planningSelectionError("research_requests","blocked_has_executable_work");
-  const node=(task_id,kind,role,depends_on,deliverable,verification)=>({task_id,kind,role,depends_on,paths:[],deliverable,verification,acceptance_ids:["original_request"]});
+  const node=(task_id,kind,role,depends_on,deliverable,verification,paths=[])=>({task_id,kind,role,depends_on,paths,deliverable,verification,acceptance_ids:["original_request"]});
   const graph=[],canonicalIds=[],exactRequests=new Map();
   research_requests.forEach((r,i)=>{
     const field="research_requests["+i+"]";
@@ -147,14 +179,16 @@ function buildPlanningSelectionCandidate(selection,instruction){
     const existing=exactRequests.get(key);
     if(existing){canonicalIds.push(existing);return;}
     const id="research_"+i;canonicalIds.push(id);exactRequests.set(key,id);
-    graph.push(node(id,"research",r.role,deps,r.task,"Ground findings in actual admitted source evidence; identify gaps."));
+    graph.push(node(id,"research",r.role,deps,r.task,"Ground findings in actual admitted source evidence; identify gaps.",extractPlanningTaskPaths(r.task)));
   });
+  const scoped=mergePlanningResearchByScope(graph);
+  const workGraph=[...scoped.research];
   if(planned){
-    graph.push(node("deliverable","design","researcher",graph.map(t=>t.task_id),task,"Produce the requested "+capability+" with evidence and unresolved constraints."+pendingPolicy));
-    graph.push(node("independent_review","review","local_reviewer",["deliverable"],"Independently evaluate the complete original request and generated "+capability+".","Check requirement coverage, evidence, feasibility, and uncertainty; no implementation."+pendingPolicy));
+    workGraph.push(node("deliverable","design","researcher",scoped.research.map(t=>t.task_id),task,"Produce the requested "+capability+" with evidence and unresolved constraints."+pendingPolicy));
+    workGraph.push(node("independent_review","review","local_reviewer",["deliverable"],"Independently evaluate the complete original request and generated "+capability+".","Check requirement coverage, evidence, feasibility, and uncertainty; no implementation."+pendingPolicy));
   }
-  const roles=[...new Set(graph.map(t=>t.role))];
-  validateWorkGraph(graph,roles,executionDisposition);
-  return {disposition:executionDisposition,expected_decision:planned?"Produce the requested "+capability+" using the read-only workflow."+pendingPolicy:"Unresolved prerequisite: "+unknowns.join("; "),action_plan:graph.map(t=>t.deliverable),model_selection:{roles,policy:"Model-selected read-only research; existing deterministic graph; independent review.",work_graph:graph},tool_selection:"Existing admitted read-only tools for selected research.",correction:"No source mutation, test execution, or application of future work.",verification:"Independent evidence-based evaluation against the complete original request."+pendingPolicy,completion_criteria:task,evidence_refs:[],unknowns:planned?[]:[...unknowns]};
+  const roles=[...new Set(workGraph.map(t=>t.role))];
+  validateWorkGraph(workGraph,roles,executionDisposition);
+  return {disposition:executionDisposition,expected_decision:planned?"Produce the requested "+capability+" using the read-only workflow."+pendingPolicy:"Unresolved prerequisite: "+unknowns.join("; "),action_plan:workGraph.map(t=>t.deliverable),model_selection:{roles,policy:"Model-selected read-only research; existing deterministic graph; independent review.",work_graph:workGraph},tool_selection:"Existing admitted read-only tools for selected research.",correction:"No source mutation, test execution, or application of future work.",verification:"Independent evidence-based evaluation against the complete original request."+pendingPolicy,completion_criteria:task,evidence_refs:[],unknowns:planned?[]:[...unknowns]};
 }
-module.exports={consultationResearchGraph,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};
+module.exports={consultationResearchGraph,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,extractPlanningTaskPaths,mergePlanningResearchByScope,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};

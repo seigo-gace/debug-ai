@@ -112,6 +112,27 @@ test("malformed graph tasks cannot crash read-only or development admission",()=
  assert.equal(supportsDevelopmentGraph({...base,model_selection:{roles:["patch_engineer"],work_graph:[candidate]}}),false);
 });
 
+test("saved W3 design planner fan-out merges one code_scout scope and keeps every question",()=>{
+ const fs=require("node:fs");
+ const {decodeEnvelope}=require("../../orchestrator/durable-primitives.js");
+ const {buildPlanningSelectionCandidate,supportsPlanningGraph}=require("../command-module/work-graph.js");
+ const manifest="/home/admin1/projects/debug-ai/.worktrees/independent-chat-20261128/artifacts/benchmark-runs/delivery-67755b8-20261210/design/runtime/durable/durable/workflow-data/run_mxgsn63u_3bc8780595/wd_fd48979e1bdaa3660f0e7d04.json";
+ const input=decodeEnvelope(fs.readFileSync(manifest)).payload;
+ const saved=input.command_plan.candidate.model_selection.work_graph;
+ const research_requests=saved.filter(t=>t.kind==="research").map(t=>({role:t.role,task:t.deliverable,depends_on:[]}));
+ const rebuilt=buildPlanningSelectionCandidate({disposition:"PLAN",research_requests,unknowns:[]},input.raw_request);
+ const research=rebuilt.model_selection.work_graph.filter(t=>t.kind==="research");
+ assert.equal(saved.filter(t=>t.kind==="research").length,11);
+ assert.equal(research.length,1);
+ assert.equal(research[0].role,"code_scout");
+ assert.equal(research[0].depends_on.length,0);
+ assert.ok(research[0].paths.includes("server/control/read-only-tool-runtime.js"));
+ assert.ok(research[0].paths.includes("server/repo-policy.js"));
+ for(const r of research_requests)assert.match(research[0].deliverable,new RegExp(r.task.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")));
+ assert.equal(supportsPlanningGraph(rebuilt),true);
+ assert.deepEqual(rebuilt.model_selection.work_graph.find(t=>t.task_id==="deliverable").depends_on,["research_0"]);
+});
+
 test("new planning graph reuses exactly identical evidence requests and remaps every dependent edge",()=>{
  const {buildPlanningSelectionCandidate,supportsPlanningGraph}=require("../command-module/work-graph.js");
  const task="Inspect exact current source",instruction=JSON.stringify({capability:"design",task:"All requirements remain"});

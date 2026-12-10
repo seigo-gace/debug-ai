@@ -61,7 +61,8 @@ async function main(){
   assert.ok(roles.PERSONAL_SPECIALIST_MODELS.includes(alternateModel)&&alternateModel!==originalRoute.executionModel);
   p.route={executionModel:alternateModel,personalModelOverride:alternateModel};
  }
- const info={authority:'SAVED_EVIDENCE_INDEPENDENT_MEASUREMENT_ONLY',head,runId,original_input_digest:input.record.payload_digest,original_role_binding_match:[p.raw,p.canonical,p.sortedInner].includes(stage.binding),packet_digest:contentHash(packet),source_ids:tools.filter(r=>r.status==='OK').map(r=>r.evidence_id),source_hashes:tools.filter(r=>r.status==='OK').map(r=>r.integrity.result_sha256),model:p.route.executionModel,original_model:originalRoute.executionModel,independent_model_comparison:alternateModel!==undefined,source_reacquisition_count:0};
+ const roleBindingMatch=[p.raw,p.canonical,p.sortedInner].includes(stage.binding);
+ const info={authority:'SAVED_EVIDENCE_INDEPENDENT_MEASUREMENT_ONLY',head,runId,original_input_digest:input.record.payload_digest,original_role_binding_match:roleBindingMatch,original_role_binding_mismatch_reason:roleBindingMatch?null:'checkpoint binding is contentHash(callReadOnlyRole roleInput) with workflow scout system/joins; harness rebuild omits hintProtocol tails and uses a measurement packet, not the identical roleInput envelope',packet_digest:contentHash(packet),source_ids:tools.filter(r=>r.status==='OK').map(r=>r.evidence_id),source_hashes:tools.filter(r=>r.status==='OK').map(r=>r.integrity.result_sha256),model:p.route.executionModel,original_model:originalRoute.executionModel,independent_model_comparison:alternateModel!==undefined,source_reacquisition_count:0};
  const prompt={system:'Role: code_scout. Continue the exact original assigned work item. Return the canonical work-item envelope with all material evidence and unknowns; no tools or mutation.',user:JSON.stringify(packet)};
  let calls=0,progress={},result;const started=Date.now();
  if(previousReport){
@@ -83,7 +84,15 @@ async function main(){
   progress=saved.progress;Object.assign(info,{resumed_checkpoint_input_sha256:checkpointInputSha,resumed_checkpoint_progress_sha256:checkpointProgressSha,resumed_checkpoint_calls:saved.calls});
  }else{assert.equal(checkpointInputSha,undefined);assert.equal(checkpointProgressSha,undefined);}
  fs.writeFileSync(path.join(out,'measurement-input.json'),JSON.stringify(info)+'\n',{flag:'wx',mode:0o600});
- const invoke=makeScoutContinuationInvoke(async prompt=>{calls++;const r=await getRoleModule('code_scout').execution.invokeDirect({aiCore,...p.route,...prompt,scoutWorkItem:true});return JSON.parse(r.content);},ids,p.records);
+ const {runScoutProofAcquire}=req(source,'server/control/scout-proof-acquire-port.js');
+ const {createReadOnlyToolRuntime}=req(source,'server/control/read-only-tool-runtime.js');
+ const {RepoPolicy}=req(source,'server/repo-policy.js');
+ const {compileInvocation}=req(source,'server/control/invocation-compiler.js');
+ const scoutSkills=compileInvocation('code_scout',{task:JSON.parse(p.user).task}).selected_skill_ids;
+ const proofRuntime=createReadOnlyToolRuntime({repo,repoPolicy:new RepoPolicy({workspaceRoot:process.env.DEBUG_AI_WORKSPACE_ROOT||path.dirname(source)})});
+ const scoutProofAcquire=async({issues,observations})=>runScoutProofAcquire({execute:({tool,arguments:args})=>proofRuntime.execute({role:'code_scout',selectedSkillIds:scoutSkills,tool,arguments:args}),repoPath:proofRuntime.repo,issues,observations});
+ let sourceReacquisitionCount=0;
+ const invoke=makeScoutContinuationInvoke(async prompt=>{calls++;const r=await getRoleModule('code_scout').execution.invokeDirect({aiCore,...p.route,...prompt,scoutWorkItem:true});return JSON.parse(r.content);},ids,p.records,scoutProofAcquire,n=>{sourceReacquisitionCount+=n;});
  do{
   result=await invoke(prompt,{previousProgress:progress});
   progress=result.progress||{};
@@ -92,8 +101,8 @@ async function main(){
   fs.renameSync(temp,dest);
  }while(result.status==='CONTINUE');
  const issues=result.status==='COMPLETE'?scoutSourceIssues(result.result,observations,p.expectedContract,p.user,p.records):null;
- const report={...info,calls,duration_ms:Date.now()-started,status:result.status,result:result.result||null,reason:result.reason||null,source_proof_issues:issues};
+ const report={...info,source_reacquisition_count:sourceReacquisitionCount,calls,duration_ms:Date.now()-started,status:result.status,result:result.result||null,reason:result.reason||null,source_proof_issues:issues};
  fs.writeFileSync(path.join(out,'measurement-result.json'),JSON.stringify(report)+'\n',{flag:'wx',mode:0o600});
- console.log(JSON.stringify({status:report.status,calls,duration_ms:report.duration_ms,source_proof_issues:issues,source_reacquisition_count:0}));
+ console.log(JSON.stringify({status:report.status,calls,duration_ms:report.duration_ms,source_proof_issues:issues,source_reacquisition_count:sourceReacquisitionCount}));
 }
 main().catch(e=>{console.error(JSON.stringify({code:String(e.code||e.message||'FAILED').split(':')[0],http_status:e.meta?.status??null,upstream_reported_code:e.meta?.upstream_reported_code??null,token_budget:e.meta?.upstream_token_budget??null}));process.exitCode=1;});

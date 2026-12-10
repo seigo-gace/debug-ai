@@ -239,9 +239,10 @@ function normalizeContinuationState(state,{allowWindowContinuation=false}={}){
   if(!Number.isInteger(totalCalls)||totalCalls<0||!Number.isSafeInteger(totalCalls)||(!allowWindowContinuation&&totalCalls>8))throw new Error("ROLE_TOOL_CONTINUATION_CALLS_INVALID");
   if(!Array.isArray(state.observations)||!Array.isArray(state.seen_tool_fingerprints))throw new Error("ROLE_TOOL_CONTINUATION_ARRAY_INVALID");
   const observations=state.observations.map(cloneObservation),seen=[...new Set(state.seen_tool_fingerprints.map(String).filter(Boolean))];
-  return {rounds_completed:roundsCompleted,total_calls:totalCalls,observations,seen_tool_fingerprints:seen,progress:state.progress&&typeof state.progress==="object"?cloneObservation(state.progress):null,completed_work_ids:[...new Set((state.completed_work_ids||[]).map(String).filter(Boolean))],completed_effect_ids:[...new Set((state.completed_effect_ids||[]).map(String).filter(Boolean))]};
+  const selectedSkillIds=Array.isArray(state.selected_skill_ids)?[...new Set(state.selected_skill_ids.map(String).filter(Boolean))]:[];
+  return {rounds_completed:roundsCompleted,total_calls:totalCalls,observations,seen_tool_fingerprints:seen,progress:state.progress&&typeof state.progress==="object"?cloneObservation(state.progress):null,completed_work_ids:[...new Set((state.completed_work_ids||[]).map(String).filter(Boolean))],completed_effect_ids:[...new Set((state.completed_effect_ids||[]).map(String).filter(Boolean))],...(selectedSkillIds.length?{selected_skill_ids:selectedSkillIds}:{})};
 }
-function continuationSnapshot({roundsCompleted,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds}){return {rounds_completed:roundsCompleted,total_calls:totalCalls,observations:observations.map(cloneObservation),seen_tool_fingerprints:[...seenToolCalls].sort(),progress:progress.snapshot(),completed_work_ids:[...completedWorkIds].sort(),completed_effect_ids:[...completedEffectIds].sort()};}
+function continuationSnapshot({roundsCompleted,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds,selectedSkillIds=null}){return {rounds_completed:roundsCompleted,total_calls:totalCalls,observations:observations.map(cloneObservation),seen_tool_fingerprints:[...seenToolCalls].sort(),progress:progress.snapshot(),completed_work_ids:[...completedWorkIds].sort(),completed_effect_ids:[...completedEffectIds].sort(),...(Array.isArray(selectedSkillIds)&&selectedSkillIds.length?{selected_skill_ids:[...selectedSkillIds]}:{})};}
 async function callHook(hooks,name,payload){const fn=hooks?.[name];if(typeof fn!=="function")return null;return await fn(payload);}
 function observationPromptView(observations,{telemetry=null,contextLimitTokens=null}={}){
   const autoCompact=shouldCompactFromTelemetry(telemetry,{contextLimitTokens});
@@ -792,7 +793,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       const advanced=collectEvidenceIds(observations).some(id=>!initialEvidence.has(id))&&(!progressQualification||snapshot.qualified_progress_ids.some(id=>!initialQualified.has(id)));
       if(advanced&&!snapshot.no_progress_rounds){
         const error=Object.assign(new Error("ROLE_TOOL_WINDOW_CONTINUE"),{code:"ROLE_TOOL_WINDOW_CONTINUE"});
-        error.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds});
+        error.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds,selectedSkillIds:[...selected.skillIds]});
         throw error;
       }
     }
@@ -841,7 +842,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     // same over-capacity prompt.
     if(acquireOnlyAfterContext){
       const error=Object.assign(Error("ROLE_TOOL_WINDOW_CONTINUE"),{code:"ROLE_TOOL_WINDOW_CONTINUE"});
-      error.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds});
+      error.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds,selectedSkillIds:[...selected.skillIds]});
       throw error;
     }
     try{last=await invoke();}catch(error){
@@ -849,13 +850,13 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       if(smaller===null||Date.now()>=deadlineAt){
         // A confirmed output boundary is not an unknown tool effect. Preserve
         // completed observations; never treat unfinished model text as evidence.
-        if(isOutputLimit(error)||(windowed&&isReviewContextLimit(error)))error.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds});
+        if(isOutputLimit(error)||(windowed&&isReviewContextLimit(error)))error.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds,selectedSkillIds:[...selected.skillIds]});
         throw error;
       }
       capacityRetryUsed=true;
       llmTelemetry.push(error?.meta?.telemetry||null);
       currentUser=smaller;
-      try{last=await invoke();}catch(retryError){if(isOutputLimit(retryError)||(windowed&&isReviewContextLimit(retryError)))retryError.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds});throw retryError;}
+      try{last=await invoke();}catch(retryError){if(isOutputLimit(retryError)||(windowed&&isReviewContextLimit(retryError)))retryError.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds,selectedSkillIds:[...selected.skillIds]});throw retryError;}
     }
     llmTelemetry.push(last?.telemetry||null);
     parsed=parseIntermediate(role,last.content);
@@ -925,9 +926,9 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       if(requireSourceRead){
         const issues=scoutSourceIssues(validated,observations,expectedContract,user,registeredEvidence);
         if(issues.length){
-          if(finalRound){const error=Object.assign(Error("CODE_SCOUT_SOURCE_PROOF_REQUIRED"),{code:"CODE_SCOUT_SOURCE_PROOF_REQUIRED",meta:{role,source_proof_issues:issues}});error.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds});throw error;}
+          if(finalRound){const error=Object.assign(Error("CODE_SCOUT_SOURCE_PROOF_REQUIRED"),{code:"CODE_SCOUT_SOURCE_PROOF_REQUIRED",meta:{role,source_proof_issues:issues}});error.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds,selectedSkillIds:[...selected.skillIds]});throw error;}
           // Preserve the observed rejection before another inference can time out.
-          if(windowed)await callHook(durableHooks,"onSourceProofRejected",{role,issues,continuationState:continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds})});
+          if(windowed)await callHook(durableHooks,"onSourceProofRejected",{role,issues,continuationState:continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds,selectedSkillIds:[...selected.skillIds]})});
           claimRepairFeedback="CODE_SCOUT_SOURCE_PROOF_REQUIRED: Exact unresolved proof items (validation feedback, not evidence): "+JSON.stringify(issues)+". Obtain the missing source through admitted tools or correct the unsupported node/quote. Keep verified paths and report genuinely unresolved items; never invent an observation.";
           if(windowed){
             pendingScoutProofIssues=issues;
@@ -984,7 +985,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
         }
       }
       if(progressQualification?.validateFinal&&progressQualification.validateFinal({result:validated})!==true)throw new Error(`ROLE_COMPLETION_NOT_QUALIFIED:${role}`);
-      const state=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds}),telemetry={...summarizeAiTelemetry(llmTelemetry,{toolWallMs,toolCallsExecutedCurrent,toolCallsReusedCurrent}),initial_inventory_prompt_view:promptViewMetrics,initial_evidence_dedup:dedupMetrics};
+      const state=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds,selectedSkillIds:[...selected.skillIds]}),telemetry={...summarizeAiTelemetry(llmTelemetry,{toolWallMs,toolCallsExecutedCurrent,toolCallsReusedCurrent}),initial_inventory_prompt_view:promptViewMetrics,initial_evidence_dedup:dedupMetrics};
       return {...last,validated_output:validated,tool_loop:{rounds:round,total_calls:totalCalls,observations,evidence_ids:available,tool_evidence_ids:toolEvidenceIds,base_evidence_ids:mergeEvidenceIds(baseEvidenceIds),progress:{...progress.snapshot(),runtime_telemetry:telemetry},parse_status:"FINAL",selected_skill_ids:[...selected.skillIds],continuation_state:state,telemetry}};
     }
     if(finalRound)throw new Error(`ROLE_TOOL_LOOP_LIVELOCK:${role}`);
@@ -994,7 +995,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
       if(!req||typeof req!=="object"||Array.isArray(req))throw new Error(`ROLE_TOOL_REQUEST_INVALID:${role}`);
       const tool=String(req.tool||"");if(!selected.tools.includes(tool))throw new Error(`ROLE_TOOL_REQUEST_NOT_ADMITTED:${role}:${tool||"<empty>"}`);
       const args=req.arguments&&typeof req.arguments==="object"&&!Array.isArray(req.arguments)?req.arguments:{},fingerprint=toolFingerprint(tool,args);
-      const cached=inMemoryToolResults.get(fingerprint);if(cached){assertToolResultIntegrity(cached.result);if(evidenceContext&&typeof toolRuntime.addEvidenceToContext==="function")toolRuntime.addEvidenceToContext(evidenceContext,[cached.result]);toolCallsReusedCurrent++;results.push({request:{tool,reason:String(req.reason||"").slice(0,300)},result:cached.result,reused:true,effect_id:cached.effect_id||null,work_unit_id:cached.work_unit_id||null,...(resumableSourceRole?{request_fingerprint:fingerprint}:{})});continue;}const reuse=await callHook(durableHooks,"reuseToolResult",{role,selectedSkillIds:[...selected.skillIds],tool,arguments:args,fingerprint,round,continuationState:continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds})});
+      const cached=inMemoryToolResults.get(fingerprint);if(cached){assertToolResultIntegrity(cached.result);if(evidenceContext&&typeof toolRuntime.addEvidenceToContext==="function")toolRuntime.addEvidenceToContext(evidenceContext,[cached.result]);toolCallsReusedCurrent++;results.push({request:{tool,reason:String(req.reason||"").slice(0,300)},result:cached.result,reused:true,effect_id:cached.effect_id||null,work_unit_id:cached.work_unit_id||null,...(resumableSourceRole?{request_fingerprint:fingerprint}:{})});continue;}const reuse=await callHook(durableHooks,"reuseToolResult",{role,selectedSkillIds:[...selected.skillIds],tool,arguments:args,fingerprint,round,continuationState:continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds,selectedSkillIds:[...selected.skillIds]})});
       if(reuse?.reused===true){
         assertToolResultIntegrity(reuse.result);if(evidenceContext&&typeof toolRuntime.addEvidenceToContext==="function")toolRuntime.addEvidenceToContext(evidenceContext,[reuse.result]);toolCallsReusedCurrent++;seenToolCalls.add(fingerprint);if(reuse.completed_work_id)completedWorkIds.add(String(reuse.completed_work_id));if(reuse.effect_id)completedEffectIds.add(String(reuse.effect_id));inMemoryToolResults.set(fingerprint,{result:reuse.result,effect_id:reuse.effect_id||null,work_unit_id:reuse.completed_work_id||null});results.push({request:{tool,reason:String(req.reason||"").slice(0,300)},result:reuse.result,reused:true,effect_id:reuse.effect_id||null,work_unit_id:reuse.completed_work_id||null,...(resumableSourceRole?{request_fingerprint:fingerprint}:{})});continue;
       }
@@ -1009,7 +1010,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",toolRunti
     observations.push({round:round+1,results});
     qualifyObservations();
     const toolEvidenceIds=collectEvidenceIds(observations),progressState=progress.observe({evidenceIds:toolEvidenceIds,completedWorkIds:[...completedWorkIds],completedEffectIds:[...completedEffectIds],qualifiedProgressIds:[...qualifiedProgressIds]});
-    const committed=continuationSnapshot({roundsCompleted:round+1,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds});
+    const committed=continuationSnapshot({roundsCompleted:round+1,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds,selectedSkillIds:[...selected.skillIds]});
     await callHook(durableHooks,"onRoundCommitted",{role,round:round+1,progress:progressState,continuationState:committed});
     if(progressState.stop){
       if(acquireOnlyAfterContext){const error=Object.assign(Error("ROLE_TOOL_WINDOW_CONTINUE"),{code:"ROLE_TOOL_WINDOW_CONTINUE",roleContinuationState:committed});throw error;}
