@@ -1153,7 +1153,12 @@ test("R2 explicit definition request resolves actual source occurrence using the
   })});
   let calls=0;const answer={relevant_files:["a.js"],call_path:["a.js:resolveExactPolicy"],contract_mismatch:null,excluded_files:[],unknowns:[]};
   const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{calls++;assert.equal(lookups,1);assert.match(opts.user,/EXACT_SOURCE_LOCATION_NOT_CALL_EDGE/);return {content:JSON.stringify(answer)};}};
-  const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:JSON.stringify({task:"Find the definition of resolveExactPolicy"}),toolRuntime:runtime,requireSourceRead:true,allowWindowContinuation:true,durableHooks:{onRoundCommitted:()=>{}}});
+  let state,out;
+  for(let i=0;i<10&&!out;i++){
+    try{out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:JSON.stringify({task:"Find the definition of resolveExactPolicy"}),toolRuntime:runtime,requireSourceRead:true,allowWindowContinuation:true,continuationState:state,durableHooks:{onRoundCommitted:()=>{}}});}
+    catch(e){if(e.code!=="ROLE_TOOL_WINDOW_CONTINUE")throw e;state=e.roleContinuationState;}
+  }
+  assert.ok(out);
   assert.equal(calls,1);assert.deepEqual(out.validated_output,answer);assert.equal(lookups,1);
  }finally{f.cleanup();}
 });
