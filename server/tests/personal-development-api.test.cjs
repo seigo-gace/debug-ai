@@ -240,3 +240,28 @@ for(const capability of ["design","planning"]){
  await api.start(direct);await new Promise(r=>setImmediate(r));const receipt=await api.lookup(direct);assert.equal(receipt.state,"WAITING_APPROVAL");assert.equal(receipt.complete,false);await makeApi().recoverPending();assert.equal(n,1);assert.equal(calls.length,0);
  await assert.rejects(api.start({...direct,request:JSON.stringify({capability:"debug",task:"Fix",paths:["../outside"]})}),{code:"PERSONAL_WORK_TASK_INVALID"});
  });
+
+test("MCP stdio reaches the actual Lord HTTP API with stable role binding and honest read-only outcome", {timeout:30000},async()=>{
+ const {Client}=await import("@modelcontextprotocol/client"),{StdioClientTransport}=await import("@modelcontextprotocol/client/stdio");
+ const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
+ const {api,workflow,calls,authority}=fixture();let accepted=null,starts=0;
+ workflow.startAnalysis=async(args,internal)=>{starts++;assert.deepEqual(internal.researchRoles,["code_scout"]);assert.equal(internal.expectedRepositorySnapshotId,"git_fixture");accepted={origin:internal.chatOrigin,run_id:"scout_stdio",state:"RESOLVING",durable:{job_status:"DONE",active_in_process:false},read_only_research:{schema:"debugai.read-only-research/v1",run_id:"scout_stdio",evidence_gap:true,research:{research_status:"INSUFFICIENT_EVIDENCE"}}};return accepted;};
+ workflow.findChatAnalysis=origin=>JSON.stringify(accepted?.origin)===JSON.stringify(origin)?accepted:null;
+ const server=createServer({workflow,personalDevelopmentApi:api});
+ const temp=fs.mkdtempSync(path.join(os.tmpdir(),"lord-mcp-api-"));
+ const client=new Client({name:"lord-http-regression",version:"1.0.0"});
+ try{
+  server.listen(0,"127.0.0.1");await once(server,"listening");
+  const url="http://127.0.0.1:"+server.address().port;
+  const transport=new StdioClientTransport({command:process.execPath,args:[path.resolve("bin/debugai-mcp.mjs")],cwd:process.cwd(),env:{...Object.fromEntries(Object.entries(process.env).filter(([,v])=>typeof v==="string")),DEBUGAI_URL:url,DEBUGAI_STATE_FILE:path.join(temp,"session.json")}});
+  await client.connect(transport);
+  const direct={...input,role:"code_scout"};
+  const call=async(operation,overrides={})=>client.callTool({name:"debugai_develop",arguments:{operation,...direct,...overrides}});
+  const first=await call("start");assert.notEqual(first.isError,true);
+  const lookup=await call("lookup");assert.notEqual(lookup.isError,true);
+  const actual=await api.lookup(direct);assert.equal(actual.run_id,"scout_stdio");assert.equal(actual.state,"READ_ONLY_INSUFFICIENT_EVIDENCE");assert.equal(actual.complete,false);assert.equal(actual.execution_finished,true);
+  const again=await call("start");assert.notEqual(again.isError,true);
+  const conflict=await call("lookup",{request:"Different scope"});assert.equal(conflict.isError,true);
+  assert.equal(starts,1);assert.equal(calls.length,0);assert.equal(authority.personalDevelopmentRequests().length,1);
+ }finally{await client.close();if(server.listening)await new Promise(resolve=>server.close(resolve));fs.rmSync(temp,{recursive:true,force:true});}
+});

@@ -553,3 +553,16 @@ test("R4 focused source grammar requires an explicit disposition without forcing
  assert.doesNotThrow(()=>validateRequest(model,spec,input,false));assert.throws(()=>validateRequest(model,spec,{...input,researchSourceTarget:"invented"},false),/COMMAND_GATE_RESEARCH_SOURCE_TARGET_INVALID/);
  assert.throws(()=>validateRequest(model,spec,{...input,scoutWorkItem:true},false),/COMMAND_GATE_RESEARCH_SOURCE_TARGET_INVALID/);
 });
+
+test("R4 structured quote grammar restricts selection to actual offered lines",()=>{
+ const {researcherSourceWorkItemResponseFormat,validateRequest}=require("../adapters/command-model-gate.js"),{WORK_ITEM_ENVELOPE}=require("../control/invocation-compiler.js"),{PERSONAL_MODEL_IDS}=require("../roles.js");
+ const id="TRE_"+"a".repeat(24),variants=researcherSourceWorkItemResponseFormat(id,[2,4]).schema.oneOf,results=variants.find(v=>v.properties.result).properties.result.anyOf;
+ const positive=results.find(v=>v.properties.research_status.enum.includes("SUPPORTED")&&v.properties.evidence_refs.minItems===1);
+ assert.ok(positive.required.includes("source_quote_lines"));assert.deepEqual(positive.properties.source_quote_lines.items.enum,["L2","L4"]);assert.equal(positive.properties.source_quote_lines.minItems,1);
+ assert.equal(results.filter(v=>v!==positive).every(v=>v.properties.source_quote_lines.maxItems===0),true);
+ const empty=researcherSourceWorkItemResponseFormat(id,[]).schema.oneOf.find(v=>v.properties.result).properties.result.anyOf;
+ assert.equal(empty.some(v=>v.properties.research_status.enum.includes("SUPPORTED")&&v.properties.evidence_refs.minItems===1),false);
+ const spec={model_id:PERSONAL_MODEL_IDS.qwen38,max_output_tokens:4096},input={system:"repair",user:"original request",maxTokens:1024,deadlineAt:Date.now()+10000,dataClass:"LOCAL_ONLY",outputEnvelope:WORK_ITEM_ENVELOPE,researchSourceTarget:id,researchQuoteLineIndices:[2,4]};
+ assert.doesNotThrow(()=>validateRequest("qwen38",spec,input,false));
+ assert.throws(()=>validateRequest("qwen38",spec,{...input,researchQuoteLineIndices:[2,2]},false),/COMMAND_GATE_RESEARCH_QUOTE_LINES_INVALID/);
+});
