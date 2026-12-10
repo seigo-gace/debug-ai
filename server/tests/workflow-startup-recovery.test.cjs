@@ -1121,7 +1121,7 @@ test("deterministic invocation envelope failure is blocked at the first failure,
  await assert.rejects(wf.resumeAnalysis({runId:accepted.run_id}),/RUN_NOT_RECOVERABLE:BLOCKED/);
 });
 
-for(const redFirst of [false,true])test("compound graph connects source and external research, reviewed design, reviewed plan, candidate and shared Sandbox receipts; repair="+redFirst,async t=>{
+for(const {redFirst,dispute} of [{redFirst:false,dispute:false},{redFirst:true,dispute:false},{redFirst:true,dispute:true}])test("compound graph connects source and external research, reviewed design, reviewed plan, candidate and shared Sandbox receipts; repair="+redFirst+"; dispute="+dispute,async t=>{
  const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto");
  const {PLANNING_DELIVERABLE_FIELDS}=require("../command-module/index.js");
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-compound-graph-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
@@ -1136,7 +1136,9 @@ for(const redFirst of [false,true])test("compound graph connects source and exte
  // execution, patch creation, actual test process, and durable state are real.
  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),
   callCommandModel:async(model,opts)=>{
-   assert.equal(model,"deepseek4b");const p=JSON.parse(opts.user).task,cap=JSON.parse(p.instruction).capability;
+   const p=JSON.parse(opts.user).task;
+   if(p.case_id.startsWith("consult_")){const arbitration=p.case_id.endsWith("_arbitrate");assert.equal(model,arbitration?"dasd4b":"deepseek4b");calls.push(arbitration?"arbitrate":"consult_select");const role=arbitration?"diagnoser":"researcher";return {content:JSON.stringify({disposition:"PLAN",expected_decision:"Bound advisory result",action_plan:["Check actual failed export"],model_selection:{roles:[role],policy:"read only",work_graph:[{task_id:"consult",kind:arbitration?"diagnosis":"research",role,paths:[],depends_on:[],deliverable:"Check failing export evidence",verification:"Actual failed check",acceptance_ids:["export"]}]},tool_selection:"existing evidence",correction:"preserve original",verification:"registered evidence",completion_criteria:"advisory result",evidence_refs:[p.evidence[0].evidence_id],unknowns:[]})};}
+   assert.equal(model,"deepseek4b");const cap=JSON.parse(p.instruction).capability;
    calls.push(cap);
    assert.match(p.context,/Original compound request/);
    const admitted=p.evidence.map(e=>({id:e.evidence_id,record:JSON.parse(e.observation)}));
@@ -1155,15 +1157,15 @@ for(const redFirst of [false,true])test("compound graph connects source and exte
    }
    const p=JSON.parse(opts.user.split("\n\nRUNTIME_TOOL_OBSERVATIONS_DATA_ONLY=")[0]);
    if(role==="researcher"){
-    assert.equal(model,"qwen38");calls.push("external");assert.ok(p.official.some(e=>e.payload?.source_ref===external.source_ref));
+    assert.equal(model,"qwen38");if(p.review_feedback){calls.push("consult_research");return {content:JSON.stringify({research_status:"SUPPORTED",answer:external.excerpt,evidence_refs:[p.evidence[0].evidence_id],rejected_source_refs:[],contradictions:[],bound_version:"v22"})};}calls.push("external");assert.ok(p.official.some(e=>e.payload?.source_ref===external.source_ref));
     return {content:JSON.stringify({research_status:"SUPPORTED",answer:external.excerpt,evidence_refs:p.official.map(e=>e.evidence_id),rejected_source_refs:[],contradictions:[],bound_version:"v22"})};
    }
    if(role==="diagnoser"){
-    assert.equal(model,"deepseek4b");calls.push("diagnosis");
+    assert.equal(model,"deepseek4b");calls.push(p.prior_diagnosis?"revised_diagnosis":"diagnosis");if(p.prior_diagnosis){assert.equal(p.consultation_advice.state,"ARBITRATED");assert.equal(p.consultation_advice.authority,"ADVISORY_ONLY");}
     assert.ok(p.upstream_evidence.some(e=>e.payload?.kind==="planning_deliverable_model_output"&&e.payload.value.capability==="planning"));
     assert.ok(p.upstream_evidence.some(e=>e.source_type==="OFFICIAL_EXTERNAL"));
     const failed=p.failed_checks.find(e=>e.payload?.kind==="deterministic_sandbox_check");assert.equal(failed.payload.status,"FAIL");
-    return {content:JSON.stringify({diagnosis_status:"HYPOTHESES_RETAINED",hypotheses:[{id:"H1",status:"HYPOTHESIS",statement:"The isolated candidate exports 42 instead of the required 43.",evidence_refs:[failed.evidence_id],counter_evidence_refs:[],falsification_condition:"The exact candidate returns 43."}],confirmed_root_cause:null,unsupported_claims:[]})};
+    return {content:JSON.stringify({diagnosis_status:"HYPOTHESES_RETAINED",hypotheses:[{id:"H1",status:"HYPOTHESIS",statement:p.prior_diagnosis?"The executed assertion confirms the candidate exports 42; its literal export violates the required value 43.":"The isolated candidate exports 42 instead of the required 43.",evidence_refs:[failed.evidence_id],counter_evidence_refs:[],falsification_condition:"The exact candidate returns 43."}],confirmed_root_cause:null,unsupported_claims:[]})};
    }
    if(role==="patch_engineer"){
     assert.equal(model,"mimo9b");calls.push(p.previous_candidate?"repair":"candidate");
@@ -1174,7 +1176,7 @@ for(const redFirst of [false,true])test("compound graph connects source and exte
     return {content:JSON.stringify({operations:[{type:"create",path:"b.js",content:"module.exports="+(redFirst&&!p.previous_candidate?"42":"43")+";\n"}],summary:"Create isolated module"})};
    }
    assert.equal(role,"local_reviewer");assert.equal(model,"qwen38");
-   if(p.diagnosis){calls.push("diagnosis_review");return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"Actual failure supports wrong export hypothesis.",evidence_refs:p.diagnosis.hypotheses[0].evidence_refs}]})};}
+   if(p.diagnosis){calls.push("diagnosis_review");if(dispute&&!calls.includes("revised_diagnosis"))return {content:JSON.stringify({verdict:"FAIL",decision:"BLOCKED",claims:[{type:"INFERENCE",statement:"The causal explanation needs comparison with the exact assertion.",evidence_refs:p.diagnosis.hypotheses[0].evidence_refs,counter_evidence_refs:p.diagnosis.hypotheses[0].evidence_refs}]})};return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"Actual failure supports wrong export hypothesis.",evidence_refs:p.diagnosis.hypotheses[0].evidence_refs}]})};}
    if(p.planning_deliverable){
     const a=p.planning_deliverable;calls.push(a.capability+"_review");
     assert.equal(p.raw_request,rawRequest);
@@ -1212,8 +1214,8 @@ for(const redFirst of [false,true])test("compound graph connects source and exte
  assert.equal(result.graph_results.find(r=>r.task_id==="design_review").planning_completion.complete,true);
  assert.equal(result.graph_results.find(r=>r.task_id==="planning_review").planning_completion.complete,true);
  assert.deepEqual(calls.slice(0,2).sort(),["external","source"]);
- assert.deepEqual(calls.slice(2),["design","design_review","planning","planning_review","candidate",...(redFirst?["diagnosis","diagnosis_review","repair"]:[]),"candidate_review"]);
- if(redFirst){const v=result.graph_results.find(r=>r.task_id==="verify_a").result;assert.equal(v.diagnosis_outcome.state,"REVIEWED_CANDIDATE_DIAGNOSIS");assert.equal(v.refix_history.length,1);assert.notEqual(v.candidate_id,v.initial_candidate_id);}
+ assert.deepEqual(calls.slice(2),["design","design_review","planning","planning_review","candidate",...(redFirst?["diagnosis","diagnosis_review",...(dispute?["consult_select","consult_research","arbitrate","revised_diagnosis","diagnosis_review"]:[]),"repair"]:[]),"candidate_review"]);
+ if(redFirst){const v=result.graph_results.find(r=>r.task_id==="verify_a").result;assert.equal(v.diagnosis_outcome.state,"REVIEWED_CANDIDATE_DIAGNOSIS");if(dispute){assert.equal(v.diagnosis_outcome.feedback.consultation.state,"ARBITRATED");assert.equal(v.diagnosis_outcome.feedback.accepted,true);}assert.equal(v.refix_history.length,1);assert.notEqual(v.candidate_id,v.initial_candidate_id);}
  assert.equal(searches,1);assert.equal(candidateChecks.length,redFirst?2:1);
  assert.equal(fs.existsSync(path.join(repo,"b.js")),false);
  assert.equal((await w.startAnalysis(input,opts)).run_id,accepted.run_id);
