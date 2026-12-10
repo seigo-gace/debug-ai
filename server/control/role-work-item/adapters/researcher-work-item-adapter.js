@@ -44,6 +44,8 @@ function recoveryScope(prompt,ids){
       if(r?.status==="OK"){
         assertToolResultIntegrity(r);
         if(!ids.includes(r.evidence_id))throw new ContinuationError("RESEARCH_RECOVERY_EVIDENCE_NOT_ADMITTED");
+        const previous=observed.get(r.evidence_id);
+        if(previous&&hash(previous)!==hash(r))throw new ContinuationError("RESEARCH_RECOVERY_EVIDENCE_CONFLICT");
         observed.set(r.evidence_id,r);
       }
       add("tool_observation",{round:observation.round,request:item.request,result:r});
