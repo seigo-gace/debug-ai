@@ -441,6 +441,48 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
       return waitMs;
     };
     if(localModel(model))updateAdmissionWindow();
+    if(model==="dasd4b"){
+      const {executeBoundedReasoningForCommand}=require("./bounded-reasoning.js");
+      for(;;){
+        const waitMs=localModel(model)?updateAdmissionWindow():0;
+        const attemptStarted=Date.now();
+        const attemptDeadline=Math.min(hardDeadline,deadlineAt+Math.min(waitMs,extraAdmission));
+        if(attemptDeadline<=attemptStarted)reject("COMMAND_DEADLINE_EXPIRED");
+        attemptTimeoutSignal=AbortSignal.timeout(Math.max(1,attemptDeadline-attemptStarted));
+        const attemptSignal=AbortSignal.any([abort,attemptTimeoutSignal]);
+        try{
+          const bounded=await executeBoundedReasoningForCommand({model,spec,options,fetchImpl,apiKey,transport,signal:attemptSignal,headersBase:requestHeaders,responseFormat:body.response_format,budgetOverrides:options.boundedReasoning});
+          const elapsed=Math.max(0,Math.floor(performance.now()-started));
+          const telemetry={queue_wait_ms:queueWaitMs+confirmedGateWaitMs,upstream_request_wall_ms:Math.max(0,elapsed-confirmedGateWaitMs),role_wall_ms:queueWaitMs+elapsed,prompt_tokens:null,completion_tokens:bounded.bounded_reasoning?.phases?.reduce((n,p)=>n+(p.answer_tokens||0)+(p.reasoning_tokens||0),0)??null,total_tokens:null,prefix_hash:createHash("sha256").update(system).digest("hex"),prompt_cache_requested:options.promptCache??null};
+          if(bounded.finish_reason!=="stop"||typeof bounded.content!=="string"||!bounded.content.trim()){
+            reject("COMMAND_GATE_INCOMPLETE_RESPONSE",{telemetry,completion_kind:"REASONING_ONLY"});
+          }
+          if(options.outputEnvelope===WORK_ITEM_ENVELOPE){
+            try{validateWorkItemEnvelopeBounds(JSON.parse(bounded.content),options);}catch(error){
+              if(error instanceof CommandGateError)throw error;
+              reject("COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE",{telemetry});
+            }
+          }
+          return {content:bounded.content,model_id:spec.model_id,telemetry,...(bounded.local_context_budget?{local_context_budget:bounded.local_context_budget}:{})};
+        }catch(error){
+          if(error?.code==="CHAT_GATE_HTTP"||error?.code==="CHAT_STREAM_HTTP"){
+            const status=error.meta?.status??429;
+            const code=error.meta?.upstream_reported_code;
+            const eligible=localModel(model)&&status===429&&code==="ADMISSION_DEADLINE_EXPIRED"&&waitMs>0&&!abort.aborted&&admissionDeadline()-Date.now()>1000;
+            if(!eligible)reject("COMMAND_GATE_INFERENCE_HTTP",{status,code});
+            const transfer=()=>{const spent=Math.min(extraAdmission,Math.max(0,Date.now()-attemptStarted-transferred));transferred+=spent;extraAdmission-=spent;deadlineAt+=spent;confirmedGateWaitMs+=spent;};
+            let transferred=0;transfer();
+            try{await require("node:timers/promises").setTimeout(Math.min(250,Math.max(1,admissionDeadline()-Date.now()-1000)),undefined,{signal:abort});}
+            catch(transferErr){throw transferErr;}
+            transfer();
+            if(abort.aborted||admissionDeadline()-Date.now()<=1000)reject("COMMAND_DEADLINE_EXPIRED");
+            continue;
+          }
+          if(error?.code==="DASD_REASONING_BUDGET_EXHAUSTED_NO_ANSWER")reject("COMMAND_GATE_INCOMPLETE_RESPONSE",{completion_kind:"REASONING_ONLY",bounded_reasoning:error.meta?.bounded_reasoning??null});
+          throw error;
+        }
+      }
+    }
     if(model==="deepseek"){
       requestHeaders["X-AI-Core-Data-Class"]=options.dataClass;
       if(options.effectId!=null){

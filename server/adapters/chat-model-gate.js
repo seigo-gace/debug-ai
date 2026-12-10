@@ -180,6 +180,11 @@ function readLocalTokenBudget(response,requested){
 async function executeChat({spec,model="qwen35",options,fetchImpl,apiKey,transport,timeoutMs,queueWaitMs=0}){
   if(!["qwen35","coder"].includes(model)&&!require("../roles.js").isPersonalModel(model))fail("CHAT_MODEL_NOT_CONFIGURED");
   validateChat(spec,options);
+  if(model==="dasd4b"){
+    const mode=options.chatMode==="develop"?"develop":"converse";
+    const {executeBoundedReasoningForChat}=require("./bounded-reasoning.js");
+    return executeBoundedReasoningForChat({spec,model,options,fetchImpl,apiKey,transport,timeoutMs,queueWaitMs,systemPrompt:CHAT_SYSTEM_PROMPTS[mode]});
+  }
   const remaining=Math.min(timeoutMs,options.deadlineAt-Date.now());if(remaining<=0)fail("CHAT_DEADLINE_EXPIRED");
   const deadline=AbortSignal.timeout(Math.max(1,Math.floor(remaining))), signal=options.signal?AbortSignal.any([options.signal,deadline]):deadline;
   const headers={authorization:"Bearer "+apiKey,"content-type":"application/json","X-AI-Core-Client":"debug-ai"};
