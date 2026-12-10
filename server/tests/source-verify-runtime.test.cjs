@@ -149,7 +149,7 @@ test("public research boundary requires cited original and independently registe
  const {verifiedPublicResearchBoundary}=require("../control/source-verifier.js");
  const source=baseRuntime.makeToolResult("authority.github.read",{retrieval_status:"VERIFIED_BLOB",source_ref:"https://github.com/example/project/blob/abc/README.md",version:"v1.2.3",excerpt:"Original documentation."});
  const data=verifySourceBoundary({evidenceId:source.evidence_id,sourceType:"TOOL_RESULT:authority.github.read",sourceRef:source.data.source_ref,payload:source.data,integrityDigest:source.integrity.result_sha256,args:{expected_version:"v1.2.3",expected_source_ref:source.data.source_ref,required_quote:"Original documentation."}});
- const receipt={tool:"source.verify",data};
+ const receipt=baseRuntime.makeToolResult("source.verify",data);
  const research={research_status:"SUPPORTED",bound_version:"v1.2.3",evidence_refs:[source.evidence_id]};
  assert.equal(verifiedPublicResearchBoundary(research,[source,receipt]),true);
  assert.equal(verifiedPublicResearchBoundary(research,[source]),false);

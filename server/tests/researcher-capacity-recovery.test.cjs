@@ -177,3 +177,11 @@ test("Researcher deterministically renders a selected original quote line withou
  const refused=makeResearcherContinuationInvoke(async()=>({status:"COMPLETE",result:supported("Source quote line: 99",[b.evidence_id])}),ids);
  await assert.rejects(refused(prompt,{previousProgress:previous}),/RESEARCH_RECOVERY_SOURCE_QUOTE_UNSUPPORTED/);
 });
+
+test("structured quote selection is rendered from admitted source and never persists as model text",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture(),{beginResearcherSourceCoverageRepair}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const previous=beginResearcherSourceCoverageRepair(prompt,ids,supported("guide",[a.evidence_id],[c.evidence_id]));
+ const invoke=makeResearcherContinuationInvoke(async p=>{assert.deepEqual(p.researchQuoteLineIndices,[1]);return {status:"COMPLETE",result:{...supported("The license is distinct.",[b.evidence_id]),source_quote_lines:["L1"]}};},ids);
+ const out=await invoke(prompt,{previousProgress:previous});assert.equal(out.status,"COMPLETE");assert.ok(out.result.answer.includes("Source quote: "+JSON.stringify(b.data.excerpt)));assert.equal(out.result.source_quote_lines,undefined);
+ const invalid=makeResearcherContinuationInvoke(async()=>({status:"COMPLETE",result:{...supported("license",[b.evidence_id]),source_quote_lines:["L999"]}}),ids);await assert.rejects(invalid(prompt,{previousProgress:previous}),/RESEARCH_RECOVERY_SOURCE_QUOTE_UNSUPPORTED/);
+});
