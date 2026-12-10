@@ -198,11 +198,19 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null){
       if(!proof)throw new ContinuationError("SCOUT_RECOVERY_CHECKPOINT_INVALID");
       const candidate=canonical(state.proof_repair.candidate,ids),issues=proof.issues(candidate);
       if(!issues.length||stableStringify(issues)!==stableStringify(state.proof_repair.issues))throw new ContinuationError("SCOUT_RECOVERY_CHECKPOINT_INVALID");
-      const response=await invoke({rejected_synthesis_data_only:candidate,source_proof_issues:issues,actual_source_locators:proofLocators(proof,candidate,issues),exact_required_contract:proof.expected},
+      const focused=candidate.call_path.length>0&&issues.every(x=>x.reason==="UNSUPPORTED_SYMBOL");
+      const locators=proofLocators(proof,candidate,issues);
+      const response=focused?await invoke({current_call_path:candidate.call_path,implementation_files:candidate.relevant_files,source_proof_issues:issues,actual_source_locators:locators},
+        "SCOUT_CALL_PATH_REPAIR: Correct only the ordered call_path using the saved source locators. Keep every already-supported node and actual order; do not invent edges. Return COMPLETE with call_path and empty relevant_files, excluded_files, unknowns, claims, and null contract_mismatch. The runtime retains all other candidate fields. If evidence is insufficient, return BLOCKED. Lexical matching alone is not semantic proof.",true):await invoke({rejected_synthesis_data_only:candidate,source_proof_issues:issues,actual_source_locators:locators,exact_required_contract:proof.expected},
         "SCOUT_SOURCE_PROOF_REPAIR: Return COMPLETE with the full corrected canonical result, preserving every supported finding, ordered actual call edge and material uncertainty. The rejected output and issue labels are diagnostic data, not evidence. The source locators contain exact acquired snippets, not proof of behavior. Correct unsupported paths and symbols using actual acquired evidence; do not simply discard material requirements or invent a replacement. If a material conclusion cannot be supported, explicitly retain its uncertainty; if necessary evidence is missing, return BLOCKED. No additional source requests or mutation. Do not return partial CONTINUE for this repair.");
       if(response?.status==="BLOCKED")return response;
       if(response?.status!=="COMPLETE")throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE");
-      const result=partOf(response),remaining=proof.issues(result);
+      const part=partOf(response);
+      if(focused){
+        const bad=new Set(issues.map(x=>x.path+":"+x.symbol));
+        if(!part.call_path.length||["relevant_files","excluded_files","unknowns","claims"].some(k=>part[k]?.length)||part.contract_mismatch!==null||candidate.call_path.some(n=>!bad.has(n)&&!part.call_path.includes(n)))throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE");
+      }
+      const result=focused?canonical({...candidate,call_path:part.call_path},ids):part,remaining=proof.issues(result);
       if(!remaining.length)return {status:"COMPLETE",result};
       const old=new Set(issues.map(stableStringify));
       if(remaining.length>=issues.length||remaining.some(x=>!old.has(stableStringify(x))))throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE");

@@ -580,3 +580,16 @@ test("R7 context recovery folds tool history instead of replaying it in every sy
  const out=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(progress))});assert.equal(calls,1);assert.equal(out.status,"COMPLETE");assert.deepEqual(out.result,good);
  const stuck=makeScoutContinuationInvoke(async()=>({status:"COMPLETE",result:bad}),ids,[]);await assert.rejects(stuck(prompt,{previousProgress:progress}),/SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE/);
 });
+
+test("R2 repairs only unsupported call nodes while retaining all existing candidate findings",async()=>{
+ const {makeScoutContinuationInvoke,beginScoutSourceProofRepair}=require("../control/role-work-item/adapters/code-scout-work-item-adapter.js");
+ const {makeToolResult}=require("../control/read-only-tool-runtime-base.js");
+ const content="function actual(){return true;} function caller(){return actual();}";const read=makeToolResult("source.read",{path:"a.js",content,sha256:"a".repeat(64),size:content.length,truncated:false});
+ const task={original_system:"Trace actual source",original_user:JSON.stringify({task:"Trace actual"}),completed_tool_observations:[{round:1,results:[{request:{tool:"source.read"},result:read}]}],registered_tool_evidence:[]};
+ const ids=[read.evidence_id],prompt={system:"Continue",user:JSON.stringify({task,registered_evidence:[]})};
+ const bad={relevant_files:["a.js"],call_path:["a.js:caller","a.js:invented"],excluded_files:[],unknowns:["Uninspected callers remain unknown"],contract_mismatch:null,claims:[]};
+ const progress=beginScoutSourceProofRepair(prompt,ids,[],bad),partial={relevant_files:[],call_path:["a.js:caller","a.js:actual"],excluded_files:[],unknowns:[],contract_mismatch:null,claims:[]};
+ const invoke=makeScoutContinuationInvoke(async p=>{const x=JSON.parse(p.user);assert.equal(p.scoutPageFinal,true);assert.equal(x.rejected_synthesis_data_only,undefined);assert.deepEqual(x.current_call_path,bad.call_path);return {status:"COMPLETE",result:partial};},ids,[]);
+ assert.deepEqual(await invoke(prompt,{previousProgress:progress}),{status:"COMPLETE",result:{...bad,call_path:partial.call_path}});
+ for(const invalid of [{...partial,call_path:["a.js:actual"]},{...partial,unknowns:["changed"]}])await assert.rejects(makeScoutContinuationInvoke(async()=>({status:"COMPLETE",result:invalid}),ids,[])(prompt,{previousProgress:progress}),/SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE/);
+});

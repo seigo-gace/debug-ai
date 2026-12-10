@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),crypto=require('node:crypto');
-const [old,out,head,alternateModel,previousReport,previousReportSha]=process.argv.slice(2),source=path.resolve(__dirname,'..'); assert.ok(/^[a-f0-9]{40}$/.test(head)); const runId='run_mxfpo6db_26b912fd5d';
+const [old,out,head,alternateModel,previousReport,previousReportSha,checkpointDir,checkpointInputSha,checkpointProgressSha]=process.argv.slice(2),source=path.resolve(__dirname,'..'); assert.ok(/^[a-f0-9]{40}$/.test(head)); const runId='run_mxfpo6db_26b912fd5d';
 const req=(root,file)=>require(path.join(root,file));
 const {decodeEnvelope}=req(source,'orchestrator/durable-primitives.js');
 const {contentHash,stableStringify}=req(source,'orchestrator/durable-contracts.js');
@@ -74,6 +74,14 @@ async function main(){
   progress=beginScoutSourceProofRepair(prompt,ids,p.records,prior.result);
   Object.assign(info,{prior_measurement_sha256:previousReportSha,prior_measurement_head:prior.head,prior_measurement_calls:prior.calls});
  }else assert.equal(previousReportSha,undefined);
+ if(checkpointDir){
+  assert.ok(previousReport);const readChecked=(file,sha)=>{assert.match(sha||"",/^[a-f0-9]{64}$/);const bytes=fs.readFileSync(path.join(checkpointDir,file));assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"),sha);return JSON.parse(bytes);};
+  const checkpointInput=readChecked("measurement-input.json",checkpointInputSha),saved=readChecked("measurement-progress.json",checkpointProgressSha);
+  for(const k of ["authority","runId","original_input_digest","packet_digest","source_ids","source_hashes","model","original_model","independent_model_comparison","prior_measurement_sha256"])assert.deepEqual(checkpointInput[k],info[k]);
+  assert.equal(saved.status,"CONTINUE");assert.ok(Number.isSafeInteger(saved.calls)&&saved.calls>0);assert.equal(saved.progress.scout_recovery.binding,progress.scout_recovery.binding);
+  const repair=saved.progress.scout_recovery.proof_repair;assert.ok(repair?.issues?.length);assert.deepEqual(scoutSourceIssues(repair.candidate,observations,p.expectedContract,p.user,p.records),repair.issues);
+  progress=saved.progress;Object.assign(info,{resumed_checkpoint_input_sha256:checkpointInputSha,resumed_checkpoint_progress_sha256:checkpointProgressSha,resumed_checkpoint_calls:saved.calls});
+ }else{assert.equal(checkpointInputSha,undefined);assert.equal(checkpointProgressSha,undefined);}
  fs.writeFileSync(path.join(out,'measurement-input.json'),JSON.stringify(info)+'\n',{flag:'wx',mode:0o600});
  const invoke=makeScoutContinuationInvoke(async prompt=>{calls++;const r=await getRoleModule('code_scout').execution.invokeDirect({aiCore,...p.route,...prompt,scoutWorkItem:true});return JSON.parse(r.content);},ids,p.records);
  do{

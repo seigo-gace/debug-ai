@@ -543,3 +543,13 @@ test("Researcher acquisition uses typed existing tool arguments without admittin
  const prompt=require("../control/invocation-compiler.js").compileInvocation("researcher",{task:"Original versioned research",extraSystem:"Return final role JSON",outputEnvelope:SCOUT_ACQUIRE_ENVELOPE}).system;
  assert.ok(prompt.endsWith("Runtime will execute and validate them and retain the original task."));
 });
+
+test("R4 focused source grammar requires an explicit disposition without forcing semantic support",()=>{
+ const {researcherSourceWorkItemResponseFormat,validateRequest}=require("../adapters/command-model-gate.js"),{WORK_ITEM_ENVELOPE}=require("../control/invocation-compiler.js"),{PERSONAL_MODEL_IDS}=require("../roles.js");
+ const id="TRE_"+"a".repeat(24),variants=researcherSourceWorkItemResponseFormat(id).schema.oneOf,results=variants.find(v=>v.properties.result).properties.result.anyOf;
+ assert.ok(results.some(v=>v.properties.research_status.enum.includes("INSUFFICIENT_EVIDENCE")));assert.ok(variants.some(v=>v.properties.reason));
+ for(const v of results.filter(v=>v.properties.research_status.enum.includes("SUPPORTED"))){const {evidence_refs:e,rejected_source_refs:r}=v.properties;assert.equal(e.minItems+r.minItems,1);assert.equal(e.maxItems+r.maxItems,1);assert.deepEqual(e.items.enum,[id]);assert.deepEqual(r.items.enum,[id]);}
+ const model="qwen38",spec={model_id:PERSONAL_MODEL_IDS[model],max_output_tokens:4096},input={system:"repair",user:"original request",maxTokens:1024,deadlineAt:Date.now()+10000,dataClass:"LOCAL_ONLY",outputEnvelope:WORK_ITEM_ENVELOPE,researchSourceTarget:id};
+ assert.doesNotThrow(()=>validateRequest(model,spec,input,false));assert.throws(()=>validateRequest(model,spec,{...input,researchSourceTarget:"invented"},false),/COMMAND_GATE_RESEARCH_SOURCE_TARGET_INVALID/);
+ assert.throws(()=>validateRequest(model,spec,{...input,scoutWorkItem:true},false),/COMMAND_GATE_RESEARCH_SOURCE_TARGET_INVALID/);
+});
