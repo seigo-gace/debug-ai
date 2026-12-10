@@ -470,3 +470,12 @@ test("a LICENSE target is compared against the whole requirement when no license
  },ids)(p2,{previousProgress:previous});
  assert.equal(calls,1);assert.equal(out.status,"COMPLETE");assert.ok(out.result.rejected_source_refs.includes(b.evidence_id));
 });
+
+test("Researcher refuses conflicting metadata for a duplicate admitted observation ID before model inference",async()=>{
+ const {a,ids,prompt}=sourceFixture(),packet=JSON.parse(prompt.user);
+ const duplicate=JSON.parse(JSON.stringify(a));
+ duplicate.integrity.content_trust="FORGED_SOURCE_METADATA";
+ packet.task.completed_tool_observations[0].results.push({request:{tool:a.tool},result:duplicate});
+ const invoke=makeResearcherContinuationInvoke(async()=>assert.fail("must not infer"),ids);
+ await assert.rejects(invoke({...prompt,user:JSON.stringify(packet)},{previousProgress:{}}),/RESEARCH_RECOVERY_EVIDENCE_CONFLICT/);
+});
