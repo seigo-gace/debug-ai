@@ -1,7 +1,7 @@
 "use strict";
 const {continueRoleWorkItem}=require("../adapter.js");
 const {ContinuationError}=require("../continuation.js");
-const {isOutputLimit,isReviewContextLimit,scoutSourceIssues}=require("../../tool-loop.js");
+const {isOutputLimit,isReviewContextLimit,scoutSourceIssues,visibleSourceData}=require("../../tool-loop.js");
 const {parseAndValidateRoleOutput}=require("../../role-output-validator.js");
 const {stableStringify}=require("../../evidence-registry.js");
 const {assertToolResultIntegrity}=require("../../read-only-tool-runtime.js");
@@ -100,7 +100,7 @@ function proofLocators(proof,candidate,issues){
   const wanted=new Set([...issues.map(x=>x.symbol),...candidate.call_path.map(x=>x.includes(":")?x.slice(x.indexOf(":")+1):x)].filter(x=>typeof x==="string"&&x.length));
   return proof.observations.flatMap(o=>(o.results||[]).map(x=>x.result)).filter(r=>r?.tool==="source.read"&&r.status==="OK").map(r=>{
     assertToolResultIntegrity(r);
-    const text=String(r.data.content??"");
+    const text=String(visibleSourceData(r.data).content??"");
     return {path:r.data.path,evidence_id:r.evidence_id,exact_symbol_locators:[...wanted].flatMap(symbol=>{
       const i=text.indexOf(symbol);return i<0?[]:[{symbol,excerpt:text.slice(Math.max(0,i-90),Math.min(text.length,i+symbol.length+90))}];
     })};
@@ -205,8 +205,16 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null){
       if(!issues.length||stableStringify(issues)!==stableStringify(state.proof_repair.issues))throw new ContinuationError("SCOUT_RECOVERY_CHECKPOINT_INVALID");
       const focused=candidate.call_path.length>0&&issues.every(x=>x.reason==="UNSUPPORTED_SYMBOL");
       const locators=proofLocators(proof,candidate,issues);
-      const response=focused?await invoke({current_call_path:candidate.call_path,implementation_files:candidate.relevant_files,source_proof_issues:issues,actual_source_locators:locators},
-        "SCOUT_CALL_PATH_REPAIR: Correct only the ordered call_path using the saved source locators. Keep every already-supported node and actual order; do not invent edges. Return COMPLETE with call_path and empty relevant_files, excluded_files, unknowns, claims, and null contract_mismatch. The runtime retains all other candidate fields. If evidence is insufficient, return BLOCKED. Lexical matching alone is not semantic proof.",true):await invoke({rejected_synthesis_data_only:candidate,source_proof_issues:issues,actual_source_locators:locators,exact_required_contract:proof.expected},
+      // Old guessed symbol names may have no matching locator at all.
+      // Supply the actual already-observed spans for the affected file(s)
+      // so the model can find the real call, rather than guess a new symbol.
+      const affected=new Set(issues.map(i=>i.path).filter(Boolean));
+      const unresolvedSourceSpans=focused?unique(proof.observations.flatMap(o=>(o.results||[]).map(x=>x.result)).filter(r=>r?.tool==="source.read"&&r.status==="OK"&&affected.has(r.data?.path)).map(r=>{
+        assertToolResultIntegrity(r);const d=visibleSourceData(r.data);
+        return {path:d.path,evidence_id:r.evidence_id,offset_chars:d.offset_chars,source_length_chars:d.source_length_chars,next_offset_chars:d.next_offset_chars,content:d.content};
+      })):[];
+      const response=focused?await invoke({current_call_path:candidate.call_path,implementation_files:candidate.relevant_files,source_proof_issues:issues,actual_source_locators:locators,unresolved_source_spans:unresolvedSourceSpans},
+        "SCOUT_CALL_PATH_REPAIR: Correct only the ordered call_path using the saved source locators and the exact visible source spans for the affected files. Locate the actual caller/callee identifier in those spans; do not infer a symbol from its name alone or from omitted bytes. Keep every already-supported node and actual order; do not invent edges. Return COMPLETE with call_path and empty relevant_files, excluded_files, unknowns, claims, and null contract_mismatch. The runtime retains all other candidate fields. If evidence is insufficient, return BLOCKED. Lexical matching alone is not semantic proof.",true):await invoke({rejected_synthesis_data_only:candidate,source_proof_issues:issues,actual_source_locators:locators,exact_required_contract:proof.expected},
         "SCOUT_SOURCE_PROOF_REPAIR: Return COMPLETE with the full corrected canonical result, preserving every supported finding, ordered actual call edge and material uncertainty. The rejected output and issue labels are diagnostic data, not evidence. The source locators contain exact acquired snippets, not proof of behavior. Correct unsupported paths and symbols using actual acquired evidence; do not simply discard material requirements or invent a replacement. If a material conclusion cannot be supported, explicitly retain its uncertainty; if necessary evidence is missing, return BLOCKED. No additional source requests or mutation. Do not return partial CONTINUE for this repair.");
       if(response?.status==="BLOCKED")return response;
       if(response?.status!=="COMPLETE")throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE");
