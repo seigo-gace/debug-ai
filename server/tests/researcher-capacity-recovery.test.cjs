@@ -94,13 +94,95 @@ test("Researcher source repair cannot silently replace a previously accounted so
  assert.ok(repaired.result.answer.includes("guide"));assert.ok(repaired.result.answer.includes("license only"));
 });
 test("Researcher preserves an honest insufficient final answer without upgrading or replaying sources",async()=>{
- const {a,ids,prompt}=sourceFixture();let progress={},out,steps=0;
+ const {a,b,c,ids,prompt}=sourceFixture();let progress={},out,steps=0;
+ const seq=[];
  const invoke=makeResearcherContinuationInvoke(async p=>{
-  const x=JSON.parse(p.user);assert.equal(x.unaccounted_source,undefined);
-  return {status:"COMPLETE",result:result(x.evidence_pages?"page":"insufficient",[a.evidence_id])};
+  const x=JSON.parse(p.user);
+  if(x.evidence_pages){seq.push("page");return {status:"COMPLETE",result:result("page",[])};}
+  if(x.unaccounted_source){
+   seq.push("repair:"+x.unaccounted_source.evidence_id);
+   if(x.unaccounted_source.evidence_id===b.evidence_id)return {status:"COMPLETE",result:{...result("license excerpt does not answer the requirement",[]),rejected_source_refs:[b.evidence_id]}};
+   assert.equal(x.unaccounted_source.evidence_id,c.evidence_id);
+   return {status:"COMPLETE",result:supported("unrelated document rejected",[],[c.evidence_id])};
+  }
+  if(x.source_supported||x.prior_status)assert.fail("must not reconcile");
+  seq.push("synthesis");
+  return {status:"COMPLETE",result:result("insufficient",[a.evidence_id])};
  },ids);
- do{out=await invoke(prompt,{previousProgress:progress});progress=out.progress;assert.ok(++steps<30);}while(out.status==="CONTINUE");
- assert.equal(out.result.research_status,"INSUFFICIENT_EVIDENCE");assert.ok(out.result.answer.includes(a.data.source_ref));
+ do{out=await invoke(prompt,{previousProgress:progress});progress=out.progress;assert.ok(++steps<40);}while(out.status==="CONTINUE");
+ assert.equal(out.status,"COMPLETE");
+ assert.equal(out.result.research_status,"INSUFFICIENT_EVIDENCE");
+ assert.ok(out.result.answer.includes(a.data.source_ref));
+ assert.deepEqual(seq.filter(x=>x.startsWith("repair")),["repair:"+b.evidence_id,"repair:"+c.evidence_id]);
+ assert.equal(seq.filter(x=>x==="reconcile").length,0);
+ assert.equal(seq.indexOf("synthesis"),seq.lastIndexOf("synthesis"));
+});
+test("insufficient final synthesis with unaccounted primaries repairs then reconciles to supported",async()=>{
+ const mk=(name,excerpt)=>makeToolResult("authority.github.read",{path:name,source_ref:"https://github.com/nodejs/node/blob/v24/"+name,version:"v24.20.0",revision:"rev",excerpt,retrieval_status:"VERIFIED_BLOB"});
+ const testMd=mk("doc/api/test.md","## Filtering tests by name\n--test-name-pattern supports regex including nested suites");
+ const lic=mk("LICENSE","Permission is hereby granted, free of charge, to any person obtaining a copy\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND");
+ const cliMd=mk("doc/api/cli.md","unrelated cli overview");
+ const {verifySourceBoundary}=require("../control/source-verifier.js");
+ const verify=r=>makeToolResult("source.verify",verifySourceBoundary({evidenceId:r.evidence_id,sourceType:"TOOL_RESULT:authority.github.read",sourceRef:r.data.source_ref,payload:r.data,integrityDigest:r.integrity.result_sha256,args:{expected_source_ref:r.data.source_ref,expected_version:r.data.version,required_quote:r.data.excerpt}}));
+ const rows=[testMd,lic,cliMd,verify(testMd),verify(lic),verify(cliMd)],ids=rows.map(r=>r.evidence_id);
+ const task={original_system:"sys",original_user:JSON.stringify({task:"filtering, license and docs"}) ,completed_tool_observations:[{round:0,results:rows.map(r=>({request:{tool:r.tool},result:r}))}],registered_tool_evidence:[]};
+ const prompt={system:"existing",user:JSON.stringify({task,registered_evidence:[]})};
+ let pages=0,repairs=0,reconcile=0;
+ const finalPartition=supported("Primary guide and license support the requirement.",[testMd.evidence_id,lic.evidence_id],[cliMd.evidence_id]);
+ const invoke=makeResearcherContinuationInvoke(async p=>{
+  const x=JSON.parse(p.user);
+  if(x.evidence_pages){
+   pages++;
+   if(pages===1)return {status:"COMPLETE",result:supported("Page-local support for --test-name-pattern",[testMd.evidence_id])};
+   return {status:"COMPLETE",result:result("local test inventory does not establish whole-task support",[])};
+  }
+  if(x.unaccounted_source){
+   repairs++;
+   if(x.unaccounted_source.evidence_id===testMd.evidence_id)return {status:"COMPLETE",result:supported(withQuote("Official test guide documents --test-name-pattern",testMd),[testMd.evidence_id])};
+   if(x.unaccounted_source.document_kind==="LICENSE")return {status:"COMPLETE",result:{...supported(withQuote("MIT-style grant in license",lic),[lic.evidence_id]),source_quote_lines:["L1"]}};
+   return {status:"COMPLETE",result:supported("CLI page does not address filtering requirement",[],[cliMd.evidence_id])};
+  }
+  if(x.source_supported){
+   reconcile++;
+   assert.equal(x.prior_status,"INSUFFICIENT_EVIDENCE");
+   assert.ok(x.source_supported.some(row=>row.id===testMd.evidence_id));
+   assert.match(p.system,/page-local or search-diagnostic absence is not counter-evidence/i);
+   return {status:"COMPLETE",result:finalPartition};
+  }
+  return {status:"COMPLETE",result:result("whole task still insufficient",[])};
+ },ids);
+ let progress={},out,steps=0;
+ do{out=await invoke(prompt,{previousProgress:progress});progress=out.progress;assert.ok(++steps<50);}while(out.status==="CONTINUE");
+ assert.equal(pages,2);assert.equal(repairs,3);assert.equal(reconcile,1);
+ assert.equal(out.status,"COMPLETE");assert.equal(out.result.research_status,"SUPPORTED");
+ assert.deepEqual(out.result.evidence_refs,finalPartition.evidence_refs);
+ assert.deepEqual(out.result.rejected_source_refs,finalPartition.rejected_source_refs);
+});
+test("insufficient-entry reconciliation rejects an invalid evidence partition",async()=>{
+ const mk=(name,excerpt)=>makeToolResult("authority.github.read",{path:name,source_ref:"https://github.com/nodejs/node/blob/v24/"+name,version:"v1",revision:"rev",excerpt,retrieval_status:"VERIFIED_BLOB"});
+ const testMd=mk("doc/api/test.md","## Filtering\n--test-name-pattern");
+ const lic=mk("LICENSE","Permission is hereby granted, free of charge, to any person obtaining a copy");
+ const {verifySourceBoundary}=require("../control/source-verifier.js");
+ const verify=r=>makeToolResult("source.verify",verifySourceBoundary({evidenceId:r.evidence_id,sourceType:"TOOL_RESULT:authority.github.read",sourceRef:r.data.source_ref,payload:r.data,integrityDigest:r.integrity.result_sha256,args:{expected_source_ref:r.data.source_ref,expected_version:r.data.version,required_quote:r.data.excerpt}}));
+ const rows=[testMd,lic,verify(testMd),verify(lic)],ids=rows.map(r=>r.evidence_id);
+ const task={original_system:"sys",original_user:JSON.stringify({task:"filtering and license"}) ,completed_tool_observations:[{round:0,results:rows.map(r=>({request:{tool:r.tool},result:r}))}],registered_tool_evidence:[]};
+ const prompt={system:"existing",user:JSON.stringify({task,registered_evidence:[]})};
+ let pages=0;
+ const invoke=makeResearcherContinuationInvoke(async p=>{
+  const x=JSON.parse(p.user);
+  if(x.evidence_pages){pages++;return {status:"COMPLETE",result:pages===1?supported("page guide",[testMd.evidence_id]):result("page gap",[])};}
+  if(x.unaccounted_source){
+   if(x.unaccounted_source.evidence_id===testMd.evidence_id)return {status:"COMPLETE",result:supported(withQuote("guide pattern",testMd),[testMd.evidence_id])};
+   return {status:"COMPLETE",result:{...supported(withQuote("license grant",lic),[lic.evidence_id]),source_quote_lines:["L1"]}};
+  }
+  if(x.source_supported)return {status:"COMPLETE",result:supported("moved partition",[lic.evidence_id],[testMd.evidence_id])};
+  return {status:"COMPLETE",result:result("insufficient whole task",[])};
+ },ids);
+ let progress={},mid;
+ for(let i=0;i<50;i++){mid=await invoke(prompt,{previousProgress:progress});progress=mid.progress;if(mid.status!=="CONTINUE")break;if(progress?.research_recovery?.source_repair?.reconcile)break;}
+ assert.equal(mid.status,"CONTINUE");assert.ok(progress.research_recovery.source_repair.reconcile);
+ assert.equal(progress.research_recovery.source_repair.reconcile.prior_status,"INSUFFICIENT_EVIDENCE");
+ await assert.rejects(invoke(prompt,{previousProgress:progress}),/RESEARCH_RECOVERY_RECONCILIATION_INVALID/);
 });
 
 test("a completed prior measurement can compare omitted primary sources without page replay",async()=>{

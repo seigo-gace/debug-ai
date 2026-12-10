@@ -192,16 +192,30 @@ function makeResearcherContinuationInvoke(callModel,ids){
         throw new ContinuationError("RESEARCH_RECOVERY_SOURCE_CHECKPOINT_INVALID");
       const reconcile=sourceRepair.reconcile;
       if(reconcile!==undefined){
-        if(!reconcile||reconcile.prior_status!=="SUPPORTED"&&reconcile.prior_status!=="CONTRADICTORY_EVIDENCE"||typeof reconcile.prior_status!=="string"||
-           !Array.isArray(reconcile.source_local_insufficient)||new Set(reconcile.source_local_insufficient).size!==reconcile.source_local_insufficient.length||
-           !canonical(reconcile.candidate,ids))
+        const priorStatus=reconcile.prior_status;
+        const legacyReconcile=priorStatus==="SUPPORTED"||priorStatus==="CONTRADICTORY_EVIDENCE";
+        const insufficientReconcile=priorStatus==="INSUFFICIENT_EVIDENCE";
+        const supportedIds=insufficientReconcile?reconcile.source_supported:[];
+        const supportedFindings=insufficientReconcile?reconcile.source_supported_findings:[];
+        if(!reconcile||typeof priorStatus!=="string"||!canonical(reconcile.candidate,ids)||
+           legacyReconcile&&(!Array.isArray(reconcile.source_local_insufficient)||new Set(reconcile.source_local_insufficient).size!==reconcile.source_local_insufficient.length)||
+           insufficientReconcile&&(!Array.isArray(supportedIds)||!supportedIds.length||new Set(supportedIds).size!==supportedIds.length||
+             !Array.isArray(supportedFindings)||supportedFindings.length!==supportedIds.length||
+             supportedFindings.some(row=>!row||typeof row.id!=="string"||typeof row.answer!=="string"||row.research_status!=="SUPPORTED"&&row.research_status!=="CONTRADICTORY_EVIDENCE"||!supportedIds.includes(row.id)))||
+           !legacyReconcile&&!insufficientReconcile)
           throw new ContinuationError("RESEARCH_RECOVERY_SOURCE_CHECKPOINT_INVALID");
         const merged=canonical(reconcile.candidate,ids);
-        const recoPolicy="RESEARCH_SOURCE_RECONCILIATION: The cumulative synthesis was supported or contradictory before source-local supplemental assessments. Some verified primary sources returned source-local INSUFFICIENT_EVIDENCE for their scoped questions without negating independent support from other sources. Reconcile the whole original requirement using the cumulative answer, prior_status, per-source dispositions (cited/rejected/unresolved with document_kind), and the source-local insufficiency findings. Return one canonical whole-task result. Preserve the exact evidence_refs and rejected_source_refs partition unless you explicitly justify INSUFFICIENT_EVIDENCE for the whole task while keeping uncertainty. Do not add or remove evidence IDs. Do not move IDs between cited and rejected. bound_version must match the supplied cumulative bound_version when non-null.";
-        const recoInput={original_requirement:scope.requirement,cumulative_answer:merged.answer,cumulative_research_status:reconcile.prior_status,
-          per_source_dispositions:dispositionMap(merged),source_local_insufficient:reconcile.source_local_insufficient.map(id=>{
+        const recoPolicy=insufficientReconcile?
+          "RESEARCH_SOURCE_RECONCILIATION: The cumulative synthesis entered source repair as INSUFFICIENT_EVIDENCE because verified primary sources were unaccounted. After per-source comparisons, the listed source_supported findings positively cite verified primary sources for scoped requirements. Decide the whole-task status from those verified primary-source findings. Page-local or search-diagnostic absence is not counter-evidence to a requirement directly supported by a verified primary source. Return one canonical whole-task result. Preserve the exact evidence_refs and rejected_source_refs partition unless you explicitly justify INSUFFICIENT_EVIDENCE for the whole task while keeping uncertainty and stating which material requirement remains unsupported. Do not add or remove evidence IDs. Do not move IDs between cited and rejected. bound_version must match the supplied cumulative bound_version when non-null.":
+          "RESEARCH_SOURCE_RECONCILIATION: The cumulative synthesis was supported or contradictory before source-local supplemental assessments. Some verified primary sources returned source-local INSUFFICIENT_EVIDENCE for their scoped questions without negating independent support from other sources. Reconcile the whole original requirement using the cumulative answer, prior_status, per-source dispositions (cited/rejected/unresolved with document_kind), and the source-local insufficiency findings. Return one canonical whole-task result. Preserve the exact evidence_refs and rejected_source_refs partition unless you explicitly justify INSUFFICIENT_EVIDENCE for the whole task while keeping uncertainty. Do not add or remove evidence IDs. Do not move IDs between cited and rejected. bound_version must match the supplied cumulative bound_version when non-null.";
+        const recoInput={original_requirement:scope.requirement,cumulative_answer:merged.answer,cumulative_research_status:priorStatus,
+          per_source_dispositions:dispositionMap(merged),evidence_refs:merged.evidence_refs,rejected_source_refs:merged.rejected_source_refs,bound_version:merged.bound_version,
+          ...(legacyReconcile?{source_local_insufficient:reconcile.source_local_insufficient.map(id=>{
             const row=sourceIndex.find(s=>s.evidence_id===id);return{id,document_kind:row?.document_kind??"OTHER"};
-          }),evidence_refs:merged.evidence_refs,rejected_source_refs:merged.rejected_source_refs,bound_version:merged.bound_version};
+          })}:{prior_status:priorStatus,source_supported:supportedFindings.map(row=>{
+            const kind=sourceIndex.find(s=>s.evidence_id===row.id)?.document_kind??"OTHER";
+            return{id:row.id,document_kind:kind,answer:row.answer,research_status:row.research_status};
+          })})};
         const recoResponse=await invoke(recoInput,recoPolicy);
         const reco=recoResponse?.status==="COMPLETE"?canonical(recoResponse.result,ids):null;
         if(!reco||!validateReconciliation(merged,reco))throw new ContinuationError("RESEARCH_RECOVERY_RECONCILIATION_INVALID");
@@ -296,16 +310,27 @@ function makeResearcherContinuationInvoke(callModel,ids){
       // evidence. Keep the conservative overall result until all remaining
       // sources have been assessed; do not promote it automatically.
       const remaining=unaccounted(merged,unresolvedNext);
-      const needsReconcile=!remaining.length&&!missingTarget&&priorStatus!=="INSUFFICIENT_EVIDENCE"&&status==="INSUFFICIENT_EVIDENCE"&&targetInsufficient&&
+      const partPositiveTarget=(p.research_status==="SUPPORTED"||p.research_status==="CONTRADICTORY_EVIDENCE")&&p.evidence_refs.includes(target.evidence_id);
+      const supportedFindings=[...(sourceRepair.source_supported_findings??[]),...(partPositiveTarget?[{id:target.evidence_id,answer:p.answer,research_status:p.research_status}]:[])];
+      const sourceSupportedIds=[...new Set(supportedFindings.map(row=>row.id))];
+      const legacyReconcileNeeded=!remaining.length&&!missingTarget&&priorStatus!=="INSUFFICIENT_EVIDENCE"&&status==="INSUFFICIENT_EVIDENCE"&&targetInsufficient&&
         sourceLocalInsufficient.length;
-      if(needsReconcile){
-        const reconcileCandidate={...merged,research_status:priorStatus};
-        const nextRepair={candidate:merged,target:remaining[0]?.evidence_id,pending:[],unresolved_source_refs:unresolvedNext,
-          reconcile:{candidate:reconcileCandidate,source_local_insufficient:[...new Set(sourceLocalInsufficient)],prior_status:priorStatus}};
+      const insufficientEntryReconcile=!remaining.length&&!missingTarget&&sourceRepair.entry_insufficient&&sourceSupportedIds.length>0;
+      if(legacyReconcileNeeded||insufficientEntryReconcile){
+        const reconcileCandidate=legacyReconcileNeeded?{...merged,research_status:priorStatus}:merged;
+        const reconcilePrior=legacyReconcileNeeded?priorStatus:"INSUFFICIENT_EVIDENCE";
+        const nextRepair={candidate:merged,target:remaining[0]?.evidence_id,pending:[],unresolved_source_refs:unresolvedNext,entry_insufficient:!!sourceRepair.entry_insufficient,
+          source_supported_findings:supportedFindings,
+          reconcile:legacyReconcileNeeded?
+            {candidate:reconcileCandidate,source_local_insufficient:[...new Set(sourceLocalInsufficient)],prior_status:reconcilePrior}:
+            {candidate:reconcileCandidate,source_supported:sourceSupportedIds,source_supported_findings:supportedFindings,prior_status:reconcilePrior}};
         if(!remaining.length)delete nextRepair.target;
-        return progress({...state,source_repair:nextRepair},"Reconcile source-local insufficiency against cumulative synthesis");
+        return progress({...state,source_repair:nextRepair},insufficientEntryReconcile?
+          "Reconcile verified primary-source support against insufficient synthesis":"Reconcile source-local insufficiency against cumulative synthesis");
       }
-      return remaining.length?progress({...state,source_repair:{candidate:merged,target:remaining[0].evidence_id,pending:[],unresolved_source_refs:unresolvedNext}},"Compare remaining unaccounted primary sources"):complete(merged);
+      const nextRepairBase={candidate:merged,target:remaining[0]?.evidence_id,pending:[],unresolved_source_refs:unresolvedNext,entry_insufficient:!!sourceRepair.entry_insufficient};
+      if(supportedFindings.length)nextRepairBase.source_supported_findings=supportedFindings;
+      return remaining.length?progress({...state,source_repair:nextRepairBase},"Compare remaining unaccounted primary sources"):complete(merged);
     }
     if(state.cursor<scope.units.length){
       function batch(size){
@@ -366,8 +391,14 @@ function makeResearcherContinuationInvoke(callModel,ids){
     // manufacture a verdict by concatenating partial answers or votes.
     if(end===findings.length){
       const missing=unaccounted(p);
-      if(p.research_status!=="INSUFFICIENT_EVIDENCE"&&missing.length)
-        return progress({...state,source_repair:{candidate:p,target:missing[0].evidence_id,pending:[]}},"Compare unaccounted primary sources");
+      if(missing.length){
+        const repair={candidate:p,target:missing[0].evidence_id,pending:[]};
+        if(p.research_status==="INSUFFICIENT_EVIDENCE"){
+          repair.unresolved_source_refs=[];
+          repair.entry_insufficient=true;
+        }
+        return progress({...state,source_repair:repair},"Compare unaccounted primary sources");
+      }
       return complete(p);
     }
     return progress({...state,fold:{cursor:end,size,carry:p,pending:[]}},"Synthesize remaining findings");
