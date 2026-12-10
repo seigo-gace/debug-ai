@@ -120,4 +120,18 @@ function pinnedGraphReviewWorkItem(authority,runId,manifest,pin){
      !state.progress||typeof state.progress!=="object"||Array.isArray(state.progress))return null;
   return state;
 }
-module.exports={pinnedGraphReviewWorkItem,assertPinnedGraphBindingRecovery,requalifyPinnedGraphReview,resolveStructuredRoleCheckpoint,workflowStagePath,normalizeStagePayload,makeDurableWorkflowStage,loadDurableWorkflowStage,LOCAL_STAGE_MAX_AGE_MS,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding};
+// A corrected claim validator can re-arm only the unfinished, already
+// admitted review. This is not a new candidate, test or application effect.
+function graphReviewClaimRecoveryPin(authority,runId,manifest,pin,failure){
+  const refs=manifest.workflow_input_refs||{},policy=manifest.policy_refs||{},previous=policy.graph_review_binding_recovery;
+  if(!previous||previous.pin_digest!==contentHash(pin)||previous.failure_ref!==refs.graph_review_binding_recovery_failure||
+     policy.graph_review_claim_recovery||!failure||failure.path!==refs.last_execution_failure||
+     failure.path===previous.failure_ref||failure.payload?.code!=="ROLE_CLAIM_EVIDENCE_INVALID"||
+     failure.payload.claim_validation?.role!=="local_reviewer")return null;
+  const reasons=failure.payload.claim_validation.reasons;
+  if(!Array.isArray(reasons)||!reasons.length||reasons.some(r=>! /^(?:INFERENCE|FACT)_EVIDENCE_REQUIRED:[0-9]+$/.test(r)))return null;
+  const item=pinnedGraphReviewWorkItem(authority,runId,manifest,pin);
+  if(item?.status!=="CONTINUE")return null;
+  return {pin_digest:contentHash(pin),failure_ref:failure.path,item_digest:contentHash(item),item_revision:item.revision};
+}
+module.exports={graphReviewClaimRecoveryPin,pinnedGraphReviewWorkItem,assertPinnedGraphBindingRecovery,requalifyPinnedGraphReview,resolveStructuredRoleCheckpoint,workflowStagePath,normalizeStagePayload,makeDurableWorkflowStage,loadDurableWorkflowStage,LOCAL_STAGE_MAX_AGE_MS,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding};

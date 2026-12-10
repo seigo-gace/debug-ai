@@ -34,7 +34,7 @@ const ROLE_WORK_ITEM_ADAPTERS=Object.freeze({code_scout:continueCodeScoutWorkIte
 const {createDurableToolEffectHooks,toolResultPath,TOOL_CONTRACT_VERSION}=require("./control/durable-tool-effects.js");
 const {ROLE_CONTRACT_VERSION}=require("./control/role-contracts.js");
 const {normalizeResearchRoles,executionRouteBindingForProfile,assertExecutionRouteBinding,makeDurableAnalysisInput,loadDurableAnalysisInput,normalizeChatOrigin,normalizeAnalysisInput}=require("./control/durable-workflow-input.js");
-const {makeDurableWorkflowStage,loadDurableWorkflowStage,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding,resolveStructuredRoleCheckpoint,requalifyPinnedGraphReview,assertPinnedGraphBindingRecovery,pinnedGraphReviewWorkItem}=require("./control/durable-workflow-stage.js");
+const {makeDurableWorkflowStage,loadDurableWorkflowStage,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding,resolveStructuredRoleCheckpoint,requalifyPinnedGraphReview,assertPinnedGraphBindingRecovery,pinnedGraphReviewWorkItem,graphReviewClaimRecoveryPin}=require("./control/durable-workflow-stage.js");
 const {buildCompletionGateInput,evaluateCompletionGate,developmentGraphCandidateObserved,evaluatePlanningCompletion}=require("./control/completion-gate.js");
 const {makePatchPacket,makeReviewPacket,publicReviewPacketSummary,assertPatchRequirements,patchCandidatePrompt,graphPatchPromptView}=require("./control/runtime-packets.js");
 const {scrub}=require("./runtime-evidence.js");
@@ -1077,6 +1077,12 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       if(second){
         if(second.pin_digest!==contentHash(pin)||second.failure_ref!==manifest.workflow_input_refs?.graph_review_binding_recovery_failure||
            !pinnedGraphReviewWorkItem(authority,runId,manifest,pin))return null;
+        const claim=manifest.policy_refs?.graph_review_claim_recovery;
+        if(claim){
+          const item=pinnedGraphReviewWorkItem(authority,runId,manifest,pin);
+          if(claim.pin_digest!==contentHash(pin)||claim.failure_ref!==manifest.workflow_input_refs?.graph_review_claim_recovery_failure||
+             item?.status!=="CONTINUE"||item.revision!==claim.item_revision||contentHash(item)!==claim.item_digest)return null;
+        }
       }else{
         const latest=(runtimeEvidence?.list(runId,{types:["ai_invocation"],limit:128})||[]).find(r=>r.payload?.role==="local_reviewer");
         if(!latest||latest.payload.invocation_id!==pin.terminal_invocation)return null;
@@ -1647,9 +1653,11 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         // A binding-only interruption after the original recovery admission
         // may be retried once without replaying candidate or sandbox effects.
         if(policy.graph_review_recovery){
-          if(loaded.state.job_status!=="BLOCKED"||cursor.step_id!==WorkflowStepId.CODE_SCOUT||cursor.step_phase!==StepPhase.BLOCKED||cursor.active_role_execution_id||activeRuns.has(runId)||recovery.expected_step!==cursor.step_id||recovery.expected_generation!==loaded.state.generation||policy.graph_review_binding_recovery||policy.archive_receipt_ref||refs.chat_patch_intent||refs.chat_patch_approval_intent)throw Error("GRAPH_REVIEW_RECOVERY_STATE_MISMATCH");
+          if(loaded.state.job_status!=="BLOCKED"||cursor.step_id!==WorkflowStepId.CODE_SCOUT||cursor.step_phase!==StepPhase.BLOCKED||cursor.active_role_execution_id||activeRuns.has(runId)||recovery.expected_step!==cursor.step_id||recovery.expected_generation!==loaded.state.generation||policy.graph_review_claim_recovery||policy.archive_receipt_ref||refs.chat_patch_intent||refs.chat_patch_approval_intent)throw Error("GRAPH_REVIEW_RECOVERY_STATE_MISMATCH");
           const input=loadDurableAnalysisInput({authority,recordPath:refs.analysis_input}),prior=loadStageRef(runId,"development_graph_result"),failure=loadStageRef(runId,"last_execution_failure"),pin=policy.graph_review_recovery;
-          if(input.record.run_id!==runId||input.payload.execution_profile!=="PERSONAL_DEVELOPMENT"||aiCore.active_role_profile!=="PERSONAL_DEVELOPMENT"||!prior||prior.path!==refs.development_graph_before_review_recovery||prior.payload.pending_reconciliation!==true||prior.payload.patch_applied!==false||failure?.payload.code!=="WORK_GRAPH_RESTORE_BINDING_MISMATCH")throw Error("GRAPH_REVIEW_RECOVERY_EVIDENCE_DENIED");
+          if(input.record.run_id!==runId||input.payload.execution_profile!=="PERSONAL_DEVELOPMENT"||aiCore.active_role_profile!=="PERSONAL_DEVELOPMENT"||!prior||prior.path!==refs.development_graph_before_review_recovery||prior.payload.pending_reconciliation!==true||prior.payload.patch_applied!==false)throw Error("GRAPH_REVIEW_RECOVERY_EVIDENCE_DENIED");
+          const claimRecovery=policy.graph_review_binding_recovery?graphReviewClaimRecoveryPin(authority,runId,loaded.manifest,pin,failure):null;
+          if(policy.graph_review_binding_recovery?!claimRecovery:failure?.payload.code!=="WORK_GRAPH_RESTORE_BINDING_MISMATCH")throw Error("GRAPH_REVIEW_RECOVERY_EVIDENCE_DENIED");
           assertExecutionRouteBinding(input.payload,aiCore.local_role_route_binding);
           const checked=graphReviewRecoveryPin(runId,loaded,input,pin.prior_refs,pin);
           if(contentHash({...checked,from_generation:pin.from_generation})!==contentHash(pin))throw Error("GRAPH_REVIEW_RECOVERY_EVIDENCE_DENIED");
@@ -1660,7 +1668,9 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
             original.set(task.task_id,saved.payload);current.set(task.task_id,now.payload);
           }
           assertPinnedGraphBindingRecovery(graph,pin,original,current);
-          await authority.bumpDurableEpoch({runId,expectedGeneration:loaded.state.generation,manifestPatch:{job:{status:"RUNNING"},workflow_input_refs:{graph_review_binding_recovery_failure:failure.path},workflow_cursor:{step_phase:StepPhase.PENDING,step_result_ref:null},policy_refs:{graph_review_binding_recovery:{from_generation:loaded.state.generation,pin_digest:contentHash(pin),failure_ref:failure.path}}},runStatePatch:{job_status:"RUNNING"}});
+          const recoveryRefs=claimRecovery?{graph_review_claim_recovery_failure:failure.path}:{graph_review_binding_recovery_failure:failure.path};
+          const recoveryPolicy=claimRecovery?{graph_review_claim_recovery:{...claimRecovery,from_generation:loaded.state.generation}}:{graph_review_binding_recovery:{from_generation:loaded.state.generation,pin_digest:contentHash(pin),failure_ref:failure.path}};
+          await authority.bumpDurableEpoch({runId,expectedGeneration:loaded.state.generation,manifestPatch:{job:{status:"RUNNING"},workflow_input_refs:recoveryRefs,workflow_cursor:{step_phase:StepPhase.PENDING,step_result_ref:null},policy_refs:recoveryPolicy},runStatePatch:{job_status:"RUNNING"}});
           return startAnalysis({runId});
         }
         if(loaded.state.job_status!=="BLOCKED"||cursor.step_id!==WorkflowStepId.FINAL_ANALYSIS||cursor.step_phase!==StepPhase.BLOCKED||activeRuns.has(runId)||recovery.expected_step!==cursor.step_id||recovery.expected_generation!==loaded.state.generation||policy.graph_review_recovery||policy.archive_receipt_ref||refs.chat_patch_intent||refs.chat_patch_approval_intent)throw Error("GRAPH_REVIEW_RECOVERY_STATE_MISMATCH");

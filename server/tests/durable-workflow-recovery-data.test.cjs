@@ -155,3 +155,19 @@ test("second graph recovery requires the existing pinned local-review work item"
  state.status="BLOCKED";assert.equal(pinnedGraphReviewWorkItem(authority,runId,manifest,pin),null);
  state.status="CONTINUE";state.key="wrong";assert.equal(pinnedGraphReviewWorkItem(authority,runId,manifest,pin),null);
 });
+
+test("graph review claim correction is bound to the exact unfinished work item and prior recovery",()=>{
+ const {graphReviewClaimRecoveryPin}=require("../control/durable-workflow-stage.js"),{contentHash}=require("../../orchestrator/durable-contracts.js"),{createHash}=require("node:crypto");
+ const runId="run_saved",pin={stage_index:"role_limit_"+"a".repeat(40),checkpoint_ref:"checkpoint"};
+ const key=JSON.stringify([runId,"local_reviewer",pin.stage_index]),index="role_work_item_"+createHash("sha256").update(key).digest("hex");
+ const manifest={workflow_input_refs:{[pin.stage_index]:pin.checkpoint_ref,[index]:"item",graph_review_binding_recovery_failure:"old",last_execution_failure:"new"},policy_refs:{graph_review_binding_recovery:{pin_digest:contentHash(pin),failure_ref:"old"}}};
+ const item={schema:"role-work-item-continuation/v1",key,input_binding:"b".repeat(64),status:"CONTINUE",revision:4,steps:4,progress:{completed_claims:[{}]}};
+ const authority={readDurableRecord:ref=>{assert.equal(ref,"item");return item;}};
+ const failure={path:"new",payload:{code:"ROLE_CLAIM_EVIDENCE_INVALID",claim_validation:{role:"local_reviewer",reasons:["INFERENCE_EVIDENCE_REQUIRED:4"]}}};
+ const admitted=graphReviewClaimRecoveryPin(authority,runId,manifest,pin,failure);assert.equal(admitted.item_revision,4);assert.equal(admitted.item_digest,contentHash(item));
+ assert.equal(graphReviewClaimRecoveryPin(authority,runId,manifest,pin,{...failure,path:"old"}),null);
+ assert.equal(graphReviewClaimRecoveryPin(authority,runId,manifest,pin,{...failure,payload:{...failure.payload,claim_validation:{role:"code_scout",reasons:["INFERENCE_EVIDENCE_REQUIRED:4"]}}}),null);
+ assert.equal(graphReviewClaimRecoveryPin(authority,runId,manifest,pin,{...failure,payload:{...failure.payload,claim_validation:{role:"local_reviewer",reasons:["OTHER"]}}}),null);
+ item.status="COMPLETE";assert.equal(graphReviewClaimRecoveryPin(authority,runId,manifest,pin,failure),null);item.status="CONTINUE";
+ manifest.policy_refs.graph_review_claim_recovery=admitted;assert.equal(graphReviewClaimRecoveryPin(authority,runId,manifest,pin,failure),null);
+});
