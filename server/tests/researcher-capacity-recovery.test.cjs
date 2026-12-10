@@ -222,3 +222,12 @@ test("Researcher source-local insufficiency that names its target still does not
  const first=await invoke(prompt,{previousProgress:previous});assert.equal(first.status,"CONTINUE");
  const final=await invoke(prompt,{previousProgress:first.progress});assert.equal(final.status,"COMPLETE");assert.equal(final.result.research_status,"INSUFFICIENT_EVIDENCE");assert.deepEqual(final.result.rejected_source_refs,[c.evidence_id]);assert.equal(n,2);
 });
+
+test("Researcher refuses conflicting metadata for a duplicate admitted observation ID before model inference",async()=>{
+ const {a,ids,prompt}=sourceFixture(),packet=JSON.parse(prompt.user);
+ const duplicate=JSON.parse(JSON.stringify(a));
+ duplicate.integrity.content_trust="FORGED_SOURCE_METADATA";
+ packet.task.completed_tool_observations[0].results.push({request:{tool:a.tool},result:duplicate});
+ const invoke=makeResearcherContinuationInvoke(async()=>assert.fail("must not infer"),ids);
+ await assert.rejects(invoke({...prompt,user:JSON.stringify(packet)},{previousProgress:{}}),/RESEARCH_RECOVERY_EVIDENCE_CONFLICT/);
+});
