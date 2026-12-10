@@ -143,7 +143,7 @@ export function createDebugAIMcpServer({ execute = defaultExecute, env = process
   }, invoke('debugai_resume'));
 
   server.registerTool('debugai_wait', {
-    description: 'Wait/poll until a DebugAI run reaches a terminal or blocked state.',
+    description: 'Wait/poll the exact run until a terminal or blocked state. A client wait timeout ends only the read; use debugai_status or debugai_inspect with the same run_id to continue. It does not cancel or start a run.',
     inputSchema: z.object({
       run_id: runIdSchema,
       interval_ms: z.number().int().min(10).max(60000).optional(),

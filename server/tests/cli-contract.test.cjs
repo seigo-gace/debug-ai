@@ -66,3 +66,44 @@ test("CLI forwards exact guarded recovery to the same run and rejects implicit o
  assert.equal(calls.length,1);allowed=false;
  const blocked=await runCli(args,env);assert.equal(blocked.code,1);assert.equal(blocked.json.error,"GRAPH_REVIEW_RECOVERY_STATE_MISMATCH");assert.deepEqual(calls[1],calls[0]);assert.equal(fs.readFileSync(state,"utf8"),before);
 });
+
+test("wait bounds a stalled HTTP status read by its own deadline and preserves the same run",async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-wait-deadline-"));
+  const calls=[];let stalled=true;
+  const server=http.createServer((req,res)=>{
+    calls.push([req.method,req.url]);
+    if(stalled)return;
+    res.writeHead(200,{"content-type":"application/json"});
+    res.end(JSON.stringify({run_id:"run_original",durable:{job_status:"DONE"}}));
+  });
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  t.after(()=>{server.closeAllConnections();server.close();fs.rmSync(root,{recursive:true,force:true});});
+  const {execute}=require("../../bin/debugai.js");
+  const env={DEBUGAI_URL:"http://127.0.0.1:"+server.address().port,DEBUGAI_STATE_FILE:path.join(root,"state.json"),DEBUGAI_HTTP_TIMEOUT_MS:"30000"};
+  const started=performance.now();
+  await assert.rejects(execute(["wait","run_original","--timeout-ms","1000"],{env}),/WAIT_TIMEOUT/);
+  assert.ok(performance.now()-started<5000,"wait must not inherit the long transport timeout");
+  assert.deepEqual(calls,[["GET","/v1/status/run_original"]]);
+  stalled=false;
+  const observed=await execute(["status","run_original"],{env});
+  assert.equal(observed.result.run_id,"run_original");
+  assert.equal(observed.result.durable.job_status,"DONE");
+  assert.deepEqual(calls,[["GET","/v1/status/run_original"],["GET","/v1/status/run_original"]]);
+});
+
+test("wait does not issue another status call after the polling deadline",async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-wait-poll-"));
+  let calls=0;
+  const server=http.createServer((_req,res)=>{calls++;res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({run_id:"run_original",durable:{job_status:"RUNNING"}}));});
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  t.after(()=>{server.closeAllConnections();server.close();fs.rmSync(root,{recursive:true,force:true});});
+  const {execute}=require("../../bin/debugai.js");
+  const env={DEBUGAI_URL:"http://127.0.0.1:"+server.address().port,DEBUGAI_STATE_FILE:path.join(root,"state.json"),DEBUGAI_HTTP_TIMEOUT_MS:"30000"};
+  await assert.rejects(execute(["wait","run_original","--timeout-ms","1000","--interval-ms","5000"],{env}),/WAIT_TIMEOUT/);
+  assert.equal(calls,1);
+});
+
+test("embedded CLI transport honors the supplied environment rather than process-global timeout configuration",async()=>{
+  const {execute}=require("../../bin/debugai.js");
+  await assert.rejects(execute(["health"],{env:{DEBUGAI_URL:"http://127.0.0.1:1",DEBUGAI_HTTP_TIMEOUT_MS:"0"}}),/DEBUGAI_HTTP_TIMEOUT_INVALID/);
+});
