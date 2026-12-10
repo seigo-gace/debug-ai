@@ -92,3 +92,25 @@ test("LSP cleanup does not signal an already exited process",async()=>{
  child.exitCode=null;child.signalCode="SIGTERM";child.stdin={end(){}};child.kill=()=>{throw Error("must not kill");};client.proc=child;client.request=async()=>{};client.notify=()=>{};
  await client.stop();assert.equal(client.proc,null);
 });
+
+test("LSP binds an exact occurrence rather than the first matching token and rejects stale source",async()=>{
+ const f=fixture();try{
+  const {readText}=require("../control/read-only-tool-runtime-base.js");
+  const {findPosition}=require("../adapters/typescript-lsp.js");
+  const source="// beta in a comment\r\nconst {beta}=require('./b.js');\r\nfunction alpha(){return beta()}\r\n";
+  fs.writeFileSync(f.a,source);const offset=source.lastIndexOf("beta"),hash=readText(f.repo,"a.js").sha256;
+  assert.deepEqual(findPosition(f.a,"beta",offset),{line:2,character:24});
+  assert.throws(()=>findPosition(f.a,"eta",offset+1),/SYMBOL_SOURCE_POSITION_MISMATCH/);
+  let starts=0,mutate=false;
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace}),lspFactory:()=>({
+    start:async()=>{starts++;},open:()=>{},stop:async()=>{},
+    definition:async(file,symbol,actual)=>{assert.equal(file,f.a);assert.equal(symbol,"beta");assert.equal(actual,offset);if(mutate)fs.appendFileSync(f.a,"// changed");return [{path:f.b,range:null}];}
+  })});
+  const call=args=>runtime.execute({role:"code_scout",selectedSkillIds:["source-call-path-trace"],tool:"symbol.lookup",arguments:{path:"a.js",symbol:"beta",mode:"definition",...args}});
+  await assert.rejects(()=>call({offset_chars:offset,expected_sha256:"0".repeat(64)}),/SYMBOL_SOURCE_POSITION_MISMATCH/);
+  await assert.rejects(()=>call({offset_chars:offset}),/SYMBOL_SOURCE_BINDING_INVALID/);
+  assert.equal(starts,0);
+  const result=await call({offset_chars:offset,expected_sha256:hash});assert.equal(result.data.source_sha256,hash);assert.equal(result.data.source_offset_chars,offset);assert.equal(result.data.authority,"EXACT_SOURCE_LOCATION_NOT_CALL_EDGE");assert.equal(result.data.locations[0].path,"b.js");
+  mutate=true;await assert.rejects(()=>call({offset_chars:offset,expected_sha256:hash}),/SYMBOL_SOURCE_CHANGED_DURING_LOOKUP/);
+ }finally{f.cleanup();}
+});

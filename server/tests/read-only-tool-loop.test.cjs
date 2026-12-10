@@ -1142,3 +1142,18 @@ test("mixed source and verification evidence factoring is lossless and keeps ori
  assert.deepEqual(out.registered_tool_evidence_ids,view.registered_tool_evidence_ids);
  assert.ok(JSON.stringify(out).length<JSON.stringify(view).length);
 });
+
+test("R2 explicit definition request resolves actual source occurrence using the existing LSP before inference",async()=>{
+ const f=fixture();try{
+  const source="function resolveExactPolicy(){return true;}\nmodule.exports={resolveExactPolicy};";
+  fs.writeFileSync(path.join(f.repo,"a.js"),source);
+  let lookups=0;
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace}),lspFactory:()=>({
+    start:async()=>{},open:()=>{},stop:async()=>{},definition:async(file,symbol,offset)=>{lookups++;assert.equal(symbol,"resolveExactPolicy");assert.equal(source.slice(offset,offset+symbol.length),symbol);return [{path:file,range:{start:{line:0,character:9},end:{line:0,character:27}}}];}
+  })});
+  let calls=0;const answer={relevant_files:["a.js"],call_path:["a.js:resolveExactPolicy"],contract_mismatch:null,excluded_files:[],unknowns:[]};
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{calls++;assert.equal(lookups,1);assert.match(opts.user,/EXACT_SOURCE_LOCATION_NOT_CALL_EDGE/);return {content:JSON.stringify(answer)};}};
+  const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:JSON.stringify({task:"Find the definition of resolveExactPolicy"}),toolRuntime:runtime,requireSourceRead:true,allowWindowContinuation:true,durableHooks:{onRoundCommitted:()=>{}}});
+  assert.equal(calls,1);assert.deepEqual(out.validated_output,answer);assert.equal(lookups,1);
+ }finally{f.cleanup();}
+});

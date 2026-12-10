@@ -129,7 +129,8 @@ function buildPlanningSelectionCandidate(selection,instruction){
   if(disposition!=="PLAN"&&!unknowns.length)throw planningSelectionError("unknowns","blocked_prerequisite_required");
   if(!planned&&research_requests.length)throw planningSelectionError("research_requests","blocked_has_executable_work");
   const node=(task_id,kind,role,depends_on,deliverable,verification)=>({task_id,kind,role,depends_on,paths:[],deliverable,verification,acceptance_ids:["original_request"]});
-  const graph=research_requests.map((r,i)=>{
+  const graph=[],canonicalIds=[],exactRequests=new Map();
+  research_requests.forEach((r,i)=>{
     const field="research_requests["+i+"]";
     selectionShape(r,["role","task","depends_on"],field);
     if(!PLANNING_RESEARCH_ROLES.includes(r.role))throw planningSelectionError(field+".role","invalid_enum");
@@ -138,7 +139,15 @@ function buildPlanningSelectionCandidate(selection,instruction){
     if(!r.depends_on.every(Number.isSafeInteger))throw planningSelectionError(field+".depends_on","integer_indices_required");
     if(new Set(r.depends_on).size!==r.depends_on.length)throw planningSelectionError(field+".depends_on","duplicate_items");
     if(!r.depends_on.every(n=>n>=0&&n<i))throw planningSelectionError(field+".depends_on","earlier_indices_required");
-    return node("research_"+i,"research",r.role,r.depends_on.map(n=>"research_"+n),r.task,"Ground findings in actual admitted source evidence; identify gaps.");
+    // Merge only byte-identical requests with the same effective dependency
+    // set. Keep all nonidentical requirements, and redirect dependent nodes
+    // before graph admission. Previously admitted durable graphs are untouched.
+    const deps=[...new Set(r.depends_on.map(n=>canonicalIds[n]))];
+    const key=JSON.stringify([r.role,r.task,[...deps].sort()]);
+    const existing=exactRequests.get(key);
+    if(existing){canonicalIds.push(existing);return;}
+    const id="research_"+i;canonicalIds.push(id);exactRequests.set(key,id);
+    graph.push(node(id,"research",r.role,deps,r.task,"Ground findings in actual admitted source evidence; identify gaps."));
   });
   if(planned){
     graph.push(node("deliverable","design","researcher",graph.map(t=>t.task_id),task,"Produce the requested "+capability+" with evidence and unresolved constraints."+pendingPolicy));

@@ -111,3 +111,18 @@ test("malformed graph tasks cannot crash read-only or development admission",()=
  const candidate={task_id:"patch",kind:"candidate",role:"patch_engineer",depends_on:[],paths:null,deliverable:"patch",verification:"test",acceptance_ids:["E01"]};
  assert.equal(supportsDevelopmentGraph({...base,model_selection:{roles:["patch_engineer"],work_graph:[candidate]}}),false);
 });
+
+test("new planning graph reuses exactly identical evidence requests and remaps every dependent edge",()=>{
+ const {buildPlanningSelectionCandidate,supportsPlanningGraph}=require("../command-module/work-graph.js");
+ const task="Inspect exact current source",instruction=JSON.stringify({capability:"design",task:"All requirements remain"});
+ const selection={disposition:"PLAN",unknowns:[],research_requests:[
+ {role:"code_scout",task,depends_on:[]},{role:"code_scout",task,depends_on:[]},
+ {role:"researcher",task,depends_on:[]},{role:"code_scout",task:"Compare all findings",depends_on:[0,1,2]},
+ {role:"code_scout",task,depends_on:[0]}]};
+ const result=buildPlanningSelectionCandidate(selection,instruction),g=result.model_selection.work_graph;
+ assert.equal(supportsPlanningGraph(result),true);
+ assert.deepEqual(g.map(t=>t.task_id),["research_0","research_2","research_3","research_4","deliverable","independent_review"]);
+ assert.deepEqual(g[2].depends_on,["research_0","research_2"]);assert.deepEqual(g[3].depends_on,["research_0"]);
+ assert.deepEqual(g[4].depends_on,["research_0","research_2","research_3","research_4"]);
+ assert.equal(g[4].deliverable,"All requirements remain");
+});

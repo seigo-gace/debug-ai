@@ -3,7 +3,7 @@ const fs=require("node:fs");
 const path=require("node:path");
 const crypto=require("node:crypto");
 const {RepoPolicy}=require("../repo-policy.js");
-const {TypeScript7LspClient}=require("../adapters/typescript-lsp.js");
+const {TypeScript7LspClient,exactSymbolAt}=require("../adapters/typescript-lsp.js");
 const {scrub}=require("../runtime-evidence.js");
 const {extractSpecifiers}=require("../../orchestrator/context-core.js");
 const {getRoleContract}=require("./role-contracts.js");
@@ -354,6 +354,14 @@ async function symbolLookup(root,args,{lspFactory=(options)=>new TypeScript7LspC
   if(!TS_JS_EXT.test(item.safe))throw new Error(`SYMBOL_LANGUAGE_UNSUPPORTED:${item.safe}`);
   const symbol=String(args?.symbol||"").trim();
   if(mode!=="document_symbols"&&!symbol)throw new Error("SYMBOL_NAME_REQUIRED");
+  const hasOffset=Object.hasOwn(args,"offset_chars"),hasHash=Object.hasOwn(args,"expected_sha256");
+  let sourceBinding=null;
+  if(hasOffset||hasHash){
+    if(mode==="document_symbols"||!hasOffset||!hasHash||!Number.isSafeInteger(args.offset_chars)||args.offset_chars<0||!/^[a-f0-9]{64}$/.test(args.expected_sha256||""))throw new Error("SYMBOL_SOURCE_BINDING_INVALID");
+    const source=readText(root,item.safe,{maxChars:1024*1024});
+    if(source.truncated||source.sha256!==args.expected_sha256||!exactSymbolAt(source.content,symbol,args.offset_chars))throw new Error("SYMBOL_SOURCE_POSITION_MISMATCH");
+    sourceBinding={source_sha256:source.sha256,source_offset_chars:args.offset_chars,authority:"EXACT_SOURCE_LOCATION_NOT_CALL_EDGE"};
+  }
   const client=lspFactory({rootDir:root,timeoutMs:15000});
   if(!client||typeof client.start!=="function"||typeof client.stop!=="function")throw new Error("SYMBOL_LSP_FACTORY_INVALID");
   try{
@@ -363,10 +371,12 @@ async function symbolLookup(root,args,{lspFactory=(options)=>new TypeScript7LspC
       const symbols=await client.documentSymbols(item.full);
       return {path:item.safe,mode,symbols:sanitizeSymbols(symbols)};
     }
-    const locations=mode==="definition"?await client.definition(item.full,symbol):await client.references(item.full,symbol);
+    const offset=sourceBinding?.source_offset_chars??null;
+    const locations=mode==="definition"?await client.definition(item.full,symbol,offset):await client.references(item.full,symbol,offset);
+    if(sourceBinding&&readText(root,item.safe,{maxChars:1024*1024}).sha256!==sourceBinding.source_sha256)throw new Error("SYMBOL_SOURCE_CHANGED_DURING_LOOKUP");
     const normalized=[];let outsideRepoOmitted=0;
     for(const location of Array.isArray(locations)?locations:[]){const safe=repoRelativeLocation(root,location);if(safe)normalized.push(safe);else outsideRepoOmitted++;}
-    return {path:item.safe,mode,symbol:symbol.slice(0,300),locations:normalized.slice(0,128),outside_repo_omitted:outsideRepoOmitted};
+    return {path:item.safe,mode,symbol:symbol.slice(0,300),locations:normalized.slice(0,128),outside_repo_omitted:outsideRepoOmitted,...(sourceBinding||{})};
   }finally{await client.stop();}
 }
 function skillAllowsTool(selectedSkillIds,tool){for(const id of selectedSkillIds||[]){const s=getSkill(id);if(s.allowed_tools.includes(tool))return s;}return null;}
