@@ -24,3 +24,23 @@ test("personal reviewer preserves the constrained claim grammar with mixed histo
  assert.deepEqual(personalReviewerModelEvidenceIds(admitted,[unknown]),[a,b]);
  assert.deepEqual(personalReviewerModelEvidenceIds(["legacy_label"],["legacy_label"]),[]);
 });
+
+test("planning review retains both immutable artifacts and all source records while eliminating duplicated model output",()=>{
+ const {planningReviewPromptView}=require("../control/role-prompt-evidence.js");
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const raw=JSON.stringify({capability:"design",task:"Read-only TypeScript dependency inventory"});
+ const req=registerEvidenceList("LOCAL_RUNTIME",[{kind:"planning_original_requirement",value:{raw_request:raw,repository_revision:"tree1"}}])[0];
+ const src=registerEvidenceList("LOCAL_RUNTIME",[{kind:"initial_source",value:{path:"src/index.js",content:"export const inventory = () => [];"} }])[0];
+ const actual={capability:"design",candidate:{disposition:"PLAN",sections:{requirements:"Retain the original requirement exactly",interfaces_contracts:"Use the existing inventory port"},evidence_refs:[src.evidence_id]},model:"deepseek4b",request_ref:req.evidence_id,repository_revision:"tree1"};
+ const artifact=registerEvidenceList("LOCAL_RUNTIME",[{kind:"planning_deliverable_model_output",value:actual}])[0];
+ const deliverable={...actual,deliverable_ref:artifact.evidence_id},records=[req,src,artifact];
+ const priorDependency={research_status:"SUPPORTED",answer:"Existing export identified"};
+ const view=planningReviewPromptView({deliverable,rawRequest:raw,records,dependencies:[deliverable,priorDependency]});
+ assert.deepEqual(view.planning_deliverable,{capability:"design",deliverable_ref:artifact.evidence_id,request_ref:req.evidence_id,repository_revision:"tree1"});
+ assert.deepEqual(view.dependencies,[priorDependency]);
+ assert.deepEqual(view.evidence.map(r=>r.evidence_id),records.map(r=>r.evidence_id));
+ assert.deepEqual(view.evidence.find(r=>r.evidence_id===artifact.evidence_id).payload.value,actual);
+ assert.equal(JSON.stringify(view).split("Retain the original requirement exactly").length-1,1);
+ assert.throws(()=>planningReviewPromptView({deliverable:{...deliverable,candidate:{...actual.candidate,sections:{requirements:"unbound"}}},rawRequest:raw,records}),/GRAPH_PLANNING_REVIEW_BINDING_MISMATCH/);
+ assert.throws(()=>planningReviewPromptView({deliverable,rawRequest:"different request",records}),/GRAPH_PLANNING_REVIEW_BINDING_MISMATCH/);
+});

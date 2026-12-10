@@ -126,4 +126,31 @@ function attachDiagnosticObservationAnchors(user,records,allowedIds){
   if(!obj||typeof obj!=="object"||Array.isArray(obj)||Object.hasOwn(obj,"runtime_diagnostic_observations"))return user;
   return JSON.stringify({...obj,runtime_diagnostic_observations:anchors});
 }
-module.exports={GROUPS,projectRolePrompt,deduplicateRoleEvidence,diagnosticObservationAnchors,attachDiagnosticObservationAnchors};
+// The planning deliverable and original request are already registered
+// immutable artifacts. Keep their full contents exactly once in evidence;
+// use IDs rather than repeating the entire model output in dependencies and
+// planning_deliverable. No generated text is promoted into source authority.
+function planningReviewPromptView({deliverable,rawRequest,records,dependencies=[]}){
+  const fail=()=>{throw Error("GRAPH_PLANNING_REVIEW_BINDING_MISMATCH");};
+  if(!deliverable||!["design","planning"].includes(deliverable.capability)||!Array.isArray(records)||!Array.isArray(dependencies))fail();
+  const {assertEvidenceRecord}=require("./evidence-registry.js");
+  const {deliverable_ref:artifactId,...actual}=deliverable;
+  const byId=new Map();
+  for(const record of records){
+    assertEvidenceRecord(record);
+    if(byId.has(record.evidence_id)&&contentHash(byId.get(record.evidence_id))!==contentHash(record))fail();
+    byId.set(record.evidence_id,record);
+  }
+  const artifact=byId.get(artifactId),request=byId.get(deliverable.request_ref);
+  if(artifact?.payload?.kind!=="planning_deliverable_model_output"||request?.payload?.kind!=="planning_original_requirement"||
+     contentHash(artifact.payload.value)!==contentHash(actual)||
+     request.payload.value.raw_request!==rawRequest||request.payload.value.repository_revision!==deliverable.repository_revision)fail();
+  const remaining=dependencies.filter(value=>{
+    if(value?.deliverable_ref!==artifactId)return true;
+    if(contentHash(value)!==contentHash(deliverable))fail();
+    return false;
+  });
+  const {evidencePromptView}=require("./role-work-item/evidence.js");
+  return {raw_request:rawRequest,planning_deliverable:{capability:deliverable.capability,deliverable_ref:artifactId,request_ref:deliverable.request_ref,repository_revision:deliverable.repository_revision},dependencies:remaining,evidence:evidencePromptView([...byId.values()]),artifact_reference_policy:"Resolve planning_deliverable.deliverable_ref and request_ref to the exact registered planning_deliverable_model_output and planning_original_requirement evidence records. The artifact is model-authored; its factual claims need actual source evidence. No text or requirement was omitted."};
+}
+module.exports={GROUPS,projectRolePrompt,deduplicateRoleEvidence,diagnosticObservationAnchors,attachDiagnosticObservationAnchors,planningReviewPromptView};
