@@ -117,7 +117,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
       return renderSelectedQuotes(canonical(result,ids),target);
     }
     const accounted=result=>new Set([...result.evidence_refs,...result.rejected_source_refs]);
-    const unaccounted=result=>scope.primarySources.filter(source=>!accounted(result).has(source.evidence_id));
+    const unaccounted=(result,unresolved=[])=>scope.primarySources.filter(source=>!accounted(result).has(source.evidence_id)&&!unresolved.includes(source.evidence_id));
     const complete=result=>{
       // Render only links whose cited evidence IDs were admitted and
       // retrieved. Do not invent a source, a quotation, or a verdict.
@@ -146,16 +146,23 @@ function makeResearcherContinuationInvoke(callModel,ids){
     if(sourceRepair!==undefined){
       if(state.cursor!==scope.units.length||!sourceRepair||!Array.isArray(sourceRepair.pending))
         throw new ContinuationError("RESEARCH_RECOVERY_SOURCE_CHECKPOINT_INVALID");
-      const candidate=canonical(sourceRepair.candidate,ids),missing=unaccounted(candidate),target=missing[0];
-      if(candidate.research_status==="INSUFFICIENT_EVIDENCE"||!target||target.evidence_id!==sourceRepair.target)
+
+      const candidate=canonical(sourceRepair.candidate,ids),unresolved=sourceRepair.unresolved_source_refs??[];
+      if(!Array.isArray(unresolved)||new Set(unresolved).size!==unresolved.length||
+         unresolved.some(id=>!scope.primarySources.some(source=>source.evidence_id===id)||accounted(candidate).has(id))||
+         unresolved.length&&candidate.research_status!=="INSUFFICIENT_EVIDENCE"||
+         candidate.research_status==="INSUFFICIENT_EVIDENCE"&&!Object.hasOwn(sourceRepair,"unresolved_source_refs"))
+        throw new ContinuationError("RESEARCH_RECOVERY_SOURCE_CHECKPOINT_INVALID");
+      const missing=unaccounted(candidate,unresolved),target=missing[0];
+      if(!target||target.evidence_id!==sourceRepair.target)
         throw new ContinuationError("RESEARCH_RECOVERY_SOURCE_CHECKPOINT_INVALID");
       const prior=sourceRepair.pending.map(v=>canonical(v,ids));
       // The next unresolved verified source and the current model-authored
       // synthesis suffice. Reuse exact saved excerpt; do not repeat acquisition
       // or the entire page/fold history. Persist any unfinished response.
       const repairInput={prior_source_dispositions:{research_status:candidate.research_status,evidence_refs:candidate.evidence_refs,rejected_source_refs:candidate.rejected_source_refs,bound_version:candidate.bound_version},verified_primary_sources:sourceIndex,
-        unaccounted_source:target,quote_line_indices:quoteLines(target).map(x=>x.line),completed_source_findings:prior};
-      const repairPolicy="RESEARCH_SOURCE_COVERAGE_REPAIR: A previously retrieved verified primary source is absent from the cumulative answer. Derive source-specific findings from the target's actual excerpt against every original requirement. For each positive target citation select at least one exact nonempty excerpt line in source_quote_lines (strings L followed by one-based line number from quote_line_indices). Runtime copies the exact lines. For rejected or insufficient evidence use an empty selection. Explain its relevance. Do not infer content outside the retrieved excerpt. Do not introduce a command-line option unless the target excerpt actually contains that exact option. If it is a license document, analyze the license; do not attribute CLI behavior to it. Do not repeat a conclusion merely to attach another source ID. Return a focused supplemental finding for this source, including its relevant findings, version, license, limitations and applicability where requested; cite its ID and exact URL. The runtime preserves the previous answer and citations; do not rewrite earlier findings. If not relevant or not sufficient, explicitly explain why and list the ID in rejected_source_refs. The runtime preserves all previously accounted source IDs and earlier conclusions. Return only new source findings and their exact IDs; do not change earlier source dispositions. Do not replace an answered requirement with another. Do not treat a verification receipt as semantic support. No fixed citation-count limit may discard material evidence. Return the canonical source-specific result, or CONTINUE only with new material findings. A source-specific result is not whole-task acceptance. If material evidence is insufficient, state that instead of claiming support.";
+        unaccounted_source:target,quote_line_indices:quoteLines(target).map(x=>x.line),completed_source_findings:prior,...(unresolved.length?{previous_unresolved_source_refs:unresolved}:{})};
+      const repairPolicy="RESEARCH_SOURCE_COVERAGE_REPAIR: A previously retrieved verified primary source is absent from the cumulative answer. Derive source-specific findings from the target's actual excerpt against every original requirement. For each positive target citation select at least one exact nonempty excerpt line in source_quote_lines (strings L followed by one-based line number from quote_line_indices). Runtime copies the exact lines. For rejected or insufficient evidence use an empty selection. Explain its relevance. Do not infer content outside the retrieved excerpt. Do not introduce a command-line option unless the target excerpt actually contains that exact option. If it is a license document, analyze the license; do not attribute CLI behavior to it. Do not repeat a conclusion merely to attach another source ID. Return a focused supplemental finding for this source, including its relevant findings, version, license, limitations and applicability where requested; cite its ID and exact URL. The runtime preserves the previous answer and citations; do not rewrite earlier findings. If not relevant or not sufficient, explicitly explain why and list the ID in rejected_source_refs. The runtime preserves all previously accounted source IDs and earlier conclusions. Return only new source findings and their exact IDs; do not change earlier source dispositions. Do not replace an answered requirement with another. Do not treat a verification receipt as semantic support. No fixed citation-count limit may discard material evidence. Return the canonical source-specific result, or CONTINUE only with new material findings. A source-specific result is not whole-task acceptance. Evaluate the TARGET only. A source that does not address a requirement already supported by another admitted source is not counter-evidence to that requirement. If the target is simply irrelevant, explicitly reject that target; do not negate the cumulative answer. Use INSUFFICIENT_EVIDENCE for a material unresolved question in this target, not merely because this document does not duplicate another document. Choose only directly relevant quote lines, not unrelated neighboring sections. The runtime records any unresolved target and continues the remaining verified-source comparisons. Never claim whole-task success from a single source.";
       let response=await invoke(repairInput,repairPolicy,target.evidence_id);
       let p=sourcePart(response,target);if(!p)return response;
       // Repeating a prior finding under another source ID is not source analysis.
@@ -181,27 +188,34 @@ function makeResearcherContinuationInvoke(callModel,ids){
       // their explicit dispositions before advancing; do not infer support.
       const parts=[...prior,p],refs=new Set(candidate.evidence_refs),rejected=new Set(candidate.rejected_source_refs);
       let version=candidate.bound_version,status=candidate.research_status;
+      let targetInsufficient=false;
       for(const part of parts){
         if(part.evidence_refs.some(id=>rejected.has(id)||part.rejected_source_refs.includes(id))||
            part.rejected_source_refs.some(id=>refs.has(id))||
+           [...part.evidence_refs,...part.rejected_source_refs].some(id=>unresolved.includes(id))||
            (version&&part.bound_version&&version!==part.bound_version))
           throw new ContinuationError("RESEARCH_RECOVERY_SOURCE_DISPOSITION_CONFLICT");
         for(const id of part.evidence_refs)refs.add(id);
         for(const id of part.rejected_source_refs)rejected.add(id);
         version=version??part.bound_version;
-        if(part.research_status==="INSUFFICIENT_EVIDENCE")status="INSUFFICIENT_EVIDENCE";
+        if(part.research_status==="INSUFFICIENT_EVIDENCE"){status="INSUFFICIENT_EVIDENCE";targetInsufficient=true;}
         else if(status!=="INSUFFICIENT_EVIDENCE"&&part.research_status==="CONTRADICTORY_EVIDENCE")status="CONTRADICTORY_EVIDENCE";
       }
-      if(status!=="INSUFFICIENT_EVIDENCE"&&!refs.has(target.evidence_id)&&!rejected.has(target.evidence_id))
-        throw new ContinuationError("RESEARCH_RECOVERY_SOURCE_COVERAGE_INCOMPLETE");
+      const missingTarget=!refs.has(target.evidence_id)&&!rejected.has(target.evidence_id);
+      if(missingTarget&&!targetInsufficient)throw new ContinuationError("RESEARCH_RECOVERY_SOURCE_COVERAGE_INCOMPLETE");
+      // An explicitly insufficient source-local assessment is recorded as
+      // unresolved, never as an invented positive citation or rejection.
+      const unresolvedNext=missingTarget?[...unresolved,target.evidence_id]:unresolved;
       const merged=canonical({...candidate,research_status:status,
         answer:candidate.answer+"\n\nSupplemental source analysis ("+target.evidence_id+"):\n"+[...new Set(parts.map(part=>part.answer))].join("\n\n"),
         evidence_refs:[...refs],rejected_source_refs:[...rejected],
         contradictions:unique([...candidate.contradictions,...parts.flatMap(part=>part.contradictions)]),
         bound_version:version},ids);
-      if(status==="INSUFFICIENT_EVIDENCE")return complete(merged);
-      const remaining=unaccounted(merged);
-      return remaining.length?progress({...state,source_repair:{candidate:merged,target:remaining[0].evidence_id,pending:[]}},"Compare remaining unaccounted primary sources"):complete(merged);
+      // Local insufficiency must not discard independent, already retrieved
+      // evidence. Keep the conservative overall result until all remaining
+      // sources have been assessed; do not promote it automatically.
+      const remaining=unaccounted(merged,unresolvedNext);
+      return remaining.length?progress({...state,source_repair:{candidate:merged,target:remaining[0].evidence_id,pending:[],unresolved_source_refs:unresolvedNext}},"Compare remaining unaccounted primary sources"):complete(merged);
     }
     if(state.cursor<scope.units.length){
       function batch(size){

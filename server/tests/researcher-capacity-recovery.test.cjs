@@ -185,3 +185,40 @@ test("structured quote selection is rendered from admitted source and never pers
  const out=await invoke(prompt,{previousProgress:previous});assert.equal(out.status,"COMPLETE");assert.ok(out.result.answer.includes("Source quote: "+JSON.stringify(b.data.excerpt)));assert.equal(out.result.source_quote_lines,undefined);
  const invalid=makeResearcherContinuationInvoke(async()=>({status:"COMPLETE",result:{...supported("license",[b.evidence_id]),source_quote_lines:["L999"]}}),ids);await assert.rejects(invalid(prompt,{previousProgress:previous}),/RESEARCH_RECOVERY_SOURCE_QUOTE_UNSUPPORTED/);
 });
+
+test("Researcher preserves a source-local insufficiency and still evaluates independent remaining primary sources",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture(),{beginResearcherSourceCoverageRepair}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const previous=beginResearcherSourceCoverageRepair(prompt,ids,supported("Guide has direct support",[a.evidence_id]));
+ const seen=[];
+ const invoke=makeResearcherContinuationInvoke(async p=>{
+  const x=JSON.parse(p.user);assert.equal(x.evidence_pages,undefined);seen.push(x.unaccounted_source.evidence_id);
+  if(seen.length===1)return {status:"COMPLETE",result:result("The target does not resolve its material license question",[])};
+  assert.deepEqual(x.previous_unresolved_source_refs,[b.evidence_id]);
+  assert.match(p.system,/TARGET only/);
+  return {status:"COMPLETE",result:supported(withQuote("Another source provides independent relevant information",c),[c.evidence_id])};
+ },ids);
+ const first=await invoke(prompt,{previousProgress:previous});assert.equal(first.status,"CONTINUE");
+ assert.equal(first.progress.research_recovery.source_repair.candidate.research_status,"INSUFFICIENT_EVIDENCE");
+ assert.deepEqual(first.progress.research_recovery.source_repair.unresolved_source_refs,[b.evidence_id]);
+ const forged=JSON.parse(JSON.stringify(first.progress));forged.research_recovery.source_repair.unresolved_source_refs=[a.evidence_id];
+ await assert.rejects(invoke(prompt,{previousProgress:forged}),/SOURCE_CHECKPOINT_INVALID/);
+ const final=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(first.progress))});
+ assert.equal(final.status,"COMPLETE");assert.equal(final.result.research_status,"INSUFFICIENT_EVIDENCE");
+ assert.deepEqual(final.result.evidence_refs,[a.evidence_id,c.evidence_id]);
+ assert.deepEqual(final.result.rejected_source_refs,[]);
+ assert.deepEqual(seen,[b.evidence_id,c.evidence_id]);
+ assert.match(final.result.answer,/Guide has direct support/);assert.match(final.result.answer,/material license question/);
+});
+
+test("Researcher source-local insufficiency that names its target still does not skip later sources",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture(),{beginResearcherSourceCoverageRepair}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const previous=beginResearcherSourceCoverageRepair(prompt,ids,supported("Guide",[a.evidence_id]));
+ let n=0;
+ const invoke=makeResearcherContinuationInvoke(async p=>{
+  const x=JSON.parse(p.user);
+  if(++n===1){assert.equal(x.unaccounted_source.evidence_id,b.evidence_id);return {status:"COMPLETE",result:result("License remains unresolved",[b.evidence_id])};}
+  assert.equal(x.unaccounted_source.evidence_id,c.evidence_id);return {status:"COMPLETE",result:supported("Unrelated source rejected",[a.evidence_id],[c.evidence_id])};
+ },ids);
+ const first=await invoke(prompt,{previousProgress:previous});assert.equal(first.status,"CONTINUE");
+ const final=await invoke(prompt,{previousProgress:first.progress});assert.equal(final.status,"COMPLETE");assert.equal(final.result.research_status,"INSUFFICIENT_EVIDENCE");assert.deepEqual(final.result.rejected_source_refs,[c.evidence_id]);assert.equal(n,2);
+});
