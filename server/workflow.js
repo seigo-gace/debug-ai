@@ -366,7 +366,7 @@ function reviewableVerificationCheck(check){
 // Reuse the direct Reviewer evidence contract for a graph's final candidate.
 function graphCandidateReviewEvidence({request,paths,receipt,records,inventory}){
   const v=receipt?.verification;
-  if(!receipt?.candidate_id||!receipt?.candidate_hash||!Array.isArray(v?.checks))throw Error("GRAPH_REVIEW_EVIDENCE_MISSING");
+  if(!receipt?.candidate_id||!receipt?.candidate_hash||!Array.isArray(v?.checks)||!v.checks.length)throw Error("GRAPH_REVIEW_EVIDENCE_MISSING");
   const current=records.filter(r=>r.payload?.kind==="isolated_candidate_change"&&r.payload.value?.candidate_id===receipt.candidate_id&&r.payload.value?.candidate_hash===receipt.candidate_hash);
   const checks=registerEvidenceList("LOCAL_RUNTIME",v.checks);
   const admitted=new Map(records.map(r=>[r.evidence_id,r]));
@@ -1235,7 +1235,12 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const planningReview=planningTarget?ancestors.get(planningTarget)?.result:capability&&task.kind==="review"?[...ancestors.values()].find(x=>x.result?.capability===capability&&x.result?.deliverable_ref)?.result:null;
       if((planningTarget||capability&&task.kind==="review")&&!planningReview?.deliverable_ref)throw Error("GRAPH_PLANNING_DELIVERABLE_MISSING");
       const candidateReview=general&&task.role==="local_reviewer"&&!planningTarget;
-      const reviewReceipt=candidateReview?[...ancestors.values()].find(x=>x.result?.verification)?.result:null;
+      const reviewReceipts=candidateReview?[...ancestors.values()].filter(x=>x.result?.verification).map(x=>x.result):[];
+      const reviewReceipt=reviewReceipts[0]??null;
+      // All verification tasks share the same final candidate and configured
+      // check inventory. A mixed receipt must never reach the Reviewer as
+      // though the first verification were authoritative.
+      if(candidateReview&&(!reviewReceipt||reviewReceipts.some(r=>r.initial_candidate_id!==reviewReceipt.initial_candidate_id||r.initial_candidate_hash!==reviewReceipt.initial_candidate_hash||r.candidate_id!==reviewReceipt.candidate_id||r.candidate_hash!==reviewReceipt.candidate_hash||contentHash(r.verification)!==contentHash(reviewReceipt.verification))))throw Error("GRAPH_REVIEW_EVIDENCE_BINDING_MISMATCH");
       const reviewSource=reviewReceipt?[...ancestors.values()].find(x=>x.result?.candidate_id===reviewReceipt.initial_candidate_id&&x.result?.candidate_hash===reviewReceipt.initial_candidate_hash&&x.patch_packet):null;
       if(candidateReview&&!Array.isArray(reviewSource?.patch_packet?.payload?.paths))throw Error("GRAPH_REVIEW_SCOPE_MISSING");
       const graphReview=candidateReview?graphCandidateReviewEvidence({request:input.rawRequest,paths:reviewSource.patch_packet.payload.paths,receipt:reviewReceipt,records:all,inventory:verificationInventory(targetRepo)}):null;

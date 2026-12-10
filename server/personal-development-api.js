@@ -93,7 +93,13 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
       if(verification.review_mode==="SOURCE_ONLY")readOnlyOutcome=verification.source_review_verdict==="FAIL"?"READ_ONLY_SOURCE_REVIEW_FAILED":verification.source_review_verdict==="PASS"?"READ_ONLY_SOURCE_REVIEW_PASSED":"READ_ONLY_INSUFFICIENT_EVIDENCE";
       else readOnlyOutcome=verification.verdict==="FAIL"?"READ_ONLY_VERIFICATION_FAILED":verification.verdict==="PASS"?"READ_ONLY_VERIFICATION_PASSED":"READ_ONLY_INSUFFICIENT_EVIDENCE";
     }
-    return {schema:"debugai.personal-development/v1",request_id:task.id,state:readOnlyOutcome??found.state??"ACCEPTED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete,...(readOnlyOutcome?{execution_finished:true,followup_required:!complete}:{})};
+    // An idle durable terminal state may have no specialised result (for
+    // example a failed model/Tool call before final aggregation). Expose the
+    // actual processing boundary without declaring a mission complete.
+    const idle=found.durable?.active_in_process===false;
+    const terminal=idle&&["DONE","FAILED"].includes(found.durable?.job_status);
+    const blocked=idle&&found.durable?.job_status==="BLOCKED";
+    return {schema:"debugai.personal-development/v1",request_id:task.id,state:readOnlyOutcome??found.state??"ACCEPTED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete,...(readOnlyOutcome||terminal||blocked?{execution_finished:Boolean(readOnlyOutcome||terminal),followup_required:!complete}:{})};
   }
   function capabilities(){return {schema:"debugai.personal-development-capabilities/v1",product_name:"Lord",profile:"PERSONAL_DEVELOPMENT",planner:PERSONAL_PLANNER,models:Object.keys(PERSONAL_MODEL_IDS),roles:ROLE_EXECUTION_PROFILES.PERSONAL_DEVELOPMENT,transport:"local_api",direct_roles:[...PERSONAL_DIRECT_ROLES],capability_contracts:{
     design:{responsibility:"planning",route:"planner",request:{capability:"design",task:"string"},deliverable:"requirements, architecture, contracts, technology and reuse choices"},

@@ -111,7 +111,15 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
     recoveryAttempted.add(task.task_id);
     const job=(async()=>{
       if(old.binding!==bindingFor(task,dependencies))throw Error("WORK_GRAPH_RESTORE_BINDING_MISMATCH");
-      const observation=await recover(task,dependencies,old);
+      let observation;
+      try{observation=await recover(task,dependencies,old);}
+      catch(error){
+        // The recovery adapter may lose its response after an admitted
+        // effect. Keep the exact old receipt pending, but do not stop
+        // independent work. Unclassified integrity/write failures stay fatal.
+        if(error?.outcome_unknown===true)return;
+        throw error;
+      }
       if(observation!==null&&observation!==undefined)
         await persist(task,{status:"RESULT",binding:old.binding,observation});
     })().catch(error=>{fatal??=error;}).finally(()=>{active.delete(task.task_id);activeResources.delete(task.task_id);});

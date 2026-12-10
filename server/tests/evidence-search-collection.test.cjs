@@ -46,3 +46,10 @@ test("graph external acquisition refuses failed persistence and never fabricates
  await assert.rejects(acquireGraphExternalEvidence(ports),/WRITE_FAILED/);
  await assert.rejects(acquireGraphExternalEvidence({...ports,acquire:async()=>{throw Error("EVIDENCE_SEARCH_POLICY");}}),/EVIDENCE_SEARCH_POLICY/);
 });
+test("explicit condition omissions remain visible for Researcher rather than a false complete collection",async()=>{
+ const conditions=[{condition_id:"c1",class:"CORE",field:"text",operator:"CONTAINS",expected_value:"Exact primary text."},{condition_id:"c2",class:"REQUIRED_CONTEXT",field:"version",operator:"EQ",expected_value:"v1.2.3"}];
+ const result=await adapter(e=>{e.collection.status="COLLECTED";}).collect({query:"versioned document",conditions});
+ assert.deepEqual(result.missing_conditions,[{condition_id:"c2",status:"NO_MATCH"}]);
+ assert.equal(result.evidence_gap,true);assert.equal(result.official.length,1);
+ await assert.rejects(adapter(e=>{e.collection.assessment.conditions[0].condition_id="unrequested";}).collect({query:"versioned document",conditions}),{code:"EVIDENCE_SEARCH_COLLECTION_CONTRACT"});
+});

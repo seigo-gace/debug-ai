@@ -350,3 +350,15 @@ test("compound development connects separate design and plan artifacts, their re
   const changed=new Map(ancestors);changed.set("design_review",invalid);assert.equal(developmentPlanningReady(graph,changed),false);
  }
 });
+
+test("unknown recovery response preserves the old receipt and refills independent work",async()=>{
+ const graph=[task("old"),task("new"),task("dependent",["old"]),task("next",["new"])],calls=[],records=new Map();
+ const f=fixture(graph,async t=>{calls.push(t.task_id);return {result:t.task_id};},records);
+ const old={status:"DISPATCHED",binding:f.bindingFor(graph[0],[])};
+ records.set("old",old);
+ const out=await executeWorkGraph({...f,recover:async t=>{assert.equal(t.task_id,"old");throw Object.assign(Error("lost response"),{outcome_unknown:true});}});
+ assert.deepEqual(out.map(r=>r.status),["DISPATCHED","RESULT","DEPENDENCY_PENDING","RESULT"]);
+ assert.deepEqual(records.get("old"),old);assert.deepEqual(calls,["new","next"]);
+ const finished=await executeWorkGraph({...f,reconcile:async t=>t.task_id==="old"?{result:"original"}:null});
+ assert.ok(finished.every(r=>r.status==="RESULT"));assert.deepEqual(calls,["new","next","dependent"]);
+});

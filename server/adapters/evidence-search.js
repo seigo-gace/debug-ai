@@ -342,7 +342,13 @@ function validateCollection(envelope,{requestId,callerId,maximumResults,conditio
     if(!kb&&!witnesses.length)collectionContract("source adoption reason missing");
     official.push({...mapEvidence(item),authority:kb?"REGISTERED_PUBLIC_KB":"INDEPENDENT_GENERAL_AGREEMENT",version:item.version??null,revision_id:item.revision_id??null,canonical_record_id:item.canonical_record_id,source_assessment:{policy:COLLECTION_POLICY,candidate_id:id,request_id:requestId,result_hash,reasons:[...decision.reasons],condition_ids:a.conditions.filter(row=>row.status!=="CONFLICT"&&(row.registered_kb_candidate_ids.includes(id)||row.general_agreement_candidate_ids.includes(id))).map(row=>row.condition_id),independent_pairs:witnesses,registered_kb_source:kb?item.registered_kb_source:null}});
   }
+  // Explicit caller conditions are the requirements, not merely whatever
+  // rows the provider elected to return. Preserve missing rows for the
+  // existing Researcher fallback; an omitted condition is not satisfied.
+  const expectedIds=Array.isArray(conditions)?conditions.map((x,i)=>String(x.condition_id||"condition_"+(i+1)).normalize("NFKC").replace(/\s+/g," ").trim()):null;
+  if(expectedIds&&(new Set(expectedIds).size!==expectedIds.length||[...conditionMap.keys()].some(id=>!expectedIds.includes(id))))collectionContract("condition request binding mismatch");
   const missing=a.conditions.filter(row=>!["KB_SUPPORTED","MULTIPLE_SOURCE_AGREEMENT"].includes(row.status)).map(row=>({condition_id:row.condition_id,status:row.status}));
+  for(const id of expectedIds||[])if(!conditionMap.has(id))missing.push({condition_id:id,status:"NO_MATCH"});
   return {official,collection:c,request_id:requestId,result_hash,coverage:envelope.coverage,search_diagnostic:searchDiagnostic(envelope),missing_conditions:missing,evidence_gap:!official.length||c.status!=="COLLECTED"||c.result_limit_reached||missing.length>0||!a.conditions.length};
 }
 // Only a known transport outage permits independent, already-admitted source tools.

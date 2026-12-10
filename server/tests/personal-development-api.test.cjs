@@ -265,3 +265,14 @@ test("MCP stdio reaches the actual Lord HTTP API with stable role binding and ho
   assert.equal(starts,1);assert.equal(calls.length,0);assert.equal(authority.personalDevelopmentRequests().length,1);
  }finally{await client.close();if(server.listening)await new Promise(resolve=>server.close(resolve));fs.rmSync(temp,{recursive:true,force:true});}
 });
+test("same UUID exposes idle failed and blocked runs without fabricating a result or restarting",async()=>{
+ const {api,calls,release,workflow}=fixture();
+ await api.start(input);release();await new Promise(resolve=>setImmediate(resolve));
+ const find=workflow.findChatAnalysis;let status="FAILED";
+ workflow.findChatAnalysis=origin=>{const value=find(origin);return value?{...value,state:"RESOLVING",durable:{job_status:status,active_in_process:false}}:null;};
+ const failed=await api.lookup(input);
+ assert.equal(failed.run_id,"run_a");assert.equal(failed.execution_finished,true);assert.equal(failed.followup_required,true);assert.equal(failed.complete,false);
+ status="BLOCKED";const blocked=await api.start(input);
+ assert.equal(blocked.run_id,"run_a");assert.equal(blocked.execution_finished,false);assert.equal(blocked.followup_required,true);assert.equal(blocked.complete,false);
+ assert.equal(calls.length,1);
+});
