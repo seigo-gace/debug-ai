@@ -34,7 +34,7 @@ const ROLE_WORK_ITEM_ADAPTERS=Object.freeze({code_scout:continueCodeScoutWorkIte
 const {createDurableToolEffectHooks,toolResultPath,TOOL_CONTRACT_VERSION}=require("./control/durable-tool-effects.js");
 const {ROLE_CONTRACT_VERSION}=require("./control/role-contracts.js");
 const {normalizeResearchRoles,executionRouteBindingForProfile,assertExecutionRouteBinding,makeDurableAnalysisInput,loadDurableAnalysisInput,normalizeChatOrigin,normalizeAnalysisInput}=require("./control/durable-workflow-input.js");
-const {makeDurableWorkflowStage,loadDurableWorkflowStage,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding,resolveStructuredRoleCheckpoint,requalifyPinnedGraphReview,assertPinnedGraphBindingRecovery}=require("./control/durable-workflow-stage.js");
+const {makeDurableWorkflowStage,loadDurableWorkflowStage,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding,resolveStructuredRoleCheckpoint,requalifyPinnedGraphReview,assertPinnedGraphBindingRecovery,pinnedGraphReviewWorkItem}=require("./control/durable-workflow-stage.js");
 const {buildCompletionGateInput,evaluateCompletionGate,developmentGraphCandidateObserved,evaluatePlanningCompletion}=require("./control/completion-gate.js");
 const {makePatchPacket,makeReviewPacket,publicReviewPacketSummary,assertPatchRequirements,patchCandidatePrompt,graphPatchPromptView}=require("./control/runtime-packets.js");
 const {scrub}=require("./runtime-evidence.js");
@@ -805,7 +805,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   }
   // Explicit compatibility admission for immutable candidate/test artifacts.
   // No candidate generation or test execution is performed by this check.
-  function graphReviewRecoveryPin(runId,loaded,input,originalRefs=null){
+  function graphReviewRecoveryPin(runId,loaded,input,originalRefs=null,originalPin=null){
     const refs=loaded.manifest.workflow_input_refs||{},repo=loaded.state.project_dir,revision=snapshotRepo(repo),plan=input.payload.command_plan,graph=plan?.candidate?.model_selection?.work_graph;
     const deny=()=>{throw Error("GRAPH_REVIEW_RECOVERY_EVIDENCE_DENIED");};
     if(!patchService||!Array.isArray(graph)||plan.graph_execution!=="DEVELOPMENT_V1"||graph.filter(t=>t.kind==="candidate").length!==1||graph.filter(t=>t.kind==="verification").length<1||graph.filter(t=>t.kind==="review"&&t.role==="local_reviewer").length!==1||graph.some(t=>!["candidate","verification","review"].includes(t.kind))||loaded.manifest.snapshot_refs?.repository_snapshot_id!==revision)deny();
@@ -842,10 +842,26 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const checkpoints=Object.keys(refs).filter(k=>k.startsWith("role_limit_")).map(k=>[k,loadStageRef(runId,k)]).filter(([,s])=>s?.payload.reason==="CONTEXT_LIMIT"&&!(s.payload.state?.observations||[]).length);
     if(checkpoints.length!==1)deny();
     const [stageIndex,checkpoint]=checkpoints[0];
-    const events=(runtimeEvidence?.list(runId,{types:["ai_invocation"],limit:128})||[]).filter(r=>r.payload?.role==="local_reviewer");
-    const terminal=events.find(r=>["FAILED","SUCCEEDED"].includes(r.payload.phase));
-    const capacity=events.find(r=>{const p=r.payload;return p.phase==="FAILED"&&isReviewContextLimit({code:p.failure_code,meta:{status:p.upstream_http_status,dispatch_mode:p.dispatch_mode,upstream_reported_code:p.upstream_reported_code,upstream_token_budget:p.upstream_token_budget}});});
-    if(!capacity||!terminal||terminal.payload.phase!=="FAILED"||!["COMMAND_DEADLINE_EXPIRED","COMMAND_GATE_INFERENCE_HTTP","AI_CORE_HTTP"].includes(terminal.payload.failure_code)||events.some(r=>r.payload.started_at>terminal.payload.started_at)||checkpoint.payload.tool_recovery_exhausted===true)deny();
+    const reviewRecord=r=>r.payload?.role==="local_reviewer";
+    const isCapacity=r=>{const p=r.payload;return reviewRecord(r)&&p.phase==="FAILED"&&isReviewContextLimit({code:p.failure_code,meta:{status:p.upstream_http_status,dispatch_mode:p.dispatch_mode,upstream_reported_code:p.upstream_reported_code,upstream_token_budget:p.upstream_token_budget}});};
+    const isTerminalFailure=r=>reviewRecord(r)&&r.payload.phase==="FAILED"&&["COMMAND_DEADLINE_EXPIRED","COMMAND_GATE_INFERENCE_HTTP","AI_CORE_HTTP"].includes(r.payload.failure_code);
+    const events=(runtimeEvidence?.list(runId,{types:["ai_invocation"],limit:128})||[]).filter(reviewRecord);
+    let terminal,capacity;
+    if(originalPin){
+      // Revalidate the exact initial receipts, not a newer model invocation
+      // produced by already admitted continuation. The immutable pin and
+      // current work item must both exist; no candidate or test is replayed.
+      const terminalMatch=r=>isTerminalFailure(r)&&r.payload.invocation_id===originalPin.terminal_invocation;
+      const capacityMatch=r=>isCapacity(r)&&contentHash(r.payload)===originalPin.capacity_receipt_digest;
+      terminal=(runtimeEvidence?.list(runId,{types:["ai_invocation"],limit:1,match:terminalMatch})||[]).find(terminalMatch);
+      capacity=(runtimeEvidence?.list(runId,{types:["ai_invocation"],limit:1,match:capacityMatch})||[]).find(capacityMatch);
+      if(!pinnedGraphReviewWorkItem(authority,runId,loaded.manifest,originalPin))deny();
+    }else{
+      terminal=events.find(r=>["FAILED","SUCCEEDED"].includes(r.payload.phase));
+      capacity=events.find(isCapacity);
+      if(!terminal||events.some(r=>r.payload.started_at>terminal.payload.started_at))deny();
+    }
+    if(!capacity||!terminal||!isTerminalFailure(terminal)||checkpoint.payload.tool_recovery_exhausted===true)deny();
     return {method:"EXACT_CANDIDATE_SCOPED_REVIEW_V1",from_generation:loaded.state.generation,input_digest:input.record.payload_digest,repository_revision:revision,artifact_binding:artifact,legacy_binding:legacy,prior_refs:priorRefs,review_task:graph.find(t=>t.kind==="review").task_id,stage_index:stageIndex,checkpoint_ref:checkpoint.path,terminal_invocation:terminal.payload.invocation_id,capacity_receipt_digest:contentHash(capacity.payload)};
   }
   async function executePlannedGraph(prepared){
@@ -1057,8 +1073,14 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     };
     const recover=pin?async(task,deps,old)=>{
       if(task.task_id!==pin.review_task||old.status!=="DISPATCHED")return null;
-      const latest=(runtimeEvidence?.list(runId,{types:["ai_invocation"],limit:128})||[]).find(r=>r.payload?.role==="local_reviewer");
-      if(!latest||latest.payload.invocation_id!==pin.terminal_invocation)return null;
+      const manifest=authority.loadDurable(runId).manifest,second=manifest.policy_refs?.graph_review_binding_recovery;
+      if(second){
+        if(second.pin_digest!==contentHash(pin)||second.failure_ref!==manifest.workflow_input_refs?.graph_review_binding_recovery_failure||
+           !pinnedGraphReviewWorkItem(authority,runId,manifest,pin))return null;
+      }else{
+        const latest=(runtimeEvidence?.list(runId,{types:["ai_invocation"],limit:128})||[]).find(r=>r.payload?.role==="local_reviewer");
+        if(!latest||latest.payload.invocation_id!==pin.terminal_invocation)return null;
+      }
       return dispatchGraphTask(task,deps,true);
     }:null;
     const results=await executeWorkGraph({graph,load,save,bindingFor,concurrency:personalGraph?Object.keys(PERSONAL_MODEL_IDS).length:2,resourceFor:graphResources,reconcile:reconcileGraphVerification,restore,recover,dispatch:(task,deps)=>dispatchGraphTask(task,deps)});
@@ -1629,7 +1651,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           const input=loadDurableAnalysisInput({authority,recordPath:refs.analysis_input}),prior=loadStageRef(runId,"development_graph_result"),failure=loadStageRef(runId,"last_execution_failure"),pin=policy.graph_review_recovery;
           if(input.record.run_id!==runId||input.payload.execution_profile!=="PERSONAL_DEVELOPMENT"||aiCore.active_role_profile!=="PERSONAL_DEVELOPMENT"||!prior||prior.path!==refs.development_graph_before_review_recovery||prior.payload.pending_reconciliation!==true||prior.payload.patch_applied!==false||failure?.payload.code!=="WORK_GRAPH_RESTORE_BINDING_MISMATCH")throw Error("GRAPH_REVIEW_RECOVERY_EVIDENCE_DENIED");
           assertExecutionRouteBinding(input.payload,aiCore.local_role_route_binding);
-          const checked=graphReviewRecoveryPin(runId,loaded,input,pin.prior_refs);
+          const checked=graphReviewRecoveryPin(runId,loaded,input,pin.prior_refs,pin);
           if(contentHash({...checked,from_generation:pin.from_generation})!==contentHash(pin))throw Error("GRAPH_REVIEW_RECOVERY_EVIDENCE_DENIED");
           const graph=input.payload.command_plan.candidate.model_selection.work_graph,original=new Map(),current=new Map();
           for(const task of graph){

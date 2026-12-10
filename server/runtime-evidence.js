@@ -187,7 +187,8 @@ class RuntimeEvidenceStore {
     }
   }
 
-  list(runId, { types = null, limit = 32 } = {}) {
+  list(runId, { types = null, limit = 32, match = null } = {}) {
+    if(match!==null&&typeof match!=="function")throw Error("RUNTIME_EVIDENCE_MATCH_INVALID");
     runId = safeRunId(runId);
     const directory = this._runDirectory(runId, false);
     if (directory === null) return [];
@@ -203,7 +204,9 @@ class RuntimeEvidenceStore {
       const candidate = this._readManagedRecord(runId, filename);
       if (candidate === null) continue;
       if (allowed !== null && !allowed.has(candidate.record.type)) continue;
-      out.push(scrub(candidate.record));
+      const record=scrub(candidate.record);
+      if(match!==null&&!match(record))continue;
+      out.push(record);
     }
     return out;
   }

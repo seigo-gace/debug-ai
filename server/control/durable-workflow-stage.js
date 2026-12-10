@@ -106,4 +106,18 @@ function assertPinnedGraphBindingRecovery(graph,pin,original,current){
     }
   }
 }
-module.exports={assertPinnedGraphBindingRecovery,requalifyPinnedGraphReview,resolveStructuredRoleCheckpoint,workflowStagePath,normalizeStagePayload,makeDurableWorkflowStage,loadDurableWorkflowStage,LOCAL_STAGE_MAX_AGE_MS,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding};
+// A second graph restore may only resume the exact already admitted review
+// work item. The normal continuation module still validates its input binding
+// and result/progress before any further step.
+function pinnedGraphReviewWorkItem(authority,runId,manifest,pin){
+  if(!pin||!/^role_limit_[a-f0-9]{40}$/.test(pin.stage_index||"")||manifest.workflow_input_refs?.[pin.stage_index]!==pin.checkpoint_ref)return null;
+  const key=JSON.stringify([runId,"local_reviewer",pin.stage_index]);
+  const index="role_work_item_"+require("node:crypto").createHash("sha256").update(key).digest("hex");
+  const ref=manifest.workflow_input_refs?.[index];if(!ref)return null;
+  const state=authority.readDurableRecord(ref);
+  if(state?.schema!=="role-work-item-continuation/v1"||state.key!==key||!["CONTINUE","COMPLETE"].includes(state.status)||
+     !/^[a-f0-9]{64}$/.test(state.input_binding||"")||!Number.isSafeInteger(state.revision)||!Number.isSafeInteger(state.steps)||state.steps<1||state.revision<state.steps||
+     !state.progress||typeof state.progress!=="object"||Array.isArray(state.progress))return null;
+  return state;
+}
+module.exports={pinnedGraphReviewWorkItem,assertPinnedGraphBindingRecovery,requalifyPinnedGraphReview,resolveStructuredRoleCheckpoint,workflowStagePath,normalizeStagePayload,makeDurableWorkflowStage,loadDurableWorkflowStage,LOCAL_STAGE_MAX_AGE_MS,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding};

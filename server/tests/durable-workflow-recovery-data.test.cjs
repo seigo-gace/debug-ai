@@ -142,3 +142,16 @@ test("pinned binding-only recovery preserves completed effects and refuses chang
   assert.throws(()=>assertPinnedGraphBindingRecovery(graph,pin,original,bad),/GRAPH_REVIEW_RECOVERY_EVIDENCE_DENIED/);
  }
 });
+
+test("second graph recovery requires the existing pinned local-review work item",()=>{
+ const {pinnedGraphReviewWorkItem}=require("../control/durable-workflow-stage.js"),{createHash}=require("node:crypto");
+ const runId="run_saved",pin={stage_index:"role_limit_"+"a".repeat(40),checkpoint_ref:"checkpoint"};
+ const key=JSON.stringify([runId,"local_reviewer",pin.stage_index]),index="role_work_item_"+createHash("sha256").update(key).digest("hex");
+ const manifest={workflow_input_refs:{[pin.stage_index]:pin.checkpoint_ref,[index]:"item"}},state={schema:"role-work-item-continuation/v1",key,input_binding:"b".repeat(64),status:"CONTINUE",revision:2,steps:2,progress:{completed_claims:[{}]}};
+ const authority={readDurableRecord:ref=>{assert.equal(ref,"item");return state;}};
+ assert.equal(pinnedGraphReviewWorkItem(authority,runId,manifest,pin),state);
+ assert.equal(pinnedGraphReviewWorkItem(authority,runId,{workflow_input_refs:{[pin.stage_index]:"wrong",[index]:"item"}},pin),null);
+ assert.equal(pinnedGraphReviewWorkItem(authority,runId,{workflow_input_refs:{[pin.stage_index]:"checkpoint"}},pin),null);
+ state.status="BLOCKED";assert.equal(pinnedGraphReviewWorkItem(authority,runId,manifest,pin),null);
+ state.status="CONTINUE";state.key="wrong";assert.equal(pinnedGraphReviewWorkItem(authority,runId,manifest,pin),null);
+});
