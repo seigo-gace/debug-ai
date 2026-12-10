@@ -297,7 +297,13 @@ function webLocator(value){try{const u=new URL(value);return ["https:","http:"].
 function validateCollection(envelope,{requestId,callerId,maximumResults,conditions}){
   if(envelope?.schema_version!=="astera.evidence-search.result.v1"||envelope.result_mode!=="COLLECT_ONLY"||envelope.status!=="COLLECTION_COMPLETE"||envelope.request_id!==requestId||envelope.caller_id!==callerId)collectionContract("collection response binding mismatch");
   if(envelope.ai_used!==false||envelope.payment_executed!==false||!Array.isArray(envelope.evidence)||envelope.evidence.length!==0||envelope.quality?.final?.status!=="SOURCE_ASSESSED"||envelope.quality.final.score_bp!==null)collectionContract("collection and legacy contracts must remain separate");
-  const {result_hash,...material}=envelope;
+  // Astera's module hashes the result before the HTTP job manager appends
+  // job_id (and idempotent_replay on terminal replay). Those two fields are
+  // transport metadata, not part of the evidence result. Validate their
+  // types and exclude only these named fields; every other field is hashed.
+  const {result_hash,job_id,idempotent_replay,...material}=envelope;
+  if(job_id!==undefined&&(typeof job_id!=="string"||!/^evj_[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(job_id)))collectionContract("collection transport job identity invalid");
+  if(idempotent_replay!==undefined&&(idempotent_replay!==true||job_id===undefined))collectionContract("collection transport replay identity invalid");
   if(!boundedHash64(result_hash)||sha256(stableStringify(material))!==result_hash)collectionContract("collection result hash mismatch");
   const c=envelope.collection,a=c?.assessment;
   if(c?.decision_authority!=="CALLER_AI"||c.adoption_status!=="ASSESSED"||!["COLLECTED","PARTIAL","NOT_FOUND","RETRIEVAL_FAILED"].includes(c.status)||!Array.isArray(c.candidates)||c.candidate_count!==c.candidates.length||c.maximum_results!==maximumResults||c.candidates.length>maximumResults||typeof c.result_limit_reached!=="boolean"||a?.policy!==COLLECTION_POLICY||a.decision_authority!=="CALLER_AI"||a.semantic_truth_confirmed!==false||!Array.isArray(a.conditions)||!Array.isArray(a.accepted_candidate_ids)||!Array.isArray(a.candidate_decisions))collectionContract("invalid collection structure");

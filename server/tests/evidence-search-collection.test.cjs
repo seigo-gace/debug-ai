@@ -53,3 +53,27 @@ test("explicit condition omissions remain visible for Researcher rather than a f
  assert.equal(result.evidence_gap,true);assert.equal(result.official.length,1);
  await assert.rejects(adapter(e=>{e.collection.assessment.conditions[0].condition_id="unrequested";}).collect({query:"versioned document",conditions}),{code:"EVIDENCE_SEARCH_COLLECTION_CONTRACT"});
 });
+
+test("Astera job metadata is appended after module result hashing, but actual evidence remains hash-bound",async()=>{
+ const job_id="evj_bad476b1-489d-4096-8750-927b9c63af8b";
+ for(const replay of [false,true]){
+  const a=createEvidenceSearchAdapter({baseUrl:"https://example.invalid",internalCredential:"x".repeat(32),fetchImpl:async(url,opts)=>{
+   const e=fixture(JSON.parse(opts.body)),wire={...e,result_hash:hash(e),job_id,...(replay?{idempotent_replay:true}:{})};
+   return {ok:true,text:async()=>JSON.stringify(wire)};
+  }});
+  const r=await a.collect({query:"versioned document"});assert.equal(r.official.length,1);assert.equal(r.official[0].source_ref,"kb");
+ }
+ for(const tamper of [
+  e=>e.collection.candidates[0].excerpt="forged",
+  e=>e.unhashed_extra="forged",
+  e=>e.job_id="invalid",
+  e=>e.idempotent_replay=false,
+  e=>{delete e.job_id;e.idempotent_replay=true;}
+ ]){
+  const a=createEvidenceSearchAdapter({baseUrl:"https://example.invalid",internalCredential:"x".repeat(32),fetchImpl:async(url,opts)=>{
+   const e=fixture(JSON.parse(opts.body)),wire={...e,result_hash:hash(e),job_id};tamper(wire);
+   return {ok:true,text:async()=>JSON.stringify(wire)};
+  }});
+  await assert.rejects(a.collect({query:"versioned document"}),{code:"EVIDENCE_SEARCH_COLLECTION_CONTRACT"});
+ }
+});
