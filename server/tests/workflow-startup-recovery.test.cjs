@@ -1120,3 +1120,88 @@ test("deterministic invocation envelope failure is blocked at the first failure,
  assert.equal(saved.autonomous_retry_attempt,1);
  await assert.rejects(wf.resumeAnalysis({runId:accepted.run_id}),/RUN_NOT_RECOVERABLE:BLOCKED/);
 });
+
+test("compound graph connects source and external research, reviewed design, reviewed plan, candidate and shared Sandbox receipts",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto");
+ const {PLANNING_DELIVERABLE_FIELDS}=require("../command-module/index.js");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-compound-graph-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+ initializeRepo(repo);fs.writeFileSync(path.join(repo,"package.json"),JSON.stringify({name:"fixture",scripts:{test:"node a.js"}}));fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})}),patchService=new PatchService({runtimeRoot,repoPolicy:policy});
+ const rawRequest="Read a.js, research CommonJS export contract, produce design and development plan for b.js exporting 43, independently review each, create and test candidate without applying.";
+ const calls=[],candidateChecks=[];let reads=0,searches=0;
+ const external={title:"CommonJS modules",url:"https://nodejs.org/api/modules.html",authority:"REGISTERED_PUBLIC_KB",excerpt:"module.exports defines the exported value.",source_ref:"fixture-node-modules",version:"v22",canonical_record_id:"fixture-node-v22"};
+ const evidenceSearch={collect:async()=>{searches++;return {official:[external],evidence_gap:false,request_id:"fixture-external",missing_conditions:[],collection:{status:"COLLECTED",result_limit_reached:false,assessment:{conditions:[]}}};}};
+ // Model transport is a fixture; all workflow, evidence records, dependency
+ // execution, patch creation, actual test process, and durable state are real.
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),
+  callCommandModel:async(model,opts)=>{
+   assert.equal(model,"deepseek4b");const p=JSON.parse(opts.user).task,cap=JSON.parse(p.instruction).capability;
+   calls.push(cap);
+   assert.match(p.context,/Original compound request/);
+   const admitted=p.evidence.map(e=>({id:e.evidence_id,record:JSON.parse(e.observation)}));
+   assert.ok(admitted.some(e=>e.record.source_type==="OFFICIAL_EXTERNAL"));
+   if(cap==="planning")assert.ok(admitted.some(e=>e.record.payload?.kind==="planning_deliverable_model_output"&&e.record.payload.value.capability==="design"));
+   return {content:JSON.stringify({disposition:"PLAN",capability:cap,sections:Object.fromEntries(PLANNING_DELIVERABLE_FIELDS[cap].map(k=>[k,"Fixture "+k+": b.js exports 43, preserve a.js and independently test the isolated candidate."])),evidence_refs:admitted.map(e=>e.id),unknowns:[]})};
+  },
+  callRoleModel:async(role,model,opts)=>{
+   const p=JSON.parse(opts.user);
+   if(role==="code_scout"){
+    assert.equal(model,"mimo9b");reads++;
+    if(reads===1){calls.push("source");return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"},reason:"Inspect original export"}]})};}
+    assert.match(opts.user,/module.exports=42/);
+    return {content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};
+   }
+   if(role==="researcher"){
+    assert.equal(model,"qwen38");calls.push("external");assert.ok(p.official.some(e=>e.payload?.source_ref===external.source_ref));
+    return {content:JSON.stringify({research_status:"SUPPORTED",answer:external.excerpt,evidence_refs:p.official.map(e=>e.evidence_id),rejected_source_refs:[],contradictions:[],bound_version:"v22"})};
+   }
+   if(role==="patch_engineer"){
+    assert.equal(model,"mimo9b");calls.push("candidate");
+    const context=p.patch_packet.payload.requirement_contract.input.verbatim_context;
+    assert.deepEqual(context.planning_deliverables.map(a=>a.capability).sort(),["design","planning"]);
+    assert.equal(p.patch_packet.payload.requirement_contract.input.verbatim_request,rawRequest);
+    return {content:JSON.stringify({operations:[{type:"create",path:"b.js",content:"module.exports=43;\n"}],summary:"Create isolated module"})};
+   }
+   assert.equal(role,"local_reviewer");assert.equal(model,"qwen38");
+   if(p.planning_deliverable){
+    const a=p.planning_deliverable;calls.push(a.capability+"_review");
+    assert.equal(p.raw_request,rawRequest);
+    assert.ok(p.evidence.some(e=>e.evidence_id===a.deliverable_ref));
+    return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:PLANNING_DELIVERABLE_FIELDS[a.capability].map(k=>({type:"INFERENCE",statement:"SECTION "+k+": fixture comparison of the complete export and isolated testing contract.",evidence_refs:[a.deliverable_ref,a.request_ref]}))})};
+   }
+   calls.push("candidate_review");
+   const scope=p.verification_evidence.filter(e=>["file_change_scope","isolated_candidate_change","deterministic_sandbox_check"].includes(e.payload?.kind));
+   assert.equal(p.requirement_input.raw_request,rawRequest);
+   assert.equal(scope.filter(e=>e.payload.kind==="deterministic_sandbox_check").length,1);
+   assert.ok(p.verification_evidence.some(e=>e.payload?.kind==="planning_deliverable_model_output"&&e.payload.value.capability==="planning"));
+   return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"FACT",statement:"Fixture candidate and actual Sandbox receipt observed",evidence_refs:scope.map(e=>e.evidence_id)}]})};
+  }};
+ const sandboxVerification={collect:async()=>assert.fail("new development must not manufacture a baseline failure"),collectCandidate:async candidate=>{
+   candidateChecks.push(candidate.id);assert.equal(fs.existsSync(path.join(repo,"b.js")),false);
+   const isolated=fs.mkdtempSync(path.join(root,"candidate-"));fs.writeFileSync(path.join(isolated,"b.js"),candidate.operations[0].content);
+   const run=require("node:child_process").spawnSync(process.execPath,["-e","require('node:assert/strict').equal(require('./b.js'),43)"],{cwd:isolated,encoding:"utf8"});
+   return {status:run.status===0?"FINAL_VALID":"FINAL_INVALID",checks:[{kind:"deterministic_sandbox_check",check_type:"UNIT",name:"fixture:required-export",status:run.status===0?"PASS":"FAIL",executed:true,timed_out:false,exit_code:run.status,stdout:run.stdout,stderr:run.stderr,patch_candidate_id:candidate.id,patch_candidate_hash:candidate.candidate_hash}]};
+ }};
+ const w=createWorkflow({aiCore,authority,repoPolicy:policy,patchService,sandboxVerification,evidenceSearch,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot)});
+ const node=(task_id,kind,role,paths=[],depends_on=[])=>({task_id,kind,role,paths,depends_on,deliverable:task_id==="source"?"Inspect a.js":task_id==="external"?"Research Node CommonJS export contract":task_id,verification:"Preserve original export and exact test evidence",acceptance_ids:["export"]});
+ const graph=[node("source","research","code_scout",["a.js"]),node("external","research","researcher"),node("design","design","researcher",[],["source","external"]),node("design_review","review","local_reviewer",[],["design"]),node("planning","planning","researcher",[],["design_review"]),node("planning_review","review","local_reviewer",[],["planning"]),node("candidate","candidate","patch_engineer",["b.js"],["planning_review"]),node("verify_a","verification","tool",[],["candidate"]),node("verify_b","verification","tool",[],["candidate"]),node("candidate_review","review","local_reviewer",[],["verify_a","verify_b"])];
+ const plan={disposition:"PLAN",expected_decision:"Reviewed compound development",action_plan:graph.map(t=>t.deliverable),model_selection:{roles:["code_scout","researcher","patch_engineer","local_reviewer"],policy:"candidate only",work_graph:graph},tool_selection:"existing source, evidence and Sandbox",correction:"candidate only",verification:"actual checks and independent reviews",completion_criteria:rawRequest,evidence_refs:[],unknowns:[]};
+ const input={repo,rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},opts={chatOrigin:{chat_id:randomUUID(),turn_id:randomUUID()},commandMode:"QWEN_ONLY",commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:null,candidate:plan,graph_execution:"DEVELOPMENT_V1"}};
+ const accepted=await w.startAnalysis(input,opts);
+ for(let i=0;i<600;i++){const st=w.status(accepted.run_id);if(["DONE","BLOCKED","FAILED"].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
+ const st=w.status(accepted.run_id),result=st.development_graph;
+ assert.equal(st.durable.job_status,"DONE",JSON.stringify(st.durable));
+ assert.equal(result.state,"CANDIDATE_TESTS_AND_REVIEW_OBSERVED",JSON.stringify(result.graph_results));
+ assert.equal(result.mission_complete,false);assert.equal(result.patch_applied,false);
+ assert.equal(result.graph_results.length,graph.length);
+ assert.ok(result.graph_results.every(r=>r.status==="RESULT"));
+ assert.equal(result.graph_results.find(r=>r.task_id==="design_review").planning_completion.complete,true);
+ assert.equal(result.graph_results.find(r=>r.task_id==="planning_review").planning_completion.complete,true);
+ assert.deepEqual(calls.slice(0,2).sort(),["external","source"]);
+ assert.deepEqual(calls.slice(2),["design","design_review","planning","planning_review","candidate","candidate_review"]);
+ assert.equal(searches,1);assert.equal(candidateChecks.length,1);
+ assert.equal(fs.existsSync(path.join(repo,"b.js")),false);
+ assert.equal((await w.startAnalysis(input,opts)).run_id,accepted.run_id);
+ assert.equal(candidateChecks.length,1);assert.equal(searches,1);
+});
