@@ -1,6 +1,30 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict");
-const {makeResearcherContinuationInvoke}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+const {makeResearcherContinuationInvoke:baseResearcherContinuationInvoke}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+const {attachDefaultRequirementCoverage}=require("./helpers/researcher-default-coverage.cjs");
+function makeResearcherContinuationInvoke(fn,ids,{ledgerFeedbackHandler=false}={}){
+  return baseResearcherContinuationInvoke(async p=>{
+    const data=JSON.parse(p.user);
+    let out;
+    if(data.runtime_requirement_ledger_feedback&&data.final_synthesis_candidate){
+      if(ledgerFeedbackHandler)out=await fn(p);
+      else{
+        const c=data.final_synthesis_candidate;
+        out={status:"COMPLETE",result:attachDefaultRequirementCoverage({...c,answer:c.answer+"\nledger correction",research_status:"INSUFFICIENT_EVIDENCE"},data.original_requirement)};
+      }
+      if(ledgerFeedbackHandler&&out?.status==="COMPLETE"&&!out.result?.requirement_item_coverage?.length){
+        const c=data.final_synthesis_candidate;
+        out={status:"COMPLETE",result:attachDefaultRequirementCoverage({...c,answer:c.answer+"\nledger correction",research_status:"INSUFFICIENT_EVIDENCE"},data.original_requirement)};
+      }
+    }else out=await fn(p);
+    if(!p.researchRequirementItemIds?.length)return out;
+    const req=data.original_requirement;
+    const patch=raw=>attachDefaultRequirementCoverage(raw,req);
+    if(out?.status==="COMPLETE"&&out.result)out.result=patch(out.result);
+    if(out?.status==="CONTINUE"&&out.progress?.completed_result)out.progress.completed_result=patch(out.progress.completed_result);
+    return out;
+  },ids);
+}
 const {makeToolResult}=require("../control/read-only-tool-runtime.js");
 const {stableStringify}=require("../control/evidence-registry.js");
 const result=(answer,refs=[])=>({research_status:"INSUFFICIENT_EVIDENCE",answer,evidence_refs:refs,rejected_source_refs:[],contradictions:[],bound_version:null});
@@ -128,7 +152,10 @@ test("insufficient final synthesis with unaccounted primaries repairs then recon
  const task={original_system:"sys",original_user:JSON.stringify({task:"filtering, license and docs"}) ,completed_tool_observations:[{round:0,results:rows.map(r=>({request:{tool:r.tool},result:r}))}],registered_tool_evidence:[]};
  const prompt={system:"existing",user:JSON.stringify({task,registered_evidence:[]})};
  let pages=0,repairs=0,reconcile=0;
- const finalPartition=supported("Primary guide and license support the requirement.",[testMd.evidence_id,lic.evidence_id],[cliMd.evidence_id]);
+ const finalPartition={...supported("Primary guide and license support the requirement.",[testMd.evidence_id,lic.evidence_id],[cliMd.evidence_id]),requirement_item_coverage:[
+  {item_id:"req-0",disposition:"supported",evidence_refs:[testMd.evidence_id]},
+  {item_id:"req-1",disposition:"supported",evidence_refs:[lic.evidence_id]},
+ ]};
  const invoke=makeResearcherContinuationInvoke(async p=>{
   const x=JSON.parse(p.user);
   if(x.evidence_pages){
