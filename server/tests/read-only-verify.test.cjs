@@ -242,6 +242,7 @@ test("R7 explicit source-only review reports separate verdict without running or
  const h=workflowFor(f,{personal:true,aiCall:async(_role,o)=>{
    const packet=JSON.parse(o.user),records=packet.verification_evidence;
    assert.match(o.system,/explicitly requested SOURCE_ONLY/);
+   assert.deepEqual(packet.review_target,{kind:"BASELINE_SOURCE"});
    const inventory=records.find(r=>r.payload?.kind==="test_inventory");
    assert.equal(inventory.payload.value.verification_status,"NOT_REQUESTED");
    assert.equal(inventory.payload.value.executed_check_count,0);
@@ -250,7 +251,7 @@ test("R7 explicit source-only review reports separate verdict without running or
    return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"FACT",statement:"The selected source exports 2. No tests were requested.",evidence_refs:[source.evidence_id,inventory.evidence_id,packet.requirement_input.evidence_id]}]})};
  }});
  const out=await h.workflow.verifyReadOnly({repo:f.repo,task:"Inspect value.js without tests",selectedPaths:["value.js"],reviewMode:"SOURCE_ONLY"});
- assert.equal(out.local_review_error,null);assert.equal(out.review_mode,"SOURCE_ONLY");assert.equal(out.source_review_verdict,"PASS");
+ assert.equal(out.local_review_error,null);assert.equal(out.review_mode,"SOURCE_ONLY");assert.equal(out.source_review_verdict,"PASS");assert.deepEqual(out.review_target,{kind:"BASELINE_SOURCE"});
  assert.equal(out.verdict,"INSUFFICIENT_EVIDENCE");
  assert.deepEqual(out.deterministic_verification,{status:"NOT_REQUESTED",reason:"SOURCE_ONLY_REVIEW",checks:[]});
  assert.equal(h.prepared.length,0);assert.equal(h.getPatchCalls(),0);assert.equal(out.patch_applied,false);
@@ -283,4 +284,26 @@ test("R7 a raw read larger than the visible source is not complete review eviden
   }});return h.workflow.verifyReadOnly({repo:f.repo,selectedPaths:["value.js"],task:"Review value.js"});
  }
  assert.equal((await run(false)).verdict,"INSUFFICIENT_EVIDENCE");const full=await run(true);assert.equal(full.verdict,"PASS");assert.deepEqual(full.review_evidence.coverage.missing_source_paths,[]);
+});
+
+
+test("R7 personal baseline review binds the real target and preserves failed checks without inventing a candidate",async t=>{
+ const f=fixture();t.after(f.cleanup);let seen=0;
+ const h=workflowFor(f,{personal:true,failedAction:"package.test",aiCall:async(_role,o)=>{
+  seen++;const packet=JSON.parse(o.user),records=packet.verification_evidence;
+  assert.deepEqual(packet.review_target,{kind:"BASELINE_SOURCE"});
+  assert.match(o.system,/REVIEW_TARGET=BASELINE_SOURCE/);
+  assert.match(o.system,/No candidate patch was supplied or generated/);
+  assert.match(o.system,/Compare the exact existing implementation with the requirement/);
+  assert.doesNotMatch(o.system,/Compare the exact before and after expressions/);
+  assert.ok(!records.some(r=>r.payload?.kind==="isolated_candidate_change"));
+  const failed=records.find(r=>r.payload?.status==="FAIL"),scope=records.find(r=>r.payload?.kind==="file_change_scope");
+  const initial=records.find(r=>r.payload?.kind==="initial_source");
+  return {content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"The baseline unit test failed.",evidence_refs:[failed.evidence_id,scope.evidence_id,initial.evidence_id]}]})};
+ }});
+ const out=await h.workflow.verifyReadOnly({repo:f.repo,selectedPaths:["value.js"],task:"Review the baseline value.js behavior"});
+ assert.equal(seen,1);assert.equal(out.local_review_error,null);assert.deepEqual(out.review_target,{kind:"BASELINE_SOURCE"});
+ assert.equal(out.verdict,"FAIL");assert.equal(out.patch_applied,false);assert.equal(out.candidate_ref,undefined);
+ assert.equal(out.review_report.observations.find(r=>r.check_type==="UNIT").status,"FAIL");
+ assert.equal(h.getPatchCalls(),0);assert.equal(fs.readFileSync(path.join(f.repo,"value.js"),"utf8"),"module.exports=2;\n");
 });
