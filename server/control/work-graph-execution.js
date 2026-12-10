@@ -129,6 +129,10 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
         if(error?.outcome_unknown===true)return;
         await persist(task,{status:"FAILED",binding,code:taskFailureCode(error)});return;
       }
+      // A returned value is not a receipt if the adapter has no observation.
+      // Preserve the original DISPATCHED identity for reconciliation; never
+      // unlock dependent work or replay an effect of unknown outcome.
+      if(observation===null||observation===undefined)return;
       await persist(task,{status:"RESULT",binding,observation});
     })().catch(error=>{fatal??=error;}).finally(()=>{active.delete(task.task_id);activeResources.delete(task.task_id);});
     active.set(task.task_id,job);activeResources.set(task.task_id,resources.get(task.task_id));

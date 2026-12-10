@@ -308,3 +308,26 @@ test("personal graph admits at most two independent 4B tasks and runs 9B exclusi
  assert.throws(()=>personalGraphResourceAvailable("unregistered",[]),/PERSONAL_GRAPH_RESOURCE_INVALID/);
  await assert.rejects(executeWorkGraph({...fixture([task("a")],async()=>1),resourceAvailable:()=>false}),/WORK_GRAPH_RESOURCE_ADMISSION_DEADLOCK/);
 });
+
+test("missing dispatch observation preserves the original effect and waits for a correlated receipt",async()=>{
+ for(const missing of [null,undefined]){
+  const graph=[task("unknown"),task("independent"),task("dependent",["unknown"])],calls=[],records=new Map();
+  const f=fixture(graph,async t=>{calls.push(t.task_id);return t.task_id==="unknown"?missing:{result:t.task_id};},records);
+  const first=await executeWorkGraph(f);
+  assert.deepEqual(first.map(r=>r.status),["DISPATCHED","RESULT","DEPENDENCY_PENDING"]);
+  assert.deepEqual(calls,["unknown","independent"]);
+  const original=records.get("unknown");
+  const unresolved=await executeWorkGraph({...f,reconcile:async()=>null});
+  assert.deepEqual(unresolved.map(r=>r.status),["DISPATCHED","RESULT","DEPENDENCY_PENDING"]);
+  assert.deepEqual(records.get("unknown"),original);
+  assert.deepEqual(calls,["unknown","independent"]);
+  const settled=await executeWorkGraph({...f,reconcile:async(t,deps,old)=>{
+   if(t.task_id!=="unknown")return null;
+   assert.deepEqual(old,original);
+   return {result:"original receipt"};
+  }});
+  assert.deepEqual(settled.map(r=>r.status),["RESULT","RESULT","RESULT"]);
+  assert.deepEqual(calls,["unknown","independent","dependent"]);
+  assert.equal(settled[0].binding,original.binding);
+ }
+});
