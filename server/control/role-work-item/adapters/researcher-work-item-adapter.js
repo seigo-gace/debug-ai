@@ -51,19 +51,26 @@ function recoveryScope(prompt,ids){
       add("tool_observation",{round:observation.round,request:item.request,result:r});
     }
   }
+  const registered=new Map();
+  function registerEvidence(record){
+    if(!record||!ids.includes(record.evidence_id))throw new ContinuationError("RESEARCH_RECOVERY_EVIDENCE_NOT_ADMITTED");
+    const previous=registered.get(record.evidence_id);
+    if(previous&&hash(previous)!==hash(record))throw new ContinuationError("RESEARCH_RECOVERY_EVIDENCE_CONFLICT");
+    registered.set(record.evidence_id,record);
+  }
   for(const record of task.registered_tool_evidence){
     if(record?.completed_observation_evidence_ref){
       if(!observed.has(record.completed_observation_evidence_ref))throw new ContinuationError("RESEARCH_RECOVERY_EVIDENCE_NOT_ADMITTED");
     }else{
       if(record?.status==="OK")assertToolResultIntegrity(record);
-      if(!ids.includes(record?.evidence_id))throw new ContinuationError("RESEARCH_RECOVERY_EVIDENCE_NOT_ADMITTED");
+      registerEvidence(record);
       if(observed.has(record.evidence_id)&&hash(observed.get(record.evidence_id))!==hash(record))
         throw new ContinuationError("RESEARCH_RECOVERY_EVIDENCE_CONFLICT");
       if(!observed.has(record.evidence_id))add("registered_tool_evidence",record);
     }
   }
   for(const record of packet.registered_evidence||[]){
-    if(!ids.includes(record?.evidence_id))throw new ContinuationError("RESEARCH_RECOVERY_EVIDENCE_NOT_ADMITTED");
+    registerEvidence(record);
     if(record?.status==="OK")assertToolResultIntegrity(record);
     if(observed.has(record.evidence_id)&&hash(observed.get(record.evidence_id))!==hash(record))throw new ContinuationError("RESEARCH_RECOVERY_EVIDENCE_CONFLICT");
     add("registered_evidence",record);

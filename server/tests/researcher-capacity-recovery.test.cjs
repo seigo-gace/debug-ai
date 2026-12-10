@@ -244,3 +244,15 @@ test("Researcher refuses conflicting registered evidence for an observed ID befo
   await assert.rejects(invoke({...prompt,user:JSON.stringify(packet)},{previousProgress:{}}),/RESEARCH_RECOVERY_EVIDENCE_CONFLICT/);
  }
 });
+
+
+test("Researcher refuses conflicting registered copies without a completed observation",async()=>{
+ const {r,ids,prompt}=fixture(),packet=JSON.parse(prompt.user);
+ const copy=JSON.parse(JSON.stringify(r)),altered={...copy,status:"ERROR"};
+ packet.task.completed_tool_observations=[];
+ packet.task.registered_tool_evidence=[copy,altered];
+ const invoke=makeResearcherContinuationInvoke(async()=>assert.fail("must not infer"),ids);
+ await assert.rejects(invoke({...prompt,user:JSON.stringify(packet)},{previousProgress:{}}),/RESEARCH_RECOVERY_EVIDENCE_CONFLICT/);
+ packet.task.registered_tool_evidence=[copy];packet.registered_evidence=[altered];
+ await assert.rejects(invoke({...prompt,user:JSON.stringify(packet)},{previousProgress:{}}),/RESEARCH_RECOVERY_EVIDENCE_CONFLICT/);
+});
