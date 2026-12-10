@@ -319,7 +319,7 @@ function reviewerSourceQuoteMatches(ref,quote,records,toolEvidenceIds,toolResult
   const has=value=>typeof value==="string"&&value.includes(quote);
   if(records.some(r=>r.evidence_id===ref&&(
     r.payload?.kind==="initial_source"&&has(r.payload.value?.content)||
-    r.payload?.kind==="isolated_candidate_change"&&has(r.payload.value?.diff))))return true;
+    r.payload?.kind==="isolated_candidate_change"&&(has(r.payload.value?.diff)||array(r.payload.value?.operations).some(op=>op?.type==="create"&&has(op.content)||op?.type==="replace"&&has(op.new))))))return true;
   if(!toolEvidenceIds.includes(ref))return false;
   for(const r of toolResults){
     if(r?.evidence_id!==ref||!["source.read","source.search"].includes(r.tool))continue;
