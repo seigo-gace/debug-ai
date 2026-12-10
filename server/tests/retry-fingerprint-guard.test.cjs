@@ -262,8 +262,11 @@ test("workflow recordExecutionFailure closes when fingerprint guard blocks secon
   void priorStage;
 });
 
-test("RunAuthority finalizeExecutionFailureRecord resolves context from durable state", () => {
-  const authority = new RunAuthority({runtimeRoot: "/tmp/unused-retry-fp-" + Date.now()});
+test("RunAuthority finalizeExecutionFailureRecord resolves context from durable state", (t) => {
+  const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
+  const runtimeRoot=fs.mkdtempSync(path.join(os.tmpdir(),"retry-fp-"));
+  t.after(()=>fs.rmSync(runtimeRoot,{recursive:true,force:true}));
+  const authority = new RunAuthority({runtimeRoot});
   authority.loadDurable = () => ({
     manifest: {workflow_input_refs: {}},
   });
