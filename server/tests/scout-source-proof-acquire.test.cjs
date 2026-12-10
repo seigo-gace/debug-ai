@@ -150,3 +150,16 @@ test("wrong-file Scout symbol retains actual cross-file call and definition exce
  const out=await invoke(prompt,{previousProgress:beginScoutSourceProofRepair(prompt,ids,[],candidate)});
  assert.equal(calls,1);assert.equal(out.status,"COMPLETE");assert.deepEqual(out.result.call_path,["a.js:entry","b.js:invokeDirect","b.js:bindModel"]);
 });
+
+test("restored exact navigation rejects modified position, unrelated source and unbound dependency without re-acquisition",()=>{
+ const {restoreSavedScoutNavigation}=require('../control/scout-proof-acquire-port.js');
+ const content='function bindModel(){return 1;}';
+ const r=makeToolResult('source.read',{path:'a.js',content,sha256:crypto.createHash('sha256').update(content).digest('hex'),size:content.length,offset_chars:0,truncated:false});
+ const base=[{round:1,results:[{request:{tool:'source.read'},result:r}]}];
+ const data={path:'a.js',symbol:'bindModel',mode:'definition',source_sha256:r.data.sha256,source_offset_chars:9,authority:'EXACT_SOURCE_LOCATION_NOT_CALL_EDGE',locations:[]};
+ const nav={authority:'PINNED_ORIGINAL_SOURCE_NAVIGATION_NOT_DYNAMIC_CALL_PROOF',run_id:'old',results:[{file:'a.js',symbol:'bindModel',mode:'definition',source_evidence_id:r.evidence_id,receipt:makeToolResult('symbol.lookup',data)},{file:'a.js',tool:'dependency.map',receipt:makeToolResult('dependency.map',{path:'a.js',sha256:r.data.sha256,local_candidates:[]})}]};
+ function restore(v){const bytes=Buffer.from(JSON.stringify(v));return restoreSavedScoutNavigation({observations:base,bytes,sha256:crypto.createHash('sha256').update(bytes).digest('hex'),runId:'old'});}
+ const got=restore(nav);assert.equal(got.evidence_ids.length,2);assert.deepEqual(got.observations[0],base[0]);
+ const wrong=structuredClone(nav);wrong.results[0].receipt=makeToolResult('symbol.lookup',{...data,source_offset_chars:0});assert.throws(()=>restore(wrong),/SCOUT_SAVED_NAVIGATION_BINDING_MISMATCH/);
+ const dep=structuredClone(nav);dep.results[1].receipt=makeToolResult('dependency.map',{path:'a.js',sha256:'f'.repeat(64),local_candidates:[]});assert.throws(()=>restore(dep),/SCOUT_SAVED_NAVIGATION_BINDING_MISMATCH/);
+});

@@ -31,13 +31,20 @@ function validateScoutProofExtension(base,extended){
     round=o.round;
     for(const item of o.results){
       const r=item?.result;
-      if(!["source.read","source.search","symbol.lookup"].includes(r?.tool)||item.request?.tool!==r.tool)fail();
+      if(!["source.read","source.search","symbol.lookup","dependency.map"].includes(r?.tool)||item.request?.tool!==r.tool)fail();
       assertToolResultIntegrity(r);
       if(r.tool==="source.read"){
         const prior=hashes.get(r.data.path);
         if(item.request.arguments?.path!==r.data.path||prior!==undefined&&prior!==r.data.sha256)fail();
         hashes.set(r.data.path,r.data.sha256);
       }
+      const args=item.request.arguments||{},d=r.data;
+      if(r.tool==="symbol.lookup"&&args.offset_chars!==undefined){
+        if(d.path!==args.path||d.symbol!==args.symbol||d.mode!==args.mode||
+           d.source_offset_chars!==args.offset_chars||d.source_sha256!==args.expected_sha256||
+           hashes.get(d.path)!==d.source_sha256)fail();
+      }
+      if(r.tool==="dependency.map"&&(d.path!==args.path||hashes.get(d.path)!==d.sha256||!Array.isArray(d.local_candidates)))fail();
       if(!ids.includes(r.evidence_id))ids.push(r.evidence_id);
     }
   }
@@ -61,6 +68,36 @@ function restoreSavedScoutProofSpans({observations,bytes,sha256,runId,revision})
        !originals.some(old=>old.data.path===d.path&&old.data.sha256===d.sha256&&old.data.size===d.size))fail();
     seen.add(r.evidence_id);
     extended=appendObservation(extended,{tool:"source.read",arguments:{path:d.path,offset_chars:d.offset_chars,max_chars:d.content.length},reason:"Restore digest-bound saved source receipt; no new tool execution"},r);
+  }
+  return {observations:extended,evidence_ids:validateScoutProofExtension(observations,extended)};
+}
+
+// Independent saved measurement only: preserve actual source-bound navigation,
+// not inferred execution edges. The caller supplies the verified archive hash.
+function restoreSavedScoutNavigation({observations,bytes,sha256,runId}){
+  const fail=()=>{throw Error("SCOUT_SAVED_NAVIGATION_BINDING_MISMATCH");};
+  if(!Buffer.isBuffer(bytes)||! /^[a-f0-9]{64}$/.test(sha256||"")||createHash("sha256").update(bytes).digest("hex")!==sha256)fail();
+  const saved=JSON.parse(bytes.toString("utf8"));
+  if(saved?.authority!=="PINNED_ORIGINAL_SOURCE_NAVIGATION_NOT_DYNAMIC_CALL_PROOF"||saved.run_id!==runId||!Array.isArray(saved.results)||!saved.results.length)fail();
+  const source=new Map(observations.flatMap(o=>(o.results||[]).map(i=>i.result)).filter(r=>r?.tool==="source.read"&&r.status==="OK").map(r=>[r.evidence_id,r]));
+  const seen=seenToolFingerprints(observations);let extended=observations;
+  for(const row of saved.results){
+    const r=row?.receipt,d=r?.data;if(!r)continue;
+    assertToolResultIntegrity(r);
+    let args;
+    if(r.tool==="symbol.lookup"){
+      const origin=source.get(row.source_evidence_id);
+      const i=d.source_offset_chars-(origin?.data?.offset_chars??0);
+      if(!origin||d.path!==row.file||d.symbol!==row.symbol||d.mode!==row.mode||origin.data.path!==d.path||origin.data.sha256!==d.source_sha256||
+         !Number.isSafeInteger(d.source_offset_chars)||i<0||!exactSymbolAt(origin.data.content,d.symbol,i)||d.authority!=="EXACT_SOURCE_LOCATION_NOT_CALL_EDGE")fail();
+      args={path:d.path,symbol:d.symbol,mode:d.mode,offset_chars:d.source_offset_chars,expected_sha256:d.source_sha256};
+    }else if(r.tool==="dependency.map"){
+      if(d.path!==row.file||![...source.values()].some(x=>x.data.path===d.path&&x.data.sha256===d.sha256))fail();
+      args={path:d.path};
+    }else fail();
+    const fingerprint=toolFingerprint(r.tool,args);if(seen.has(fingerprint))continue;
+    seen.add(fingerprint);
+    extended=appendObservation(extended,{tool:r.tool,arguments:args,reason:"Restore original digest-bound navigation receipt; no new tool execution"},r);
   }
   return {observations:extended,evidence_ids:validateScoutProofExtension(observations,extended)};
 }
@@ -208,4 +245,4 @@ async function runScoutProofAcquire({execute,repoPath,issues,observations,record
   return {observations:nextObs,acquired_spans:acquiredSpans,evidence_ids};
 }
 
-module.exports={runScoutProofAcquire,validateScoutProofExtension,restoreSavedScoutProofSpans,SCOUT_PROOF_MAX_ACQUIRES,locateSymbolInFile};
+module.exports={runScoutProofAcquire,validateScoutProofExtension,restoreSavedScoutProofSpans,restoreSavedScoutNavigation,SCOUT_PROOF_MAX_ACQUIRES,locateSymbolInFile};

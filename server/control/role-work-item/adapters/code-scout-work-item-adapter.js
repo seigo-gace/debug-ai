@@ -307,7 +307,18 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scout
       })):[];
       const relationshipLocators=focused?proofReceipts.filter(r=>r?.status==="OK"&&["symbol.lookup","dependency.map"].includes(r.tool)).map(r=>{
         assertToolResultIntegrity(r);
-        return {tool:r.tool,evidence_id:r.evidence_id,data:r.data,authority:"SOURCE_NAVIGATION_ONLY_NOT_DYNAMIC_CALL_EDGE"};
+        const d=r.data;
+        // Full dependency inventory stays in the original receipt. A focused
+        // repair sees only edges among its known implementation/locator files.
+        // The omitted count explicitly prevents repository-wide absence claims.
+        const relevant=new Set([...candidate.relevant_files,...affected,...unresolvedSourceSpans.map(s=>s.path)]);
+        const data=r.tool==="dependency.map"?{
+          path:d.path,sha256:d.sha256,
+          local_candidates:(d.local_candidates||[]).filter(c=>relevant.has(c.path)),
+          omitted_candidate_count:(d.local_candidates||[]).filter(c=>!relevant.has(c.path)).length,
+          coverage_state:d.coverage?.state??null,full_receipt_evidence_id:r.evidence_id
+        }:d;
+        return {tool:r.tool,evidence_id:r.evidence_id,data,authority:"SOURCE_NAVIGATION_ONLY_NOT_DYNAMIC_CALL_EDGE"};
       }):[];
       const repairPolicy=focused?
         "SCOUT_CALL_PATH_REPAIR: Correct only the ordered call_path using the saved source locators and the exact visible source spans for the affected files. Locate the actual caller/callee identifier in those spans, including alternate observed files. A symbol may belong to a different file than the rejected node; inspect the actual invocation expression and LSP locations. Definition, reference and dependency locators are not proof of a dynamic call edge. Do not infer a symbol from its name alone or from omitted bytes. Keep every already-supported node and actual order; do not invent edges. Return COMPLETE with call_path and empty relevant_files, excluded_files, unknowns, claims, and null contract_mismatch. The runtime retains all other candidate fields. If evidence is insufficient, return BLOCKED. Lexical matching alone is not semantic proof."

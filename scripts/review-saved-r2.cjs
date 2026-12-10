@@ -51,7 +51,7 @@ async function main(){
  assert.equal(tools.filter(r=>r.tool==='source.read'&&r.status==='OK').length,8);
  assert.equal(tools.filter(r=>r.tool==='source.search'&&r.status==='OK').length,1);
  const ids=mergeEvidenceIds(p.ids,collectEvidenceIds(observations));
- const {restoreSavedScoutProofSpans,validateScoutProofExtension}=req(source,'server/control/scout-proof-acquire-port.js');
+ const {restoreSavedScoutProofSpans,restoreSavedScoutNavigation,validateScoutProofExtension}=req(source,'server/control/scout-proof-acquire-port.js');
  const savedSpansFile=process.env.LORD_R2_SAVED_SPANS_FILE,savedSpansSha=process.env.LORD_R2_SAVED_SPANS_SHA256;
  assert.equal(Boolean(savedSpansFile),Boolean(savedSpansSha));
  const supplement=savedSpansFile?restoreSavedScoutProofSpans({observations,bytes:fs.readFileSync(savedSpansFile),sha256:savedSpansSha,runId,revision}):null;
@@ -97,6 +97,18 @@ async function main(){
   }
   progress=saved.progress;Object.assign(info,{resumed_checkpoint_input_sha256:checkpointInputSha,resumed_checkpoint_progress_sha256:checkpointProgressSha,resumed_checkpoint_calls:saved.calls});
  }else{assert.equal(checkpointInputSha,undefined);assert.equal(checkpointProgressSha,undefined);}
+ const blockedFile=process.env.LORD_R2_BLOCKED_PROGRESS_FILE,blockedSha=process.env.LORD_R2_BLOCKED_PROGRESS_SHA256,navFile=process.env.LORD_R2_NAVIGATION_FILE,navSha=process.env.LORD_R2_NAVIGATION_SHA256;
+ assert.equal(Boolean(blockedFile),Boolean(blockedSha));assert.equal(Boolean(navFile),Boolean(navSha));
+ if(blockedFile){
+  const bytes=fs.readFileSync(blockedFile);assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"),blockedSha);
+  const saved=JSON.parse(bytes);assert.equal(saved.status,"BLOCKED");assert.ok(checkpointDir&&Array.isArray(saved.proof_observations));
+  validateScoutProofExtension(proofObservations,saved.proof_observations);proofObservations=saved.proof_observations;
+  info.blocked_progress_sha256=blockedSha;
+ }
+ if(navFile){
+  const saved=restoreSavedScoutNavigation({observations:proofObservations,bytes:fs.readFileSync(navFile),sha256:navSha,runId});
+  proofObservations=saved.observations;info.navigation_sha256=navSha;info.navigation_evidence_ids=saved.evidence_ids;
+ }
  fs.writeFileSync(path.join(out,'measurement-input.json'),JSON.stringify(info)+'\n',{flag:'wx',mode:0o600});
  const {runScoutProofAcquire}=req(source,'server/control/scout-proof-acquire-port.js');
  const {createReadOnlyToolRuntime}=req(source,'server/control/read-only-tool-runtime.js');
