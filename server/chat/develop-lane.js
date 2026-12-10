@@ -131,7 +131,10 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
     }
     let accepted=null;
     const generalGraph=executionProfile==="PERSONAL_DEVELOPMENT"&&supportsDevelopmentGraph(evaluated.selected_candidate);
-    const diagnosisRoles=generalGraph?null:resolveDiagnosisRoles(evaluated.selected_candidate);
+    // Do not silently discard an explicit design/planning artifact by falling
+    // into the older diagnosis lane when its compound graph is unsupported.
+    const compound=evaluated.selected_candidate?.model_selection?.work_graph?.some(t=>["design","planning"].includes(t.kind));
+    const diagnosisRoles=generalGraph||compound?null:resolveDiagnosisRoles(evaluated.selected_candidate);
     const researchRoles=selectResearchRoles(evaluated.selected_candidate,{executionProfile}),graphExecution=executionProfile==="PERSONAL_DEVELOPMENT"&&researchRoles&&supportsReadOnlyGraph(evaluated.selected_candidate),executionStage=generalGraph?"DEVELOPMENT_GRAPH":graphExecution?"READ_ONLY_GRAPH":researchRoles?.length===1&&researchRoles[0]==="local_reviewer"?"READ_ONLY_VERIFICATION":researchRoles?"READ_ONLY_RESEARCH":"DIAGNOSIS";
     if(targetRepo&&evaluated.selected_candidate&&(generalGraph||diagnosisRoles||researchRoles)){
       assertDevelopActive(signal,deadlineAt);

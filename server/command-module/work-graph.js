@@ -1,6 +1,6 @@
 "use strict";
 // A plan contract only: the existing Workflow remains the execution owner.
-const KINDS=Object.freeze(["research","design","diagnosis","candidate","verification","review","tool"]);
+const KINDS=Object.freeze(["research","design","planning","diagnosis","candidate","verification","review","tool"]);
 const FIELDS=["task_id","kind","role","depends_on","paths","deliverable","verification","acceptance_ids"];
 const id=v=>typeof v==="string"&&/^[A-Za-z0-9_-]+$/.test(v);
 const nonempty=v=>typeof v==="string"&&Boolean(v.trim());
@@ -12,7 +12,7 @@ function validateWorkGraph(graph,roles,disposition){
   const byId=new Map();
   for(const t of graph){
     if(!t||typeof t!=="object"||Array.isArray(t)||Object.keys(t).sort().join("|")!==[...FIELDS].sort().join("|")||!id(t.task_id)||byId.has(t.task_id)||!KINDS.includes(t.kind)||!(roles.includes(t.role)||t.role==="tool")||!uniqueStrings(t.depends_on,id)||!uniqueStrings(t.paths,safePath)||!nonempty(t.deliverable)||!nonempty(t.verification)||!uniqueStrings(t.acceptance_ids,id)||!t.acceptance_ids.length)fail("PERSONAL_WORK_TASK_INVALID");
-    if((t.kind==="candidate"&&t.role!=="patch_engineer")||(t.kind==="diagnosis"&&t.role!=="diagnoser")||(t.kind==="review"&&t.role!=="local_reviewer"))fail("PERSONAL_WORK_TASK_ROLE_MISMATCH");
+    if((t.kind==="planning"&&t.role!=="researcher")||(t.kind==="candidate"&&t.role!=="patch_engineer")||(t.kind==="diagnosis"&&t.role!=="diagnoser")||(t.kind==="review"&&t.role!=="local_reviewer"))fail("PERSONAL_WORK_TASK_ROLE_MISMATCH");
     byId.set(t.task_id,t);
   }
   const ready=[];const counts=new Map();const dependents=new Map();
@@ -56,13 +56,50 @@ function supportsDevelopmentGraph(decision){
   const graph=decision?.model_selection?.work_graph,roles=decision?.model_selection?.roles;
   if(decision?.disposition!=="PLAN"||!Array.isArray(decision.unknowns)||decision.unknowns.length||!Array.isArray(graph)||!Array.isArray(roles))return false;
   try{validateWorkGraph(graph,roles,"PLAN");}catch{return false;}
-  if(!graph.every(t=>t.kind==="research"&&["code_scout","researcher"].includes(t.role)||t.kind==="design"&&t.role==="researcher"||t.kind==="candidate"&&t.role==="patch_engineer"&&t.paths.length>0||t.kind==="verification"&&t.role==="tool"||t.kind==="review"&&t.role==="local_reviewer"))return false;
+  if(!graph.every(t=>t.kind==="research"&&["code_scout","researcher"].includes(t.role)||["design","planning"].includes(t.kind)&&t.role==="researcher"||t.kind==="candidate"&&t.role==="patch_engineer"&&t.paths.length>0||t.kind==="verification"&&t.role==="tool"||t.kind==="review"&&t.role==="local_reviewer"))return false;
   if(!roles.every(role=>graph.some(t=>t.role===role)))return false;
   const candidates=graph.filter(t=>t.kind==="candidate"),checks=graph.filter(t=>t.kind==="verification"),reviews=graph.filter(t=>t.kind==="review");
   if(candidates.length!==1||!checks.length||!reviews.length)return false;
   const candidate=candidates[0],byId=new Map(graph.map(t=>[t.task_id,t]));
   const ancestors=task=>{const found=new Set();function visit(id){if(found.has(id))return;found.add(id);for(const d of byId.get(id)?.depends_on||[])visit(d);}for(const id of task.depends_on)visit(id);return found;};
-  return checks.every(t=>ancestors(t).has(candidate.task_id))&&reviews.every(t=>checks.some(c=>ancestors(t).has(c.task_id)))&&checks.every(c=>reviews.some(t=>ancestors(t).has(c.task_id)));
+  const finalReviews=reviews.filter(t=>checks.some(c=>ancestors(t).has(c.task_id)));
+  return checks.every(t=>ancestors(t).has(candidate.task_id))&&reviews.every(t=>finalReviews.includes(t)||developmentPlanningReviewTarget(graph,t)!==null)&&checks.every(c=>finalReviews.some(t=>ancestors(t).has(c.task_id)));
+
+}
+// Planning artifacts remain on the existing durable graph. A pre-build
+// reviewer is not a candidate verifier and cannot confer apply authority.
+function developmentPlanningReviewTarget(graph,task){
+  if(task?.kind!=="review")return null;
+  const byId=new Map(graph.map(t=>[t.task_id,t])),seen=new Set();
+  const visit=id=>{if(seen.has(id))return;seen.add(id);for(const d of byId.get(id)?.depends_on||[])visit(d);};
+  for(const d of task.depends_on)visit(d);
+  if([...seen].some(id=>["candidate","verification"].includes(byId.get(id)?.kind)))return null;
+  const targets=task.depends_on.map(id=>byId.get(id)).filter(t=>["design","planning"].includes(t?.kind));
+  return targets.length===1?targets[0].task_id:null;
+}
+// New compound selections must link every requested artifact and its review
+// to the candidate. Keep the historical graph admission readable for old
+// receipts; the execution owner still requires actual reviewed artifacts.
+function supportsDevelopmentPlanning(decision){
+  if(!supportsDevelopmentGraph(decision))return false;
+  const graph=decision.model_selection.work_graph,byId=new Map(graph.map(t=>[t.task_id,t]));
+  const artifacts=graph.filter(t=>["design","planning"].includes(t.kind)),candidate=graph.find(t=>t.kind==="candidate");
+  const ancestors=t=>{const seen=new Set();function visit(id){if(seen.has(id))return;seen.add(id);for(const d of byId.get(id).depends_on)visit(d);}for(const d of t.depends_on)visit(d);return seen;};
+  const buildDeps=ancestors(candidate);
+  const reviewFor=a=>graph.filter(t=>developmentPlanningReviewTarget(graph,t)===a.task_id);
+  return artifacts.every(a=>buildDeps.has(a.task_id)&&reviewFor(a).some(r=>buildDeps.has(r.task_id)))&&
+    artifacts.filter(t=>t.kind==="planning").every(p=>artifacts.filter(t=>t.kind==="design").every(d=>reviewFor(d).some(r=>ancestors(p).has(r.task_id))));
+}
+function developmentPlanningReady(graph,ancestors){
+  const artifacts=graph.filter(t=>["design","planning"].includes(t.kind)&&ancestors.has(t.task_id));
+  return artifacts.every(a=>{
+    const artifact=ancestors.get(a.task_id)?.result;
+    return artifact?.capability===a.kind&&typeof artifact.deliverable_ref==="string"&&graph.some(r=>{
+      const receipt=ancestors.get(r.task_id);
+      return developmentPlanningReviewTarget(graph,r)===a.task_id&&receipt?.planning_review_target===a.task_id&&
+        receipt.planning_deliverable_ref===artifact.deliverable_ref&&receipt.planning_completion?.complete===true;
+    });
+  });
 }
 // Consultation is an advisory subgraph of the already admitted task. It
 // cannot introduce a write, test, reviewer approval, model override or role.
@@ -191,4 +228,4 @@ function buildPlanningSelectionCandidate(selection,instruction){
   validateWorkGraph(workGraph,roles,executionDisposition);
   return {disposition:executionDisposition,expected_decision:planned?"Produce the requested "+capability+" using the read-only workflow."+pendingPolicy:"Unresolved prerequisite: "+unknowns.join("; "),action_plan:workGraph.map(t=>t.deliverable),model_selection:{roles,policy:"Model-selected read-only research; existing deterministic graph; independent review.",work_graph:workGraph},tool_selection:"Existing admitted read-only tools for selected research.",correction:"No source mutation, test execution, or application of future work.",verification:"Independent evidence-based evaluation against the complete original request."+pendingPolicy,completion_criteria:task,evidence_refs:[],unknowns:planned?[]:[...unknowns]};
 }
-module.exports={consultationResearchGraph,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,extractPlanningTaskPaths,mergePlanningResearchByScope,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};
+module.exports={supportsDevelopmentPlanning,developmentPlanningReviewTarget,developmentPlanningReady,consultationResearchGraph,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,extractPlanningTaskPaths,mergePlanningResearchByScope,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};

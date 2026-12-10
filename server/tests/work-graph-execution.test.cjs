@@ -331,3 +331,22 @@ test("missing dispatch observation preserves the original effect and waits for a
   assert.equal(settled[0].binding,original.binding);
  }
 });
+
+test("compound development connects separate design and plan artifacts, their reviews and final candidate verification",()=>{
+ const {supportsDevelopmentGraph,supportsDevelopmentPlanning,developmentPlanningReviewTarget,developmentPlanningReady}=require("../command-module/work-graph.js");
+ const node=(task_id,kind,role,depends_on=[],paths=[])=>({task_id,kind,role,depends_on,paths,deliverable:task_id,verification:"actual evidence",acceptance_ids:["A1"]});
+ const graph=[node("source","research","code_scout"),node("external","research","researcher"),node("design","design","researcher",["source","external"]),node("design_review","review","local_reviewer",["design"]),node("plan","planning","researcher",["design_review"]),node("plan_review","review","local_reviewer",["plan"]),node("build","candidate","patch_engineer",["plan_review"],["src/new.cjs"]),node("test","verification","tool",["build"]),node("review","review","local_reviewer",["test"])];
+ const decision=work_graph=>({disposition:"PLAN",unknowns:[],model_selection:{roles:["code_scout","researcher","local_reviewer","patch_engineer"],work_graph}});
+ assert.equal(supportsDevelopmentGraph(decision(graph)),true);
+ assert.equal(supportsDevelopmentPlanning(decision(graph)),true);
+ assert.equal(developmentPlanningReviewTarget(graph,graph[3]),"design");
+ assert.equal(developmentPlanningReviewTarget(graph,graph[8]),null);
+ assert.equal(supportsDevelopmentPlanning(decision(graph.map(t=>t.task_id==="plan"?{...t,depends_on:["design"]}:t))),false);
+ assert.equal(supportsDevelopmentPlanning(decision(graph.map(t=>t.task_id==="build"?{...t,depends_on:["plan"]}:t))),false);
+ assert.equal(supportsDevelopmentGraph(decision(graph.map(t=>t.task_id==="review"?{...t,depends_on:["plan"]}:t))),false);
+ const ancestors=new Map([["design",{result:{capability:"design",deliverable_ref:"D"}}],["plan",{result:{capability:"planning",deliverable_ref:"P"}}],["design_review",{planning_review_target:"design",planning_deliverable_ref:"D",planning_completion:{complete:true}}],["plan_review",{planning_review_target:"plan",planning_deliverable_ref:"P",planning_completion:{complete:true}}]]);
+ assert.equal(developmentPlanningReady(graph,ancestors),true);
+ for(const invalid of [{planning_review_target:"design",planning_deliverable_ref:"OTHER",planning_completion:{complete:true}},{planning_review_target:"design",planning_deliverable_ref:"D",planning_completion:{complete:false}},undefined]){
+  const changed=new Map(ancestors);changed.set("design_review",invalid);assert.equal(developmentPlanningReady(graph,changed),false);
+ }
+});
