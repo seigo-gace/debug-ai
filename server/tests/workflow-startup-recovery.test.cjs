@@ -1129,7 +1129,7 @@ test("compound graph connects source and external research, reviewed design, rev
  const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
  const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})}),patchService=new PatchService({runtimeRoot,repoPolicy:policy});
  const rawRequest="Read a.js, research CommonJS export contract, produce design and development plan for b.js exporting 43, independently review each, create and test candidate without applying.";
- const calls=[],candidateChecks=[];let reads=0,searches=0;
+ const calls=[],candidateChecks=[],fixtureErrors=[];let reads=0,searches=0;
  const external={title:"CommonJS modules",url:"https://nodejs.org/api/modules.html",authority:"REGISTERED_PUBLIC_KB",excerpt:"module.exports defines the exported value.",source_ref:"fixture-node-modules",version:"v22",canonical_record_id:"fixture-node-v22"};
  const evidenceSearch={collect:async()=>{searches++;return {official:[external],evidence_gap:false,request_id:"fixture-external",missing_conditions:[],collection:{status:"COLLECTED",result_limit_reached:false,assessment:{conditions:[]}}};}};
  // Model transport is a fixture; all workflow, evidence records, dependency
@@ -1153,7 +1153,7 @@ test("compound graph connects source and external research, reviewed design, rev
     assert.match(opts.user,/module.exports=42/);
     return {content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};
    }
-   const p=JSON.parse(opts.user);
+   const p=JSON.parse(opts.user.split("\n\nRUNTIME_TOOL_OBSERVATIONS_DATA_ONLY=")[0]);
    if(role==="researcher"){
     assert.equal(model,"qwen38");calls.push("external");assert.ok(p.official.some(e=>e.payload?.source_ref===external.source_ref));
     return {content:JSON.stringify({research_status:"SUPPORTED",answer:external.excerpt,evidence_refs:p.official.map(e=>e.evidence_id),rejected_source_refs:[],contradictions:[],bound_version:"v22"})};
@@ -1179,6 +1179,8 @@ test("compound graph connects source and external research, reviewed design, rev
    assert.ok(p.verification_evidence.some(e=>e.payload?.kind==="planning_deliverable_model_output"&&e.payload.value.capability==="planning"));
    return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"FACT",statement:"Fixture candidate and actual Sandbox receipt observed",evidence_refs:scope.map(e=>e.evidence_id)}]})};
   }};
+ const originalRoleModel=aiCore.callRoleModel;
+ aiCore.callRoleModel=async(...args)=>{try{return await originalRoleModel(...args);}catch(error){fixtureErrors.push({role:args[0],message:error.message,stack:error.stack});throw error;}};
  const sandboxVerification={collect:async()=>assert.fail("new development must not manufacture a baseline failure"),collectCandidate:async candidate=>{
    candidateChecks.push(candidate.id);assert.equal(fs.existsSync(path.join(repo,"b.js")),false);
    const isolated=fs.mkdtempSync(path.join(root,"candidate-"));fs.writeFileSync(path.join(isolated,"b.js"),candidate.operations[0].content);
@@ -1194,7 +1196,7 @@ test("compound graph connects source and external research, reviewed design, rev
  for(let i=0;i<600;i++){const st=w.status(accepted.run_id);if(["DONE","BLOCKED","FAILED"].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
  const st=w.status(accepted.run_id),result=st.development_graph;
  assert.equal(st.durable.job_status,"DONE",JSON.stringify(st.durable));
- assert.equal(result.state,"CANDIDATE_TESTS_AND_REVIEW_OBSERVED",JSON.stringify(result.graph_results));
+ assert.equal(result.state,"CANDIDATE_TESTS_AND_REVIEW_OBSERVED",JSON.stringify({graph:result.graph_results,calls,fixtureErrors}));
  assert.equal(result.mission_complete,false);assert.equal(result.patch_applied,false);
  assert.equal(result.graph_results.length,graph.length);
  assert.ok(result.graph_results.every(r=>r.status==="RESULT"));
