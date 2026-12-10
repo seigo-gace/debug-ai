@@ -104,7 +104,7 @@ test("a completed prior measurement can compare omitted primary sources without 
  const progress=beginResearcherSourceCoverageRepair(prompt,ids,prior);let calls=0;
  const invoke=makeResearcherContinuationInvoke(async p=>{
   calls++;const x=JSON.parse(p.user);assert.equal(x.evidence_pages,undefined);
-  assert.equal(x.unaccounted_source.evidence_id,b.evidence_id);assert.deepEqual(x.prior_synthesis,prior);
+  assert.equal(x.unaccounted_source.evidence_id,b.evidence_id);assert.equal(x.prior_synthesis,undefined);assert.deepEqual(x.prior_source_dispositions,{research_status:prior.research_status,evidence_refs:prior.evidence_refs,rejected_source_refs:prior.rejected_source_refs,bound_version:prior.bound_version});
   return {status:"COMPLETE",result:supported("Guide and license conclusions. Unrelated source is outside scope.",[a.evidence_id,b.evidence_id],[c.evidence_id])};
  },ids);
  const out=await invoke(prompt,{previousProgress:progress});assert.equal(calls,1);assert.equal(out.status,"COMPLETE");
@@ -137,4 +137,15 @@ test("Researcher source repair keeps validated CONTINUE findings when final step
  assert.ok(out.result.answer.includes("license terms"));assert.ok(out.result.answer.includes("license applicability comparison"));
  const bad=makeResearcherContinuationInvoke(async()=>({status:"COMPLETE",result:supported("changed source disposition",[a.evidence_id],[b.evidence_id])}),ids);
  await assert.rejects(bad(prompt,{previousProgress:first.progress}),/SOURCE_DISPOSITION_CONFLICT/);
+});
+
+test("Researcher source repair cannot relabel an earlier finding as a new source analysis",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture();
+ const {beginResearcherSourceCoverageRepair}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const previous=beginResearcherSourceCoverageRepair(prompt,ids,supported("guide only",[a.evidence_id],[c.evidence_id]));
+ const invoke=makeResearcherContinuationInvoke(async p=>{
+  const x=JSON.parse(p.user);assert.equal(x.prior_synthesis,undefined);assert.equal(x.unaccounted_source.excerpt,b.data.excerpt);
+  return {status:"COMPLETE",result:supported("guide  only",[b.evidence_id])};
+ },ids);
+ await assert.rejects(invoke(prompt,{previousProgress:previous}),/NO_SEMANTIC_PROGRESS/);
 });
