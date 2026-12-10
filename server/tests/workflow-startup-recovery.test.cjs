@@ -1145,13 +1145,15 @@ test("compound graph connects source and external research, reviewed design, rev
    return {content:JSON.stringify({disposition:"PLAN",capability:cap,sections:Object.fromEntries(PLANNING_DELIVERABLE_FIELDS[cap].map(k=>[k,"Fixture "+k+": b.js exports 43, preserve a.js and independently test the isolated candidate."])),evidence_refs:admitted.map(e=>e.id),unknowns:[]})};
   },
   callRoleModel:async(role,model,opts)=>{
-   const p=JSON.parse(opts.user);
+   // Source tool continuation appends actual runtime observations to the
+   // original user JSON. Do not parse that combined prompt as bare JSON.
    if(role==="code_scout"){
     assert.equal(model,"mimo9b");reads++;
     if(reads===1){calls.push("source");return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"},reason:"Inspect original export"}]})};}
     assert.match(opts.user,/module.exports=42/);
     return {content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};
    }
+   const p=JSON.parse(opts.user);
    if(role==="researcher"){
     assert.equal(model,"qwen38");calls.push("external");assert.ok(p.official.some(e=>e.payload?.source_ref===external.source_ref));
     return {content:JSON.stringify({research_status:"SUPPORTED",answer:external.excerpt,evidence_refs:p.official.map(e=>e.evidence_id),rejected_source_refs:[],contradictions:[],bound_version:"v22"})};
