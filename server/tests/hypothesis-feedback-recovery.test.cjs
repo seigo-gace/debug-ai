@@ -90,3 +90,37 @@ test("nondecisive local and external reviews cannot trigger a diagnosis rewrite"
   assert.equal(h.store.size,0);
  }
 });
+
+test("consultation rebuttal inherits all prerequisite receipts and rejects conflicting or missing observations",()=>{
+ const {consultationDependencyEvidence}=require("../workflow.js");
+ const graph=[{task_id:"root",depends_on:[]},{task_id:"middle",depends_on:["root"]},{task_id:"sibling",depends_on:["root"]},{task_id:"final",depends_on:["middle","sibling"]}];
+ const receipt=(evidence_id,value)=>({evidence_id,value});
+ const root=receipt("EVI_ROOT","actual source"),mid=receipt("EVI_MID","actual dependency"),side=receipt("EVI_SIDE","independent source");
+ const record=(...tool_evidence)=>({status:"RESULT",observation:{tool_evidence}});
+ const records=new Map([["root",record(root)],["middle",record(mid)],["sibling",record(root,side)]]);
+ const load=node=>records.get(node.task_id);
+ assert.deepEqual(consultationDependencyEvidence(graph,graph[3],load),[root,mid,side]);
+ assert.deepEqual(consultationDependencyEvidence(graph,graph[0],load),[]);
+ records.set("sibling",record(receipt("EVI_ROOT","different source")));
+ assert.throws(()=>consultationDependencyEvidence(graph,graph[3],load),/HYPOTHESIS_CONSULT_EVIDENCE_CONFLICT/);
+ records.delete("sibling");
+ assert.throws(()=>consultationDependencyEvidence(graph,graph[3],load),/HYPOTHESIS_CONSULT_DEPENDENCY_RESULT_MISSING/);
+});
+test("interrupted consultation can settle from an existing bound arbitration without replay or bypass of independent review",async()=>{
+ const h=harness({verdict:"FAIL"});let invokes=0,key,saved;
+ h.args.initialReview.external.json.claims=[{statement:"Source contradicts cause",evidence_refs:["EVI_1"],counter_evidence_refs:["EVI_2"]}];
+ h.args.consult=async(_feedback,binding)=>{invokes++;key=binding;saved={state:"ARBITRATED",authority:"ADVISORY_ONLY",tool_evidence:[]};throw Error("interrupted after arbitration commit");};
+ await assert.rejects(boundedHypothesisFeedback(h.args),/interrupted after arbitration commit/);
+ h.args.reconcileConsult=async binding=>{assert.equal(binding,key);return saved;};
+ const result=await boundedHypothesisFeedback(h.args);
+ assert.deepEqual(result.consultation,saved);assert.equal(result.accepted,false);assert.equal(invokes,1);assert.deepEqual(h.calls,{diagnose:1,review:1});
+ assert.equal(h.store.get("hypothesis_feedback_consult_result").binding,key);
+});
+test("consultation without an observed arbitration receipt remains unknown without replay",async()=>{
+ const h=harness();let invokes=0;
+ h.args.initialReview.external.json.claims=[{statement:"Source contradicts cause",evidence_refs:["EVI_1"],counter_evidence_refs:["EVI_2"]}];
+ h.args.consult=async()=>{invokes++;throw Error("unknown consultation effect");};
+ await assert.rejects(boundedHypothesisFeedback(h.args),/unknown consultation effect/);
+ h.args.reconcileConsult=async()=>null;
+ const r=await boundedHypothesisFeedback(h.args);assert.equal(r.state,"OUTCOME_UNCERTAIN");assert.equal(r.unknown_stage,"consult");assert.equal(invokes,1);assert.deepEqual(h.calls,{diagnose:0,review:0});
+});
