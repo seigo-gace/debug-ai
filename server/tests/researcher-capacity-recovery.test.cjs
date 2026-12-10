@@ -51,6 +51,7 @@ function sourceFixture(){
  const task={original_system:"Preserve all material evidence",original_user:JSON.stringify({task:"Compare use, version and license; cite primary-source URLs."}),completed_tool_observations:[{round:0,results:rows.map(r=>({request:{tool:r.tool},result:r}))}],registered_tool_evidence:[]};
  return {a,b,c,ids,prompt:{system:"existing",user:JSON.stringify({task,registered_evidence:[]})}};
 }
+const withQuote=(answer,source)=>answer+"\nSource quote: "+JSON.stringify(source.data.excerpt);
 const supported=(answer,refs,rejected=[])=>({research_status:"SUPPORTED",answer,evidence_refs:refs,rejected_source_refs:rejected,contradictions:[],bound_version:"v1"});
 test("Researcher repairs omitted verified primary source using saved excerpt and preserves admitted citations",async()=>{
  const {a,b,c,ids,prompt}=sourceFixture();let repairs=[],progress={},out,steps=0;
@@ -62,7 +63,7 @@ test("Researcher repairs omitted verified primary source using saved excerpt and
    assert.ok(!x.evidence_pages);assert.equal(x.verified_primary_sources.length,3);
    if(x.unaccounted_source.evidence_id===b.evidence_id){
     assert.equal(x.unaccounted_source.excerpt,b.data.excerpt);
-    return {status:"COMPLETE",result:supported("Guide and license findings",[a.evidence_id,b.evidence_id])};
+    return {status:"COMPLETE",result:supported(withQuote("Guide and license findings",b),[a.evidence_id,b.evidence_id])};
    }
    return {status:"COMPLETE",result:supported("Guide and license findings. Unrelated document does not address the requirement.",[a.evidence_id,b.evidence_id],[c.evidence_id])};
   }
@@ -78,7 +79,7 @@ test("Researcher source repair cannot silently replace a previously accounted so
  const {a,b,c,ids,prompt}=sourceFixture();let progress={},out;
  const invoke=makeResearcherContinuationInvoke(async p=>{
   const x=JSON.parse(p.user);
-  return {status:"COMPLETE",result:x.evidence_pages?result("page",[]):x.unaccounted_source?supported("license only",[b.evidence_id]):supported("guide",[a.evidence_id],[c.evidence_id])};
+  return {status:"COMPLETE",result:x.evidence_pages?result("page",[]):x.unaccounted_source?supported(withQuote("license only",b),[b.evidence_id]):supported("guide",[a.evidence_id],[c.evidence_id])};
  },ids);
  for(let i=0;i<20;i++){out=await invoke(prompt,{previousProgress:progress});progress=out.progress;if(progress?.research_recovery?.source_repair)break;}
  assert.equal(progress.research_recovery.source_repair.target,b.evidence_id);
@@ -105,7 +106,7 @@ test("a completed prior measurement can compare omitted primary sources without 
  const invoke=makeResearcherContinuationInvoke(async p=>{
   calls++;const x=JSON.parse(p.user);assert.equal(x.evidence_pages,undefined);
   assert.equal(x.unaccounted_source.evidence_id,b.evidence_id);assert.equal(x.prior_synthesis,undefined);assert.deepEqual(x.prior_source_dispositions,{research_status:prior.research_status,evidence_refs:prior.evidence_refs,rejected_source_refs:prior.rejected_source_refs,bound_version:prior.bound_version});
-  return {status:"COMPLETE",result:supported("Guide and license conclusions. Unrelated source is outside scope.",[a.evidence_id,b.evidence_id],[c.evidence_id])};
+  return {status:"COMPLETE",result:supported(withQuote("Guide and license conclusions. Unrelated source is outside scope.",b),[a.evidence_id,b.evidence_id],[c.evidence_id])};
  },ids);
  const out=await invoke(prompt,{previousProgress:progress});assert.equal(calls,1);assert.equal(out.status,"COMPLETE");
  assert.ok(out.result.answer.includes(b.data.source_ref));assert.throws(()=>beginResearcherSourceCoverageRepair(prompt,ids,out.result),/NO_OMITTED_PRIMARY_SOURCE/);
@@ -127,8 +128,8 @@ test("Researcher source repair keeps validated CONTINUE findings when final step
  let calls=0;
  const invoke=makeResearcherContinuationInvoke(async p=>{
   const x=JSON.parse(p.user);assert.equal(x.unaccounted_source.evidence_id,b.evidence_id);assert.equal(x.evidence_pages,undefined);
-  if(++calls===1)return {status:"CONTINUE",progress:{completed_result:supported("license terms",[b.evidence_id])}};
-  assert.equal(x.completed_source_findings[0].answer,"license terms");
+  if(++calls===1)return {status:"CONTINUE",progress:{completed_result:supported(withQuote("license terms",b),[b.evidence_id])}};
+  assert.equal(x.completed_source_findings[0].answer,withQuote("license terms",b));
   return {status:"COMPLETE",result:supported("license applicability comparison",[a.evidence_id])};
  },ids);
  const first=await invoke(prompt,{previousProgress:previous});assert.equal(first.status,"CONTINUE");
@@ -148,4 +149,18 @@ test("Researcher source repair cannot relabel an earlier finding as a new source
   return {status:"COMPLETE",result:supported("guide  only",[b.evidence_id])};
  },ids);
  await assert.rejects(invoke(prompt,{previousProgress:previous}),/NO_SEMANTIC_PROGRESS/);
+});
+
+test("Researcher rejects an unsupported CLI flag attributed to an admitted license and corrects only that source",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture(),{beginResearcherSourceCoverageRepair}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const previous=beginResearcherSourceCoverageRepair(prompt,ids,supported("verified guide",[a.evidence_id],[c.evidence_id]));
+ let calls=0;const invoke=makeResearcherContinuationInvoke(async p=>{
+  const x=JSON.parse(p.user);assert.equal(x.unaccounted_source.evidence_id,b.evidence_id);
+  if(++calls===1)return {status:"COMPLETE",result:supported(withQuote("Use --grep",b),[b.evidence_id])};
+  assert.equal(x.source_proof_diagnostic,"RESEARCH_RECOVERY_SOURCE_OPTION_UNSUPPORTED");
+  return {status:"COMPLETE",result:supported(withQuote("The supplied license excerpt is distinct from the command guide.",b),[b.evidence_id])};
+ },ids);
+ const out=await invoke(prompt,{previousProgress:previous});assert.equal(calls,2);assert.equal(out.status,"COMPLETE");assert.ok(!out.result.answer.includes("--grep"));
+ const refused=makeResearcherContinuationInvoke(async()=>({status:"COMPLETE",result:supported('Source quote: "invented license text"',[b.evidence_id])}),ids);
+ await assert.rejects(refused(prompt,{previousProgress:previous}),/RESEARCH_RECOVERY_SOURCE_QUOTE_UNSUPPORTED/);
 });

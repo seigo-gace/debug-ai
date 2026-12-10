@@ -101,6 +101,22 @@ function makeResearcherContinuationInvoke(callModel,ids){
         !result.answer.includes(s.source_ref)).map(s=>s.source_ref);
       return {status:"COMPLETE",result:links.length?{...result,answer:result.answer+"\n\nSources:\n"+[...new Set(links)].join("\n")}:result};
     };
+    // Provenance verification alone does not establish that a statement
+    // belongs to that source. Check concrete quoted text and explicit CLI
+    // options against the exact retrieved excerpt before accepting a new
+    // positive source disposition. Independent semantic review remains required.
+    function sourceSupplementError(part,target){
+      if(!part||part.research_status==="INSUFFICIENT_EVIDENCE"||!part.evidence_refs.includes(target.evidence_id))return null;
+      const options=[...new Set(part.answer.match(/--[a-zA-Z][a-zA-Z0-9-]*/g)||[])];
+      const actual=new Set(String(target.excerpt).match(/--[a-zA-Z][a-zA-Z0-9-]*/g)||[]);
+      if(options.some(option=>!actual.has(option)))return "RESEARCH_RECOVERY_SOURCE_OPTION_UNSUPPORTED";
+      const quotes=[...part.answer.matchAll(/^Source quote: ("(?:[^"\\]|\\.)*")\s*$/gm)];
+      if(!quotes.length)return "RESEARCH_RECOVERY_SOURCE_QUOTE_REQUIRED";
+      try{
+        if(quotes.some(match=>{const quote=JSON.parse(match[1]);return typeof quote!=="string"||!quote.trim()||!target.excerpt.includes(quote);}))return "RESEARCH_RECOVERY_SOURCE_QUOTE_UNSUPPORTED";
+      }catch{return "RESEARCH_RECOVERY_SOURCE_QUOTE_UNSUPPORTED";}
+      return null;
+    }
     const sourceRepair=state.source_repair;
     if(sourceRepair!==undefined){
       if(state.cursor!==scope.units.length||!sourceRepair||!Array.isArray(sourceRepair.pending))
@@ -112,16 +128,26 @@ function makeResearcherContinuationInvoke(callModel,ids){
       // The next unresolved verified source and the current model-authored
       // synthesis suffice. Reuse exact saved excerpt; do not repeat acquisition
       // or the entire page/fold history. Persist any unfinished response.
-      const response=await invoke({prior_source_dispositions:{research_status:candidate.research_status,evidence_refs:candidate.evidence_refs,rejected_source_refs:candidate.rejected_source_refs,bound_version:candidate.bound_version},verified_primary_sources:sourceIndex,
-        unaccounted_source:target,completed_source_findings:prior},
-        "RESEARCH_SOURCE_COVERAGE_REPAIR: A previously retrieved verified primary source is absent from the cumulative answer. Derive source-specific findings from the target's actual excerpt against every original requirement. Include a concrete quotation from that excerpt and explain its relevance. Do not repeat a conclusion merely to attach another source ID. Return a focused supplemental finding for this source, including its relevant findings, version, license, limitations and applicability where requested; cite its ID and exact URL. The runtime preserves the previous answer and citations; do not rewrite earlier findings. If not relevant or not sufficient, explicitly explain why and list the ID in rejected_source_refs. The runtime preserves all previously accounted source IDs and earlier conclusions. Return only new source findings and their exact IDs; do not change earlier source dispositions. Do not replace an answered requirement with another. Do not treat a verification receipt as semantic support. No fixed citation-count limit may discard material evidence. Return the canonical source-specific result, or CONTINUE only with new material findings. A source-specific result is not whole-task acceptance. If material evidence is insufficient, state that instead of claiming support.",target.evidence_id);
-      const p=part(response);if(!p)return response;
+      const repairInput={prior_source_dispositions:{research_status:candidate.research_status,evidence_refs:candidate.evidence_refs,rejected_source_refs:candidate.rejected_source_refs,bound_version:candidate.bound_version},verified_primary_sources:sourceIndex,
+        unaccounted_source:target,completed_source_findings:prior};
+      const repairPolicy="RESEARCH_SOURCE_COVERAGE_REPAIR: A previously retrieved verified primary source is absent from the cumulative answer. Derive source-specific findings from the target's actual excerpt against every original requirement. For each positive target citation include at least one line Source quote: followed by a JSON-quoted exact substring of the supplied excerpt, then explain its relevance. Do not introduce a command-line option unless the target excerpt actually contains that exact option. If it is a license document, analyze the license; do not attribute CLI behavior to it. Do not repeat a conclusion merely to attach another source ID. Return a focused supplemental finding for this source, including its relevant findings, version, license, limitations and applicability where requested; cite its ID and exact URL. The runtime preserves the previous answer and citations; do not rewrite earlier findings. If not relevant or not sufficient, explicitly explain why and list the ID in rejected_source_refs. The runtime preserves all previously accounted source IDs and earlier conclusions. Return only new source findings and their exact IDs; do not change earlier source dispositions. Do not replace an answered requirement with another. Do not treat a verification receipt as semantic support. No fixed citation-count limit may discard material evidence. Return the canonical source-specific result, or CONTINUE only with new material findings. A source-specific result is not whole-task acceptance. If material evidence is insufficient, state that instead of claiming support.";
+      let response=await invoke(repairInput,repairPolicy,target.evidence_id);
+      let p=part(response);if(!p)return response;
       // Repeating a prior finding under another source ID is not source analysis.
       // This is a conservative exact-duplicate check, not semantic acceptance.
       const normalized=s=>s.trim().replace(/\s+/g," ");
       const previousAnswers=candidate.answer.split(/\n\nSupplemental source analysis \([^\n]+\):\n/).flatMap(s=>[s,...s.split(/\n\n/)]).map(normalized);
       if(p.research_status!=="INSUFFICIENT_EVIDENCE"&&p.evidence_refs.includes(target.evidence_id)&&previousAnswers.includes(normalized(p.answer)))
         throw new ContinuationError("NO_SEMANTIC_PROGRESS");
+      const priorDispositionsConflict=part=>part.evidence_refs.some(id=>candidate.rejected_source_refs.includes(id))||part.rejected_source_refs.some(id=>candidate.evidence_refs.includes(id));
+      const proofError=priorDispositionsConflict(p)?null:sourceSupplementError(p,target);
+      if(proofError){
+        response=await invoke({...repairInput,source_proof_diagnostic:proofError},repairPolicy+" Correct the exact source proof failure without repeating prior findings. Do not make unsupported assertions.",target.evidence_id);
+        p=part(response);if(!p)return response;
+        const remainingError=priorDispositionsConflict(p)?null:sourceSupplementError(p,target);
+        if(remainingError)throw new ContinuationError(remainingError);
+        if(p.research_status!=="INSUFFICIENT_EVIDENCE"&&p.evidence_refs.includes(target.evidence_id)&&previousAnswers.includes(normalized(p.answer)))throw new ContinuationError("NO_SEMANTIC_PROGRESS");
+      }
       if(response.status==="CONTINUE")return progress({...state,source_repair:{...sourceRepair,pending:addNew(prior,p)}},"Complete the missing primary-source comparison");
       // A focused source result need not repeat previously verified IDs or
       // rewrite a prior answer. Preserve both model-authored analyses, without
