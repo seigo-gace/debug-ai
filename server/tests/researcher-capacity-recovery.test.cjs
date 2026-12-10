@@ -222,3 +222,106 @@ test("Researcher source-local insufficiency that names its target still does not
  const first=await invoke(prompt,{previousProgress:previous});assert.equal(first.status,"CONTINUE");
  const final=await invoke(prompt,{previousProgress:first.progress});assert.equal(final.status,"COMPLETE");assert.equal(final.result.research_status,"INSUFFICIENT_EVIDENCE");assert.deepEqual(final.result.rejected_source_refs,[c.evidence_id]);assert.equal(n,2);
 });
+
+test("verified primary sources expose document_kind and MIT license_text_match for LICENSE targets only",async()=>{
+ const mk=(name,excerpt)=>makeToolResult("authority.github.read",{path:name,source_ref:"https://github.com/nodejs/node/blob/v24/doc/"+name,version:"v24.20.0",revision:"rev",excerpt,retrieval_status:"VERIFIED_BLOB"});
+ const mit="Node.js license\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software.\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED";
+ const doc=mk("doc/api/test.md","## Filtering tests by name\n--test-name-pattern");
+ const lic=mk("LICENSE",mit);
+ const {verifySourceBoundary}=require("../control/source-verifier.js");
+ const verify=r=>makeToolResult("source.verify",verifySourceBoundary({evidenceId:r.evidence_id,sourceType:"TOOL_RESULT:authority.github.read",sourceRef:r.data.source_ref,payload:r.data,integrityDigest:r.integrity.result_sha256,args:{expected_source_ref:r.data.source_ref,expected_version:r.data.version,required_quote:r.data.excerpt}}));
+ const rows=[doc,lic,verify(doc),verify(lic)],ids=rows.map(r=>r.evidence_id);
+ const task={original_system:"sys",original_user:JSON.stringify({task:"license and docs"}) ,completed_tool_observations:[{round:0,results:rows.map(r=>({request:{tool:r.tool},result:r}))}],registered_tool_evidence:[]};
+ const prompt={system:"existing",user:JSON.stringify({task,registered_evidence:[]})};
+ const {beginResearcherSourceCoverageRepair}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const previous=beginResearcherSourceCoverageRepair(prompt,ids,supported("doc support",[doc.evidence_id]));
+ let sawLicense=false;
+ const invoke=makeResearcherContinuationInvoke(async p=>{
+  const x=JSON.parse(p.user);
+  if(x.unaccounted_source){
+   assert.equal(x.unaccounted_source.document_kind,"LICENSE");
+   assert.equal(x.unaccounted_source.license_text_match.identifier_candidate,"MIT");
+   assert.deepEqual(x.unaccounted_source.license_text_match.matched_line_indices,[2,3]);
+   assert.equal(x.unaccounted_source.license_text_match.complete_text_verified,true);
+   assert.equal(x.verified_primary_sources.find(s=>s.path==="doc/api/test.md").document_kind,"DOCUMENTATION");
+   assert.equal(x.verified_primary_sources.find(s=>s.path==="LICENSE").document_kind,"LICENSE");
+   assert.equal(x.verified_primary_sources.find(s=>s.path==="doc/api/test.md").license_text_match,undefined);
+   sawLicense=true;
+   return {status:"COMPLETE",result:supported(withQuote("MIT from license",lic),[doc.evidence_id,lic.evidence_id])};
+  }
+  assert.fail("expected license repair");
+ },ids);
+ const out=await invoke(prompt,{previousProgress:previous});assert.ok(sawLicense);assert.equal(out.status,"COMPLETE");
+});
+
+test("source-local LICENSE insufficiency triggers one reconciliation preserving cited doc sources",async()=>{
+ const mk=(name,excerpt)=>makeToolResult("authority.github.read",{path:name,source_ref:"https://github.com/nodejs/node/blob/v24/"+name,version:"v24.20.0",revision:"rev",excerpt,retrieval_status:"VERIFIED_BLOB"});
+ const testMd=mk("doc/api/test.md","## Filtering\n--test-name-pattern");
+ const cliMd=mk("doc/api/cli.md","### `--test-name-pattern`");
+ const lic=mk("LICENSE","unrelated short text without grant");
+ const {verifySourceBoundary}=require("../control/source-verifier.js");
+ const verify=r=>makeToolResult("source.verify",verifySourceBoundary({evidenceId:r.evidence_id,sourceType:"TOOL_RESULT:authority.github.read",sourceRef:r.data.source_ref,payload:r.data,integrityDigest:r.integrity.result_sha256,args:{expected_source_ref:r.data.source_ref,expected_version:r.data.version,required_quote:r.data.excerpt}}));
+ const rows=[testMd,cliMd,lic,verify(testMd),verify(cliMd),verify(lic)],ids=rows.map(r=>r.evidence_id);
+ const task={original_system:"sys",original_user:JSON.stringify({task:"filtering and license"}) ,completed_tool_observations:[{round:0,results:rows.map(r=>({request:{tool:r.tool},result:r}))}],registered_tool_evidence:[]};
+ const prompt={system:"existing",user:JSON.stringify({task,registered_evidence:[]})};
+ const {beginResearcherSourceCoverageRepair}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const prior=supported("Native filtering supported by test and cli docs.",[testMd.evidence_id,cliMd.evidence_id]);
+ const previous=beginResearcherSourceCoverageRepair(prompt,ids,prior);
+ let calls={repair:0,reconcile:0};
+ const invoke=makeResearcherContinuationInvoke(async p=>{
+  const x=JSON.parse(p.user);
+  if(x.cumulative_answer){calls.reconcile++;assert.match(p.system,/RESEARCH_SOURCE_RECONCILIATION/);assert.equal(x.cumulative_research_status,"SUPPORTED");
+   return {status:"COMPLETE",result:{...prior,answer:prior.answer+" Reconciled: filtering supported; license absent in excerpt.",research_status:"SUPPORTED",rejected_source_refs:[lic.evidence_id]}};
+  }
+  if(x.unaccounted_source&&x.unaccounted_source.path==="LICENSE"){calls.repair++;
+   return {status:"COMPLETE",result:{research_status:"INSUFFICIENT_EVIDENCE",answer:"LICENSE excerpt lacks license terms for this target.",evidence_refs:[],rejected_source_refs:[lic.evidence_id],contradictions:[],bound_version:null}};
+  }
+  return {status:"COMPLETE",result:result("page",[])};
+ },ids);
+ let progress=previous,out;
+ do{out=await invoke(prompt,{previousProgress:progress});progress=out.progress;}while(out.status==="CONTINUE");
+ assert.equal(calls.repair,1);assert.equal(calls.reconcile,1);assert.equal(out.status,"COMPLETE");assert.equal(out.result.research_status,"SUPPORTED");
+ assert.deepEqual(out.result.evidence_refs,[testMd.evidence_id,cliMd.evidence_id]);assert.deepEqual(out.result.rejected_source_refs,[lic.evidence_id]);
+});
+
+test("reconciliation cannot move or invent evidence IDs",async()=>{
+ const mk=(name)=>makeToolResult("authority.github.read",{path:name,source_ref:"https://github.com/example/project/blob/rev/"+name,version:"v1",revision:"rev",excerpt:"actual text for "+name,retrieval_status:"VERIFIED_BLOB"});
+ const a=mk("guide.md"),b=mk("LICENSE");
+ const {verifySourceBoundary}=require("../control/source-verifier.js");
+ const verify=r=>makeToolResult("source.verify",verifySourceBoundary({evidenceId:r.evidence_id,sourceType:"TOOL_RESULT:authority.github.read",sourceRef:r.data.source_ref,payload:r.data,integrityDigest:r.integrity.result_sha256,args:{expected_source_ref:r.data.source_ref,expected_version:r.data.version,required_quote:r.data.excerpt}}));
+ const rows=[a,b,verify(a),verify(b)],ids=rows.map(r=>r.evidence_id);
+ const task={original_system:"Preserve all material evidence",original_user:JSON.stringify({task:"Compare use, version and license; cite primary-source URLs."}) ,completed_tool_observations:[{round:0,results:rows.map(r=>({request:{tool:r.tool},result:r}))}],registered_tool_evidence:[]};
+ const prompt={system:"existing",user:JSON.stringify({task,registered_evidence:[]})};
+ const {beginResearcherSourceCoverageRepair}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const previous=beginResearcherSourceCoverageRepair(prompt,ids,supported("guide",[a.evidence_id]));
+ const invoke=makeResearcherContinuationInvoke(async p=>{
+  const x=JSON.parse(p.user);
+  if(x.cumulative_answer)return {status:"COMPLETE",result:supported("promoted license",[a.evidence_id,b.evidence_id])};
+  if(x.unaccounted_source?.evidence_id===b.evidence_id)return {status:"COMPLETE",result:{research_status:"INSUFFICIENT_EVIDENCE",answer:"license unclear",evidence_refs:[],rejected_source_refs:[b.evidence_id],contradictions:[],bound_version:null}};
+  assert.fail("unexpected call");
+ },ids);
+ const mid=await invoke(prompt,{previousProgress:previous});
+ assert.equal(mid.status,"CONTINUE");assert.ok(mid.progress.research_recovery.source_repair.reconcile);
+ await assert.rejects(invoke(prompt,{previousProgress:mid.progress}),/RESEARCH_RECOVERY_RECONCILIATION_INVALID/);
+});
+
+test("LICENSE target answered SUPPORTED with quote merges without reconciliation",async()=>{
+ const mk=(name,excerpt)=>makeToolResult("authority.github.read",{path:name,source_ref:"https://github.com/example/"+name,version:"v1",revision:"rev",excerpt,retrieval_status:"VERIFIED_BLOB"});
+ const mit=mk("LICENSE","Permission is hereby granted, free of charge, to any person obtaining a copy\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND");
+ const guide=mk("guide.md","guide body");
+ const {verifySourceBoundary}=require("../control/source-verifier.js");
+ const verify=r=>makeToolResult("source.verify",verifySourceBoundary({evidenceId:r.evidence_id,sourceType:"TOOL_RESULT:authority.github.read",sourceRef:r.data.source_ref,payload:r.data,integrityDigest:r.integrity.result_sha256,args:{expected_source_ref:r.data.source_ref,expected_version:r.data.version,required_quote:r.data.excerpt}}));
+ const rows=[guide,mit,verify(guide),verify(mit)],ids=rows.map(r=>r.evidence_id);
+ const task={original_system:"s",original_user:JSON.stringify({task:"license"}) ,completed_tool_observations:[{round:0,results:rows.map(r=>({request:{tool:r.tool},result:r}))}],registered_tool_evidence:[]};
+ const prompt={system:"existing",user:JSON.stringify({task,registered_evidence:[]})};
+ const {beginResearcherSourceCoverageRepair}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const previous=beginResearcherSourceCoverageRepair(prompt,ids,supported("guide",[guide.evidence_id]));
+ let reconcile=0;
+ const invoke=makeResearcherContinuationInvoke(async p=>{
+  const x=JSON.parse(p.user);if(x.cumulative_answer)reconcile++;
+  return {status:"COMPLETE",result:{...supported("MIT license terms observed",[guide.evidence_id,mit.evidence_id]),source_quote_lines:["L1"]}};
+ },ids);
+ const out=await invoke(prompt,{previousProgress:previous});
+ assert.equal(reconcile,0);assert.equal(out.status,"COMPLETE");assert.equal(out.result.research_status,"SUPPORTED");
+ assert.ok(out.result.answer.includes("Source quote: "+JSON.stringify("Permission is hereby granted, free of charge, to any person obtaining a copy")));
+});
