@@ -336,6 +336,44 @@ test("source document kind is derived from the verified path",()=>{
  assert.equal(documentKindFromPath("lib/test.js"),"SOURCE_FILE");
  assert.equal(enrichPrimarySourceIdentity({evidence_id:"e",source_ref:"u",path:"doc/api/test.md",excerpt:"Permission is hereby granted, free of charge, to any person obtaining a copy"}).license_text_match,undefined);
 });
+test("Researcher recovery repairs invalid evidence bindings once on a page step",async()=>{
+ const {r,ids,prompt}=fixture();
+ let calls=0;
+ const invoke=makeResearcherContinuationInvoke(async p=>{
+  calls++;
+  const data=JSON.parse(p.user);
+  if(data.runtime_rejected_research_data_only){
+   assert.match(p.system,/VALIDATION_FEEDBACK_NOT_EVIDENCE=ROLE_CLAIM_BINDING_INVALID:researcher/);
+   assert.deepEqual(data.runtime_rejected_research_data_only.prior_rejected_output.evidence_refs,["EVI_not_admitted"]);
+   assert.deepEqual(data.runtime_rejected_research_data_only.binding_errors,["TOP_LEVEL_EVIDENCE_REF_UNKNOWN:0:EVI_not_admitted"]);
+   return {status:"COMPLETE",result:result("corrected page",ids)};
+  }
+  assert.ok(data.evidence_pages);
+  return {status:"COMPLETE",result:result("bad page",["EVI_not_admitted"])};
+ },ids);
+ const out=await invoke(prompt,{previousProgress:{}});
+ assert.equal(calls,2);
+ assert.equal(out.status,"CONTINUE");
+ assert.equal(out.progress.research_recovery.findings.at(-1).answer,"corrected page");
+});
+test("Researcher binding repair fails closed when correction remains invalid",async()=>{
+ const {ids,prompt}=fixture();
+ let calls=0;
+ const invoke=makeResearcherContinuationInvoke(async()=>{
+  calls++;
+  return {status:"COMPLETE",result:result("still bad",["EVI_not_admitted"])};
+ },ids);
+ await assert.rejects(invoke(prompt,{previousProgress:{}}),/ROLE_CLAIM_BINDING_INVALID:researcher:/);
+ assert.equal(calls,2);
+});
+test("Researcher binding repair is not used for non-binding recovery failures",async()=>{
+ const {b,ids,prompt}=sourceFixture();
+ const {beginResearcherSourceCoverageRepair}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const previous=beginResearcherSourceCoverageRepair(prompt,ids,supported("guide",[b.evidence_id]));
+ let calls=0;
+ await assert.rejects(makeResearcherContinuationInvoke(async()=>{calls++;return {status:"COMPLETE",result:{...supported("Source quote line: 99",[b.evidence_id]),source_quote_lines:["L999"]}};},ids)(prompt,{previousProgress:previous}),/RESEARCH_RECOVERY_SOURCE_QUOTE_UNSUPPORTED/);
+ assert.equal(calls,1);
+});
 test("a LICENSE target is compared against the whole requirement when no license clause was requested",async()=>{
  const {a,b,c,ids,prompt}=sourceFixture(),raw=JSON.parse(prompt.user);
  raw.task.original_user=JSON.stringify({task:"Compare use and version; cite primary-source URLs."});
