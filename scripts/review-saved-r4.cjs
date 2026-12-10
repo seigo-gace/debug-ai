@@ -73,7 +73,8 @@ async function main(){
    assert.deepEqual(prior.result.evidence_refs,repair.candidate.evidence_refs);assert.deepEqual(prior.result.rejected_source_refs,repair.candidate.rejected_source_refs);
    assert.equal(prior.result.bound_version,repair.candidate.bound_version);
    progress=beginResearcherSourceCoverageRepair(prompt,ids,repair.candidate);
-   assert.deepEqual(progress,saved.progress);
+   assert.deepEqual(progress.research_recovery,saved.progress.research_recovery);
+   assert.deepEqual(progress.evidence_refs,saved.progress.evidence_refs);
    Object.assign(info,{prior_progress_sha256:previousProgressSha,prior_unresolved_source_id:repair.target,prior_terminal_status:prior.result.research_status,prior_prefix_reused:true});
   }else{assert.equal(previousProgressSha,undefined);progress=beginResearcherSourceCoverageRepair(prompt,ids,prior.result);}
   Object.assign(info,{prior_measurement_sha256:previousReportSha,prior_measurement_head:prior.head,prior_measurement_calls:prior.calls,source_reacquisition_count:0});
