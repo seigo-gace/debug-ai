@@ -1,8 +1,8 @@
-# Lord｜統合開発設計 v1.3（GitHub実行参照）
+# Lord｜統合開発設計 v1.3（GitHub実行正本）
 
-Notion採用正本: https://app.notion.com/p/42fcdcf128e4812eb168e2027b2a90f2
+移行元・参考（Notion）: https://app.notion.com/p/42fcdcf128e4812eb168e2027b2a90f2
 取得時点: 2026-12-10 JST / 原本最終編集 2026-12-09T07:30:25.669Z
-用途: Master承認のCursor一回実開発引継ぎ。Notion正本の現行仕様と原試験、履歴を保持する参照写しであり、設計改訂ではない。先頭のv1.3が競合する過去記述に優先する。実行時点のCurrent/HEADは LORD_CURSOR_MAPPING_V1_3.md に従う。SERVER_AIにGPT_CHAT専用手順を課さない。
+用途: 2026-12-11 MasterのGitHub移行確認に基づく現行実行正本。GitHub上の本書と[対応文書](./LORD_DEVELOPMENT_PLAN_V1_3.md)を一体で適用し、Notionは移行元・参考とする。先頭のv1.3現行節・最新確定差分が競合する過去記述に優先する。実行時点のCurrent/HEADは Issue #41 と PR #115 で確認し、LORD_CURSOR_MAPPING_V1_3.md は既存対応の参考として再利用する。SERVER_AIにGPT_CHAT専用手順を課さない。
 
 公開リポジトリへの転記のため、具体的な隔離コンテナ識別子・内部ループバック接続値・ユーザー設定ファイルの絶対パスのみ置換した。機能・接続契約・試験・受入条件は削っていない。実値は既存の認可済みHost/設定から読み戻す。秘密情報を記録しない。
 
@@ -13,6 +13,25 @@ Notion採用正本: https://app.notion.com/p/42fcdcf128e4812eb168e2027b2a90f2
 ### 2026-12-10 Master確定差分 — Astera根拠検索主経路（v1.3維持）
 
 R4/E06/D3: Astera PR46の同一署名付きAPI COLLECT_ONLYをLord外部調査の主経路とする。登録済み公開KB正式原文は単独、一般Webは条件別の独立複数出典一致を採用。候補・採用ID・参考・矛盾・版・原文・要求別不足・診断を区別し既存Evidence Registry/要求台帳/Checkpointへ接続する。Researcherが意味比較・適用・結論、Reviewerが独立評価。旧FINAL_VALID契約は互換維持、新方式を偽のFINAL_VALIDに変換しない。既存Lord経路は不足分のみ補完し、未設定・停止・timeout・部分取得失敗でも許可済み独立経路で継続。認証/保護拒否/不正契約は迂回しない。Astera本体は別Owner、必須依存化しない。旧競合記述より本決定を優先、4責務/7能力/17ID/22試験/A〜G/モデル/資源/F1後続を維持する。
+
+### 2026-12-11 設計確定差分 — LORD-PROMPT-CONTROL-OPTIMIZATION-20261211
+
+本節はMasterの指示に基づく現行v1.3の共通制御・プロンプト仕様の具体化であり、競合する旧DebugAIの障害専用前提に優先する。旧L0起点の制御層の正式名称・責務・安全境界は維持し、未確認のL番号対応を確定仕様にしない。4責務・7能力、全17作業ID、現段階16項目、22試験、A〜G本体、F1後続、難問相談、既存権限・資源・工期を変更しない。基準SourceはPR115 HEAD 236ab0f9eb7b2ab554b0e925742336d1e71f2503。以下は採用する設計であり実装・実機合格の宣言ではない。
+
+| 制御責務と所有者 | 確定する処理契約 |
+| --- | --- |
+| 要求・作業選択：Command Module / Workflow / Work Graph / RunAuthority | 原要求・revision・受入・権限・依存を固定。通常開発、内部/外部調査、設計/計画、Debug、独立reviewを既存task kind/role/phaseで区別。必要な専門能力だけ選択。既存決定を再分類しない。 |
+| 役割・Skill・Tool：role-contracts / invocation-compiler / skill-registry / production-skill-procedures / tool-risk / Tool Runtime | Workflowの信頼済みphaseと既存selectedSkillIdsを優先し、英語KEYWORDSは補助。通常調査・新規生成に不要なfailure-scope/reproduce-before-fix等を適用しない。Debug契約は保持。Role・Skill・Tool許可と実Runtime能力を整合。source.verifyは拡張Runtime実装済みであり、実際の選択・許可不一致のみ是正。 |
+| プロンプト：Invocation Compiler・既存Role Adapter・Command Module | 固定共通規則→今回の役割/目的/phase→必要Skill手順→出力契約→原要求/必要根拠/現状態を一貫して構成。権威のある指示と外部データを分離。重複・矛盾・無関係な旧指示を除去。司令塔の選択/設計/計画と専門AIの取得/生成/継続/レビューを区別。Schema制約は型補助であり意味検証の代替ではない。 |
+| 情報制御：context-core / LSP / evidence-projection / active-evidence-window / context-compression / role-prompt-evidence | 依存関係・対象symbol・caller/callee・契約・実試験・反証を優先。文字数だけでなく既存物理tokenizerの実contextと出力余裕で選択する。原要求・必要根拠を削らず、完全一致の重複を除去し原本とIDで再取得。必要情報が収まらない時は既存継続で意味のある単位を処理。 |
+| 推論：AI Core / command-model-gate / model-profiles / role-runtime-budgets | 既存4物理モデルの実GGUF・tokenizer・Chat Template・context・生成上限・Thinkingの実契約に合わせる。定型事実/権限/型/hash/実試験/状態は既存プログラム、意味理解/設計/生成/診断/独立reviewはモデル。Jev・fernは既存互換が実証された限定判断のみ、非互換・棄却は通常推論。固定prefix・既存cache\_promptを同一Run継続で活用。 |
+| 評価・継続：Role Work Item / Evidence Registry / Sandbox / completion-gate / RunAuthority | 原要求と実成果・根拠・候補hash・実試験・独立意味評価を照合し、未達だけ再計画・再修正。保存済み候補/証拠を再利用。単独測定・形式合格・起動・CIは正式受入ではない。 |
+
+公開資産の適用決定：mini-SWE-agentの指示/観測/エラーの分離、Aiderの依存関係とtoken予算による関連Source選択、llama.cppのChat Template/JSON Schema/cache/計測、Qwenのモデル別Thinking、Anthropicの単純経路優先・必要時Routing/評価修正を既存機構へ反映する。全面移植、別Agent、追加圧縮モデル、学習・蒸留、新規プロンプト管理基盤、制御層全面再設計は禁止。公開仕様を現行蒸留GGUFへ無条件に適用しない。
+
+根拠：[現行Compiler](https://github.com/seigo-gace/debug-ai/blob/236ab0f9eb7b2ab554b0e925742336d1e71f2503/server/control/invocation-compiler.js)、[Researcher固定prefix](https://github.com/seigo-gace/debug-ai/blob/236ab0f9eb7b2ab554b0e925742336d1e71f2503/server/control/role-work-item/adapters/researcher-work-item-adapter.js#L268-L275)、[Gate](https://github.com/seigo-gace/debug-ai/blob/236ab0f9eb7b2ab554b0e925742336d1e71f2503/server/adapters/command-model-gate.js#L402-L432)、[mini-SWE-agent](https://github.com/SWE-agent/mini-swe-agent/blob/main/src/minisweagent/agents/default.py)、[Aider](https://aider.chat/docs/repomap.html)、[llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)、[Qwen](https://github.com/QwenLM/Qwen3/blob/main/README.md)、[Anthropic](https://www.anthropic.com/research/building-effective-agents)。
+
+受入：既存C1/C2/C3/D1-D3/E1/E2の範囲で、R1〜R7および対応E試験の実成果に適用する。既存R2/R4/W2/W3/R7の失敗原本と実送信プロンプト・モデル契約を照合し、制御/入力/モデルの原因を区別。必要な意味品質・独立評価を維持した同条件の入力token、推論回数、prefill/decode、cache hit、総時間、資源を既存E13で比較する。既存30%目標は維持し新規拒否Gateにしない。既存制御監査control-plane-gap-auditを再利用し、形式監査を独立した完成工程にしない。実装と実機受入は未達のまま。
 
 ### 最終構成と責務
 

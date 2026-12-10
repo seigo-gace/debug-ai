@@ -1,8 +1,8 @@
-# Lord｜実装・並列開発計画 v1.3（GitHub実行参照）
+# Lord｜実装・並列開発計画 v1.3（GitHub実行正本）
 
-Notion採用正本: https://app.notion.com/p/42fcdcf128e4818c9e92d5e0f2273584
+移行元・参考（Notion）: https://app.notion.com/p/42fcdcf128e4818c9e92d5e0f2273584
 取得時点: 2026-12-10 JST / 原本最終編集 2026-12-09T07:30:27.454Z
-用途: Master承認のCursor一回実開発引継ぎ。Notion正本の現行仕様と原試験、履歴を保持する参照写しであり、設計改訂ではない。先頭のv1.3が競合する過去記述に優先する。実行時点のCurrent/HEADは LORD_CURSOR_MAPPING_V1_3.md に従う。SERVER_AIにGPT_CHAT専用手順を課さない。
+用途: 2026-12-11 MasterのGitHub移行確認に基づく現行実行正本。GitHub上の本書と[対応文書](./LORD_DESIGN_V1_3.md)を一体で適用し、Notionは移行元・参考とする。先頭のv1.3現行節・最新確定差分が競合する過去記述に優先する。実行時点のCurrent/HEADは Issue #41 と PR #115 で確認し、LORD_CURSOR_MAPPING_V1_3.md は既存対応の参考として再利用する。SERVER_AIにGPT_CHAT専用手順を課さない。
 
 ## 最終実行正本 v1.3 — LORD-FINAL-DELIVERY-20261209
 
@@ -11,6 +11,22 @@ Notion採用正本: https://app.notion.com/p/42fcdcf128e4818c9e92d5e0f2273584
 ### 2026-12-10 Master確定差分 — W1b/D3/R4/E06
 
 既存AdapterをAstera PR46 COLLECT_ONLYへ接続し、採用候補ID・原文・版・条件・独立一致・部分結果を検証。既存要求台帳・Registry・Checkpointへ統合し不足のみ既存許可済み経路で補完する。旧契約、未設定、停止、timeout、認証/保護拒否、重複/矛盾/不足を決定論的に反証後、保存R4証拠を活用して実モデル・独立レビュー・E06実採用へ。W1a、W2、W3、P0/D2、W4の元計画と期限・全受入を維持。Cursor再委任なし。PR115統合済み成果を再利用。Astera本体変更なし。
+
+### 2026-12-11 実行計画差分 — LORD-PROMPT-CONTROL-OPTIMIZATION-20261211
+
+[Lord｜統合開発設計 v1.3](./LORD_DESIGN_V1_3.md) の同ID設計差分を既存P0に適用する。新規工程・作業ID・試験ID・追加承認は設けない。調査と比較のやり直しから始めず、監修側の採用決定を使用し、現行Sourceで必要な差分だけ実装する。既存実利用完成作業と並列、共通修正の全面完了を他系統の待機条件にしない。
+
+| 既存ID・系統 | 実行内容・既存実装接点 | 完成証拠・既存試験 |
+| --- | --- | --- |
+| C1/C2・P0/W3 | Command Module/Workflowで確定したtask kind/role/phaseを既存Compiler/selectedSkillIdsへ反映。旧障害前提と英語KEYWORDSへの不要依存を是正。実送信promptの共通・役割・Skill・出力契約の重複/矛盾だけ修正。 | R1〜R7、E01/E04/E05/E12。通常開発/調査/設計/Debug/独立reviewで必要契約成立。 |
+| C2/D3・W1a/W1b | 既存LSP/依存map/active window/projectionを活用。R2の保存SourceとR4のAstera COLLECT\_ONLY原本を再利用し、実token予算・原文優先・根拠の意味評価、Role/Skill/Tool接続を是正。 | R2/R4/E06、必要Source・版・根拠・条件の正確な実成果。 |
+| C3/C4/E1・W2/W3 | 保存候補246ce331と既存実試験/原本を保持。Reviewer/Researcher継続で固定指示と観測/旧回答/新規指示を分離し不要再送を除去。W3保存設計8項目を保持し不明2件を解消、計画9項目・独立評価へ。 | R3/R5/R6/R7/R1、E01/E03/E07/E12、同一Run継続と実成果、既存E02維持。 |
+| A3/D1/D2/D3・P0/W4 | 現行物理モデル・Gateの実契約とcache/Thinking/Schema/metricsを利用。Researcherの固定prefix方式を必要箇所へ再利用。既存Jev/fernの適合限定判断。 | E00/E09/E13。品質同条件で総時間/token/推論回数/prefill/decode/cache/資源を比較、既存30%目標。 |
+| E2/E3/F2・W4 | 改善済み能力を既存正式Workflow/API/MCP/GitHub/IDEの実利用に即接続。既存18787技術認可は同一要求で保持し該当配備だけ保留。 | 元の4/4・7/7・16/16・22/22・A〜G本体、難問相談、正式採用/配備/readback/復帰。 |
+
+最新Current #41とPR115の差分を使用し、基準236ab0fの既存成果・未決Runを保持。旧L0起点の階層正本が必要な箇所は既存定義を参照し、未確認の番号割当を新規仕様化しない。control-plane-gap-auditの既存結果または必要最小実行を利用し、実際に未達を阻害する箇所だけ修正する。既存失敗原本と実プロンプトを使い、原因未確定のまま一律短縮・一律Thinking・同条件再推論を行わない。意味上合格してから必要な比較測定へ進む。新規基盤・別モデル・全面再設計なし。物理4B最大2、9B排他、各1slot、CPU6/High34GiB/Max36GiBを維持。3〜5系統のGPT実働と結果回収→評価→次工程を維持。現行F1後続・全17ID・22試験・工期・安全境界を変更しない。
+
+本差分は設計・実行方法の確定であり、製品Source修正・正式受入の完了ではない。GitHub上の設計・計画を実行正本とし、Currentに同IDと確定commitを参照させる。
 
 ### 優先順位・並列実働（工程を増やさない）
 
