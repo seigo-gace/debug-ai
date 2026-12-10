@@ -158,7 +158,8 @@ test("Researcher rejects an unsupported CLI flag attributed to an admitted licen
  let calls=0;const invoke=makeResearcherContinuationInvoke(async p=>{
   const x=JSON.parse(p.user);assert.equal(x.unaccounted_source.evidence_id,b.evidence_id);
   if(++calls===1)return {status:"COMPLETE",result:supported(withQuote("Use --grep",b),[b.evidence_id])};
-  assert.equal(x.source_proof_diagnostic,"RESEARCH_RECOVERY_SOURCE_OPTION_UNSUPPORTED");
+  assert.deepEqual(x.source_proof_diagnostic,{code:"RESEARCH_RECOVERY_SOURCE_OPTION_UNSUPPORTED",target_document_kind:"LICENSE",options_absent_from_target_excerpt:["--grep"]});
+  assert.match(p.system,/Do not mention, even negatively, any command-line option listed/);
   return {status:"COMPLETE",result:supported(withQuote("The supplied license excerpt is distinct from the command guide.",b),[b.evidence_id])};
  },ids);
  const out=await invoke(prompt,{previousProgress:previous});assert.equal(calls,2);assert.equal(out.status,"COMPLETE");assert.ok(!out.result.answer.includes("--grep"));

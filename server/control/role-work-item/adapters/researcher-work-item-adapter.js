@@ -208,7 +208,10 @@ function makeResearcherContinuationInvoke(callModel,ids){
       const priorDispositionsConflict=part=>part.evidence_refs.some(id=>candidate.rejected_source_refs.includes(id))||part.rejected_source_refs.some(id=>candidate.evidence_refs.includes(id));
       const proofError=priorDispositionsConflict(p)?null:sourceSupplementError(p,target);
       if(proofError){
-        response=await invoke({...repairInput,source_proof_diagnostic:proofError},repairPolicy+" Correct the exact source proof failure without repeating prior findings. Do not make unsupported assertions.",target.evidence_id);
+        const excerptOptions=new Set(String(target.excerpt).match(/--[a-zA-Z][a-zA-Z0-9-]*/g)||[]);
+        const unsupportedOptions=[...new Set(p.answer.match(/--[a-zA-Z][a-zA-Z0-9-]*/g)||[])].filter(option=>!excerptOptions.has(option));
+        const diagnostic={code:proofError,target_document_kind:sourceIdentity(target).document_kind,...(unsupportedOptions.length?{options_absent_from_target_excerpt:unsupportedOptions}:{})};
+        response=await invoke({...repairInput,source_proof_diagnostic:diagnostic},repairPolicy+" Correct the exact source proof failure without repeating prior findings. Do not make unsupported assertions. Do not mention, even negatively, any command-line option listed in options_absent_from_target_excerpt; earlier findings already carry them.",target.evidence_id);
         p=sourcePart(response,target);if(!p)return response;
         const remainingError=priorDispositionsConflict(p)?null:sourceSupplementError(p,target);
         if(remainingError)throw new ContinuationError(remainingError);

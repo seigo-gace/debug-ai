@@ -81,7 +81,7 @@ async function main(){
  }else {assert.equal(previousReportSha,undefined);assert.equal(previousProgress,undefined);assert.equal(previousProgressSha,undefined);}
  fs.writeFileSync(path.join(out,"measurement-input.json"),JSON.stringify(info)+"\n",{flag:"wx",mode:0o600});
  let calls=0;const started=Date.now();
- const invoke=makeResearcherContinuationInvoke(async prompt=>{calls++;const result=await getRoleModule("researcher").execution.invokeDirect({aiCore,...route,...prompt});return JSON.parse(result.content);},ids);
+ const invoke=makeResearcherContinuationInvoke(async prompt=>{calls++;const t=Date.now(),result=await getRoleModule("researcher").execution.invokeDirect({aiCore,...route,...prompt});fs.appendFileSync(path.join(out,"measurement-calls.jsonl"),JSON.stringify({call:calls,duration_ms:Date.now()-t,user_sha256:crypto.createHash("sha256").update(String(prompt.user)).digest("hex"),content:result.content})+"\n",{mode:0o600});return JSON.parse(result.content);},ids);
  let result;do{
   result=await invoke(prompt,{previousProgress:progress});progress=result.progress||progress;
   const dest=path.join(out,"measurement-progress.json"),temp=dest+".tmp";
