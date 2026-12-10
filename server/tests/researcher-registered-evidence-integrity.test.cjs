@@ -35,3 +35,28 @@ test("collected source identity cannot be forged by changing a projected record;
  assert.throws(()=>collectionPrimarySource(changed),/RESEARCH_RECOVERY_COLLECTION_EVIDENCE_BINDING_INVALID/);
  assert.equal(collectionPrimarySource(collectedRecord("INDEPENDENT_GENERAL_AGREEMENT")),null);
 });
+
+test("collected KB omission repair reaches the existing local model gate with exact admitted EVI and quote scope",async()=>{
+ const {validateRequest,researcherSourceWorkItemResponseFormat}=require("../adapters/command-model-gate.js");
+ const {WORK_ITEM_ENVELOPE}=require("../control/invocation-compiler.js");
+ const {PERSONAL_MODEL_IDS}=require("../roles.js");
+ const r=collectedRecord(),{integrity,...view}=r;
+ const prompt={system:"Research",user:JSON.stringify({task:{original_system:"Research",original_user:JSON.stringify({task:"Compare license and version"}),completed_tool_observations:[],registered_tool_evidence:[]},registered_evidence:[view]})};
+ const prior={research_status:"INSUFFICIENT_EVIDENCE",answer:"Need license",evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null};
+ const repair=beginResearcherSourceCoverageRepair(prompt,[r.evidence_id],prior);
+ let calls=0;
+ const invoke=makeResearcherContinuationInvoke(async p=>{
+  calls++;assert.equal(p.researchSourceTarget,r.evidence_id);assert.deepEqual(p.researchQuoteLineIndices,[1]);
+  const spec={model_id:PERSONAL_MODEL_IDS.qwen38,max_output_tokens:4096};
+  const input={system:p.system,user:p.user,maxTokens:1024,deadlineAt:Date.now()+10000,dataClass:"LOCAL_ONLY",outputEnvelope:WORK_ITEM_ENVELOPE,workItemRole:"researcher",researchSourceTarget:p.researchSourceTarget,researchQuoteLineIndices:p.researchQuoteLineIndices,researchRequirementItemIds:p.researchRequirementItemIds};
+  assert.doesNotThrow(()=>validateRequest("qwen38",spec,input,false));
+  assert.throws(()=>validateRequest("qwen38",spec,{...input,researchSourceTarget:"EVI_forged"},false),/COMMAND_GATE_RESEARCH_SOURCE_TARGET_INVALID/);
+  const variants=researcherSourceWorkItemResponseFormat(p.researchSourceTarget,p.researchQuoteLineIndices,p.researchRequirementItemIds).schema.oneOf;
+  const results=variants.find(v=>v.properties.result).properties.result.anyOf;
+  const positive=results.find(v=>v.properties.research_status.enum.includes("SUPPORTED")&&v.properties.evidence_refs.minItems===1);
+  assert.deepEqual(positive.properties.evidence_refs.items.enum,[r.evidence_id]);
+  assert.deepEqual(positive.properties.source_quote_lines.items.enum,["L1"]);
+  return {status:"BLOCKED",reason:"model fixture deliberately unavailable"};
+ },[r.evidence_id]);
+ const out=await invoke(prompt,{previousProgress:repair});assert.equal(calls,1);assert.equal(out.status,"BLOCKED");
+});
