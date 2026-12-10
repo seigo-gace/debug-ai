@@ -60,3 +60,15 @@ test("collected KB omission repair reaches the existing local model gate with ex
  },[r.evidence_id]);
  const out=await invoke(prompt,{previousProgress:repair});assert.equal(calls,1);assert.equal(out.status,"BLOCKED");
 });
+
+test("assigned Researcher graph uses existing primary-source repair and assigned requirement ledger",async()=>{
+ const r=collectedRecord(),{integrity,...view}=r;
+ const original={raw_request:"Design a dependency inventory with external evidence",assigned_task:{task_id:"license-research",role:"researcher",kind:"research",deliverable:"Verify version and publication terms"},dependencies:[{answer:"Unverified dependency context"}],initial_scope:{path:"package.json"},official:[view],tool_evidence:[]};
+ const prompt={system:"Research",user:JSON.stringify({task:{original_system:"Research",original_user:JSON.stringify(original),completed_tool_observations:[],registered_tool_evidence:[]},registered_evidence:[view]})};
+ const prior={research_status:"INSUFFICIENT_EVIDENCE",answer:"Need primary evidence",evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null};
+ const repair=beginResearcherSourceCoverageRepair(prompt,[r.evidence_id],prior);
+ assert.equal(repair.research_recovery.source_repair.target,r.evidence_id);
+ let called=0;
+ const invoke=makeResearcherContinuationInvoke(async p=>{called++;assert.equal(p.researchSourceTarget,r.evidence_id);assert.ok(p.user.includes("Verify version and publication terms"));return {status:"BLOCKED",reason:"fixture deliberately unavailable"};},[r.evidence_id]);
+ const out=await invoke(prompt,{previousProgress:repair});assert.equal(called,1);assert.equal(out.status,"BLOCKED");
+});

@@ -53,9 +53,19 @@ function recoveryScope(prompt,ids){
   const packet=JSON.parse(prompt.user),task=packet.task;
   if(!task||typeof task.original_system!=="string"||!Array.isArray(task.completed_tool_observations)||!Array.isArray(task.registered_tool_evidence))return null;
   const original=typeof task.original_user==="string"?JSON.parse(task.original_user):task.original_user;
-  if(!original||typeof original!=="object"||Array.isArray(original)||!Object.hasOwn(original,"task"))return null;
+  if(!original||typeof original!=="object"||Array.isArray(original))return null;
+  // Work-graph Researcher tasks carry their assigned deliverable separately
+  // from the whole user request. Apply the same evidence continuation to the
+  // assigned scope; preserve the original request and dependency context.
+  const assigned=original.assigned_task;
+  const graph=!Object.hasOwn(original,"task")&&typeof original.raw_request==="string"&&
+    assigned?.role==="researcher"&&assigned?.kind==="research"&&
+    typeof assigned.task_id==="string"&&assigned.task_id.trim()&&
+    typeof assigned.deliverable==="string"&&assigned.deliverable.trim();
+  if(!Object.hasOwn(original,"task")&&!graph)return null;
   const evidenceFields=new Set(["localEvidence","evidence","scouts","scout_tool_evidence","knownKnowledge","official"]);
-  const requirement={},units=[],seen=new Set();
+  if(graph)for(const field of ["dependencies","initial_scope","tool_evidence"])evidenceFields.add(field);
+  const requirement=graph?{task:assigned.deliverable}:{},units=[],seen=new Set();
   function add(kind,value){
     const digest=hash({kind,value});if(seen.has(digest))return;
     seen.add(digest);units.push({kind,value,digest});
