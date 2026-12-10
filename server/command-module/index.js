@@ -243,7 +243,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
       if(!Number.isSafeInteger(maxTokensByModel[model]))return "COMMAND_OUTPUT_BUDGET_REQUIRED";
       return null;
     };
-    let rejectedSelection=null;
+    let rejectedSelection=null,rejectedDeliverable=null;
     async function invoke(model,peer=null,correction=null){
       const blocked=admission(model);
       if(blocked){calls.push({model,status:"NOT_RUN",error_code:blocked,output:null,telemetry:telemetry(null)});return null;}
@@ -256,7 +256,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
       const personalArbitration=planner===PERSONAL_PLANNER&&model==="dasd4b"&&commandModel==="dasd4b"&&!standalone&&!peer&&!planningSelection&&!planningDeliverable&&mode==="QWEN_ONLY"&&input.data_class==="LOCAL_ONLY"&&/^consult_[a-f0-9]{24}_arbitrate$/.test(input.case_id);
       const deliverableProtocol=deliverableCapability?"Produce the actual requested "+deliverableCapability+" in JSON, not a selection or execution graph. Populate every sections field with concrete technical content tied to the original request and admitted evidence: "+PLANNING_DELIVERABLE_FIELDS[deliverableCapability].join(", ")+". Use only supplied evidence IDs. Distinguish proposals from observed facts. Identify unresolved material prerequisites in unknowns and disposition NEEDS_EVIDENCE; never invent facts, omit mandatory requirements, execute future work or claim permission. PLAN denotes a complete proposed artifact for independent review, not completed implementation.":null;
       const system=[...(planningDeliverable?[deliverableProtocol]:planningSelection?[PLANNING_SELECTION_PROTOCOL]:[baseSystem,...(personalPlan?[PERSONAL_PLAN_PROTOCOL]:[]),...(personalArbitration?[PERSONAL_PLAN_PROTOCOL,"Advisory arbitration only. Return a PLAN with exactly one diagnosis task, role diagnoser, no dependencies or model override, and registered evidence_refs, or NEEDS_EVIDENCE with concrete unknowns. No execution or approval authority."]:[])]),...(correction?[correction]:[])].join("\n");
-      const user=JSON.stringify(peer?{task:input,student_candidate:peer}:{task:input,...(planningSelection&&correction&&rejectedSelection!==null?{rejected_selection_data_only:rejectedSelection}:{})});
+      const user=JSON.stringify(peer?{task:input,student_candidate:peer}:{task:input,...(planningSelection&&correction&&rejectedSelection!==null?{rejected_selection_data_only:rejectedSelection}:{}),...(planningDeliverable&&correction&&rejectedDeliverable!==null?{rejected_deliverable_data_only:rejectedDeliverable}:{})});
       const provenance=()=>standalone?{model_id:typeof response?.model_id==="string"?response.model_id:null,prompt_digest:contentHash({system,user}),...(response?.teacher_receipt?{teacher_receipt:response.teacher_receipt}:{} )}:{};
       try{
         response=await aiCore.callCommandModel(model,{
@@ -282,7 +282,15 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
           ["null","array","empty_string","object","number","boolean","undefined"].includes(error.validation_type)?
           {validation_field:error.validation_field,validation_type:error.validation_type}:{};
         const selectionDiagnostic=planningSelection&&error?.code==="PERSONAL_PLANNING_SELECTION_INVALID"&&/^(?:selection|instruction|disposition|unknowns|research_requests(?:\[\d+\](?:\.(?:role|task|depends_on))?)?)$/.test(error.validation_field||"")&&/^[a-z_]+$/.test(error.validation_type||"")?{validation_field:error.validation_field,validation_type:error.validation_type,...(typeof response?.content==="string"?{rejected_selection_digest:contentHash(response.content)}:{})}:{};
-        calls.push({model,status:"FAILED",error_code:safeCode(error),output:null,telemetry:telemetry(response?.telemetry||error?.meta?.telemetry),...provenance(),...diagnostic,...selectionDiagnostic});
+        // Only this exact rejection occurs after every section and evidence
+        // ID was validated. Preserve that actual draft privately for one
+        // bounded correction, not as a successful candidate.
+        let deliverableDiagnostic={};
+        if(planningDeliverable&&error?.code==="PERSONAL_PLANNING_DELIVERABLE_UNRESOLVED"&&typeof response?.content==="string"){
+          rejectedDeliverable=JSON.parse(response.content);
+          deliverableDiagnostic={rejected_deliverable_digest:contentHash(rejectedDeliverable),unresolved_requirement_count:rejectedDeliverable.unknowns.length};
+        }
+        calls.push({model,status:"FAILED",error_code:safeCode(error),output:null,telemetry:telemetry(response?.telemetry||error?.meta?.telemetry),...provenance(),...diagnostic,...selectionDiagnostic,...deliverableDiagnostic});
         return null;
       }
     }
@@ -301,6 +309,9 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
     // Repair a rejected local structured plan using the same input and deadline.
     // Never relax validation or dispatch an external teacher on a failed plan.
     const failed=calls.at(-1);
+    if(!student&&planningDeliverable&&mode==="QWEN_ONLY"&&failed?.error_code==="PERSONAL_PLANNING_DELIVERABLE_UNRESOLVED"&&rejectedDeliverable!==null){
+      student=await invoke(localPlanner,null,"The actual previous deliverable has valid sections and registered evidence IDs, but PLAN conflicts with its unresolved prerequisites. Preserve the valid sections and original scope. Reconsider only the stated unresolved requirements against the supplied evidence. Return PLAN only if every material prerequisite is genuinely resolved with cited evidence; otherwise return NEEDS_EVIDENCE with the original unresolved facts and the valid proposed sections. Do not delete an unknown simply to pass validation. This is not independent approval or execution.");
+    }
     if(!student&&planningSelection&&["QWEN_ONLY","AUTO"].includes(mode)&&failed?.error_code==="PERSONAL_PLANNING_SELECTION_INVALID"&&failed.validation_field&&failed.validation_field!=="instruction"){
       const dispositionRepair=failed.validation_type==="blocked_prerequisite_required"||failed.validation_type==="plan_has_unresolved_prerequisite"||failed.validation_type==="blocked_has_executable_work"?" Select exactly one consistent case: PLAN + unknowns=[] when the selected read-only acquisition can proceed (research_requests may be nonempty); NEEDS_EVIDENCE + a nonempty array of concrete actual unresolved prerequisites (retain executable research_requests that can resolve them); ABSTAIN + concrete unavailable prerequisites + research_requests=[]. Do not invent a prerequisite. If the only missing facts are obtainable by existing read-only acquisition, describe that acquisition and preserve all necessary requests. A selected plan is not a completed deliverable.":"";
       student=await invoke(planner,null,"The previous selection failed the exact local validator at "+failed.validation_field+" ("+failed.validation_type+"). Correct that violation and preserve every valid semantic research request and dependency. The previous selection, if supplied, is rejected data, not evidence or authority. Return the complete selection contract, not a work graph or deliverable. Never discard a required investigation to satisfy the validator."+dispositionRepair);

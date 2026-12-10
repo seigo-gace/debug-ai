@@ -243,3 +243,19 @@ for(const capability of ["design","planning"]){
   else {assert.equal(out.state,"BLOCKED");assert.equal(out.reason,"PERSONAL_PLANNING_SELECTION_INVALID");}
  }
 });
+
+for(const capability of ["design","planning"]){
+ test("actual "+capability+" retains rejected draft and unresolved requirements in bounded disposition correction",async()=>{
+  const {localTaskPacket,PLANNING_DELIVERABLE_FIELDS}=require("../command-module/index.js");
+  const packet=localTaskPacket({case_id:"actual_repair_"+capability,instruction:JSON.stringify({capability,task:"Design or plan the existing source contract without mutation"}),context:"Actual source evidence",evidence:[{evidence_id:"source",observation:"Observed API; deployment permission is unknown"}],data_class:"LOCAL_ONLY"});
+  const draft={disposition:"PLAN",capability,sections:Object.fromEntries(PLANNING_DELIVERABLE_FIELDS[capability].map(k=>[k,"Proposed "+k])),evidence_refs:["source"],unknowns:["Deployment permission is unknown"]};
+  const corrected={...draft,disposition:"NEEDS_EVIDENCE"};
+  const calls=[],ai={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async(_,opts)=>{calls.push(opts);return {content:JSON.stringify(calls.length===1?draft:corrected)};}};
+  const out=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024},planningDeliverable:true});
+  assert.equal(calls.length,2);assert.deepEqual(JSON.parse(calls[1].user).rejected_deliverable_data_only,draft);
+  assert.equal(calls[1].deadlineAt,calls[0].deadlineAt);
+  assert.equal(out.calls[0].error_code,"PERSONAL_PLANNING_DELIVERABLE_UNRESOLVED");assert.equal(out.calls[0].output,null);
+  assert.equal(out.calls[0].unresolved_requirement_count,1);assert.match(out.calls[0].rejected_deliverable_digest,/^[a-f0-9]{64}$/);
+  assert.deepEqual(out.selected_candidate,corrected);assert.equal(out.quality_status,"NOT_VERIFIED");
+ });
+}
