@@ -28,3 +28,21 @@ test("general evidence requires bound independent pair, rejects duplicate and co
 });
 test("legacy search must not treat COLLECT_ONLY as FINAL_VALID",async()=>{await assert.rejects(adapter().search({query:"comparison"}),{code:"EVIDENCE_SEARCH_NOT_FINAL"});});
 test("only recognized outage permits independent source fallback",()=>{assert.equal(isEvidenceSearchUnavailable({code:"EVIDENCE_SEARCH_TIMEOUT"}),true);assert.equal(isEvidenceSearchUnavailable({cause:{code:"ECONNREFUSED"}}),true);for(const code of ["EVIDENCE_SEARCH_HTTP","EVIDENCE_SEARCH_POLICY","EVIDENCE_SEARCH_COLLECTION_CONTRACT","EVIDENCE_SEARCH_SECRET_INVALID","ERR_TLS_CERT_ALTNAME_INVALID"])assert.equal(isEvidenceSearchUnavailable({code}),false);});
+
+test("graph external acquisition checkpoints adopted evidence and reuses the exact bound receipt",async()=>{
+ const {acquireGraphExternalEvidence}=require("../workflow.js");
+ let checkpoint=null,calls=0;
+ const actual={official:[{source_ref:"kb",excerpt:"original"}],evidenceGap:true,evidenceStatus:"COLLECTION_COMPLETE",collection:{missing_conditions:[{condition_id:"c2",status:"NO_MATCH"}]}};
+ const ports={binding:"bound-graph-task",load:()=>checkpoint,save:async x=>(checkpoint=x),acquire:async()=>{calls++;return actual;}};
+ assert.deepEqual(await acquireGraphExternalEvidence(ports),actual);
+ assert.deepEqual(await acquireGraphExternalEvidence(ports),actual);
+ assert.equal(calls,1);
+ await assert.rejects(acquireGraphExternalEvidence({...ports,binding:"changed-graph-task"}),/GRAPH_EXTERNAL_EVIDENCE_BINDING_MISMATCH/);
+ assert.equal(calls,1);
+});
+test("graph external acquisition refuses failed persistence and never fabricates source results",async()=>{
+ const {acquireGraphExternalEvidence}=require("../workflow.js");
+ const ports={binding:"graph-task",load:()=>null,save:async()=>{throw Error("WRITE_FAILED");},acquire:async()=>({official:[]})};
+ await assert.rejects(acquireGraphExternalEvidence(ports),/WRITE_FAILED/);
+ await assert.rejects(acquireGraphExternalEvidence({...ports,acquire:async()=>{throw Error("EVIDENCE_SEARCH_POLICY");}}),/EVIDENCE_SEARCH_POLICY/);
+});
