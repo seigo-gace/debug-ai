@@ -54,7 +54,12 @@ function scoutRecoveryInput(prompt,ids,projectLocators=false){
       if(!known.has(r.evidence_id)||digest(known.get(r.evidence_id))!==digest(r))add("registered_tool_evidence",r);
     }
   }
-  for(const r of input.registered_evidence||[])add("registered_evidence",r);
+  for(const r of input.registered_evidence||[]){
+    // The registered evidence view is not authority by itself. Admit every
+    // referenced ID before allowing its contents into a recovery model page.
+    if(!ids.includes(r?.evidence_id))throw new ContinuationError("SCOUT_RECOVERY_EVIDENCE_NOT_ADMITTED");
+    add("registered_evidence",r);
+  }
   if(Array.isArray(evidence))for(const r of evidence)add("original_evidence",r);
   else if(evidence){
     if(Array.isArray(evidence.registered_evidence_refs)){
