@@ -3,7 +3,7 @@ const {continueRoleWorkItem}=require("../adapter.js");
 const {ContinuationError}=require("../continuation.js");
 const {isOutputLimit,isReviewContextLimit}=require("../../tool-loop.js");
 const {parseAndValidateRoleOutput}=require("../../role-output-validator.js");
-const {stableStringify}=require("../../evidence-registry.js");
+const {stableStringify,makeEvidenceRecord,assertEvidenceRecord}=require("../../evidence-registry.js");
 const {assertToolResultIntegrity}=require("../../read-only-tool-runtime.js");
 const {verifiedPublicSourceReceipt,quoteStatus,MAX_TEXT}=require("../../source-verifier.js");
 const {createHash}=require("node:crypto");
@@ -19,6 +19,34 @@ const canonical=(v,ids)=>{
     throw new ContinuationError("RESEARCH_RECOVERY_RESULT_INVALID");
   return result;
 };
+// Astera registered KB originals enter as runtime EVI records, not as
+// authority.github.read receipts. Recheck the registry identity before using
+// their excerpts as primary-source observations. The caller's semantic
+// decision and independent review remain separate from source admission.
+function collectionPrimarySource(record){
+  const payload=record?.payload,a=payload?.source_assessment;
+  if(record?.source_type!=="OFFICIAL_EXTERNAL"||a?.policy!=="REGISTERED_KB_OR_INDEPENDENT_GENERAL_V1")return null;
+  if(record.integrity)assertEvidenceRecord(record);
+  const rebuilt=makeEvidenceRecord("OFFICIAL_EXTERNAL",payload,{sourceRef:record.source_ref});
+  if(record.schema!==rebuilt.schema||record.evidence_id!==rebuilt.evidence_id||
+     record.source_ref!==payload.source_ref||a.candidate_id!==payload.source_ref||
+     !/^[a-f0-9]{64}$/.test(a.result_hash||"")||!/^debugai_[a-f0-9-]{36}$/.test(a.request_id||""))
+    throw new ContinuationError("RESEARCH_RECOVERY_COLLECTION_EVIDENCE_BINDING_INVALID");
+  // General web agreement is admissible contextual evidence, not a
+  // registered official original. Do not upgrade it to primary authority.
+  if(payload.authority!=="REGISTERED_PUBLIC_KB")return null;
+  if(!Array.isArray(a.reasons)||!a.reasons.includes("REGISTERED_PUBLIC_KB")||
+     !a.registered_kb_source?.target_id||!a.registered_kb_source?.official_url||
+     typeof payload.excerpt!=="string"||!payload.excerpt.trim()||
+     !payload.canonical_record_id||! /^[a-f0-9]{64}$/.test(payload.content_hash||""))
+    throw new ContinuationError("RESEARCH_RECOVERY_COLLECTION_PRIMARY_INVALID");
+  let url,official;try{url=new URL(payload.url);official=new URL(a.registered_kb_source.official_url);}catch{throw new ContinuationError("RESEARCH_RECOVERY_COLLECTION_PRIMARY_INVALID");}
+  if(!["http:","https:"].includes(url.protocol)||!["http:","https:"].includes(official.protocol)||
+     url.username||url.password||official.username||official.password)
+    throw new ContinuationError("RESEARCH_RECOVERY_COLLECTION_PRIMARY_INVALID");
+  return {evidence_id:record.evidence_id,source_ref:payload.url,version:payload.version??null,
+    revision:payload.revision_id??null,path:url.pathname,excerpt:payload.excerpt,excerpt_truncated:true};
+}
 // This is a supplied-evidence continuation of the existing Researcher role,
 // not a second acquisition engine. The original raw receipts remain durable.
 function recoveryScope(prompt,ids){
@@ -85,6 +113,12 @@ function recoveryScope(prompt,ids){
     typeof r.data.source_ref==="string"&&/^https:\/\//.test(r.data.source_ref)&&typeof r.data.excerpt==="string")
     .map(r=>({evidence_id:r.evidence_id,source_ref:r.data.source_ref,version:r.data.version??null,
       revision:r.data.revision??null,path:r.data.path??null,excerpt:r.data.excerpt}));
+  // The prompt and registered packet may contain the same source. Identity
+  // deduplication keeps a single coverage obligation for each actual EVI.
+  for(const record of registered.values()){
+    const source=collectionPrimarySource(record);
+    if(source&&!primarySources.some(x=>x.evidence_id===source.evidence_id))primarySources.push(source);
+  }
   return units.length?{requirement,system:task.original_system,units,primarySources,binding:hash({requirement,system:task.original_system,units})}:null;
 }
 const pick=(o,keys)=>Object.fromEntries(keys.filter(k=>Object.hasOwn(o,k)).map(k=>[k,o[k]]));
@@ -629,4 +663,4 @@ function beginResearcherSourceCoverageRepair(prompt,ids,priorResult){
     research_recovery:{binding:scope.binding,cursor:scope.units.length,offset:0,page_chars:INITIAL_PAGE,findings:[],pending:[],
       requirement_ledger:initRequirementLedger(scope.requirement),source_repair:repair}};
 }
-module.exports={continueResearcherWorkItem,makeResearcherContinuationInvoke,beginResearcherSourceCoverageRepair,decomposeRequirementItems,initRequirementLedger,COVERAGE_REQUIRED_CODE};
+module.exports={collectionPrimarySource,continueResearcherWorkItem,makeResearcherContinuationInvoke,beginResearcherSourceCoverageRepair,decomposeRequirementItems,initRequirementLedger,COVERAGE_REQUIRED_CODE};
