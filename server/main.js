@@ -74,8 +74,10 @@ const aiCore=createAiCoreAdapter({
   inputTokenShadow:inputTokenShadowFlag==="true",
   inputTokenShadowRoute:process.env.DEBUG_AI_CORE_INPUT_TOKEN_SHADOW_ROUTE||"router"
 });
-if(!process.env.DEBUG_AI_EVIDENCE_SEARCH_URL)throw new Error("EVIDENCE_SEARCH_URL_REQUIRED");
-const evidenceSearch=createEvidenceSearchAdapter();
+if(!personalDevelopment&&!process.env.DEBUG_AI_EVIDENCE_SEARCH_URL)throw new Error("EVIDENCE_SEARCH_URL_REQUIRED");
+// Lord can use its independent admitted source tools when Astera is not configured.
+// A configured but invalid URL/credential still fails through the existing adapter.
+const evidenceSearch=process.env.DEBUG_AI_EVIDENCE_SEARCH_URL?createEvidenceSearchAdapter():null;
 if(!process.env.DEBUG_AI_TGSERVER_URL)throw new Error("TGSERVER_URL_REQUIRED");
 if(!process.env.DEBUG_AI_TGSERVER_LOG_PROJECT_ID)throw new Error("TGSERVER_LOG_PROJECT_ID_REQUIRED");
 if(!process.env.DEBUG_AI_TGSERVER_KB_PROJECT_ID)throw new Error("TGSERVER_KB_PROJECT_ID_REQUIRED");

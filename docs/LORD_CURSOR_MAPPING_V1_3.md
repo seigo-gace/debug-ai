@@ -2,6 +2,10 @@
 対象: seigo-gace/debug-ai PR #115（Draft）/ Current #41。基準コード f6780c23ba0568c88ea5e10e2553e89d5676b619。Core PR12 477e5f8d8366b416ba49a2a055bb0face13aaa45（Draft、共有提供元への変更許可ではない）。
 設計・計画: [設計全文](LORD_DESIGN_V1_3.md)・[計画全文](LORD_DEVELOPMENT_PLAN_V1_3.md)。両原本のv1.3を優先し、旧順序・旧ターン期限・旧IDE先行は履歴。原試験の詳細は計画§3、設計§7/§9を読むこと。資料の再作成・全マッピングの再調査を作業にしない。変更されたHEAD・対象関数・未確定証拠だけ更新する。
 
+## 2026-12-10 GPT_CHAT再開差分（旧Cursor実行許可に優先）
+
+Current #41 / PR115へCursor HEAD 298118fd46b5d375e1aa3c3f191947835890810cを非強制fast-forward統合（旧HEAD 2cea681、ahead20/behind0）。Cursor再委任禁止。Master確定Astera主経路: D3/R4/E06 → server/adapters/evidence-search.js（新旧契約分離・採用ID/原文/版/条件/候補のbinding）、server/main.js（Lord未設定時のみ任意依存）、server/workflow.js（既存Registry/Checkpoint接続・旧FINAL_VALID回復との分離）、server/tests/evidence-search-collection.test.cjs。採用/配備/実モデル/独立評価は別証拠。正式受入は0/4、0/7、0/16、1/22、A〜G未達を維持。W1a R2、W2 R3/R5/R6、W3 R1/R7/DASD、D2/E13、W4は引継ぎ記録の既存保存成果を再利用。Astera本体変更なし。
+
 ## 実行入口・所有権
 Masterの今回の明示許可: Cursor主担当は利用可能なClaude Opus 5.5（High、既存契約範囲）、Composerをサブエージェントとして必ず実利用する。Composerをどの作業・何人・何回・どのタイミングで使用するかはCursor主担当の判断に全面委任する。固定分担・固定チェーン・別Provider・新規費用・自動PRレビューなし。Lord製品の物理モデル構成は変更しない。
 このブランチは監修の参照資料＋PR115の確認済み実コードからの隔離作業用。PR115/他CHATとの同一ファイル・Host/モデル競合を避ける。Cursorはserver-core README→LOAD_SCOPE→Manifest→Rule #16→Currentを適用し、通常のeditor/shell/testを使用する。CHAT専用#17/Notion/CHAT Host経路を必須にしない。既存Repoの中のowned branch/linked worktreeのみ。新規top-level sibling禁止、実path/common-dir/branch確認。PR115への非強制統合は所有者と最新HEADを照合した上で監修側に引き渡す。既存の安全性拒否・保護・Secret・権限・費用・本番承認を迂回しない。既存認証値は出力/commitしない。

@@ -289,6 +289,69 @@ function acquisitionErrorDiagnostic(error){
   if(typeof m.request_id==="string"&&/^debugai_[a-f0-9-]{36}$/.test(m.request_id))out.request_id=m.request_id;
   return Object.keys(out).length?out:null;
 }
+
+const COLLECTION_POLICY="REGISTERED_KB_OR_INDEPENDENT_GENERAL_V1";
+function collectionContract(message){throw new EvidenceSearchError("EVIDENCE_SEARCH_COLLECTION_CONTRACT",message);}
+function nonempty(value){return typeof value==="string"&&value.trim().length>0;}
+function webLocator(value){try{const u=new URL(value);return ["https:","http:"].includes(u.protocol)&&!u.username&&!u.password;}catch{return false;}}
+function validateCollection(envelope,{requestId,callerId,maximumResults,conditions}){
+  if(envelope?.schema_version!=="astera.evidence-search.result.v1"||envelope.result_mode!=="COLLECT_ONLY"||envelope.status!=="COLLECTION_COMPLETE"||envelope.request_id!==requestId||envelope.caller_id!==callerId)collectionContract("collection response binding mismatch");
+  if(envelope.ai_used!==false||envelope.payment_executed!==false||!Array.isArray(envelope.evidence)||envelope.evidence.length!==0||envelope.quality?.final?.status!=="SOURCE_ASSESSED"||envelope.quality.final.score_bp!==null)collectionContract("collection and legacy contracts must remain separate");
+  const {result_hash,...material}=envelope;
+  if(!boundedHash64(result_hash)||sha256(stableStringify(material))!==result_hash)collectionContract("collection result hash mismatch");
+  const c=envelope.collection,a=c?.assessment;
+  if(c?.decision_authority!=="CALLER_AI"||c.adoption_status!=="ASSESSED"||!["COLLECTED","PARTIAL","NOT_FOUND","RETRIEVAL_FAILED"].includes(c.status)||!Array.isArray(c.candidates)||c.candidate_count!==c.candidates.length||c.maximum_results!==maximumResults||c.candidates.length>maximumResults||typeof c.result_limit_reached!=="boolean"||a?.policy!==COLLECTION_POLICY||a.decision_authority!=="CALLER_AI"||a.semantic_truth_confirmed!==false||!Array.isArray(a.conditions)||!Array.isArray(a.accepted_candidate_ids)||!Array.isArray(a.candidate_decisions))collectionContract("invalid collection structure");
+  const records=new Map(),decisions=new Map(),conditionMap=new Map();
+  for(const item of c.candidates){
+    if(item?.schema_version!=="astera.evidence-candidate.v1"||!nonempty(item.candidate_id)||records.has(item.candidate_id))collectionContract("candidate identity missing or duplicated");
+    records.set(item.candidate_id,item);
+  }
+  const accepted=new Set(a.accepted_candidate_ids);
+  if(accepted.size!==a.accepted_candidate_ids.length||[...accepted].some(id=>!records.has(id)))collectionContract("unbound accepted candidate");
+  for(const row of a.candidate_decisions){
+    if(!records.has(row?.candidate_id)||decisions.has(row.candidate_id)||!Array.isArray(row.reasons)||!row.reasons.every(nonempty)||row.status!==(accepted.has(row.candidate_id)?"ACCEPTED_AS_SOURCE":"REFERENCE_ONLY"))collectionContract("invalid candidate decision binding");
+    decisions.set(row.candidate_id,row);
+  }
+  if(decisions.size!==records.size)collectionContract("candidate decisions incomplete");
+  for(const row of a.conditions){
+    if(!nonempty(row?.condition_id)||conditionMap.has(row.condition_id)||!["CONFLICT","KB_SUPPORTED","MULTIPLE_SOURCE_AGREEMENT","SINGLE_OR_UNVERIFIED","NO_MATCH"].includes(row.status))collectionContract("invalid condition assessment");
+    for(const key of ["supporting_candidate_ids","contradicting_candidate_ids","registered_kb_candidate_ids","general_agreement_candidate_ids"]){
+      if(!Array.isArray(row[key])||row[key].some(id=>!records.has(id)))collectionContract("unbound condition candidate");
+    }
+    if(!Array.isArray(row.independent_pairs)||row.independent_pairs.some(p=>!Array.isArray(p)||p.length!==2||p[0]===p[1]||p.some(id=>!row.general_agreement_candidate_ids.includes(id)||!row.supporting_candidate_ids.includes(id))))collectionContract("invalid agreement witness");
+    conditionMap.set(row.condition_id,row);
+  }
+  const versions=(conditions||[]).filter(x=>x.field==="version"&&x.operator==="EQ"&&x.class!=="OPTIONAL").map(x=>String(x.expected_value).toLowerCase());
+  const official=[];
+  for(const id of accepted){
+    const item=records.get(id),decision=decisions.get(id);
+    if(!nonempty(item.title)||!nonempty(item.excerpt)||!nonempty(item.canonical_record_id)||!webLocator(item.canonical_locator?.url)||item.canonical_locator.replayable!==true||!boundedHash64(item.content_hash)||item.cost?.class!=="FREE"||versions.some(v=>String(item.version||"").toLowerCase()!==v))collectionContract("accepted source lacks original, identity, free cost or requested edition");
+    const kb=decision.reasons.includes("REGISTERED_PUBLIC_KB")&&nonempty(item.registered_kb_source?.target_id)&&webLocator(item.registered_kb_source?.official_url);
+    const agreement=decision.reasons.filter(x=>x.startsWith("INDEPENDENT_GENERAL_AGREEMENT:")).map(x=>x.slice("INDEPENDENT_GENERAL_AGREEMENT:".length));
+    const witnesses=agreement.flatMap(cid=>{
+      const row=conditionMap.get(cid);
+      if(!row||row.status==="CONFLICT"||row.contradicting_candidate_ids.length||!row.general_agreement_candidate_ids.includes(id)||item.source_class!=="FREE_GENERAL_WEB"||item.retrieval_trace?.fetched_actual_page!==true)collectionContract("general source not independently supported");
+      const pairs=row.independent_pairs.filter(p=>p.includes(id)&&p.every(x=>accepted.has(x)));
+      if(!pairs.length)collectionContract("general agreement witness missing");
+      for(const pair of pairs){
+        const peer=records.get(pair.find(x=>x!==id));
+        if(peer.source_class!=="FREE_GENERAL_WEB"||peer.retrieval_trace?.fetched_actual_page!==true||peer.canonical_record_id===item.canonical_record_id||peer.content_hash===item.content_hash||!webLocator(peer.canonical_locator?.url)||new URL(peer.canonical_locator.url).hostname.toLowerCase()===new URL(item.canonical_locator.url).hostname.toLowerCase())collectionContract("duplicate or non-independent source witness");
+      }
+      return pairs.map(p=>({condition_id:cid,candidate_ids:p}));
+    });
+    if(!kb&&!witnesses.length)collectionContract("source adoption reason missing");
+    official.push({...mapEvidence(item),authority:kb?"REGISTERED_PUBLIC_KB":"INDEPENDENT_GENERAL_AGREEMENT",version:item.version??null,revision_id:item.revision_id??null,canonical_record_id:item.canonical_record_id,source_assessment:{policy:COLLECTION_POLICY,candidate_id:id,request_id:requestId,result_hash,reasons:[...decision.reasons],condition_ids:a.conditions.filter(row=>row.status!=="CONFLICT"&&(row.registered_kb_candidate_ids.includes(id)||row.general_agreement_candidate_ids.includes(id))).map(row=>row.condition_id),independent_pairs:witnesses,registered_kb_source:kb?item.registered_kb_source:null}});
+  }
+  const missing=a.conditions.filter(row=>!["KB_SUPPORTED","MULTIPLE_SOURCE_AGREEMENT"].includes(row.status)).map(row=>({condition_id:row.condition_id,status:row.status}));
+  return {official,collection:c,request_id:requestId,result_hash,coverage:envelope.coverage,search_diagnostic:searchDiagnostic(envelope),missing_conditions:missing,evidence_gap:!official.length||c.status!=="COLLECTED"||c.result_limit_reached||missing.length>0||!a.conditions.length};
+}
+// Only a known transport outage permits independent, already-admitted source tools.
+// Authentication, contract, invalid URL, TLS, policy and unknown errors remain failures.
+function isEvidenceSearchUnavailable(error){
+  if(error?.code==="EVIDENCE_SEARCH_TIMEOUT")return true;
+  return ["ECONNREFUSED","ECONNRESET","ETIMEDOUT","EHOSTUNREACH","ENETUNREACH","EAI_AGAIN","UND_ERR_CONNECT_TIMEOUT","UND_ERR_SOCKET"].includes(error?.cause?.code||error?.code);
+}
+
 function createEvidenceSearchAdapter(options={}){
   const baseUrl=options.baseUrl||process.env.DEBUG_AI_EVIDENCE_SEARCH_URL;
   const fetchImpl=options.fetchImpl||globalThis.fetch;
@@ -302,7 +365,7 @@ function createEvidenceSearchAdapter(options={}){
   const endpoint=new URL("/internal/v1/evidence/search",baseUrl).toString();
   const healthEndpoint=new URL("/healthz",baseUrl).toString();
 
-  async function search({query,topics=[],limit=8,conditions,preplanned_queries,identifiers,aliases}){
+  async function searchRequest({query,topics=[],limit=8,conditions,preplanned_queries,identifiers,aliases},collectOnly=false){
     const question=String(query||"").trim();
     if(!question)throw new EvidenceSearchError("QUERY_REQUIRED","query required");
     const validatedIdentifiers=validateBoundedStringArray("identifiers",identifiers);
@@ -316,6 +379,7 @@ function createEvidenceSearchAdapter(options={}){
       context:Array.isArray(topics)&&topics.length?topics.map(String).join("\n"):"DebugAI evidence lookup",
       search:{free_projection:true,free_current:true,free_general_web:true},
       paid_search:{enabled:false},
+      ...(collectOnly?{result_mode:"COLLECT_ONLY"}:{}),
       ...(conditions===undefined?{}:{conditions}),
       ...(preplanned_queries===undefined?{}:{preplanned_queries}),
       ...(validatedIdentifiers===undefined?{}:{identifiers:validatedIdentifiers}),
@@ -331,13 +395,14 @@ function createEvidenceSearchAdapter(options={}){
     const ctl=new AbortController();
     const timer=setTimeout(()=>ctl.abort(),timeoutMs);
     try{
-      const r=await fetchImpl(endpoint,{method:"POST",headers,body,signal:ctl.signal});
+      const r=await fetchImpl(endpoint,{method:"POST",headers,body,signal:ctl.signal,...(collectOnly?{redirect:"error"}:{})});
       const text=await r.text();
       let envelope;
       try{envelope=JSON.parse(text);}catch{throw new EvidenceSearchError("EVIDENCE_SEARCH_ENVELOPE","invalid JSON");}
       if(!r.ok)throw new EvidenceSearchError("EVIDENCE_SEARCH_HTTP",`Evidence Search HTTP ${r.status}`,{status:r.status,code:envelope?.code||null,request_id:requestId});
       if(envelope?.schema_version!=="astera.evidence-search.result.v1")throw new EvidenceSearchError("EVIDENCE_SEARCH_SCHEMA","unexpected Evidence Search schema");
       if(envelope?.ai_used!==false||envelope?.payment_executed!==false)throw new EvidenceSearchError("EVIDENCE_SEARCH_POLICY","Evidence Search violated non-AI/free-only contract");
+      if(collectOnly)return validateCollection(envelope,{requestId,callerId,maximumResults:payload.maximum_results,conditions});
       if(envelope?.status!=="FINAL_VALID"){
         const quality_diagnostic=qualityDiagnostic(envelope);
         const search_diagnostic=searchDiagnostic(envelope);
@@ -367,7 +432,8 @@ function createEvidenceSearchAdapter(options={}){
     }catch(e){if(e?.name==="AbortError")return null;throw e;}finally{clearTimeout(timer);}
   }
 
-  return{endpoint,healthEndpoint,search,health};
+  const search=args=>searchRequest(args,false),collect=args=>searchRequest(args,true);
+  return{endpoint,healthEndpoint,search,collect,health};
 }
 
 module.exports={
@@ -380,5 +446,7 @@ module.exports={
   buildStructuredEvidenceQuery,
   searchDiagnostic,
   classifyDiagnosticKind,
-  qualityDiagnostic
+  qualityDiagnostic,
+  validateCollection,
+  isEvidenceSearchUnavailable
 };

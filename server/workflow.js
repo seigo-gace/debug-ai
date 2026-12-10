@@ -35,10 +35,11 @@ const {createDurableToolEffectHooks,toolResultPath,TOOL_CONTRACT_VERSION}=requir
 const {ROLE_CONTRACT_VERSION}=require("./control/role-contracts.js");
 const {normalizeResearchRoles,executionRouteBindingForProfile,assertExecutionRouteBinding,makeDurableAnalysisInput,loadDurableAnalysisInput,normalizeChatOrigin,normalizeAnalysisInput}=require("./control/durable-workflow-input.js");
 const {makeDurableWorkflowStage,loadDurableWorkflowStage,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding,resolveStructuredRoleCheckpoint,requalifyPinnedGraphReview,assertPinnedGraphBindingRecovery,pinnedGraphReviewWorkItem,graphReviewClaimRecoveryPin}=require("./control/durable-workflow-stage.js");
-const {buildStructuredEvidenceQuery}=require("./adapters/evidence-search.js");
+const {buildStructuredEvidenceQuery,isEvidenceSearchUnavailable}=require("./adapters/evidence-search.js");
 const OFFICIAL_SEARCH_NEUTRAL_POLICY="If payload includes official_search with admitted false, treat it as neutral acquisition metadata only; it is not evidence about the task question. Verified tool observations remain independently evaluable.";
 const OFFICIAL_SEARCH_GAP_MEANING="No admissible external search result. This is not evidence about the question; rely on verified tool observations.";
 function researcherOfficialEvidencePayload({context,officialRecords,evidenceGap,evidenceStatus}){
+  if(context?.official_collection)return {official:evidencePromptView(officialRecords),evidence_gap:evidenceGap,evidence_status:evidenceStatus,evidence_gap_scope:"official_evidence_search",official_collection:{status:context.official_collection.collection.status,decision_authority:"CALLER_AI",missing_conditions:context.official_collection.missing_conditions,condition_assessments:context.official_collection.collection.assessment.conditions,result_limit_reached:context.official_collection.collection.result_limit_reached},official_search_policy:"Adopted source IDs are admissible observations, not a semantic verdict. Use them even if collection is partial. Compare with the complete original request; use independent admitted tools only for missing requirements, and do not repeat acquired originals."};
   if(evidenceGap&&!officialRecords.length)return {official_search:{admitted:false,diagnostic_kind:context?.official_search_diagnostic_kind??null,meaning:OFFICIAL_SEARCH_GAP_MEANING},evidence_gap:true,evidence_gap_scope:"official_evidence_search"};
   return {official:evidencePromptView(officialRecords),evidence_gap:evidenceGap,evidence_status:evidenceStatus,evidence_gap_scope:"official_evidence_search"};
 }
@@ -771,11 +772,21 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   }
   async function getOfficialEvidence({query,runId,rawRequest=null,failure=null}={}){
     const question=String(query||"").trim();
-    if(!evidenceSearch)return{official:[],evidenceGap:false,evidenceStatus:"NOT_CONFIGURED"};
+    const personal=aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
+    if(!evidenceSearch)return{official:[],evidenceGap:personal,evidenceStatus:"NOT_CONFIGURED",...(personal?{diagnosticKind:"NOT_SEARCHED"}:{})};
     const structured=buildStructuredEvidenceQuery({rawRequest,failure,verifiedSources:[]});
     const searchArgs={query:structured.query||question,topics:structured.topics,...(structured.identifiers?{identifiers:structured.identifiers}:{}),...(structured.aliases?{aliases:structured.aliases}:{}),...(structured.conditions?{conditions:structured.conditions}:{})};
-    try{return{official:await evidenceSearch.search(searchArgs),evidenceGap:false,evidenceStatus:"FINAL_VALID"};}
+    try{
+      if(personal&&typeof evidenceSearch.collect==="function"){
+        const collected=await evidenceSearch.collect(searchArgs);
+        // Preserve all candidates, decisions and diagnostics in the existing immutable
+        // research checkpoint; only adopted observations enter the Evidence Registry.
+        return{official:collected.official,evidenceGap:collected.evidence_gap,evidenceStatus:"COLLECTION_COMPLETE",collection:collected};
+      }
+      return{official:await evidenceSearch.search(searchArgs),evidenceGap:false,evidenceStatus:"FINAL_VALID"};
+    }
     catch(e){
+      if(personal&&isEvidenceSearchUnavailable(e))return{official:[],evidenceGap:true,evidenceStatus:"UNAVAILABLE",diagnosticKind:"RETRIEVAL_FAILED"};
       if(e?.code==="EVIDENCE_SEARCH_NOT_FINAL"){
         const quality_diagnostic=e.meta?.quality_diagnostic||null,search_diagnostic=e.meta?.search_diagnostic||null,diagnostic_kind=e.meta?.diagnostic_kind||null;
         runtimeEvidence?.write(runId,"official_search_diagnostic",{status:String(e.meta?.status||"NOT_FINAL"),request_id:e.meta?.request_id||null,...(quality_diagnostic?{quality_diagnostic}:{}),...(search_diagnostic?{search_diagnostic}:{}),...(diagnostic_kind?{diagnostic_kind}:{})});
@@ -1451,7 +1462,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const combined=[[settled[0].value,settled[1].value],settled[2].value,settled[3].value];
       scouts=combined[0];await logProgress(runId,"SCOUTS",StepPhase.DONE);const knownKnowledge=combined[1],evidenceResult=combined[2];
       const scoutJson=scouts.flatMap((out,index)=>out?[roleOutput(out,index===0?"code_scout":"causal_scout")]:[]),scoutToolEvidence=scouts.flatMap(out=>out?toolEvidenceRecords(out):[]),official=evidenceResult.official,evidenceGap=evidenceResult.evidenceGap,evidenceStatus=evidenceResult.evidenceStatus,knowledgeRecords=registerEvidenceList("INTERNAL_KB",knownKnowledge),officialRecords=registerEvidenceList("OFFICIAL_EXTERNAL",official),researchBase=mergeEvidenceIds(localIds,evidenceIds(knowledgeRecords),evidenceIds(officialRecords),scoutToolEvidence.map(x=>x.evidence_id));
-      context={reuse_binding:binding,saved_at:Date.now(),initial_scope:initialScope,repo_snapshot_id:durable?snapshotRepo(targetRepo):null,deterministic_verification:deterministicVerification,deterministic_checks:deterministicChecks,dap_hint:dapHint,local_records:localRecords,local_ids:localIds,query,scout_json:scoutJson,scout_tool_evidence:scoutToolEvidence,scout_tool_audit:{code_scout:scouts[0]?toolAudit(scouts[0]):null,causal_scout:scouts[1]?toolAudit(scouts[1]):null},known_knowledge:knownKnowledge,knowledge_records:knowledgeRecords,official,evidence_gap:evidenceGap,evidence_status:evidenceStatus,...(evidenceResult.diagnosticKind?{official_search_diagnostic_kind:evidenceResult.diagnosticKind}:{}),official_records:officialRecords,research_base:researchBase};
+      context={reuse_binding:binding,saved_at:Date.now(),initial_scope:initialScope,repo_snapshot_id:durable?snapshotRepo(targetRepo):null,deterministic_verification:deterministicVerification,deterministic_checks:deterministicChecks,dap_hint:dapHint,local_records:localRecords,local_ids:localIds,query,scout_json:scoutJson,scout_tool_evidence:scoutToolEvidence,scout_tool_audit:{code_scout:scouts[0]?toolAudit(scouts[0]):null,causal_scout:scouts[1]?toolAudit(scouts[1]):null},known_knowledge:knownKnowledge,knowledge_records:knowledgeRecords,official,evidence_gap:evidenceGap,evidence_status:evidenceStatus,...(evidenceResult.diagnosticKind?{official_search_diagnostic_kind:evidenceResult.diagnosticKind}:{}),official_records:officialRecords,research_base:researchBase,...(evidenceResult.collection?{official_collection:evidenceResult.collection}:{})};
       if(durable)contextStage=await saveStage(runId,"research_context",context,WorkflowStepId.RESEARCHER);
       }
     }
@@ -1511,7 +1522,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       // recovery. New results expose the actual cited records, including EVI
       // initial source and external authority records, not just opaque IDs.
       const citedOutcome=inputRecord?.payload?.execution_profile==="PERSONAL_DEVELOPMENT"&&(!stage||Object.hasOwn(stage.payload,"result_evidence"))?{result_evidence:citedResultEvidence([...scoutJson,researchJson,review?.result], [...localRecords,...knowledgeRecords,...officialRecords], [...scoutToolEvidence,...researchToolEvidence,...(review?.tool_evidence||[])])}:{};
-      const recoveredAuthority=evidenceGap&&researchJson?.research_status==="SUPPORTED"&&canonicalToolEvidence(researchToolEvidence).some(r=>r.tool==="authority.search"&&Array.isArray(r.data)&&r.data.length>0&&researchJson.evidence_refs?.includes(r.evidence_id));
+      const recoveredAuthority=!context.official_collection&&evidenceGap&&researchJson?.research_status==="SUPPORTED"&&canonicalToolEvidence(researchToolEvidence).some(r=>r.tool==="authority.search"&&Array.isArray(r.data)&&r.data.length>0&&researchJson.evidence_refs?.includes(r.evidence_id));
       // Retain any existing immutable result, including prior rejection. A
       // separate public-original boundary is not provider FINAL_VALID or
       // independent semantic acceptance.
