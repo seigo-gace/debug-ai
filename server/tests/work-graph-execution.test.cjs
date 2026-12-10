@@ -149,10 +149,13 @@ test("existing graph prioritizes independent model lanes and deterministic work 
  });
  for(let i=0;i<100&&starts.length<4;i++)await new Promise(r=>setImmediate(r));
  assert.deepEqual(starts,["same-first","other-a","other-b","tool"]);
- releases.get("tool")();
+ releases.get("tool")();releases.get("other-a")();
+ for(let i=0;i<10;i++)await new Promise(r=>setImmediate(r));
+ assert.equal(starts.length,4);
+ releases.get("same-first")();
  for(let i=0;i<100&&starts.length<5;i++)await new Promise(r=>setImmediate(r));
  assert.equal(starts[4],"same-second");
- releases.get("other-a")();
+ releases.get("same-second")();
  for(let i=0;i<100&&starts.length<6;i++)await new Promise(r=>setImmediate(r));
  assert.equal(starts[5],"same-third");
  for(const release of releases.values())release();
@@ -273,6 +276,10 @@ test("same-lane queued work cannot consume the slot needed by an imminent indepe
  for(let i=0;i<100&&starts.length<2;i++)await tick();
  assert.deepEqual(starts,["predecessor","slow"]);assert.equal(release.has("queued"),false);
  release.get("predecessor")();
+ for(let i=0;i<100&&starts.length<3;i++)await tick();
+ assert.deepEqual(starts,["predecessor","slow","successor"]);
+ assert.equal(release.has("queued"),false);
+ release.get("slow")();
  for(let i=0;i<100&&starts.length<4;i++)await tick();
  assert.deepEqual(starts,["predecessor","slow","successor","queued"]);
  for(const r of release.values())r();

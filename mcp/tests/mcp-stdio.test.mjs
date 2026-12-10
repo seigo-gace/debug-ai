@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { once } from 'node:events';
 import { Client } from '@modelcontextprotocol/client';
@@ -50,12 +53,13 @@ async function createHealthServer() {
 
 test('real stdio MCP handshake lists guarded tools and calls health', { timeout: 20000 }, async () => {
   const mock = await createHealthServer();
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'lord-mcp-stdio-'));
   const client = new Client({ name: 'debugai-mcp-regression', version: '1.0.0' });
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: ['bin/debugai-mcp.mjs'],
     cwd: process.cwd(),
-    env: inheritedEnv({ DEBUGAI_URL: mock.url }),
+    env: inheritedEnv({ DEBUGAI_URL: mock.url, DEBUGAI_STATE_FILE: path.join(temp, 'session.json') }),
   });
 
   try {
@@ -122,5 +126,6 @@ test('real stdio MCP handshake lists guarded tools and calls health', { timeout:
   } finally {
     await client.close().catch(() => {});
     await new Promise((resolve) => mock.server.close(resolve));
+    fs.rmSync(temp, { recursive: true, force: true });
   }
 });

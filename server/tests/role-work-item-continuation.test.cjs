@@ -593,3 +593,20 @@ test("R2 repairs only unsupported call nodes while retaining all existing candid
  assert.deepEqual(await invoke(prompt,{previousProgress:progress}),{status:"COMPLETE",result:{...bad,call_path:partial.call_path}});
  for(const invalid of [{...partial,call_path:["a.js:actual"]},{...partial,unknowns:["changed"]}])await assert.rejects(makeScoutContinuationInvoke(async()=>({status:"COMPLETE",result:invalid}),ids,[])(prompt,{previousProgress:progress}),/SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE/);
 });
+
+ test("R7 rejects missing INFERENCE evidence and corrects the same unfinished response before checkpointing",async()=>{
+ const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
+ const ids=["EVI_"+ "1".repeat(24)],claim={type:"INFERENCE",statement:"The requested behavior follows from the supplied source."};
+ let calls=0;const prompt={system:"Review",user:JSON.stringify({registered_evidence_ids:ids})};
+ const ctx={previousProgress:{}};
+ const run=makeReviewerContinuationInvoke(async packet=>{
+   calls++;
+   if(calls===1)return {status:"CONTINUE",progress:{completed_claims:[claim],evidence_refs:[],remaining_work:"Review other paths"}};
+   assert.match(packet.system,/INFERENCE_EVIDENCE_REQUIRED:0/);
+   assert.deepEqual(JSON.parse(packet.user).runtime_rejected_review_data_only.validation_diagnostics,["ROLE_CLAIM_EVIDENCE_INVALID:local_reviewer:INFERENCE_EVIDENCE_REQUIRED:0"]);
+   return {status:"CONTINUE",progress:{completed_claims:[{...claim,evidence_refs:ids}],evidence_refs:ids,remaining_work:"Review other paths"}};
+ },ids,[]);
+ const result=await run(prompt,ctx);assert.equal(calls,2);assert.equal(result.status,"CONTINUE");assert.deepEqual(result.progress.completed_claims,[{...claim,evidence_refs:ids}]);
+ const refused=makeReviewerContinuationInvoke(async()=>({status:"CONTINUE",progress:{completed_claims:[claim],evidence_refs:[],remaining_work:"Review other paths"}}),ids,[]);
+ await assert.rejects(refused(prompt,ctx),/INFERENCE_EVIDENCE_REQUIRED:0/);
+ });

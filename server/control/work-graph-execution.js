@@ -142,19 +142,14 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
         // both are ready. Thereafter resource-aware selection remains shared.
         eligible.sort((a,b)=>Number(Boolean(recoverable(b)))-Number(Boolean(recoverable(a)))||(resourceFor===null?0:downstreamDepth.get(b.task_id)-downstreamDepth.get(a.task_id)));
         while(!fatal&&eligible.length&&active.size<concurrency){
-          // Prefer a free model lane (or deterministic work) over another queued
-          // task for a busy lane. If no alternative is ready, use the free graph
-          // capacity and let the existing physical Gate serialize inference.
+          // Each labelled model already has one physical execution slot.
+          // Leave same-lane work undispatched until the active graph task
+          // settles: otherwise local queuing consumes the request's timeout.
+          // Unlabelled deterministic work remains independently eligible.
           const busy=new Set([...activeResources.values()].filter(v=>v!==null));
           const free=eligible.findIndex(task=>!busy.has(resources.get(task.task_id)));
-          // If another lane may become runnable when an active predecessor
-          // settles, keep capacity for it rather than speculatively queueing
-          // another same-model graph task. No physical slot is reserved.
-          if(free<0&&graph.some(task=>!records.has(task.task_id)&&!active.has(task.task_id)&&
-             !eligible.includes(task)&&!busy.has(resources.get(task.task_id))&&
-             task.depends_on.some(id=>active.has(id))&&
-             task.depends_on.every(id=>records.get(id)?.status==="RESULT"||active.has(id))))break;
-          const [task]=eligible.splice(free<0?0:free,1);
+          if(free<0)break;
+          const [task]=eligible.splice(free,1);
           if(recoverable(task))startRecovery(task);else start(task);
         }
       }catch(error){
