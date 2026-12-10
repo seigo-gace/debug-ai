@@ -26,6 +26,7 @@ function validateChatReceipt(record,origin){
 }
 const {assertRepositoryRevisionGate}=require("./control/repository-revision-gate.js");
 const {repositorySnapshotId}=require("./control/repository-snapshot.js");
+const {resolveRetryConditionContext,finalizeAutonomousExecutionFailure}=require("./control/durable-execution-failure.js");
 
 const RECOVERABLE_JOB_STATUSES=new Set(["QUEUED","RUNNING","RETRY_WAIT","PAUSED"]);
 const TERMINAL_JOB_STATUSES=new Set(["DONE","CANCELLED","BLOCKED","FAILED"]);
@@ -224,5 +225,7 @@ class RunAuthority{
   inspectDurableRuns(){const recoverable=[],terminal=[],incompatible=[];for(const runId of this.listRunIds()){try{const loaded=this.loadDurable(runId),status=loaded.state.job_status;if(loaded.manifest.cancellation!==null||status==="CANCELLED")terminal.push({run_id:runId,reason:"CANCELLED",...loaded});else if(RECOVERABLE_JOB_STATUSES.has(status))recoverable.push({run_id:runId,...loaded});else if(TERMINAL_JOB_STATUSES.has(status))terminal.push({run_id:runId,reason:status,...loaded});else incompatible.push({run_id:runId,error:`JOB_STATUS_INCOMPATIBLE:${status}`});}catch(error){incompatible.push({run_id:runId,error:String(error?.code||error?.message||error)});}}return{recoverable,terminal,incompatible};}
   async bumpDurableEpoch({runId,manifestPatch={},runStatePatch={},expectedGeneration=null}={}){const protocol=this._requireDurable();const {state,manifest}=this.loadDurable(runId);if(expectedGeneration!==null&&state.generation!==expectedGeneration)throw new Error("DURABLE_GENERATION_CONFLICT");const nextManifest=evolveManifest(manifest,manifestPatch);const committed=await protocol.bumpEpoch({runId:state.run_id,expectedGeneration:state.generation,expectedEpoch:state.execution_epoch,manifest:nextManifest,runStatePatch});return{state:committed.state,manifest:nextManifest,commit:committed};}
   async claimRecoverableRun(runId,{claimedAt=Date.now()}={}){const {state,manifest}=this.loadDurable(runId);if(manifest.cancellation!==null||state.job_status==="CANCELLED")throw new Error("RUN_CANCELLED");if(!RECOVERABLE_JOB_STATUSES.has(state.job_status))throw new Error(`RUN_NOT_RECOVERABLE:${state.job_status}`);return this.bumpDurableEpoch({runId,manifestPatch:{job:{status:"RUNNING"},policy_refs:{startup_recovery_claimed_at:claimedAt,startup_recovery_from_epoch:state.execution_epoch}},runStatePatch:{job_status:"RUNNING"}});}
+  resolveExecutionRetryContext(runId,error,{readDurableAnalysisInput=null}={}){const {manifest}=this.loadDurable(runId);return resolveRetryConditionContext({authority:this,runId,manifest,error,readDurableAnalysisInput});}
+  finalizeExecutionFailureRecord({failure,priorFailure=null,error=null,isWorkItemPending=false,runId=null,retryContext=null}){const context=retryContext||(runId&&error?this.resolveExecutionRetryContext(runId,error):{});return finalizeAutonomousExecutionFailure({failure,priorFailure,error,isWorkItemPending,retryContext:context});}
 }
 module.exports={RunAuthority,CHAT_ORIGIN_RECEIPT_SCHEMA,chatOriginReceiptPath,RECOVERABLE_JOB_STATUSES,TERMINAL_JOB_STATUSES,GC_PLAN_SCHEMA,gcPlanPath,normalizeRepositorySnapshotId,tryRepositorySnapshotId};
