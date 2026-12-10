@@ -32,3 +32,12 @@ test("Scout refuses tampered admitted registered source before model inference",
   await assert.rejects(invoke({...p,user:JSON.stringify(packet)},{previousProgress:{}}),/SCOUT_RECOVERY_EVIDENCE_NOT_ADMITTED/);
   assert.equal(calls,0);
 });
+
+test("Scout refuses tampered admitted top-level tool receipt before model inference",async()=>{
+  const r=receipt(),tampered=structuredClone(r);tampered.data.content="forged";
+  let calls=0;const p=prompt([]),packet=JSON.parse(p.user);
+  packet.registered_evidence=[tampered];
+  const invoke=makeScoutContinuationInvoke(async()=>{calls++;throw Error("must not infer");},[r.evidence_id]);
+  await assert.rejects(invoke({...p,user:JSON.stringify(packet)},{previousProgress:{}}),/TOOL_RESULT_HASH_MISMATCH/);
+  assert.equal(calls,0);
+});

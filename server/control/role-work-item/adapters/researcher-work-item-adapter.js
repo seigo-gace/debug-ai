@@ -59,6 +59,8 @@ function recoveryScope(prompt,ids){
   }
   for(const record of packet.registered_evidence||[]){
     if(!ids.includes(record?.evidence_id))throw new ContinuationError("RESEARCH_RECOVERY_EVIDENCE_NOT_ADMITTED");
+    if(record?.status==="OK")assertToolResultIntegrity(record);
+    if(observed.has(record.evidence_id)&&record?.status==="OK"&&hash(observed.get(record.evidence_id))!==hash(record))throw new ContinuationError("RESEARCH_RECOVERY_EVIDENCE_CONFLICT");
     add("registered_evidence",record);
   }
   // Preserve the identity of retrieved primary sources separately from their

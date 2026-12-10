@@ -58,6 +58,8 @@ function scoutRecoveryInput(prompt,ids,projectLocators=false){
     // The registered evidence view is not authority by itself. Admit every
     // referenced ID before allowing its contents into a recovery model page.
     if(!ids.includes(r?.evidence_id))throw new ContinuationError("SCOUT_RECOVERY_EVIDENCE_NOT_ADMITTED");
+    if(r?.status==="OK")assertToolResultIntegrity(r);
+    if(known.has(r.evidence_id)&&r?.status==="OK"&&digest(known.get(r.evidence_id))!==digest(r))throw new ContinuationError("SCOUT_RECOVERY_EVIDENCE_CONFLICT");
     add("registered_evidence",r);
   }
   if(Array.isArray(evidence))for(const r of evidence)add("original_evidence",r);
