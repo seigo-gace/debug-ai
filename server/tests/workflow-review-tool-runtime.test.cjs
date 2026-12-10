@@ -136,3 +136,22 @@ test("review coverage admits verified upstream Tool evidence without misclassify
  assert.equal(coverage.complete,true);assert.deepEqual(coverage.unknown_evidence_ids,[]);
  assert.throws(()=>assessReviewerEvidenceCoverage({verdict:"PASS",claims},[scope,{...tool,evidence_id:"TRE_"+"0".repeat(24)}]),/TOOL_RESULT_EVIDENCE_ID_MISMATCH/);
 });
+test("green candidate rejection requires an exact requirement and current source comparison",async t=>{
+ const f=fixture();t.after(f.cleanup);
+ const {graphCandidateReviewEvidence}=require("../workflow.js");
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const {assessReviewerEvidenceCoverage}=require("../control/role-output-validator.js");
+ const {createReadOnlyToolRuntime}=require("../control/read-only-tool-runtime.js");
+ const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+ const source=await runtime.execute({role:"code_scout",selectedSkillIds:["source-call-path-trace"],tool:"source.read",arguments:{path:"a.js"}});
+ assert.equal(source.status,"OK");
+ const check={kind:"deterministic_sandbox_check",name:"test",check_type:"UNIT",command:"npm test",status:"PASS",configured:true,executed:true,exit_code:0,timed_out:false,patch_candidate_id:"p",patch_candidate_hash:"h"};
+ const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"isolated_candidate_change",value:{candidate_id:"p",candidate_hash:"h",operations:[{type:"create",path:"b.js",content:"module.exports=42;"}]}},check]);
+ const g=graphCandidateReviewEvidence({request:"Export 43",paths:["b.js"],receipt:{candidate_id:"p",candidate_hash:"h",files:["b.js"],verification:{status:"FINAL_VALID",checks:[check]}},records,inventory:{checks:[{name:"test",configured:true,command:"npm test"}]}});
+ const change=g.records.find(r=>r.payload.kind==="isolated_candidate_change");
+ const make=(quote,ref=change.evidence_id)=>({verdict:"FAIL",decision:"BLOCKED",claims:[{type:"INFERENCE",statement:"The exact source differs from the required contract.",evidence_refs:[...new Set([...g.records.map(r=>r.evidence_id),ref])],comparison:{condition:"export",expected:"43",observed:"42",requirement_quote:"Export 43",source_quote:quote,source_ref:ref}}]});
+ assert.equal(assessReviewerEvidenceCoverage(make("module.exports=42;"),g.records).complete,true);
+ assert.equal(assessReviewerEvidenceCoverage(make("module.exports=99;"),g.records).complete,false);
+ assert.equal(assessReviewerEvidenceCoverage(make("ORIGINAL_SOURCE",source.evidence_id),g.records,[source.evidence_id],[source]).complete,true);
+ assert.equal(assessReviewerEvidenceCoverage(make("ORIGINAL_SOURCE",source.evidence_id),g.records,[source.evidence_id],[]).complete,false);
+});
