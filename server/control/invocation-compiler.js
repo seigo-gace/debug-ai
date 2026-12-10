@@ -123,7 +123,8 @@ function workItemResponseFormat({progress={type:"object",additionalProperties:tr
   return {type:"json_object",schema:{oneOf:[
     variant(STATUS.CONTINUE,"progress",progress),
     variant(STATUS.COMPLETE,"result",result),
-    variant(STATUS.BLOCKED,"reason",{type:"string"})
+    // Keep in sync with WORK_ITEM_RESPONSE_BOUNDS.blocked_reason in command-model-gate.js
+    variant(STATUS.BLOCKED,"reason",{type:"string",maxLength:512})
   ]}};
 }
 const WORK_ITEM_PROTOCOL='TOP_LEVEL_PROTOCOL=Return exactly one JSON object in one of these forms: {"status":"CONTINUE","progress":{...}}, {"status":"COMPLETE","result":{...}}, or {"status":"BLOCKED","reason":"..."}. The ellipses describe objects, not literal output. COMPLETE requires the entire canonical role output under result, never at the top level. CONTINUE requires the assigned progress contract. BLOCKED requires a specific reason. Never report COMPLETE merely because an answer was generated.';

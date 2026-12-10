@@ -432,9 +432,10 @@ test("personal reviewer grammar binds only admitted evidence in direct and conti
   assert.deepEqual(claim.properties.counter_evidence_refs.items.enum,ids);
  }
  for(const variant of variants[1].properties.result.anyOf){
-  assert.deepEqual(variant.properties.claims,continued);
+  assert.deepEqual(variant.properties.claims.items,continued.items);
+  assert.equal(variant.properties.claims.maxItems,32);
   const original=final.anyOf.find(v=>v.properties.verdict.enum.includes(variant.properties.verdict.enum[0]));
-  assert.deepEqual(variant,{...original,additionalProperties:true,properties:{...original.properties,claims:continued}});
+  assert.deepEqual(variant,{...original,additionalProperties:true,properties:{...original.properties,claims:{...continued,maxItems:32}}});
  }
  for(const variant of personalReviewerResponseFormat(true,true,[]).schema.anyOf)assert.equal(variant.properties.claims.items.properties.evidence_refs.maxItems,0);
  for(const variant of personalReviewerResponseFormat(true).schema.anyOf)assert.equal(variant.properties.claims.items.properties.evidence_refs.items.enum,undefined);

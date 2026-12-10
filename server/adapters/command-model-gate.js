@@ -7,6 +7,112 @@ const {performance}=require("node:perf_hooks");
 const {createHash}=require("node:crypto");
 const {readInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,readGateErrorDiagnostics}=require("./chat-model-gate.js");
 const {WORK_ITEM_ENVELOPE,SCOUT_ACQUIRE_ENVELOPE,workItemResponseFormat}=require("../control/invocation-compiler.js");
+const {workItemStepMaxTokens}=require("../control/role-runtime-budgets.js");
+// Character/item limits for work-item JSON. Evidence: r4-97a1ca7 successful
+// researcher completions 116–243 tokens; discarded runaway 4096 tokens.
+// Durable work-item answers max 860 chars (n=41); remaining_work max 40 chars.
+// maxItems is already used in local grammar (researcher acquisition); maxLength
+// is included in emitted schema and enforced again after decode because grammar
+// support for maxLength is not qualified in-repo.
+const WORK_ITEM_RESPONSE_BOUNDS=Object.freeze({
+  blocked_reason:512,
+  remaining_work:512,
+  researcher_answer:2400,
+  researcher_contradictions:8,
+  researcher_contradiction_item:512,
+  researcher_bound_version:128,
+  reviewer_statement:2000,
+  reviewer_falsification:512,
+  reviewer_comparison_field:1024,
+  reviewer_claims_per_step:4,
+  reviewer_claims_complete:32,
+  scout_path_item:512,
+  scout_path_entries:64,
+  scout_claims_per_step:8,
+  progress_evidence_refs:32,
+});
+function boundedString(maxLength){return {type:"string",maxLength};}
+function boundedStringList(maxItems,maxItemLength){return {type:"array",items:boundedString(maxItemLength),maxItems};}
+function resolveWorkItemStepRole(options={}){
+  if(typeof options.workItemRole==="string"&&options.workItemRole.trim())return options.workItemRole.trim();
+  if(options.researchSourceTarget!==undefined)return "researcher";
+  if(options.scoutWorkItem===true)return "code_scout";
+  if(options.reviewEvidenceIds!==undefined)return "local_reviewer";
+  return "diagnoser";
+}
+function resolveWorkItemStepKind(options={}){
+  return options.workItemStepKind==="synthesis"||options.reviewSynthesis===true?"synthesis":"step";
+}
+function assertWithinMaxLength(value,maxLength,label){
+  if(typeof value==="string"&&value.length>maxLength)reject("COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE",{field:label,maxLength,actual:value.length});
+}
+function assertWithinMaxItems(value,maxItems,label){
+  if(Array.isArray(value)&&value.length>maxItems)reject("COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE",{field:label,maxItems,actual:value.length});
+}
+function validateResearcherResultShape(result,{strictQuotes=false}={}){
+  if(!result||typeof result!=="object"||Array.isArray(result))reject("COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE",{field:"researcher.result"});
+  assertWithinMaxLength(result.answer,WORK_ITEM_RESPONSE_BOUNDS.researcher_answer,"researcher.answer");
+  if(result.bound_version!==null&&result.bound_version!==undefined)assertWithinMaxLength(result.bound_version,WORK_ITEM_RESPONSE_BOUNDS.researcher_bound_version,"researcher.bound_version");
+  if(result.contradictions!==undefined){
+    assertWithinMaxItems(result.contradictions,WORK_ITEM_RESPONSE_BOUNDS.researcher_contradictions,"researcher.contradictions");
+    for(const item of result.contradictions)assertWithinMaxLength(item,WORK_ITEM_RESPONSE_BOUNDS.researcher_contradiction_item,"researcher.contradictions[]");
+  }
+  if(strictQuotes&&result.source_quote_lines)assertWithinMaxItems(result.source_quote_lines,WORK_ITEM_RESPONSE_BOUNDS.researcher_contradictions,"researcher.source_quote_lines");
+}
+function validateReviewerClaim(claim){
+  if(!claim||typeof claim!=="object")reject("COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE",{field:"reviewer.claim"});
+  assertWithinMaxLength(claim.statement,WORK_ITEM_RESPONSE_BOUNDS.reviewer_statement,"reviewer.claim.statement");
+  assertWithinMaxLength(claim.falsification_condition,WORK_ITEM_RESPONSE_BOUNDS.reviewer_falsification,"reviewer.claim.falsification_condition");
+  const cmp=claim.comparison;
+  if(cmp&&typeof cmp==="object"){
+    for(const key of ["condition","expected","observed","requirement_quote","source_quote","source_ref"])
+      assertWithinMaxLength(cmp[key],WORK_ITEM_RESPONSE_BOUNDS.reviewer_comparison_field,`reviewer.claim.comparison.${key}`);
+  }
+}
+function validateReviewerVerdictShape(result,{maxClaims}={}){
+  if(!result||typeof result!=="object"||Array.isArray(result))reject("COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE",{field:"reviewer.result"});
+  assertWithinMaxItems(result.claims,maxClaims,"reviewer.claims");
+  for(const claim of result.claims||[])validateReviewerClaim(claim);
+}
+function validateScoutResultShape(result,{maxClaims}={}){
+  if(!result||typeof result!=="object"||Array.isArray(result))reject("COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE",{field:"scout.result"});
+  for(const key of ["relevant_files","call_path","excluded_files","unknowns"]){
+    assertWithinMaxItems(result[key],WORK_ITEM_RESPONSE_BOUNDS.scout_path_entries,`scout.${key}`);
+    for(const item of result[key]||[])assertWithinMaxLength(item,WORK_ITEM_RESPONSE_BOUNDS.scout_path_item,`scout.${key}[]`);
+  }
+  const mismatch=result.contract_mismatch;
+  if(mismatch&&typeof mismatch==="object"){
+    for(const key of ["file","expected","observed"])assertWithinMaxLength(mismatch[key],WORK_ITEM_RESPONSE_BOUNDS.scout_path_item,`scout.contract_mismatch.${key}`);
+  }
+  assertWithinMaxItems(result.claims,maxClaims,"scout.claims");
+}
+function validateWorkItemEnvelopeBounds(value,options={}){
+  if(!value||typeof value!=="object"||Array.isArray(value))reject("COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE",{field:"envelope"});
+  const status=value.status;
+  if(status==="BLOCKED"){assertWithinMaxLength(value.reason,WORK_ITEM_RESPONSE_BOUNDS.blocked_reason,"blocked.reason");return;}
+  if(status==="CONTINUE"){
+    const progress=value.progress;
+    if(!progress||typeof progress!=="object"||Array.isArray(progress))reject("COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE",{field:"progress"});
+    assertWithinMaxLength(progress.remaining_work,WORK_ITEM_RESPONSE_BOUNDS.remaining_work,"progress.remaining_work");
+    if(Array.isArray(progress.evidence_refs))assertWithinMaxItems(progress.evidence_refs,WORK_ITEM_RESPONSE_BOUNDS.progress_evidence_refs,"progress.evidence_refs");
+    if(options.researchSourceTarget!==undefined||progress.completed_result){
+      validateResearcherResultShape(progress.completed_result??value.completed_result,{strictQuotes:options.researchQuoteLineIndices!==undefined});
+    }
+    if(progress.completed_claims){
+      assertWithinMaxItems(progress.completed_claims,WORK_ITEM_RESPONSE_BOUNDS.reviewer_claims_per_step,"reviewer.completed_claims");
+      for(const claim of progress.completed_claims)validateReviewerClaim(claim);
+    }
+    if(progress.completed_result&&options.scoutWorkItem===true)validateScoutResultShape(progress.completed_result,{maxClaims:WORK_ITEM_RESPONSE_BOUNDS.scout_claims_per_step});
+    return;
+  }
+  if(status==="COMPLETE"){
+    const result=value.result;
+    if(options.reviewEvidenceIds!==undefined)validateReviewerVerdictShape(result,{maxClaims:WORK_ITEM_RESPONSE_BOUNDS.reviewer_claims_complete});
+    else if(options.scoutWorkItem===true)validateScoutResultShape(result,{maxClaims:WORK_ITEM_RESPONSE_BOUNDS.scout_claims_per_step});
+    else if(options.researchSourceTarget!==undefined||result?.research_status)validateResearcherResultShape(result,{strictQuotes:options.researchQuoteLineIndices!==undefined});
+    return;
+  }
+}
 const {PERSONAL_MODEL_IDS,PERSONAL_MODEL_PORTS,PERSONAL_PLANNER,isPersonalModel}=require("../roles.js");
 const {PERSONAL_PLAN_ENVELOPE,PERSONAL_PLANNING_SELECTION_ENVELOPE,PERSONAL_DESIGN_DELIVERABLE_ENVELOPE,PERSONAL_PLAN_DELIVERABLE_ENVELOPE,planningDeliverableResponseFormat,personalPlanResponseFormat,planningSelectionResponseFormat}=require("../command-module/index.js");
 const PERSONAL_FINAL_CODE_SCOUT="PERSONAL_FINAL_CODE_SCOUT_V1",PERSONAL_CODE_SCOUT="PERSONAL_CODE_SCOUT_V1";
@@ -34,12 +140,15 @@ function researcherAcquisitionResponseFormat(){
 // turn a verification receipt into semantic support. The model may reject it,
 // report insufficiency, continue with findings, or block; runtime still checks.
 function researcherSourceWorkItemResponseFormat(target,quoteLineIndices){
- const str={type:"string"},strings={type:"array",items:str},refs=(min,max)=>({type:"array",items:{type:"string",enum:[target]},minItems:min,maxItems:max});
- const result=(statuses,evidence,rejected,positive=false)=>{const properties={research_status:{type:"string",enum:statuses},answer:str,evidence_refs:evidence,rejected_source_refs:rejected,contradictions:strings,bound_version:{anyOf:[str,{type:"null"}]}};if(quoteLineIndices!==undefined)properties.source_quote_lines={type:"array",items:positive?{type:"string",enum:quoteLineIndices.map(n=>"L"+n)}:str,minItems:positive?1:0,maxItems:positive?quoteLineIndices.length:0};return {type:"object",properties,required:Object.keys(properties),additionalProperties:false};};
+ const answer=boundedString(WORK_ITEM_RESPONSE_BOUNDS.researcher_answer);
+ const contradictions=boundedStringList(WORK_ITEM_RESPONSE_BOUNDS.researcher_contradictions,WORK_ITEM_RESPONSE_BOUNDS.researcher_contradiction_item);
+ const boundVersion={anyOf:[boundedString(WORK_ITEM_RESPONSE_BOUNDS.researcher_bound_version),{type:"null"}]};
+ const refs=(min,max)=>({type:"array",items:{type:"string",enum:[target]},minItems:min,maxItems:max});
+ const result=(statuses,evidence,rejected,positive=false)=>{const properties={research_status:{type:"string",enum:statuses},answer,evidence_refs:evidence,rejected_source_refs:rejected,contradictions,bound_version:boundVersion};if(quoteLineIndices!==undefined)properties.source_quote_lines={type:"array",items:positive?{type:"string",enum:quoteLineIndices.map(n=>"L"+n)}:boundedString(WORK_ITEM_RESPONSE_BOUNDS.researcher_contradiction_item),minItems:positive?1:0,maxItems:positive?quoteLineIndices.length:0};return {type:"object",properties,required:Object.keys(properties),additionalProperties:false};};
  const decided=["SUPPORTED","CONTRADICTORY_EVIDENCE"],insufficient=["INSUFFICIENT_EVIDENCE"];
  const variants=[...(quoteLineIndices===undefined||quoteLineIndices.length?[result(decided,refs(1,1),refs(0,0),true)]:[]),result(decided,refs(0,0),refs(1,1)),result(insufficient,refs(0,1),refs(0,0)),result(insufficient,refs(0,0),refs(1,1))];
  const partial={anyOf:[...variants,result(decided,refs(0,0),refs(0,0))]};
- return workItemResponseFormat({result:{anyOf:variants},progress:{type:"object",properties:{completed_result:partial,evidence_refs:refs(0,1),remaining_work:str},required:["completed_result","evidence_refs","remaining_work"],additionalProperties:false}});
+ return workItemResponseFormat({result:{anyOf:variants},progress:{type:"object",properties:{completed_result:partial,evidence_refs:refs(0,1),remaining_work:boundedString(WORK_ITEM_RESPONSE_BOUNDS.remaining_work)},required:["completed_result","evidence_refs","remaining_work"],additionalProperties:false}});
 }
 function reviewerResultVariants(positiveAllowed=true,evidenceIds=null,additionalProperties=false,negativeAllowed=true,sourceScope=false){
  const str={type:"string"},strings=evidenceIds===null?{type:"array",items:str}:evidenceIds.length?{type:"array",items:{type:"string",enum:[...new Set(evidenceIds)]}}:{type:"array",items:str,maxItems:0};
@@ -74,26 +183,35 @@ function personalReviewerResponseFormat(finalOnly=false,positiveAllowed=true,evi
 // Match the existing claim contract at generation time for the continued
 // Reviewer. Inference is not execution evidence, and an unknown remains legal.
 // Never invent an evidence ID, auto-fill a citation, or qualify a verdict here.
+function reviewerWorkItemClaimItem(evidenceIds,sourceScope=false){
+ const refs=evidenceIds===null?{type:"array",items:boundedString(64)}:evidenceIds.length?{type:"array",items:{type:"string",enum:[...new Set(evidenceIds)]}}:{type:"array",items:boundedString(64),maxItems:0};
+ const cmpField=boundedString(WORK_ITEM_RESPONSE_BOUNDS.reviewer_comparison_field);
+ const comparison={type:"object",properties:{condition:cmpField,expected:cmpField,observed:cmpField,requirement_quote:cmpField,source_quote:cmpField,source_ref:cmpField},required:["condition","expected","observed","requirement_quote","source_quote","source_ref"],additionalProperties:false};
+ const base={type:"object",properties:{type:{type:"string",enum:sourceScope?["INFERENCE","HYPOTHESIS","UNKNOWN","REJECTED"]:["FACT","INFERENCE","HYPOTHESIS","UNKNOWN","REJECTED"]},statement:boundedString(WORK_ITEM_RESPONSE_BOUNDS.reviewer_statement),evidence_refs:refs,counter_evidence_refs:refs,falsification_condition:boundedString(WORK_ITEM_RESPONSE_BOUNDS.reviewer_falsification),comparison},required:["type","statement"],additionalProperties:true};
+ const refMin=(field)=>evidenceIds?.length?{...refs,minItems:1}:refs;
+ return {anyOf:[
+   ...(evidenceIds==null||evidenceIds.length?[{...base,properties:{...base.properties,type:{type:"string",enum:sourceScope?["INFERENCE"]:["FACT","INFERENCE"]},evidence_refs:refMin("evidence_refs")},required:[...base.required,"evidence_refs"]},{...base,properties:{...base.properties,type:{type:"string",enum:["REJECTED"]},counter_evidence_refs:refMin("counter_evidence_refs")},required:[...base.required,"counter_evidence_refs"]}]:[]),
+   {...base,properties:{...base.properties,type:{type:"string",enum:["HYPOTHESIS"]},falsification_condition:{type:"string",minLength:1,maxLength:WORK_ITEM_RESPONSE_BOUNDS.reviewer_falsification}},required:[...base.required,"falsification_condition"]},
+   {...base,properties:{...base.properties,type:{type:"string",enum:["UNKNOWN"]}}}
+ ]};
+}
 function reviewerWorkItemResponseFormat(evidenceIds,positiveAllowed=true,negativeAllowed=true,sourceScope=false){
  const variants=reviewerResultVariants(positiveAllowed,evidenceIds,true,negativeAllowed,sourceScope);
- const base=variants[0].properties.claims,item=base.items,refs=item.properties.evidence_refs;
- const typed=(types,requiredField=null,fieldSchema=null)=>({...item,properties:{...item.properties,type:{type:"string",enum:types},...(requiredField?{[requiredField]:fieldSchema}:{})},required:[...item.required,...(requiredField?[requiredField]:[])]});
- const admitted=evidenceIds==null||evidenceIds.length>0;
- const claims={...base,items:{anyOf:[
-   ...(admitted?[typed(sourceScope?["INFERENCE"]:["FACT","INFERENCE"],"evidence_refs",{...refs,minItems:1}),typed(["REJECTED"],"counter_evidence_refs",{...item.properties.counter_evidence_refs,minItems:1})]:[]),
-   typed(["HYPOTHESIS"],"falsification_condition",{type:"string",minLength:1}),
-   typed(["UNKNOWN"])
- ]}};
- const results=variants.map(v=>({...v,properties:{...v.properties,claims}}));
- return workItemResponseFormat({result:{anyOf:results},progress:{type:"object",properties:{completed_claims:claims,evidence_refs:refs,remaining_work:{type:"string"}},required:["completed_claims","evidence_refs","remaining_work"],additionalProperties:true}});
+ const refs=variants[0].properties.claims.items.properties.evidence_refs;
+ const stepClaims={type:"array",maxItems:WORK_ITEM_RESPONSE_BOUNDS.reviewer_claims_per_step,items:reviewerWorkItemClaimItem(evidenceIds,sourceScope)};
+ const finalClaims={type:"array",maxItems:WORK_ITEM_RESPONSE_BOUNDS.reviewer_claims_complete,items:reviewerWorkItemClaimItem(evidenceIds,sourceScope)};
+ const results=variants.map(v=>({...v,properties:{...v.properties,claims:finalClaims}}));
+ return workItemResponseFormat({result:{anyOf:results},progress:{type:"object",properties:{completed_claims:stepClaims,evidence_refs:refs,remaining_work:boundedString(WORK_ITEM_RESPONSE_BOUNDS.remaining_work)},required:["completed_claims","evidence_refs","remaining_work"],additionalProperties:true}});
 }
-function personalFinalCodeScoutResponseFormat(){
- const str={type:"string"},strings={type:"array",items:str};
- return {type:"json_object",schema:{type:"object",properties:{relevant_files:strings,call_path:strings,excluded_files:strings,unknowns:strings,contract_mismatch:{anyOf:[{type:"null"},{type:"object",properties:{file:str,expected:str,observed:str},required:["file","expected","observed"],additionalProperties:false}]},claims:{type:"array",items:{type:"object",additionalProperties:true}}},required:["relevant_files","call_path","excluded_files","unknowns","contract_mismatch"],additionalProperties:false}};
+function personalFinalCodeScoutResponseFormat({workItemBounds=false}={}){
+ const pathStrings=workItemBounds?boundedStringList(WORK_ITEM_RESPONSE_BOUNDS.scout_path_entries,WORK_ITEM_RESPONSE_BOUNDS.scout_path_item):{type:"array",items:{type:"string"}};
+ const pathField=workItemBounds?boundedString(WORK_ITEM_RESPONSE_BOUNDS.scout_path_item):{type:"string"};
+ const claims=workItemBounds?{type:"array",maxItems:WORK_ITEM_RESPONSE_BOUNDS.scout_claims_per_step,items:{type:"object",additionalProperties:true}}:{type:"array",items:{type:"object",additionalProperties:true}};
+ return {type:"json_object",schema:{type:"object",properties:{relevant_files:pathStrings,call_path:pathStrings,excluded_files:pathStrings,unknowns:pathStrings,contract_mismatch:{anyOf:[{type:"null"},{type:"object",properties:{file:pathField,expected:pathField,observed:pathField},required:["file","expected","observed"],additionalProperties:false}]},claims},required:["relevant_files","call_path","excluded_files","unknowns","contract_mismatch"],additionalProperties:false}};
 }
 function scoutWorkItemResponseFormat(pageFinal=false){
- const result=personalFinalCodeScoutResponseFormat().schema;
- const format=workItemResponseFormat({result,progress:{type:"object",properties:{completed_result:result,evidence_refs:{type:"array",items:{type:"string"}},remaining_work:{type:"string"}},required:["completed_result","evidence_refs","remaining_work"],additionalProperties:false}});
+ const result=personalFinalCodeScoutResponseFormat({workItemBounds:true}).schema;
+ const format=workItemResponseFormat({result,progress:{type:"object",properties:{completed_result:result,evidence_refs:{type:"array",maxItems:WORK_ITEM_RESPONSE_BOUNDS.progress_evidence_refs,items:boundedString(64)},remaining_work:boundedString(WORK_ITEM_RESPONSE_BOUNDS.remaining_work)},required:["completed_result","evidence_refs","remaining_work"],additionalProperties:false}});
  if(pageFinal)format.schema.oneOf=format.schema.oneOf.filter(v=>v.properties.status.enum[0]!=="CONTINUE");
  return format;
 }
@@ -210,6 +328,13 @@ function number(value){return typeof value==="number"&&Number.isFinite(value)&&v
 async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transport,timeoutMs,externalQualification,queueWaitMs=0,gateAdmissionBudgetMs=0}){
   validateRequest(model,spec,options,externalQualification);
   const {system,user,maxTokens,signal}=options,started=performance.now();
+  let dispatchMaxTokens=maxTokens;
+  if(options.outputEnvelope===WORK_ITEM_ENVELOPE&&maxTokens===spec.max_output_tokens){
+    const stepRole=resolveWorkItemStepRole(options);
+    const stepKind=resolveWorkItemStepKind(options);
+    try{dispatchMaxTokens=Math.min(maxTokens,workItemStepMaxTokens(stepRole,stepKind));}
+    catch{dispatchMaxTokens=Math.min(maxTokens,workItemStepMaxTokens("diagnoser",stepKind));}
+  }
   let {deadlineAt}=options;
   if(!Number.isSafeInteger(gateAdmissionBudgetMs)||gateAdmissionBudgetMs<0||(gateAdmissionBudgetMs>0&&(!isPersonalModel(model)||options.dataClass!=="LOCAL_ONLY")))reject("COMMAND_GATE_ADMISSION_BUDGET_INVALID");
   let extraAdmission=gateAdmissionBudgetMs,attemptTimeoutSignal=null,confirmedGateWaitMs=0;
@@ -226,7 +351,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     const identity=await boundedJson(identityResponse,16384);
     if(identity?.object!=="list"||!Array.isArray(identity.data)||identity.data.length!==1||identity.data[0]?.object!=="model"||identity.data[0]?.id!==spec.model_id)reject("COMMAND_GATE_IDENTITY_MISMATCH");
     if(abort.aborted||Date.now()>=deadlineAt)reject(signal?.aborted?"COMMAND_CANCELLED":"COMMAND_DEADLINE_EXPIRED");
-    const body={model:spec.model_id,messages:[{role:"system",content:system},{role:"user",content:user}],max_tokens:maxTokens,temperature:0,stream:false,response_format:options.outputEnvelope===WORK_ITEM_ENVELOPE?(options.researchSourceTarget!==undefined?researcherSourceWorkItemResponseFormat(options.researchSourceTarget,options.researchQuoteLineIndices):options.scoutWorkItem===true?scoutWorkItemResponseFormat(options.scoutPageFinal===true):options.reviewEvidenceIds===undefined?workItemResponseFormat():reviewerWorkItemResponseFormat(options.reviewEvidenceIds,options.reviewPositiveAllowed!==false,options.reviewNegativeAllowed!==false,(options.reviewSourceScope===true||options.reviewSynthesis===true))):options.outputEnvelope===PERSONAL_PLAN_ENVELOPE?personalPlanResponseFormat():options.outputEnvelope===PERSONAL_PLANNING_SELECTION_ENVELOPE?planningSelectionResponseFormat():options.outputEnvelope===PERSONAL_DESIGN_DELIVERABLE_ENVELOPE?planningDeliverableResponseFormat("design"):options.outputEnvelope===PERSONAL_PLAN_DELIVERABLE_ENVELOPE?planningDeliverableResponseFormat("planning"):options.outputEnvelope===SCOUT_ACQUIRE_ENVELOPE?(options.researchAcquisition===true?researcherAcquisitionResponseFormat():{type:"json_object",schema:personalToolRequestSchema()}):options.outputEnvelope===PERSONAL_FINAL_CODE_SCOUT?personalFinalCodeScoutResponseFormat():options.outputEnvelope===PERSONAL_CODE_SCOUT?personalCodeScoutResponseFormat():options.outputEnvelope===PERSONAL_REVIEWER?personalReviewerResponseFormat(false,options.reviewPositiveAllowed!==false,options.reviewEvidenceIds??null,options.reviewNegativeAllowed!==false):options.outputEnvelope===PERSONAL_FINAL_REVIEWER?personalReviewerResponseFormat(true,options.reviewPositiveAllowed!==false,options.reviewEvidenceIds??null,options.reviewNegativeAllowed!==false,options.reviewCitationTarget??null):options.outputEnvelope===PERSONAL_PATCH_ENGINEER?personalPatchEngineerResponseFormat():options.outputEnvelope===PERSONAL_FINAL_PATCH_ENGINEER?personalPatchEngineerResponseFormat(true):{type:"json_object"}};
+    const body={model:spec.model_id,messages:[{role:"system",content:system},{role:"user",content:user}],max_tokens:dispatchMaxTokens,temperature:0,stream:false,response_format:options.outputEnvelope===WORK_ITEM_ENVELOPE?(options.researchSourceTarget!==undefined?researcherSourceWorkItemResponseFormat(options.researchSourceTarget,options.researchQuoteLineIndices):options.scoutWorkItem===true?scoutWorkItemResponseFormat(options.scoutPageFinal===true):options.reviewEvidenceIds===undefined?workItemResponseFormat():reviewerWorkItemResponseFormat(options.reviewEvidenceIds,options.reviewPositiveAllowed!==false,options.reviewNegativeAllowed!==false,(options.reviewSourceScope===true||options.reviewSynthesis===true))):options.outputEnvelope===PERSONAL_PLAN_ENVELOPE?personalPlanResponseFormat():options.outputEnvelope===PERSONAL_PLANNING_SELECTION_ENVELOPE?planningSelectionResponseFormat():options.outputEnvelope===PERSONAL_DESIGN_DELIVERABLE_ENVELOPE?planningDeliverableResponseFormat("design"):options.outputEnvelope===PERSONAL_PLAN_DELIVERABLE_ENVELOPE?planningDeliverableResponseFormat("planning"):options.outputEnvelope===SCOUT_ACQUIRE_ENVELOPE?(options.researchAcquisition===true?researcherAcquisitionResponseFormat():{type:"json_object",schema:personalToolRequestSchema()}):options.outputEnvelope===PERSONAL_FINAL_CODE_SCOUT?personalFinalCodeScoutResponseFormat():options.outputEnvelope===PERSONAL_CODE_SCOUT?personalCodeScoutResponseFormat():options.outputEnvelope===PERSONAL_REVIEWER?personalReviewerResponseFormat(false,options.reviewPositiveAllowed!==false,options.reviewEvidenceIds??null,options.reviewNegativeAllowed!==false):options.outputEnvelope===PERSONAL_FINAL_REVIEWER?personalReviewerResponseFormat(true,options.reviewPositiveAllowed!==false,options.reviewEvidenceIds??null,options.reviewNegativeAllowed!==false,options.reviewCitationTarget??null):options.outputEnvelope===PERSONAL_PATCH_ENGINEER?personalPatchEngineerResponseFormat():options.outputEnvelope===PERSONAL_FINAL_PATCH_ENGINEER?personalPatchEngineerResponseFormat(true):{type:"json_object"}};
     // Qwen candidate template is known from the current GGUF qualification
     // design. Do not assume the external provider accepts llama.cpp settings.
     if(localModel(model)||model==="qwen35_teaching")body.chat_template_kwargs={enable_thinking:options.thinkingOverride===true};
@@ -284,7 +409,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
         transfer();
         if(abort.aborted||admissionDeadline()-Date.now()<=1000)reject("COMMAND_DEADLINE_EXPIRED");
       }
-      if(localModel(model)){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);localBudget=readLocalTokenBudget(response,maxTokens);}catch(error){await response.body?.cancel?.();reject(error.code||"INFERENCE_WEIGHT_IDENTITY_INVALID");}}
+      if(localModel(model)){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);localBudget=readLocalTokenBudget(response,dispatchMaxTokens);}catch(error){await response.body?.cancel?.();reject(error.code||"INFERENCE_WEIGHT_IDENTITY_INVALID");}}
       envelope=await boundedJson(response,2*1024*1024);
     }catch(original){
       // Recover a lost settled response through the same private Gate. This
@@ -311,7 +436,13 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     const telemetry={queue_wait_ms:queueWaitMs+confirmedGateWaitMs,upstream_request_wall_ms:Math.max(0,elapsed-confirmedGateWaitMs),role_wall_ms:queueWaitMs+elapsed,prompt_tokens:number(usage?.prompt_tokens),completion_tokens:number(usage?.completion_tokens),total_tokens:number(usage?.total_tokens),...(localModel(model)?{prefix_hash:createHash("sha256").update(system).digest("hex"),prompt_cache_requested:options.promptCache??null,prompt_eval_ms:number(envelope.timings?.prompt_ms)??number(envelope.timings?.prompt_eval_ms),decode_ms:number(envelope.timings?.predicted_ms)??number(envelope.timings?.decode_ms),cache_hit_tokens:number(envelope.timings?.cache_hit_tokens)??number(envelope.timings?.cached_tokens)??number(envelope.timings?.cache_n)??number(usage?.prompt_tokens_details?.cached_tokens),cache_miss_tokens:number(envelope.timings?.cache_miss_tokens)??number(envelope.timings?.prompt_n)}:{}),cost:teacherReceipt?teacherReceipt.charge_units/1e12:number(usage?.cost)};
     if(choice?.finish_reason!=="stop"||typeof content!=="string"||!content.trim()||choice?.message?.tool_calls?.length){
       const completion_kind=choice?.finish_reason==="length"?"OUTPUT_LIMIT":choice?.message?.tool_calls?.length?"UNEXPECTED_TOOL_CALL":typeof content!=="string"||!content.trim()?(typeof choice?.message?.reasoning_content==="string"&&choice.message.reasoning_content.trim()?"REASONING_ONLY":"EMPTY_FINAL"):"OTHER_FINISH";
-      reject("COMMAND_GATE_INCOMPLETE_RESPONSE",{telemetry,completion_kind,...(localBudget?{local_context_budget:localBudget}:{})});
+      reject("COMMAND_GATE_INCOMPLETE_RESPONSE",{telemetry,completion_kind,work_item_step_max_tokens:options.outputEnvelope===WORK_ITEM_ENVELOPE?dispatchMaxTokens:null,...(localBudget?{local_context_budget:localBudget}:{})});
+    }
+    if(options.outputEnvelope===WORK_ITEM_ENVELOPE){
+      try{validateWorkItemEnvelopeBounds(JSON.parse(content),options);}catch(error){
+        if(error instanceof CommandGateError)throw error;
+        reject("COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE",{telemetry,...(localBudget?{local_context_budget:localBudget}:{})});
+      }
     }
     return {content,model_id:spec.model_id,telemetry,...(localBudget?{local_context_budget:localBudget}:{}),...(model==="deepseek"&&options.effectId?{effect_id:options.effectId,provider_generation:typeof envelope.id==="string"?envelope.id:null,teacher_receipt:teacherReceipt}:{}),...(weightIdentity?{weight_identity:weightIdentity}:{})};
   }catch(error){
@@ -321,4 +452,4 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     reject(signal?.aborted?"COMMAND_CANCELLED":(deadlineSignal.aborted||attemptTimeoutSignal?.aborted)?"COMMAND_DEADLINE_EXPIRED":"COMMAND_GATE_TRANSPORT_FAILED",{dispatch_started:dispatched});
   }
 }
-module.exports={researcherSourceWorkItemResponseFormat,researcherAcquisitionResponseFormat,personalPatchEngineerResponseFormat,PERSONAL_PATCH_ENGINEER,PERSONAL_FINAL_PATCH_ENGINEER,scoutWorkItemResponseFormat,reviewerWorkItemResponseFormat,PERSONAL_REVIEWER,PERSONAL_FINAL_REVIEWER,personalReviewerResponseFormat,PERSONAL_CODE_SCOUT,personalCodeScoutResponseFormat,PERSONAL_FINAL_CODE_SCOUT,personalFinalCodeScoutResponseFormat,QWEN_MODEL,normalizeCommandModelGates,validateRequest,executeCommandModel,validateTeacherReceipt,readTeacherReceipt,readTeacherCoverage};
+module.exports={WORK_ITEM_RESPONSE_BOUNDS,researcherSourceWorkItemResponseFormat,researcherAcquisitionResponseFormat,personalPatchEngineerResponseFormat,PERSONAL_PATCH_ENGINEER,PERSONAL_FINAL_PATCH_ENGINEER,scoutWorkItemResponseFormat,reviewerWorkItemResponseFormat,PERSONAL_REVIEWER,PERSONAL_FINAL_REVIEWER,personalReviewerResponseFormat,PERSONAL_CODE_SCOUT,personalCodeScoutResponseFormat,PERSONAL_FINAL_CODE_SCOUT,personalFinalCodeScoutResponseFormat,QWEN_MODEL,normalizeCommandModelGates,validateRequest,executeCommandModel,validateWorkItemEnvelopeBounds,resolveWorkItemStepRole,validateTeacherReceipt,readTeacherReceipt,readTeacherCoverage};
