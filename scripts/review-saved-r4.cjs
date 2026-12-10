@@ -18,7 +18,7 @@ const {getRoleModule}=require("../server/role-modules/index.js");
 const {personalRoleModelForPlan,executionModelForRole}=require("../server/roles.js");
 function find(dir,name){const found=[];for(const e of fs.readdirSync(dir,{withFileTypes:true})){const p=path.join(dir,e.name);if(e.isSymbolicLink())continue;if(e.isDirectory())found.push(...find(p,name));else if(e.name===name)found.push(p);}return found;}
 async function main(){
- const [old,out,head,previousReport,previousReportSha]=process.argv.slice(2),runId="run_mxgfbuxu_f543e5d844";
+ const [old,out,head,previousReport,previousReportSha,previousProgress,previousProgressSha]=process.argv.slice(2),runId="run_mxgfbuxu_f543e5d844";
  assert.ok(/^[a-f0-9]{40}$/.test(head));
  const states=find(old,runId+".json").filter(p=>path.basename(path.dirname(p))==="run-state-v2");assert.equal(states.length,1);
  const root=fs.realpathSync(path.resolve(path.dirname(states[0]),"../.."));
@@ -58,9 +58,26 @@ async function main(){
   assert.equal(prior.status,"COMPLETE");assert.match(prior.head,/^[a-f0-9]{40}$/);
   for(const k of ["runId","stage_key","original_input_digest","source_ids","source_hashes","model"])assert.deepEqual(prior[k],info[k]);
   assert.ok(Number.isSafeInteger(prior.calls)&&prior.calls>0);
-  progress=beginResearcherSourceCoverageRepair(prompt,ids,prior.result);
+  if(previousProgress!==undefined){
+   // Independently measured, completed prefix only. Preserve the prior terminal
+   // result and retry only its unresolved last source with the changed policy.
+   // This is not a recovery admission for the production Run.
+   assert.match(previousProgressSha||"",/^[a-f0-9]{64}$/);
+   const bytes=fs.readFileSync(previousProgress);assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"),previousProgressSha);
+   const saved=JSON.parse(bytes),repair=saved.progress?.research_recovery?.source_repair;
+   assert.equal(saved.status,"COMPLETE");assert.equal(saved.calls,prior.calls);
+   assert.equal(prior.result?.research_status,"INSUFFICIENT_EVIDENCE");
+   assert.ok(repair&&Array.isArray(repair.pending)&&repair.pending.length===0);
+   assert.equal(repair.candidate.research_status,"SUPPORTED");
+   assert.ok(prior.result.answer.startsWith(repair.candidate.answer+"\n\nSupplemental source analysis ("+repair.target+"):\n"));
+   assert.deepEqual(prior.result.evidence_refs,repair.candidate.evidence_refs);assert.deepEqual(prior.result.rejected_source_refs,repair.candidate.rejected_source_refs);
+   assert.equal(prior.result.bound_version,repair.candidate.bound_version);
+   progress=beginResearcherSourceCoverageRepair(prompt,ids,repair.candidate);
+   assert.deepEqual(progress,saved.progress);
+   Object.assign(info,{prior_progress_sha256:previousProgressSha,prior_unresolved_source_id:repair.target,prior_terminal_status:prior.result.research_status,prior_prefix_reused:true});
+  }else{assert.equal(previousProgressSha,undefined);progress=beginResearcherSourceCoverageRepair(prompt,ids,prior.result);}
   Object.assign(info,{prior_measurement_sha256:previousReportSha,prior_measurement_head:prior.head,prior_measurement_calls:prior.calls,source_reacquisition_count:0});
- }else assert.equal(previousReportSha,undefined);
+ }else {assert.equal(previousReportSha,undefined);assert.equal(previousProgress,undefined);assert.equal(previousProgressSha,undefined);}
  fs.writeFileSync(path.join(out,"measurement-input.json"),JSON.stringify(info)+"\n",{flag:"wx",mode:0o600});
  let calls=0;const started=Date.now();
  const invoke=makeResearcherContinuationInvoke(async prompt=>{calls++;const result=await getRoleModule("researcher").execution.invokeDirect({aiCore,...route,...prompt});return JSON.parse(result.content);},ids);
