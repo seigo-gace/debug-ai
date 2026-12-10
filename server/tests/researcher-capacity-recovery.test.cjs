@@ -61,11 +61,15 @@ test("Researcher repairs omitted verified primary source using saved excerpt and
   if(x.evidence_pages)return {status:"COMPLETE",result:result("page",[])};
   if(x.unaccounted_source){
    repairs.push(x.unaccounted_source.evidence_id);
-   assert.ok(!x.evidence_pages);assert.equal(x.verified_primary_sources.length,3);
+   assert.ok(!x.evidence_pages);
    if(x.unaccounted_source.evidence_id===b.evidence_id){
     assert.equal(x.unaccounted_source.excerpt,b.data.excerpt);
-    return {status:"COMPLETE",result:supported(withQuote("Guide and license findings",b),[a.evidence_id,b.evidence_id])};
+    assert.deepEqual(x.original_requirement,{license_clauses:["version and license"]});
+    assert.equal(x.verified_primary_sources,undefined);assert.equal(x.prior_source_dispositions,undefined);
+    assert.match(p.system,/RESEARCH_LICENSE_SOURCE_ASSESSMENT/);
+    return {status:"COMPLETE",result:supported(withQuote("License findings",b),[b.evidence_id])};
    }
+   assert.equal(x.verified_primary_sources.length,3);
    return {status:"COMPLETE",result:supported("Guide and license findings. Unrelated document does not address the requirement.",[a.evidence_id,b.evidence_id],[c.evidence_id])};
   }
   assert.ok(x.verified_primary_sources.every(s=>s.source_ref.startsWith("https://")));
@@ -106,7 +110,7 @@ test("a completed prior measurement can compare omitted primary sources without 
  const progress=beginResearcherSourceCoverageRepair(prompt,ids,prior);let calls=0;
  const invoke=makeResearcherContinuationInvoke(async p=>{
   calls++;const x=JSON.parse(p.user);assert.equal(x.evidence_pages,undefined);
-  assert.equal(x.unaccounted_source.evidence_id,b.evidence_id);assert.equal(x.prior_synthesis,undefined);assert.deepEqual(x.prior_source_dispositions,{research_status:prior.research_status,evidence_refs:prior.evidence_refs,rejected_source_refs:prior.rejected_source_refs,bound_version:prior.bound_version});
+  assert.equal(x.unaccounted_source.evidence_id,b.evidence_id);assert.equal(x.prior_synthesis,undefined);assert.equal(x.prior_source_dispositions,undefined);assert.deepEqual(x.original_requirement,{license_clauses:["version and license"]});
   return {status:"COMPLETE",result:supported(withQuote("Guide and license conclusions. Unrelated source is outside scope.",b),[a.evidence_id,b.evidence_id],[c.evidence_id])};
  },ids);
  const out=await invoke(prompt,{previousProgress:progress});assert.equal(calls,1);assert.equal(out.status,"COMPLETE");
@@ -244,9 +248,8 @@ test("verified primary sources expose document_kind and MIT license_text_match f
    assert.equal(x.unaccounted_source.license_text_match.identifier_candidate,"MIT");
    assert.deepEqual(x.unaccounted_source.license_text_match.matched_line_indices,[2,3]);
    assert.equal(x.unaccounted_source.license_text_match.complete_text_verified,true);
-   assert.equal(x.verified_primary_sources.find(s=>s.path==="doc/api/test.md").document_kind,"DOCUMENTATION");
-   assert.equal(x.verified_primary_sources.find(s=>s.path==="LICENSE").document_kind,"LICENSE");
-   assert.equal(x.verified_primary_sources.find(s=>s.path==="doc/api/test.md").license_text_match,undefined);
+   assert.deepEqual(x.original_requirement,{license_clauses:["license and docs"]});
+   assert.equal(x.verified_primary_sources,undefined);
    sawLicense=true;
    return {status:"COMPLETE",result:supported(withQuote("MIT from license",lic),[doc.evidence_id,lic.evidence_id])};
   }
@@ -325,4 +328,25 @@ test("LICENSE target answered SUPPORTED with quote merges without reconciliation
  const out=await invoke(prompt,{previousProgress:previous});
  assert.equal(reconcile,0);assert.equal(out.status,"COMPLETE");assert.equal(out.result.research_status,"SUPPORTED");
  assert.ok(out.result.answer.includes("Source quote: "+JSON.stringify("Permission is hereby granted, free of charge, to any person obtaining a copy")));
+});
+
+test("source document kind is derived from the verified path",()=>{
+ const {documentKindFromPath,enrichPrimarySourceIdentity}=require("../control/source-document-kind.js");
+ assert.equal(documentKindFromPath("doc/api/test.md"),"DOCUMENTATION");assert.equal(documentKindFromPath("LICENSE"),"LICENSE");
+ assert.equal(documentKindFromPath("lib/test.js"),"SOURCE_FILE");
+ assert.equal(enrichPrimarySourceIdentity({evidence_id:"e",source_ref:"u",path:"doc/api/test.md",excerpt:"Permission is hereby granted, free of charge, to any person obtaining a copy"}).license_text_match,undefined);
+});
+test("a LICENSE target is compared against the whole requirement when no license clause was requested",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture(),raw=JSON.parse(prompt.user);
+ raw.task.original_user=JSON.stringify({task:"Compare use and version; cite primary-source URLs."});
+ const p2={...prompt,user:JSON.stringify(raw)};
+ const {beginResearcherSourceCoverageRepair}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const previous=beginResearcherSourceCoverageRepair(p2,ids,supported("guide",[a.evidence_id],[c.evidence_id]));
+ let calls=0;const out=await makeResearcherContinuationInvoke(async p=>{
+  calls++;const x=JSON.parse(p.user);assert.equal(x.unaccounted_source.evidence_id,b.evidence_id);
+  assert.equal(x.original_requirement.task,"Compare use and version; cite primary-source URLs.");
+  assert.equal(x.verified_primary_sources.length,3);assert.doesNotMatch(p.system,/RESEARCH_LICENSE_SOURCE_ASSESSMENT/);
+  return {status:"COMPLETE",result:{...supported("The license file does not address use or version.",[],[b.evidence_id])}};
+ },ids)(p2,{previousProgress:previous});
+ assert.equal(calls,1);assert.equal(out.status,"COMPLETE");assert.ok(out.result.rejected_source_refs.includes(b.evidence_id));
 });
