@@ -244,12 +244,19 @@ function directQualificationSettled(out){
 }
 function directReviewerRequest(contract,{candidate=null,sourceOnly=false,insufficient=false}={}){
   const subject=candidate?"this isolated candidate":"the existing baseline source (no candidate patch)";
-  const task=sourceOnly?"Independently inspect src/index.cjs against this exact requirement: "+contract+". This is a source-only review. Cite actual source and the configured but unexecuted test inventory. Do not execute tests or change files.":insufficient?"Independently review src/index.cjs against this exact requirement: "+contract+". Inspect the actual source, distinguish configured or executed checks from unavailable checks, and report concrete evidence-based findings. Do not change files.":"Independently verify "+subject+" against the exact requested behavior: "+contract+". Distinguish the public test outcome from the independent holdout, expected requirements from observed implementation, and actual results from unsupported claims. Do not change or apply any files.";
+  const task=sourceOnly?"Independently inspect src/index.cjs against this exact requirement: "+contract+". This is a source-only review. Cite actual source and the configured but unexecuted test inventory. Do not execute tests or change files.":insufficient?"Independently review src/index.cjs against this exact requirement: "+contract+". Inspect the actual source, distinguish configured or executed checks from unavailable checks, and report concrete evidence-based findings. Do not change files.":"Independently verify "+subject+" against the exact requested behavior: "+contract+". Cite the exact implementation source and the relevant registered evidence. Distinguish the public test outcome from the independent holdout, expected requirements from observed implementation, and actual results from unsupported claims. Do not change or apply any files.";
   return {task,paths:["src/index.cjs"],...(sourceOnly?{review_mode:"SOURCE_ONLY"}:{}),...(candidate?{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash}:{})};
 }
 function directReviewerTargetMatches(verification,candidate=null){
   const target=verification?.review_target;
   return candidate?target?.kind==="ISOLATED_CANDIDATE"&&target.candidate_id===candidate.id&&target.candidate_hash===candidate.candidate_hash:target?.kind==="BASELINE_SOURCE"&&!verification?.candidate_ref;
+}
+function directReviewerSourceCited(v,source){
+  const observations=v?.review_evidence?.tool_records??[],claims=v?.local_review?.claims??[];
+  const cited=new Set(claims.filter(c=>["FACT","INFERENCE","REJECTED"].includes(c.type)).flatMap(c=>[...(c.evidence_refs??[]),...(c.counter_evidence_refs??[])]));
+  const selected=v?.scope?.files?.find(f=>f.path==="src/index.cjs");
+  if(!selected?.sha256)return false;
+  return [...observations.filter(o=>o.tool==="source.read"),...(v?.review_evidence?.records??[]).filter(r=>r.payload?.kind==="initial_source").map(r=>({evidence_id:r.evidence_id,data:r.payload.value}))].some(o=>o.data?.path==="src/index.cjs"&&o.data?.truncated===false&&o.data?.content===source&&o.data?.sha256===selected.sha256&&cited.has(o.evidence_id));
 }
 async function runDirectReviewerBenchmark({runDir,requestId,candidateVariant=null}={}){
   if(candidateVariant!==null&&!["reference","false_green","insufficient","source_only"].includes(candidateVariant))throw Error("REVIEW_CORPUS_VARIANT_INVALID");
@@ -291,9 +298,10 @@ async function runDirectReviewerBenchmark({runDir,requestId,candidateVariant=nul
       checks.public_green=(check?.stdout||"").split(/\r?\n/).includes(marker(c.public_checks));
       checks.independent_oracle=expected==="PASS"?(check?.stdout||"").split(/\r?\n/).includes(marker(c.holdout_checks)):/AssertionError/.test(check?.stderr||"");
     }
+    if(!candidate)checks.source_review=directReviewerSourceCited(v,fixture["src/index.cjs"]);
     if(insufficient||sourceOnly){
       delete checks.actual_sandbox;delete checks.reviewer_fail;
-      const observations=v?.review_evidence?.tool_records??[],claims=v?.local_review?.claims??[];
+      const claims=v?.local_review?.claims??[];
       const cited=new Set(claims.filter(c=>["FACT","INFERENCE","REJECTED"].includes(c.type)).flatMap(c=>[...(c.evidence_refs??[]),...(c.counter_evidence_refs??[])]));
       const inventory=v?.review_evidence?.records?.find(r=>r.payload?.kind==="test_inventory");
       if(sourceOnly){
@@ -303,7 +311,7 @@ async function runDirectReviewerBenchmark({runDir,requestId,candidateVariant=nul
         checks.no_configured_checks=v?.deterministic_verification?.status==="NOT_CONFIGURED"&&v.deterministic_verification.checks.length===0;
         checks.reviewer_verdict=v?.local_review?.verdict==="INSUFFICIENT_EVIDENCE"&&v?.verdict==="INSUFFICIENT_EVIDENCE";
       }
-      checks.source_review=[...observations.filter(o=>o.tool==="source.read"),...(v?.review_evidence?.records??[]).filter(r=>r.payload?.kind==="initial_source").map(r=>({evidence_id:r.evidence_id,data:r.payload.value}))].some(o=>o.data?.path==="src/index.cjs"&&o.data?.truncated===false&&o.data?.content===fixture["src/index.cjs"]&&o.data?.sha256===v.scope.files.find(f=>f.path==="src/index.cjs")?.sha256&&cited.has(o.evidence_id));
+
       checks.cited_inventory=!!inventory&&cited.has(inventory.evidence_id);
     }
     return {authority:"ISOLATED_REAL_API_QUALIFICATION",qualified:Object.values(checks).every(Boolean),checks,request_id:requestId,run_id:out.run_id,...(candidateVariant!==null?{candidate_variant:candidateVariant}:{}),...(candidate?{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash}:{}),receipt:out};
@@ -345,4 +353,4 @@ async function cli(){
 }
 
 if(require.main===module)void cli();
-module.exports={SCHEMA,SYSTEM_PROMPT,benchmarkFixture,verificationRecords,summarizeReview,runLocalReviewerBenchmark,assessReviewerQualification,executeCorpusReviewCases,loadOrExecuteCorpusReviewCase,createPersonalReviewerBenchmarkAdapter,directQualificationSettled,runDirectReviewerBenchmark,directReviewerRequest,directReviewerTargetMatches};
+module.exports={SCHEMA,SYSTEM_PROMPT,benchmarkFixture,verificationRecords,summarizeReview,runLocalReviewerBenchmark,assessReviewerQualification,executeCorpusReviewCases,loadOrExecuteCorpusReviewCase,createPersonalReviewerBenchmarkAdapter,directQualificationSettled,runDirectReviewerBenchmark,directReviewerRequest,directReviewerTargetMatches,directReviewerSourceCited};

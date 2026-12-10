@@ -225,3 +225,17 @@ test("direct R7 receipt rejects missing or mismatched target identity",()=>{
  assert.equal(directReviewerTargetMatches({review_target:{kind:"BASELINE_SOURCE"}}),true);assert.equal(directReviewerTargetMatches({}),false);assert.equal(directReviewerTargetMatches({review_target:{kind:"BASELINE_SOURCE"},candidate_ref:{id:"unexpected"}}),false);assert.equal(directReviewerTargetMatches({review_target:target}),false);
  assert.equal(directReviewerTargetMatches({review_target:target},candidate),true);assert.equal(directReviewerTargetMatches({review_target:{...target,candidate_hash:"wrong"}},candidate),false);assert.equal(directReviewerTargetMatches({review_target:{kind:"BASELINE_SOURCE"}},candidate),false);
 });
+
+
+test("direct baseline R7 must cite the exact selected implementation, not only a failing test",()=>{
+ const {directReviewerSourceCited}=require("../control/local-reviewer-benchmark.js");
+ const source="module.exports=a=>a.length?a[a.length-1]:null;",sha256=require("node:crypto").createHash("sha256").update(source).digest("hex");
+ const v={scope:{files:[{path:"src/index.cjs",sha256}]},local_review:{claims:[{type:"FACT",evidence_refs:["EVI_test"]}]},review_evidence:{records:[{evidence_id:"EVI_source",payload:{kind:"initial_source",value:{path:"src/index.cjs",content:source,sha256,truncated:false}}}],tool_records:[]}};
+ assert.equal(directReviewerSourceCited(v,source),false);
+ v.local_review.claims.push({type:"INFERENCE",evidence_refs:["EVI_source"]});
+ assert.equal(directReviewerSourceCited(v,source),true);
+ assert.equal(directReviewerSourceCited({...v,scope:{files:[]}},source),false);
+ assert.equal(directReviewerSourceCited(v,source+"\n"),false);
+ v.review_evidence.records[0].payload.value.truncated=true;
+ assert.equal(directReviewerSourceCited(v,source),false);
+});
