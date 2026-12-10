@@ -352,6 +352,13 @@ const REVIEW_NEGATIVE_COMPARISON_POLICY="For an alleged source defect without an
 // for semantic correctness or a grant of application/completion authority.
 function assessReviewerEvidenceCoverage(review,records=[],toolEvidenceIds=[],toolResults=[]){
   const {evidenceIds}=require("./evidence-registry.js");
+  // Upstream graph tasks can contribute authenticated Tool receipts alongside
+  // registered Evidence. Validate each with its own existing integrity contract.
+  const inheritedTools=records.filter(r=>r?.schema==="debugai.tool-result/v1");
+  for(const result of inheritedTools)require("./read-only-tool-runtime.js").assertToolResultIntegrity(result);
+  records=records.filter(r=>r?.schema!=="debugai.tool-result/v1");
+  toolEvidenceIds=[...new Set([...toolEvidenceIds,...inheritedTools.map(r=>r.evidence_id)])];
+  toolResults=[...inheritedTools,...toolResults];
   const admitted=[...new Set([...evidenceIds(records),...toolEvidenceIds])];
   const allowed=new Set(admitted);
   const raw=String(review?.verdict||"").trim().toUpperCase();

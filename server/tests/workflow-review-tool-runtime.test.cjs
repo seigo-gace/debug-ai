@@ -119,3 +119,20 @@ test("graph reviewer reuses exact final candidate receipts and excludes historic
  assert.equal(reviewerReceiptReport(accepted,out.records).observations[0].check_type,"UNIT");
  assert.throws(()=>graphCandidateReviewEvidence({...input,receipt:{...input.receipt,candidate_hash:"different"}}),/GRAPH_REVIEW_EVIDENCE_BINDING_MISMATCH/);
 });
+
+test("review coverage admits verified upstream Tool evidence without misclassifying it as EVI",async t=>{
+ const f=fixture();t.after(f.cleanup);
+ const {createReadOnlyToolRuntime}=require("../control/read-only-tool-runtime.js");
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const {assessReviewerEvidenceCoverage}=require("../control/role-output-validator.js");
+ const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+ // Use the real tool receipt constructor with a runtime-produced source record,
+ // retaining its exact schema and hash instead of supplying a fabricated ID.
+ const tool=await runtime.execute({role:"code_scout",selectedSkillIds:["source-call-path-trace"],tool:"source.read",arguments:{path:"a.js"}});
+ assert.equal(tool.status,"OK");
+ const scope=registerEvidenceList("LOCAL_RUNTIME",[{kind:"file_change_scope",value:{task:"inspect original module"}}])[0];
+ const claims=[{type:"INFERENCE",statement:"Original source inspected",evidence_refs:[scope.evidence_id,tool.evidence_id]}];
+ const coverage=assessReviewerEvidenceCoverage({verdict:"PASS",claims},[scope,tool]);
+ assert.equal(coverage.complete,true);assert.deepEqual(coverage.unknown_evidence_ids,[]);
+ assert.throws(()=>assessReviewerEvidenceCoverage({verdict:"PASS",claims},[scope,{...tool,evidence_id:"TRE_"+"0".repeat(24)}]),/TOOL_RESULT_EVIDENCE_ID_MISMATCH/);
+});
