@@ -12,7 +12,7 @@ function findPosition(file,symbol,offsetChars=null){
     const lines=s.slice(0,offsetChars).split(/\r\n|\n|\r/);
     return {line:lines.length-1,character:lines.at(-1).length};
   }
-  const re=new RegExp("\\b"+String(symbol).replace(/[.*+?^${}()|[\]\\]/g,"\\function findPosition(file,symbol){const s=fs.readFileSync(file,"utf8"),re=new RegExp(`\\b${String(symbol).replace(/[.*+?^${}()|[\\]\\]/g,"\\$&")}\\b`),m=re.exec(s);if(!m)return null;const pre=s.slice(0,m.index),lines=pre.split(/\r?\n/);return {line:lines.length-1,character:lines.at(-1).length};}")+"\\b"),m=re.exec(s);if(!m)return null;
+  const re=new RegExp("\\b"+String(symbol).replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"\\b"),m=re.exec(s);if(!m)return null;
   const lines=s.slice(0,m.index).split(/\r\n|\n|\r/);return {line:lines.length-1,character:lines.at(-1).length};
 }
 function normalizeLocations(v){const a=Array.isArray(v)?v:(v?[v]:[]);return a.map(x=>{const uri=x?.uri||x?.targetUri;let p=x?.path;if(!p&&typeof uri==="string"&&uri.startsWith("file:"))p=fileURLToPath(uri);return p?{...x,path:p,range:x.range??x.targetSelectionRange??x.targetRange??null}:null}).filter(Boolean);}

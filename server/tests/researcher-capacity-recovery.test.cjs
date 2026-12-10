@@ -46,7 +46,8 @@ test("Researcher recovery binds its saved cursor to the exact original input",as
 function sourceFixture(){
  const mk=(name)=>makeToolResult("authority.github.read",{path:name,source_ref:"https://github.com/example/project/blob/rev/"+name,version:"v1",revision:"rev",excerpt:"actual text for "+name,retrieval_status:"VERIFIED_BLOB"});
  const a=mk("guide.md"),b=mk("LICENSE"),c=mk("unrelated.md");
- const verify=r=>makeToolResult("source.verify",{evidence_id:r.evidence_id,source_identity_status:"VERIFIED",provenance_status:"VERIFIED",version_applicability_status:"VERIFIED"});
+ const {verifySourceBoundary}=require("../control/source-verifier.js");
+ const verify=r=>makeToolResult("source.verify",verifySourceBoundary({evidenceId:r.evidence_id,sourceType:"TOOL_RESULT:authority.github.read",sourceRef:r.data.source_ref,payload:r.data,integrityDigest:r.integrity.result_sha256,args:{expected_source_ref:r.data.source_ref,expected_version:r.data.version,required_quote:r.data.excerpt}}));
  const rows=[a,b,c,verify(a),verify(b),verify(c)],ids=rows.map(r=>r.evidence_id);
  const task={original_system:"Preserve all material evidence",original_user:JSON.stringify({task:"Compare use, version and license; cite primary-source URLs."}),completed_tool_observations:[{round:0,results:rows.map(r=>({request:{tool:r.tool},result:r}))}],registered_tool_evidence:[]};
  return {a,b,c,ids,prompt:{system:"existing",user:JSON.stringify({task,registered_evidence:[]})}};
@@ -162,5 +163,17 @@ test("Researcher rejects an unsupported CLI flag attributed to an admitted licen
  },ids);
  const out=await invoke(prompt,{previousProgress:previous});assert.equal(calls,2);assert.equal(out.status,"COMPLETE");assert.ok(!out.result.answer.includes("--grep"));
  const refused=makeResearcherContinuationInvoke(async()=>({status:"COMPLETE",result:supported('Source quote: "invented license text"',[b.evidence_id])}),ids);
+ await assert.rejects(refused(prompt,{previousProgress:previous}),/RESEARCH_RECOVERY_SOURCE_QUOTE_UNSUPPORTED/);
+});
+
+test("Researcher deterministically renders a selected original quote line without model transcription",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture(),{beginResearcherSourceCoverageRepair}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const previous=beginResearcherSourceCoverageRepair(prompt,ids,supported("guide",[a.evidence_id],[c.evidence_id]));
+ let calls=0;const invoke=makeResearcherContinuationInvoke(async p=>{
+  calls++;const x=JSON.parse(p.user);assert.deepEqual(x.quote_line_indices,[1]);assert.equal(x.unaccounted_source.evidence_id,b.evidence_id);
+  return {status:"COMPLETE",result:supported("The license source has distinct scope.\nSource quote line: 1",[b.evidence_id])};
+ },ids);
+ const out=await invoke(prompt,{previousProgress:previous});assert.equal(calls,1);assert.equal(out.status,"COMPLETE");assert.ok(out.result.answer.includes("Source quote: "+JSON.stringify(b.data.excerpt)));
+ const refused=makeResearcherContinuationInvoke(async()=>({status:"COMPLETE",result:supported("Source quote line: 99",[b.evidence_id])}),ids);
  await assert.rejects(refused(prompt,{previousProgress:previous}),/RESEARCH_RECOVERY_SOURCE_QUOTE_UNSUPPORTED/);
 });

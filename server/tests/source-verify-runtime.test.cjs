@@ -158,3 +158,12 @@ test("public research boundary requires cited original and independently registe
  assert.equal(verifiedPublicResearchBoundary(research,[source,{...receipt,data:{...data,integrity_digest:"0".repeat(64)}}]),false);
  assert.equal(data.claim_support_status,"NOT_REQUESTED");assert.equal(data.usable_for_supported_claim,false);
 });
+
+test("public source verification must bind the exact retrieved receipt and literal quotation",()=>{
+ const {verifiedPublicSourceReceipt}=require("../control/source-verifier.js");
+ const r=baseRuntime.makeToolResult("authority.github.read",{source_ref:"https://github.com/example/project/blob/rev/LICENSE",version:"v1",excerpt:"Permission is granted.",retrieval_status:"VERIFIED_BLOB"});
+ const receipt=verifySourceBoundary({evidenceId:r.evidence_id,sourceType:"TOOL_RESULT:authority.github.read",sourceRef:r.data.source_ref,payload:r.data,integrityDigest:r.integrity.result_sha256,args:{expected_source_ref:r.data.source_ref,expected_version:"v1",required_quote:r.data.excerpt}});
+ const wrap=d=>baseRuntime.makeToolResult("source.verify",d);
+ assert.equal(verifiedPublicSourceReceipt(r,wrap(receipt)),true);
+ for(const change of [{integrity_digest:"0".repeat(64)},{source_ref:"https://github.com/example/project/blob/other/LICENSE"},{required_quote_status:"NOT_REQUESTED"},{source_type:"OFFICIAL_EXTERNAL"}])assert.equal(verifiedPublicSourceReceipt(r,wrap({...receipt,...change})),false);
+});

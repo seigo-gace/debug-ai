@@ -121,14 +121,20 @@ function verifySourceBoundary({evidenceId,sourceType,sourceRef,payload,integrity
 
 // Public-source recovery establishes a bounded provenance result only. It
 // does not independently qualify the model's semantic answer or the mission.
+function verifiedPublicSourceReceipt(source,verification){
+  const d=verification?.data,s=source?.data;
+  return source?.status==="OK"&&source.tool==="authority.github.read"&&s?.retrieval_status==="VERIFIED_BLOB"&&
+    verification?.status==="OK"&&verification.tool==="source.verify"&&d?.schema==="debugai.source-verification/v1"&&
+    d.evidence_id===source.evidence_id&&/^[a-f0-9]{64}$/.test(source.integrity?.result_sha256||"")&&d.integrity_digest===source.integrity.result_sha256&&
+    typeof s.source_ref==="string"&&s.source_ref.length>0&&d.source_ref===s.source_ref&&d.source_type==="TOOL_RESULT:authority.github.read"&&
+    d.provenance_status===STATUS.VERIFIED&&d.source_identity_status===STATUS.VERIFIED&&d.version_applicability_status===STATUS.VERIFIED&&
+    d.required_quote_status===STATUS.VERIFIED&&d.verification_decision===DECISION.VERIFIED_BOUNDARY;
+}
 function verifiedPublicResearchBoundary(research,records){
   if(research?.research_status!=="SUPPORTED"||typeof research.bound_version!=="string"||!research.bound_version.trim())return false;
   const ids=new Set(research.evidence_refs||[]);
   const sources=records.filter(r=>r.tool==="authority.github.read"&&r.data?.retrieval_status==="VERIFIED_BLOB"&&ids.has(r.evidence_id));
   if(!sources.length)return false;
-  return sources.every(r=>versionStatus(r.data,research.bound_version)===STATUS.VERIFIED&&records.some(v=>{
-    const d=v.data;
-    return v.tool==="source.verify"&&d?.schema==="debugai.source-verification/v1"&&d.evidence_id===r.evidence_id&&d.integrity_digest===r.integrity?.result_sha256&&d.source_ref===r.data.source_ref&&d.source_type==="TOOL_RESULT:authority.github.read"&&d.provenance_status===STATUS.VERIFIED&&d.source_identity_status===STATUS.VERIFIED&&d.version_applicability_status===STATUS.VERIFIED&&d.required_quote_status===STATUS.VERIFIED&&d.verification_decision===DECISION.VERIFIED_BOUNDARY;
-  }));
+  return sources.every(r=>versionStatus(r.data,research.bound_version)===STATUS.VERIFIED&&records.some(v=>verifiedPublicSourceReceipt(r,v)));
 }
-module.exports={verifiedPublicResearchBoundary,STATUS,DECISION,MAX_TEXT,MAX_VALUES,normalize,directTextCandidates,authoritativeClaimCandidates,contradictionCandidates,versionCandidates,sourceIdentityStatus,versionStatus,quoteStatus,claimSupportStatus,verificationDecision,verifySourceBoundary};
+module.exports={verifiedPublicSourceReceipt,verifiedPublicResearchBoundary,STATUS,DECISION,MAX_TEXT,MAX_VALUES,normalize,directTextCandidates,authoritativeClaimCandidates,contradictionCandidates,versionCandidates,sourceIdentityStatus,versionStatus,quoteStatus,claimSupportStatus,verificationDecision,verifySourceBoundary};

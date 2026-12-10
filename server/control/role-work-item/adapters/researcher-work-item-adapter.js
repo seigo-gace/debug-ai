@@ -5,6 +5,7 @@ const {isOutputLimit,isReviewContextLimit}=require("../../tool-loop.js");
 const {parseAndValidateRoleOutput}=require("../../role-output-validator.js");
 const {stableStringify}=require("../../evidence-registry.js");
 const {assertToolResultIntegrity}=require("../../read-only-tool-runtime.js");
+const {verifiedPublicSourceReceipt,quoteStatus,MAX_TEXT}=require("../../source-verifier.js");
 const {createHash}=require("node:crypto");
 const hash=v=>createHash("sha256").update(stableStringify(v),"utf8").digest("hex");
 const capacity=e=>isOutputLimit(e)||isReviewContextLimit(e);
@@ -66,11 +67,9 @@ function recoveryScope(prompt,ids){
   // Preserve the identity of retrieved primary sources separately from their
   // possibly partitioned excerpts. A verification receipt proves the boundary,
   // not that a particular conclusion is supported.
-  const verified=new Set([...observed.values()].filter(r=>r.tool==="source.verify"&&
-    r.data?.provenance_status==="VERIFIED"&&r.data?.source_identity_status==="VERIFIED"&&
-    r.data?.version_applicability_status==="VERIFIED").map(r=>r.data.evidence_id));
+  const verificationRecords=[...observed.values()].filter(r=>r.tool==="source.verify");
   const primarySources=[...observed.values()].filter(r=>r.tool==="authority.github.read"&&
-    verified.has(r.evidence_id)&&r.data?.retrieval_status==="VERIFIED_BLOB"&&
+    verificationRecords.some(v=>verifiedPublicSourceReceipt(r,v))&&r.data?.retrieval_status==="VERIFIED_BLOB"&&
     typeof r.data.source_ref==="string"&&/^https:\/\//.test(r.data.source_ref)&&typeof r.data.excerpt==="string")
     .map(r=>({evidence_id:r.evidence_id,source_ref:r.data.source_ref,version:r.data.version??null,
       revision:r.data.revision??null,path:r.data.path??null,excerpt:r.data.excerpt}));
@@ -94,6 +93,18 @@ function makeResearcherContinuationInvoke(callModel,ids){
     const part=r=>r?.status==="COMPLETE"?canonical(r.result,ids):r?.status==="CONTINUE"?canonical(r.progress?.completed_result,ids):null;
     const addNew=(prior,p)=>{if(prior.some(x=>hash(x)===hash(p)))throw new ContinuationError("NO_SEMANTIC_PROGRESS");return [...prior,p];};
     const sourceIndex=scope.primarySources.map(({excerpt,...identity})=>identity);
+    // Use the actual excerpt as the quotation authority. Model output may
+    // select a nonempty exact line by index; runtime renders the original
+    // bytes rather than requiring another model to copy or repair a quote.
+    const quoteLines=target=>target.excerpt.split("\n").map((line,i)=>({line:i+1,text:line.endsWith("\r")?line.slice(0,-1):line})).filter(x=>x.text.trim()&&x.text.length<=MAX_TEXT);
+    function renderSelectedQuotes(part,target){
+      if(!part||typeof part.answer!=="string")return part;
+      const lines=new Map(quoteLines(target).map(x=>[x.line,x.text]));
+      const answer=part.answer.replace(/^Source quote line: ([1-9][0-9]*)[ \t]*$/gm,(full,n)=>{
+        const text=lines.get(Number(n));return text===undefined?full:"Source quote: "+JSON.stringify(text);
+      });
+      return {...part,answer};
+    }
     const accounted=result=>new Set([...result.evidence_refs,...result.rejected_source_refs]);
     const unaccounted=result=>scope.primarySources.filter(source=>!accounted(result).has(source.evidence_id));
     const complete=result=>{
@@ -109,13 +120,14 @@ function makeResearcherContinuationInvoke(callModel,ids){
     // positive source disposition. Independent semantic review remains required.
     function sourceSupplementError(part,target){
       if(!part||part.research_status==="INSUFFICIENT_EVIDENCE"||!part.evidence_refs.includes(target.evidence_id))return null;
+      if(/^Source quote line:/m.test(part.answer))return "RESEARCH_RECOVERY_SOURCE_QUOTE_UNSUPPORTED";
       const options=[...new Set(part.answer.match(/--[a-zA-Z][a-zA-Z0-9-]*/g)||[])];
       const actual=new Set(String(target.excerpt).match(/--[a-zA-Z][a-zA-Z0-9-]*/g)||[]);
       if(options.some(option=>!actual.has(option)))return "RESEARCH_RECOVERY_SOURCE_OPTION_UNSUPPORTED";
       const quotes=[...part.answer.matchAll(/^Source quote: ("(?:[^"\\]|\\.)*")\s*$/gm)];
       if(!quotes.length)return "RESEARCH_RECOVERY_SOURCE_QUOTE_REQUIRED";
       try{
-        if(quotes.some(match=>{const quote=JSON.parse(match[1]);return typeof quote!=="string"||!quote.trim()||!target.excerpt.includes(quote);}))return "RESEARCH_RECOVERY_SOURCE_QUOTE_UNSUPPORTED";
+        if(quotes.some(match=>{const quote=JSON.parse(match[1]);return typeof quote!=="string"||!quote.trim()||quoteStatus({excerpt:target.excerpt,retrieval_status:"VERIFIED_BLOB"},quote,"TOOL_RESULT:authority.github.read")!=="VERIFIED";}))return "RESEARCH_RECOVERY_SOURCE_QUOTE_UNSUPPORTED";
       }catch{return "RESEARCH_RECOVERY_SOURCE_QUOTE_UNSUPPORTED";}
       return null;
     }
@@ -131,10 +143,10 @@ function makeResearcherContinuationInvoke(callModel,ids){
       // synthesis suffice. Reuse exact saved excerpt; do not repeat acquisition
       // or the entire page/fold history. Persist any unfinished response.
       const repairInput={prior_source_dispositions:{research_status:candidate.research_status,evidence_refs:candidate.evidence_refs,rejected_source_refs:candidate.rejected_source_refs,bound_version:candidate.bound_version},verified_primary_sources:sourceIndex,
-        unaccounted_source:target,completed_source_findings:prior};
-      const repairPolicy="RESEARCH_SOURCE_COVERAGE_REPAIR: A previously retrieved verified primary source is absent from the cumulative answer. Derive source-specific findings from the target's actual excerpt against every original requirement. For each positive target citation include at least one line Source quote: followed by a JSON-quoted exact substring of the supplied excerpt, then explain its relevance. Do not introduce a command-line option unless the target excerpt actually contains that exact option. If it is a license document, analyze the license; do not attribute CLI behavior to it. Do not repeat a conclusion merely to attach another source ID. Return a focused supplemental finding for this source, including its relevant findings, version, license, limitations and applicability where requested; cite its ID and exact URL. The runtime preserves the previous answer and citations; do not rewrite earlier findings. If not relevant or not sufficient, explicitly explain why and list the ID in rejected_source_refs. The runtime preserves all previously accounted source IDs and earlier conclusions. Return only new source findings and their exact IDs; do not change earlier source dispositions. Do not replace an answered requirement with another. Do not treat a verification receipt as semantic support. No fixed citation-count limit may discard material evidence. Return the canonical source-specific result, or CONTINUE only with new material findings. A source-specific result is not whole-task acceptance. If material evidence is insufficient, state that instead of claiming support.";
+        unaccounted_source:target,quote_line_indices:quoteLines(target).map(x=>x.line),completed_source_findings:prior};
+      const repairPolicy="RESEARCH_SOURCE_COVERAGE_REPAIR: A previously retrieved verified primary source is absent from the cumulative answer. Derive source-specific findings from the target's actual excerpt against every original requirement. For each positive target citation select at least one exact nonempty excerpt line using Source quote line: N (one-based line number, available quote_line_indices; runtime copies the exact line). You may alternatively include Source quote: followed by a JSON-quoted exact substring. Explain its relevance. Do not infer content outside the retrieved excerpt. Do not introduce a command-line option unless the target excerpt actually contains that exact option. If it is a license document, analyze the license; do not attribute CLI behavior to it. Do not repeat a conclusion merely to attach another source ID. Return a focused supplemental finding for this source, including its relevant findings, version, license, limitations and applicability where requested; cite its ID and exact URL. The runtime preserves the previous answer and citations; do not rewrite earlier findings. If not relevant or not sufficient, explicitly explain why and list the ID in rejected_source_refs. The runtime preserves all previously accounted source IDs and earlier conclusions. Return only new source findings and their exact IDs; do not change earlier source dispositions. Do not replace an answered requirement with another. Do not treat a verification receipt as semantic support. No fixed citation-count limit may discard material evidence. Return the canonical source-specific result, or CONTINUE only with new material findings. A source-specific result is not whole-task acceptance. If material evidence is insufficient, state that instead of claiming support.";
       let response=await invoke(repairInput,repairPolicy,target.evidence_id);
-      let p=part(response);if(!p)return response;
+      let p=renderSelectedQuotes(part(response),target);if(!p)return response;
       // Repeating a prior finding under another source ID is not source analysis.
       // This is a conservative exact-duplicate check, not semantic acceptance.
       const normalized=s=>s.trim().replace(/\s+/g," ");
@@ -145,7 +157,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
       const proofError=priorDispositionsConflict(p)?null:sourceSupplementError(p,target);
       if(proofError){
         response=await invoke({...repairInput,source_proof_diagnostic:proofError},repairPolicy+" Correct the exact source proof failure without repeating prior findings. Do not make unsupported assertions.",target.evidence_id);
-        p=part(response);if(!p)return response;
+        p=renderSelectedQuotes(part(response),target);if(!p)return response;
         const remainingError=priorDispositionsConflict(p)?null:sourceSupplementError(p,target);
         if(remainingError)throw new ContinuationError(remainingError);
         if(p.research_status!=="INSUFFICIENT_EVIDENCE"&&p.evidence_refs.includes(target.evidence_id)&&previousAnswers.includes(normalized(p.answer)))throw new ContinuationError("NO_SEMANTIC_PROGRESS");
