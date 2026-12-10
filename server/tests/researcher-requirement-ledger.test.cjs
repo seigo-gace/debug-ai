@@ -3,6 +3,7 @@ const test=require("node:test");
 const assert=require("node:assert/strict");
 const {makeResearcherContinuationInvoke:baseResearcherContinuationInvoke,decomposeRequirementItems,COVERAGE_REQUIRED_CODE}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
 const {attachDefaultRequirementCoverage}=require("./helpers/researcher-default-coverage.cjs");
+const stepPolicy=p=>p.system+"\n"+String(JSON.parse(p.user).step_policy??"");
 function makeResearcherContinuationInvoke(fn,ids,{ledgerFeedbackHandler=false}={}){
   return baseResearcherContinuationInvoke(async p=>{
     const data=JSON.parse(p.user);
@@ -273,7 +274,7 @@ test("missing requirement_item_coverage triggers one-shot coverage repair",async
   let calls=0;
   const invoke=baseResearcherContinuationInvoke(async p=>{
     calls++;
-    if(!String(p.system).includes(COVERAGE_REQUIRED_CODE)&&!JSON.parse(p.user).runtime_requirement_coverage_repair){
+    if(!stepPolicy(p).includes(COVERAGE_REQUIRED_CODE)&&!JSON.parse(p.user).runtime_requirement_coverage_repair){
       return {status:"COMPLETE",result:insuff("no coverage",[])};
     }
     return {status:"COMPLETE",result:insuff("with coverage",[],[],{requirement_item_coverage:cov([{item_id:"req-0",disposition:"page_local_absence"}])})};
@@ -361,4 +362,28 @@ test("only cumulative synthesis calls request the synthesis output ceiling and l
   assert.ok(seen.some(s=>!s.page&&s.kind==="synthesis"));
   assert.ok(seen.every(s=>Array.isArray(s.items)&&s.items[0]==="req-0"));
   assert.ok(seen.every(s=>s.dupLedger===false));
+});
+
+test("work-item system is step-invariant and run-stable user fields precede step data",async()=>{
+  const doc=readSource("doc/guide.md","feature alpha is documented");
+  const rows=[doc,verifyFor(doc)],ids=rows.map(r=>r.evidence_id);
+  const prompt=packet("feature presence",rows);
+  const calls=[];
+  const invoke=makeResearcherContinuationInvoke(async p=>{
+    calls.push(p);
+    return {status:"COMPLETE",result:sup("feature alpha documented",[doc.evidence_id],[],{requirement_item_coverage:cov([{item_id:"req-0",disposition:"supported",evidence_refs:[doc.evidence_id]}])})};
+  },ids);
+  let progress={},out;
+  do{out=await invoke(prompt,{previousProgress:progress});progress=out.progress||progress;}while(out.status==="CONTINUE");
+  const steps=calls.filter(p=>Object.hasOwn(JSON.parse(p.user),"step_policy"));
+  assert.ok(steps.length>=2,JSON.stringify(calls.map(p=>p.system.slice(0,40))));
+  assert.equal(new Set(steps.map(p=>p.system)).size,1);
+  for(const p of steps){
+    const keys=Object.keys(JSON.parse(p.user));
+    assert.deepEqual(keys.slice(0,2),["original_system","registered_evidence_ids"]);
+    assert.equal(keys.at(-1),"step_policy");
+  }
+  const prefix=s=>s.slice(0,s.indexOf('"original_requirement"'));
+  const prefixes=[...new Set(steps.map(p=>prefix(p.user).replace(/,"verified_primary_sources":.*$/,"").replace(/,$/,"")))];
+  assert.equal(prefixes.length,1,prefixes.map(x=>x.slice(-160)).join(" || "));
 });

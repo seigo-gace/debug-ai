@@ -2,6 +2,7 @@
 const test=require("node:test"),assert=require("node:assert/strict");
 const {makeResearcherContinuationInvoke:baseResearcherContinuationInvoke}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
 const {attachDefaultRequirementCoverage}=require("./helpers/researcher-default-coverage.cjs");
+const stepPolicy=p=>p.system+"\n"+String(JSON.parse(p.user).step_policy??"");
 function makeResearcherContinuationInvoke(fn,ids,{ledgerFeedbackHandler=false}={}){
   return baseResearcherContinuationInvoke(async p=>{
     const data=JSON.parse(p.user);
@@ -90,7 +91,7 @@ test("Researcher repairs omitted verified primary source using saved excerpt and
     assert.equal(x.unaccounted_source.excerpt,b.data.excerpt);
     assert.deepEqual(x.original_requirement,{license_clauses:["version and license"]});
     assert.equal(x.verified_primary_sources,undefined);assert.equal(x.prior_source_dispositions,undefined);
-    assert.match(p.system,/RESEARCH_LICENSE_SOURCE_ASSESSMENT/);
+    assert.match(stepPolicy(p),/RESEARCH_LICENSE_SOURCE_ASSESSMENT/);
     return {status:"COMPLETE",result:supported(withQuote("License findings",b),[b.evidence_id])};
    }
    assert.equal(x.verified_primary_sources.length,3);
@@ -173,7 +174,7 @@ test("insufficient final synthesis with unaccounted primaries repairs then recon
    reconcile++;
    assert.equal(x.prior_status,"INSUFFICIENT_EVIDENCE");
    assert.ok(x.source_supported.some(row=>row.id===testMd.evidence_id));
-   assert.match(p.system,/page-local or search-diagnostic absence is not counter-evidence/i);
+   assert.match(stepPolicy(p),/page-local or search-diagnostic absence is not counter-evidence/i);
    return {status:"COMPLETE",result:finalPartition};
   }
   return {status:"COMPLETE",result:result("whole task still insufficient",[])};
@@ -272,7 +273,7 @@ test("Researcher rejects an unsupported CLI flag attributed to an admitted licen
   const x=JSON.parse(p.user);assert.equal(x.unaccounted_source.evidence_id,b.evidence_id);
   if(++calls===1)return {status:"COMPLETE",result:supported(withQuote("Use --grep",b),[b.evidence_id])};
   assert.deepEqual(x.source_proof_diagnostic,{code:"RESEARCH_RECOVERY_SOURCE_OPTION_UNSUPPORTED",target_document_kind:"LICENSE",options_absent_from_target_excerpt:["--grep"]});
-  assert.match(p.system,/Do not mention, even negatively, any command-line option listed/);
+  assert.match(stepPolicy(p),/Do not mention, even negatively, any command-line option listed/);
   return {status:"COMPLETE",result:supported(withQuote("The supplied license excerpt is distinct from the command guide.",b),[b.evidence_id])};
  },ids);
  const out=await invoke(prompt,{previousProgress:previous});assert.equal(calls,2);assert.equal(out.status,"COMPLETE");assert.ok(!out.result.answer.includes("--grep"));
@@ -308,7 +309,7 @@ test("Researcher preserves a source-local insufficiency and still evaluates inde
   const x=JSON.parse(p.user);assert.equal(x.evidence_pages,undefined);seen.push(x.unaccounted_source.evidence_id);
   if(seen.length===1)return {status:"COMPLETE",result:result("The target does not resolve its material license question",[])};
   assert.deepEqual(x.previous_unresolved_source_refs,[b.evidence_id]);
-  assert.match(p.system,/TARGET only/);
+  assert.match(stepPolicy(p),/TARGET only/);
   return {status:"COMPLETE",result:supported(withQuote("Another source provides independent relevant information",c),[c.evidence_id])};
  },ids);
  const first=await invoke(prompt,{previousProgress:previous});assert.equal(first.status,"CONTINUE");
@@ -383,7 +384,7 @@ test("source-local LICENSE insufficiency triggers one reconciliation preserving 
  let calls={repair:0,reconcile:0};
  const invoke=makeResearcherContinuationInvoke(async p=>{
   const x=JSON.parse(p.user);
-  if(x.cumulative_answer){calls.reconcile++;assert.match(p.system,/RESEARCH_SOURCE_RECONCILIATION/);assert.equal(x.cumulative_research_status,"SUPPORTED");
+  if(x.cumulative_answer){calls.reconcile++;assert.match(stepPolicy(p),/RESEARCH_SOURCE_RECONCILIATION/);assert.equal(x.cumulative_research_status,"SUPPORTED");
    return {status:"COMPLETE",result:{...prior,answer:prior.answer+" Reconciled: filtering supported; license absent in excerpt.",research_status:"SUPPORTED",rejected_source_refs:[lic.evidence_id]}};
   }
   if(x.unaccounted_source&&x.unaccounted_source.path==="LICENSE"){calls.repair++;
@@ -452,7 +453,7 @@ test("Researcher recovery repairs invalid evidence bindings once on a page step"
   calls++;
   const data=JSON.parse(p.user);
   if(data.runtime_rejected_research_data_only){
-   assert.match(p.system,/VALIDATION_FEEDBACK_NOT_EVIDENCE=ROLE_CLAIM_BINDING_INVALID:researcher/);
+   assert.match(stepPolicy(p),/VALIDATION_FEEDBACK_NOT_EVIDENCE=ROLE_CLAIM_BINDING_INVALID:researcher/);
    assert.deepEqual(data.runtime_rejected_research_data_only.prior_rejected_output.evidence_refs,["EVI_not_admitted"]);
    assert.deepEqual(data.runtime_rejected_research_data_only.binding_errors,["TOP_LEVEL_EVIDENCE_REF_UNKNOWN:0:EVI_not_admitted"]);
    return {status:"COMPLETE",result:result("corrected page",ids)};
@@ -492,7 +493,7 @@ test("a LICENSE target is compared against the whole requirement when no license
  let calls=0;const out=await makeResearcherContinuationInvoke(async p=>{
   calls++;const x=JSON.parse(p.user);assert.equal(x.unaccounted_source.evidence_id,b.evidence_id);
   assert.equal(x.original_requirement.task,"Compare use and version; cite primary-source URLs.");
-  assert.equal(x.verified_primary_sources.length,3);assert.doesNotMatch(p.system,/RESEARCH_LICENSE_SOURCE_ASSESSMENT/);
+  assert.equal(x.verified_primary_sources.length,3);assert.doesNotMatch(stepPolicy(p),/RESEARCH_LICENSE_SOURCE_ASSESSMENT/);
   return {status:"COMPLETE",result:{...supported("The license file does not address use or version.",[],[b.evidence_id])}};
  },ids)(p2,{previousProgress:previous});
  assert.equal(calls,1);assert.equal(out.status,"COMPLETE");assert.ok(out.result.rejected_source_refs.includes(b.evidence_id));
