@@ -343,3 +343,29 @@ test("personal command qualification CLI rejects non-local and external modes be
   const deliverable=exec("QWEN_ONLY","1024","false",true);assert.equal(deliverable.status,1);assert.match(deliverable.stderr,/COMMAND_PERSONAL_LOCAL_ONLY/);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test("actual rejected design and plan revisions consume feedback, reject unchanged artifacts and preserve independent review",async()=>{
+ const {localTaskPacket,PLANNING_DELIVERABLE_FIELDS}=require("../command-module/index.js");
+ for(const capability of ["design","planning"]){
+  const fields=PLANNING_DELIVERABLE_FIELDS[capability];
+  const packet=localTaskPacket({case_id:"review_revision_"+capability,instruction:JSON.stringify({capability,task:"Design or plan original requested interface without editing"}),context:"Observed source",evidence:[{evidence_id:"source",observation:"Actual interface has a bounded input"}],data_class:"LOCAL_ONLY"});
+  const prior={disposition:"PLAN",capability,sections:Object.fromEntries(fields.map(k=>[k,"Proposed "+k])),evidence_refs:["source"],unknowns:[]};
+  const revised={...prior,sections:{...prior.sections,[fields[0]]:"Preserve bounded input contract supported by source"}};
+  const feedback={prior_deliverable:{candidate:prior},independent_reviews:[{verdict:"FAIL",claims:[{finding:"Missing bounded input contract",evidence_refs:["source"]}]}]};
+  for(const candidate of [prior,revised]){
+   const calls=[],ai={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async(_,p)=>{calls.push(p);return{content:JSON.stringify(candidate)};}};
+   const cmd=createCommandModule({aiCore:ai}),args={packet,mode:"QWEN_ONLY",planningDeliverable:true,planningRevision:feedback,deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024}};
+   const out=await cmd.evaluate(args);
+   assert.equal(calls.length,1);
+   assert.deepEqual(JSON.parse(calls[0].user).planning_revision_data_only,feedback);
+   assert.match(calls[0].system,/PLANNING_REVISION/);
+   assert.match(out.planning_revision_digest,/^[a-f0-9]{64}$/);
+   assert.equal(out.quality_status,"NOT_VERIFIED");assert.equal(out.execution_authority,"NONE");
+   assert.equal(out.state,candidate===prior?"BLOCKED":"CANDIDATE_ONLY");
+   assert.equal(out.reason,candidate===prior?"PERSONAL_PLANNING_DELIVERABLE_NO_PROGRESS":null);
+   assert.deepEqual(out.selected_candidate,candidate===prior?null:revised);
+   await assert.rejects(cmd.evaluate({...args,planningRevision:{...feedback,independent_reviews:[{verdict:"PASS",claims:[]}]}}),/PERSONAL_PLANNING_REVISION_INVALID/);
+   assert.equal(calls.length,1);
+  }
+ }
+});
