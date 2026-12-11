@@ -213,3 +213,19 @@ test("compound diagnosis is routed through reviewed prerequisite while simple De
   assert.equal(validateDevelopmentGraphRevision(args),true);
   const build=structuredClone(args.next);build.model_selection.work_graph[0].kind="candidate";build.model_selection.work_graph[0].role="patch_engineer";build.model_selection.roles[0]="patch_engineer";assert.equal(validateDevelopmentGraphRevision({...args,next:build}),false);
  });
+
+for(const capability of ["design","planning"])test("standalone "+capability+" replan preserves original artifact and review",()=>{
+ const {buildPlanningSelectionCandidate,validateDevelopmentGraphRevision}=require("../command-module/work-graph.js");
+ const request=JSON.stringify({capability,task:"Preserve all original requirements"});
+ const previous=buildPlanningSelectionCandidate({disposition:"PLAN",unknowns:[],research_requests:[{role:"code_scout",task:"Inspect interface",depends_on:[]}]},request);
+ const next=structuredClone(previous);
+ const graph=next.model_selection.work_graph;
+ graph[0].task_id="research_new";graph[0].deliverable="Inspect exact callers and exported interface";
+ for(const t of graph)t.depends_on=t.depends_on.map(id=>id==="research_0"?"research_new":id);
+ const args={previous,next,request,boundIds:["research_0"],retirableIds:["research_0"]};
+ assert.equal(validateDevelopmentGraphRevision(args),true);
+ const changed=structuredClone(next);changed.model_selection.work_graph.find(t=>t.kind==="design").deliverable="Reduce original requirements";
+ assert.equal(validateDevelopmentGraphRevision({...args,next:changed}),false);
+ const write=structuredClone(next);write.model_selection.work_graph[0].kind="candidate";write.model_selection.work_graph[0].role="patch_engineer";
+ assert.equal(validateDevelopmentGraphRevision({...args,next:write}),false);
+});

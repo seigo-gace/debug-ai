@@ -172,10 +172,11 @@ function developmentPlanningReady(graph,ancestors){
 // effects, original write scope, artifact obligations, and every acceptance ID.
 function validateDevelopmentGraphRevision({previous,next,request,boundIds=[],fieldOnlyIds=[],retirableIds=[],reservedIds=[]}={}){
   const same=(a,b)=>require("../../orchestrator/durable-contracts.js").contentHash(a)===require("../../orchestrator/durable-contracts.js").contentHash(b);
-  const development=supportsDevelopmentGraph(previous),readOnly=!development&&supportsReadOnlyGraph(previous);
-  if(development?(!supportsDevelopmentGraph(next)||!developmentAcceptanceCoverage(next.model_selection.work_graph).complete||!supportsDevelopmentPlanning(next)):(!readOnly||!supportsReadOnlyGraph(next)))return false;
+  const development=supportsDevelopmentGraph(previous),planning=!development&&supportsPlanningGraph(previous),readOnly=!development&&!planning&&supportsReadOnlyGraph(previous);
+  if(development?(!supportsDevelopmentGraph(next)||!developmentAcceptanceCoverage(next.model_selection.work_graph).complete||!supportsDevelopmentPlanning(next)):planning?!supportsPlanningGraph(next):(!readOnly||!supportsReadOnlyGraph(next)||supportsPlanningGraph(next)))return false;
   if(readOnly){try{validateWorkGraph(next.model_selection.work_graph,next.model_selection.roles,"PLAN");}catch{return false;}}
   const before=previous.model_selection,after=next.model_selection,old=before.work_graph,graph=after.work_graph;
+  if(planning&&old.filter(t=>t.kind!=="research").some(t=>!graph.some(n=>same({...t,depends_on:[]},{...n,depends_on:[]}))))return false;
   const byId=new Map(graph.map(t=>[t.task_id,t])),oldById=new Map(old.map(t=>[t.task_id,t])),retirable=new Set(retirableIds),reserved=new Set(reservedIds);
   if(!same(before.role_models??[],after.role_models??[])||!same(before.delivery_intent??null,after.delivery_intent??null))return false;
   const candidate=tasks=>tasks.find(t=>t.kind==="candidate");
