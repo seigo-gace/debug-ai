@@ -176,7 +176,7 @@ function evaluatePlanningCompletion({capability,deliverable,reviews,allTasksObse
   // for semantic review. The exact section key must have a substantive
   // comparison claim citing both immutable artifacts, rather than a single
   // blanket PASS. Use the existing canonical reviewer claims schema.
-  const coverage=Object.fromEntries((fields||[]).map(field=>[field,Array.isArray(reviews)&&reviews.some(r=>Array.isArray(r.claims)&&r.claims.some(c=>{
+  const coverage=Object.fromEntries((fields||[]).map(field=>[field,Array.isArray(reviews)&&!reviews.some(r=>Array.isArray(r.claims)&&r.claims.some(c=>["UNKNOWN","HYPOTHESIS","REJECTED"].includes(c.type)&&typeof c.statement==="string"&&c.statement.startsWith("SECTION "+field+":")))&&reviews.some(r=>Array.isArray(r.claims)&&r.claims.some(c=>{
     const prefix="SECTION "+field+":";
     return c.type==="INFERENCE"&&typeof c.statement==="string"&&c.statement.startsWith(prefix)&&c.statement.slice(prefix.length).trim().length>0&&Array.isArray(c.evidence_refs)&&c.evidence_refs.includes(artifact)&&c.evidence_refs.includes(request);
   }))]));

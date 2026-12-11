@@ -1118,10 +1118,17 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(pin&&(pin.input_digest!==inputRecord.payload_digest||pin.repository_revision!==revision||pin.artifact_binding!==artifactBinding))throw Error("GRAPH_REVIEW_RECOVERY_BINDING_MISMATCH");
     const directiveFor=task=>inputRecord.payload.execution_profile==="PERSONAL_DEVELOPMENT"?readFieldDirective(runId,task,inputRecord.payload_digest,revision):null;
     const priorResearchRefs=task=>planRevision?.payload.context_refs[task.task_id]??[];
+    // Only positively settled local semantic failures permit a different research assignment.
+    const researchFailureCodes=new Set(["ROLE_OUTPUT_JSON_INVALID","ROLE_OUTPUT_OBJECT_REQUIRED","ROLE_CLAIM_EVIDENCE_INVALID","ROLE_CLAIM_BINDING_INVALID","ROLE_SEMANTIC_INVALID","CODE_SCOUT_SOURCE_PROOF_REQUIRED"]);
     const retiredObservations=new Map((planRevision?.payload.retired??[]).map(item=>{
       const stored=loadDurableWorkflowStage({authority,recordPath:item.ref,expectedKey:key(item.task)});
-      if(stored.record.run_id!==runId||stored.payload.status!=="RESULT"||!stored.payload.observation)throw Error("GRAPH_PLAN_REVISION_EVIDENCE_MISMATCH");
-      return [item.ref,stored.payload.observation];
+      if(stored.record.run_id!==runId)throw Error("GRAPH_PLAN_REVISION_EVIDENCE_MISMATCH");
+      if(stored.payload.status==="RESULT"&&stored.payload.observation)return [item.ref,stored.payload.observation];
+      if(stored.payload.status==="FAILED"&&researchFailureCodes.has(stored.payload.code)){
+        const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"graph_unmet_research",value:{task_id:item.task.task_id,status:"FAILED",failure_code:stored.payload.code,prior_stage_ref:item.ref}}]);
+        return [item.ref,{records,tool_evidence:[],evidence_refs:records.map(r=>r.evidence_id)}];
+      }
+      throw Error("GRAPH_PLAN_REVISION_EVIDENCE_MISMATCH");
     }));
     const priorResearchFor=task=>priorResearchRefs(task).map(ref=>{
       if(!retiredObservations.has(ref))throw Error("GRAPH_PLAN_REVISION_EVIDENCE_MISMATCH");
@@ -1686,7 +1693,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(replanCandidate){
       const retiring=requiredResearch.filter(t=>{
         const row=results.find(r=>r.task_id===t.task_id);
-        return row?.status==="RESULT"&&!researchQualified(t,row.observation)&&!directiveFor(t)&&
+        return ((row?.status==="RESULT"&&!researchQualified(t,row.observation))||(row?.status==="FAILED"&&researchFailureCodes.has(row.code)))&&!directiveFor(t)&&
           !graph.some(n=>n!==t&&ancestorsOf(n).has(t.task_id)&&load(n));
       });
       if(retiring.length){
@@ -1699,7 +1706,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         const startedIds=graph.filter((t,i)=>checks[i].ref).map(t=>t.task_id),fieldOnlyIds=graph.filter((t,i)=>!checks[i].ref&&fieldChecks[i].ref).map(t=>t.task_id);
         const boundIds=[...startedIds,...fieldOnlyIds];
         const admittedFields=graph.flatMap((t,i)=>fieldChecks[i].ref?[loadDurableWorkflowStage({authority,recordPath:fieldChecks[i].ref,expectedKey:fieldChecks[i].index}).payload.directive]:[]);
-        const observations=retiring.map(t=>({task_id:t.task_id,assigned_task:t.deliverable,observed:load(t).observation.result,external_acquisition:load(t).observation.external_acquisition??null,evidence_refs:load(t).observation.evidence_refs??[]}));
+        const observations=retiring.map(t=>{const row=load(t);return {task_id:t.task_id,assigned_task:t.deliverable,status:row.status,failure_code:row.status==="FAILED"?row.code:null,observed:row.observation?.result??null,external_acquisition:row.observation?.external_acquisition??null,evidence_refs:row.observation?.evidence_refs??[]};});
         const evidence=registerEvidenceList("LOCAL_RUNTIME",observations.map(value=>({kind:"graph_unmet_research",value})));
         const outcomes=await executeWorkGraph({graph:[{task_id:"replan",depends_on:[]}],load:()=>loadStageRef(runId,replanKey)?.payload??null,bindingFor:()=>replanBinding,save:async(t,record)=>{
           assertRevision();const old=loadStageRef(runId,replanKey),made=makeDurableWorkflowStage({runId,key:replanKey,payload:record});

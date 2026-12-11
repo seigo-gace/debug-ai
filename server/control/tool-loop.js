@@ -239,7 +239,7 @@ function collectEvidenceIds(observations){const out=[];for(const observation of 
 function mergeEvidenceIds(...groups){const out=[];for(const group of groups)for(const id of group||[]){const value=String(id||"");if(value&&!out.includes(value))out.push(value);}return out;}
 function cloneObservation(value){return JSON.parse(JSON.stringify(value));}
 function normalizeContinuationState(state,{allowWindowContinuation=false}={}){
-  if(state===null||state===undefined)return {rounds_completed:0,total_calls:0,observations:[],seen_tool_fingerprints:[],progress:null,completed_work_ids:[],completed_effect_ids:[],pending_tool_requests:[]};
+  if(state===null||state===undefined)return {rounds_completed:0,total_calls:0,observations:[],seen_tool_fingerprints:[],progress:null,completed_work_ids:[],completed_effect_ids:[]};
   if(typeof state!=="object"||Array.isArray(state))throw new Error("ROLE_TOOL_CONTINUATION_INVALID");
   const roundsCompleted=Number(state.rounds_completed??0),totalCalls=Number(state.total_calls??0);
   if(!Number.isInteger(roundsCompleted)||roundsCompleted<0||!Number.isSafeInteger(roundsCompleted)||(!allowWindowContinuation&&roundsCompleted>3))throw new Error("ROLE_TOOL_CONTINUATION_ROUNDS_INVALID");
@@ -249,7 +249,7 @@ function normalizeContinuationState(state,{allowWindowContinuation=false}={}){
   const pending=state.pending_tool_requests??[];
   if(!Array.isArray(pending)||pending.some(req=>!req||typeof req!=="object"||Array.isArray(req)||typeof req.tool!=="string"||!req.tool))throw new Error("ROLE_TOOL_CONTINUATION_PENDING_INVALID");
   const selectedSkillIds=Array.isArray(state.selected_skill_ids)?[...new Set(state.selected_skill_ids.map(String).filter(Boolean))]:[];
-  return {rounds_completed:roundsCompleted,total_calls:totalCalls,observations,pending_tool_requests:pending.map(cloneObservation),seen_tool_fingerprints:seen,progress:state.progress&&typeof state.progress==="object"?cloneObservation(state.progress):null,completed_work_ids:[...new Set((state.completed_work_ids||[]).map(String).filter(Boolean))],completed_effect_ids:[...new Set((state.completed_effect_ids||[]).map(String).filter(Boolean))],...(selectedSkillIds.length?{selected_skill_ids:selectedSkillIds}:{})};
+  return {rounds_completed:roundsCompleted,total_calls:totalCalls,observations,...(pending.length?{pending_tool_requests:pending.map(cloneObservation)}:{}),seen_tool_fingerprints:seen,progress:state.progress&&typeof state.progress==="object"?cloneObservation(state.progress):null,completed_work_ids:[...new Set((state.completed_work_ids||[]).map(String).filter(Boolean))],completed_effect_ids:[...new Set((state.completed_effect_ids||[]).map(String).filter(Boolean))],...(selectedSkillIds.length?{selected_skill_ids:selectedSkillIds}:{})};
 }
 function continuationSnapshot({roundsCompleted,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds,selectedSkillIds=null,pendingToolRequests=[]}){return {rounds_completed:roundsCompleted,total_calls:totalCalls,observations:observations.map(cloneObservation),...(pendingToolRequests.length?{pending_tool_requests:pendingToolRequests.map(cloneObservation)}:{}),seen_tool_fingerprints:[...seenToolCalls].sort(),progress:progress.snapshot(),completed_work_ids:[...completedWorkIds].sort(),completed_effect_ids:[...completedEffectIds].sort(),...(Array.isArray(selectedSkillIds)&&selectedSkillIds.length?{selected_skill_ids:[...selectedSkillIds]}:{})};}
 async function callHook(hooks,name,payload){const fn=hooks?.[name];if(typeof fn!=="function")return null;return await fn(payload);}
@@ -771,7 +771,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",skillTask
   const sourceLean=personalResearch||requireSourceRead&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
   if(sourceLean)system=[system,"Evidence window shared_item_fields applies to each item, then shared_kind_fields[item.evidence_kind] if present, then its own fields. This is lossless metadata factoring only; all selected excerpts and evidence IDs are unchanged. A partial projection never proves unseen source."].join("\n");
   const renderObservations=(base,obs,options={})=>withObservations(base,obs,{...options,sourceLean});
-  let currentUser=renderObservations(baseUser,resume.observations),totalCalls=resume.total_calls,pendingScoutProofIssues=scoutProofIssues,pendingToolRequests=resume.pending_tool_requests;
+  let currentUser=renderObservations(baseUser,resume.observations),totalCalls=resume.total_calls,pendingScoutProofIssues=scoutProofIssues,pendingToolRequests=resume.pending_tool_requests??[];
   const observations=resume.observations,seenToolCalls=new Set(resume.seen_tool_fingerprints),completedWorkIds=new Set(resume.completed_work_ids),completedEffectIds=new Set(resume.completed_effect_ids),llmTelemetry=[],inMemoryToolResults=new Map(),qualifiedProgressIds=new Set();
   let reviewerCoveragePrior=null,capacityRetryUsed=false,claimRepairUsed=false,reviewerEvidenceRepairUsed=false,reviewerNegativeRecheckUsed=false,reviewerNegativeAllowed=true,reviewerNewDefectRecheckUsed=false,scoutQuoteSynthesisOnly=false,scoutBindingSynthesisOnly=false,scoutBindingRepairUsed=false,reviewerBindingSynthesisOnly=false,scoutContractRecheckUsed=false,researchAcquisitionRetryUsed=false,claimRepairFeedback=null,last=null,toolWallMs=0,toolCallsExecutedCurrent=0,toolCallsReusedCurrent=0;
   function qualifyObservations(){
@@ -1037,7 +1037,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",skillTask
     const committed=continuationSnapshot({roundsCompleted:round+1,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds,selectedSkillIds:[...selected.skillIds],pendingToolRequests});
     await callHook(durableHooks,"onRoundCommitted",{role,round:round+1,progress:progressState,continuationState:committed});
     if(progressState.stop){
-      if(acquireOnlyAfterContext){const error=Object.assign(Error("ROLE_TOOL_WINDOW_CONTINUE"),{code:"ROLE_TOOL_WINDOW_CONTINUE",roleContinuationState:committed});throw error;}
+      if(acquireOnlyAfterContext||(windowed&&pendingToolRequests.length>0&&results.length>0)){const error=Object.assign(Error("ROLE_TOOL_WINDOW_CONTINUE"),{code:"ROLE_TOOL_WINDOW_CONTINUE",roleContinuationState:committed});throw error;}
       throw Object.assign(new Error(`ROLE_TOOL_NO_PROGRESS:${role}:PROGRESS_DELTA_0`),{roleContinuationState:committed});
     }
     currentUser=renderObservations(baseUser,observations,{telemetry:last?.telemetry||null,contextLimitTokens:last?.control_plane?.runtime_context_tokens??aiCore?.runtime_context_tokens??null});
