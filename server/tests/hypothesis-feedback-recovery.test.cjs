@@ -124,3 +124,15 @@ test("consultation without an observed arbitration receipt remains unknown witho
  h.args.reconcileConsult=async()=>null;
  const r=await boundedHypothesisFeedback(h.args);assert.equal(r.state,"OUTCOME_UNCERTAIN");assert.equal(r.unknown_stage,"consult");assert.equal(invokes,1);assert.deepEqual(h.calls,{diagnose:0,review:0});
 });
+
+test("receipt-only feedback recovery does not start a missing step and later resumes it",async()=>{
+ const h=harness();const probe=await boundedHypothesisFeedback({...h.args,receiptOnly:true,deferUncertain:true});assert.equal(probe.state,"OUTCOME_UNCERTAIN");assert.equal(h.store.size,0);
+ h.args.diagnose=async()=>{h.calls.diagnose++;throw Error("lost diagnosis response");};await assert.rejects(boundedHypothesisFeedback(h.args),/lost diagnosis response/);
+ const reconcileDiagnosis=async()=>({diagnosis:diagnosis("different cause",ids)});
+ const partial=await boundedHypothesisFeedback({...h.args,receiptOnly:true,deferUncertain:true,reconcileDiagnosis});assert.equal(partial.unknown_stage,"review");assert.equal(h.store.has("hypothesis_feedback_outcome"),false);assert.deepEqual(h.calls,{diagnose:1,review:0});
+ const done=await boundedHypothesisFeedback({...h.args,deferUncertain:true,reconcileDiagnosis});assert.equal(done.accepted,true);assert.deepEqual(h.calls,{diagnose:1,review:1});
+});
+test("a lost review can settle from its exact child observation rather than re-inference",async()=>{
+ const h=harness();h.args.review=async()=>{h.calls.review++;throw Error("lost review response");};await assert.rejects(boundedHypothesisFeedback(h.args),/lost review response/);
+ const done=await boundedHypothesisFeedback({...h.args,receiptOnly:true,deferUncertain:true,reconcileReview:async()=>({local:{provider:"local",json:{verdict:"PASS"}}})});assert.equal(done.accepted,true);assert.deepEqual(h.calls,{diagnose:1,review:1});
+});

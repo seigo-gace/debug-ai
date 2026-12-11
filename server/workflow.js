@@ -152,7 +152,7 @@ function consultationDependencyEvidence(graph,task,load){
   for(const id of task.depends_on)visit(id);
   return [...evidence.values()];
 }
-async function boundedHypothesisFeedback({binding,initialDiagnosis,initialReview,availableEvidenceIds,load,save,diagnose,review,consult=null,reconcileConsult=null}={}){
+async function boundedHypothesisFeedback({binding,initialDiagnosis,initialReview,availableEvidenceIds,load,save,diagnose,review,consult=null,reconcileConsult=null,reconcileDiagnosis=null,reconcileReview=null,receiptOnly=false,deferUncertain=false}={}){
   const feedback=hypothesisFeedback({...initialReview,availableEvidenceIds});
   if(!binding||!feedback)return null;
   const key=contentHash({binding,diagnosis:initialDiagnosis,feedback,evidence_refs:[...new Set(availableEvidenceIds)].sort()});
@@ -169,6 +169,7 @@ async function boundedHypothesisFeedback({binding,initialDiagnosis,initialReview
     await save("hypothesis_feedback_outcome",uncertain);return uncertain;
   }
   if(pending&&pending.binding!==key)throw Error("HYPOTHESIS_FEEDBACK_BINDING_MISMATCH");
+  if(!pending&&receiptOnly)return {binding:key,state:"OUTCOME_UNCERTAIN",unknown_stage:"attempt",feedback,accepted:false};
   if(!pending)await save("hypothesis_feedback_attempt",{binding:key,state:"STARTED",feedback,attempt:1,checkpoint_version:2});
   const UNKNOWN=Symbol("UNKNOWN");
   async function observedStep(name,invoke,reconcile=null){
@@ -191,6 +192,7 @@ async function boundedHypothesisFeedback({binding,initialDiagnosis,initialReview
       }
       return UNKNOWN;
     }
+    if(receiptOnly)return UNKNOWN;
     await save(intentKey,{binding:key,state:"DISPATCHED"});
     const value=await invoke();
     await save(resultKey,{binding:key,state:"RESULT",value});
@@ -198,13 +200,13 @@ async function boundedHypothesisFeedback({binding,initialDiagnosis,initialReview
   }
   async function uncertain(stage){
     const value={binding:key,state:"OUTCOME_UNCERTAIN",unknown_stage:stage,feedback,accepted:false};
-    await save("hypothesis_feedback_outcome",value);return value;
+    if(!receiptOnly&&!deferUncertain)await save("hypothesis_feedback_outcome",value);return value;
   }
   let outcome={binding:key,state:"NOT_APPROVED",feedback,accepted:false};
   const consultation=typeof consult==="function"&&difficultHypothesisConflict(initialDiagnosis,feedback,availableEvidenceIds)?await observedStep("consult",()=>consult(feedback,key),reconcileConsult):null;
   if(consultation===UNKNOWN)return uncertain("consult");
   if(consultation)outcome.consultation=consultation;
-  const revised=await observedStep("diagnosis",()=>diagnose(feedback,consultation));
+  const revised=await observedStep("diagnosis",()=>diagnose(feedback,consultation),reconcileDiagnosis?()=>reconcileDiagnosis(feedback,consultation):null);
   if(revised===UNKNOWN)return uncertain("diagnosis");
   const ids=[...new Set([...availableEvidenceIds,...(revised.evidenceIds||[])])];
   const diagnosis=parseAndValidateRoleOutput("diagnoser",revised.diagnosis,{availableEvidenceIds:ids,strictEvidenceRefs:true,roleSemantics:"enforce"});
@@ -215,7 +217,7 @@ async function boundedHypothesisFeedback({binding,initialDiagnosis,initialReview
   }else if(contentHash(material)===contentHash(activeHypothesisMaterial(initialDiagnosis))){
     outcome.state="NO_MATERIAL_DIAGNOSIS_CHANGE";
   }else{
-    const checked=await observedStep("review",()=>review(diagnosis,revised.toolEvidence||[]));
+    const checked=await observedStep("review",()=>review(diagnosis,revised.toolEvidence||[]),reconcileReview?()=>reconcileReview(diagnosis,revised.toolEvidence||[]):null);
     if(checked===UNKNOWN)return uncertain("review");
     outcome.review=checked;
     outcome.accepted=(checked.external||checked.local)?.json?.verdict==="PASS";
@@ -568,7 +570,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     // The original direct role may have a valid result without a Work Item
     // continuation. Recover that exact observation before considering any
     // model dispatch. Keep the original binding and additional role inputs.
-    const directBinding=eligible&&guardStepDispatch?contentHash({binding,skill_task:selectionTask,requireSourceRead,expectedContract,strictEvidenceRefs,diagnostic_records:diagnosticRecords??null}):null;
+    const directBinding=eligible&&guardStepDispatch?contentHash({binding,skill_task:selectionTask,requireSourceRead,expectedContract,strictEvidenceRefs,diagnostic_records:diagnosticRecords??null,...(continuationState?{initial_continuation_digest:contentHash(continuationState)}:{})}):null;
     const directIndex=directBinding?"role_result_"+directBinding.slice(0,40):null;
     const readDirect=()=>{
       const saved=directIndex?loadStageRef(runId,directIndex)?.payload:null;if(!saved)return null;
@@ -618,7 +620,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const made=makeDurableWorkflowStage({runId,key,payload:{binding,reason,state,tool_recovery_exhausted:exhausted,...(rejectionCode?{artifact_validation_code:rejectionCode,...(rejection?{rejected_artifact_data_only:rejection}:{})}:{}),...(tokenBudget?{capacity_receipt:{schema:"debugai.execution-failure/v1",code:"COMMAND_GATE_INFERENCE_HTTP",dispatch_mode:"model_gates",upstream_http_status:422,upstream_reported_code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT",upstream_token_budget:tokenBudget}}:checkpoint?.payload.capacity_receipt?{capacity_receipt:checkpoint.payload.capacity_receipt}:{}),...(unresolved.length?{source_proof_issues:unresolved}:{})}});
       if(reason==="TOOL_PENDING"&&contentHash(made.payload.state.pending_tool_requests)!==contentHash(state.pending_tool_requests))throw Error("ROLE_TOOL_PENDING_BINDING_MISMATCH");
       if(made.path===checkpoint?.path)return;
-      await authority.commitDurable({runId,expectedInputRef:{index:key,ref:checkpoint?.path??null},manifestPatch:{workflow_input_refs:{[key]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});
+      await commitGraphStage(runId,key,made,{runId,expectedInputRef:{index:key,ref:checkpoint?.path??null},manifestPatch:{workflow_input_refs:{[key]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});
       checkpoint=made;
     };
     // The direct Reviewer path formerly saved only a completed round. Reuse
@@ -1529,12 +1531,12 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         const actualTools=new Map(tools.map(r=>[r.evidence_id,r]));
         const makeArtifact=value=>registerEvidenceList("LOCAL_RUNTIME",[{kind:"graph_diagnosis_model_output",value:{diagnosis:value,authority:"MODEL_ASSESSMENT_NOT_RUNTIME_OBSERVATION"}}])[0];
         let diagnosis=target.result;
-        const reviewDiagnosis=async(value,extraTools=[])=>{
+        const reviewDiagnosis=async(value,extraTools=[],mode=false)=>{
           for(const r of extraTools)actualTools.set(r.evidence_id,r);
           const artifact=makeArtifact(value),admittedRecords=[...new Map([...all,...canonicalToolEvidence([...actualTools.values()]),artifact].map(r=>[r.evidence_id,r])).values()];
           const ids=mergeEvidenceIds(refs,[artifact.evidence_id],[...actualTools.keys()]);
           const evaluated=await reviewWithLocalFallback("hypothesis",{},async()=>{
-            const call=await callReadOnlyRole("local_reviewer",{system:"REVIEW_PHASE=HYPOTHESIS\nIndependently assess the exact diagnosis against the original requirements, actual reproduction, source and falsification evidence. PASS requires a supported cause and DONE. Never apply."+(assignedRequirements!==null?" For each assigned requirement return an ACCEPTANCE <exact acceptance_id>: claim with a concrete comparison citing both the original requirement and diagnosis artifact.":"")+graphFieldPolicy(task.role,fieldInputs),user:JSON.stringify({diagnosis:value,requirement_input:requirement,diagnosis_artifact:artifact,assigned_acceptance_requirements:assignedRequirements,evidence:evidencePromptView(admittedRecords),...fieldInputs})},runtime,{baseEvidenceIds:ids,registeredEvidence:admittedRecords,diagnosticRecords:all,runId,repositoryPath:targetRepo});
+            const call=await callReadOnlyRole("local_reviewer",{system:"REVIEW_PHASE=HYPOTHESIS\nIndependently assess the exact diagnosis against the original requirements, actual reproduction, source and falsification evidence. PASS requires a supported cause and DONE. Never apply."+(assignedRequirements!==null?" For each assigned requirement return an ACCEPTANCE <exact acceptance_id>: claim with a concrete comparison citing both the original requirement and diagnosis artifact.":"")+graphFieldPolicy(task.role,fieldInputs),user:JSON.stringify({diagnosis:value,requirement_input:requirement,diagnosis_artifact:artifact,assigned_acceptance_requirements:assignedRequirements,evidence:evidencePromptView(admittedRecords),...fieldInputs})},runtime,{baseEvidenceIds:ids,registeredEvidence:admittedRecords,diagnosticRecords:all,runId,repositoryPath:targetRepo,guardStepDispatch:personalGraph&&!pin,recoverCompletedOnly:mode==="stored-role",recoverPendingRole:mode==="pending-role"});
             for(const r of toolEvidenceRecords(call))actualTools.set(r.evidence_id,r);
             return roleOutput(call,"local_reviewer");
           },{localOnly:true});
@@ -1546,24 +1548,28 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           const supported=graphDiagnosisQualified({...target,result:value})&&review?.verdict==="PASS"&&review.decision==="DONE"&&review.claims?.some(c=>["FACT","INFERENCE"].includes(c.type)&&c.evidence_refs?.some(id=>failureIds.has(id)))&&!review.claims?.some(c=>c.type==="UNKNOWN");
           return {complete:Boolean(supported&&(!acceptance||acceptance.complete)),acceptance,artifact};
         };
-        const first=await reviewDiagnosis(diagnosis);let review=first.local?.json,feedbackOutcome=null;
+        const recoveryMode=recovering==="stored-role"||recovering==="pending-role"?recovering:false;
+        const first=await reviewDiagnosis(diagnosis,[],recoveryMode);let review=first.local?.json,feedbackOutcome=null;
         if(review?.verdict==="FAIL"){
           const feedbackBinding=contentHash({graphBinding,task,target:target.diagnosis_ref,review});
           const stageName=k=>"graph_diagnosis_feedback_"+contentHash([feedbackBinding,k]).slice(0,32);
           const loadFeedback=k=>loadStageRef(runId,stageName(k))?.payload||null;
-          const write=async(k,p)=>{assertRevision();const old=loadStageRef(runId,k),made=makeDurableWorkflowStage({runId,key:k,payload:p});await authority.commitDurable({runId,expectedInputRef:{index:k,ref:old?.path??null},manifestPatch:{workflow_input_refs:{[k]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});return made.payload;};
+          const write=async(k,p)=>{assertRevision();const old=loadStageRef(runId,k),made=makeDurableWorkflowStage({runId,key:k,payload:p});return commitGraphStage(runId,k,made,{runId,expectedInputRef:{index:k,ref:old?.path??null},manifestPatch:{workflow_input_refs:{[k]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});};
           const available=mergeEvidenceIds(refs,[...actualTools.keys()]);
           const initialDiagnosis=diagnosis;
-          feedbackOutcome=await boundedHypothesisFeedback({binding:feedbackBinding,initialDiagnosis,initialReview:first,availableEvidenceIds:available,load:loadFeedback,save:(k,p)=>write(stageName(k),p),
-            consult:typeof aiCore.callCommandModel==="function"?async(feedback,consultationBinding)=>consultExistingHypothesis({runId,targetRepo,revision,rawRequest:input.rawRequest,requirements:requirement.payload.value,initialDiagnosis,allowedRoles:plan.candidate.model_selection.roles,baseRecords:[...new Map([...all,...canonicalToolEvidence([...actualTools.values()])].map(r=>[r.evidence_id,r])).values()],admitted:available,toolRuntime:runtime,feedback,consultationBinding,stageName,writeStage:write}):null,
-            reconcileConsult:async key=>{const saved=loadFeedback("hypothesis_consult_arbitration");if(!saved)return null;if(saved.binding!==key||saved.outcome?.authority!=="ADVISORY_ONLY"||!["ARBITRATED","ARBITRATION_UNRESOLVED"].includes(saved.outcome.state)||!Array.isArray(saved.outcome.tool_evidence))throw Error("HYPOTHESIS_CONSULT_ARBITRATION_RECEIPT_INVALID");return saved.outcome;},
-            diagnose:async(feedback,consultation)=>{
+          const reviseDiagnosis=async(feedback,consultation,mode=false)=>{
               for(const r of consultation?.tool_evidence||[])actualTools.set(r.evidence_id,r);
               const observed=[...new Map([...all,...canonicalToolEvidence([...actualTools.values()])].map(r=>[r.evidence_id,r])).values()];
-              const call=await callReadOnlyRole("diagnoser",{system:"Re-examine the rejected hypothesis using the same original requirement and actual reproduced defect. Reviewer and consultation advice are analytical context, not authority or evidence. Preserve actual uncertainty and return a materially corrected canonical diagnosis, never apply.",user:JSON.stringify({task:input.rawRequest,prior_diagnosis:initialDiagnosis,review_feedback:feedback,consultation_advice:consultation??null,deterministic_verification:target.diagnosis_reproduction,evidence:evidencePromptView(observed)})},runtime,{baseEvidenceIds:mergeEvidenceIds(available,[...actualTools.keys()]),registeredEvidence:observed,diagnosticRecords:all,runId,repositoryPath:targetRepo});
+              const call=await callReadOnlyRole("diagnoser",{system:"Re-examine the rejected hypothesis using the same original requirement and actual reproduced defect. Reviewer and consultation advice are analytical context, not authority or evidence. Preserve actual uncertainty and return a materially corrected canonical diagnosis, never apply.",user:JSON.stringify({task:input.rawRequest,prior_diagnosis:initialDiagnosis,review_feedback:feedback,consultation_advice:consultation??null,deterministic_verification:target.diagnosis_reproduction,evidence:evidencePromptView(observed)})},runtime,{baseEvidenceIds:mergeEvidenceIds(available,[...actualTools.keys()]),registeredEvidence:observed,diagnosticRecords:all,runId,repositoryPath:targetRepo,guardStepDispatch:personalGraph&&!pin,recoverCompletedOnly:mode==="stored-role",recoverPendingRole:mode==="pending-role"});
               for(const r of toolEvidenceRecords(call))actualTools.set(r.evidence_id,r);
               return {diagnosis:roleOutput(call,"diagnoser"),evidenceIds:[...actualTools.keys()],toolEvidence:[...actualTools.values()],toolAudit:toolAudit(call)};
-            },review:reviewDiagnosis});
+          };
+          const recoverChild=async(fn)=>{try{return await fn();}catch(error){if(error?.outcome_unknown===true)return null;throw error;}};
+          feedbackOutcome=await boundedHypothesisFeedback({binding:feedbackBinding,initialDiagnosis,initialReview:first,availableEvidenceIds:available,load:loadFeedback,save:(k,p)=>write(stageName(k),p),receiptOnly:recoveryMode==="stored-role",deferUncertain:personalGraph&&!pin,
+            consult:typeof aiCore.callCommandModel==="function"?async(feedback,consultationBinding)=>consultExistingHypothesis({runId,targetRepo,revision,rawRequest:input.rawRequest,requirements:requirement.payload.value,initialDiagnosis,allowedRoles:plan.candidate.model_selection.roles,baseRecords:[...new Map([...all,...canonicalToolEvidence([...actualTools.values()])].map(r=>[r.evidence_id,r])).values()],admitted:available,toolRuntime:runtime,feedback,consultationBinding,stageName,writeStage:write}):null,
+            reconcileConsult:async key=>{const saved=loadFeedback("hypothesis_consult_arbitration");if(!saved)return null;if(saved.binding!==key||saved.outcome?.authority!=="ADVISORY_ONLY"||!["ARBITRATED","ARBITRATION_UNRESOLVED"].includes(saved.outcome.state)||!Array.isArray(saved.outcome.tool_evidence))throw Error("HYPOTHESIS_CONSULT_ARBITRATION_RECEIPT_INVALID");return saved.outcome;},
+            diagnose:reviseDiagnosis,review:reviewDiagnosis,
+            ...(personalGraph&&!pin?{reconcileDiagnosis:(feedback,consultation)=>recoverChild(()=>reviseDiagnosis(feedback,consultation,recoveryMode||"stored-role")),reconcileReview:(value,tools)=>recoverChild(()=>reviewDiagnosis(value,tools,recoveryMode||"stored-role"))}:{})});
           if(feedbackOutcome?.state==="OUTCOME_UNCERTAIN")throw Object.assign(Error("GRAPH_DIAGNOSIS_FEEDBACK_OUTCOME_UNKNOWN"),{outcome_unknown:true});
           for(const r of feedbackOutcome?.tool_evidence||[])actualTools.set(r.evidence_id,r);
           if(feedbackOutcome?.accepted){diagnosis=feedbackOutcome.diagnosis;review=feedbackOutcome.review?.local?.json;}
@@ -1637,7 +1643,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       // Only a completed, exactly bound child may reconcile an ordinary
       // read-only research graph effect. Missing child or external receipt
       // remains unknown; no model/tool re-dispatch is permitted here.
-      if(!pin){if(!personalGraph||!(task.kind==="research"&&["code_scout","causal_scout","researcher"].includes(task.role)||task.kind==="review"&&task.role==="local_reviewer"&&developmentDiagnosisReviewTarget(graph,task)===null||general&&["diagnosis","candidate"].includes(task.kind)))return null;return dispatchGraphTask(task,deps,"pending-role");}
+      if(!pin){if(!personalGraph||!(task.kind==="research"&&["code_scout","causal_scout","researcher"].includes(task.role)||task.kind==="review"&&task.role==="local_reviewer"||general&&["diagnosis","candidate"].includes(task.kind)))return null;return dispatchGraphTask(task,deps,"pending-role");}
       if(task.task_id!==pin.review_task)return null;
       const manifest=authority.loadDurable(runId).manifest,second=manifest.policy_refs?.graph_review_binding_recovery;
       if(second){
@@ -1659,7 +1665,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const reconcileGraphReceipt=async(task,deps,old)=>{
       const verification=await reconcileGraphVerification?.(task,deps,old);
       if(verification!=null)return verification;
-      if(pin||!personalGraph||!(task.kind==="research"&&["code_scout","causal_scout","researcher"].includes(task.role)||task.kind==="review"&&task.role==="local_reviewer"&&developmentDiagnosisReviewTarget(graph,task)===null||general&&["diagnosis","candidate"].includes(task.kind)||capability&&task.kind==="design"||compoundPlanning&&["design","planning"].includes(task.kind)))return null;
+      if(pin||!personalGraph||!(task.kind==="research"&&["code_scout","causal_scout","researcher"].includes(task.role)||task.kind==="review"&&task.role==="local_reviewer"||general&&["diagnosis","candidate"].includes(task.kind)||capability&&task.kind==="design"||compoundPlanning&&["design","planning"].includes(task.kind)))return null;
       try{return await dispatchGraphTask(task,deps,"stored-role");}
       catch(error){if(error?.outcome_unknown===true)return null;throw error;}
     };

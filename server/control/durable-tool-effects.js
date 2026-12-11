@@ -20,6 +20,16 @@ function createDurableToolEffectHooks({authority,runId,roleExecutionId,attemptId
   if(!authority?.durableEnabled?.())throw new Error("DURABLE_RUN_AUTHORITY_REQUIRED");
   const base={runId,roleExecutionId,workUnitId,inputBindingDigest,repoSnapshotId};
   const readDispatch=id=>authority.readDurableRecord(effectDispatchPath(id),{expectedSchema:"effect-record/v1",allowMissing:true});
+  async function commitObserved(records){
+    const epoch=authority.loadDurable(runId).state.execution_epoch;
+    try{await authority.commitDurable({runId,immutableRecords:records});}
+    catch(error){
+      const code=String(error?.code||error?.message||"");
+      if(/EPOCH_FENCED|GENERATION_CONFLICT|MISMATCH|DIGEST|SECURITY|FORBIDDEN|CANCELLED/i.test(code)||!(error?.outcome_unknown===true||/TIMEOUT|NETWORK|OUTCOME_UNKNOWN|DEADLINE/i.test(code)))throw error;
+      if(authority.loadDurable(runId).state.execution_epoch!==epoch)throw error;
+      if(!records.every(({path,record})=>{const saved=authority.readDurableRecord(path,{allowMissing:true});return saved&&contentHash(saved)===contentHash(record);}))throw error;
+    }
+  }
   const makeIntent=(tool,args)=>makeIntentRecord({run_id:runId,role_execution_id:roleExecutionId,work_unit_id:workUnitId,operation_name:tool,tool_contract_version:TOOL_CONTRACT_VERSION,arguments:args,input_binding_digest:inputBindingDigest,repo_snapshot_id:repoSnapshotId,verification_environment_digest:ENVIRONMENT_DIGEST,freshness_policy_ref:tool==="authority.search"?"authority-search-current/v1":null,producing_attempt_id:attemptId});
   return{
     ...(guardDispatch?{async onToolDispatch({tool,arguments:args}){
@@ -58,7 +68,7 @@ function createDurableToolEffectHooks({authority,runId,roleExecutionId,attemptId
           if(!result||result.schema!=="debugai.tool-result/v1"||result.status!=="ERROR"||typeof result.error_code!=="string")throw Error("DURABLE_TOOL_FAILURE_RECEIPT_INVALID");
           verifyEffectIdentity(authorized);
           const failed=makeFailedRecord({authorizedRecord:authorized,producing_attempt_id:attemptId,failure_class:"TOOL_RESULT_NOT_OK",result_ref:toolResultPath(id),result_digest:contentHash(result)});
-          await authority.commitDurable({runId,immutableRecords:[{path:toolResultPath(id),record:result},{path:effectRecordPath(id),record:failed}]});
+          await commitObserved([{path:toolResultPath(id),record:result},{path:effectRecordPath(id),record:failed}]);
           return {effect_id:id};
         }
         return null;
@@ -71,7 +81,7 @@ function createDurableToolEffectHooks({authority,runId,roleExecutionId,attemptId
       verifyEffectIdentity(authorized);
       const succeeded=makeSucceededRecord({authorizedRecord:authorized,producing_attempt_id:attemptId,result_ref:toolResultPath(intent.effect_id),result_digest:contentHash(result),evidence_refs:result.evidence_id?[result.evidence_id]:[],tool_result_identity:result.evidence_id||null});
       const existing=authority.readDurableRecord(effectRecordPath(intent.effect_id),{expectedSchema:"effect-record/v1",allowMissing:true});if(existing){verifyEffectIdentity(existing);if(existing.effect_id!==intent.effect_id||existing.result_ref!==toolResultPath(intent.effect_id))throw new Error("DURABLE_EFFECT_BINDING_MISMATCH");if(existing.status==="SUCCEEDED")return{effect_id:intent.effect_id};throw new Error(`DURABLE_EFFECT_CONFLICT:${intent.effect_id}:${existing.status}`);}
-      await authority.commitDurable({runId,immutableRecords:[{path:toolResultPath(intent.effect_id),record:result},{path:effectRecordPath(intent.effect_id),record:succeeded}]});
+      await commitObserved([{path:toolResultPath(intent.effect_id),record:result},{path:effectRecordPath(intent.effect_id),record:succeeded}]);
       return{effect_id:intent.effect_id};
     },
     async onRoundCommitted(){return null;},
