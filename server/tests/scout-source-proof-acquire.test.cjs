@@ -236,13 +236,19 @@ test("authenticated file-only repair projects exact saved excerpts without repla
  const initial=beginScoutSourceProofRepair(prompt,ids,[],candidate);
  const claim=(r,quote,statement)=>({type:"INFERENCE",statement,evidence_refs:[r.evidence_id],comparison:{condition:"source trace",expected:"qualified source path",observed:quote,requirement_quote:"exact source quotes",source_ref:r.evidence_id,source_quote:quote}});
  let calls=0;
- const fn=async p=>{calls++;const x=JSON.parse(p.user);assert.deepEqual(x.actual_source_locators.map(v=>v.source_span.content),[a,b]);assert.equal(p.user.includes("z".repeat(100)),false);
-  return {status:"COMPLETE",result:{...candidate,call_path:["a.js:entry","b.js:worker"],claims:[claim(ar,"return worker();","entry invokes worker"),claim(br,b,"worker definition is present")]}};
+ const fn=async p=>{calls++;const x=JSON.parse(p.user);
+  const empty={relevant_files:[],call_path:[],excluded_files:[],unknowns:[],claims:[],contract_mismatch:null};
+  if(calls===1){assert.deepEqual(x.actual_source_locators.map(v=>v.source_span.content),[a,b]);assert.equal(p.user.includes("z".repeat(100)),false);return {status:"COMPLETE",result:{...empty,call_path:["a.js:entry","b.js:worker"]}};}
+  assert.deepEqual(x.ordered_call_path,["a.js:entry","b.js:worker"]);
+  return {status:"COMPLETE",result:{...empty,claims:[x.implementation_file==="a.js"?claim(ar,"return worker();","entry invokes worker"):claim(br,b,"worker definition is present")]}};
  };
  const invoke=makeScoutContinuationInvoke(fn,ids,[],null,null,null,projection);
- const out=await invoke(prompt,{previousProgress:initial});assert.equal(out.status,"COMPLETE");assert.equal(calls,1);
+ let out=await invoke(prompt,{previousProgress:initial});assert.equal(out.status,"CONTINUE");assert.equal(calls,1);
+ assert.ok(out.progress.scout_recovery.proof_repair.issues.every(i=>i.reason==="REQUIRED_SOURCE_QUOTE_MISSING"));
+ while(out.status==="CONTINUE")out=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(out.progress))});
+ assert.equal(out.status,"COMPLETE");assert.equal(calls,3);assert.deepEqual(out.result.relevant_files,candidate.relevant_files);assert.equal(out.result.claims.length,2);
  const forged=structuredClone(projection);forged[0].source_excerpt="invented";
  await assert.rejects(makeScoutContinuationInvoke(fn,ids,[],null,null,null,forged)(prompt,{previousProgress:initial}),/SCOUT_RECOVERY_PROJECTION_INVALID/);
  await assert.rejects(makeScoutContinuationInvoke(fn,ids,[],null,null,null,projection.slice(0,1))(prompt,{previousProgress:initial}),/SCOUT_RECOVERY_PROJECTION_INVALID/);
- assert.equal(calls,1);
+ assert.equal(calls,3);
 });

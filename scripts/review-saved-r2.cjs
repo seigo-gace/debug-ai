@@ -179,7 +179,13 @@ async function main(){
   validateScoutProofExtension(proofObservations,result.observations);proofObservations=result.observations;return result;
  };
  let sourceReacquisitionCount=0;
- const invoke=makeScoutContinuationInvoke(async prompt=>{calls++;const r=await getRoleModule('code_scout').execution.invokeDirect({aiCore,...p.route,...prompt,scoutWorkItem:true});return JSON.parse(r.content);},ids,p.records,scoutProofAcquire,n=>{sourceReacquisitionCount+=n;},()=>proofObservations,direct?.verified_excerpts??null);
+ const invoke=makeScoutContinuationInvoke(async prompt=>{
+  calls++;const startedCall=Date.now(),data=JSON.parse(prompt.user),binding={call:calls,user_sha256:crypto.createHash('sha256').update(prompt.user).digest('hex'),phase:data.implementation_file?'QUOTE_SUPPLEMENT':data.proof_repair_feedback?'PROOF_CORRECTION':data.source_proof_issues?'PROOF_REPAIR':'OTHER'};
+  try{const r=await getRoleModule('code_scout').execution.invokeDirect({aiCore,...p.route,...prompt,scoutWorkItem:true});
+   fs.appendFileSync(path.join(out,'measurement-calls.jsonl'),JSON.stringify({...binding,duration_ms:Date.now()-startedCall,content:r.content})+'\n',{mode:0o600});
+   return JSON.parse(r.content);
+  }catch(e){fs.appendFileSync(path.join(out,'measurement-failures.jsonl'),JSON.stringify({...binding,duration_ms:Date.now()-startedCall,code:e.code??'FAILED',http_status:e.meta?.status??null,token_budget:e.meta?.upstream_token_budget??null})+'\n',{mode:0o600});throw e;}
+ },ids,p.records,scoutProofAcquire,n=>{sourceReacquisitionCount+=n;},()=>proofObservations,direct?.verified_excerpts??null);
  do{
   result=await invoke(prompt,{previousProgress:progress});
   progress=result.progress||{};
@@ -192,4 +198,4 @@ async function main(){
  fs.writeFileSync(path.join(out,'measurement-result.json'),JSON.stringify(report)+'\n',{flag:'wx',mode:0o600});
  console.log(JSON.stringify({status:report.status,calls,duration_ms:report.duration_ms,source_proof_issues:issues,source_reacquisition_count:sourceReacquisitionCount}));
 }
-main().catch(e=>{console.error(JSON.stringify({code:String(e.code||e.message||'FAILED').split(':')[0],http_status:e.meta?.status??null,upstream_reported_code:e.meta?.upstream_reported_code??null,token_budget:e.meta?.upstream_token_budget??null}));process.exitCode=1;});
+main().catch(e=>{console.error(JSON.stringify({code:String(e.code||e.message||'FAILED').split(':')[0],proof_diagnostic:/^SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE:[A-Z_]+$/.test(e.message||'')?e.message.split(':')[1]:null,http_status:e.meta?.status??null,upstream_reported_code:e.meta?.upstream_reported_code??null,token_budget:e.meta?.upstream_token_budget??null}));process.exitCode=1;});

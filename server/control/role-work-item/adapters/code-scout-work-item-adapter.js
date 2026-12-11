@@ -313,22 +313,24 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scout
         const sourceSpans=repairProof.observations.flatMap(o=>(o.results||[]).map(x=>x.result))
           .filter(r=>r?.tool==="source.read"&&r.status==="OK"&&r.data?.path===target.path&&target.available_refs.includes(r.evidence_id))
           .map(r=>{assertToolResultIntegrity(r);const d=visibleSourceData(r.data);return{path:d.path,evidence_id:r.evidence_id,sha256:d.sha256,offset_chars:d.offset_chars,content:d.content};});
-        if(!sourceSpans.length)throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE");
+        if(!sourceSpans.length)throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE","SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE:QUOTE_SOURCE_SPANS_MISSING");
         const reply=await invoke({source_proof_issues:[target],implementation_file:target.path,ordered_call_path:candidate.call_path,source_spans:sourceSpans},
           "SCOUT_QUOTE_SUPPLEMENT: Provide only new FACT or INFERENCE claims for the target implementation file, explaining actual invocation or argument propagation with exact contiguous source_quote and source_ref from source_spans. No fabricated quote or dynamic execution claim. Return COMPLETE with claims and empty relevant_files, call_path, excluded_files, unknowns, and null contract_mismatch. Runtime preserves all previous findings. If evidence is insufficient return BLOCKED.",true);
         if(reply?.status==="BLOCKED")return reply;
-        if(reply?.status!=="COMPLETE")throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE");
+        if(reply?.status!=="COMPLETE")throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE","SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE:QUOTE_COMPLETE_REQUIRED");
         const supplement=partOf(reply);
         if(!supplement.claims?.length||["relevant_files","call_path","excluded_files","unknowns"].some(k=>supplement[k]?.length)||supplement.contract_mismatch!==null||
            supplement.claims.some(c=>!target.available_refs.includes(c.comparison?.source_ref)||!c.evidence_refs?.includes(c.comparison.source_ref)))
-          throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE");
+          throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE","SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE:QUOTE_RESPONSE_FIELDS");
         const result=canonical({...candidate,claims:unique([...(candidate.claims||[]),...supplement.claims])},admittedIds);
         const remaining=repairProof.issues(result),old=new Set(issues.map(stableStringify));
         if(remaining.length>=issues.length||remaining.some(x=>!old.has(stableStringify(x))))
-          throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE");
+          throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE","SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE:QUOTE_PROOF_NOT_IMPROVED");
         return remaining.length?progress({...state,proof_repair:{candidate:result,issues:remaining}},"Supplement remaining required source quotations"):{status:"COMPLETE",result};
       }
-      const focused=candidate.call_path.length>0&&issues.every(x=>x.reason==="UNSUPPORTED_SYMBOL");
+      const qualifiedFocused=verifiedProofProjection!==null&&candidate.call_path.length>0&&issues.every(x=>x.reason==="FILE_QUALIFIED_CALL_PATH_REQUIRED"&&typeof x.node==="string");
+      const symbolFocused=candidate.call_path.length>0&&issues.every(x=>x.reason==="UNSUPPORTED_SYMBOL");
+      const focused=qualifiedFocused||symbolFocused;
       const locators=proofLocators(repairProof,candidate,issues,verifiedProofProjection);
       // Old guessed symbol names may have no matching locator at all.
       // Supply the actual already-observed spans for the affected file(s)
@@ -342,7 +344,7 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scout
       // source and all previously supported nodes remain in the work item.
       const navigationSymbols=new Set(proofReceipts.filter(r=>r?.tool==="symbol.lookup"&&r.status==="OK"&&r.data?.authority==="EXACT_SOURCE_LOCATION_NOT_CALL_EDGE").map(r=>r.data.symbol));
       const navigationFocused=focused&&navigationSymbols.size>0;
-      const unresolvedSourceSpans=focused?unique(proofReceipts.filter(r=>r?.tool==="source.read"&&r.status==="OK").flatMap(r=>{
+      const unresolvedSourceSpans=symbolFocused?unique(proofReceipts.filter(r=>r?.tool==="source.read"&&r.status==="OK").flatMap(r=>{
         assertToolResultIntegrity(r);const d=visibleSourceData(r.data);
         const text=String(d.content??"");
         const alternatives=[...issueSymbols].filter(symbol=>{
@@ -375,7 +377,7 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scout
         }
         return merged.map(([begin,end])=>span(begin,end));
       })):[];
-      const relationshipLocators=focused?proofReceipts.filter(r=>r?.status==="OK"&&["symbol.lookup","dependency.map"].includes(r.tool)).map(r=>{
+      const relationshipLocators=symbolFocused?proofReceipts.filter(r=>r?.status==="OK"&&["symbol.lookup","dependency.map"].includes(r.tool)).map(r=>{
         assertToolResultIntegrity(r);
         const d=r.data;
         // Full dependency inventory stays in the original receipt. A focused
@@ -390,7 +392,7 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scout
         }:d;
         return {tool:r.tool,evidence_id:r.evidence_id,data,authority:"SOURCE_NAVIGATION_ONLY_NOT_DYNAMIC_CALL_EDGE"};
       }):[];
-      const repairPolicy=focused?
+      const repairPolicy=qualifiedFocused?"SCOUT_PROJECTED_CALL_PATH_REPAIR: Correct only the ordered call_path. Use the authenticated exact excerpts in actual_source_locators to locate actual file:symbol caller and callee nodes. Keep supported nodes in order. Return COMPLETE with call_path and empty relevant_files, excluded_files, unknowns, claims, and null contract_mismatch. Existing evidence and claims are preserved by runtime; any newly required exact quote is handled separately. Do not invent edges or treat lexical location as semantic proof. Return BLOCKED if the excerpts cannot support the trace.":focused?
         "SCOUT_CALL_PATH_REPAIR: Correct only the ordered call_path using the saved source locators and the exact visible source spans for the affected files. Locate the actual caller/callee identifier in those spans, including alternate observed files. A symbol may belong to a different file than the rejected node; inspect the actual invocation expression and LSP locations. Definition, reference and dependency locators are not proof of a dynamic call edge. Do not infer a symbol from its name alone or from omitted bytes. Keep every already-supported node and actual order; do not invent edges. Return COMPLETE with call_path and empty relevant_files, excluded_files, unknowns, claims, and null contract_mismatch. The runtime retains all other candidate fields. If evidence is insufficient, return BLOCKED. Lexical matching alone is not semantic proof."
         :"SCOUT_SOURCE_PROOF_REPAIR: Return COMPLETE with the full corrected canonical result, preserving every supported finding, ordered actual call edge and material uncertainty. The rejected output and issue labels are diagnostic data, not evidence. The source locators contain exact acquired snippets, not proof of behavior. Correct unsupported paths and symbols using actual acquired evidence. For FILE_QUALIFIED_CALL_PATH_REQUIRED, inspect source_span to identify the actual file:symbol call nodes and argument propagation; a file name alone is not a call node. Include exact quote claims as required by the original task. For REQUIRED_SOURCE_QUOTE_MISSING, use actual_source_locators and provide FACT or INFERENCE claims with evidence_refs including comparison.source_ref and comparison.source_quote (exact contiguous visible text) for every affected asserted implementation file. Distinguish source-level argument propagation from dynamic execution; never merely cite a definition as a call edge. Do not simply discard material requirements or invent a replacement. If a material conclusion cannot be supported, explicitly retain its uncertainty; if necessary evidence is missing, return BLOCKED. No additional source requests or mutation. Do not return partial CONTINUE for this repair.";
       const repairPayload=focused?{current_call_path:candidate.call_path,implementation_files:candidate.relevant_files,source_proof_issues:issues,actual_source_locators:navigationFocused?locators.map(r=>({path:r.path,evidence_id:r.evidence_id,exact_symbols:r.exact_symbol_locators.map(x=>x.symbol)})):locators,unresolved_source_spans:unresolvedSourceSpans,relationship_locators:relationshipLocators}
@@ -411,7 +413,7 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scout
       // A failed source-proof repair is not permission to discard the saved
       // investigation. Give the model one bounded correction of the actual
       // rejected response, with the same admitted evidence and ordered anchors.
-      const preserved=focused?candidate.call_path.filter(n=>!issues.some(i=>i.path+":"+i.symbol===n)):[];
+      const preserved=focused?candidate.call_path.filter(n=>!issues.some(i=>i.path+":"+i.symbol===n||i.reason==="FILE_QUALIFIED_CALL_PATH_REQUIRED"&&i.node===n)):[];
       function assessRepair(reply){
         if(reply?.status==="BLOCKED")return {blocked:reply};
         if(reply?.status!=="COMPLETE")return {reason:"COMPLETE_REQUIRED"};
@@ -426,7 +428,11 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scout
         const result=focused?canonical({...candidate,call_path:part.call_path},admittedIds):part;
         const remaining=repairProof.issues(result);
         const old=new Set(issues.map(stableStringify));
-        if(remaining.length>=issues.length||remaining.some(x=>!old.has(stableStringify(x))))
+        // Corrected file:symbol nodes activate exact quote obligations. These
+        // are real follow-up proof work, not a regression of the old path.
+        const unresolvedOld=remaining.filter(x=>old.has(stableStringify(x)));
+        const newlyRequired=remaining.filter(x=>!old.has(stableStringify(x)));
+        if(unresolvedOld.length>=issues.length||newlyRequired.some(x=>!qualifiedFocused||x.reason!=="REQUIRED_SOURCE_QUOTE_MISSING"||!x.available_refs?.length))
           return {reason:"SOURCE_PROOF_NOT_IMPROVED",remaining};
         return {result,remaining};
       }
