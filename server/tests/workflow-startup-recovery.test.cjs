@@ -782,6 +782,42 @@ test("personal reviewer output boundary continues the same durable work item rat
  const saved=authority.readDurableRecord(work[1]);assert.equal(saved.steps,2);assert.equal(saved.status,"COMPLETE");assert.deepEqual(saved.result.claims,[{type:"UNKNOWN",statement:"Inspected source report lacks sufficient evidence"}]);
 });
 
+test("actual rejected reviewer artifact is carried to the same Work Item without granting evidence membership",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-output-continue-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+ initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ const calls=[];
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+   if(role==="code_scout"){calls.push("scout");return{content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};}
+   assert.equal(role,"local_reviewer");assert.equal(model,"qwen38");
+   if(opts.outputEnvelope!=="ROLE_WORK_ITEM_V1"){calls.push("rejected");return {content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:"incorrect claim array",password:"fixture-private-credential"})};}
+   const input=JSON.parse(opts.user);
+   assert.match(JSON.stringify(input),/original_user/);
+   assert.match(JSON.stringify(input),/rejected_artifact_data_only/);assert.match(JSON.stringify(input),/incorrect claim array/);assert.doesNotMatch(JSON.stringify(input),/fixture-private-credential/);
+   if(!calls.includes("continue")){calls.push("continue");return{content:JSON.stringify({status:"CONTINUE",progress:{evidence_refs:[],remaining_work:"Finish review",completed_claims:[{type:"UNKNOWN",statement:"Inspected source report lacks sufficient evidence"}]}})};}
+   calls.push("complete");assert.match(JSON.stringify(input),/Inspected source/);
+   return{content:JSON.stringify({status:"COMPLETE",result:{verdict:"INSUFFICIENT_EVIDENCE",decision:"INSUFFICIENT_EVIDENCE",claims:[]}})};
+ }};
+ const w=createWorkflow({aiCore,authority,repoPolicy:policy,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot)});
+ const graph=[{task_id:"read",kind:"research",role:"code_scout",paths:["a.js"],depends_on:[],deliverable:"Read a.js",verification:"source",acceptance_ids:["source"]},{task_id:"review",kind:"review",role:"local_reviewer",paths:[],depends_on:["read"],deliverable:"Review source",verification:"evidence",acceptance_ids:["source"]}];
+ const plan={disposition:"PLAN",expected_decision:"Read source",action_plan:["Inspect","Review"],model_selection:{roles:["code_scout","local_reviewer"],policy:"read only",work_graph:graph},tool_selection:"source.read",correction:"none",verification:"evidence",completion_criteria:"source facts",evidence_refs:[],unknowns:[]};
+ const input={repo,rawRequest:"Read a.js and review source; no changes.",executionProfile:"PERSONAL_DEVELOPMENT"};
+ const opts={chatOrigin:{chat_id:randomUUID(),turn_id:randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["code_scout","local_reviewer"],commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:null,candidate:plan,graph_execution:"READ_ONLY_V1"}};
+ const accepted=await w.startAnalysis(input,opts);
+ for(let i=0;i<400;i++){const st=w.status(accepted.run_id);if(["DONE","BLOCKED"].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
+ const st=w.status(accepted.run_id);assert.equal(st.durable.job_status,"DONE",JSON.stringify(st.durable));
+ assert.deepEqual(calls,["scout","rejected","continue","complete"]);
+ assert.equal(st.read_only_research.local_review.verdict,"INSUFFICIENT_EVIDENCE");
+ assert.equal(st.read_only_research.mission_complete,false);
+ const refs=authority.loadDurable(accepted.run_id).manifest.workflow_input_refs;
+ assert.equal(Object.keys(refs).filter(k=>k.startsWith("role_limit_")).length,1);
+ const rejectionRef=Object.entries(refs).find(([k])=>k.startsWith("role_limit_"));const rejection=authority.readDurableRecord(rejectionRef[1]).payload;assert.equal(rejection.reason,"RESULT_VALIDATION");assert.equal(rejection.rejected_artifact_data_only.result.claims,"incorrect claim array");assert.equal(rejection.rejected_artifact_data_only.result.password,"[REDACTED]");
+ const work=Object.entries(refs).find(([k])=>k.startsWith("role_work_item_"));assert.ok(work);
+ const saved=authority.readDurableRecord(work[1]);assert.equal(saved.steps,2);assert.equal(saved.status,"COMPLETE");assert.deepEqual(saved.result.claims,[{type:"UNKNOWN",statement:"Inspected source report lacks sufficient evidence"}]);
+});
+
 test("lost research child completion response is reconciled by the same graph without model replay",async t=>{
  const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto");
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-output-continue-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
@@ -884,6 +920,29 @@ test("direct reviewer resumes admitted evidence tools after output exhaustion wi
  assert.equal(out.state,"READ_ONLY_VERIFICATION_FAILED");assert.equal(out.run_status.read_only_verification.verification.local_review.verdict,"FAIL");assert.equal(out.run_status.read_only_verification.verification.local_review_error,null);assert.equal(checks,1);assert.equal(turns,4);
  const refs=authority.loadDurable(out.run_id).manifest.workflow_input_refs;const ref=Object.entries(refs).find(([k])=>k.startsWith("role_limit_"));assert.ok(ref);const saved=authority.readDurableRecord(ref[1]);assert.equal(saved.payload.state.total_calls,2);assert.equal(saved.payload.state.observations.length,2);
 });
+
+test("direct reviewer repairs rejected evidence binding using additional admitted evidence without rerunning sandbox checks",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{createPersonalDevelopmentApi}=require("../personal-development-api.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-review-tool-resume-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ let checks=0,turns=0,ids=[];
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+  assert.equal(role,"local_reviewer");assert.equal(model,"qwen38");turns++;
+  if(turns===1){ids=JSON.parse(opts.user).verification_evidence.map(x=>x.evidence_id);return{content:JSON.stringify({tool_requests:[{tool:"evidence.read",arguments:{evidence_id:ids[0]},reason:"inspect failure"}]})};}
+  if(turns===2||turns===3)return {content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Unverified binding",evidence_refs:["EVI_"+"f".repeat(24)]}]})};
+  if(turns===4){assert.match(opts.system,/VALIDATION_RECOVERY/);assert.match(opts.user,/runtime_rejected_artifact_data_only/);assert.match(opts.user,/RUNTIME_TOOL_OBSERVATIONS_DATA_ONLY/);return{content:JSON.stringify({tool_requests:[{tool:"evidence.read",arguments:{evidence_id:ids[1]},reason:"inspect inventory"}]})};}
+  assert.equal(turns,5);assert.match(opts.user,/RUNTIME_TOOL_OBSERVATIONS_DATA_ONLY/);
+  return{content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Recorded failure and original review scope",evidence_refs:ids}]})};
+ }};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,sandboxVerification:{collect:async()=>{checks++;return{status:"FINAL_INVALID",checks:[{kind:"deterministic_sandbox_check",check_type:"UNIT",status:"FAIL",action:"package.test",pass:false,configured:true,executed:true,timed_out:false,exit_code:1,sandbox:{backend:"sidecar+landlock+seccomp"}}]};}}});
+ const api=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});
+ const req={request_id:randomUUID(),repo,request:"Review recorded failure without mutation",role:"local_reviewer"};
+ await api.start(req);let out;for(let i=0;i<400;i++){out=await api.lookup(req);if(out.execution_finished===true)break;await new Promise(r=>setTimeout(r,10));}
+ assert.equal(out.state,"READ_ONLY_VERIFICATION_FAILED");assert.equal(out.run_status.read_only_verification.verification.local_review.verdict,"FAIL");assert.equal(out.run_status.read_only_verification.verification.local_review_error,null);assert.equal(checks,1);assert.equal(turns,5);
+ const refs=authority.loadDurable(out.run_id).manifest.workflow_input_refs;const ref=Object.entries(refs).find(([k])=>k.startsWith("role_limit_"));assert.ok(ref);const saved=authority.readDurableRecord(ref[1]);assert.equal(saved.payload.state.total_calls,2);assert.equal(saved.payload.state.observations.length,2);
+});
+
 
 test("direct reviewer traverses successive bounded tool windows and preserves durable evidence without replay",async t=>{
  const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{createPersonalDevelopmentApi}=require("../personal-development-api.js"),{randomUUID}=require("node:crypto");
