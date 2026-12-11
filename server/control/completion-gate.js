@@ -1,6 +1,6 @@
 "use strict";
 
-const {supportsDevelopmentGraph,developmentPlanningReviewTarget,developmentAcceptanceCoverage}=require("../command-module/work-graph.js");
+const {supportsDevelopmentGraph,developmentPlanningReviewTarget,developmentDiagnosisReviewTarget,developmentAcceptanceCoverage}=require("../command-module/work-graph.js");
 const REQUIRED_TRUE=Object.freeze([
   "candidate_identity_valid",
   "approval_receipt_valid",
@@ -143,11 +143,13 @@ function qualifyDevelopmentGraphDelivery({plan,graph,settled,directPaths=null,st
   const semantic=developmentAcceptanceReviewCoverage(plan,rows);
   if(semantic&&(!semantic.complete||graph.acceptance_review?.complete!==true))return incomplete;
   const initial=byId.get(candidateTask.task_id)?.result,verifications=tasks.filter(t=>t.kind==="verification").map(t=>byId.get(t.task_id)?.result);
-  const reviews=tasks.filter(t=>t.kind==="review"),finalReviews=reviews.filter(t=>developmentPlanningReviewTarget(tasks,t)===null).map(t=>byId.get(t.task_id));
+  const reviews=tasks.filter(t=>t.kind==="review"),finalReviews=reviews.filter(t=>developmentPlanningReviewTarget(tasks,t)===null&&developmentDiagnosisReviewTarget(tasks,t)===null).map(t=>byId.get(t.task_id));
+  const diagnosisReviews=reviews.filter(t=>developmentDiagnosisReviewTarget(tasks,t)!==null);
   const planningReviews=reviews.filter(t=>developmentPlanningReviewTarget(tasks,t)!==null);
   if(!initial||verifications.some(v=>!v||v.initial_candidate_id!==initial.candidate_id||v.initial_candidate_hash!==initial.candidate_hash||
     v.candidate_id!==candidate.candidate_id||v.candidate_hash!==candidate.candidate_hash||!Array.isArray(v.verification?.checks)||!v.verification.checks.every(c=>c.patch_candidate_id===candidate.candidate_id&&c.patch_candidate_hash===candidate.candidate_hash))||
     finalReviews.some(r=>r.review_coverage?.complete!==true)||
+    diagnosisReviews.some(t=>{const target=developmentDiagnosisReviewTarget(tasks,t),row=byId.get(t.task_id),source=byId.get(target);return row.diagnosis_review_target!==target||source?.diagnosis_performed!==true||!source.diagnosis_ref||!source.failure_evidence_ids?.length||row.diagnosis_ref!==source.diagnosis_ref||!row.reviewed_diagnosis_ref||row.diagnosis_review_complete!==true||row.result?.verdict!=="PASS"||row.result?.decision!=="DONE";})||
     planningReviews.some(t=>{const target=developmentPlanningReviewTarget(tasks,t),row=byId.get(t.task_id);return row.planning_review_target!==target||(strictPlanning&&row.planning_deliverable_ref!==byId.get(target)?.result?.deliverable_ref)||row.planning_completion?.complete!==true||row.result?.verdict!=="PASS";})||
     !Array.isArray(candidate.files)||!candidate.files.length||candidate.files.some(f=>!candidateTask.paths.includes(f))||
     directPaths&&candidate.files.some(f=>!directPaths.includes(f))||

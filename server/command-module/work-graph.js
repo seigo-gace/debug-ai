@@ -92,14 +92,19 @@ function supportsDevelopmentGraph(decision){
   const graph=decision?.model_selection?.work_graph,roles=decision?.model_selection?.roles;
   if(decision?.disposition!=="PLAN"||!Array.isArray(decision.unknowns)||decision.unknowns.length||!Array.isArray(graph)||!Array.isArray(roles))return false;
   try{validateWorkGraph(graph,roles,"PLAN");}catch{return false;}
-  if(!graph.every(t=>t.kind==="research"&&["code_scout","researcher"].includes(t.role)||["design","planning"].includes(t.kind)&&t.role==="researcher"||t.kind==="candidate"&&t.role==="patch_engineer"&&t.paths.length>0||t.kind==="verification"&&t.role==="tool"||t.kind==="review"&&t.role==="local_reviewer"))return false;
+  const diagnoses=graph.filter(t=>t.kind==="diagnosis"),compound=graph.some(t=>["design","planning"].includes(t.kind));
+  // The established direct Debug lane remains the owner of simple repairs.
+  // An explicitly requested compound diagnosis uses the same graph owner.
+  if(diagnoses.length&&(!compound||diagnoses.length!==1))return false;
+  if(!graph.every(t=>t.kind==="research"&&["code_scout","researcher",...(diagnoses.length?["causal_scout"]:[])].includes(t.role)||["design","planning"].includes(t.kind)&&t.role==="researcher"||t.kind==="diagnosis"&&t.role==="diagnoser"||t.kind==="candidate"&&t.role==="patch_engineer"&&t.paths.length>0||t.kind==="verification"&&t.role==="tool"||t.kind==="review"&&t.role==="local_reviewer"))return false;
   if(!roles.every(role=>graph.some(t=>t.role===role)))return false;
   const candidates=graph.filter(t=>t.kind==="candidate"),checks=graph.filter(t=>t.kind==="verification"),reviews=graph.filter(t=>t.kind==="review");
   if(candidates.length!==1||!checks.length||!reviews.length)return false;
   const candidate=candidates[0],byId=new Map(graph.map(t=>[t.task_id,t]));
   const ancestors=task=>{const found=new Set();function visit(id){if(found.has(id))return;found.add(id);for(const d of byId.get(id)?.depends_on||[])visit(d);}for(const id of task.depends_on)visit(id);return found;};
   const finalReviews=reviews.filter(t=>checks.some(c=>ancestors(t).has(c.task_id)));
-  return checks.every(t=>ancestors(t).has(candidate.task_id))&&reviews.every(t=>finalReviews.includes(t)||developmentPlanningReviewTarget(graph,t)!==null)&&checks.every(c=>finalReviews.some(t=>ancestors(t).has(c.task_id)));
+  return checks.every(t=>ancestors(t).has(candidate.task_id))&&reviews.every(t=>finalReviews.includes(t)||developmentPlanningReviewTarget(graph,t)!==null||developmentDiagnosisReviewTarget(graph,t)!==null)&&checks.every(c=>finalReviews.some(t=>ancestors(t).has(c.task_id)))&&
+    diagnoses.every(d=>ancestors(candidate).has(d.task_id)&&reviews.some(r=>developmentDiagnosisReviewTarget(graph,r)===d.task_id&&ancestors(candidate).has(r.task_id)));
 
 }
 // Planning artifacts remain on the existing durable graph. A pre-build
@@ -112,6 +117,15 @@ function developmentPlanningReviewTarget(graph,task){
   if([...seen].some(id=>["candidate","verification"].includes(byId.get(id)?.kind)))return null;
   const targets=task.depends_on.map(id=>byId.get(id)).filter(t=>["design","planning"].includes(t?.kind));
   return targets.length===1?targets[0].task_id:null;
+}
+function developmentDiagnosisReviewTarget(graph,task){
+  if(task?.kind!=="review")return null;
+  const byId=new Map(graph.map(t=>[t.task_id,t])),seen=new Set();
+  const visit=id=>{if(seen.has(id))return;seen.add(id);for(const d of byId.get(id)?.depends_on||[])visit(d);};
+  for(const d of task.depends_on)visit(d);
+  if([...seen].some(id=>["candidate","verification"].includes(byId.get(id)?.kind)))return null;
+  const direct=task.depends_on.map(id=>byId.get(id)),targets=direct.filter(t=>t?.kind==="diagnosis");
+  return targets.length===1&&!direct.some(t=>["design","planning"].includes(t?.kind))?targets[0].task_id:null;
 }
 // New compound selections must link every requested artifact and its review
 // to the candidate. Keep the historical graph admission readable for old
@@ -133,11 +147,11 @@ function developmentAcceptanceCoverage(graph){
   const ancestors=t=>{const seen=new Set();function visit(id){if(seen.has(id))return;seen.add(id);for(const p of byId.get(id)?.depends_on||[])visit(p);}for(const id of t.depends_on)visit(id);return seen;};
   const reviews=graph.filter(t=>t.kind==="review"),checks=graph.filter(t=>t.kind==="verification");
   const missing=[];
-  for(const task of graph.filter(t=>["candidate","verification","design","planning"].includes(t.kind))){
+  for(const task of graph.filter(t=>["candidate","verification","design","planning","diagnosis"].includes(t.kind))){
     for(const acceptance_id of task.acceptance_ids||[]){
       const matching=t=>(t.acceptance_ids||[]).includes(acceptance_id)&&ancestors(t).has(task.task_id);
       if(task.kind==="candidate"&&!checks.some(matching))missing.push({task_id:task.task_id,acceptance_id,required:"verification"});
-      const eligible=task.kind==="design"||task.kind==="planning"?reviews.filter(t=>developmentPlanningReviewTarget(graph,t)===task.task_id):reviews.filter(t=>developmentPlanningReviewTarget(graph,t)===null);
+      const eligible=task.kind==="diagnosis"?reviews.filter(t=>developmentDiagnosisReviewTarget(graph,t)===task.task_id):task.kind==="design"||task.kind==="planning"?reviews.filter(t=>developmentPlanningReviewTarget(graph,t)===task.task_id):reviews.filter(t=>developmentPlanningReviewTarget(graph,t)===null&&developmentDiagnosisReviewTarget(graph,t)===null);
       if(!eligible.some(matching))missing.push({task_id:task.task_id,acceptance_id,required:"review"});
     }
   }
@@ -323,4 +337,4 @@ function buildPlanningSelectionCandidate(selection,instruction){
   validateWorkGraph(workGraph,roles,executionDisposition);
   return {disposition:executionDisposition,expected_decision:planned?"Produce the requested "+capability+" using the read-only workflow."+pendingPolicy:"Unresolved prerequisite: "+unknowns.join("; "),action_plan:workGraph.map(t=>t.deliverable),model_selection:{roles,policy:"Model-selected read-only research; existing deterministic graph; independent review.",work_graph:workGraph},tool_selection:"Existing admitted read-only tools for selected research.",correction:"No source mutation, test execution, or application of future work.",verification:"Independent evidence-based evaluation against the complete original request."+pendingPolicy,completion_criteria:task,evidence_refs:[],unknowns:planned?[]:[...unknowns]};
 }
-module.exports={validateDevelopmentGraphRevision,validateAcceptanceCatalog,acceptanceCatalogSchema,assignedAcceptanceRequirements,developmentAcceptanceCoverage,supportsDevelopmentPlanning,developmentPlanningReviewTarget,developmentPlanningReady,consultationResearchGraph,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,extractPlanningTaskPaths,mergePlanningResearchByScope,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};
+module.exports={developmentDiagnosisReviewTarget,validateDevelopmentGraphRevision,validateAcceptanceCatalog,acceptanceCatalogSchema,assignedAcceptanceRequirements,developmentAcceptanceCoverage,supportsDevelopmentPlanning,developmentPlanningReviewTarget,developmentPlanningReady,consultationResearchGraph,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,extractPlanningTaskPaths,mergePlanningResearchByScope,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};

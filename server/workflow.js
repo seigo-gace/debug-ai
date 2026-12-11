@@ -13,7 +13,7 @@ const {localDiagnosisAdmission,acceptedLocalDiagnosisDispositions}=require("./co
 const {getRoleModule}=require("./role-modules/index.js");
 const {normalizeExecutionProfile,executionModelForRole,personalRoleModelForPlan,isPersonalModel,PERSONAL_MODEL_IDS,personalGraphResourceAvailable}=require("./roles.js");
 const {createCommandModule,localTaskPacket}=require("./command-module/index.js");
-const {declaredCandidatePaths,planningCapability,supportsPlanningGraph,consultationResearchGraph,validateWorkGraph,developmentPlanningReviewTarget,developmentPlanningReady,assignedAcceptanceRequirements,validateDevelopmentGraphRevision}=require("./command-module/work-graph.js");
+const {declaredCandidatePaths,planningCapability,supportsPlanningGraph,consultationResearchGraph,validateWorkGraph,developmentPlanningReviewTarget,developmentPlanningReady,assignedAcceptanceRequirements,validateDevelopmentGraphRevision,developmentDiagnosisReviewTarget}=require("./command-module/work-graph.js");
 const {carryInvocationPhase,graphSkillTask,graphFieldPolicy}=require("./control/invocation-compiler.js");
 const {executeWorkGraph,prepareGraphCandidate,graphJobStatus}=require("./control/work-graph-execution.js");
 const {parseAndValidateRoleOutput,createRoleProgressEvaluator,assessReviewerEvidenceCoverage,reviewerReceiptReport}=require("./control/role-output-validator.js");
@@ -240,6 +240,10 @@ function toolEvidenceRecords(call){
   return out;
 }
 function toolAudit(call){const loop=call?.tool_loop;if(!loop)return null;const tools=[];for(const observation of loop.observations||[])for(const item of observation.results||[]){const tool=item?.request?.tool;if(tool&&!tools.includes(tool))tools.push(tool);}return {rounds:Number(loop.rounds||0),total_calls:Number(loop.total_calls||0),evidence_ids:[...(loop.evidence_ids||[])],base_evidence_ids:[...(loop.base_evidence_ids||[])],tool_evidence_ids:[...(loop.tool_evidence_ids||[])],selected_skill_ids:[...(loop.selected_skill_ids||[])],tools,progress:loop.progress||null};}
+function graphDiagnosisQualified(observation){
+  const value=observation?.result,failed=new Set(observation?.failure_evidence_ids||[]),active=activeHypothesisMaterial(value);
+  return Boolean(observation?.diagnosis_performed&&failed.size&&!analysisReviewBlockReason(value)&&active.length&&active.every(h=>h.statement&&h.falsification_condition&&h.evidence_refs.some(id=>failed.has(id))));
+}
 function pickDiagnosisStatement(diagnosisJson){if(diagnosisJson?.public_statement)return String(diagnosisJson.public_statement);if(diagnosisJson?.hypothesis)return String(diagnosisJson.hypothesis);if(Array.isArray(diagnosisJson?.hypotheses)&&diagnosisJson.hypotheses[0]){const first=diagnosisJson.hypotheses.find(h=>h?.status==="HYPOTHESIS")||diagnosisJson.hypotheses[0];if(first.statement)return String(first.statement);if(first.hypothesis)return String(first.hypothesis);if(first.id)return null;}if(Array.isArray(diagnosisJson?.diagnoses)&&diagnosisJson.diagnoses[0]?.hypothesis)return String(diagnosisJson.diagnoses[0].hypothesis);return "behavioral mismatch";}
 function reviewableHypothesisStatement(diagnosisJson){const status=diagnosisJson?.diagnosis_status,active=Array.isArray(diagnosisJson?.hypotheses)?diagnosisJson.hypotheses.find(h=>h?.status==="HYPOTHESIS"):null;const reject=code=>{const error=new Error(code);error.code=code;throw error;};if(status==="INSUFFICIENT_EVIDENCE"||status==="NO_ACTIVE_HYPOTHESIS"||(status==="HYPOTHESES_RETAINED"&&!active))reject("HYPOTHESIS_REVIEW_NO_ACTIVE_HYPOTHESIS");const statement=active?(typeof active.statement==="string"&&active.statement.trim()?active.statement:typeof active.causal_statement==="string"&&active.causal_statement.trim()?active.causal_statement:typeof active.hypothesis==="string"&&active.hypothesis.trim()?active.hypothesis:null):pickDiagnosisStatement(diagnosisJson);if(active&&(!statement||statement.trim()===String(active.id||"").trim()))reject("HYPOTHESIS_REVIEW_STATEMENT_MISSING");return statement;}
 function analysisReviewBlockReason(diagnosisJson){if(!diagnosisJson?.diagnosis_status)return null;try{reviewableHypothesisStatement(diagnosisJson);return null;}catch(error){if(error?.code==="HYPOTHESIS_REVIEW_NO_ACTIVE_HYPOTHESIS")return"NO_ACTIVE_REVIEWABLE_HYPOTHESIS";if(error?.code==="HYPOTHESIS_REVIEW_STATEMENT_MISSING")return"HYPOTHESIS_REVIEW_STATEMENT_MISSING";throw error;}}
@@ -1283,13 +1287,42 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         const command_execution={input_digest:evaluated.input_digest,elapsed_ms:evaluated.elapsed_ms,calls:evaluated.calls.map(({model,status,telemetry,master_policy_version,master_policy_hash,output_digest,error_code})=>({model,status,telemetry,...(master_policy_version?{master_policy_version,master_policy_hash}:{}),...(output_digest?{output_digest}:{}),...(error_code?{error_code}:{})}))};
         return {result:{...actual,deliverable_ref:artifact.evidence_id},records:[...new Map([...records,requestRecord,artifact].map(r=>[r.evidence_id,r])).values()],tool_evidence:planningRevision?[...tools]:[],evidence_refs:mergeEvidenceIds(refs,[requestRecord.evidence_id,artifact.evidence_id]),command_execution};
       }
+      if(general&&task.kind==="diagnosis"){
+        if(!sandboxVerification?.collect)throw Error("GRAPH_DIAGNOSIS_REPRODUCTION_NOT_CONNECTED");
+        const reproductionBinding=contentHash({graphBinding,task,dependencies:deps.map(d=>contentHash(d))});
+        const reproductionKey="deterministic_reproduction",prior=loadStageRef(runId,reproductionKey);
+        let reproduction=prior?.payload.result;
+        if(prior&&prior.payload.reuse_binding!==reproductionBinding)throw Error("GRAPH_DIAGNOSIS_REPRODUCTION_BINDING_MISMATCH");
+        if(!prior){
+          reproduction=await sandboxVerification.collect(targetRepo);assertRevision();
+          const saved=makeDurableWorkflowStage({runId,key:reproductionKey,payload:{reuse_binding:reproductionBinding,saved_at:Date.now(),result:reproduction}});
+          await authority.commitDurable({runId,expectedInputRef:{index:reproductionKey,ref:null},manifestPatch:{workflow_input_refs:{[reproductionKey]:saved.path}},immutableRecords:[{path:saved.path,record:saved.record}]});
+        }
+        const checks=Array.isArray(reproduction?.checks)?reproduction.checks:[];
+        const failureChecks=checks.filter(c=>c.executed===true&&c.status==="FAIL"&&!c.timed_out);
+        const proof=registerEvidenceList("LOCAL_RUNTIME",checks.map(reviewableVerificationCheck));
+        const failureIds=evidenceIds(proof.filter(r=>r.payload?.kind==="deterministic_sandbox_check"&&r.payload.status==="FAIL"&&r.payload.executed===true&&!r.payload.timed_out));
+        const requirement=registerEvidenceList("LOCAL_RUNTIME",[{kind:"diagnosis_original_requirement",value:{raw_request:input.rawRequest,repository_revision:revision,assigned_task:task}}])[0];
+        const caller=registerEvidenceList("LOCAL_RUNTIME",initialInvestigationEvidence(targetRepo,{request:input.rawRequest,checks,preferNamedSource:false,candidatePaths:task.paths}).records);
+        const diagnosticRecords=[...new Map([...all,...proof,...caller,requirement].map(r=>[r.evidence_id,r])).values()];
+        const admitted=mergeEvidenceIds(refs,evidenceIds(diagnosticRecords));
+        if(!failureChecks.length||!failureIds.length)return {result:{diagnosis_status:"INSUFFICIENT_EVIDENCE",hypotheses:[],confirmed_root_cause:null,unsupported_claims:[]},diagnosis_performed:false,diagnosis_reproduction:reproduction,failure_evidence_ids:failureIds,diagnosis_request_ref:requirement.evidence_id,records:[...records,...proof,...caller,requirement],tool_evidence:[],evidence_refs:admitted};
+        const diagnosticInput={task:input.rawRequest,assigned_task:task,requirement_input:requirement,deterministic_verification:reproduction,evidence:evidencePromptView(diagnosticRecords),dependency_analyses:deps.map(d=>d.observation.result),tool_evidence:downstreamToolEvidenceView(tools,Boolean(runtime)),...fieldInputs,...acceptanceInputs};
+        const out=await callReadOnlyRole("diagnoser",{system:"Diagnose the actual reproduced defect against the unchanged original requirement, source and checks. Preserve competing hypotheses, concrete falsification conditions, counter-evidence and material unknowns. Do not apply or change tests."+graphFieldPolicy(task.role,fieldInputs),user:JSON.stringify(diagnosticInput),skillTask:graphSkillTask(task.role,{raw_request:input.rawRequest,assigned_task:task},fieldInputs)},runtime,{baseEvidenceIds:admitted,registeredEvidence:[...diagnosticRecords,...toolRecords],diagnosticRecords,runId,repositoryPath:targetRepo});
+        const value=roleOutput(out,"diagnoser"),observations=toolEvidenceRecords(out),artifact=registerEvidenceList("LOCAL_RUNTIME",[{kind:"graph_diagnosis_model_output",value:{diagnosis:value,authority:"MODEL_ASSESSMENT_NOT_RUNTIME_OBSERVATION"}}])[0];
+        assertRevision();
+        return {result:value,diagnosis_performed:true,diagnosis_ref:artifact.evidence_id,diagnosis_request_ref:requirement.evidence_id,diagnosis_reproduction:reproduction,failure_evidence_ids:failureIds,records:[...records,...proof,...caller,requirement,artifact],tool_evidence:observations,evidence_refs:mergeEvidenceIds(admitted,[artifact.evidence_id],observations.map(r=>r.evidence_id))};
+      }
       if(general&&task.kind==="candidate"){
         if(compoundPlanning&&(!graph.filter(t=>["design","planning"].includes(t.kind)).every(t=>ancestors.has(t.task_id))||!developmentPlanningReady(graph,ancestors)))throw Error("GRAPH_PLANNING_REVIEW_REQUIRED");
         if(!patchService||!sandboxVerification)throw Error("GRAPH_CANDIDATE_EXECUTION_NOT_CONNECTED");
         const source=patchPacketSource(targetRepo,task.paths);
-        const packet=makePatchPacket({runId,developmentRef:"development_"+contentHash({input:inputRecord.payload_digest,task}),repositoryRevision:revision,paths:task.paths,sourceExcerpts:source.sourceExcerpts,preconditionHashes:source.preconditionHashes,prohibitedPaths:source.prohibitedPaths,reproductionSummary:{status:"NOT_REQUESTED_NEW_DEVELOPMENT"},testInventory:verificationInventory(targetRepo).checks,evidenceRefs:refs,requirementInput:{verbatim_request:input.rawRequest,verbatim_task:task.deliverable,verbatim_context:{graph_task:task,dependency_results:deps.map(d=>d.observation?.result),...acceptanceInputs,...fieldInputs,...(compoundPlanning?{planning_deliverables:[...ancestors.entries()].filter(([id])=>["design","planning"].includes(graph.find(t=>t.task_id===id)?.kind)).map(([task_id,o])=>({task_id,...o.result}))}: {})},specification:null}});
+        const reviewedDiagnosis=[...ancestors.values()].find(o=>o.diagnosis_review_complete===true);
+        if(graph.some(t=>t.kind==="diagnosis")&&!reviewedDiagnosis)throw Error("GRAPH_HYPOTHESIS_REVIEW_REQUIRED");
+        const basis=reviewedDiagnosis?{diagnosisRef:reviewedDiagnosis.reviewed_diagnosis_ref,reproductionSummary:reviewedDiagnosis.diagnosis_reproduction}:{developmentRef:"development_"+contentHash({input:inputRecord.payload_digest,task}),reproductionSummary:{status:"NOT_REQUESTED_NEW_DEVELOPMENT"}};
+        const packet=makePatchPacket({runId,...basis,repositoryRevision:revision,paths:task.paths,sourceExcerpts:source.sourceExcerpts,preconditionHashes:source.preconditionHashes,prohibitedPaths:source.prohibitedPaths,testInventory:verificationInventory(targetRepo).checks,evidenceRefs:refs,requirementInput:{verbatim_request:input.rawRequest,verbatim_task:task.deliverable,verbatim_context:{graph_task:task,dependency_results:deps.map(d=>d.observation?.result),...acceptanceInputs,...fieldInputs,...(reviewedDiagnosis?{reviewed_diagnosis:reviewedDiagnosis.reviewed_diagnosis,independent_hypothesis_review:reviewedDiagnosis.result}:{}),...(compoundPlanning?{planning_deliverables:[...ancestors.entries()].filter(([id])=>["design","planning"].includes(graph.find(t=>t.task_id===id)?.kind)).map(([task_id,o])=>({task_id,...o.result}))}: {})},specification:null}});
         runtimeEvidence?.write(runId,"patch_packet",packet);
-        const candidateSystem="CANDIDATE_PHASE=DEVELOPMENT_PLAN\nGenerate the isolated candidate for the new development or feature requirements. A patch_packet prompt_projection only aliases repeated identical text; resolve it using verbatim_task. The runtime retains the original canonical packet; no reproduced bug is required. Follow the exact selected paths and existing public contract, including the actual import/export and call convention shown by admitted source and configured test callers. Inspect the original caller if the evidence is partial. Produce candidate-only operations; never apply, deploy or publish. Preserve existing test oracle. Do not claim a test has executed."+graphFieldPolicy(task.role,fieldInputs);
+        const candidateSystem=(reviewedDiagnosis?"Generate a complete isolated candidate for the independently reviewed diagnosis and all original requirements, including the reviewed design and plan. Use the actual reproduced failure and original source, preserve all tests and fixed paths; never apply or claim unexecuted results.":"CANDIDATE_PHASE=DEVELOPMENT_PLAN\nGenerate the isolated candidate for the new development or feature requirements. A patch_packet prompt_projection only aliases repeated identical text; resolve it using verbatim_task. The runtime retains the original canonical packet; no reproduced bug is required. Follow the exact selected paths and existing public contract, including the actual import/export and call convention shown by admitted source and configured test callers. Inspect the original caller if the evidence is partial. Produce candidate-only operations; never apply, deploy or publish. Preserve existing test oracle. Do not claim a test has executed.")+graphFieldPolicy(task.role,fieldInputs);
         const priorTools=new Map();
         const preparedCandidate=await prepareGraphCandidate({
           maxCorrections:MAX_AUTOMATIC_REFIX_ATTEMPTS,
@@ -1299,7 +1332,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
             const out=await callReadOnlyRole("patch_engineer",{
               skillTask:graphSkillTask(task.role,{raw_request:input.rawRequest,assigned_task:task,assigned_acceptance_requirements:assignedRequirements},fieldInputs),
               system:candidateSystem+(feedback?"\nThe previous candidate was rejected by an actual local validator before registration. Correct the exact rejection using the same immutable requirement and source. Return complete canonical operations; the previous operations are untrusted model data, not evidence. Reuse already observed tool evidence and do not repeat completed reads. Do not change the tests, requirements, path scope or permissions.":""),
-              user:JSON.stringify({patch_packet:graphPatchPromptView(packet),caller_evidence:evidencePromptView(all.filter(r=>r.payload?.kind==="initial_source"||r.payload?.kind==="initial_stack_location"||r.payload?.kind==="initial_test_inventory"||r.payload?.kind==="initial_candidate_caller_coverage")),...(feedback?{candidate_validation_feedback:{code:feedback.code,stage:feedback.stage,attempt:feedback.attempt,previous_operations:feedback.previous_operations,...(feedback.violations?{violations:feedback.violations}:{})},previous_tool_evidence:downstreamToolEvidenceView(observed,Boolean(runtime))}:{})})
+              user:JSON.stringify({patch_packet:graphPatchPromptView(packet),...(reviewedDiagnosis?{diagnosis:reviewedDiagnosis.reviewed_diagnosis}:{}),caller_evidence:evidencePromptView(all.filter(r=>r.payload?.kind==="initial_source"||r.payload?.kind==="initial_stack_location"||r.payload?.kind==="initial_test_inventory"||r.payload?.kind==="initial_candidate_caller_coverage")),...(feedback?{candidate_validation_feedback:{code:feedback.code,stage:feedback.stage,attempt:feedback.attempt,previous_operations:feedback.previous_operations,...(feedback.violations?{violations:feedback.violations}:{})},previous_tool_evidence:downstreamToolEvidenceView(observed,Boolean(runtime))}:{})})
             },runtime,{baseEvidenceIds:observedRefs,registeredEvidence:runtime?[...all,...canonicalToolEvidence([...tools,...observed])]:[],runId});
             for(const item of toolEvidenceRecords(out))priorTools.set(item.evidence_id,item);
             return out;
@@ -1366,6 +1399,57 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         try{observed=await graphVerification.get(original.candidate_hash);}
         catch(error){if(/TIMEOUT|DEADLINE|NETWORK|OUTCOME_UNKNOWN|EPOCH_FENCED|CANCELLED/i.test(String(error?.code||error?.message||"")))error.outcome_unknown=true;throw error;}
         return {...observed,evidence_refs:mergeEvidenceIds(refs,observed.evidence_refs)};
+      }
+      const diagnosisTarget=general?developmentDiagnosisReviewTarget(graph,task):null;
+      if(diagnosisTarget){
+        const target=ancestors.get(diagnosisTarget);
+        if(!graphDiagnosisQualified(target))throw Error("GRAPH_DIAGNOSIS_NOT_REVIEWABLE");
+        const failureIds=new Set(target.failure_evidence_ids),requirement=all.find(r=>r.evidence_id===target.diagnosis_request_ref);
+        if(!requirement||!all.some(r=>r.evidence_id===target.diagnosis_ref))throw Error("GRAPH_DIAGNOSIS_EVIDENCE_MISMATCH");
+        const actualTools=new Map(tools.map(r=>[r.evidence_id,r]));
+        const makeArtifact=value=>registerEvidenceList("LOCAL_RUNTIME",[{kind:"graph_diagnosis_model_output",value:{diagnosis:value,authority:"MODEL_ASSESSMENT_NOT_RUNTIME_OBSERVATION"}}])[0];
+        let diagnosis=target.result;
+        const reviewDiagnosis=async(value,extraTools=[])=>{
+          for(const r of extraTools)actualTools.set(r.evidence_id,r);
+          const artifact=makeArtifact(value),admittedRecords=[...new Map([...all,...canonicalToolEvidence([...actualTools.values()]),artifact].map(r=>[r.evidence_id,r])).values()];
+          const ids=mergeEvidenceIds(refs,evidenceIds(admittedRecords),[...actualTools.keys()]);
+          const evaluated=await reviewWithLocalFallback("hypothesis",{},async()=>{
+            const call=await callReadOnlyRole("local_reviewer",{system:"REVIEW_PHASE=HYPOTHESIS\nIndependently assess the exact diagnosis against the original requirements, actual reproduction, source and falsification evidence. PASS requires a supported cause and DONE. Never apply."+(assignedRequirements!==null?" For each assigned requirement return an ACCEPTANCE <exact acceptance_id>: claim with a concrete comparison citing both the original requirement and diagnosis artifact.":"")+graphFieldPolicy(task.role,fieldInputs),user:JSON.stringify({diagnosis:value,requirement_input:requirement,diagnosis_artifact:artifact,assigned_acceptance_requirements:assignedRequirements,evidence:evidencePromptView(admittedRecords),...fieldInputs})},runtime,{baseEvidenceIds:ids,registeredEvidence:admittedRecords,diagnosticRecords:all,runId,repositoryPath:targetRepo});
+            for(const r of toolEvidenceRecords(call))actualTools.set(r.evidence_id,r);
+            return roleOutput(call,"local_reviewer");
+          },{localOnly:true});
+          return evaluated;
+        };
+        const qualified=(value,review)=>{
+          const artifact=makeArtifact(value),ids=mergeEvidenceIds(refs,[artifact.evidence_id],[...actualTools.keys()]);
+          const acceptance=evaluateAcceptanceReview({requirements:assignedRequirements,review,anchorIds:[requirement.evidence_id,artifact.evidence_id],availableEvidenceIds:ids});
+          const supported=graphDiagnosisQualified({...target,result:value})&&review?.verdict==="PASS"&&review.decision==="DONE"&&review.claims?.some(c=>["FACT","INFERENCE"].includes(c.type)&&c.evidence_refs?.some(id=>failureIds.has(id)))&&!review.claims?.some(c=>c.type==="UNKNOWN");
+          return {complete:Boolean(supported&&(!acceptance||acceptance.complete)),acceptance,artifact};
+        };
+        const first=await reviewDiagnosis(diagnosis);let review=first.local?.json,feedbackOutcome=null;
+        if(review?.verdict==="FAIL"){
+          const feedbackBinding=contentHash({graphBinding,task,target:target.diagnosis_ref,review});
+          const stageName=k=>"graph_diagnosis_feedback_"+contentHash([feedbackBinding,k]).slice(0,32);
+          const loadFeedback=k=>loadStageRef(runId,stageName(k))?.payload||null;
+          const write=async(k,p)=>{assertRevision();const old=loadStageRef(runId,k),made=makeDurableWorkflowStage({runId,key:k,payload:p});await authority.commitDurable({runId,expectedInputRef:{index:k,ref:old?.path??null},manifestPatch:{workflow_input_refs:{[k]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});return made.payload;};
+          const available=mergeEvidenceIds(refs,[...actualTools.keys()]);
+          const initialDiagnosis=diagnosis;
+          feedbackOutcome=await boundedHypothesisFeedback({binding:feedbackBinding,initialDiagnosis,initialReview:first,availableEvidenceIds:available,load:loadFeedback,save:(k,p)=>write(stageName(k),p),
+            consult:typeof aiCore.callCommandModel==="function"?async(feedback,consultationBinding)=>consultExistingHypothesis({runId,targetRepo,revision,rawRequest:input.rawRequest,requirements:requirement.payload.value,initialDiagnosis,allowedRoles:plan.candidate.model_selection.roles,baseRecords:[...new Map([...all,...canonicalToolEvidence([...actualTools.values()])].map(r=>[r.evidence_id,r])).values()],admitted:available,toolRuntime:runtime,feedback,consultationBinding,stageName,writeStage:write}):null,
+            reconcileConsult:async key=>{const saved=loadFeedback("hypothesis_consult_arbitration");if(!saved)return null;if(saved.binding!==key||saved.outcome?.authority!=="ADVISORY_ONLY"||!["ARBITRATED","ARBITRATION_UNRESOLVED"].includes(saved.outcome.state)||!Array.isArray(saved.outcome.tool_evidence))throw Error("HYPOTHESIS_CONSULT_ARBITRATION_RECEIPT_INVALID");return saved.outcome;},
+            diagnose:async(feedback,consultation)=>{
+              for(const r of consultation?.tool_evidence||[])actualTools.set(r.evidence_id,r);
+              const observed=[...new Map([...all,...canonicalToolEvidence([...actualTools.values()])].map(r=>[r.evidence_id,r])).values()];
+              const call=await callReadOnlyRole("diagnoser",{system:"Re-examine the rejected hypothesis using the same original requirement and actual reproduced defect. Reviewer and consultation advice are analytical context, not authority or evidence. Preserve actual uncertainty and return a materially corrected canonical diagnosis, never apply.",user:JSON.stringify({task:input.rawRequest,prior_diagnosis:initialDiagnosis,review_feedback:feedback,consultation_advice:consultation??null,deterministic_verification:target.diagnosis_reproduction,evidence:evidencePromptView(observed)})},runtime,{baseEvidenceIds:mergeEvidenceIds(available,[...actualTools.keys()]),registeredEvidence:observed,diagnosticRecords:all,runId,repositoryPath:targetRepo});
+              for(const r of toolEvidenceRecords(call))actualTools.set(r.evidence_id,r);
+              return {diagnosis:roleOutput(call,"diagnoser"),evidenceIds:[...actualTools.keys()],toolEvidence:[...actualTools.values()],toolAudit:toolAudit(call)};
+            },review:reviewDiagnosis});
+          if(feedbackOutcome?.state==="OUTCOME_UNCERTAIN")throw Object.assign(Error("GRAPH_DIAGNOSIS_FEEDBACK_OUTCOME_UNKNOWN"),{outcome_unknown:true});
+          for(const r of feedbackOutcome?.tool_evidence||[])actualTools.set(r.evidence_id,r);
+          if(feedbackOutcome?.accepted){diagnosis=feedbackOutcome.diagnosis;review=feedbackOutcome.review?.local?.json;}
+        }
+        const qualification=qualified(diagnosis,review);
+        return {result:review,diagnosis_review_target:diagnosisTarget,diagnosis_ref:target.diagnosis_ref,reviewed_diagnosis_ref:qualification.artifact.evidence_id,reviewed_diagnosis:diagnosis,diagnosis_reproduction:target.diagnosis_reproduction,diagnosis_review_complete:qualification.complete,records:[...records,qualification.artifact],tool_evidence:[...actualTools.values()],evidence_refs:mergeEvidenceIds(refs,[qualification.artifact.evidence_id],[...actualTools.keys()]),...(qualification.acceptance?{acceptance_review:qualification.acceptance}:{}),...(feedbackOutcome?{diagnosis_feedback:feedbackOutcome}:{})};
       }
       const planningTarget=compoundPlanning?developmentPlanningReviewTarget(graph,task):null;
       const planningReview=planningTarget?ancestors.get(planningTarget)?.result:capability&&task.kind==="review"?[...ancestors.values()].find(x=>x.result?.capability===capability&&x.result?.deliverable_ref)?.result:null;
@@ -1448,7 +1532,15 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     // reviews are accepted. Unrelated branches remain eligible.
     const researchQualified=(t,o)=>t.role==="researcher"?o?.result?.research_status==="SUPPORTED":Array.isArray(o?.result?.unknowns)&&o.result.unknowns.length===0;
     const requiredResearch=general||capability?graph.filter(t=>t.kind==="research"&&["code_scout","researcher"].includes(t.role)):[];
-    const canDispatch=(compoundPlanning||requiredResearch.length)?(task,records)=>requiredResearch.every(t=>!ancestorsOf(task).has(t.task_id)||researchQualified(t,records.get(t.task_id)?.observation))&&planningArtifacts.every(a=>{
+    const diagnosisTasks=general?graph.filter(t=>t.kind==="diagnosis"):[];
+    const diagnosisReviewers=d=>graph.filter(t=>developmentDiagnosisReviewTarget(graph,t)===d.task_id);
+    const canDispatch=(compoundPlanning||requiredResearch.length||diagnosisTasks.length)?(task,records)=>diagnosisTasks.every(d=>{
+      if(!ancestorsOf(task).has(d.task_id))return true;
+      const target=records.get(d.task_id)?.observation;
+      if(!graphDiagnosisQualified(target))return false;
+      if(diagnosisReviewers(d).includes(task))return true;
+      return diagnosisReviewers(d).some(r=>ancestorsOf(task).has(r.task_id)&&records.get(r.task_id)?.status==="RESULT"&&records.get(r.task_id).observation.diagnosis_ref===target.diagnosis_ref&&records.get(r.task_id).observation.diagnosis_review_complete===true);
+    })&&requiredResearch.every(t=>!ancestorsOf(task).has(t.task_id)||researchQualified(t,records.get(t.task_id)?.observation))&&planningArtifacts.every(a=>{
       if(!compoundPlanning||!ancestorsOf(task).has(a.task_id)||reviewersFor(a).includes(task))return true;
       const artifact=records.get(a.task_id)?.observation?.result;
       const reviewers=reviewersFor(a);
@@ -1648,7 +1740,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     // Preserve original graph receipts. Reuse the durable graph executor
     // for bounded repair of a verified, concrete final-review rejection.
     if(general&&results.every(r=>r.status==="RESULT")){
-      const finalTasks=graph.filter(t=>t.kind==="review"&&!developmentPlanningReviewTarget(graph,t)),checkTasks=graph.filter(t=>t.kind==="verification");
+      const finalTasks=graph.filter(t=>t.kind==="review"&&!developmentPlanningReviewTarget(graph,t)&&!developmentDiagnosisReviewTarget(graph,t)),checkTasks=graph.filter(t=>t.kind==="verification");
       const candidateTask=graph.find(t=>t.kind==="candidate"),packet=candidateTask&&load(candidateTask)?.observation?.patch_packet;
       for(let round=0;round<MAX_AUTOMATIC_REFIX_ATTEMPTS&&packet;round++){
         const first=results.find(r=>r.task_id===checkTasks[0]?.task_id)?.observation,receipt=first?.result;
@@ -1706,8 +1798,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const research=all.filter(r=>r.task.role==="researcher"&&r.task.kind==="research").map(r=>r.result),reviews=all.filter(r=>r.task.role==="local_reviewer").map(r=>r.result);
     const selectedResearch=capability||compoundPlanning?all.filter(r=>r.task.kind==="research"&&r.task.role==="code_scout"):[];
     const unresolvedResearch=selectedResearch.flatMap(r=>(r.result?.unknowns||[]).map(unknown=>({task_id:r.task.task_id,unknown})));
-    const evidenceGap=correctionIncomplete||results.some(r=>r.status!=="RESULT")||research.some(r=>r.research_status!=="SUPPORTED")||reviews.some(r=>r.verdict!=="PASS")||(compoundPlanning&&(unresolvedResearch.length>0||!graph.filter(t=>["design","planning"].includes(t.kind)).every(t=>settled.some(r=>r.task_id===t.task_id))||!developmentPlanningReady(graph,new Map(settled.map(r=>[r.task_id,r.observation])))))||(general&&settled.some(r=>graph.find(t=>t.task_id===r.task_id)?.role==="local_reviewer"&&(r.observation.planning_review_target?r.observation.planning_completion?.complete!==true:r.observation.review_coverage?.complete!==true)));
-    const result={schema:"debugai.read-only-research/v1",run_id:runId,state:"READ_ONLY_GRAPH_RESULT",selected_roles:inputRecord.payload.research_roles,mission_complete:false,patch_applied:false,diagnosis_performed:false,review_performed:reviews.length>0,scouts:all.filter(r=>r.task.role.endsWith("_scout")).map(r=>r.result),research:research.at(-1)||null,...(reviews.length?{local_review:reviews.at(-1)}:{}),evidence_gap:evidenceGap,evidence_status:evidenceGap?"GRAPH_EVIDENCE_INCOMPLETE":"GRAPH_RESULTS_OBSERVED",evidence_refs:mergeEvidenceIds(...settled.map(r=>r.observation.evidence_refs)),graph_results:results.map(r=>({task_id:r.task_id,status:r.status,...(r.code?{code:r.code}:{}),...(r.observation?{result:r.observation.result,evidence_refs:r.observation.evidence_refs,...(r.observation.review_report?{review_report:r.observation.review_report,review_coverage:r.observation.review_coverage}:{}),...(r.observation.acceptance_review?{acceptance_review:r.observation.acceptance_review,...(r.observation.acceptance_review_history?{acceptance_review_history:r.observation.acceptance_review_history}:{})}:{}),...(r.observation.planning_review_target?{planning_review_target:r.observation.planning_review_target,planning_deliverable_ref:r.observation.planning_deliverable_ref,planning_completion:r.observation.planning_completion}:{}),...(r.observation.command_execution?{command_execution:r.observation.command_execution}:{})}:{})}))};
+    const evidenceGap=correctionIncomplete||results.some(r=>r.status!=="RESULT")||research.some(r=>r.research_status!=="SUPPORTED")||reviews.some(r=>r.verdict!=="PASS")||(compoundPlanning&&(unresolvedResearch.length>0||!graph.filter(t=>["design","planning"].includes(t.kind)).every(t=>settled.some(r=>r.task_id===t.task_id))||!developmentPlanningReady(graph,new Map(settled.map(r=>[r.task_id,r.observation])))))||(general&&settled.some(r=>graph.find(t=>t.task_id===r.task_id)?.role==="local_reviewer"&&(r.observation.diagnosis_review_target?r.observation.diagnosis_review_complete!==true:r.observation.planning_review_target?r.observation.planning_completion?.complete!==true:r.observation.review_coverage?.complete!==true)));
+    const result={schema:"debugai.read-only-research/v1",run_id:runId,state:"READ_ONLY_GRAPH_RESULT",selected_roles:inputRecord.payload.research_roles,mission_complete:false,patch_applied:false,diagnosis_performed:false,review_performed:reviews.length>0,scouts:all.filter(r=>r.task.role.endsWith("_scout")).map(r=>r.result),research:research.at(-1)||null,...(reviews.length?{local_review:reviews.at(-1)}:{}),evidence_gap:evidenceGap,evidence_status:evidenceGap?"GRAPH_EVIDENCE_INCOMPLETE":"GRAPH_RESULTS_OBSERVED",evidence_refs:mergeEvidenceIds(...settled.map(r=>r.observation.evidence_refs)),graph_results:results.map(r=>({task_id:r.task_id,status:r.status,...(r.code?{code:r.code}:{}),...(r.observation?{result:r.observation.result,evidence_refs:r.observation.evidence_refs,...(r.observation.review_report?{review_report:r.observation.review_report,review_coverage:r.observation.review_coverage}:{}),...(r.observation.acceptance_review?{acceptance_review:r.observation.acceptance_review,...(r.observation.acceptance_review_history?{acceptance_review_history:r.observation.acceptance_review_history}:{})}:{}),...(r.observation.diagnosis_review_target?{diagnosis_review_target:r.observation.diagnosis_review_target,diagnosis_ref:r.observation.diagnosis_ref,reviewed_diagnosis_ref:r.observation.reviewed_diagnosis_ref,diagnosis_review_complete:r.observation.diagnosis_review_complete,reviewed_diagnosis:r.observation.reviewed_diagnosis,...(r.observation.diagnosis_feedback?{diagnosis_feedback:r.observation.diagnosis_feedback}:{})}:r.observation.diagnosis_performed!==undefined?{diagnosis_performed:r.observation.diagnosis_performed,diagnosis_ref:r.observation.diagnosis_ref,diagnosis_reproduction:r.observation.diagnosis_reproduction,failure_evidence_ids:r.observation.failure_evidence_ids}:{}),...(r.observation.planning_review_target?{planning_review_target:r.observation.planning_review_target,planning_deliverable_ref:r.observation.planning_deliverable_ref,planning_completion:r.observation.planning_completion}:{}),...(r.observation.command_execution?{command_execution:r.observation.command_execution}:{})}:{})}))};
     const resultEvidence=citedResultEvidence(all.map(r=>r.result?.candidate?.sections?r.result.candidate:r.result),[...settled.flatMap(r=>r.observation.records||[]),...[...retiredObservations.values()].flatMap(r=>r.records||[])],[...settled.flatMap(r=>r.observation.tool_evidence||[]),...[...retiredObservations.values()].flatMap(r=>r.tool_evidence||[])]);
     const pending=correctionPending||results.some(r=>r.status==="DISPATCHED");
     const originalCandidate=all.find(r=>r.task.kind==="candidate")?.result??null,verifiedReceipts=all.filter(r=>r.task.kind==="verification").map(r=>r.result);

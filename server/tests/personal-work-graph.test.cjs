@@ -190,3 +190,14 @@ test("replan replaces only unqualified research with new work while retaining th
   const repeated=structuredClone(revised);repeated.model_selection.work_graph[0].deliverable="research";
   assert.equal(validateDevelopmentGraphRevision({...args,next:repeated}),false);
 });
+
+test("compound diagnosis is routed through reviewed prerequisite while simple Debug keeps its established lane",()=>{
+  const {supportsDevelopmentGraph,supportsDevelopmentPlanning,developmentAcceptanceCoverage,developmentDiagnosisReviewTarget}=require("../command-module/work-graph.js");
+  const nodes=[task("read","research","code_scout"),task("cause","diagnosis","diagnoser",["read"]),task("cause_review","review","local_reviewer",["cause"]),task("design","design","researcher",["cause_review"]),task("design_review","review","local_reviewer",["design"]),task("patch","candidate","patch_engineer",["design_review"]),task("test","verification","tool",["patch"]),task("review","review","local_reviewer",["test"])];
+  const plan={disposition:"PLAN",unknowns:[],model_selection:{roles:[...roles,"researcher"],work_graph:nodes}};
+  assert.equal(supportsDevelopmentGraph(plan),true);assert.equal(supportsDevelopmentPlanning(plan),true);assert.equal(developmentAcceptanceCoverage(nodes).complete,true);
+  assert.equal(developmentDiagnosisReviewTarget(nodes,nodes[2]),"cause");
+  const unreviewed=structuredClone(plan);unreviewed.model_selection.work_graph[3].depends_on=["cause"];
+  assert.equal(supportsDevelopmentGraph(unreviewed),false);
+  assert.equal(supportsDevelopmentGraph({...plan,model_selection:{roles,work_graph:graph}}),false);
+});
