@@ -90,7 +90,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
       const d=found.diagnosis_result,checks=d.deterministic_verification?.checks??[];
       const reproduced=checks.some(c=>c.status==="FAIL"&&c.executed===true&&!c.timed_out&&c.sandbox?.backend==="sidecar+landlock+seccomp");
       const reviewed=reproduced&&d.state==="HYPOTHESIS_APPROVED"&&d.local_hypothesis_review?.json?.verdict==="PASS";
-      return {schema:"debugai.personal-development/v1",request_id:task.id,state:reviewed?"DIAGNOSIS_REVIEWED":"DIAGNOSIS_UNVERIFIED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:false,execution_finished:true,followup_required:true};
+      return {schema:"debugai.personal-development/v1",request_id:task.id,state:reviewed?"DIAGNOSIS_REVIEWED":"DIAGNOSIS_UNVERIFIED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:false,requested_result_complete:reviewed,execution_finished:true,followup_required:!reviewed};
     }
     const capability=task.role===null?planningCapability(task.rawRequest):null;
     if(capability&&(settled||found.durable?.job_status==="BLOCKED"&&found.durable?.active_in_process===false)&&research?.schema==="debugai.read-only-research/v1"&&research.run_id===found.run_id&&research.planning_capability===capability){
@@ -106,10 +106,11 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     // An idle durable terminal state may have no specialised result (for
     // example a failed model/Tool call before final aggregation). Expose the
     // actual processing boundary without declaring a mission complete.
+    const qualifiedReview=task.role==="local_reviewer"&&settled&&found.read_only_verification?.run_id===found.run_id&&verification?.schema==="debugai.verify-result/v1"&&verification.read_only===true&&verification.patch_applied===false&&verification.review_evidence?.coverage?.complete===true&&!verification.local_review_error&&verification.local_review?.decision==="DONE"&&["PASS","FAIL"].includes(verification.review_mode==="SOURCE_ONLY"?verification.source_review_verdict:verification.verdict);
     const idle=found.durable?.active_in_process===false;
     const terminal=idle&&["DONE","FAILED"].includes(found.durable?.job_status);
     const blocked=idle&&found.durable?.job_status==="BLOCKED";
-    return {schema:"debugai.personal-development/v1",request_id:task.id,state:readOnlyOutcome??found.state??"ACCEPTED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete,...(readOnlyOutcome||terminal||blocked?{execution_finished:Boolean(readOnlyOutcome||terminal),followup_required:!complete}:{})};
+    return {schema:"debugai.personal-development/v1",request_id:task.id,state:readOnlyOutcome??found.state??"ACCEPTED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete,...(task.role==="local_reviewer"&&settled?{requested_result_complete:Boolean(qualifiedReview)}:{}),...(readOnlyOutcome||terminal||blocked?{execution_finished:Boolean(readOnlyOutcome||terminal),followup_required:!complete&&!qualifiedReview}:{})};
   }
   function capabilities(){return {schema:"debugai.personal-development-capabilities/v1",product_name:"Lord",profile:"PERSONAL_DEVELOPMENT",planner:PERSONAL_PLANNER,models:Object.keys(PERSONAL_MODEL_IDS),roles:ROLE_EXECUTION_PROFILES.PERSONAL_DEVELOPMENT,transport:"local_api",direct_roles:[...PERSONAL_DIRECT_ROLES],capability_contracts:{
     design:{responsibility:"planning",route:"planner",request:{capability:"design",task:"string"},deliverable:"requirements, architecture, contracts, technology and reuse choices"},

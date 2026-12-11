@@ -161,7 +161,7 @@ test("direct diagnosis reuses reproduction, Scout and independent R7 and cannot 
  workflow.findChatAnalysis=origin=>JSON.stringify(accepted?.origin)===JSON.stringify(origin)?{...accepted,durable:{job_status:settled?"DONE":"RUNNING",active_in_process:!settled},diagnosis_result:settled?{run_id:accepted.run_id,state:"HYPOTHESIS_APPROVED",deterministic_verification:{checks:[{status:reproduced?"FAIL":"PASS",executed:true,sandbox:{backend:"sidecar+landlock+seccomp"}}]},local_hypothesis_review:{json:{verdict:"PASS"}}}:null}:null;
  await api.start(direct);await new Promise(r=>setImmediate(r));assert.equal((await api.lookup(direct)).run_id,"diagnosis_a");assert.equal(calls.length,0);
  settled=true;assert.equal((await api.lookup(direct)).state,"DIAGNOSIS_UNVERIFIED");reproduced=true;
- const result=await api.lookup(direct);assert.equal(result.state,"DIAGNOSIS_REVIEWED");assert.equal(result.execution_finished,true);assert.equal(result.complete,false);
+ const result=await api.lookup(direct);assert.equal(result.state,"DIAGNOSIS_REVIEWED");assert.equal(result.execution_finished,true);assert.equal(result.complete,false);assert.equal(result.requested_result_complete,true);assert.equal(result.followup_required,false);
  await makeApi().recoverPending();assert.equal(n,1);
 });
 for(const role of ["researcher","causal_scout"]){
