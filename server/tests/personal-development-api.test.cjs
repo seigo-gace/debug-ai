@@ -95,6 +95,8 @@ test("settled read-only result is explicit, does not create a new run or claim m
  active=false;
  const result=await api.lookup(input);assert.equal(result.state,"READ_ONLY_INSUFFICIENT_EVIDENCE");assert.equal(result.execution_finished,true);assert.equal(result.followup_required,true);assert.equal(result.complete,false);assert.equal(result.run_status.state,"RESOLVING");
  gap=false;assert.equal((await api.start(input)).state,"READ_ONLY_RESULT_UNVERIFIED");
+ const unverified=workflow.findChatAnalysis;workflow.findChatAnalysis=origin=>{const run=unverified(origin);return run?{...run,read_only_research:{...run.read_only_research,requested_result_complete:true,acceptance_review:{complete:true},patch_applied:false,pending_reconciliation:false}}:null;};
+ const reviewed=await api.lookup(input);assert.equal(reviewed.state,"READ_ONLY_RESULT_REVIEWED");assert.equal(reviewed.requested_result_complete,true);assert.equal(reviewed.followup_required,false);assert.equal(reviewed.complete,false);
  assert.equal(calls.length,1);
 });
 test("read-only test verdict is reported without granting mission or apply authority",async()=>{

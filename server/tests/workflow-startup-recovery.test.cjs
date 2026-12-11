@@ -655,7 +655,7 @@ test("chat candidate receipt cannot promote a rejected or unsettled candidate me
  assert.equal(chatCandidateReceiptStatus("WAITING_APPROVAL","FINAL_INVALID"),"CANDIDATE_NOT_QUALIFIED");
 });
 
-test("new personal read-only graph dispatches distinct real repository tasks through existing durable role adapters",async t=>{
+for(const reviewed of [false,true])test("new personal read-only graph dispatches distinct real repository tasks through existing durable role adapters; reviewed="+reviewed,async t=>{
  const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js");
  const {RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto");
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-live-graph-fixture-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
@@ -668,12 +668,14 @@ test("new personal read-only graph dispatches distinct real repository tasks thr
   calls.push(task.task_id);seen.push({task:task.task_id,model,dependencies:p.dependencies});
   if(role==="code_scout")return {content:JSON.stringify({relevant_files:task.paths,call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};
   assert.equal(role,"local_reviewer");assert.equal(p.dependencies.length,2);
-  return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[]})};
+  const evidence=p.evidence.filter(e=>["research_original_requirement","research_deliverable_model_output"].includes(e.payload?.kind));
+  if(reviewed)assert.equal(evidence.length,3);
+  return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:reviewed?[{type:"INFERENCE",statement:"ACCEPTANCE source: Both requested module source paths were inspected and the returned findings match the original task.",evidence_refs:[...evidence.map(e=>e.evidence_id),...p.evidence.filter(e=>e.payload?.kind==="initial_source").map(e=>e.evidence_id)]}]:[]})};
  }};
  const w=createWorkflow({aiCore,authority,repoPolicy:policy,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot)});
  const task=(task_id,kind,role,paths,depends_on=[])=>({task_id,kind,role,paths,depends_on,deliverable:"Inspect "+paths.join(" "),verification:"actual source",acceptance_ids:["source"]});
  const graph=[task("a","research","code_scout",["a.js"]),task("b","research","code_scout",["b.js"]),task("review","review","local_reviewer",[],["a","b"])];
- const plan={disposition:"PLAN",expected_decision:"Read two modules",action_plan:["Inspect independently","Review both"],model_selection:{roles:["code_scout","local_reviewer"],policy:"read only",work_graph:graph},tool_selection:"source.read",correction:"none",verification:"evidence",completion_criteria:"source facts",evidence_refs:[],unknowns:[]};
+ const plan={disposition:"PLAN",expected_decision:"Read two modules",action_plan:["Inspect independently","Review both"],model_selection:{roles:["code_scout","local_reviewer"],policy:"read only",work_graph:graph,...(reviewed?{acceptance_catalog:[{acceptance_id:"source",requirement:"Read a.js and b.js",verification:"Read and independently assess both original sources"}]}:{})},tool_selection:"source.read",correction:"none",verification:"evidence",completion_criteria:"source facts",evidence_refs:[],unknowns:[]};
  const input={repo,rawRequest:"Read a.js and b.js and review evidence; no changes.",executionProfile:"PERSONAL_DEVELOPMENT"};
  const opts={chatOrigin:{chat_id:randomUUID(),turn_id:randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["code_scout","local_reviewer"],commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:null,candidate:plan,graph_execution:"READ_ONLY_V1"}};
  const accepted=await w.startAnalysis(input,opts);
@@ -685,6 +687,7 @@ test("new personal read-only graph dispatches distinct real repository tasks thr
  assert.equal(seen.at(-1).model,"qwen38");assert.deepEqual(seen.at(-1).dependencies.map(x=>x.relevant_files[0]),["a.js","b.js"]);
  assert.deepEqual(status.read_only_research.graph_results.map(x=>x.status),["RESULT","RESULT","RESULT"]);
  assert.equal(status.read_only_research.mission_complete,false);
+ if(reviewed){assert.equal(status.read_only_research.requested_result_complete,true,JSON.stringify(status.read_only_research));assert.equal(status.read_only_research.acceptance_review.complete,true);}else assert.notEqual(status.read_only_research.requested_result_complete,true);
  assert.equal(status.read_only_research.patch_applied,false);
  assert.equal(Object.keys(authority.loadDurable(accepted.run_id).manifest.workflow_input_refs).filter(k=>k.startsWith("graph_task_")).length,3);
  assert.equal((await w.startAnalysis(input,opts)).run_id,accepted.run_id);assert.equal(calls.length,3);
