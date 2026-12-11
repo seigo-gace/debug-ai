@@ -13,11 +13,13 @@ Current #41 / PR115へCursor HEAD 298118fd46b5d375e1aa3c3f191947835890810cを非
 Masterの今回の明示許可: Cursor主担当は利用可能なClaude Opus 5.5（High、既存契約範囲）、Composerをサブエージェントとして必ず実利用する。Composerをどの作業・何人・何回・どのタイミングで使用するかはCursor主担当の判断に全面委任する。固定分担・固定チェーン・別Provider・新規費用・自動PRレビューなし。Lord製品の物理モデル構成は変更しない。
 このブランチは監修の参照資料＋PR115の確認済み実コードからの隔離作業用。PR115/他CHATとの同一ファイル・Host/モデル競合を避ける。Cursorはserver-core README→LOAD_SCOPE→Manifest→Rule #16→Currentを適用し、通常のeditor/shell/testを使用する。CHAT専用#17/Notion/CHAT Host経路を必須にしない。既存Repoの中のowned branch/linked worktreeのみ。新規top-level sibling禁止、実path/common-dir/branch確認。PR115への非強制統合は所有者と最新HEADを照合した上で監修側に引き渡す。既存の安全性拒否・保護・Secret・権限・費用・本番承認を迂回しない。既存認証値は出力/commitしない。
 
-## 現行差分監査（基準 f7af06f）
+## 現行差分監査（f7af06fの監査＋d05bf90の再照合。製品Source基準43704ee、文書差分のみ）
 - C1/C2：work-graph.js L14–22/L160–228の型・依存・循環・調査集約を再利用。複合要求の個別受入ID、scope/実tokenを含む集約、Compiler L73–94の明示kind/phaseに基づくSkill選択の差分をR1/R2/R4/E12/E13で確認。
 - A1/C2：execution-manifest.js L82–123の既存参照とrun-observation-context.js L78–82のmaster/Skill観測を再利用。実送信の構成bindingをE08/E14で照合。
 - C3/C4：work-graph-execution.js L100–182の並列・復元を保持。workflow.js L1439–1464の未達結果/DONE境界と回復可能taskへの接続をE07/E08/E12/E14で是正。結果観測と成果依存の充足を区別。既存独立reviewを維持。
 - A2/E3/F2：能力資格→認可済み実入口→配備前受入→正式反映→最終readbackの成果依存。原22試験は変更しない。
+- B2/C3/C4/E3：personal-development-api.js L69–125、workflow.js L1457–1461/L1878、completion-gate.js L3–97、MCP server.mjs L209。診断/調査/候補の成果とmission completionが別。一般graphは候補観測・mission_complete=false、既存自動patch継続はHYPOTHESIS_APPROVED経路。適用要求に同一候補が到達する既存承認・適用・再試験・最終gateの経路を確認し不足を修正。固定3task候補deliveryは再計画後の契約との整合を検証。既存互換と認可は保持。
+- E03：scripts/real-debug-corpus.json v2026-12-05.1の旧L4/L5実課題、保存候補・原因oracle・独立holdout・旧未達記録をW2/E1/E2へ保持。旧6役全体をLordの7能力と等置しない。
 
 ## 直近の実行結果（過去基準の監修回収）
 - Current #41: https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7572817716 、 https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7573070640 、 https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7573155201 。最新PRのHEAD、6コミット/10変更ファイル（196c078→f6780c2、behind0）をGitHubで確認。
@@ -75,7 +77,7 @@ Masterの今回の明示許可: Cursor主担当は利用可能なClaude Opus 5.5
 | E00 | W4/P0 | A3,C2,D1 | 4物理モデル実binding、常駐/必要時 | 未受入 |
 | E01 | W2/W3 | C1,C4,E1,E2 | 原新規CLI実成果 | 未受入 |
 | E02 | W2 | C4,E1,E2 | 既存機能追加の正式合格を適用範囲内で保持 | 既存正式合格（適用範囲維持） |
-| E03 | W2 | C4,E1,E2 | 複数ファイルDebug、red/green/holdout/独立review | 未受入 |
+| E03 | W2 | C3,C4,E1,E2 | 旧L4/L5を含む複数ファイルDebug、red/green/原因oracle/holdout/修正差分、独立review | 未受入 |
 | E04 | W2/W3 | C1,C4,E1,E2 | 原API連携実装・実試験 | 未受入 |
 | E05 | W2/W3 | C1,C4,E1,E2 | 原責務分離・機能互換・実試験 | 未受入 |
 | E06 | W1b/W2/W3 | C2,D3,C4,E1,E2 | 公開技術の版/根拠/互換/ライセンス・実採用と実装 | 未受入 |

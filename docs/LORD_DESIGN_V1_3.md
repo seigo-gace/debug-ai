@@ -168,7 +168,7 @@ Command Moduleが原要求・論点・受入ID・根拠・期待成果・反証�
 
 外部調査の主経路はAsteraの既存署名付きCOLLECT_ONLY API。登録済み公開KB正式原文は単独採用可能、一般Webは条件別に独立した複数出典の一致で採用する。候補・採用ID・原文・版・取得時刻・矛盾・条件別不足・診断を既存Registry/要求台帳/checkpointへ結合。Researcherが意味比較・適用・結論、Reviewerが独立評価する。旧FINAL_VALID互換は維持しCOLLECT_ONLYを偽変換しない。停止/未設定/timeout/部分失敗時は不足分を既存の正当な取得経路で補完。認証・保護拒否は迂回せず、Astera本体は別所有者で必須依存化しない。必要な公開一次資料取得は既存許可host/API・GET・timeout/size・redirect再検証・private/loopback/link-local遮断・秘密除去・revision/hashを適用する。
 
-新規・変更は基準SHAの隔離snapshot/worktreeで仕様テスト、実候補、機能・回帰・独立holdoutを実行する。Debugは修正前再現と修正後合格を含む。実効果・構文・型・diff/hash・実試験結果は機械照合し、意味品質は独立評価する。失敗時は保存候補/実caller/実失敗を再利用して同一Runで必要修正。適用要求は既存承認経路で反映し、対象SHAと実試験を確認。候補のみの要求は候補契約で評価し、診断・設計・調査のみは変更を行わない。完成判定は要求種別ごとの成果・独立検証・適用条件で行い、自己申告、形式、CI、Tool exit、受付とは区別する。
+新規・変更は基準SHAの隔離snapshot/worktreeで仕様テスト、実候補、機能・回帰・独立holdoutを実行する。Debugは修正前再現と修正後合格を含む。実効果・構文・型・diff/hash・実試験結果は機械照合し、意味品質は独立評価する。失敗時は保存候補/実caller/実失敗を再利用して同一Runで必要修正。適用要求は既存承認経路で反映し、対象SHAと実試験を確認。候補のみの要求は候補契約で評価し、診断・設計・調査のみは変更を行わない。完成判定は要求種別ごとの成果・独立検証・適用条件で行い、自己申告、形式、CI、Tool exit、受付とは区別する。依頼が診断・調査・設計・計画・独立評価または隔離候補の提出のみなら、その要求成果が検証済みかを判定し、適用や本番反映を追加要求しない。コード変更の適用・実動作まで要求された場合は、同じ原要求・Run・確定候補hash・認可済み適用receipt・反映後revision・再試験・独立最終評価を既存Strict Completionへ結合する。一般開発Graphの候補検証結果を既存承認/適用経路へ渡す際は候補の再生成・別Runへの置換を必須としない。既存適用可否を確認し、不足する接続のみ実装する。候補成果の受入は適用権限やmission_completeを付与しない。旧DebugAIの実Debug課題・原因oracle・独立holdout・未達L4/L5はE03/R3/R5/R6/R7に適用可能な資産と残作業として保持する。旧6役/旧難易度段階の受入とLord全7能力の受入を混同しない。
 
 ## 7. 物理モデルと性能
 
@@ -187,7 +187,7 @@ Command Moduleが原要求・論点・受入ID・根拠・期待成果・反証�
 
 ## 8. 利用・データ契約・配備
 
-共通APIはGET /v1/develop/capabilities、POST /v1/develop/start、POST /v1/develop/lookup。startはrequest_id(UUID)、repo、request原文、optional role（capabilities.direct_roles）。許可Repoの基準revisionを確定し、受付をRun生成前に永続化してPLANNINGを速やかに返す。同一入力でlookupし、durable run_idまたは明示終端を取得。同一UUID異内容/role/revision衝突は409、同一入力再送は現行receipt。同一Runのstatus/inspect/resume/patch-candidate/verifyを使用。PLAN_ONLY/PLANNING_FAILED_OR_UNCERTAINは実行成功ではない。patch開発のcompleteは厳格なWorkflow COMPLETEと証拠で決定。モデル単独chat completions/models/healthと開発委任を分離する。
+共通APIはGET /v1/develop/capabilities、POST /v1/develop/start、POST /v1/develop/lookup。startはrequest_id(UUID)、repo、request原文、optional role（capabilities.direct_roles）。許可Repoの基準revisionを確定し、受付をRun生成前に永続化してPLANNINGを速やかに返す。同一入力でlookupし、durable run_idまたは明示終端を取得。同一UUID異内容/role/revision衝突は409、同一入力再送は現行receipt。同一Runのstatus/inspect/resume/patch-candidate/verifyを使用。PLAN_ONLY/PLANNING_FAILED_OR_UNCERTAINは実行成功ではない。patch適用開発のcompleteは厳格なWorkflow COMPLETEと証拠で決定。既存receiptのcomplete、execution_finished、followup_required、candidate_deliveryの互換と安全境界は保持する。その上で、利用者/controlling parentが要求された個別成果の検証済み状態、処理終了、未達、追加操作の必要性、認可待ち、適用済みmission completionを識別できる既存status/inspect/receipt契約を完成させる。既存の具体的状態と証拠から決定し、曖昧な状態の新規集約や自動別UUID再投入を行わない。既存固定3taskの候補delivery判定を再計画後のgraphへ用いる場合は、task数だけでなく現行graphの要求・有効候補・検証・独立レビューbindingを照合する。モデル単独chat completions/models/healthと開発委任を分離する。
 
 MCPは既存14 Tool（従来13＋debugai_develop）、stdio、bin/debugai.js/bin/debugai-mcp.mjs/mcp/server.mjsを使用。Cursor/VS Code Remote-SSHの既存MCP entryからdocker exec -iとnode /app/bin/debugai-mcp.mjs、認可済みprivate loopbackを指定し、他設定と認証を維持する。start/lookup/status/wait/inspect/resume/候補/検証/承認済みGitOpsで実成果を取得する。MCPはIDEのLLM provider置換とは別。
 
@@ -205,7 +205,7 @@ GPT/GitHubは既存server-coreのChat Host Request/ServerTerminal/Actions/receip
 | F | 既存JCV/Jev互換高速判断・生成高速化の品質付き実測と採用、追加学習・有料教師0 |
 | G | 正式採用したsource/image/model/設定の実機readback、安全・復帰。アプリ部分はF1後続 |
 
-本体完成は4/4責務、7/7能力、16/16現段階作業（全17 ID、F1後続）、22/22原試験、A〜G本体、相談、高速化、全既存利用入口、正式採用・実機検証の成立。証拠は対象・revision・契約・実モデル・効果・独立判定に対応させる。限定利用は当該能力の必要受入と認可が成立した範囲。能力の実モデル資格確認、認可済み隔離環境での入口試験、正式採用前の受入、正式反映後のreadbackを区別する。正式完成は全段階の成立後であり、入口試験や配備前試験に最終完成を前提とする循環を作らない。試験と正式利用は区別する。
+本体完成は4/4責務、7/7能力、16/16現段階作業（全17 ID、F1後続）、22/22原試験、A〜G本体、相談、高速化、全既存利用入口、正式採用・実機検証の成立。証拠は対象・revision・契約・実モデル・効果・独立判定に対応させる。限定利用は当該能力の必要受入と認可が成立した範囲。能力の実モデル資格確認、認可済み隔離環境での入口試験、正式採用前の受入、正式反映後のreadbackを区別する。正式完成は全段階の成立後であり、入口試験や配備前試験に最終完成を前提とする循環を作らない。試験と正式利用は区別する。受入証拠は対象Source SHA（製品コードと仕様改訂の区別）、課題/要求版、実Run/物理モデル・weight・設定、Host/Runtime・image、候補/適用/再試験receipt、独立評価を必要範囲で相関する。Source CI、隔離fixture、実モデル個別成果、認可済みHost反映、実Runtime受入、正式採用・本番利用を独立に判定し、未取得値はUNKNOWN、正式未達はNOT_ACCEPTEDと区別する。既存合格は消さず、変更影響と契約の一致により再利用可否を判断する。全体CIやドキュメントだけの改訂は実モデル証拠を新規に成立させない。これは既存Current/PR/Run/receiptの照合方法であり、新台帳・実行基盤・監視機構を要求しない。
 
 ## 10. 実装接点・再利用参照
 
