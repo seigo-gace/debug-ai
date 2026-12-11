@@ -66,3 +66,11 @@ test("graph correction reuses exact registered caller, failure and upstream evid
  const task={caller_evidence:[views[0]],upstream_evidence:[views[1],views[0]],failed_checks:[changed],field_directive:{instruction:"retain original scope"}};
  const p=make(task);assert.deepEqual(p.task.caller_evidence.registered_evidence_refs,["EVI_1"]);assert.deepEqual(p.task.upstream_evidence.registered_evidence_refs,["EVI_2","EVI_1"]);assert.deepEqual(p.task.failed_checks,[changed]);assert.deepEqual(p.task.field_directive,task.field_directive);assert.deepEqual(p.registered_evidence,views);
 });
+
+test("direct Tool Loop correction preserves upstream and failed check full records",()=>{
+ const {deduplicateRoleEvidence}=require("../control/role-prompt-evidence.js");
+ const record={schema:"debugai.evidence-record/v1",evidence_id:"EVI_1",payload:{kind:"planning_deliverable_model_output",value:"a".repeat(4000)}};
+ const task={evidence:[record],upstream_evidence:[record],failed_checks:[record]};
+ const out=JSON.parse(deduplicateRoleEvidence(JSON.stringify(task),["EVI_1"]).user);
+ assert.deepEqual(out.upstream_evidence,[record]);assert.deepEqual(out.failed_checks,[record]);
+});

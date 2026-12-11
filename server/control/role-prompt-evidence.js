@@ -1,6 +1,10 @@
 "use strict";
 const {contentHash}=require("../../orchestrator/durable-contracts.js");
-const GROUPS=Object.freeze(["evidence","localEvidence","scout_tool_evidence","research_tool_evidence","knownKnowledge","official","verification_evidence","caller_evidence","upstream_evidence","failed_checks"]);
+const GROUPS=Object.freeze(["evidence","localEvidence","scout_tool_evidence","research_tool_evidence","knownKnowledge","official","verification_evidence"]);
+// Correction evidence can be projected only within the structured Work Item
+// envelope, where its complete records are explicitly supplied alongside it.
+// Preserve the direct Tool Loop correction fields as full evidence arrays.
+const STRUCTURED_GROUPS=Object.freeze([...GROUPS,"caller_evidence","upstream_evidence","failed_checks"]);
 function projectRolePrompt({task,step,previousProgress,evidence,views,structuredTask=false,criteria=null}){
   // Only known internally assembled tasks use an evidence reference projection.
   // User-authored strings remain verbatim. The original task, records and
@@ -12,7 +16,7 @@ function projectRolePrompt({task,step,previousProgress,evidence,views,structured
   const known=new Map(),ambiguous=new Set();
   for(const v of views){if(!v||typeof v.evidence_id!=="string")continue;const digest=contentHash(v),id=v.evidence_id;if(known.has(id)&&known.get(id)!==digest)ambiguous.add(id);known.set(id,digest);}
   const refs=[];
-  const project=(target,prefix="")=>{for(const key of GROUPS){
+  const project=(target,prefix="")=>{for(const key of STRUCTURED_GROUPS){
     const group=target[key];if(!Array.isArray(group)||!group.length)continue;
     const ids=[];let exact=true;
     for(const v of group){if(!v||typeof v.evidence_id!=="string"||ambiguous.has(v.evidence_id)||known.get(v.evidence_id)!==contentHash(v)){exact=false;break;}ids.push(v.evidence_id);}
