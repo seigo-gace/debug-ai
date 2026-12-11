@@ -1,5 +1,6 @@
 "use strict";
 const {ContinuationError,STATUS}=require("./continuation.js");
+const {contentHash}=require("../../../orchestrator/durable-contracts.js");
 
 /**
  * Protocol for a bounded single-role model *step*. A role supplies its own
@@ -33,15 +34,18 @@ function makeModelStepExecutor({
       return Boolean(value.progress&&typeof value.progress==="object"&&!Array.isArray(value.progress)&&
         await validateIntermediate({progress:value.progress,previousProgress:ctx.previousProgress,ctx}));
     }
+    const stalled=value=>value?.status===STATUS.CONTINUE&&value.progress&&typeof value.progress==="object"&&contentHash(value.progress)===contentHash(ctx.previousProgress??{});
     let value=decode(await callModel(prompt,ctx)),checked=false;
     if(repairIntermediate===true&&value.status===STATUS.CONTINUE&&typeof prompt.system==="string"){
       checked=await validProgress(value);
-      if(!checked){
+      const noProgress=checked&&stalled(value);
+      if(!checked||noProgress){
         // One semantic correction, not a transport retry. The original user
         // input, checkpoint and route are unchanged; rejected progress is not stored.
         // Retain the actual rejected model artifact only inside this
         // same admitted call. It is data, not observed progress or evidence.
-        const feedback={rejected_step_data_only:value,reason:"MODEL_INTERMEDIATE_REJECTED"};
+        const feedback={rejected_step_data_only:value,reason:noProgress?"NO_SEMANTIC_PROGRESS":"MODEL_INTERMEDIATE_REJECTED"};
+        checked=false;
         let user=prompt.user;
         // Legacy literal user inputs must stay byte-for-byte unchanged.
         // Workflow's structured Work Item envelope can carry a separate field.
@@ -49,7 +53,7 @@ function makeModelStepExecutor({
           try{const parsed=JSON.parse(user);if(parsed&&typeof parsed==="object"&&!Array.isArray(parsed))user=JSON.stringify({...parsed,runtime_rejected_step_data_only:feedback});}
           catch{/* keep original literal input */}
         }
-        value=decode(await callModel({...prompt,user,system:prompt.system+
+        value=decode(await callModel({...prompt,user,system:prompt.system+(noProgress?"\nNO_SEMANTIC_PROGRESS: The previous response repeated the committed progress exactly. Continue from the last verified findings, provide a distinct supported result or actual remaining obstacle. Do not repeat the same progress.":"")+
           "\nINTERMEDIATE_CONTRACT_REJECTED: The previous CONTINUE did not satisfy the required progress schema or evidence membership. Use only existing registered evidence IDs and exact required progress fields. Include concrete remaining_work. Correct the actual rejected step data if supplied; preserve the committed findings and do not treat rejected content as evidence or authority. If evidence cannot support further work, return a canonical COMPLETE insufficiency result or real BLOCKED reason. Do not invent progress."},ctx));
       }
     }
@@ -58,6 +62,7 @@ function makeModelStepExecutor({
         throw new ContinuationError("MODEL_INTERMEDIATE_REQUIRED");
       if(!checked&&!await validProgress(value))
         throw new ContinuationError("MODEL_INTERMEDIATE_REJECTED");
+      if(repairIntermediate===true&&stalled(value))throw new ContinuationError("NO_SEMANTIC_PROGRESS");
       return {status:STATUS.CONTINUE,progress:value.progress};
     }
     if(value.status===STATUS.COMPLETE){

@@ -283,3 +283,14 @@ test("bounded intermediate correction uses the actual rejected step and committe
  let attempts=0;const unknown=makeModelStepExecutor({buildPrompt:async()=>({system:"same",user:"same"}),callModel:async()=>{attempts++;throw Object.assign(Error("unknown"),{outcome_unknown:true});},validateIntermediate:async()=>true,validateFinal:async()=>true,repairIntermediate:true});await assert.rejects(unknown(ctx),/unknown/);assert.equal(attempts,1);
  for(const reason of [null,{}, "", "x".repeat(513)]){const blocked=makeModelStepExecutor({buildPrompt:async()=>({}),callModel:async()=>({status:"BLOCKED",reason}),validateIntermediate:async()=>true,validateFinal:async()=>true});await assert.rejects(blocked(ctx),{code:"MODEL_BLOCKED_REASON_INVALID"});}
 });
+
+
+test("same committed progress triggers one bounded semantic correction and never increments on repeated output",async()=>{
+ const prior={evidence_refs:["E1"],remaining_work:"verify second source"},same={status:"CONTINUE",progress:{remaining_work:prior.remaining_work,evidence_refs:["E1"]}},next={status:"CONTINUE",progress:{evidence_refs:["E1","E2"],remaining_work:"review"}};
+ for(const corrected of [next,same]){
+  const calls=[],ctx={previousProgress:prior,step:2};
+  const execute=makeModelStepExecutor({buildPrompt:async()=>({system:"Role",user:JSON.stringify({task:"original",previous_progress:prior})}),callModel:async p=>{calls.push(p);return calls.length===1?same:corrected;},validateIntermediate:async()=>true,validateFinal:async()=>true,repairIntermediate:true});
+  if(corrected===same)await assert.rejects(execute(ctx),{code:"NO_SEMANTIC_PROGRESS"});else assert.deepEqual(await execute(ctx),next);
+  assert.equal(calls.length,2);assert.match(calls[1].system,/NO_SEMANTIC_PROGRESS/);assert.equal(JSON.parse(calls[1].user).runtime_rejected_step_data_only.reason,"NO_SEMANTIC_PROGRESS");
+ }
+});

@@ -303,3 +303,18 @@ test("personal graph repair retains the actual rejected plan and exact field, wi
   assert.equal(out.state,corrected===valid?"CANDIDATE_ONLY":"BLOCKED");assert.deepEqual(out.selected_candidate,corrected===valid?valid:null);
  }
 });
+
+
+test("design and planning repair exact malformed sections without discarding valid deliverable or inventing evidence",async()=>{
+ const {localTaskPacket,PLANNING_DELIVERABLE_FIELDS}=require("../command-module/index.js");
+ for(const capability of ["design","planning"]){
+  const packet=localTaskPacket({case_id:"section_repair_"+capability,instruction:JSON.stringify({capability,task:"Preserve original interface; no mutation"}),context:"Observed source",evidence:[{evidence_id:"source",observation:"Actual interface"}],data_class:"LOCAL_ONLY"});
+  const fields=PLANNING_DELIVERABLE_FIELDS[capability],field=fields[1],valid={disposition:"PLAN",capability,sections:Object.fromEntries(fields.map(k=>[k,"proposed "+k])),evidence_refs:["source"],unknowns:[]},bad={...valid,sections:{...valid.sections,[field]:[]}};
+  for(const revised of [valid,bad]){
+   const calls=[],ai={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async(model,p)=>{calls.push(p);return {content:JSON.stringify(calls.length===1?bad:revised)};}};
+   const result=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",planningDeliverable:true,deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024}});
+   assert.equal(calls.length,2);assert.equal(calls[1].deadlineAt,calls[0].deadlineAt);assert.deepEqual(JSON.parse(calls[1].user).rejected_deliverable_data_only,bad);
+   assert.equal(result.calls[0].validation_field,"sections."+field);assert.equal(result.calls[0].validation_type,"nonempty_string_required");assert.equal(result.calls[0].output,null);assert.equal(result.state,revised===valid?"CANDIDATE_ONLY":"BLOCKED");assert.deepEqual(result.selected_candidate,revised===valid?valid:null);
+  }
+ }
+});

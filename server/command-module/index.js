@@ -37,8 +37,15 @@ function validatePlanningDeliverable(content,packet,capability){
   let value;try{value=JSON.parse(content);}catch{fail("PERSONAL_PLANNING_DELIVERABLE_JSON_INVALID");}
   exact(value,["disposition","capability","sections","evidence_refs","unknowns"],"PERSONAL_PLANNING_DELIVERABLE_SCHEMA_INVALID");
   if(value.capability!==capability||!DISPOSITIONS.has(value.disposition))fail("PERSONAL_PLANNING_DELIVERABLE_CAPABILITY_INVALID");
-  exact(value.sections,fields,"PERSONAL_PLANNING_DELIVERABLE_SECTIONS_INVALID");
-  for(const field of fields)str(value.sections[field],"PERSONAL_PLANNING_DELIVERABLE_SECTION_INVALID");
+  // Identify structural defects without echoing model text. Do not repair
+  // invalid capability, evidence IDs or authorization by weakening validation.
+  const sectionError=(code,field,type)=>{throw Object.assign(Error(code),{code,validation_field:field,validation_type:type});};
+  if(!value.sections||typeof value.sections!=="object"||Array.isArray(value.sections))sectionError("PERSONAL_PLANNING_DELIVERABLE_SECTIONS_INVALID","sections","object_required");
+  for(const field of fields){
+    if(!Object.hasOwn(value.sections,field))sectionError("PERSONAL_PLANNING_DELIVERABLE_SECTIONS_INVALID","sections."+field,"missing_field");
+    if(typeof value.sections[field]!=="string"||!value.sections[field].trim())sectionError("PERSONAL_PLANNING_DELIVERABLE_SECTION_INVALID","sections."+field,"nonempty_string_required");
+  }
+  if(Object.keys(value.sections).length!==fields.length)sectionError("PERSONAL_PLANNING_DELIVERABLE_SECTIONS_INVALID","sections","unexpected_field");
   refs(value.evidence_refs,new Set(packet.evidence.map(e=>e.evidence_id)),"COMMAND_UNREGISTERED_EVIDENCE");
   strings(value.unknowns,"COMMAND_UNKNOWNS_INVALID",{nonempty:value.disposition!=="PLAN",unique:true});
   if(value.disposition==="PLAN"&&value.unknowns.length)fail("PERSONAL_PLANNING_DELIVERABLE_UNRESOLVED");
@@ -299,9 +306,9 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
         // ID was validated. Preserve that actual draft privately for one
         // bounded correction, not as a successful candidate.
         let deliverableDiagnostic={};
-        if(planningDeliverable&&error?.code==="PERSONAL_PLANNING_DELIVERABLE_UNRESOLVED"&&typeof response?.content==="string"){
+        if(planningDeliverable&&["PERSONAL_PLANNING_DELIVERABLE_UNRESOLVED","PERSONAL_PLANNING_DELIVERABLE_SECTIONS_INVALID","PERSONAL_PLANNING_DELIVERABLE_SECTION_INVALID"].includes(error?.code)&&typeof response?.content==="string"){
           rejectedDeliverable=JSON.parse(response.content);
-          deliverableDiagnostic={rejected_deliverable_digest:contentHash(rejectedDeliverable),unresolved_requirement_count:rejectedDeliverable.unknowns.length};
+          deliverableDiagnostic={rejected_deliverable_digest:contentHash(rejectedDeliverable),...(Array.isArray(rejectedDeliverable.unknowns)?{unresolved_requirement_count:rejectedDeliverable.unknowns.length}:{}),...(error.validation_field&&error.validation_type?{validation_field:error.validation_field,validation_type:error.validation_type}:{})};
         }
         let graphDiagnostic={};
         if(personalPlan&&!planningSelection&&!planningDeliverable&&/^PERSONAL_WORK_(GRAPH|TASK|DEPENDENCY)_/.test(error?.code||"")&&typeof response?.content==="string"){
@@ -331,6 +338,9 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
     const failed=calls.at(-1);
     if(!student&&planningDeliverable&&mode==="QWEN_ONLY"&&failed?.error_code==="PERSONAL_PLANNING_DELIVERABLE_UNRESOLVED"&&rejectedDeliverable!==null){
       student=await invoke(localPlanner,null,"The actual previous deliverable has valid sections and registered evidence IDs, but PLAN conflicts with its unresolved prerequisites. Preserve the valid sections and original scope. Reconsider only the stated unresolved requirements against the supplied evidence. Return PLAN only if every material prerequisite is genuinely resolved with cited evidence; otherwise return NEEDS_EVIDENCE with the original unresolved facts and the valid proposed sections. Do not delete an unknown simply to pass validation. This is not independent approval or execution.");
+    }
+    if(!student&&planningDeliverable&&mode==="QWEN_ONLY"&&calls.length===1&&["PERSONAL_PLANNING_DELIVERABLE_SECTIONS_INVALID","PERSONAL_PLANNING_DELIVERABLE_SECTION_INVALID"].includes(failed?.error_code)&&failed.validation_field&&rejectedDeliverable!==null){
+      student=await invoke(localPlanner,null,"The actual deliverable failed the structural validator at "+failed.validation_field+" ("+failed.validation_type+"). Correct that precise section defect using the complete original request and admitted observations. Preserve valid sections and unresolved material requirements; the rejected draft is model data, not evidence. Return the complete deliverable, not a plan or execution claim. All original evidence and completion checks still apply.");
     }
     if(!student&&planningSelection&&["QWEN_ONLY","AUTO"].includes(mode)&&failed?.error_code==="PERSONAL_PLANNING_SELECTION_INVALID"&&failed.validation_field&&failed.validation_field!=="instruction"){
       const dispositionRepair=failed.validation_type==="blocked_prerequisite_required"||failed.validation_type==="plan_has_unresolved_prerequisite"||failed.validation_type==="blocked_has_executable_work"?" Select exactly one consistent case: PLAN + unknowns=[] when the selected read-only acquisition can proceed (research_requests may be nonempty); NEEDS_EVIDENCE + a nonempty array of concrete actual unresolved prerequisites (retain executable research_requests that can resolve them); ABSTAIN + concrete unavailable prerequisites + research_requests=[]. Do not invent a prerequisite. If the only missing facts are obtainable by existing read-only acquisition, describe that acquisition and preserve all necessary requests. A selected plan is not a completed deliverable.":"";

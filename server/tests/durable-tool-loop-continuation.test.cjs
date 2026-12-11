@@ -144,3 +144,20 @@ test("personal reviewer continues across three-round and eight-call windows with
  assert.ok(result);assert.equal(boundaries,1);assert.equal(executed,11);assert.equal(result.tool_loop.total_calls,11);assert.equal(result.tool_loop.observations.length,4);assert.equal(result.validated_output.verdict,"FAIL");assert.equal(result.tool_loop.tool_evidence_ids.length,11);
  }finally{f.cleanup();}
 });
+
+
+test("original task remains the skill eligibility input through tool observations and resumed turns",async()=>{
+ const f=fixture();try{
+  const {compileInvocation}=require("../control/invocation-compiler.js");
+  const base=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const original="Inspect Python compatibility and a.js before reviewing",seen=[];
+  const aiCore={call:async(role,p)=>{
+   seen.push(p);const compiled=compileInvocation(role,{task:p.user,skillTask:p.skillTask,extraSystem:p.system,selectedSkillIds:p.selectedSkillIds});
+   assert.ok(compiled.selected_skill_ids.includes("python-edge-semantics"));
+   if(seen.length===1)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"},reason:"inspect source"}]})};
+   return {content:JSON.stringify({verdict:"INSUFFICIENT_EVIDENCE",decision:"INSUFFICIENT_EVIDENCE",claims:[]})};
+  }};
+  const out=await runRoleWithReadOnlyTools({aiCore,role:"local_reviewer",system:"REVIEW_PHASE=READ_ONLY_DELIVERABLE\nInspect",user:original,toolRuntime:base,maxToolRounds:2,maxToolCalls:4});
+  assert.equal(seen.length,2);assert.ok(seen.every(p=>p.skillTask===original));assert.deepEqual(seen[0].selectedSkillIds,seen[1].selectedSkillIds);assert.equal(out.tool_loop.total_calls,1);
+ }finally{f.cleanup();}
+});
