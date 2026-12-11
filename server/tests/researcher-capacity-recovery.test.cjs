@@ -724,3 +724,48 @@ test("section consistency cannot erase earlier unresolved findings or their evid
  for(let i=0;i<4;i++)current=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(current.progress))});
  await assert.rejects(invoke(prompt,{previousProgress:current.progress}),/RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID/);
 });
+
+
+test("settled single-item response oversize narrows the original requirement into authenticated source ranges and resumes",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture();
+ const {beginResearcherSourceCoverageRepair,beginResearcherSectionAssessment}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const saved=beginResearcherSourceCoverageRepair(prompt,ids,supported("guide",[a.evidence_id],[c.evidence_id]));
+ const initial=beginResearcherSectionAssessment(prompt,ids,supported("prior",[a.evidence_id,b.evidence_id],[c.evidence_id]),saved);
+ const seen=[];let fullCalls=0;
+ const fn=async p=>{
+  const x=JSON.parse(p.user);
+  assert.equal(x.section_requirement.id,"req-0");
+  assert.equal(x.original_requirement.task,x.section_requirement.text);
+  if(!x.section_scope){fullCalls++;throw Object.assign(Error("oversize"),{code:"COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE",meta:{field:"researcher.answer",actual:2700,maxLength:2400}});}
+  const q=x.section_scope;seen.push(q);
+  const source=x.verified_primary_sources[0];
+  if(source){
+   const original=[a,b,c].find(s=>s.evidence_id===source.evidence_id).data.excerpt;
+   assert.equal(source.excerpt,original.slice(q.start,q.end));
+  }
+  return{status:"COMPLETE",result:{...result("No material conclusion for range "+q.identity+":"+q.start),
+   requirement_item_coverage:[{item_id:"req-0",disposition:"page_local_absence",evidence_refs:[],reason:"This supplied range does not address the item"}]}};
+ };
+ const invoke=baseResearcherContinuationInvoke(fn,ids);
+ let next=await invoke(prompt,{previousProgress:initial});
+ assert.equal(next.progress.research_recovery.section_assembly.section_split.cursor,0);
+ const bad=structuredClone(next.progress);bad.research_recovery.section_assembly.section_split.offset=1;
+ await assert.rejects(invoke(prompt,{previousProgress:bad}),/RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID/);
+ for(let n=0;!next.progress.research_recovery.section_assembly.sections.length;n++){
+  assert.ok(n<30);
+  next=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(next.progress))});
+ }
+ assert.equal(fullCalls,1);
+ assert.ok(seen.length>1);
+ const grouped=new Map();
+ for(const q of seen){if(!grouped.has(q.identity))grouped.set(q.identity,[]);grouped.get(q.identity).push(q);}
+ for(const ranges of grouped.values()){
+  assert.equal(ranges[0].start,0);
+  assert.equal(ranges.at(-1).end,ranges[0].total);
+  for(let i=1;i<ranges.length;i++)assert.equal(ranges[i-1].end,ranges[i].start);
+ }
+ const completed=next.progress.research_recovery.section_assembly.sections[0];
+ assert.equal(completed.item_id,"req-0");
+ assert.ok(completed.split_binding);
+ assert.ok(completed.parts.every(p=>p.range.complete&&p.coverage.disposition==="page_local_absence"));
+});

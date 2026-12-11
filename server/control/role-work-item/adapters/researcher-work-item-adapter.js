@@ -280,6 +280,13 @@ function researcherWorkItemUser({scope,ids,requirement,data,policy}){
 }
 const INITIAL_PAGE=5200;
 const unique=xs=>[...new Map(xs.map(x=>[hash(x),x])).values()];
+// Shared exact-range boundary used by ordinary evidence paging and a
+// requirement-local fallback. Never split a UTF-16 surrogate pair.
+function recoveryRangeEnd(raw,offset,size){
+  let end=Math.min(raw.length,offset+size);
+  if(end<raw.length&&/[\uD800-\uDBFF]/.test(raw[end-1])&&/[\uDC00-\uDFFF]/.test(raw[end]))end=end>offset+1?end-1:end+1;
+  return end;
+}
 function sectionMaterial(state,ledger,ids){
   return unique([...state.findings,...state.pending,...(state.fold?.carry?[state.fold.carry]:[]),
     ...(state.fold?.pending??[]),...(state.source_repair?.pending??[]),
@@ -505,19 +512,54 @@ function makeResearcherContinuationInvoke(callModel,ids){
         !p.evidence_refs.some(id=>p.rejected_source_refs.includes(id))&&
         (!fixed||(p.evidence_refs.every(id=>fixed.evidence_refs.includes(id))&&p.rejected_source_refs.every(id=>fixed.rejected_source_refs.includes(id))))&&
         (!base?.bound_version||!p.bound_version||base.bound_version===p.bound_version);
+      // Reuse the admitted source and saved finding inventory. A split is
+      // a cursor over the same material, never a new retrieval or task ID.
+      function sectionInputs(item){
+        const relevant=new Set([...item.supporting_evidence_refs,...item.contradictions.flatMap(c=>c.evidence_refs??[])]);
+        const targeted=scope.primarySources.filter(s=>!relevant.size||relevant.has(s.evidence_id)||
+          !ledger.items.some(i=>i.supporting_evidence_refs.includes(s.evidence_id))||fixed?.rejected_source_refs.includes(s.evidence_id))
+          .map(s=>({...sourceIdentity(s),excerpt:s.excerpt}));
+        const localMaterial=material.filter(p=>!relevant.size||p.evidence_refs.some(id=>relevant.has(id)));
+        const units=[
+          ...targeted.map(s=>({kind:"source",identity:s.evidence_id,value:s,text:s.excerpt,refs:[s.evidence_id]})),
+          ...localMaterial.map(p=>({kind:"finding",identity:hash(p),value:p,text:p.answer,refs:[...p.evidence_refs,...p.rejected_source_refs]}))
+        ].filter(u=>typeof u.text==="string"&&u.text.length);
+        return {targeted,localMaterial,units,binding:hash({item_id:item.id,units})};
+      }
+      const windowPart=(item,range)=>{
+        const input=sectionInputs(item),unit=input.units[range?.unit];
+        if(!unit||range.binding!==input.binding||!Number.isSafeInteger(range.start)||
+           !Number.isSafeInteger(range.end)||range.start<0||range.end<=range.start||range.end>unit.text.length||
+           typeof range.complete!=="boolean"||
+           recoveryRangeEnd(unit.text,range.start,range.end-range.start)!==range.end)
+          throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
+        return {unit,text:unit.text.slice(range.start,range.end)};
+      };
+      function sectionCursor(item,parts){
+        const input=sectionInputs(item);let cursor=0,offset=0;
+        for(const record of parts){
+          if(!record.range?.complete)continue;
+          const range=record.range,{unit}=windowPart(item,range);
+          if(range.unit!==cursor||range.start!==offset)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
+          offset=range.end;if(offset===unit.text.length){cursor++;offset=0;}
+        }
+        return {cursor,offset,total:input.units.length,binding:input.binding};
+      }
       const exactQuote=(refs,quote)=>scope.primarySources.some(s=>refs.includes(s.evidence_id)&&typeof s.excerpt==="string"&&s.excerpt.includes(quote))||
         scope.units.some(u=>{const r=u.value?.result??u.value;return refs.includes(r?.evidence_id)&&typeof r.data?.content==="string"&&r.data.content.includes(quote);});
       const checkPart=(item,record)=>{
-        if(!record||record.item_id!==item.id||record.digest!==hash({item_id:record.item_id,result:record.result,coverage:record.coverage}))
+        if(!record||record.item_id!==item.id||record.digest!==hash({item_id:record.item_id,result:record.result,coverage:record.coverage,
+          ...(record.range?{range:record.range}:{})}))
           throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
         const p=canonical(record.result,ids),row=record.coverage;
         if(!partitionValid(p)||!p.answer.trim()||p.answer.length>answerLimit||!row||row.item_id!==item.id||
-          !["supported","contradiction","unresolved","rejected","directive"].includes(row.disposition)||
+          !["supported","contradiction","unresolved","rejected","directive",...(record.range?["page_local_absence"]:[])].includes(row.disposition)||
           typeof row.reason!=="string"||!row.reason.trim()||!Array.isArray(row.evidence_refs)||
           new Set(row.evidence_refs).size!==row.evidence_refs.length||
           row.evidence_refs.some(id=>!p.evidence_refs.includes(id)&&!p.rejected_source_refs.includes(id))||
           (["supported","contradiction"].includes(row.disposition)&&(!row.evidence_refs.length||row.evidence_refs.some(id=>!p.evidence_refs.includes(id))))||
           (row.disposition==="directive"&&row.evidence_refs.length)||
+          (row.disposition==="page_local_absence"&&(row.evidence_refs.length||p.evidence_refs.length||p.rejected_source_refs.length||p.research_status!=="INSUFFICIENT_EVIDENCE"))||
           (row.disposition==="supported"&&p.research_status!=="SUPPORTED")||
           (row.disposition==="contradiction"&&p.research_status!=="CONTRADICTORY_EVIDENCE")||
           (["unresolved","rejected"].includes(row.disposition)&&p.research_status==="SUPPORTED")||
@@ -528,14 +570,22 @@ function makeResearcherContinuationInvoke(callModel,ids){
           if(typeof q!=="string"||!q.trim()||!exactQuote(p.evidence_refs,q))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_INVALID");
         }
         if(/^Source quote line:/m.test(p.answer))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_INVALID");
-        return {item_id:item.id,result:p,coverage:row,digest:record.digest};
+        if(record.range){
+          const {unit,text}=windowPart(item,record.range);
+          if([...p.evidence_refs,...p.rejected_source_refs,...row.evidence_refs].some(id=>!unit.refs.includes(id))||
+             (row.quote!==undefined&&!text.includes(row.quote)))
+            throw new ContinuationError("RESEARCH_RECOVERY_SECTION_INVALID");
+          for(const m of p.answer.matchAll(/^Source quote: ("(?:[^"\\]|\\.)*")\s*$/gm))
+            if(!text.includes(JSON.parse(m[1])))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_INVALID");
+        }
+        return {item_id:item.id,result:p,coverage:row,...(record.range?{range:record.range}:{}),digest:record.digest};
       };
-      const normalized=p=>p.result.answer.trim().replace(/\s+/g," ");
-      const makeRecord=(item,raw)=>{
+      const normalized=p=>p.result.answer.trim().replace(/\s+/g," ")+(p.coverage.disposition==="page_local_absence"&&p.range?"@"+hash(p.range):"");
+      const makeRecord=(item,raw,range=null)=>{
         const {result,coverage}=stripRequirementCoverage(raw);
         if(!coverage||coverage.length!==1||coverage[0].item_id!==item.id)
           throw new ContinuationError("RESEARCH_RECOVERY_SECTION_INVALID");
-        const record={item_id:item.id,result:canonical(result,ids),coverage:coverage[0]};
+        const record={item_id:item.id,result:canonical(result,ids),coverage:coverage[0],...(range?{range}:{})};
         return checkPart(item,{...record,digest:hash(record)});
       };
       const sections=stored.map((entry,index)=>{
@@ -544,38 +594,90 @@ function makeResearcherContinuationInvoke(callModel,ids){
           throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
         const parts=entry.parts.map(r=>checkPart(item,r));
         if(new Set(parts.map(normalized)).size!==parts.length)throw new ContinuationError("NO_SEMANTIC_PROGRESS");
-        return {item_id:item.id,parts};
+        if(parts.some(r=>r.range)){
+          const proof=sectionCursor(item,parts);
+          if(proof.cursor!==proof.total||proof.offset!==0||entry.split_binding!==proof.binding)
+            throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
+        }else if(entry.split_binding!==undefined)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
+        return {item_id:item.id,parts,...(entry.split_binding?{split_binding:entry.split_binding}:{})};
       });
       const current=ledger.items[sections.length];
-      if(!current&&active.length)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
+      if(!current&&(active.length||assembly.section_split!==undefined))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
       const prior=current?active.map(r=>checkPart(current,r)):[];
       if(new Set(prior.map(normalized)).size!==prior.length)throw new ContinuationError("NO_SEMANTIC_PROGRESS");
       if(current){
         // Send only the current requirement. Other completed sections are
         // identified by immutable IDs and dispositions, not their full text.
-        const relevant=new Set([...current.supporting_evidence_refs,...current.contradictions.flatMap(c=>c.evidence_refs??[])]);
-        const targeted=scope.primarySources.filter(s=>!relevant.size||relevant.has(s.evidence_id)||
-          !ledger.items.some(i=>i.supporting_evidence_refs.includes(s.evidence_id))||fixed?.rejected_source_refs.includes(s.evidence_id))
-          .map(s=>({...sourceIdentity(s),excerpt:s.excerpt}));
-        const localMaterial=material.filter(p=>!relevant.size||p.evidence_refs.some(id=>relevant.has(id)));
-        const previous=prior.map(p=>({digest:p.digest,coverage:p.coverage,version:p.result.bound_version,evidence_refs:p.result.evidence_refs,rejected_source_refs:p.result.rejected_source_refs}));
-        const response=await invoke({section_requirement:{id:current.id,text:current.text},original_task_context:scope.requirement.task,requirement_items:[current],
-          saved_findings:localMaterial,
-          ...(base?{previous_candidate_data_only:base.answer.length<=answerLimit?base.answer:null,
-            previous_candidate_digest:hash(base),previous_source_partition:dispositionMap(base)}:{}),
-          verified_primary_sources:targeted,source_inventory:sourceIndex.map(({evidence_id,source_ref,version,document_kind})=>({evidence_id,source_ref,version,document_kind})),
-          completed_section_ids:sections.map(s=>s.item_id),completed_section_parts:previous},
-          "RESEARCH_SECTION_ASSESSMENT: Assess ONLY section_requirement from the original task against actual evidence. Return one bounded canonical finding and exactly one requirement_item_coverage row for its ID. A COMPLETE is the decision for THIS requirement only; if more material findings remain for this item, CONTINUE with a new bounded completed_result, never repeat earlier completed_section_parts. Preserve exact version, source attribution, limitations, contradictions and uncertainty. For a directive record why it is a constraint; do not invent evidence. Cite actual admitted IDs and exact quotes; do not claim whole-task success. The machine assembles the separately assessed sections. No whole-answer regeneration.",
-          undefined,{task:current.text},{ledgerCall:true,itemIds:[current.id],synthesis:true,splitOnOversize:true});
+        const input=sectionInputs(current),{targeted,localMaterial,units}=input;
+        const previous=prior.map(p=>({digest:p.digest,coverage:p.coverage,version:p.result.bound_version,evidence_refs:p.result.evidence_refs,rejected_source_refs:p.result.rejected_source_refs,...(p.range?{range:p.range}:{})}));
+        const split=assembly.section_split;
+        let range=null,window=null,windowText=null;
+        const cursor=sectionCursor(current,prior);
+        if(split!==undefined){
+          if(split.item_id!==current.id||split.binding!==input.binding||
+            split.cursor!==cursor.cursor||split.offset!==cursor.offset||
+            !Number.isSafeInteger(split.page_chars)||split.page_chars<1||split.page_chars>INITIAL_PAGE||
+            !units[split.cursor])throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
+          window=units[split.cursor];
+          const end=recoveryRangeEnd(window.text,split.offset,split.page_chars);
+          range={binding:input.binding,unit:split.cursor,start:split.offset,end,complete:false};
+          windowText=window.text.slice(range.start,range.end);
+        }else if(prior.some(p=>p.range))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
+        const sectionPolicy="RESEARCH_SECTION_ASSESSMENT: Assess ONLY section_requirement from the original task against actual evidence. Return one bounded canonical finding and exactly one requirement_item_coverage row for its ID. A COMPLETE is the decision for THIS requirement only; if more material findings remain for this item, CONTINUE with a new bounded completed_result, never repeat earlier completed_section_parts. Preserve exact version, source attribution, limitations, contradictions and uncertainty. For a directive record why it is a constraint; do not invent evidence. Cite actual admitted IDs and exact quotes; do not claim whole-task success. The machine assembles the separately assessed sections. No whole-answer regeneration.";
+        const unresolvedRecord=(message,range=null)=>makeRecord(current,{
+          research_status:"INSUFFICIENT_EVIDENCE",answer:message,evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null,
+          requirement_item_coverage:[{item_id:current.id,disposition:"unresolved",evidence_refs:[],reason:message}]
+        },range);
+        let response,record;
+        try{
+          response=await invoke({section_requirement:{id:current.id,text:current.text},original_task_context:scope.requirement.task,requirement_items:[current],
+            saved_findings:split?(window.kind==="finding"?[{...window.value,answer:windowText}]:[]):localMaterial,
+            ...(base?{previous_candidate_data_only:!split&&base.answer.length<=answerLimit?base.answer:null,
+              previous_candidate_digest:hash(base),previous_source_partition:dispositionMap(base)}:{}),
+            verified_primary_sources:split?(window.kind==="source"?[{...window.value,excerpt:windowText,excerpt_range:{start:range.start,end:range.end,total:window.text.length}}]:[]):targeted,
+            ...(split?{section_scope:{kind:window.kind,identity:window.identity,start:range.start,end:range.end,total:window.text.length}}:{}),
+            source_inventory:sourceIndex.map(({evidence_id,source_ref,version,document_kind})=>({evidence_id,source_ref,version,document_kind})),
+            completed_section_ids:sections.map(s=>s.item_id),completed_section_parts:previous},
+            sectionPolicy+(split?" RESEARCH_SECTION_LOCAL_RANGE: Assess only the supplied range of the same original requirement. COMPLETE means this range only. If the range does not address the requirement, use page_local_absence, INSUFFICIENT_EVIDENCE, and no cited or rejected IDs; this is not a whole-item negation. Use only this range's evidence and exact quotes. Do not reject an entire source based on one excerpt or claim global support. Preserve materially unresolved conditions separately.":""),
+            undefined,{task:current.text},{ledgerCall:true,itemIds:[current.id],synthesis:true,splitOnOversize:true});
+        }catch(e){
+          if(!settledOversize(e))throw e;
+          if(!split&&units.length){
+            // A single item exceeded the settled per-response bound. Reduce
+            // its evidence scope, keeping the item and all prior receipts.
+            const largest=Math.max(...units.map(u=>u.text.length));
+            const size=Math.min(INITIAL_PAGE,Math.max(1,Math.floor(largest/2)));
+            if(units.length>1||largest>1)
+              return progress({...state,section_assembly:{...assembly,section_split:{item_id:current.id,binding:input.binding,cursor:0,offset:0,page_chars:size}}},"Assess smaller authenticated ranges of the same requirement");
+          }
+          if(split&&windowText.length>256&&split.page_chars>256){
+            return progress({...state,section_assembly:{...assembly,section_split:{...split,page_chars:Math.max(256,Math.floor(Math.min(split.page_chars,windowText.length)/2))}}},"Reduce the settled oversized requirement range");
+          }
+          // The remaining unit cannot be usefully divided. Do not retry an
+          // unchanged scope or fabricate a successful semantic disposition.
+          const message="Unresolved requirement "+current.id+(range?" range "+range.unit+":"+range.start+"-"+range.end:"")+": settled response bound exceeded";
+          if(range)range={...range,complete:true};
+          record=unresolvedRecord(message,range);
+          response={status:"COMPLETE"};
+        }
         if(response?.status==="BLOCKED")return response;
-        const raw=roleResultSlot(response);if(!raw)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_INVALID");
-        const record=makeRecord(current,raw);
+        if(!record){
+          const raw=roleResultSlot(response);if(!raw)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_INVALID");
+          if(range)range={...range,complete:response.status==="COMPLETE"};
+          record=makeRecord(current,raw,range);
+        }
         if(prior.some(p=>normalized(p)===normalized(record)))throw new ContinuationError("NO_SEMANTIC_PROGRESS");
-        // A requirement may have more than one bounded finding, but no
-        // unbounded loop of restatements. Every continuation has a receipt.
-        if(prior.length>=Math.max(1,ids.length+ledger.items.length))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_PROGRESS_EXHAUSTED");
+        const sameRange=p=>!range?!p.range:p.range?.unit===range.unit&&p.range.start===range.start&&p.range.end===range.end;
+        if(prior.filter(sameRange).length>=Math.max(1,ids.length+ledger.items.length))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_PROGRESS_EXHAUSTED");
         const parts=[...prior,record];
-        const next=response.status==="CONTINUE"?{...assembly,sections,pending:parts}:
+        let next;
+        if(split){
+          const after=sectionCursor(current,parts);
+          if(after.cursor===after.total){
+            const {section_split:unused,...rest}=assembly;
+            next={...rest,sections:[...sections,{item_id:current.id,parts,split_binding:input.binding}],pending:[]};
+          }else next={...assembly,sections,pending:parts,section_split:{...split,cursor:after.cursor,offset:after.offset}};
+        }else next=response.status==="CONTINUE"?{...assembly,sections,pending:parts}:
           response.status==="COMPLETE"?{...assembly,sections:[...sections,{item_id:current.id,parts}],pending:[]}:null;
         if(!next)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_INVALID");
         return progress({...state,section_assembly:next},"Continue bounded requirement assessment");
@@ -606,7 +708,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
         verified_primary_sources:comparisonSources,source_inventory:sourceIndex.map(({evidence_id,source_ref,version,document_kind})=>({evidence_id,source_ref,version,document_kind})),
         requirement_items:ledger.items.map(({id,text})=>({id,text})),...(fixed?{required_source_partition:dispositionMap(fixed)}:{}),
         unaccounted_primary_sources:sourceIndex.filter(s=>!cited.includes(s.evidence_id)&&!rejected.includes(s.evidence_id))},
-        "RESEARCH_SECTION_CONSISTENCY: Decide only the cross-requirement compatibility, unresolved contradictions, remaining source dispositions and overall research_status from the separately assessed section decisions. Return COMPLETE with a brief consistency rationale (not the section prose), exact cited/rejected partition, version, and one requirement_item_coverage row per original item. Do not regenerate, quote or summarize each full section. Compare the supplied actual section findings with the admitted primary excerpts, including differences between versions and conditions. Preserve all earlier part evidence, contradictions, and unresolved or rejected judgments, not only the last part. Do not change an established section disposition or omit material unknowns. If the semantic comparison needs evidence not supplied, report insufficient evidence, never manufacture support. The runtime assembles the original section text after this decision.",
+        "RESEARCH_SECTION_CONSISTENCY: Decide only the cross-requirement compatibility, unresolved contradictions, remaining source dispositions and overall research_status from the separately assessed section decisions. Return COMPLETE with a brief consistency rationale (not the section prose), exact cited/rejected partition, version, and one requirement_item_coverage row per original item. Do not regenerate, quote or summarize each full section. Compare the supplied actual section findings with the admitted primary excerpts, including differences between versions and conditions. Preserve all earlier part evidence, contradictions, and unresolved or rejected judgments, not only the last part. A page_local_absence is a local range observation, never whole-item negation; if no range supports an item, the item remains unresolved. Do not change an established section disposition or omit material unknowns. If the semantic comparison needs evidence not supplied, report insufficient evidence, never manufacture support. The runtime assembles the original section text after this decision.",
         undefined,scope.requirement,{ledgerCall:true,synthesis:true,splitOnOversize:true});
       if(response?.status==="BLOCKED")return response;
       if(response?.status!=="COMPLETE")throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
@@ -628,7 +730,9 @@ function makeResearcherContinuationInvoke(callModel,ids){
         // reassess it against evidence; absent such a proof, keep it open.
         const expectedDisposition=earlierDispositions.has("contradiction")?"contradiction":
           earlierDispositions.has("unresolved")?"unresolved":
-          earlierDispositions.has("rejected")?"rejected":last.coverage.disposition;
+          earlierDispositions.has("rejected")?"rejected":
+          earlierDispositions.has("supported")?"supported":
+          earlierDispositions.has("directive")?"directive":"unresolved";
         if(!row||row.disposition!==expectedDisposition||!Array.isArray(row.evidence_refs)||
           row.evidence_refs.some(id=>!decision.evidence_refs.includes(id)&&!decision.rejected_source_refs.includes(id))||
           [...allPartRefs].some(id=>!row.evidence_refs.includes(id))||
@@ -859,8 +963,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
         while(cursor<scope.units.length&&left>0){
           const u=scope.units[cursor],raw=stableStringify(u.value);
           if(offset>=raw.length)throw new ContinuationError("RESEARCH_RECOVERY_PAGE_INVALID");
-          let end=Math.min(raw.length,offset+left);
-          if(end<raw.length&&/[\uD800-\uDBFF]/.test(raw[end-1])&&/[\uDC00-\uDFFF]/.test(raw[end]))end=end>offset+1?end-1:end+1;
+          const end=recoveryRangeEnd(raw,offset,left);
           pages.push({kind:u.kind,digest:u.digest,offset_chars:offset,end_offset_chars:end,total_chars:raw.length,content:raw.slice(offset,end)});
           left-=end-offset;if(end===raw.length){cursor++;offset=0;}else offset=end;
         }
