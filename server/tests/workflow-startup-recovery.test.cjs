@@ -698,16 +698,18 @@ test("general development graph creates a real isolated candidate and invokes ve
  initializeRepo(repo);fs.writeFileSync(path.join(repo,"package.json"),JSON.stringify({name:"fixture",scripts:{test:"node a.js"}}));fs.mkdirSync(runtimeRoot,{mode:0o700});
  const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
  const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})}),patchService=new PatchService({runtimeRoot,repoPolicy:policy});
- const calls=[],checks=[];let failCandidate=false;
+ const calls=[],checks=[];let failCandidate=false,releaseRead,enteredRead,readGate,readStarted,fieldReceipt=null;
  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
   calls.push(role);const p=JSON.parse(opts.user);
-  if(role==="code_scout")return{content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};
+  if(role==="code_scout"){if(!failCandidate){enteredRead();await readGate;}return{content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};}
   if(role==="patch_engineer"){
    assert.equal(p.patch_packet.payload.basis_kind,"DEVELOPMENT_PLAN");assert.equal(p.patch_packet.payload.diagnosis_ref,undefined);
    assert.equal(p.patch_packet.payload.requirement_contract.input.verbatim_request,"Create b.js exporting 43; verify candidate; do not apply.");
+   const field=p.patch_packet.payload.requirement_contract.input.verbatim_context.field_directive;
+   if(failCandidate)assert.equal(field,undefined);else{assert.equal(field.directive_hash,fieldReceipt.directive_hash);assert.equal(field.instruction,"Use the existing CommonJS convention.");assert.deepEqual(p.patch_packet.payload.paths,["b.js"]);}
    return{content:JSON.stringify({operations:[{type:"create",path:"b.js",content:"module.exports="+(failCandidate?44:43)+";\n"}],summary:"New module"})};
   }
-  assert.equal(role,"local_reviewer");const ids=p.verification_evidence.filter(e=>["file_change_scope","isolated_candidate_change","deterministic_sandbox_check"].includes(e.payload?.kind)).map(e=>e.evidence_id);assert.ok(ids.length>=3);assert.ok(ids.includes(p.requirement_input.evidence_id));assert.equal(p.requirement_input.raw_request,"Create b.js exporting 43; verify candidate; do not apply.");assert.deepEqual(Object.keys(p).sort(),["requirement_input","verification_evidence"]);assert.deepEqual(p.verification_evidence.find(e=>e.payload?.kind==="file_change_scope").payload.value.selected_paths,["b.js"]);const checked=p.verification_evidence.filter(e=>e.payload?.kind==="deterministic_sandbox_check");assert.equal(checked.length,1);assert.equal(checked[0].payload.patch_candidate_id,checks.at(-1));
+  assert.equal(role,"local_reviewer");const ids=p.verification_evidence.filter(e=>["file_change_scope","isolated_candidate_change","deterministic_sandbox_check"].includes(e.payload?.kind)).map(e=>e.evidence_id);assert.ok(ids.length>=3);assert.ok(ids.includes(p.requirement_input.evidence_id));assert.equal(p.requirement_input.raw_request,"Create b.js exporting 43; verify candidate; do not apply.");assert.deepEqual(Object.keys(p).sort(),failCandidate?["requirement_input","verification_evidence"]:["inherited_field_directives","requirement_input","verification_evidence"]);if(!failCandidate){assert.equal(p.inherited_field_directives[0].directive_hash,fieldReceipt.directive_hash);assert.equal(p.inherited_field_directives[0].task_id,"build");assert.match(opts.system,/not accept a directive as a factual observation/);}assert.deepEqual(p.verification_evidence.find(e=>e.payload?.kind==="file_change_scope").payload.value.selected_paths,["b.js"]);const checked=p.verification_evidence.filter(e=>e.payload?.kind==="deterministic_sandbox_check");assert.equal(checked.length,1);assert.equal(checked[0].payload.patch_candidate_id,checks.at(-1));
   return{content:JSON.stringify({verdict:failCandidate?"FAIL":"PASS",decision:failCandidate?"BLOCKED":"DONE",claims:[{type:"FACT",statement:"Candidate and actual verification receipt inspected",evidence_refs:ids}]})};
  }};
  // The fixture substitutes the worker transport, not candidate materialization
@@ -724,9 +726,10 @@ test("general development graph creates a real isolated candidate and invokes ve
  const graph=[task("read","research","code_scout",["a.js"]),task("build","candidate","patch_engineer",["b.js"],["read"]),task("verify","verification","tool",[],["build"]),task("review","review","local_reviewer",[],["verify"])];
  const plan={disposition:"PLAN",expected_decision:"Create module",action_plan:["Read","Build","Test","Review"],model_selection:{roles:["code_scout","patch_engineer","local_reviewer"],policy:"candidate only",work_graph:graph},tool_selection:"existing sandbox",correction:"create candidate",verification:"actual test",completion_criteria:"export 43",evidence_refs:[],unknowns:[]};
  for(const failure of [false,true]){
-  failCandidate=failure;const input={repo,rawRequest:"Create b.js exporting 43; verify candidate; do not apply.",executionProfile:"PERSONAL_DEVELOPMENT"};
+  failCandidate=failure;if(!failure){readGate=new Promise(r=>releaseRead=r);readStarted=new Promise(r=>enteredRead=r);}const input={repo,rawRequest:"Create b.js exporting 43; verify candidate; do not apply.",executionProfile:"PERSONAL_DEVELOPMENT"};
   const opts={chatOrigin:{chat_id:randomUUID(),turn_id:randomUUID()},commandMode:"QWEN_ONLY",commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:null,candidate:plan,graph_execution:"DEVELOPMENT_V1"}};
   const accepted=await w.startAnalysis(input,opts);
+  if(!failure){try{await Promise.race([readStarted,new Promise((_,reject)=>{const timer=setTimeout(()=>reject(Error("READ_NOT_STARTED")),5000);timer.unref();})]);const initial=authority.loadDurable(accepted.run_id);fieldReceipt=await w.resumeAnalysis({runId:accepted.run_id,field_directive:{directive_id:"build_choice",expected_generation:initial.state.generation,task_id:"build",instruction:"Use the existing CommonJS convention."}},{fieldDirectiveSource:"PERSONAL_LOOPBACK"});assert.equal(fieldReceipt.state,"ACCEPTED_PENDING");}finally{releaseRead();}}
   for(let i=0;i<400;i++){const st=w.status(accepted.run_id);if(["DONE","BLOCKED"].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
   const st=w.status(accepted.run_id);
   assert.equal(st.durable.job_status,"DONE",JSON.stringify(st.durable));
@@ -1284,6 +1287,9 @@ test("same-run field directive reaches a pending graph task through the existing
  assert.deepEqual(calls.map(x=>x.id),["a","b","review"]);assert.equal(calls[0].p.field_directive,undefined);
  assert.equal(calls[1].p.field_directive.instruction,directive.instruction);
  assert.equal(calls[1].p.raw_request,input.rawRequest);assert.equal(calls[1].p.field_directive.directive_hash,receipt.directive_hash);
+ assert.equal(calls[2].p.field_directive,undefined);
+ assert.deepEqual(calls[2].p.inherited_field_directives.map(d=>[d.task_id,d.directive_id,d.directive_hash,d.instruction]),[["b",directive.directive_id,receipt.directive_hash,directive.instruction]]);
+ assert.equal(calls[0].p.inherited_field_directives,undefined);
  assert.equal(status.durable.field_directives[0].state,"RESULT");
  assert.ok(status.durable.field_directives[0].step_binding);
  assert.equal(authority.loadDurable(runId).manifest.workflow_input_refs.analysis_input,original);
