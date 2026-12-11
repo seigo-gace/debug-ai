@@ -1554,6 +1554,29 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     };
     // A verified research result may be incomplete. Continue only a known
     // completed read-only assignment; unknown effects are never redispatched.
+    // Only an observed material conflict warrants the existing specialist
+    // consultation. Ordinary omissions, validation failures and timeouts
+    // continue through the original correction path without extra models.
+    async function consultWorkConflict({task,prior,observations,feedback,binding}){
+      if(!personalGraph||typeof aiCore.callCommandModel!=="function"||!runtime)return null;
+      const material=[prior,...observations].filter(Boolean),tools=[...new Map(material.flatMap(o=>o.tool_evidence||[]).map(r=>[r.evidence_id,r])).values()];
+      const baseRecords=[...new Map([...material.flatMap(o=>o.records||[]),...canonicalToolEvidence(tools)].map(r=>[r.evidence_id,r])).values()];
+      const admitted=mergeEvidenceIds(evidenceIds(baseRecords),tools.map(r=>r.evidence_id)),ids=new Set(admitted);
+      const grounded=claim=>Array.isArray(claim?.evidence_refs)&&claim.evidence_refs.length>0&&claim.evidence_refs.every(id=>ids.has(id));
+      const reviews=observations.map(o=>o.result).filter(r=>["PASS","FAIL"].includes(r?.verdict)&&r.claims?.some(grounded));
+      const disagreement=reviews.some(r=>r.verdict==="PASS")&&reviews.some(r=>r.verdict==="FAIL");
+      const counter=reviews.some(r=>r.verdict==="FAIL"&&r.claims.some(c=>grounded(c)&&c.counter_evidence_refs?.some(id=>ids.has(id))));
+      const researchConflict=task.kind==="research"&&Array.isArray(prior?.result?.contradictions)&&prior.result.contradictions.length>0&&new Set((prior.result.evidence_refs||[]).filter(id=>ids.has(id))).size>=2;
+      if(!disagreement&&!counter&&!researchConflict)return null;
+      const allowedRoles=plan.candidate.model_selection.roles.filter(role=>role!==task.role&&["code_scout","causal_scout","researcher"].includes(role));
+      if(!allowedRoles.length)return null;
+      const consultationBinding=contentHash({binding,task,feedback,evidence:[...ids].sort()}),stageName=k=>"graph_work_consult_"+contentHash([consultationBinding,k]).slice(0,32);
+      const writeStage=async(k,p)=>{assertRevision();const old=loadStageRef(runId,k),made=makeDurableWorkflowStage({runId,key:k,payload:p});await authority.commitDurable({runId,expectedInputRef:{index:k,ref:old?.path??null},manifestPatch:{workflow_input_refs:{[k]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});return made.payload;};
+      const outcome=await consultExistingHypothesis({runId,targetRepo,revision,rawRequest:input.rawRequest,requirements:assignedAcceptanceRequirements(plan.candidate,task)??input.rawRequest,initialDiagnosis:prior?.result??null,allowedRoles,baseRecords,admitted,toolRuntime:runtime,feedback,consultationBinding,workTarget:task,stageName,writeStage});
+      if(outcome.tasks?.some(t=>t.status==="DISPATCHED"))throw Object.assign(Error("GRAPH_WORK_CONSULT_OUTCOME_UNKNOWN"),{outcome_unknown:true});
+      const {tool_evidence,...advice}=outcome;
+      return {advice,tool_evidence};
+    }
     const researchCorrectionHistory=[...(loadStageRef(runId,"graph_research_correction_history")?.payload.entries||[])];
     const planningCorrectionHistory=[...(loadStageRef(runId,"graph_planning_correction_history")?.payload.entries||[])];
     let graphAdvanced;
@@ -1574,7 +1597,11 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         const outcomes=await executeWorkGraph({graph:[node],load:()=>loadStageRef(runId,k)?.payload??null,bindingFor:()=>roundBinding,save:async(t,record)=>{
           assertRevision();const old=loadStageRef(runId,k),made=makeDurableWorkflowStage({runId,key:k,payload:record});
           await authority.commitDurable({runId,expectedInputRef:{index:k,ref:old?.path??null},manifestPatch:{workflow_input_refs:{[k]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});return made.payload;
-        },concurrency:1,resourceFor:()=>graphResources?.(task)??null,resourceAvailable:personalGraph?personalGraphResourceAvailable:null,dispatch:()=>dispatchGraphTask(task,task.depends_on.map(id=>load(byTask.get(id))),false,null,{priorObservation:prior,researchFeedback:{prior_result:prior.result,missing_conditions:prior.external_acquisition?.missing_conditions??[],registered_evidence_refs:[...priorRefs]}})});
+        },concurrency:1,resourceFor:()=>graphResources?.(task)??null,resourceAvailable:personalGraph?personalGraphResourceAvailable:null,dispatch:async()=>{
+          const feedback={prior_result:prior.result,missing_conditions:prior.external_acquisition?.missing_conditions??[],registered_evidence_refs:[...priorRefs]};
+          const consultation=await consultWorkConflict({task,prior,observations:task.depends_on.map(id=>load(byTask.get(id))?.observation).filter(Boolean),feedback,binding:roundBinding});
+          return dispatchGraphTask(task,task.depends_on.map(id=>load(byTask.get(id))),false,null,{priorObservation:prior,...(consultation?{feedbackObservations:[{tool_evidence:consultation.tool_evidence}]}:{}),researchFeedback:{...feedback,...(consultation?{consultation_advice_data_only:consultation.advice}:{})}});
+        }});
         const repaired=outcomes[0],next=repaired?.observation,entry={task_id:task.task_id,round:round+1,prior_observation_digest:contentHash(prior),repair_status:repaired?.status??"NOT_OBSERVED",remaining_unknowns:next?.result?.unknowns??null,research_status:next?.result?.research_status??null,qualified:researchQualified(task,next)};
         const historyIndex=researchCorrectionHistory.findIndex(x=>x.task_id===entry.task_id&&x.round===entry.round&&x.prior_observation_digest===entry.prior_observation_digest);
         if(historyIndex>=0)researchCorrectionHistory[historyIndex]=entry;else researchCorrectionHistory.push(entry);
@@ -1623,7 +1650,9 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           await authority.commitDurable({runId,manifestPatch:{workflow_input_refs:{[k]:made.path}},expectedInputRef:{index:k,ref:old?.path??null},immutableRecords:[{path:made.path,record:made.record}]});return made.payload;
         },concurrency:personalGraph?Object.keys(PERSONAL_MODEL_IDS).length:2,resourceFor:t=>t.original?executionModelForRun("local_reviewer",runId):aiCore.planning_model??"deepseek4b",resourceAvailable:personalGraph?personalGraphResourceAvailable:null,dispatch:async(t,deps)=>{
           if(!t.original){
-            return dispatchGraphTask(designTask,designTask.depends_on.map(id=>load(graph.find(x=>x.task_id===id))),false,null,{priorObservation:prior,feedbackObservations:priorReviews,feedback:{prior_deliverable:a,independent_reviews:priorReviews.map(r=>r.result)}});
+            const feedback={prior_deliverable:a,independent_reviews:priorReviews.map(r=>r.result)};
+            const consultation=await consultWorkConflict({task:designTask,prior,observations:[...priorReviews,...designTask.depends_on.map(id=>load(byTask.get(id))?.observation).filter(Boolean)],feedback,binding:roundBinding});
+            return dispatchGraphTask(designTask,designTask.depends_on.map(id=>load(graph.find(x=>x.task_id===id))),false,null,{priorObservation:prior,feedbackObservations:[...priorReviews,...(consultation?[{tool_evidence:consultation.tool_evidence}]:[])],feedback:{...feedback,...(consultation?{consultation_advice_data_only:consultation.advice}:{})}});
           }
           const corrected=deps[0].observation,old=priorReviews[reviewTasks.findIndex(x=>x.task_id===t.original)];
           if(designContent(corrected)===designContent(prior))return old;
@@ -1741,19 +1770,21 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
             const task=finalTasks.find(x=>x.task_id===t.original);
             return dispatchGraphTask(task,task.depends_on.map(id=>load(graph.find(x=>x.task_id===id))),false,next);
           }
-          let generated={targetRepo,refs:admitted,patchPacket:packet,candidate:previousCandidate,candidateVerification:{...receipt.verification,patch_candidate_id:receipt.candidate_id,patch_candidate_hash:receipt.candidate_hash},graph_refix_history:[],upstreamRecords:inherited,upstreamTools:inheritedTools};
+          const consultation=await consultWorkConflict({task:candidateTask,prior:load(candidateTask).observation,observations:previousReviews.map(r=>r.observation).concat(results.filter(r=>r.status==="RESULT"&&!previousReviews.includes(r)).map(r=>r.observation)),feedback:{review_rejections:reviewRejections},binding:roundBinding});
+          const consultedTools=[...new Map([...inheritedTools,...(consultation?.tool_evidence||[])].map(r=>[r.evidence_id,r])).values()];
+          let generated={targetRepo,refs:mergeEvidenceIds(admitted,consultedTools.map(r=>r.evidence_id)),patchPacket:packet,candidate:previousCandidate,candidateVerification:{...receipt.verification,patch_candidate_id:receipt.candidate_id,patch_candidate_hash:receipt.candidate_hash},graph_refix_history:[],upstreamRecords:inherited,upstreamTools:consultedTools};
           assertPatchRequirements(packet,{repositoryRevision:revision,sourceHashes:patchPacketSource(targetRepo,packet.payload.paths).preconditionHashes,availableEvidenceIds:admitted});
           const repairArgs={runId,analysis:{diagnosis:null},selectedPaths:packet.payload.paths,task:input.rawRequest,stage:"personal-development-graph-refix",graphRepair:true,requireDiagnosis:true,allowedConsultRoles:plan.candidate.model_selection.roles};
-          generated=await repairIsolatedSyntax({...repairArgs,generated,reviewRejections});
+          generated=await repairIsolatedSyntax({...repairArgs,generated,reviewRejections:consultation?reviewRejections.map(r=>({...r,consultation_advice_data_only:consultation.advice})):reviewRejections});
           for(let i=0;i<MAX_AUTOMATIC_REFIX_ATTEMPTS&&generated.candidate.id!==previousCandidate.id&&generated.candidateVerification.status==="FINAL_INVALID";i++){
             const old=generated;generated=await repairIsolatedSyntax({...repairArgs,generated});if(generated.candidate.id===old.candidate.id)break;
           }
           assertRevision();
           const c=generated.candidate,checked=generated.candidateVerification,history=generated.graph_refix_history||[];
-          if(c.id===previousCandidate.id)return {...first,correction_diagnosis:generated.diagnosisOutcome??null,records:[...new Map([...(first.records||[]),...(generated.repairRecords||[])].map(r=>[r.evidence_id,r])).values()],tool_evidence:[...new Map([...(first.tool_evidence||[]),...(generated.repairTools||[])].map(r=>[r.evidence_id,r])).values()],evidence_refs:mergeEvidenceIds(first.evidence_refs,generated.refs||[])};
+          if(c.id===previousCandidate.id)return {...first,correction_diagnosis:generated.diagnosisOutcome??null,records:[...new Map([...(first.records||[]),...(generated.repairRecords||[])].map(r=>[r.evidence_id,r])).values()],tool_evidence:[...new Map([...(first.tool_evidence||[]),...consultedTools,...(generated.repairTools||[])].map(r=>[r.evidence_id,r])).values()],evidence_refs:mergeEvidenceIds(first.evidence_refs,generated.refs||[])};
           const finalChecks=(checked.checks||[]).map(reviewableVerificationCheck);
           const proof=registerEvidenceList("LOCAL_RUNTIME",[{kind:"isolated_candidate_change",value:failedCandidateEvidence(c).value},...finalChecks,...history.flatMap(h=>[...h.failed_checks,...(h.failed_candidate?[h.failed_candidate]:[])])]);
-          const records=[...new Map([...inherited,...proof,...(generated.repairRecords||[])].map(r=>[r.evidence_id,r])).values()],tools=[...new Map([...inheritedTools,...(generated.repairTools||[])].map(r=>[r.evidence_id,r])).values()];
+          const records=[...new Map([...inherited,...proof,...(generated.repairRecords||[])].map(r=>[r.evidence_id,r])).values()],tools=[...new Map([...consultedTools,...(generated.repairTools||[])].map(r=>[r.evidence_id,r])).values()];
           return {result:{...receipt,candidate_id:c.id,candidate_hash:c.candidate_hash,files:c.files,verification:{status:checked.status,checks:finalChecks},refix_history:[...(receipt.refix_history||[]),...history.map(({failed_checks,failed_candidate,...entry})=>entry)],diagnosis_outcome:generated.diagnosisOutcome??null,patch_applied:false},records,tool_evidence:tools,evidence_refs:mergeEvidenceIds(admitted,evidenceIds(records),tools.map(r=>r.evidence_id))};
         }});
         const repair=outcomes.find(r=>r.task_id==="repair");
