@@ -12,35 +12,21 @@
 
 既存AdapterをAstera PR46 COLLECT_ONLYへ接続し、採用候補ID・原文・版・条件・独立一致・部分結果を検証。既存要求台帳・Registry・Checkpointへ統合し不足のみ既存許可済み経路で補完する。旧契約、未設定、停止、timeout、認証/保護拒否、重複/矛盾/不足を決定論的に反証後、保存R4証拠を活用して実モデル・独立レビュー・E06実採用へ。W1a、W2、W3、P0/D2、W4の元計画と期限・全受入を維持。Cursor再委任なし。PR115統合済み成果を再利用。Astera本体変更なし。
 
-### 2026-12-11 実行計画差分 — LORD-PROMPT-CONTROL-OPTIMIZATION-20261211
+### 2026-12-11 統合実行計画 — LORD-PROMPT-CONTROL-INTEGRATED-20261211
 
-[Lord｜統合開発設計 v1.3](./LORD_DESIGN_V1_3.md) の同ID設計差分を既存P0に適用する。新規工程・作業ID・試験ID・追加承認は設けない。調査と比較のやり直しから始めず、監修側の採用決定を使用し、現行Sourceで必要な差分だけ実装する。既存実利用完成作業と並列、共通修正の全面完了を他系統の待機条件にしない。
+[統合確定仕様](./LORD_DESIGN_V1_3.md)に従う。先行LORD-PROMPT-CONTROL-OPTIMIZATION-20261211 / LORD-DUAL-PROMPT-CONTROL-20261211の実行差分を本節に統合し、重複した独立工程にしない。元17ID/22試験・現段階16（F1後続）・4責務/7能力/A〜G本体・工期・権限を保持。既存機能を実際に使い、プロンプト/入力/既存ルール/Skill/Tool/Agent Loop/モデル選択で解消できない必須欠陥だけ追加修正する。監修側が公開資産比較、旧/現行Source比較、経路、契約、受入を確定済み。調査の全面再実施、階層命名、新規管理基盤、追加試験体系は禁止。
 
-| 既存ID・系統 | 実行内容・既存実装接点 | 完成証拠・既存試験 |
+| 並列レーン（既存ID） | 直ちに実装する統合単位 / 所有Source | 実成果・依存・既存受入 |
 | --- | --- | --- |
-| C1/C2・P0/W3 | Command Module/Workflowで確定したtask kind/role/phaseを既存Compiler/selectedSkillIdsへ反映。旧障害前提と英語KEYWORDSへの不要依存を是正。実送信promptの共通・役割・Skill・出力契約の重複/矛盾だけ修正。 | R1〜R7、E01/E04/E05/E12。通常開発/調査/設計/Debug/独立reviewで必要契約成立。 |
-| C2/D3・W1a/W1b | 既存LSP/依存map/active window/projectionを活用。R2の保存SourceとR4のAstera COLLECT\_ONLY原本を再利用し、実token予算・原文優先・根拠の意味評価、Role/Skill/Tool接続を是正。 | R2/R4/E06、必要Source・版・根拠・条件の正確な実成果。 |
-| C3/C4/E1・W2/W3 | 保存候補246ce331と既存実試験/原本を保持。Reviewer/Researcher継続で固定指示と観測/旧回答/新規指示を分離し不要再送を除去。W3保存設計8項目を保持し不明2件を解消、計画9項目・独立評価へ。 | R3/R5/R6/R7/R1、E01/E03/E07/E12、同一Run継続と実成果、既存E02維持。 |
-| A3/D1/D2/D3・P0/W4 | 現行物理モデル・Gateの実契約とcache/Thinking/Schema/metricsを利用。Researcherの固定prefix方式を必要箇所へ再利用。既存Jev/fernの適合限定判断。 | E00/E09/E13。品質同条件で総時間/token/推論回数/prefill/decode/cache/資源を比較、既存30%目標。 |
-| E2/E3/F2・W4 | 改善済み能力を既存正式Workflow/API/MCP/GitHub/IDEの実利用に即接続。既存18787技術認可は同一要求で保持し該当配備だけ保留。 | 元の4/4・7/7・16/16・22/22・A〜G本体、難問相談、正式採用/配備/readback/復帰。 |
+| A P0 C1/C2/C3 | COMMON_PROMPT_PREFIXを出発点にPERSONAL_DEVELOPMENT固定共通意味契約を単一所有。Command Module通常/selection/deliverable/相談と専門Compilerの全実送信に適用。role/phase別Skill、旧障害前提、英語keyword補助、継続時固定規則/動的指示/データ境界を是正。callPreparedのpersonal拒否は維持。 | 既存Compiler/Role Contracts/Skill Procedures/role-modules/tool-loop/AI Core/Command Module/Adapterを使用。R1〜R7/E01/E04/E05/E12/E14。Bと実行契約を共有、同じファイルの同時編集だけ調停。 |
+| B P0 A1/B1/B2/C3/E3 | 初回request/role/MCP/GitHub委任から実taskに採用済み現場判断を反映。現行resumeに任意追加指示がない実欠落を既存 /v1/runs/resume・debugai_resume・CLI・workflow.resumeAnalysis・RunAuthorityへ最小接続。directive ID/generation/適用境界/権限・原要求binding、重複・競合・保留・再起動・status/inspect読戻し。 | E08/E10/E11/E12/E14。既存UUID409とlookup/未知効果再dispatch禁止を維持。新API体系・新DBなし。初回実利用は既存経路で並行。 |
+| C W1a/W1b C2/D3/E2 | R2保存済みLSP/Source/依存・R4 Astera COLLECT_ONLY原本を再利用。対象/実token予算/必要原文/版/条件/意味評価を改善。適切な現場指示で取得・採用判断を具体化。 | R2/R4/E06。既存Tool/権限/証拠、成立成果をW2/W3へ。Astera本体変更なし。 |
+| D W2/W3 C3/C4/E1/E2 | 保存済み候補246ce331・実試験・レビューを維持、実caller/契約/具体的反証を動的指示として使用。必要独立reviewと修正→実成果へ。W3保存設計8項目を保持し不明2件解消、計画9項目、独立評価、難問相談→通常graphへ。 | R3/R5/R6/R7/R1/E01/E03/E04/E05/E07/E12。E02保持。実利用と候補/適用/mission COMPLETEを区別。 |
+| E P0/W4 A2/A3/D1-D3/E3/F2 | 既存物理Gate/実token/固定prefix/cache/Thinking/Schema/metrics/Jev・fern適合経路を利用し、同原課題の品質/総時間比較。成立済み能力をGPT/API/GitHub/MCP/Cursor/VS Code実利用へ即接続。既存18787認可は該当配備だけ保留。 | E00/E09/E13、E08/E10/E11/E12/E14、4/4・7/7・16/16・22/22・A〜G本体、正式採用/配備/readback/復帰。 |
 
-最新Current #41とPR115の差分を使用し、基準236ab0fの既存成果・未決Runを保持。旧L0起点の階層正本が必要な箇所は既存定義を参照し、未確認の番号割当を新規仕様化しない。control-plane-gap-auditの既存結果または必要最小実行を利用し、実際に未達を阻害する箇所だけ修正する。既存失敗原本と実プロンプトを使い、原因未確定のまま一律短縮・一律Thinking・同条件再推論を行わない。意味上合格してから必要な比較測定へ進む。新規基盤・別モデル・全面再設計なし。物理4B最大2、9B排他、各1slot、CPU6/High34GiB/Max36GiBを維持。3〜5系統のGPT実働と結果回収→評価→次工程を維持。現行F1後続・全17ID・22試験・工期・安全境界を変更しない。
+順序は依存のみ：A/Bの共通契約を先に決めて既存実装に反映、C/Dは既存有効経路・保存原本から実働、Eは現行の性能証拠と利用経路を並行。A/Bの全完了待ちを他系統に強制しない。推論/CI/認可待ちにGPT自身が他の独立実装・Debug・結果回収・評価を行う。実資源4B最大2/9B排他/各1slot/CPU6/High34GiB/Max36GiB。固定3〜5「予約」ではなく3〜5独立実働を維持。採用済み次世代Agent Loopの実用可能経路を優先し、不足は旧CU40の採用済み経路で補う。Lord自身のWorkflow/RunAuthorityと外部GPTの開発Agent Loopを混同せず、CU445本体開発を本件へ追加しない。AI_REQUIRED取得→実作業→submit→advance→次作業を実行可能な範囲で回し、未達を保持。未確認のRev復元/submit/advanceを実施済み扱いしない。
 
-本差分は設計・実行方法の確定であり、製品Source修正・正式受入の完了ではない。GitHub上の設計・計画を実行正本とし、Currentに同IDと確定commitを参照させる。
-
-### 2026-12-11 実行計画差分 — LORD-DUAL-PROMPT-CONTROL-20261211
-
-[正式設計の同ID差分](./LORD_DESIGN_V1_3.md)に従い、既存P0/C1〜C4/D1〜D3/E1/E2の範囲で固定マスタープロンプトと投稿・投入型現場判断プロンプト、L0起点制御責務をLordの実行経路へ適合させる。別製品・新工程・新試験ID・新しい管理基盤を追加しない。全17ID（F1後続）・現段階16・22原試験・4責務/7能力/A〜G本体・既存資源/権限/工期を維持する。
-
-| 既存作業ID・並列系統 | 実作業（既存Source接点） | 既存受入 |
-| --- | --- | --- |
-| C1/C2・P0/W3 | Command Module/Invocation Compiler/Role Contracts/Skill Proceduresを既存の固定共通・役割/phaseの所有者として適合。通常開発と旧故障前提を分離。planningSelection/planningDeliverableの独立経路、AI Core preparedSystem、直接role、継続system置換で必須固定規則を失わないよう必要差分を実装。 | R1〜R7/E01/E04/E05/E12。実送信と実成果の対応。 |
-| A1/B1/B2/C3・P0/W4 | 既存API/MCP/GitHubのrequest/role/task/phaseとWork Graph/RunAuthority/継続に現場判断を投入。原文・権限・対象・採用済み判断・指示出所と適用範囲を既存記録に保持。明示roleは再分類せず、追加指示は既存許可済み次task/継続・計画改訂境界を利用。UUID異内容409と未知効果再dispatch禁止を維持。 | E08/E10/E11/E12/E14、GPT/Masterの指示が実作業へ反映、原要求/権限維持、結果回収。 |
-| C2/D3・W1a/W1b | 既存LSP/Tool/Evidence Registryで実根拠を取得、採用済み調査結果と動的技術判断を再利用、必要原文・token余裕と外部データ信頼境界を維持。 | R2/R4/E06、既存Astera COLLECT_ONLY契約保持。 |
-| C3/C4/E1・W2/W3 | 既存候補・実試験・保存された診断/設計/レビューを使用。現場指示で実caller/契約/具体的な反証・修正方法を渡し、独立reviewと通常graphへの復帰へ接続。無条件の役割連鎖・同一失敗反復を排除。 | R3/R5/R6/R7/E01/E03/E07/E12、E02保持。 |
-| A3/D1/D2/D3・P0/W4 | 既存Gate/実token/固定prefix/cacheとモデル別設定、既存Jev・fern限定判断を使い、実際の2種プロンプト投入前後の同一原課題の品質と総時間を比較。 | E00/E09/E13、30%既定目標、安全/資源維持。 |
-
-監修側で旧Cursor比較base bb08aef1、Cursor 298118fd、現行4e6fa918の関連blobを比較済み。正式旧L0階層原本は未特定であり、設計の旧案照合索引を正式番号として扱わない。既存層の実経路に必要な不足を是正し、旧正本探索/層の命名/監査のための新規工程で完成を止めない。固定/動的の分離と適用を最優先し、既存の失敗原本・候補・未決Runを保全して現在のW1〜W4を並列継続。既存R2/R4/W2/W3/R7の意味品質・実モデル成果に改善を使い、未達のみ検証し、合格済み試験は影響範囲以外を反復しない。新規システム・権限拡張・一律Thinking/短縮なし。必要な実装と検証を同じ既存PR115に統合し、正式実利用と全受入へ進む。
+現行HEAD・Current #41を差分取得し、保存Run/receipt/候補・原本を保持。旧L0原本未特定は番号採用未確認であり、実装対象となる責務・経路は統合設計§5で明確。旧正本探索/監査を完成の別Gateにしない。既存control-plane-gap-auditは実不足の確認にのみ活用。実送信の固定/動的binding・role/phase/Skill・実モデル・観測/成果を既存記録で照合し、保存されたR2/R4/W2/W3/R7の失敗原本を再利用。必要な意味品質・権限・独立評価を維持し、実装後の元R/E試験とE13比較へ直接つなぐ。形式・mock・CI・API受付・新規プロンプト・統合文書だけで終了しない。実利用・全受入まで既存正規工程を継続する。
 
 ### 優先順位・並列実働（工程を増やさない）
 
