@@ -314,3 +314,8 @@ test("personal final contract correction keeps original task and committed progr
  assert.deepEqual(await executor(ctx),valid);assert.equal(calls.length,2);assert.match(calls[1].system,/FINAL_CONTRACT_REJECTED/);const input=JSON.parse(calls[1].user);assert.equal(input.task,"original");assert.deepEqual(input.previous_progress,ctx.previousProgress);assert.deepEqual(input.runtime_rejected_step_data_only.rejected_step_data_only,invalid);
  let n=0;const blocked=makeModelStepExecutor({repairFinal:true,buildPrompt:async()=>({system:"same",user:"literal"}),callModel:async()=>{n++;return invalid;},validateIntermediate:async()=>true,validateFinal:async()=>false});await assert.rejects(blocked(ctx),{code:"MODEL_FINAL_REJECTED"});assert.equal(n,2);
 });
+
+test("personal shared adapter corrects invalid intermediate outputs for every specialist before commit",async()=>{
+ const {continueRoleWorkItem,ROLES}=require("../control/role-work-item/adapter.js");
+ for(const role of ROLES){let calls=0;const auth=authority();const result=await continueRoleWorkItem({authority:auth,runId:"run_six",role,workItemId:"item",inputBinding:"bound",repairFinal:true,invokeRole:async prompt=>{calls++;if(calls===2)assert.match(prompt.system,/INTERMEDIATE_CONTRACT_REJECTED/);return calls===1?{status:"CONTINUE",progress:{evidence_refs:["BAD"]}}:{status:"COMPLETE",result:{evidence_refs:["E1"]}};},buildStepPrompt:async()=>({system:"role",user:JSON.stringify({task:"same"})}),validateIntermediate:async({progress})=>progress.evidence_refs.every(id=>id==="E1"),validateRoleResult:async({result})=>result.evidence_refs.every(id=>id==="E1")});assert.equal(calls,2);assert.equal(result.status,"COMPLETE");assert.equal(result.steps,1);assert.equal(result.revision,1);}
+});

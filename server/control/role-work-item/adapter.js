@@ -16,7 +16,7 @@ async function continueRoleWorkItem({authority,runId,role,workItemId,inputBindin
     callModel:invokeRole,
     buildPrompt:ctx=>buildStepPrompt({...ctx,role,required_statuses:[STATUS.CONTINUE,STATUS.COMPLETE,STATUS.BLOCKED]}),
     validateIntermediate,
-    validateFinal:validateRoleResult,maxStepResponseBytes,repairFinal,repairIntermediate:role==="causal_scout"||role==="diagnoser"
+    validateFinal:validateRoleResult,maxStepResponseBytes,repairFinal,repairIntermediate:repairFinal||role==="causal_scout"||role==="diagnoser"
   });
   return continueWorkItem({
     runId,role,workItemId,inputBinding,store:makeRoleWorkItemDurableStore({authority,runId}),

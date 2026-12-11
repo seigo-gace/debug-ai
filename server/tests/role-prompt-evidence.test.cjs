@@ -83,3 +83,7 @@ test("structured evidence references only admitted IDs and never enlarge a short
  const p=projectRolePrompt({task:JSON.stringify(task),step:1,previousProgress:{},evidence:["T","EVI_1"],views:[unadmitted,tiny,views[0]],structuredTask:true});
  assert.deepEqual(p.task.evidence,[unadmitted]);assert.deepEqual(p.task.localEvidence,[tiny]);assert.deepEqual(p.task.caller_evidence,{registered_evidence_refs:["EVI_1"]});assert.deepEqual(p.registered_evidence,[unadmitted,tiny,views[0]]);
 });
+
+test("duplicate graph tool evidence is referenced only when its exact admitted record is present",()=>{
+ const {deduplicateRoleEvidence}=require("../control/role-prompt-evidence.js");const rec={evidence_id:"TRE_graph",tool:"source.read",data:{content:"abc".repeat(1000)}};const user=JSON.stringify({raw_request:"Preserve both sources",scout_tool_evidence:[rec],tool_evidence:[rec]});const out=deduplicateRoleEvidence(user,["TRE_graph"]);assert.equal(out.deduplicated_records,1);const v=JSON.parse(out.user);assert.deepEqual(v.scout_tool_evidence,[rec]);assert.deepEqual(v.tool_evidence,[{registered_evidence_ref:"TRE_graph"}]);assert.equal(v.raw_request,"Preserve both sources");assert.equal(deduplicateRoleEvidence(user,[]).user,user);
+});

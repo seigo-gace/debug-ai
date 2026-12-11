@@ -1,6 +1,6 @@
 "use strict";
 const {contentHash}=require("../../orchestrator/durable-contracts.js");
-const GROUPS=Object.freeze(["evidence","localEvidence","scout_tool_evidence","research_tool_evidence","knownKnowledge","official","verification_evidence"]);
+const GROUPS=Object.freeze(["evidence","localEvidence","scout_tool_evidence","research_tool_evidence","tool_evidence","knownKnowledge","official","verification_evidence"]);
 // Correction evidence can be projected only within the structured Work Item
 // envelope, where its complete records are explicitly supplied alongside it.
 // Preserve the direct Tool Loop correction fields as full evidence arrays.
