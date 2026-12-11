@@ -1771,7 +1771,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const selectedResearch=capability||compoundPlanning||!general?all.filter(r=>r.task.kind==="research"&&r.task.role==="code_scout"):[];
     const unresolvedResearch=selectedResearch.flatMap(r=>(r.result?.unknowns||[]).map(unknown=>({task_id:r.task.task_id,unknown})));
     const evidenceGap=correctionIncomplete||results.some(r=>r.status!=="RESULT")||research.some(r=>r.research_status!=="SUPPORTED")||reviews.some(r=>r.verdict!=="PASS")||(compoundPlanning&&(unresolvedResearch.length>0||!graph.filter(t=>["design","planning"].includes(t.kind)).every(t=>settled.some(r=>r.task_id===t.task_id))||!developmentPlanningReady(graph,new Map(settled.map(r=>[r.task_id,r.observation])))))||(general&&settled.some(r=>graph.find(t=>t.task_id===r.task_id)?.role==="local_reviewer"&&(r.observation.diagnosis_review_target?r.observation.diagnosis_review_complete!==true:r.observation.planning_review_target?r.observation.planning_completion?.complete!==true:r.observation.review_coverage?.complete!==true)));
-    const result={schema:"debugai.read-only-research/v1",run_id:runId,state:"READ_ONLY_GRAPH_RESULT",selected_roles:plan.candidate.model_selection.roles??inputRecord.payload.research_roles,mission_complete:false,patch_applied:false,diagnosis_performed:false,review_performed:reviews.length>0,scouts:all.filter(r=>r.task.role.endsWith("_scout")).map(r=>r.result),research:research.at(-1)||null,...(reviews.length?{local_review:reviews.at(-1)}:{}),evidence_gap:evidenceGap,evidence_status:evidenceGap?"GRAPH_EVIDENCE_INCOMPLETE":"GRAPH_RESULTS_OBSERVED",evidence_refs:mergeEvidenceIds(...settled.map(r=>r.observation.evidence_refs)),graph_results:results.map(r=>({task_id:r.task_id,status:r.status,...(r.code?{code:r.code}:{}),...(r.observation?{result:r.observation.result,evidence_refs:r.observation.evidence_refs,...(r.observation.review_report?{review_report:r.observation.review_report,review_coverage:r.observation.review_coverage}:{}),...(r.observation.acceptance_review?{acceptance_review:r.observation.acceptance_review,...(r.observation.acceptance_review_history?{acceptance_review_history:r.observation.acceptance_review_history}:{})}:{}),...(r.observation.diagnosis_review_target?{diagnosis_review_target:r.observation.diagnosis_review_target,diagnosis_ref:r.observation.diagnosis_ref,reviewed_diagnosis_ref:r.observation.reviewed_diagnosis_ref,diagnosis_review_complete:r.observation.diagnosis_review_complete,reviewed_diagnosis:r.observation.reviewed_diagnosis,...(r.observation.diagnosis_feedback?{diagnosis_feedback:r.observation.diagnosis_feedback}:{})}:r.observation.diagnosis_performed!==undefined?{diagnosis_performed:r.observation.diagnosis_performed,diagnosis_ref:r.observation.diagnosis_ref??null,diagnosis_reproduction:r.observation.diagnosis_reproduction,failure_evidence_ids:r.observation.failure_evidence_ids}:{}),...(r.observation.planning_review_target?{planning_review_target:r.observation.planning_review_target,planning_deliverable_ref:r.observation.planning_deliverable_ref,planning_completion:r.observation.planning_completion}:{}),...(r.observation.command_execution?{command_execution:r.observation.command_execution}:{})}:{})}))};
+    const result={schema:"debugai.read-only-research/v1",run_id:runId,input_digest:inputRecord.payload_digest,repository_revision:revision,state:"READ_ONLY_GRAPH_RESULT",selected_roles:plan.candidate.model_selection.roles??inputRecord.payload.research_roles,mission_complete:false,patch_applied:false,diagnosis_performed:false,review_performed:reviews.length>0,scouts:all.filter(r=>r.task.role.endsWith("_scout")).map(r=>r.result),research:research.at(-1)||null,...(reviews.length?{local_review:reviews.at(-1)}:{}),evidence_gap:evidenceGap,evidence_status:evidenceGap?"GRAPH_EVIDENCE_INCOMPLETE":"GRAPH_RESULTS_OBSERVED",evidence_refs:mergeEvidenceIds(...settled.map(r=>r.observation.evidence_refs)),graph_results:results.map(r=>({task_id:r.task_id,status:r.status,...(r.code?{code:r.code}:{}),...(r.observation?{result:r.observation.result,evidence_refs:r.observation.evidence_refs,...(r.observation.review_report?{review_report:r.observation.review_report,review_coverage:r.observation.review_coverage}:{}),...(r.observation.acceptance_review?{acceptance_review:r.observation.acceptance_review,...(r.observation.acceptance_review_history?{acceptance_review_history:r.observation.acceptance_review_history}:{})}:{}),...(r.observation.diagnosis_review_target?{diagnosis_review_target:r.observation.diagnosis_review_target,diagnosis_ref:r.observation.diagnosis_ref,reviewed_diagnosis_ref:r.observation.reviewed_diagnosis_ref,diagnosis_review_complete:r.observation.diagnosis_review_complete,reviewed_diagnosis:r.observation.reviewed_diagnosis,...(r.observation.diagnosis_feedback?{diagnosis_feedback:r.observation.diagnosis_feedback}:{})}:r.observation.diagnosis_performed!==undefined?{diagnosis_performed:r.observation.diagnosis_performed,diagnosis_ref:r.observation.diagnosis_ref??null,diagnosis_reproduction:r.observation.diagnosis_reproduction,failure_evidence_ids:r.observation.failure_evidence_ids}:{}),...(r.observation.planning_review_target?{planning_review_target:r.observation.planning_review_target,planning_deliverable_ref:r.observation.planning_deliverable_ref,planning_completion:r.observation.planning_completion}:{}),...(r.observation.command_execution?{command_execution:r.observation.command_execution}:{})}:{})}))};
     const resultEvidence=citedResultEvidence(all.map(r=>r.result?.candidate?.sections?r.result.candidate:r.result),[...settled.flatMap(r=>r.observation.records||[]),...[...retiredObservations.values()].flatMap(r=>r.records||[])],[...settled.flatMap(r=>r.observation.tool_evidence||[]),...[...retiredObservations.values()].flatMap(r=>r.tool_evidence||[])]);
     const pending=correctionPending||results.some(r=>r.status==="DISPATCHED");
     const originalCandidate=all.find(r=>r.task.kind==="candidate")?.result??null,verifiedReceipts=all.filter(r=>r.task.kind==="verification").map(r=>r.result);
@@ -2301,6 +2301,19 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       task_id:d.directive.task_id,directive_hash:d.directive_hash,accepted_generation:d.accepted_generation,
       source:d.source,state:task?.payload?.status??"ACCEPTED_PENDING",step_binding:task?.payload?.binding??null};
   }
+  // Use the same existing field directive and recovery binding for a blocked
+  // development graph or a read-only design/planning graph. No new effects
+  // are admitted by this classification.
+  function fieldRecoveryGraphKind(plan,input){
+    if(plan?.graph_execution==="DEVELOPMENT_V1")return "DEVELOPMENT_GRAPH_INCOMPLETE";
+    if(plan?.graph_execution==="READ_ONLY_V1"&&supportsPlanningGraph(plan.candidate)&&planningCapability(input.raw_request))return "PLANNING_DELIVERABLE_UNVERIFIED";
+    return null;
+  }
+  function fieldRecoveryResultMatches(result,kind){
+    if(!result||result.pending_reconciliation!==false||result.patch_applied!==false||!Array.isArray(result.graph_results)||result.graph_results.some(r=>r.status==="DISPATCHED"))return false;
+    if(kind==="DEVELOPMENT_GRAPH_INCOMPLETE")return result.state==="DEVELOPMENT_GRAPH_INCOMPLETE";
+    return kind==="PLANNING_DELIVERABLE_UNVERIFIED"&&result.state==="READ_ONLY_GRAPH_RESULT"&&result.mission_complete===false&&result.planning_completion?.complete===false;
+  }
   async function admitFieldDirective(runId,directive,source){
     if(source!=="PERSONAL_LOOPBACK"||!authority?.durableEnabled?.()||aiCore.active_role_profile!=="PERSONAL_DEVELOPMENT")
       throw fieldError("FIELD_DIRECTIVE_NOT_AUTHORIZED");
@@ -2333,19 +2346,19 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const revision=snapshotRepo(state.project_dir);
     if(!revision||revision!==manifest.snapshot_refs?.repository_snapshot_id)throw fieldError("FIELD_DIRECTIVE_REPOSITORY_MISMATCH");
     const task=plan.candidate.model_selection.work_graph.find(t=>t.task_id===directive.task_id);
-    // Clarify only an unstarted candidate in its existing fixed path scope.
+    // Clarify only unstarted admitted research/planning or a candidate in its fixed path scope.
     // Independent review, tool execution and patch authorization are not steerable.
     if(!task||!(["research","design","planning"].includes(task.kind)&&task.role!=="tool"||task.kind==="candidate"&&task.role==="patch_engineer"&&Array.isArray(task.paths)&&task.paths.length))throw fieldError("FIELD_DIRECTIVE_TASK_NOT_ADMITTED");
     const key=fieldTaskKey(task.task_id),taskKey=graphTaskKey(task.task_id);
     if(refs[key]||refs[taskKey])throw fieldError("FIELD_DIRECTIVE_TASK_ALREADY_BOUND");
-    const blockedResult=state.job_status==="BLOCKED"?loadStageRef(runId,"development_graph_result"):null;
-    if(state.job_status==="BLOCKED"&&(!blockedResult||plan.graph_execution!=="DEVELOPMENT_V1"||activeRuns.has(runId)||
+    const recoveryKind=fieldRecoveryGraphKind(plan,input.payload),candidateTask=plan.candidate.model_selection.work_graph.find(t=>t.kind==="candidate");
+    const blockedResult=state.job_status==="BLOCKED"&&recoveryKind?loadStageRef(runId,recoveryKind==="DEVELOPMENT_GRAPH_INCOMPLETE"?"development_graph_result":"read_only_research_result"):null;
+    if(state.job_status==="BLOCKED"&&(!blockedResult||!fieldRecoveryResultMatches(blockedResult.payload,recoveryKind)||activeRuns.has(runId)||
       manifest.workflow_cursor.step_id!==WorkflowStepId.FINAL_ANALYSIS||manifest.workflow_cursor.step_phase!==StepPhase.BLOCKED||
-      manifest.workflow_cursor.step_result_ref!==blockedResult.path||blockedResult.payload.state!=="DEVELOPMENT_GRAPH_INCOMPLETE"||
+      manifest.workflow_cursor.step_result_ref!==blockedResult.path||
       blockedResult.payload.input_digest!==input.record.payload_digest||blockedResult.payload.repository_revision!==revision||
-      blockedResult.payload.pending_reconciliation!==false||blockedResult.payload.graph_results?.some(r=>r.status==="DISPATCHED")||
-      !blockedResult.payload.graph_results?.some(r=>r.task_id===task.task_id&&r.status==="DEPENDENCY_PENDING")||
-      refs[graphTaskKey(plan.candidate.model_selection.work_graph.find(t=>t.kind==="candidate").task_id)]))
+      !blockedResult.payload.graph_results.some(r=>r.task_id===task.task_id&&r.status==="DEPENDENCY_PENDING")||
+      candidateTask&&refs[graphTaskKey(candidateTask.task_id)]))
       throw fieldError("FIELD_DIRECTIVE_RUN_STATE_NOT_ADMITTED");
     const payload={schema:"debugai.field-directive/v1",source,directive,directive_hash:digest,
       original_input_digest:input.record.payload_digest,repository_revision:revision,task_hash:contentHash(task),accepted_generation:state.generation+1,...(blockedResult?{accepted_from_blocked_result_ref:blockedResult.path}:{})};
@@ -2370,18 +2383,18 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       if(!authority?.durableEnabled?.())throw new Error("BLOCKED_RECOVERY_DURABLE_REQUIRED");
       const loaded=authority.loadDurable(runId),cursor=loaded.manifest.workflow_cursor;
       if(loaded.manifest.cancellation!==null||loaded.state.job_status==="CANCELLED")throw new Error("RUN_CANCELLED");
-      if(recovery.failure_code==="DEVELOPMENT_GRAPH_INCOMPLETE"){
-        const refs=loaded.manifest.workflow_input_refs||{},result=loadStageRef(runId,"development_graph_result");
+      if(["DEVELOPMENT_GRAPH_INCOMPLETE","PLANNING_DELIVERABLE_UNVERIFIED"].includes(recovery.failure_code)){
+        const refs=loaded.manifest.workflow_input_refs||{},result=loadStageRef(runId,recovery.failure_code==="DEVELOPMENT_GRAPH_INCOMPLETE"?"development_graph_result":"read_only_research_result");
         if(loaded.state.job_status!=="BLOCKED"||cursor.step_id!==WorkflowStepId.FINAL_ANALYSIS||cursor.step_phase!==StepPhase.BLOCKED||
           cursor.step_result_ref!==result?.path||activeRuns.has(runId)||recovery.expected_step!==cursor.step_id||recovery.expected_generation!==loaded.state.generation||
           loaded.manifest.policy_refs?.archive_receipt_ref||refs.chat_patch_intent||refs.chat_patch_approval_intent||
-          result?.payload.state!=="DEVELOPMENT_GRAPH_INCOMPLETE"||result.payload.pending_reconciliation!==false||result.payload.graph_results?.some(r=>r.status==="DISPATCHED"))
+          !fieldRecoveryResultMatches(result?.payload,recovery.failure_code))
           throw fieldError("BLOCKED_RECOVERY_STATE_MISMATCH");
         const input=loadDurableAnalysisInput({authority,recordPath:refs.analysis_input}),plan=effectiveGraphPlan(runId,input.record),revision=snapshotRepo(loaded.state.project_dir);
         if(input.payload.execution_profile!=="PERSONAL_DEVELOPMENT"||aiCore.active_role_profile!=="PERSONAL_DEVELOPMENT"||!input.payload.chat_origin||
-           plan.graph_execution!=="DEVELOPMENT_V1"||result.payload.input_digest!==input.record.payload_digest||
+           fieldRecoveryGraphKind(plan,input.payload)!==recovery.failure_code||result.payload.input_digest!==input.record.payload_digest||
            result.payload.repository_revision!==revision||loaded.manifest.snapshot_refs?.repository_snapshot_id!==revision||
-           refs[graphTaskKey(plan.candidate.model_selection.work_graph.find(t=>t.kind==="candidate").task_id)])
+           plan.candidate.model_selection.work_graph.some(t=>t.kind==="candidate"&&refs[graphTaskKey(t.task_id)]))
           throw fieldError("BLOCKED_RECOVERY_EVIDENCE_DENIED");
         assertExecutionRouteBinding(input.payload,aiCore.local_role_route_binding);
         const admitted=plan.candidate.model_selection.work_graph.flatMap(t=>{
