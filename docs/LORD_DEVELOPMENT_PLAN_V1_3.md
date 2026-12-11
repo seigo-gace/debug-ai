@@ -18,11 +18,13 @@
 
 | 並列レーン（既存ID） | 直ちに実装する統合単位 / 所有Source | 実成果・依存・既存受入 |
 | --- | --- | --- |
-| A P0 C1/C2/C3 | COMMON_PROMPT_PREFIXを出発点にPERSONAL_DEVELOPMENT固定共通意味契約を単一所有。Command Module通常/selection/deliverable/相談と専門Compilerの全実送信に適用。role/phase別Skill、旧障害前提、英語keyword補助、継続時固定規則/動的指示/データ境界を是正。callPreparedのpersonal拒否は維持。 | 既存Compiler/Role Contracts/Skill Procedures/role-modules/tool-loop/AI Core/Command Module/Adapterを使用。R1〜R7/E01/E04/E05/E12/E14。Bと実行契約を共有、同じファイルの同時編集だけ調停。 |
-| B P0 A1/B1/B2/C3/E3 | 初回request/role/MCP/GitHub委任から実taskに採用済み現場判断を反映。現行resumeに任意追加指示がない実欠落を既存 /v1/runs/resume・debugai_resume・CLI・workflow.resumeAnalysis・RunAuthorityへ最小接続。directive ID/generation/適用境界/権限・原要求binding、重複・競合・保留・再起動・status/inspect読戻し。 | E08/E10/E11/E12/E14。既存UUID409とlookup/未知効果再dispatch禁止を維持。新API体系・新DBなし。初回実利用は既存経路で並行。 |
-| C W1a/W1b C2/D3/E2 | R2保存済みLSP/Source/依存・R4 Astera COLLECT_ONLY原本を再利用。対象/実token予算/必要原文/版/条件/意味評価を改善。適切な現場指示で取得・採用判断を具体化。 | R2/R4/E06。既存Tool/権限/証拠、成立成果をW2/W3へ。Astera本体変更なし。 |
-| D W2/W3 C3/C4/E1/E2 | 保存済み候補246ce331・実試験・レビューを維持、実caller/契約/具体的反証を動的指示として使用。必要独立reviewと修正→実成果へ。W3保存設計8項目を保持し不明2件解消、計画9項目、独立評価、難問相談→通常graphへ。 | R3/R5/R6/R7/R1/E01/E03/E04/E05/E07/E12。E02保持。実利用と候補/適用/mission COMPLETEを区別。 |
-| E P0/W4 A2/A3/D1-D3/E3/F2 | 既存物理Gate/実token/固定prefix/cache/Thinking/Schema/metrics/Jev・fern適合経路を利用し、同原課題の品質/総時間比較。成立済み能力をGPT/API/GitHub/MCP/Cursor/VS Code実利用へ即接続。既存18787認可は該当配備だけ保留。 | E00/E09/E13、E08/E10/E11/E12/E14、4/4・7/7・16/16・22/22・A〜G本体、正式採用/配備/readback/復帰。 |
+| A P0 C1/C2/C3 | 150a1a0で固定共通契約と司令塔/専門Compiler接続を実装済み、維持。統合設計§7の横断Rule Planeを既存profile/規則所有者・Work/Loopの選択/実行/終了に適用。role/phase別の必要Skill/Tool・動的選択・段階読込・データ境界・旧故障前提の必要差分を是正。 | R1〜R7/E01/E04/E05/E12/E14。実送信・実効果で確認。callPreparedのpersonal拒否維持。Bと共通契約・共有ファイルだけ調停。 |
+| B P0 A1/B1/B2/C3/E3 | c272ae2〜3333281のfield directive/atomic graph binding/receipt/MCP互換を維持。既存全体Workと個別Work・Loopの接続、局所BLOCKED/unknown/待機→原因別復旧・未達選択・独立枠補充・再計画。許可済み候補生成/Debug再修正の安全な次taskへの現場判断、追加訂正、実適用/保留/復帰のreadbackを既存契約で成立させる。 | E08/E10/E11/E12/E14/E07。元UUID409/権限/独立review/未知効果照合を維持。既存ループのみ、新API体系/DB/schedulerなし。 |
+| C W1a/W1b C2/D3/E2 | R2保存LSP/Source/依存・R4 Astera COLLECT_ONLY原本を再利用。段階的context/Skill/Tool、決定的read/照合・原文/版/条件/意味評価を改善。既存Memoryの原本・経験・知識を区別、実証拠と未達をhandoff。 | R2/R4/E06。既存Tool/権限/証拠、成立成果をW2/W3へ。Astera本体変更なし。 |
+| D W2/W3 C3/C4/E1/E2 | 保存候補246ce331・実試験・reviewを維持、実caller/契約/反証を現場判断として投入。個別Workの実成果→独立評価→必要修正→親へ返却。W3保存設計8項目/不明2件、計画9項目、独立評価、必要時相談→通常graph復帰。 | R3/R5/R6/R7/R1/E01/E03/E04/E05/E07/E12。E02保持。候補/適用/mission COMPLETEと個別BLOCKEDを区別。 |
+| E P0/W4 A2/A3/D1-D3/E3/F2 | 既存Gate/実token/固定prefix/cache/Thinking/Schema/metrics/Jev・fern限定適合。実失敗を指示/情報/Skill・Tool/制御/モデル/環境に分類して原因別最小調整、同原課題の品質/総時間比較。成立済み能力をGPT/API/GitHub/MCP/Cursor/VS Code実利用へ即接続。18787認可は該当配備のみ保留。 | E00/E09/E13、E08/E10/E11/E12/E14、4/4・7/7・16/16・22/22・A〜G本体、正式採用/配備/readback/復帰。 |
+
+監修更新 LORD-HARNESS-INTEGRATED-20261211：設計§7へ統合。基準3333281、3cfd97e以降4commit/18file、check-run 7/7 SUCCESSを確認。固定共通policy・現行field directiveを再実装しない。Notion比較記録は参考、GitHub実行正本。今回のA/BはRule Plane/全体・個別Work/Loop/現場指示の実用接続、C/D/Eは既存実成果への即適用。各制御を別工程・全段固定通過・新規管理基盤にしない。既存17ID/22試験を維持し、実利用/原要求/安全/独立評価を満たすまで継続。公開資料の全面再調査は不要。最新Current/実行原本は未回収なら同一IDで回収する。
 
 順序は依存のみ：A/Bの共通契約を先に決めて既存実装に反映、C/Dは既存有効経路・保存原本から実働、Eは現行の性能証拠と利用経路を並行。A/Bの全完了待ちを他系統に強制しない。推論/CI/認可待ちにGPT自身が他の独立実装・Debug・結果回収・評価を行う。現行実資源4B最大2/9B排他/各1slot/CPU6/High34GiB/Max36GiB。旧E09の3/4同時実推論要求との矛盾は統合設計§4に従い未達を保持し、安全制約を解除せず現行許可範囲の実並列・競合隔離・4モデル利用を進める。固定3〜5「予約」ではなく3〜5独立実働を維持。採用済み次世代Agent Loopの実用可能経路を優先し、不足は旧CU40の採用済み経路で補う。Lord自身のWorkflow/RunAuthorityと外部GPTの開発Agent Loopを混同せず、CU445本体開発を本件へ追加しない。AI_REQUIRED取得→実作業→submit→advance→次作業を実行可能な範囲で回し、未達を保持。未確認のRev復元/submit/advanceを実施済み扱いしない。
 

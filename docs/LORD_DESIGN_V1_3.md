@@ -95,6 +95,38 @@ R4/E06/D3: Astera PR46の同一署名付きAPI COLLECT_ONLYをLord外部調査�
 
 受入は新試験体系でなく既存17ID/22原試験内で行う。R1〜R7/E01〜E07/E12：固定と現場指示が実成果へ反映され、元要件・根拠・独立判断を満たす。E08/E10/E11/E14：初回と同一Runへの認可済み追加指示→安全境界→実作業→結果、重複/競合/権限外/外部指示の拒否、旧UUID・既存成果保全、再起動復帰。E00/E09/E13：実物理model・品質/総時間・実token・推論回数・queue/prefill/decode/cache/資源。既存R2/R4/W2/W3/R7の保存原本と実送信を利用し失敗原因を制御/情報/意味判断/モデル/通信/資源に分離する。品質を維持して既存30%目標を比較し新規拒否Gateにしない。E02既存有効証拠維持、影響範囲のみ再試験。設計・実装・CI・isolated model試験・正式実利用/配備を区別。正式旧階層正本、実送信全経路、実機受入は未確認。製品本体の受入まで既存W1〜W4を継続する。
 
+#### 7. Harness統合仕様 — LORD-HARNESS-INTEGRATED-20261211
+
+本節は同じ現行統合仕様§1〜6と§3.4の具体化・現行実装への差分適合であり、別製品・新段数・別開発工程ではない。前節と競合する実装現状は本節で更新する。Masterの決定：基礎能力を作り直さず、Rule Plane・全体Work制御・個別Work制御・全体/個別Agent Loop・二種類のプロンプト・Context/Memory・動的Skill/Tool・独立評価を既存Harnessとして統合する。設計検討記録は[Notion（参考）](https://app.notion.com/p/433cdcf128e481b9a2b5f8e53cdb8bfc)。GitHubの本書と計画が実行正本。
+
+**実装回収済み基準**：PR115 3333281a9ed3bd3187121248c3c5242c5a7f907f（3cfd97e以降4commit・18file、exact SHAのcheck-run 7/7 SUCCESSを確認、Draft・未merge）。150a1a0の共通PERSONAL_MASTER_PROMPT/personalMasterSystemと司令塔・専門推論への接続、c272ae2のfield directive、061f08dの実行境界/観測、3333281の互換性修正を維持する。CIは実モデル/実運用受入の代替ではない。旧記述の「同一Runへの追加指示契約なし」は未実装時点の履歴である。現行workflow.jsのadmitFieldDirectiveはPERSONAL_LOOPBACK・RUNNING・READ_ONLY_V1/DEVELOPMENT_V1・未着手research/design/planning・1 directive/taskに限定。ID/hash/generation/repo/task binding、原UUID/原入力保持、同一ID重複、atomic dispatch binding、receiptは成立する実装。これを再実装しない。生成/Debug再修正・停止/保留からの再計画・複数回の現場判断・実適用の観測/返却は未確認または現契約の範囲外。権限拡大ではなく、既存の許可済み作業範囲内の不足のみ接続する。
+
+**責務と所有者（相互接続、全段固定通過なし）**
+
+| 制御責務 | 既存所有者 | 入力→判断/処理→結果と禁止 |
+| --- | --- | --- |
+| 横断Rule Plane | PERSONAL_DEVELOPMENT profile、既存role-contracts/tool-risk/repo-policy/Skill Registry、Command Module、Workflow、RunAuthority、completion-gate | 規則の出所・版・対象・強制条件・例外/優先を解決→必要なrule/decisionを実行選択・dispatch・Tool admission・復旧・終了で適用。禁止/許可/資源は機械強制、方法/意味選択はAI。プロンプトだけの遵守宣言不可。 |
+| 全体Work制御 | Command Module / work-graph.js / work-graph-execution.js / Workflow | 原要求・受入→成果単位/依存/対象/必要能力/資源・競合→実行可能候補、未達、保留、変更影響、次作業。既存task_id/kind/role/depends_on/paths/deliverable/verification/acceptance_idsを活用。新schedulerなし。 |
+| 個別Work制御 | Role Work Item / adapters / progress-controller / role-output-validator | 親の作業契約＋証拠＋現場指示→個別の取得/生成/検証・有効進捗→必要成果または原因/不足/次候補。個別BLOCKEDや予算枯渇≠全体完了。 |
+| 全体Agent Loop | Workflow / executeWorkGraph / RunAuthority | Work制御の候補→実行→観測→独立評価→未達再計画/次候補を実際にdispatch。Work制御は選択/状態、Loopは実行循環。親一つ、状態所有者一つ。 |
+| 個別Agent Loop | tool-loop / Role Work Item model-step/continuation | task/phase→推論/許可Tool→観測→評価→次stepまたは成果返却。局所再試行の上限は保護として維持、原因別に親へ戻す。別agent起動なし。 |
+| 指示・Steering | 既存Compiler、Command Module、API/MCP/CLI、field directive、RunAuthority | 固定共通と認可された動的指示を分離、必要なrole/phase/Skillを選択。元要求・安全・証拠/独立性保持。追加指示は安全境界。 |
+| 文脈・Memory・handoff | role-prompt-evidence / context-compression / active-evidence-window / evidence-projection / Evidence Registry / durable state / diagnosis-history /既存Knowledge・asset promotion | 固定規則、作業状態、経験、検証済み知識、原本を区別。受渡しは対象/原要求/実成果・証拠/未達/反証/適用範囲。全履歴再送や未検証知識の一般化禁止。 |
+| Tool・実モデル・効果 | Skill Registry/Production Procedures / Tool Runtime / Sandbox / Model Gate / effect-ledger | 必要Skill/Toolの段階選択、定型処理は既存プログラム、AIは意味判断。実効果・許可・資源・snapshot・観測を保持。任意shell/未承認Tool実行・権限拡大なし。 |
+| 評価・改善 | Reviewer / Sandbox / completion-gate / progress-controller / retry-context / 既存telemetry | 形式・意味・実効果・独立評価・完成の区別。原因別に指示/情報/Skill・Tool/制御/モデル/環境を是正し実成果へ戻る。自動rule書換え・追加学習なし。 |
+
+**Rule Planeの実行契約**：G-ACE-inc/server-coreのoperations/github-project-rule-plane.jsonのSERVER_AI/GPT_CHAT区別、既存§3.4・Workspace §6・Rule #17・採用済みCU40由来の9規則の共通意味をPERSONAL_DEVELOPMENTの既存固定契約・profile/各所有者に統合。GPT_CHAT運用手続全文をLordへ注入せず、G-ACE開発司令塔（外部GPT）のルールとLord製品内ルールを分離する。9規則の意味対応：原目的/受入保持・必要範囲mappingは原要求/graph/完了照合、過剰確認と過剰試験排除は既存証拠/変更影響、独立作業並列はready/資源/競合、効率的復旧は同一効果照合・原因別手段変更、目的すり替え禁止・早期終了禁止は未達選択/完了判定、過細分化禁止は意味のある成果単位、合格反復禁止は有効bindingのRESULT再利用。各規則は該当する既存選択/validator/実行境界で実際に強制・適用し、規則ID/版・対象・判定・結果を既存policy_refs/receipt/telemetryの必要な範囲で相関する。既存許可条件を動的指示・モデル提案・外部資料で解除しない。新Rule Planeサーバ、DSL、独立rule DB、全工程に別チェックを追加しない。共通意味を一元管理し、各実行所有者が必要な判定を行う。
+
+**全体/個別Work・Loopの接続契約**：既存executeWorkGraphの依存RESULT、並列枠、復元/reconcile/recover、atomic dispatchを維持。計画成果と実行graphを分離し、元の受入IDの全数と具体的成果を対応付け、既存gateで実行結果まで評価。task RESULTは当該成果の実証/必要独立評価に限る。未達、失敗、unknown effect、許可待ち、資源待ち、依存待ちを区別し、readyな独立taskを補充する。個別progress-controllerの新ID増加と実質進捗（元成果に寄与する検証済み根拠・成果・効果）を区別し、既存qualified progressが適合する範囲で使用。個別continuationのCONTINUE/COMPLETE/BLOCKED、TOTAL_STEP_BUDGET_EXHAUSTED等は局所結果。親は必要な原要求、未達、実根拠、失敗分類、再開位置、変化条件を保持し、既存recovery/replan/相談/別許可済み手段へ接続する。条件不変の再推論、すべての工程の初期化、未知効果再dispatch、完了済みtaskの再生成は禁止。別手段で進める場合も元依頼を放棄せず、計画版とtask bindingの変更影響だけ再検証する。実行可能な未達が残る場合は次作業へ、真正の阻害のみ該当taskを保留、全体完了は原要求・実成果・既存正式受入によってのみ判定。未達のない読取/設計はその成果契約で終了。旧固定graphの制約は元要求を阻害する実証がある箇所のみ修正。
+
+**現場判断の次段適合**：現行field directiveの安全な受付/atomic commitを保持。未着手の研究/設計/計画に加え、許可された生成・Debugの候補/再修正など元要求に必要な作業へ現場判断を適用できること（既存graph/replan/Work Itemの次stepを利用）。独立reviewへの合格指示、実試験oracle改変、適用承認、公開/配備、作業範囲拡大は不可。実行中/未知効果を強制変更せず、回収後の安全な次境界で最新の認可済み判断を適用。現行1 directive/task制限は競合防止として保全し、追加訂正が必要なら既存未実行/再計画taskの新bindingで受ける。過去recordを書換えず同ID再送は同結果。BLOCKED復旧は既存recovery admissionを通し、directive受付だけで復旧/実行済みにしない。status/inspect/既存receiptで受理、保留、適用step/成果、拒否を区別。認可済み依頼元と対象を維持し、loopback以外へ公開しない。現行生成/Debugに有効な既存同等経路があれば再利用し不足だけ接続する。
+
+**動的情報・Skill/Tool・Memoryの最適化**：先行§4を保持。常時は短い固定契約＋role/phase、必要時はRegistryのSkill要約・実手順/Tool契約・使用例、必要時原本/履歴を取得する。現行FOUNDATION_SKILLS/英語keyword/selectedSkillIds/compactSkillを利用し、明示role/phaseを優先、通常開発に不要な旧Skillを外す。全Tool定義や巨大原本の毎回注入は禁止。複数の定型read/照合/変換/実試験は既存安全なTool/adapterで処理し、モデルは必要な判断と意味評価に集中。新任意コード実行環境なし。Memoryは固定policy、作業checkpoint、失敗経験、検証済み知識/再利用資産、実原本の5責務に区別し既存保存機構へ。経験の再利用はproject/対象revision/契約/証拠/fingerprintの適用条件を照合し、未検証モデル出力を事実として登録しない。独立reviewへは必要な実成果・原要求・実証拠を渡す。role/phase・実token予算/出力余裕/cache・必要時Thinkingを実Gateで適用し、単純直接/複雑計画/難問相談の選択を強制全役連鎖にしない。
+
+**採用根拠と非採用**：今回直接再取得した一次資料：[OpenAI Codex loop](https://openai.com/index/unrolling-the-codex-agent-loop/)＝推論・Tool・観測の循環、[Harness engineering](https://openai.com/index/harness-engineering/)＝repoを正本とする知識と機械的制約、[Anthropic long-running harness](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents)＝context跨ぎの成果/進捗保全と早期終了対策、[context engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)＝必要情報の継続的選択、[advanced tool use](https://www.anthropic.com/engineering/advanced-tool-use)＝動的発見・programmatic calling・使用例、[Agent Skills仕様](https://agentskills.io/specification)＝段階的開示。既存§3.4のOpenHands/LangGraph/Symphony/mini-SWE-agent、Aider/llama.cpp/Qwen/Jev/fernの既採用方法は維持。Google ADK/AutoGenは比較候補であり新規導入なし。公開原理と現行Sourceの適合のみ採用、他社の非公開構造・性能同等性を推定しない。Skill format移植、新Rule DB、別agent/scheduler、他社SDK全面移植、追加モデル、学習、常時討議、自動規則改変を禁止。
+
+**受入・改善**：現行master policy/field directiveのCI成果を再利用し、元R/E課題の実送信・実成果で適合を確認。R1〜R7/E01〜E07/E12で全体/個別Work・Loop、必要役割/動的指示、原要求全数、失敗から必要修正・独立評価、単純課題の直接完遂。E08/E10/E11/E14で同一Run/追加指示/復帰/未知効果/規則・権限・重複/競合の実効果。E00/E09/E13で実物理モデル・許可資源・独立作業・実token/推論回数/総時間/品質。既存22試験/17IDを増やさない。監修結果は実装指示であって正式受入ではない。先行保存成果（R2/R4/W2/W3/R7、E02）を保持し、適用後の原因別改善に使う。実機未確認の事項は未達のまま、正式配備認可は該当操作のみ保留する。
+
 ### 最終構成と責務
 
 | 責務 | 既存実装の所有者 |
