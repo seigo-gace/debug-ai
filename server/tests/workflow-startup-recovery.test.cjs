@@ -1126,7 +1126,7 @@ test("deterministic invocation envelope failure is blocked at the first failure,
  await assert.rejects(wf.resumeAnalysis({runId:accepted.run_id}),/RUN_NOT_RECOVERABLE:BLOCKED/);
 });
 
-for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false,planningRed=null} of [{redFirst:false,dispute:false},{redFirst:true,dispute:false},{redFirst:true,dispute:true},{redFirst:false,dispute:false,reviewFirst:true},{redFirst:true,dispute:true,viaApi:true},{redFirst:false,dispute:false,reviewFirst:true,viaApi:true,simple:true},{redFirst:false,dispute:false,planningRed:"design"},{redFirst:false,dispute:false,planningRed:"planning"}])test("compound graph connects source and external research, reviewed design, reviewed plan, candidate and shared Sandbox receipts; repair="+redFirst+"; dispute="+dispute+"; final review repair="+reviewFirst+"; HTTP ingress="+viaApi+"; direct candidate="+simple+"; prerequisite rejection="+planningRed,async t=>{
+for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false,planningRed=null,applyGraph=false} of [{redFirst:false,dispute:false},{redFirst:true,dispute:false},{redFirst:true,dispute:true},{redFirst:false,dispute:false,reviewFirst:true},{redFirst:true,dispute:true,viaApi:true},{redFirst:false,dispute:false,reviewFirst:true,viaApi:true,simple:true},{redFirst:false,dispute:false,planningRed:"design"},{redFirst:false,dispute:false,planningRed:"planning"},{redFirst:false,dispute:false,planningRed:"design",applyGraph:true}])test("compound graph connects source and external research, reviewed design, reviewed plan, candidate and shared Sandbox receipts; repair="+redFirst+"; dispute="+dispute+"; final review repair="+reviewFirst+"; HTTP ingress="+viaApi+"; direct candidate="+simple+"; prerequisite rejection="+planningRed+"; explicit apply="+applyGraph,async t=>{
  const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto");
  const {PLANNING_DELIVERABLE_FIELDS}=require("../command-module/index.js");
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-compound-graph-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
@@ -1134,7 +1134,8 @@ for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false,planning
  const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
  const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})}),patchService=new PatchService({runtimeRoot,repoPolicy:policy});
  const directTask="Create b.js exporting 43, test without applying. Use exactly one export assignment.";
- const rawRequest=simple?JSON.stringify({task:directTask,paths:["b.js"]}):"Read a.js, research CommonJS export contract, produce design and development plan for b.js exporting 43, independently review each, create and test candidate without applying. Use exactly one export assignment.";
+ if(applyGraph)fs.writeFileSync(path.join(repo,"package.json"),JSON.stringify({name:"fixture",scripts:{test:"node -e \"require('node:assert/strict').equal(require('./b.js'),43)\""}}));
+ const rawRequest=simple?JSON.stringify({task:directTask,paths:["b.js"]}):"Read a.js, research CommonJS export contract, produce design and development plan for b.js exporting 43, independently review each, create and test candidate "+(applyGraph?"and apply after explicit parent approval":"without applying")+". Use exactly one export assignment.";
  const calls=[],candidateChecks=[],fixtureErrors=[],planningAttempts=new Map();let reads=0,searches=0,plannerCalls=0;
  const external={title:"CommonJS modules",url:"https://nodejs.org/api/modules.html",authority:"REGISTERED_PUBLIC_KB",excerpt:"module.exports defines the exported value.",source_ref:"fixture-node-modules",version:"v22",canonical_record_id:"fixture-node-v22"};
  const evidenceSearch={collect:async()=>{searches++;return {official:[external],evidence_gap:false,request_id:"fixture-external",missing_conditions:[],collection:{status:"COLLECTED",result_limit_reached:false,assessment:{conditions:[]}}};}};
@@ -1186,6 +1187,7 @@ for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false,planning
    }
    assert.equal(role,"local_reviewer");assert.equal(model,"qwen38");
    if(p.diagnosis){calls.push("diagnosis_review");if(dispute&&!calls.includes("revised_diagnosis"))return {content:JSON.stringify({verdict:"FAIL",decision:"BLOCKED",claims:[{type:"INFERENCE",statement:"The causal explanation needs comparison with the exact assertion.",evidence_refs:p.diagnosis.hypotheses[0].evidence_refs,counter_evidence_refs:p.diagnosis.hypotheses[0].evidence_refs}]})};return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:reviewFirst?"Actual candidate source establishes duplicate assignment.":"Actual failure supports wrong export hypothesis.",evidence_refs:[...new Set([...p.diagnosis.hypotheses[0].evidence_refs,...(reviewFirst?p.evidence.filter(e=>["file_change_scope","isolated_candidate_change","deterministic_sandbox_check"].includes(e.payload?.kind)).map(e=>e.evidence_id):[])])]}]})};}
+   if(p.review_packet){calls.push("final_review");return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"FACT",statement:"Actual post-apply checks reviewed",evidence_refs:p.verification_evidence.map(e=>e.evidence_id)}]})};}
    if(p.planning_deliverable){
     const a=p.planning_deliverable;calls.push(a.capability+"_review");
     assert.equal(p.raw_request,rawRequest);
@@ -1249,6 +1251,17 @@ for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false,planning
   const receipt=await apiLookup();assert.equal(receipt.run_id,accepted.run_id);assert.equal(receipt.execution_finished,true);assert.equal(receipt.complete,false);assert.equal(receipt.followup_required,true);assert.equal(receipt.state,"CANDIDATE_TESTS_AND_REVIEW_OBSERVED");assert.deepEqual(receipt.run_status.development_graph,result);assert.equal((await apiStart()).run_id,accepted.run_id);assert.equal(plannerCalls,simple?0:1);assert.equal(receipt.candidate_delivery.status,"VERIFIED_CANDIDATE_AVAILABLE");assert.equal(receipt.candidate_delivery.candidate_id,result.candidate.candidate_id);assert.equal(receipt.candidate_delivery.candidate_hash,result.candidate.candidate_hash);assert.equal(receipt.candidate_delivery.apply_authority,"NONE");assert.equal(receipt.candidate_delivery.patch_applied,false);assert.equal(receipt.run_status.chat_execution.admitted_work_graph.length,simple?3:graph.length);
  }else assert.equal((await w.startAnalysis(input,opts)).run_id,accepted.run_id);
  assert.equal(candidateChecks.length,redFirst||reviewFirst?2:1);assert.equal(searches,simple?0:1);
+ if(applyGraph){
+  const c=result.candidate,approval={runId:accepted.run_id,candidateId:c.candidate_id,candidateHash:c.candidate_hash,decision:"approve",repo};
+  assert.equal(fs.existsSync(path.join(repo,"b.js")),false);
+  await assert.rejects(w.approveAndVerify({...approval,candidateHash:"f".repeat(64)}),/GRAPH_APPROVAL_BINDING_MISMATCH/);
+  assert.equal(fs.existsSync(path.join(repo,"b.js")),false);
+  const applied=await w.approveAndVerify(approval);
+  assert.equal(applied.state,"COMPLETE",JSON.stringify(applied));assert.equal(applied.mission_complete,true);assert.equal(applied.effect_receipt_observed,true);
+  assert.equal(require(path.join(repo,"b.js")),43);
+  const terminal=w.status(accepted.run_id);assert.equal(terminal.state,"COMPLETE");assert.equal(terminal.chat_execution.patch_continuation.mission_complete,true);
+  assert.deepEqual(await w.approveAndVerify(approval),applied);assert.equal(calls.filter(x=>x==="final_review").length,1);
+ }
 });
 
 test("same-run field directive reaches a pending graph task through the existing HTTP boundary and survives receipt readback",async t=>{

@@ -58,7 +58,7 @@ function researcherOfficialEvidencePayload({context,officialRecords,evidenceGap,
   if(evidenceGap&&!officialRecords.length)return {official_search:{admitted:false,diagnostic_kind:context?.official_search_diagnostic_kind??null,meaning:OFFICIAL_SEARCH_GAP_MEANING},evidence_gap:true,evidence_gap_scope:"official_evidence_search"};
   return {official:evidencePromptView(officialRecords),evidence_gap:evidenceGap,evidence_status:evidenceStatus,evidence_gap_scope:"official_evidence_search"};
 }
-const {buildCompletionGateInput,evaluateCompletionGate,developmentGraphCandidateObserved,evaluatePlanningCompletion}=require("./control/completion-gate.js");
+const {buildCompletionGateInput,evaluateCompletionGate,developmentGraphCandidateObserved,evaluatePlanningCompletion,qualifyDevelopmentGraphDelivery}=require("./control/completion-gate.js");
 const {makePatchPacket,makeReviewPacket,publicReviewPacketSummary,assertPatchRequirements,patchCandidatePrompt,graphPatchPromptView}=require("./control/runtime-packets.js");
 const {scrub}=require("./runtime-evidence.js");
 const {observeAiCalls,observeToolCalls}=require("./control/run-observation-context.js");
@@ -1557,7 +1557,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const selectedResearch=capability||compoundPlanning?all.filter(r=>r.task.kind==="research"&&r.task.role==="code_scout"):[];
     const unresolvedResearch=selectedResearch.flatMap(r=>(r.result?.unknowns||[]).map(unknown=>({task_id:r.task.task_id,unknown})));
     const evidenceGap=correctionIncomplete||results.some(r=>r.status!=="RESULT")||research.some(r=>r.research_status!=="SUPPORTED")||reviews.some(r=>r.verdict!=="PASS")||(compoundPlanning&&(unresolvedResearch.length>0||!graph.filter(t=>["design","planning"].includes(t.kind)).every(t=>settled.some(r=>r.task_id===t.task_id))||!developmentPlanningReady(graph,new Map(settled.map(r=>[r.task_id,r.observation])))))||(general&&settled.some(r=>graph.find(t=>t.task_id===r.task_id)?.role==="local_reviewer"&&(r.observation.planning_review_target?r.observation.planning_completion?.complete!==true:r.observation.review_coverage?.complete!==true)));
-    const result={schema:"debugai.read-only-research/v1",run_id:runId,state:"READ_ONLY_GRAPH_RESULT",selected_roles:inputRecord.payload.research_roles,mission_complete:false,patch_applied:false,diagnosis_performed:false,review_performed:reviews.length>0,scouts:all.filter(r=>r.task.role.endsWith("_scout")).map(r=>r.result),research:research.at(-1)||null,...(reviews.length?{local_review:reviews.at(-1)}:{}),evidence_gap:evidenceGap,evidence_status:evidenceGap?"GRAPH_EVIDENCE_INCOMPLETE":"GRAPH_RESULTS_OBSERVED",evidence_refs:mergeEvidenceIds(...settled.map(r=>r.observation.evidence_refs)),graph_results:results.map(r=>({task_id:r.task_id,status:r.status,...(r.code?{code:r.code}:{}),...(r.observation?{result:r.observation.result,evidence_refs:r.observation.evidence_refs,...(r.observation.review_report?{review_report:r.observation.review_report,review_coverage:r.observation.review_coverage}:{}),...(r.observation.planning_review_target?{planning_review_target:r.observation.planning_review_target,planning_completion:r.observation.planning_completion}:{}),...(r.observation.command_execution?{command_execution:r.observation.command_execution}:{})}:{})}))};
+    const result={schema:"debugai.read-only-research/v1",run_id:runId,state:"READ_ONLY_GRAPH_RESULT",selected_roles:inputRecord.payload.research_roles,mission_complete:false,patch_applied:false,diagnosis_performed:false,review_performed:reviews.length>0,scouts:all.filter(r=>r.task.role.endsWith("_scout")).map(r=>r.result),research:research.at(-1)||null,...(reviews.length?{local_review:reviews.at(-1)}:{}),evidence_gap:evidenceGap,evidence_status:evidenceGap?"GRAPH_EVIDENCE_INCOMPLETE":"GRAPH_RESULTS_OBSERVED",evidence_refs:mergeEvidenceIds(...settled.map(r=>r.observation.evidence_refs)),graph_results:results.map(r=>({task_id:r.task_id,status:r.status,...(r.code?{code:r.code}:{}),...(r.observation?{result:r.observation.result,evidence_refs:r.observation.evidence_refs,...(r.observation.review_report?{review_report:r.observation.review_report,review_coverage:r.observation.review_coverage}:{}),...(r.observation.planning_review_target?{planning_review_target:r.observation.planning_review_target,planning_deliverable_ref:r.observation.planning_deliverable_ref,planning_completion:r.observation.planning_completion}:{}),...(r.observation.command_execution?{command_execution:r.observation.command_execution}:{})}:{})}))};
     const resultEvidence=citedResultEvidence(all.map(r=>r.result?.candidate?.sections?r.result.candidate:r.result),settled.flatMap(r=>r.observation.records||[]),settled.flatMap(r=>r.observation.tool_evidence||[]));
     const pending=correctionPending||results.some(r=>r.status==="DISPATCHED");
     const originalCandidate=all.find(r=>r.task.kind==="candidate")?.result??null,verifiedReceipts=all.filter(r=>r.task.kind==="verification").map(r=>r.result);
@@ -1569,7 +1569,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const verified=general&&candidateBound&&acceptanceCoverage.complete&&developmentGraphCandidateObserved({candidate,evidenceGap,checks,reviews});
     const deliverable=capability?all.find(r=>r.task.kind==="design")?.result??null:null;
     const planningCompletion=capability?evaluatePlanningCompletion({capability,deliverable,reviews,allTasksObserved:results.every(r=>r.status==="RESULT"),evidenceGap,unresolvedResearch,repositoryRevision:revision,patchApplied:false}):null;
-    const final=general?{schema:"debugai.development-graph/v1",run_id:runId,state:verified?"CANDIDATE_TESTS_AND_REVIEW_OBSERVED":"DEVELOPMENT_GRAPH_INCOMPLETE",candidate,graph_results:result.graph_results,result_evidence:resultEvidence,acceptance_linkage:acceptanceCoverage,...(planningCorrectionHistory.length?{planning_correction_history:planningCorrectionHistory}:{}),...(reviewCorrectionHistory.length?{review_correction_history:reviewCorrectionHistory}:{}),mission_complete:false,patch_applied:false,pending_reconciliation:pending}: {...result,result_evidence:resultEvidence,pending_reconciliation:pending,...(planningCorrectionHistory.length?{planning_correction_history:planningCorrectionHistory}:{}),...(capability?{planning_capability:capability,planning_deliverable:deliverable,planning_completion:planningCompletion,mission_complete:planningCompletion.complete}:{})};
+    const final=general?{schema:"debugai.development-graph/v1",run_id:runId,input_digest:inputRecord.payload_digest,repository_revision:revision,evidence_gap:evidenceGap,state:verified?"CANDIDATE_TESTS_AND_REVIEW_OBSERVED":"DEVELOPMENT_GRAPH_INCOMPLETE",candidate,graph_results:result.graph_results,result_evidence:resultEvidence,acceptance_linkage:acceptanceCoverage,...(planningCorrectionHistory.length?{planning_correction_history:planningCorrectionHistory}:{}),...(reviewCorrectionHistory.length?{review_correction_history:reviewCorrectionHistory}:{}),mission_complete:false,patch_applied:false,pending_reconciliation:pending}: {...result,result_evidence:resultEvidence,pending_reconciliation:pending,...(planningCorrectionHistory.length?{planning_correction_history:planningCorrectionHistory}:{}),...(capability?{planning_capability:capability,planning_deliverable:deliverable,planning_completion:planningCompletion,mission_complete:planningCompletion.complete}:{})};
     const stage=await saveStage(runId,general?"development_graph_result":"read_only_research_result",final,WorkflowStepId.FINAL_ANALYSIS);
     runtimeEvidence?.write(runId,general?"development_graph_result":"read_only_research_result",stage.payload);
     const jobStatus=graphJobStatus({pending,general,verified,planningCompletion});
@@ -2868,7 +2868,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         resolveAccepted({state:"ALREADY_ACCEPTED",run_id:runId,candidate_id:candidateId});
         const done=loadStageRef(runId,"approved_review_result")?.payload;
         if(done?.candidate?.id===candidateId&&done.candidate.candidate_hash===candidateHash){
-          const settled=await approveAndVerify({runId,candidateId,candidateHash,decision:"approve",repo});
+          const settled=await approveAndVerify({runId,candidateId,candidateHash,decision:"approve",repo},{chatApproval:true});
           return saveChatPatchRecord(runId,resultKey,{candidate_id:candidateId,candidate_hash:candidateHash,
             state:settled.state,mission_complete:settled.state==="COMPLETE"&&settled.completion_gate?.complete===true,
             effect_receipt_observed:Boolean(settled.applied?.receipt)});
@@ -2885,7 +2885,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       }
       // Same existing apply and Strict Completion authority. The authenticated
       // chat owner's exact approval is required; no model-generated approval.
-      const out=await approveAndVerify({runId,candidateId,candidateHash,decision:"approve",repo});
+      const out=await approveAndVerify({runId,candidateId,candidateHash,decision:"approve",repo},{chatApproval:true});
       return saveChatPatchRecord(runId,resultKey,{candidate_id:candidateId,candidate_hash:candidateHash,
         state:out.state,mission_complete:out.state==="COMPLETE"&&out.completion_gate?.complete===true,
         effect_receipt_observed:Boolean(out.applied?.receipt),
@@ -3119,9 +3119,51 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     }
   }
 
-  async function approveAndVerify({runId,candidateId,candidateHash,decision,repo}){
+  // General development already produced an isolated candidate. The
+  // controlling parent's existing explicit approval entry can use it
+  // directly; do not manufacture a diagnosis or regenerate a candidate.
+  async function graphApprovalAdmission({runId,candidateId,candidateHash,decision,repo}){
+    if(!authority?.durableEnabled?.())return null;
+    const {state,manifest}=authority.loadDurable(runId),inputRef=manifest.workflow_input_refs?.analysis_input;
+    if(!inputRef)return null;
+    const input=loadDurableAnalysisInput({authority,recordPath:inputRef});
+    if(input.payload.command_plan?.graph_execution!=="DEVELOPMENT_V1")return null;
+    if(decision!=="approve"||manifest.cancellation!==null||input.payload.execution_profile!=="PERSONAL_DEVELOPMENT"||!input.payload.chat_origin||input.record.run_id!==runId)throw Error("GRAPH_APPROVAL_NOT_ADMITTED");
+    const target=repoPolicy?repoPolicy.assertRepo(repo??state.project_dir):path.resolve(String(repo??state.project_dir));
+    if(target!==state.project_dir)throw Error("GRAPH_APPROVAL_REPOSITORY_MISMATCH");
+    assertExecutionRouteBinding(input.payload,aiCore.local_role_route_binding);
+    const existing=loadStageRef(runId,"chat_patch_intent"),proof=loadStageRef(runId,"chat_patch_result");
+    const graph=loadStageRef(runId,"development_graph_result");
+    if(!graph||graph.record.run_id!==runId||graph.payload.input_digest!==input.record.payload_digest||graph.payload.evidence_gap!==false)throw Error("GRAPH_APPROVAL_PROOF_REQUIRED");
+    const delivery=qualifyDevelopmentGraphDelivery({plan:input.payload.command_plan.candidate,graph:graph.payload,settled:true,strictPlanning:true});
+    if(delivery?.status!=="VERIFIED_CANDIDATE_AVAILABLE")throw Error("GRAPH_APPROVAL_PROOF_REQUIRED");
+    if(existing){
+      if(existing.payload.graph_result_digest!==graph.record.payload_digest||existing.payload.input_digest!==input.record.payload_digest||!proof||proof.payload.intent_digest!==existing.record.payload_digest||proof.payload.candidate_id!==candidateId||proof.payload.candidate_hash!==candidateHash)throw Error("GRAPH_APPROVAL_BINDING_MISMATCH");
+    }else{
+      const cursor=manifest.workflow_cursor;
+      if(state.job_status!=="DONE"||cursor.step_id!==WorkflowStepId.FINAL_ANALYSIS||cursor.step_phase!==StepPhase.DONE||cursor.step_result_ref!==graph.path||activeRuns.has(runId)||authority.load(runId).state!=="RESOLVING"||delivery.candidate_id!==candidateId||delivery.candidate_hash!==candidateHash||snapshotRepo(target)!==graph.payload.repository_revision||manifest.snapshot_refs?.repository_snapshot_id&&manifest.snapshot_refs.repository_snapshot_id!==graph.payload.repository_revision)throw Error("GRAPH_APPROVAL_BINDING_MISMATCH");
+      const candidate=patchService.load(candidateId);assertCandidateIntegrity(candidate);
+      const packet=candidate.requirement_binding;
+      if(candidate.candidate_hash!==candidateHash||candidate.repo!==target||packet?.payload?.run_id!==runId||packet?.payload?.requirement_contract?.input?.verbatim_request!==input.payload.raw_request||contentHash(candidate.operations)!==contentHash(delivery.candidate_evidence.payload.value.operations))throw Error("GRAPH_APPROVAL_BINDING_MISMATCH");
+      assertPatchRequirements(packet,{operations:candidate.operations,repositoryRevision:graph.payload.repository_revision,sourceHashes:patchPacketSource(target,packet.payload.paths).preconditionHashes});
+      const intent=makeDurableWorkflowStage({runId,key:"chat_patch_intent",payload:{input_digest:input.record.payload_digest,graph_result_digest:graph.record.payload_digest,repository_revision:graph.payload.repository_revision,selected_paths:packet.payload.paths,source_hashes:packet.payload.precondition_hashes,absent_paths:candidate.preconditions.filter(p=>!p.exists).map(p=>p.path)}});
+      const result=makeDurableWorkflowStage({runId,key:"chat_patch_result",payload:{intent_digest:intent.record.payload_digest,status:"WAITING_APPROVAL",candidate_id:candidateId,candidate_hash:candidateHash,verification_status:"FINAL_VALID",recovered:false,patch_applied:false}});
+      await authority.commitDurable({runId,expectedInputRefs:[{index:"analysis_input",ref:inputRef},{index:"development_graph_result",ref:graph.path},{index:"chat_patch_intent",ref:null},{index:"chat_patch_result",ref:null}],manifestPatch:{workflow_input_refs:{chat_patch_intent:intent.path,chat_patch_result:result.path}},immutableRecords:[intent,result].map(m=>({path:m.path,record:m.record}))});
+    }
+    // A crash before either projection transition is known unstarted.
+    // Once approval intent exists, the existing approval owner reconciles it.
+    let run=authority.load(runId);
+    if(run.state==="RESOLVING"||run.state==="PATCH_READY"){
+      if(snapshotRepo(target)!==graph.payload.repository_revision)throw Error("GRAPH_APPROVAL_REPOSITORY_MISMATCH");
+      if(run.state==="RESOLVING")run=authority.transition(run,"PATCH_READY");
+      authority.transition(run,"WAITING_APPROVAL");
+    }
+    return {runId,chatOrigin:input.payload.chat_origin,candidateId,candidateHash};
+  }
+  async function approveAndVerify({runId,candidateId,candidateHash,decision,repo},{chatApproval=false}={}){
     assertNotReadOnlyResearch(runId);
     if(!patchService)throw new Error("PATCH_SERVICE_REQUIRED");
+    if(!chatApproval){const graph=await graphApprovalAdmission({runId,candidateId,candidateHash,decision,repo});if(graph)return approveChatPatch(graph);}
     const chatFinal=Boolean(authority?.durableEnabled?.()&&loadStageRef(runId,"chat_patch_intent"));
     if(chatFinal){const proof=loadStageRef(runId,"chat_patch_result")?.payload;if(decision==="approve"&&(!proof||proof.status!=="WAITING_APPROVAL"||proof.candidate_id!==candidateId||proof.candidate_hash!==candidateHash||proof.verification_status!=="FINAL_VALID"))throw new Error("CHAT_PATCH_PREAPPROVAL_PROOF_REQUIRED");}
     let run=null;if(authority)run=authority.load(runId);
@@ -3202,7 +3244,10 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     runtimeEvidence?.write(runId,"final_review_route",finalReview);
     const currentRepositoryRevision=targetRepo?snapshotRepo(targetRepo):null;
     const analysisEvidenceRecord=runtimeEvidence?.list?.(runId,{types:["analysis"],limit:1})?.[0]||null;
-    const completion_gate=evaluateCompletionGate(buildCompletionGateInput({runId,runState:run?.state||"RETESTING",candidateId,candidateHash,decision,patchResult:out,postApplyRepositoryRevision,currentRepositoryRevision,localReview:local_review,externalFinal:final,localFinalFallback:localFinal,analysisEvidenceRecord}));
+    const graphIntent=authority?.durableEnabled?.()?loadStageRef(runId,"chat_patch_intent")?.payload:null;
+    const graphStage=graphIntent?.graph_result_digest?loadStageRef(runId,"development_graph_result"):null;
+    const graphEvidenceRecord=graphStage&&graphStage.record.payload_digest===graphIntent.graph_result_digest&&graphStage.payload.input_digest===graphIntent.input_digest?{type:"development_graph_result",payload:graphStage.payload}:null;
+    const completion_gate=evaluateCompletionGate(buildCompletionGateInput({runId,runState:run?.state||"RETESTING",candidateId,candidateHash,decision,patchResult:out,postApplyRepositoryRevision,currentRepositoryRevision,localReview:local_review,externalFinal:final,localFinalFallback:localFinal,analysisEvidenceRecord,graphEvidenceRecord}));
     runtimeEvidence?.write(runId,"completion_gate",completion_gate);
     const finalPass=String((final||localFinal)?.json?.verdict||"").toUpperCase()==="PASS",complete=completion_gate.complete;
     if(!durableFinal){

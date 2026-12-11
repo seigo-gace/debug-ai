@@ -1,5 +1,6 @@
 "use strict";
 
+const {supportsDevelopmentGraph,developmentPlanningReviewTarget,developmentAcceptanceCoverage}=require("../command-module/work-graph.js");
 const REQUIRED_TRUE=Object.freeze([
   "candidate_identity_valid",
   "approval_receipt_valid",
@@ -40,7 +41,8 @@ function buildCompletionGateInput({
   localReview=null,
   externalFinal=null,
   localFinalFallback=null,
-  analysisEvidenceRecord=null
+  analysisEvidenceRecord=null,
+  graphEvidenceRecord=null
 }={}){
   const candidate=patchResult?.candidate||null,receipt=patchResult?.applied?.receipt||null;
   const candidateIdentityValid=Boolean(candidate&&nonEmptyString(candidateId)&&nonEmptyString(candidateHash)&&candidate.id===candidateId&&candidate.candidate_hash===candidateHash);
@@ -50,7 +52,9 @@ function buildCompletionGateInput({
   const requiredVerificationExecuted=Array.isArray(patchResult?.checks)&&patchResult.checks.length>0&&patchResult.checks.every(check=>check?.executed===true);
   const deterministicVerificationPass=requiredVerificationExecuted&&completionChecksPass(patchResult.checks)&&completionGatesPass(patchResult?.gates)&&patchResult?.pass===true;
   const analysisPayload=analysisEvidenceRecord?.type==="analysis"&&analysisEvidenceRecord?.payload&&typeof analysisEvidenceRecord.payload==="object"?analysisEvidenceRecord.payload:null;
-  const evidenceGapKnown=typeof analysisPayload?.evidence_gap==="boolean";
+  const graphPayload=graphEvidenceRecord?.type==="development_graph_result"?graphEvidenceRecord.payload:null;
+  const graphEvidenceBound=graphPayload?.schema==="debugai.development-graph/v1"&&graphPayload.run_id===runId&&graphPayload.state==="CANDIDATE_TESTS_AND_REVIEW_OBSERVED"&&graphPayload.candidate?.candidate_id===candidateId&&graphPayload.candidate?.candidate_hash===candidateHash&&graphPayload.acceptance_linkage?.complete===true&&graphPayload.pending_reconciliation===false&&graphPayload.patch_applied===false&&graphPayload.mission_complete===false&&graphPayload.evidence_gap===false;
+  const evidenceGapKnown=graphEvidenceBound||typeof analysisPayload?.evidence_gap==="boolean";
   const mandatoryUnknowns=[];
   if(!revisionKnown)mandatoryUnknowns.push("repository_revision");
   if(!evidenceGapKnown)mandatoryUnknowns.push("analysis_evidence_gap");
@@ -65,7 +69,7 @@ function buildCompletionGateInput({
     local_review_pass:reviewVerdict(localReview)==="PASS",
     required_external_final_pass:reviewVerdict(externalFinal)==="PASS",
     required_final_review_pass:reviewVerdict(externalFinal)==="PASS"||(!externalFinal&&localFinalFallback?.provider==="local_reviewer"&&localFinalFallback?.review_kind==="final"&&localFinalFallback?.external_status==="UNAVAILABLE"&&nonEmptyString(localFinalFallback?.unavailable_code)&&reviewVerdict(localFinalFallback)==="PASS"&&reviewVerdict(localReview)==="PASS"),
-    no_blocking_evidence_gap:evidenceGapKnown&&analysisPayload.evidence_gap===false,
+    no_blocking_evidence_gap:graphEvidenceBound||evidenceGapKnown&&analysisPayload?.evidence_gap===false,
     run_final_contract_valid:nonEmptyString(runId)&&runState==="RETESTING",
     mandatory_unknowns:Object.freeze(mandatoryUnknowns)
   });
@@ -97,6 +101,36 @@ function developmentGraphCandidateObserved({candidate,evidenceGap,checks,reviews
   return Boolean(candidate&&evidenceGap===false&&Array.isArray(checks)&&checks.length>0&&checks.every(v=>v?.status==="FINAL_VALID"&&Array.isArray(v.checks)&&v.checks.length>0&&v.checks.every(c=>c?.executed===true&&c.status==="PASS"&&!c.timed_out))&&Array.isArray(reviews)&&reviews.length>0&&reviews.every(r=>r?.verdict==="PASS"&&r.decision==="DONE"&&Array.isArray(r.claims)&&r.claims.length>0));
 }
 
+// Both candidate delivery and the explicit approval boundary consume the
+// same admitted graph proof. This function never grants mutation authority.
+function qualifyDevelopmentGraphDelivery({plan,graph,settled,directPaths=null,strictPlanning=false}={}){
+  if(!plan)return null;
+  const incomplete={status:"CANDIDATE_UNVERIFIED",patch_applied:false,apply_authority:"NONE"};
+  if(!supportsDevelopmentGraph(plan)||!developmentAcceptanceCoverage(plan.model_selection.work_graph).complete||!settled||graph.pending_reconciliation||graph.state!=="CANDIDATE_TESTS_AND_REVIEW_OBSERVED"||graph.patch_applied!==false||graph.mission_complete!==false)return incomplete;
+  const tasks=plan.model_selection.work_graph,candidateTask=tasks.find(t=>t.kind==="candidate"),candidate=graph.candidate,rows=graph.graph_results;
+  if(!candidate||candidate.patch_applied!==false||!Array.isArray(rows)||rows.length!==tasks.length||rows.some(r=>r.status!=="RESULT"))return incomplete;
+  const byId=new Map(rows.map(r=>[r.task_id,r]));
+  if(byId.size!==tasks.length||tasks.some(t=>!byId.has(t.task_id)))return incomplete;
+  const initial=byId.get(candidateTask.task_id)?.result,verifications=tasks.filter(t=>t.kind==="verification").map(t=>byId.get(t.task_id)?.result);
+  const reviews=tasks.filter(t=>t.kind==="review"),finalReviews=reviews.filter(t=>developmentPlanningReviewTarget(tasks,t)===null).map(t=>byId.get(t.task_id));
+  const planningReviews=reviews.filter(t=>developmentPlanningReviewTarget(tasks,t)!==null);
+  if(!initial||verifications.some(v=>!v||v.initial_candidate_id!==initial.candidate_id||v.initial_candidate_hash!==initial.candidate_hash||
+    v.candidate_id!==candidate.candidate_id||v.candidate_hash!==candidate.candidate_hash||!Array.isArray(v.verification?.checks)||!v.verification.checks.every(c=>c.patch_candidate_id===candidate.candidate_id&&c.patch_candidate_hash===candidate.candidate_hash))||
+    finalReviews.some(r=>r.review_coverage?.complete!==true)||
+    planningReviews.some(t=>{const target=developmentPlanningReviewTarget(tasks,t),row=byId.get(t.task_id);return row.planning_review_target!==target||(strictPlanning&&row.planning_deliverable_ref!==byId.get(target)?.result?.deliverable_ref)||row.planning_completion?.complete!==true||row.result?.verdict!=="PASS";})||
+    !Array.isArray(candidate.files)||!candidate.files.length||candidate.files.some(f=>!candidateTask.paths.includes(f))||
+    directPaths&&candidate.files.some(f=>!directPaths.includes(f))||
+    !developmentGraphCandidateObserved({candidate,evidenceGap:false,checks:verifications.map(v=>v.verification),reviews:finalReviews.map(r=>r.result)}))return incomplete;
+  const matched=(graph.result_evidence||[]).filter(r=>r.payload?.kind==="isolated_candidate_change"&&r.payload.value?.candidate_id===candidate.candidate_id&&r.payload.value?.candidate_hash===candidate.candidate_hash);
+  if(matched.length!==1)return incomplete;
+  const record=matched[0],v=record.payload.value;
+  if(finalReviews.some(r=>!r.result.claims.some(c=>Array.isArray(c.evidence_refs)&&c.evidence_refs.includes(record.evidence_id))))return incomplete;
+  try{require("./evidence-registry.js").assertEvidenceRecord(record);}catch{return incomplete;}
+  if(!Array.isArray(v.files)||JSON.stringify([...v.files].sort())!==JSON.stringify([...candidate.files].sort())||!Array.isArray(v.operations)||!v.operations.length||
+    v.operations.some(op=>!v.files.includes(op.path)))return incomplete;
+  return {status:"VERIFIED_CANDIDATE_AVAILABLE",candidate_id:candidate.candidate_id,candidate_hash:candidate.candidate_hash,files:candidate.files,candidate_evidence:record,patch_applied:false,apply_authority:"NONE"};
+}
+
 function evaluatePlanningCompletion({capability,deliverable,reviews,allTasksObserved,evidenceGap,unresolvedResearch=[],repositoryRevision,patchApplied}={}){
   const candidate=deliverable?.candidate,artifact=deliverable?.deliverable_ref,request=deliverable?.request_ref;
   const fields=require("../command-module/index.js").PLANNING_DELIVERABLE_FIELDS[capability];
@@ -123,4 +157,4 @@ function evaluatePlanningCompletion({capability,deliverable,reviews,allTasksObse
   const failed=Object.keys(checks).filter(k=>!checks[k]);
   return Object.freeze({schema:"debugai.planning-completion/v1",capability,complete:failed.length===0,checks:Object.freeze(checks),section_review_coverage:Object.freeze(coverage),unresolved_research:Object.freeze(Array.isArray(unresolvedResearch)?[...unresolvedResearch]:[]),failed_requirements:Object.freeze(failed)});
 }
-module.exports={evaluatePlanningCompletion,REQUIRED_TRUE,reviewVerdict,completionChecksPass,completionGatesPass,buildCompletionGateInput,evaluateCompletionGate,assertCompletionGate,developmentGraphCandidateObserved};
+module.exports={qualifyDevelopmentGraphDelivery,evaluatePlanningCompletion,REQUIRED_TRUE,reviewVerdict,completionChecksPass,completionGatesPass,buildCompletionGateInput,evaluateCompletionGate,assertCompletionGate,developmentGraphCandidateObserved};
