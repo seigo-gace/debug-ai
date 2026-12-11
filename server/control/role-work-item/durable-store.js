@@ -59,7 +59,7 @@ function makeRoleWorkItemDurableStore({authority,runId}={}){
     },
     async commit(key,revision,nextState){
       const {index,pathPrefix}=locate(key);
-      const {manifest}=authority.loadDurable(runId);
+      const {manifest,state}=authority.loadDurable(runId);
       const ref=manifest.workflow_input_refs?.[index];
       let previous=null;
       if(ref){
@@ -74,9 +74,15 @@ function makeRoleWorkItemDurableStore({authority,runId}={}){
         await authority.commitDurable({runId,expectedInputRef:{index,ref:ref??null},manifestPatch:{workflow_input_refs:{[index]:path}},
           immutableRecords:[{path,record:nextState}]});
       }catch(error){
-        // Existing durable authority rejects stale writer generation/epoch.
-        // Never retry a speculative conflicting record write here.
-        throw error;
+        // Reconcile only an uncertain acknowledgement of this exact write.
+        // Integrity, authorization and epoch failures remain authoritative.
+        if(/STALE|EPOCH|FENCE|CONFLICT|DENIED|AUTHORI[ZS]|INTEGRITY/i.test(String(error?.code||error?.message||""))||
+           !(error?.outcome_unknown===true||/TIMEOUT|NETWORK|OUTCOME_UNKNOWN|DEADLINE/i.test(String(error?.code||error?.message||""))))throw error;
+        const actual=authority.loadDurable(runId);
+        if(actual.state?.execution_epoch!==state?.execution_epoch||actual.manifest.workflow_input_refs?.[index]!==path)throw error;
+        const stored=authority.readDurableRecord(path);
+        if(stored?.schema!==nextState.schema||stored?.key!==key||stored?.revision!==nextState.revision||
+           stored?.input_binding!==nextState.input_binding||contentHash(stored)!==contentHash(nextState))throw error;
       }
     }
   };

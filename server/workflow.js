@@ -799,8 +799,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     });
   }
   async function continueDiagnoserTask({runId,workItemId,inputBinding,task,
-    baseEvidenceIds=[],evidenceRecords=[],semanticCriteria=null,requireSemanticProgress=false,maxStepsPerCall=1,maxTotalSteps=12,signal=null,structuredTask=false}={}){
-    if(semanticCriteria!==null||requireSemanticProgress||recoveryHooks?.requireSemanticProgress===true||recoveryHooks?.semanticCriteria?.[workItemId])return continueRoleTask({runId,role:"diagnoser",workItemId,inputBinding,task,baseEvidenceIds,evidenceRecords,semanticCriteria,requireSemanticProgress,maxStepsPerCall,maxTotalSteps,signal,structuredTask});
+    baseEvidenceIds=[],evidenceRecords=[],semanticCriteria=null,requireSemanticProgress=false,maxStepsPerCall=1,maxTotalSteps=12,signal=null,structuredTask=false,guardStepDispatch=false}={}){
+    if(semanticCriteria!==null||requireSemanticProgress||recoveryHooks?.requireSemanticProgress===true||recoveryHooks?.semanticCriteria?.[workItemId])return continueRoleTask({runId,role:"diagnoser",workItemId,inputBinding,task,baseEvidenceIds,evidenceRecords,semanticCriteria,requireSemanticProgress,maxStepsPerCall,maxTotalSteps,signal,structuredTask,guardStepDispatch});
     if(!authority?.durableEnabled?.())throw new Error("DIAGNOSER_DURABLE_AUTHORITY_REQUIRED");
     if(typeof task!=="string"||!task.trim())throw new Error("DIAGNOSER_TASK_REQUIRED");
     if(!Array.isArray(baseEvidenceIds)||!baseEvidenceIds.every(x=>typeof x==="string"))
@@ -813,7 +813,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const boundInput=contentHash({role:"diagnoser",task,evidence,input_binding:inputBinding,...(executionModel!=="legacy"?{execution_model:executionModel}:{}),...(aiCore.runtime_route_binding?{core_route_binding:aiCore.runtime_route_binding}:{})});
     workItemId=recoveryRoleWorkId(runId,"diagnoser",workItemId);
     return continueDiagnoserWorkItem({authority,runId,workItemId,inputBinding:boundInput,
-      maxStepsPerCall,maxTotalSteps,signal,repairStalledProgress:executionModel!=="legacy",repairFinal:aiCore.active_role_profile==="PERSONAL_DEVELOPMENT",
+      maxStepsPerCall,maxTotalSteps,signal,guardStepDispatch,repairStalledProgress:executionModel!=="legacy",repairFinal:aiCore.active_role_profile==="PERSONAL_DEVELOPMENT",
       buildStepPrompt:async({step,previousProgress})=>({
         system:"Diagnoser. Investigate only the SAME diagnosis task. Each response must be a compact JSON object with status CONTINUE, COMPLETE, or BLOCKED. For CONTINUE return progress with verified evidence_refs and explicit remaining_work. For COMPLETE return result matching the existing Diagnoser canonical role contract. Every active hypothesis must contain a concrete cause statement and falsification condition grounded in evidence; if unavailable return INSUFFICIENT_EVIDENCE rather than an ID-only claim. No unsupported evidence or hidden reasoning. No tools or mutations in this opt-in path.",
         user:attachDiagnosticObservationAnchors(registeredEvidenceUserPayload({task,step,previousProgress,evidence,validatedRecords,structuredTask}),validatedRecords,evidence)

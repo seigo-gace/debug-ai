@@ -11,7 +11,7 @@ const {makeRoleWorkItemDurableStore}=require("../durable-store.js");
 async function continueDiagnoserWorkItem({
   authority,runId,workItemId,inputBinding,invokeDiagnoser,
   buildStepPrompt,validateIntermediate,validateDiagnosis,
-  maxStepsPerCall=1,maxTotalSteps=12,signal=null,repairStalledProgress=false,repairFinal=false
+  maxStepsPerCall=1,maxTotalSteps=12,signal=null,repairStalledProgress=false,repairFinal=false,guardStepDispatch=false
 }={}){
   if(typeof invokeDiagnoser!=="function"||typeof buildStepPrompt!=="function"||
     typeof validateIntermediate!=="function"||typeof validateDiagnosis!=="function")
@@ -32,7 +32,7 @@ async function continueDiagnoserWorkItem({
     executeStep,
     validateProgress:async args=>validateIntermediate({progress:args.progress,previousProgress:args.previousProgress,output:args.output}),
     validateCompletion:async args=>validateDiagnosis({result:args.result,previousProgress:args.previousProgress,output:args.output}),
-    maxStepsPerCall,maxTotalSteps,signal
+    maxStepsPerCall,maxTotalSteps,signal,guardStepDispatch
   });
 }
 module.exports={continueDiagnoserWorkItem};
