@@ -533,9 +533,9 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
   }
   function commandModelStatus(){return Object.freeze({configured_models:Object.freeze(Object.keys(candidateGates)),inference_qualified:false,external_qualification_enabled:commandExternalQualification});}
   async function callCommandModel(model,options={}){
-    if(personalDevelopment&&isPersonalModel(model)&&options.dataClass==="LOCAL_ONLY")options={...options,system:personalMasterSystem(options.system)};
     const spec=Object.prototype.hasOwnProperty.call(candidateGates,model)?candidateGates[model]:null;
     validateCommandModelRequest(model,spec,options,commandExternalQualification);
+    if(personalDevelopment&&isPersonalModel(model)&&options.dataClass==="LOCAL_ONLY")options={...options,system:personalMasterSystem(options.system)};
     const remaining=options.deadlineAt-Date.now();
     if(remaining<=0)throw new AiCoreError("COMMAND_DEADLINE_EXPIRED","Candidate deadline expired before queue");
     // The existing queue and same Core admission own all model calls. A

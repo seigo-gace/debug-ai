@@ -139,7 +139,7 @@ function personalMasterSystem(system){
   if(typeof system!=="string")throw new Error("INVOCATION_SYSTEM_INVALID");
   return system===PERSONAL_MASTER_PREFIX||system.startsWith(PERSONAL_MASTER_PREFIX+"\n")?system:PERSONAL_MASTER_PREFIX+(system?"\n"+system:"");
 }
-const PERSONAL_CLAIM_CONTEXT=[COMMON_PROMPT_PREFIX[1],COMMON_PROMPT_PREFIX[3]];
+const PERSONAL_CLAIM_CONTEXT=[COMMON_PROMPT_PREFIX[1],COMMON_PROMPT_PREFIX[3],"ARTIFACT_COMPLETENESS=Preserve every material hypothesis, falsification condition, counter-evidence item, contradiction and rejection needed downstream; never omit material information merely to save tokens."];
 const PERSONAL_SCOUT_SCOPE="Inspect the requested repository scope and return actual source facts, symbols, callers, callees, dependencies, contracts, affected paths and remaining unknowns. For a failure, narrow its observed source surface; for normal development, do not require or invent a failure. Do not diagnose or patch.";
 function compileInvocation(role,{task="",extraSystem="",maxSkills=null,selectedSkillIds=null,outputEnvelope=null,scoutPageFinal=false,personalDevelopment=false}={}){
   const acquiring=outputEnvelope===SCOUT_ACQUIRE_ENVELOPE&&["code_scout","researcher"].includes(role);
