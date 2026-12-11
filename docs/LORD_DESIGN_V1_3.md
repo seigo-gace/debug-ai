@@ -125,6 +125,29 @@ R4/E06/D3: Astera PR46の同一署名付きAPI COLLECT_ONLYをLord外部調査�
 
 **採用根拠と非採用**：今回直接再取得した一次資料：[OpenAI Codex loop](https://openai.com/index/unrolling-the-codex-agent-loop/)＝推論・Tool・観測の循環、[Harness engineering](https://openai.com/index/harness-engineering/)＝repoを正本とする知識と機械的制約、[Anthropic long-running harness](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents)＝context跨ぎの成果/進捗保全と早期終了対策、[context engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)＝必要情報の継続的選択、[advanced tool use](https://www.anthropic.com/engineering/advanced-tool-use)＝動的発見・programmatic calling・使用例、[Agent Skills仕様](https://agentskills.io/specification)＝段階的開示。既存§3.4のOpenHands/LangGraph/Symphony/mini-SWE-agent、Aider/llama.cpp/Qwen/Jev/fernの既採用方法は維持。Google ADK/AutoGenは比較候補であり新規導入なし。公開原理と現行Sourceの適合のみ採用、他社の非公開構造・性能同等性を推定しない。Skill format移植、新Rule DB、別agent/scheduler、他社SDK全面移植、追加モデル、学習、常時討議、自動規則改変を禁止。
 
+**機械処理優先の実行契約 — LORD-PROGRAMMATIC-HARNESS-20261211**（§7の責務を具体化。別開発工程ではない）
+
+Master決定：確定入力から判定可能な処理・規則・計算・状態・実行をプログラム化し、AIは未確定の意味理解・設計・判断・生成・独立評価に集中する。固定master/Systemの役割は目的・判断基準・役割契約を与えること。既存の機械的強制をプロンプトに重複記述しないが、AIが選択に必要とする制約・出力契約・失敗時の対応は短く提示する。固定master、役割/phase System Prompt Builder、動的現場指示、証拠データを別責務として構成する。公開根拠：[OpenAI Harness Engineering](https://openai.com/index/harness-engineering/)、[Anthropic Building Effective Agents](https://www.anthropic.com/research/building-effective-agents)、[Advanced Tool Use](https://www.anthropic.com/research/advanced-tool-use)、[OpenAI Agents SDK Guardrails](https://openai.github.io/openai-agents-python/guardrails/)、[Temporal Workflow Definition](https://docs.temporal.io/workflow-definition)。公開原理のみ採用、外部SDK/実行基盤を新設しない。Manifest/Prompt Flow/Guardrails等の詳細比較は既存Notion監修記録§9を参照（正式正本は本書）。
+
+回収基準43704ee1550e3345e3811c6bf409241694a12bd0：9bdbb23以降3commit/7file。8b64302でfield directiveを未着手candidate/patch_engineerおよび依存作業へ拡張、0646ba5で設計上の提案と既存Source事実の不足を分離、43704eeでCLI/MCP案内を更新。既存field directiveの候補生成接続を再実装しない。独立reviewや適用承認への権限昇格は禁止。回収時check-run 6成功/1実行中。実機効果・正式受入未確認。
+
+| 責務 | プログラムへ委譲する具体的処理・既存所有者 | AIに残す判断・受入 |
+| --- | --- | --- |
+| 受付・構成解決 | personal-development-api/RunAuthority、execution-manifest.js：UUID、原文/対象/版/権限照合、明示role/作業契約から既存profile・rule・role/phase・Skill・Tool・モデル・Guardrailを解決。既存policy_refs/snapshot_refs/workflow_input_refsへ選択済み版/hash/参照を固定し、実行・復帰で照合。宣言設定、解決済み構成、実行状態を区別。 | 自然言語要求を構造化し曖昧な意味を解決。新Manifest DB/設定の全コピーなし。A1/C1/C2/C3/E08/E14。 |
+| Rule Plane・Guardrails | 既存role-contracts/tool-risk/repo-policy/Tool Runtime/各validator/Gate：明示された優先・scope・allow/deny・risk・型・承認・資源・版を機械判定。受付・指示・取得・計画・委任・モデル・Tool前後・実行・出力・完成・復帰の必要境界で既存関数を呼び出す。判断結果は既存receipt/telemetryへ。新Hooks engine/全境界での追加モデル判定なし。 | 規則の意味解釈・方法選択・実質品質のみ。明示拒否をAIで解除不可。C2/E14。 |
+| Prompt Work/System構成 | invocation-compiler/Command Module/role adapters：名前付き既存共通/役割/phase/出力契約、動的指示、必要根拠を型付き変数で構成。適用契約・版・実送信digestを既存観測へ結合。固定prefix安定・完全一致dedup・必要断片のみ。Git版管理、別Prompt管理サービス/別Flow engineなし。 | 依頼/phaseに必要な専門判断。指示データの信頼境界維持。C2/C3/D3/R1〜R7。 |
+| 要求・Work計画 | work-graph.js L4–22の型/role/ID/依存循環検査を保持。元要求から既存受入ID対応を作り、各IDが対応する成果・必要検証・実観測へ結び付くことを機械照合。未対応/重複/未知IDを具体的修正入力にする。既知の明示role・定型操作は不要なPlanner推論を省く。 | 自然言語から要求/成果/依存の意味を判断し、独立評価で網羅性確認。ID一致だけで意味網羅を宣言しない。C1/C3/E01/E12。 |
+| 全体Work・Loop | work-graph-execution.js L49/102–182のready、atomic dispatch、復元、unknown effect照合、資源枠補充を保持。実行観測RESULTと要求受入を区別。未達/待機/失敗/未決/真正阻害を既存状態から判定、独立作業継続、失敗分類に応じ既存recovery/replanへ。 | 新しい方法・計画改訂が必要なときだけAI。定型結果回収/次ready選択に毎回モデルを呼ばない。C3/C4/E12/E14。 |
+| 個別Work・進捗 | role-work-item/continuation.js L74–117・progress-controller.js L54–89：checkpoint/input binding、重複、上限、実証済みtask-bound進捗、完了条件を機械処理。局所BLOCKEDを親へ具体的理由/未達/証拠/再開位置と返す。条件不変反復禁止、予算枯渇時に無条件延長しない。 | 不足の意味・別手段・成果の品質。qualified progressの既存検証器で判定できる箇所のみ利用し、新ID数を品質と混同しない。C3/E07/E12。 |
+| Skill/Tool選択 | Compiler L73/80/87/113、tool-loop L34：明示role/phase・既知task/必要能力・実runtime availability・riskの交差を優先、英語keywordは補助。選択済みSkill IDsをCompiler/Tool admission/継続で一致。概要→必要手順→参照/実Toolの段階読込。 | 不明な必要能力、情報不足時のTool選択。Tool一覧の全提示や一律AI分類をしない。C2/D3/R1〜R7。 |
+| Source・外部根拠 | LSP/context-core/source.read/search/dependency.map/Registry/Astera：明示path/symbol/版の取得、依存候補抽出、範囲/原文/hash/出所・重複照合、必要な定型readの安全な一括処理。原本保持、必要参照を抽出。 | 呼出関係の意味・影響・適用可否・一般Web出典の独立性/条件一致・矛盾。LSP locationや同一語を意味証明としない。D3/R2/R4/E06。 |
+| Context・Memory・Handoff | active-evidence-window/role-prompt-evidence/context-compression/既存history/registry：原要求保持、必要ID優先、完全一致の重複除去、旧原本の参照再取得、project/revision/contract/fingerprint照合、型付き受渡し。文字数窓を実token予算と同一視せず、既存実token計測で余裕を確認。 | 必要根拠の意味上の選定、反証・未確定、知識の適用。原本・必要要求の切捨てや未検証経験の自動一般化禁止。D3/E02/E06/E13。 |
+| 実行・Debug・生成 | 既存Tool/Sandbox/runtime-packets/効果台帳：構文・型・数値・diff/hash/対象範囲・適用前提・実試験/再現/rollback条件・結果照合。確認済み構文/契約違反だけ既存限定修正経路へ。生成候補への認可済みfield directiveと依存継承を維持。 | 原因仮説・設計・コード・試験の妥当性・非定型修正。試験oracleの改変・未承認適用・未知効果の再実行禁止。C4/E1/E03/E04/E05/E07。 |
+| Model Runtime・効率 | roles.js/Model Gate/AI Core：既定role→物理model、実ID/context/出力/資源/queue/cache/Thinking設定・エラー分類・既存metrics。明示・定型経路は機械選択、既存Jev/fernは実証された限定条件。利用可能なら決定的処理をまとめ、不要な推論を省く。 | 得意領域選択の不確実な判断、難問相談。全案件を同一model/Thinking/短縮に固定しない。A3/D1-D3/E00/E09/E13。 |
+| 評価・完成・改善 | role-output-validator/completion-gate/既存試験：形式、ID/hash、必須項目、実行receipt、実測、独立review有無、全受入と未達を機械照合。形式passと意味passを分離、既存proofを再利用。測定は同一原課題・品質維持・実推論回数/token/総時間。失敗分類から該当所有者へ。 | 意味の正確性、独立review、失敗原因が未確定の場合の分析。自動ルール改変・スコアによる意味保証・全shadowの無条件enforce禁止。E1/E2/E3/E07/E12/E13/E14。 |
+
+実装判断：既存機械処理があるなら使用・接続で解決し、新コードは実欠落/誤接続の必要差分のみ。安全性・元要求・実成果・独立検証を削って速くするのは禁止。許可範囲内の機械処理は明示済み条件に従い自動実行、意味上の判断だけAI_REQUIRED相当として扱う。各責務に新しいGateや試験IDを作らず既存A〜E/R/Eへ適用する。定型規則のプロンプト依存削減と実利用の成功を最優先し、全既存17ID/22試験・4責務/7能力/A〜G・モデル/資源/認可・F1後続を維持する。
+
 **受入・改善**：現行master policy/field directiveのCI成果を再利用し、元R/E課題の実送信・実成果で適合を確認。R1〜R7/E01〜E07/E12で全体/個別Work・Loop、必要役割/動的指示、原要求全数、失敗から必要修正・独立評価、単純課題の直接完遂。E08/E10/E11/E14で同一Run/追加指示/復帰/未知効果/規則・権限・重複/競合の実効果。E00/E09/E13で実物理モデル・許可資源・独立作業・実token/推論回数/総時間/品質。既存22試験/17IDを増やさない。監修結果は実装指示であって正式受入ではない。先行保存成果（R2/R4/W2/W3/R7、E02）を保持し、適用後の原因別改善に使う。実機未確認の事項は未達のまま、正式配備認可は該当操作のみ保留する。
 
 ### 最終構成と責務
