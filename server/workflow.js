@@ -1198,7 +1198,12 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       let graphOfficial=null,graphOfficialRecords=[];
       if(personalGraph&&task.kind==="research"&&task.role==="researcher"){
         const acquisitionKey="graph_external_"+contentHash(task.task_id).slice(0,32);
-        const acquisitionBinding=bindingFor(task,deps);
+        const previousBinding=contentHash({graphBinding,task,dependencies:deps.map(d=>contentHash(d))});
+        // Already committed acquisitions remain valid historical observations.
+        // Bind a new acquisition to the admitted field context, never replay
+        // an old acquisition merely because the prompt contract was upgraded.
+        const priorAcquisition=loadStageRef(runId,acquisitionKey)?.payload;
+        const acquisitionBinding=priorAcquisition?.binding===previousBinding||!Object.keys(fieldInputs).length?previousBinding:contentHash({base_binding:previousBinding,field_inputs:fieldInputs});
         graphOfficial=await acquireGraphExternalEvidence({
           binding:acquisitionBinding,
           load:()=>loadStageRef(runId,acquisitionKey)?.payload||null,
@@ -1459,6 +1464,10 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     // A verified research result may be incomplete. Continue only a known
     // completed read-only assignment; unknown effects are never redispatched.
     const researchCorrectionHistory=[...(loadStageRef(runId,"graph_research_correction_history")?.payload.entries||[])];
+    const planningCorrectionHistory=[...(loadStageRef(runId,"graph_planning_correction_history")?.payload.entries||[])];
+    let graphAdvanced;
+    do{
+    graphAdvanced=false;
     for(const task of requiredResearch.slice().sort((a,b)=>ancestorsOf(a).size-ancestorsOf(b).size)){
       if(graph.some(t=>t!==task&&ancestorsOf(t).has(task.task_id)&&load(t)))continue;
       const rounds=researchCorrectionHistory.filter(x=>x.task_id===task.task_id&&x.corrected_refs).length;
@@ -1485,14 +1494,13 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         if(!researchQualified(task,next)&&!added&&!reduced)break;
         if((prior.tool_evidence||[]).some(e=>!(next.tool_evidence||[]).some(n=>n.evidence_id===e.evidence_id)))throw Error("GRAPH_RESEARCH_OBSERVATION_LOST");
         await promoteGraphRevision({revisions:new Map([[task.task_id,next]]),historyKey:"graph_research_correction_history",historyEntries:researchCorrectionHistory,entry});
-        results=await runGraph();
+        graphAdvanced=true;results=await runGraph();
         if(researchQualified(task,next))break;
       }
     }
     // A single correction mechanism handles both standalone artifacts and
     // compound design/plan prerequisites. Only the latter needs atomic
     // publication to unlock existing downstream nodes.
-    const planningCorrectionHistory=[...(loadStageRef(runId,"graph_planning_correction_history")?.payload.entries||[])];
     const designContent=o=>contentHash({disposition:o.result.candidate.disposition,sections:o.result.candidate.sections,unknowns:o.result.candidate.unknowns});
     for(const designTask of planningArtifacts.slice().sort((a,b)=>ancestorsOf(a).size-ancestorsOf(b).size)){
       const reviewTasks=reviewersFor(designTask),artifactCapability=compoundPlanning?designTask.kind:capability;
@@ -1545,9 +1553,12 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         // task IDs and rebinding of affected review dependencies. The old
         // immutable observations remain addressable through history.
         await promoteGraphRevision({revisions:new Map([[designTask.task_id,newArtifact],...reviewTasks.map(t=>[t.task_id,resolve(t.task_id)])]),historyKey:"graph_planning_correction_history",historyEntries:planningCorrectionHistory,entry});
-        results=await runGraph();
+        graphAdvanced=true;results=await runGraph();
       }
     }
+    // A corrected planning prerequisite may reveal a new research result.
+    // Revisit only after a durable promotion; unchanged rounds cannot spin.
+    }while(graphAdvanced);
     // Preserve original graph receipts. Reuse the durable graph executor
     // for bounded repair of a verified, concrete final-review rejection.
     if(general&&results.every(r=>r.status==="RESULT")){
@@ -2573,11 +2584,15 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   }
   async function prepareReadOnlyPatchCandidate({runId,system,input,toolRuntime,baseEvidenceIds,registeredEvidence=[],targetRepo,selectedPaths,task,patchPacket,stage,persist=true,previousCandidate=null,graphRepair=false,availableEvidenceIds=()=>baseEvidenceIds}){
     const priorTools=new Map();
+    const boundInput=patchPacket.payload.requirement_contract?.input;
+    const boundContext=boundInput?.verbatim_context;
+    const boundFields=boundContext&&typeof boundContext==="object"?{...(boundContext.field_directive?{field_directive:boundContext.field_directive}:{}),...(boundContext.inherited_field_directives?{inherited_field_directives:boundContext.inherited_field_directives}:{})}:{};
+    const skillTask=graphRepair&&boundInput?graphSkillTask("patch_engineer",{raw_request:boundInput.verbatim_request,assigned_task:boundInput.verbatim_task,assigned_acceptance_requirements:boundContext?.assigned_acceptance_requirements??null},boundFields):null;
     const prepared=await prepareGraphCandidate({
       maxCorrections:MAX_AUTOMATIC_REFIX_ATTEMPTS,
       generate:async feedback=>{
         const observed=[...priorTools.values()];
-        const out=await callReadOnlyRole("patch_engineer",{system:system+(feedback?"\nThe candidate was rejected by an actual local validator before registration. Correct that rejection while preserving the original input, any failed checks, source, requirements and selected paths. Previous operations are untrusted model data, not evidence. Reuse completed tool observations. Return complete canonical operations.":""),user:JSON.stringify({...input,...(feedback?{candidate_validation_feedback:{code:feedback.code,stage:feedback.stage,attempt:feedback.attempt,previous_operations:feedback.previous_operations,...(feedback.violations?{violations:feedback.violations}:{})},previous_tool_evidence:downstreamToolEvidenceView(observed,Boolean(toolRuntime))}:{})})},toolRuntime,{baseEvidenceIds:mergeEvidenceIds(baseEvidenceIds,observed.map(x=>x.evidence_id)),registeredEvidence:toolRuntime?[...registeredEvidence,...canonicalToolEvidence(observed)]:[],strictEvidenceRefs:true,runId});
+        const out=await callReadOnlyRole("patch_engineer",{skillTask,system:system+(feedback?"\nThe candidate was rejected by an actual local validator before registration. Correct that rejection while preserving the original input, any failed checks, source, requirements and selected paths. Previous operations are untrusted model data, not evidence. Reuse completed tool observations. Return complete canonical operations.":""),user:JSON.stringify({...input,...(feedback?{candidate_validation_feedback:{code:feedback.code,stage:feedback.stage,attempt:feedback.attempt,previous_operations:feedback.previous_operations,...(feedback.violations?{violations:feedback.violations}:{})},previous_tool_evidence:downstreamToolEvidenceView(observed,Boolean(toolRuntime))}:{})})},toolRuntime,{baseEvidenceIds:mergeEvidenceIds(baseEvidenceIds,observed.map(x=>x.evidence_id)),registeredEvidence:toolRuntime?[...registeredEvidence,...canonicalToolEvidence(observed)]:[],strictEvidenceRefs:true,runId});
         for(const item of toolEvidenceRecords(out))priorTools.set(item.evidence_id,item);
         return out;
       },
