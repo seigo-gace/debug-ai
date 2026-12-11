@@ -331,3 +331,14 @@ test("existing local advisory arbitrator retains the exact assigned role, paths 
   candidate={...candidate,model_selection:{...candidate.model_selection,work_graph:[{...projected,paths:["outside.js"]}]}};const rejected=await cmd.evaluate(args);assert.equal(rejected.selected_candidate,null);assert.equal(rejected.reason,"PERSONAL_ARBITRATION_HANDOFF_INVALID");
  }
 });
+
+test("personal command qualification CLI rejects non-local and external modes before any model dispatch",()=>{
+ const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),{spawnSync}=require("node:child_process");
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),"personal-command-qualification-"));try{
+  const file=path.join(dir,"case.jsonl"),script=path.resolve(__dirname,"../../scripts/qualify-command-module.cjs");
+  fs.writeFileSync(file,JSON.stringify({case_id:"r1_fixture",instruction:"Plan the exact requested feature",context:"Local source evidence only",evidence:[],data_class:"LOCAL_ONLY"})+"\n");
+  const exec=(mode,externalBudget,externalFlag)=>spawnSync(process.execPath,[script,"--personal",file,"r1_fixture",mode,"1024",externalBudget,"10000"],{encoding:"utf8",env:{...process.env,DEBUG_AI_COMMAND_EXTERNAL_QUALIFICATION:externalFlag}});
+  const bad=exec("QWEN_ONLY","1024","false");assert.equal(bad.status,1);assert.match(bad.stderr,/COMMAND_PERSONAL_LOCAL_ONLY/);
+  const external=exec("QWEN_ONLY","0","true");assert.equal(external.status,1);assert.match(external.stderr,/COMMAND_PERSONAL_LOCAL_ONLY/);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
