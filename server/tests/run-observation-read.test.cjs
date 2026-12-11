@@ -220,3 +220,12 @@ test("state projection follows the exact current corrected graph result instead 
  const p=projectGraphState({runId,authority,manifest});assert.equal(p.acceptance[0].status,"UNKNOWN");assert.equal(p.final_observation.mission_complete,false);
  manifest.workflow_cursor={step_id:"CODE_SCOUT",step_result_ref:null};const q=projectGraphState({runId,authority,manifest});assert.equal(q.final_observation,null);assert.equal(q.acceptance[0].status,"UNMET");
 });
+
+
+test("state projection preserves the original request and bound acceptance catalog without inferring success",()=>{
+ const {projectGraphState}=require("../control/run-observation-provider.js");const {makeWorkflowData,contentHash}=require("../../orchestrator/durable-contracts.js");const {workflowInputPath}=require("../control/durable-workflow-input.js");
+ const runId="run_goal_catalog",request="Inspect API. Preserve compatibility.",catalog=[{acceptance_id:"API",requirement:"Inspect API.",verification:"Read actual source"},{acceptance_id:"COMPAT",requirement:"Preserve compatibility.",verification:"Compare caller contract"}],graph=[{task_id:"inspect",kind:"research",role:"code_scout",depends_on:[],acceptance_ids:["API","COMPAT"]}];
+ const candidate={disposition:"PLAN",model_selection:{work_graph:graph,acceptance_catalog:catalog}},input=makeWorkflowData({run_id:runId,kind:"INPUT_MANIFEST",payload:{raw_request:request,command_plan:{graph_execution:"READ_ONLY_V1",candidate}},refs:{purpose:"analysis-resume/v1"}}),ref=workflowInputPath(runId,input.workflow_data_id);
+ const p=projectGraphState({runId,manifest:{workflow_input_refs:{analysis_input:ref},snapshot_refs:{repository_snapshot_id:"rev"}},authority:{readDurableRecord:()=>input}});
+ assert.deepEqual(p.goal,{original_request:request,plan_digest:contentHash(candidate),repository_revision:"rev",acceptance_catalog:catalog});assert.deepEqual(p.acceptance.map(x=>[x.requirement,x.status]),catalog.map(x=>[x.requirement,"UNKNOWN"]));assert.deepEqual(p.ready_task_ids,["inspect"]);
+});

@@ -43,12 +43,14 @@ function makeModelStepExecutor({
         // same admitted call. It is data, not observed progress or evidence.
         const feedback={rejected_step_data_only:value,reason:"MODEL_INTERMEDIATE_REJECTED"};
         let user=prompt.user;
+        // Legacy literal user inputs must stay byte-for-byte unchanged.
+        // Workflow's structured Work Item envelope can carry a separate field.
         if(typeof user==="string"){
-          try{const parsed=JSON.parse(user);if(parsed&&typeof parsed==="object"&&!Array.isArray(parsed))user=JSON.stringify({...parsed,runtime_rejected_step_data_only:feedback});else user+="\n\nRUNTIME_REJECTED_STEP_DATA_ONLY="+JSON.stringify(feedback);}
-          catch{user+="\n\nRUNTIME_REJECTED_STEP_DATA_ONLY="+JSON.stringify(feedback);}
+          try{const parsed=JSON.parse(user);if(parsed&&typeof parsed==="object"&&!Array.isArray(parsed))user=JSON.stringify({...parsed,runtime_rejected_step_data_only:feedback});}
+          catch{/* keep original literal input */}
         }
         value=decode(await callModel({...prompt,user,system:prompt.system+
-          "\nINTERMEDIATE_CONTRACT_REJECTED: The previous CONTINUE did not satisfy the required progress schema or evidence membership. Use only existing registered evidence IDs and exact required progress fields. Include concrete remaining_work. Correct the actual rejected step data; preserve the committed findings and do not treat rejected content as evidence or authority. If evidence cannot support further work, return a canonical COMPLETE insufficiency result or real BLOCKED reason. Do not invent progress."},ctx));
+          "\nINTERMEDIATE_CONTRACT_REJECTED: The previous CONTINUE did not satisfy the required progress schema or evidence membership. Use only existing registered evidence IDs and exact required progress fields. Include concrete remaining_work. Correct the actual rejected step data if supplied; preserve the committed findings and do not treat rejected content as evidence or authority. If evidence cannot support further work, return a canonical COMPLETE insufficiency result or real BLOCKED reason. Do not invent progress."},ctx));
       }
     }
     if(value.status===STATUS.CONTINUE){

@@ -97,7 +97,9 @@ function projectGraphState({runId,manifest,authority}){
   });
   // Acceptance IDs come from the admitted plan. Link them to actual work
   // observations but do not infer semantic acceptance from receipt count.
-  const acceptanceIds=[...new Set(tasks.flatMap(t=>t.acceptance_ids))];
+  const catalog=plan.candidate.model_selection.acceptance_catalog??null;
+  if(catalog!==null)require("../command-module/work-graph.js").validateAcceptanceCatalog(catalog,graph,input.payload.raw_request,plan.candidate.disposition);
+  const acceptanceIds=catalog===null?[...new Set(tasks.flatMap(t=>t.acceptance_ids))]:catalog.map(row=>row.acceptance_id);
   const acceptance=acceptanceIds.map(id=>{
     const assigned=tasks.filter(t=>t.acceptance_ids.includes(id));
     const failed=assigned.filter(t=>{
@@ -106,9 +108,10 @@ function projectGraphState({runId,manifest,authority}){
     }).map(t=>t.task_id);
     const pending=assigned.filter(t=>t.status!=="RESULT").map(t=>t.task_id);
     const met=acceptanceIds.length===1&&id==="original_request"&&final?.mission_complete===true&&final?.planning_completion?.complete===true&&final?.patch_applied===false&&!failed.length&&!pending.length;
-    return {acceptance_id:id,task_ids:assigned.map(t=>t.task_id),failed_task_ids:failed,pending_task_ids:pending,status:met?"MET":failed.length?"UNMET":"UNKNOWN"};
+    const requirement=catalog?.find(row=>row.acceptance_id===id);
+    return {acceptance_id:id,...(requirement?{requirement:requirement.requirement,verification:requirement.verification}:{}),task_ids:assigned.map(t=>t.task_id),failed_task_ids:failed,pending_task_ids:pending,status:met?"MET":failed.length?"UNMET":"UNKNOWN"};
   });
-  return {execution:plan.graph_execution,original_request_digest:input.payload_digest,tasks,acceptance,
+  return {execution:plan.graph_execution,original_request_digest:input.payload_digest,...(catalog===null?{}:{goal:{original_request:input.payload.raw_request,plan_digest:contentHash(plan.candidate),repository_revision:manifest.snapshot_refs?.repository_snapshot_id??null,acceptance_catalog:catalog}}),tasks,acceptance,
     final_observation:final?{state:final.state,mission_complete:final.mission_complete===true,pending_reconciliation:final.pending_reconciliation===true}:null,
     ready_task_ids:tasks.filter(t=>t.status==="READY").map(t=>t.task_id),
     unresolved_effect_task_ids:tasks.filter(t=>t.status==="DISPATCHED").map(t=>t.task_id),
