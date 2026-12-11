@@ -679,8 +679,8 @@ test("authenticated completed Researcher measurement can be reassessed in bounde
  const bad=structuredClone(previous);bad.research_recovery.binding="different";
  assert.throws(()=>beginResearcherSectionAssessment(prompt,ids,complete,bad),/RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID/);
  let calls=0;
- const row={item_id:"req-0",disposition:"supported",evidence_refs:[a.evidence_id],reason:"Use compared"};
- const fn=async p=>{calls++;const x=JSON.parse(p.user);assert.equal(x.section_requirement.id,"req-0");assert.equal(x.evidence_pages,undefined);
+ const row={item_id:"req-0",disposition:"supported",evidence_refs:[a.evidence_id],reason:"Use compared",quote:a.data.excerpt};
+ const fn=async p=>{calls++;const x=JSON.parse(p.user);assert.equal(x.section_requirement.id,"req-0");assert.equal(x.evidence_pages,undefined);assert.equal(x.verified_primary_sources.find(s=>s.evidence_id===a.evidence_id).excerpt,a.data.excerpt);
   if(calls===1)return{status:"CONTINUE",progress:{completed_result:{...supported("bounded first use finding",[a.evidence_id]),requirement_item_coverage:[row]}}};
   assert.equal(x.completed_section_parts.length,1);assert.equal(JSON.stringify(x.completed_section_parts).includes("bounded first use finding"),false);
   return{status:"COMPLETE",result:{...supported("another distinct use finding",[a.evidence_id]),requirement_item_coverage:[row]}};

@@ -505,7 +505,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
         !p.evidence_refs.some(id=>p.rejected_source_refs.includes(id))&&
         (!fixed||(p.evidence_refs.every(id=>fixed.evidence_refs.includes(id))&&p.rejected_source_refs.every(id=>fixed.rejected_source_refs.includes(id))))&&
         (!base?.bound_version||!p.bound_version||base.bound_version===p.bound_version);
-      const exactQuote=(refs,quote)=>sourceIndex.some(s=>refs.includes(s.evidence_id)&&typeof s.excerpt==="string"&&s.excerpt.includes(quote))||
+      const exactQuote=(refs,quote)=>scope.primarySources.some(s=>refs.includes(s.evidence_id)&&typeof s.excerpt==="string"&&s.excerpt.includes(quote))||
         scope.units.some(u=>{const r=u.value?.result??u.value;return refs.includes(r?.evidence_id)&&typeof r.data?.content==="string"&&r.data.content.includes(quote);});
       const checkPart=(item,record)=>{
         if(!record||record.item_id!==item.id||record.digest!==hash({item_id:record.item_id,result:record.result,coverage:record.coverage}))
@@ -554,8 +554,9 @@ function makeResearcherContinuationInvoke(callModel,ids){
         // Send only the current requirement. Other completed sections are
         // identified by immutable IDs and dispositions, not their full text.
         const relevant=new Set([...current.supporting_evidence_refs,...current.contradictions.flatMap(c=>c.evidence_refs??[])]);
-        const targeted=sourceIndex.filter(s=>!relevant.size||relevant.has(s.evidence_id)||
-          !ledger.items.some(i=>i.supporting_evidence_refs.includes(s.evidence_id))||fixed?.rejected_source_refs.includes(s.evidence_id));
+        const targeted=scope.primarySources.filter(s=>!relevant.size||relevant.has(s.evidence_id)||
+          !ledger.items.some(i=>i.supporting_evidence_refs.includes(s.evidence_id))||fixed?.rejected_source_refs.includes(s.evidence_id))
+          .map(s=>({...sourceIdentity(s),excerpt:s.excerpt}));
         const localMaterial=material.filter(p=>!relevant.size||p.evidence_refs.some(id=>relevant.has(id)));
         const previous=prior.map(p=>({digest:p.digest,coverage:p.coverage,version:p.result.bound_version,evidence_refs:p.result.evidence_refs,rejected_source_refs:p.result.rejected_source_refs}));
         const response=await invoke({section_requirement:{id:current.id,text:current.text},original_task_context:scope.requirement.task,requirement_items:[current],
