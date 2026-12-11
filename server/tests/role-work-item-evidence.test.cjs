@@ -44,3 +44,11 @@ test("planning review retains both immutable artifacts and all source records wh
  assert.throws(()=>planningReviewPromptView({deliverable:{...deliverable,candidate:{...actual.candidate,sections:{requirements:"unbound"}}},rawRequest:raw,records}),/GRAPH_PLANNING_REVIEW_BINDING_MISMATCH/);
  assert.throws(()=>planningReviewPromptView({deliverable,rawRequest:"different request",records}),/GRAPH_PLANNING_REVIEW_BINDING_MISMATCH/);
 });
+
+test("Work Item evidence requests are bounded, unique and admitted only by the caller's existing tool policy",()=>{
+ const {workItemEvidenceRequests}=require("../control/role-work-item/evidence.js"),row={tool:"source.read",arguments:{path:"a.js",max_chars:1200},reason:"Read the exact omitted source"};
+ assert.deepEqual(workItemEvidenceRequests({remaining_work:"Inspect",missing_evidence_requests:[row]},["source.read"]),[row]);
+ assert.deepEqual(workItemEvidenceRequests({remaining_work:"Inspect"},[]),[]);
+ for(const rows of [[row,row],[{...row,tool:"patch.apply"}],[{...row,arguments:[]}],[{...row,result:{status:"OK"}}],[{...row,reason:"x".repeat(301)}],[]])assert.throws(()=>workItemEvidenceRequests({missing_evidence_requests:rows},["source.read"]),/WORK_ITEM_EVIDENCE_REQUEST_INVALID/);
+ assert.throws(()=>workItemEvidenceRequests({missing_evidence_requests:[row]},[]),/WORK_ITEM_EVIDENCE_REQUEST_INVALID/);
+});

@@ -724,7 +724,7 @@ function scoutMissingSourceRequests(issues,observations,seen,remaining,tools){
   return [...new Set(issues.filter(i=>i?.reason==="MISSING_SOURCE_READ"&&typeof i.path==="string"&&i.path).map(i=>i.path))].filter(p=>!acquired.has(p)).map(path=>({tool:"source.read",arguments:{path,max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Resolve validated missing source read"})).filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))).slice(0,Math.min(3,remaining));
 }
 
-async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",skillTask=null,toolRuntime=null,maxToolRounds=null,maxToolCalls=null,baseEvidenceIds=[],registeredEvidence=[],strictEvidenceRefs=false,continuationState=null,durableHooks=null,progressQualification=null,thinkingOverride=null,allowWindowContinuation=false,requireSourceRead=false,expectedContract=null,scoutQuoteCorrection=null,scoutProofIssues=[],reviewCitationTarget=null,acquireOnlyAfterContext=false}={}){
+async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",skillTask=null,toolRuntime=null,maxToolRounds=null,maxToolCalls=null,baseEvidenceIds=[],registeredEvidence=[],strictEvidenceRefs=false,continuationState=null,durableHooks=null,progressQualification=null,thinkingOverride=null,allowWindowContinuation=false,requireSourceRead=false,expectedContract=null,scoutQuoteCorrection=null,scoutProofIssues=[],reviewCitationTarget=null,acquireOnlyAfterContext=false,acquirePendingOnly=false}={}){
   if(!Array.isArray(scoutProofIssues)||scoutProofIssues.length&&(!requireSourceRead||role!=="code_scout"||!continuationState))throw new Error("SCOUT_PROOF_RECOVERY_BINDING_INVALID");
   if(!Array.isArray(registeredEvidence))throw new Error("ROLE_REGISTERED_EVIDENCE_INVALID");
   if(skillTask!==null&&typeof skillTask!=="string")throw Error("INVOCATION_SKILL_TASK_INVALID");
@@ -762,6 +762,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",skillTask
   const windowed=allowWindowContinuation===true&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&typeof durableHooks?.onRoundCommitted==="function";
   if(acquireOnlyAfterContext&&(!windowed||!continuationState))throw Error("ROLE_CONTEXT_ACQUISITION_BINDING_INVALID");
   const resume=normalizeContinuationState(continuationState,{allowWindowContinuation:windowed});
+  if(acquirePendingOnly&&(!windowed||!resume.pending_tool_requests?.length||resume.pending_tool_requests.length>3||typeof durableHooks?.onToolDispatch!=="function"||typeof durableHooks?.onToolBatchAdmitted!=="function"))throw Error("WORK_ITEM_EVIDENCE_ACQUISITION_BINDING_INVALID");
   // A quote-only correction may synthesize from actual preserved reads, not replay them.
   const quoteOnly=scoutQuoteCorrection!==null;
   if(quoteOnly){
@@ -1073,6 +1074,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",skillTask
     const toolEvidenceIds=collectEvidenceIds(observations),progressState=progress.observe({evidenceIds:toolEvidenceIds,completedWorkIds:[...completedWorkIds],completedEffectIds:[...completedEffectIds],qualifiedProgressIds:[...qualifiedProgressIds]});
     const committed=continuationSnapshot({roundsCompleted:round+1,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds,selectedSkillIds:[...selected.skillIds],pendingToolRequests});
     await callHook(durableHooks,"onRoundCommitted",{role,round:round+1,progress:progressState,continuationState:committed});
+    if(acquirePendingOnly)throw Object.assign(Error("ROLE_TOOL_WINDOW_CONTINUE"),{code:"ROLE_TOOL_WINDOW_CONTINUE",roleContinuationState:committed});
     if(progressState.stop){
       if(acquireOnlyAfterContext||(windowed&&pendingToolRequests.length>0&&results.length>0)){const error=Object.assign(Error("ROLE_TOOL_WINDOW_CONTINUE"),{code:"ROLE_TOOL_WINDOW_CONTINUE",roleContinuationState:committed});throw error;}
       throw Object.assign(new Error(`ROLE_TOOL_NO_PROGRESS:${role}:PROGRESS_DELTA_0`),{roleContinuationState:committed});

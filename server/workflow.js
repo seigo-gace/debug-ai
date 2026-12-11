@@ -8,7 +8,7 @@ const {buildDownstreamInputBundle}=require("../orchestrator/role-result.js");
 const {assertPromotable}=require("./asset-promotion.js");
 const {initialInvestigationEvidence,createReadOnlyToolRuntime,assertToolResultIntegrity,evidenceProjection,readText,testInventory,localDependencyMap,blockedReadPath,planningSourceLocators}=require("./control/read-only-tool-runtime.js");
 const {makeEvidenceProjection}=require("./control/evidence-projection.js");
-const {mergeEvidenceIds,isOutputLimit,isReviewContextLimit,collectEvidenceIds,scoutSourceProof,scoutSourceIssues,visibleSourceData,citedSourceComplete}=require("./control/tool-loop.js");
+const {mergeEvidenceIds,isOutputLimit,isReviewContextLimit,collectEvidenceIds,scoutSourceProof,scoutSourceIssues,visibleSourceData,citedSourceComplete,availableForSelection,normalizeContinuationState,observationPromptView,toolFingerprint}=require("./control/tool-loop.js");
 const {localDiagnosisAdmission,acceptedLocalDiagnosisDispositions}=require("./control/role-disposition.js");
 const {getRoleModule}=require("./role-modules/index.js");
 const {normalizeExecutionProfile,executionModelForRole,personalRoleModelForPlan,isPersonalModel,PERSONAL_MODEL_IDS,personalGraphResourceAvailable}=require("./roles.js");
@@ -23,6 +23,7 @@ const {runResearcherContinuation}=require("./control/researcher-continuation.js"
 const {continueDiagnoserWorkItem}=require("./control/diagnoser-work-item-adapter.js");
 const {continueRoleWorkItem,ROLES:CONTINUABLE_ROLES}=require("./control/role-work-item-adapter.js");
 const {validateEvidenceRecords,mergeBaseEvidenceWithRecords,personalReviewerModelEvidenceIds}=require("./control/role-work-item-evidence.js");
+const {workItemEvidenceRequests}=require("./control/role-work-item/evidence.js");
 const {projectRolePrompt,attachDiagnosticObservationAnchors,planningReviewPromptView}=require("./control/role-prompt-evidence.js");
 const DIAGNOSTIC_OBSERVATION_POLICY=" Runtime diagnostic observations are exact registered assertion fields and source-line quotations, not causal conclusions. Compare actual and expected text from the same check. Read the complete quoted call and its literal arguments before making claims about input values, lengths or types. Source literals are not independently measured runtime arguments. Do not reinterpret a nonempty literal as empty, an expected value as actual, or a failed check as proof of the cause. The original evidence, uncertainty and independent evaluation still govern.";
 const {isRoleWorkItemPending,makeRoleWorkItemContinuePending}=require("./control/role-work-item/pending.js");
@@ -620,7 +621,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const made=makeDurableWorkflowStage({runId,key,payload:{binding,reason,state,tool_recovery_exhausted:exhausted,...(rejectionCode?{artifact_validation_code:rejectionCode,...(rejection?{rejected_artifact_data_only:rejection}:{})}:{}),...(tokenBudget?{capacity_receipt:{schema:"debugai.execution-failure/v1",code:"COMMAND_GATE_INFERENCE_HTTP",dispatch_mode:"model_gates",upstream_http_status:422,upstream_reported_code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT",upstream_token_budget:tokenBudget}}:checkpoint?.payload.capacity_receipt?{capacity_receipt:checkpoint.payload.capacity_receipt}:{}),...(unresolved.length?{source_proof_issues:unresolved}:{})}});
       if(reason==="TOOL_PENDING"&&contentHash(made.payload.state.pending_tool_requests)!==contentHash(state.pending_tool_requests))throw Error("ROLE_TOOL_PENDING_BINDING_MISMATCH");
       if(made.path===checkpoint?.path)return;
-      await commitGraphStage(runId,key,made,{runId,expectedInputRef:{index:key,ref:checkpoint?.path??null},manifestPatch:{workflow_input_refs:{[key]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});
+      const args={runId,expectedInputRef:{index:key,ref:checkpoint?.path??null},manifestPatch:{workflow_input_refs:{[key]:made.path}},immutableRecords:[{path:made.path,record:made.record}]};
+      if(guardStepDispatch)await commitGraphStage(runId,key,made,args);else await authority.commitDurable(args);
       checkpoint=made;
     };
     // The direct Reviewer path formerly saved only a completed round. Reuse
@@ -718,18 +720,68 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         };
       }
     }
+    let supplementAcquire=null,supplementRead=null,supplementStateRead=null,supplementTools=[];
+    if(guardStepDispatch&&reviewerSnapshot&&repositoryPath&&toolRuntime&&!progressQualification&&["causal_scout","diagnoser","patch_engineer"].includes(role)&&state?.selected_skill_ids?.length){
+      const originalState=normalizeContinuationState(state,{allowWindowContinuation:true});
+      const selected=availableForSelection(role,toolRuntime,selectionTask,{extraSystem:system,selectedSkillIds:originalState.selected_skill_ids});
+      supplementTools=selected.tools;
+      const index="role_supplement_"+binding.slice(0,40),prefix=contentHash(observations);
+      const read=()=>{
+        const saved=loadStageRef(runId,index);
+        if(!saved)return null;
+        const p=saved.payload;
+        if(p.binding!==binding||p.repository_revision!==reviewerSnapshot||p.prefix_digest!==prefix||!["PENDING","OBSERVED"].includes(p.status)||!Array.isArray(p.state?.observations)||contentHash(p.state.observations.slice(0,observations.length))!==prefix||!Number.isSafeInteger(p.work_revision)||!p.request_digest)throw Error("WORK_ITEM_EVIDENCE_RECEIPT_MISMATCH");
+        if(p.status==="OBSERVED"&&p.state.pending_tool_requests?.length)throw Error("WORK_ITEM_EVIDENCE_RECEIPT_MISMATCH");
+        for(const o of p.state.observations.slice(observations.length))for(const item of o.results||[])if(item.result?.status==="OK")assertToolResultIntegrity(item.result);
+        return saved;
+      };
+      supplementStateRead=()=>{
+        const saved=read();
+        if(saved?.payload.status==="PENDING"||snapshotRepo(repositoryPath)!==reviewerSnapshot)throw Object.assign(Error("WORK_ITEM_EVIDENCE_ACQUISITION_NOT_OBSERVED"),{outcome_unknown:true});
+        return saved?.payload.state??originalState;
+      };
+      supplementRead=()=>supplementStateRead().observations;
+      supplementAcquire=async(work)=>{
+        const requests=workItemEvidenceRequests(work.progress,supplementTools);if(!requests.length)return;
+        const digest=contentHash(requests);let prior=read();
+        if(prior?.payload.work_revision===work.revision&&prior.payload.request_digest!==digest||prior?.payload.work_revision>work.revision)throw Error("WORK_ITEM_EVIDENCE_RECEIPT_MISMATCH");
+        if(prior?.payload.work_revision===work.revision&&prior.payload.status==="OBSERVED")return;
+        if(recoverCompletedOnly)throw Object.assign(Error("GRAPH_ROLE_RECOVERY_NEW_EFFECT_FORBIDDEN"),{outcome_unknown:true});
+        if(snapshotRepo(repositoryPath)!==reviewerSnapshot)throw Error("WORK_ITEM_EVIDENCE_REPOSITORY_MISMATCH");
+        const save=async(next,status)=>{
+          if(snapshotRepo(repositoryPath)!==reviewerSnapshot||contentHash(next.observations.slice(0,observations.length))!==prefix)throw Error("WORK_ITEM_EVIDENCE_RECEIPT_MISMATCH");
+          const made=makeDurableWorkflowStage({runId,key:index,payload:{binding,repository_revision:reviewerSnapshot,prefix_digest:prefix,work_revision:work.revision,request_digest:digest,status,state:next}});
+          if(contentHash(made.payload.state)!==contentHash(next))throw Error("WORK_ITEM_EVIDENCE_RECEIPT_MISMATCH");
+          if(prior?.path!==made.path)await commitGraphStage(runId,index,made,{runId,expectedInputRef:{index,ref:prior?.path??null},manifestPatch:{workflow_input_refs:{[index]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});
+          prior=made;
+        };
+        let pending;
+        if(prior?.payload.work_revision===work.revision){pending=prior.payload.state;if(contentHash(pending.pending_tool_requests)!==digest)throw Error("WORK_ITEM_EVIDENCE_RECEIPT_MISMATCH");}
+        else{
+          if(prior?.payload.status==="PENDING")throw Error("WORK_ITEM_EVIDENCE_RECEIPT_MISMATCH");
+          const base=prior?.payload.state??originalState,seen=new Set(base.seen_tool_fingerprints);
+          if(requests.some(r=>seen.has(toolFingerprint(r.tool,r.arguments))))throw Error("WORK_ITEM_EVIDENCE_REQUEST_ALREADY_OBSERVED");
+          pending={...base,pending_tool_requests:requests};await save(pending,"PENDING");
+        }
+        try{
+          await getRoleModule(role).execution.invokeReadOnly({aiCore:adapter,...route,system,user,skillTask:selectionTask,toolRuntime:observeToolCalls({toolRuntime,runId,runtimeEvidence,onEvent:logRuntime,authority}),baseEvidenceIds,registeredEvidence,strictEvidenceRefs,continuationState:pending,durableHooks:{...reviewerEffects,onToolBatchAdmitted:async info=>{await save(info.continuationState,"PENDING");},onRoundCommitted:async info=>{await save(info.continuationState,info.continuationState.pending_tool_requests?.length?"PENDING":"OBSERVED");}},allowWindowContinuation:true,acquirePendingOnly:true,maxToolRounds:1,maxToolCalls:3});
+          throw Error("WORK_ITEM_EVIDENCE_ACQUISITION_NOT_OBSERVED");
+        }catch(error){if(error?.code!=="ROLE_TOOL_WINDOW_CONTINUE")throw error;}
+        if(prior?.payload.status!=="OBSERVED"||prior.payload.work_revision!==work.revision)throw Object.assign(Error("WORK_ITEM_EVIDENCE_ACQUISITION_NOT_OBSERVED"),{outcome_unknown:true});
+      };
+    }
     let stage;
     do{
-      stage=await continueRoleTask({runId,role,workItemId:key,inputBinding:binding,task,baseEvidenceIds:refs,evidenceRecords:registeredEvidence.filter(r=>r?.schema==="debugai.evidence-record/v1"),structuredTask:true,scoutRecovery:role==="code_scout"&&requireSourceRead,researcherRecovery:role==="researcher"&&eligible,scoutProofAcquire,scoutProofRead,resumeSystem:system,resumeSkillIds:state?.selected_skill_ids?.length?state.selected_skill_ids:null,resumeSkillTask:selectionTask,recoverCompletedOnly,recoverPendingRole:recoverPendingRole&&!recoverToolBatch,guardStepDispatch});
+      stage=await continueRoleTask({runId,role,workItemId:key,inputBinding:binding,task,baseEvidenceIds:refs,evidenceRecords:registeredEvidence.filter(r=>r?.schema==="debugai.evidence-record/v1"),structuredTask:true,scoutRecovery:role==="code_scout"&&requireSourceRead,researcherRecovery:role==="researcher"&&eligible,scoutProofAcquire,scoutProofRead,supplementAcquire,supplementRead:supplementRead?()=>supplementRead().slice(observations.length):null,supplementTools,resumeSystem:system,resumeSkillIds:state?.selected_skill_ids?.length?state.selected_skill_ids:null,resumeSkillTask:selectionTask,recoverCompletedOnly,recoverPendingRole:recoverPendingRole&&!recoverToolBatch,guardStepDispatch});
     }while(stage.status==="CONTINUE");
     const value=assertHorizontalStageComplete(role,stage);
-    const finalObservations=scoutProofRead?scoutProofRead():observations;
+    const finalObservations=scoutProofRead?scoutProofRead():supplementRead?supplementRead():observations;
     const finalToolRefs=collectEvidenceIds(finalObservations),finalRefs=mergeEvidenceIds(baseEvidenceIds,finalToolRefs);
     if(requireSourceRead){const issues=scoutSourceIssues(value,finalObservations,expectedContract,user,registeredEvidence);if(issues.length)throw Object.assign(Error("CODE_SCOUT_SOURCE_PROOF_REQUIRED"),{code:"CODE_SCOUT_SOURCE_PROOF_REQUIRED",meta:{role,source_proof_issues:issues}});}
     if(progressQualification?.validateFinal&&progressQualification.validateFinal({result:value})!==true)throw Error("ROLE_COMPLETION_NOT_QUALIFIED:"+role);
     const extra=finalObservations.slice(observations.length);
-    const rounds=(state?.rounds_completed??0)+extra.length,totalCalls=(state?.total_calls??0)+extra.reduce((n,o)=>n+(o.results||[]).length,0);
-    const finalState=state&&extra.length?{...state,observations:finalObservations,rounds_completed:rounds,total_calls:totalCalls}:state;
+    const rounds=supplementStateRead?supplementStateRead().rounds_completed:(state?.rounds_completed??0)+extra.length,totalCalls=supplementStateRead?supplementStateRead().total_calls:(state?.total_calls??0)+extra.reduce((n,o)=>n+(o.results||[]).length,0);
+    const finalState=supplementStateRead?supplementStateRead():state&&extra.length?{...state,observations:finalObservations,rounds_completed:rounds,total_calls:totalCalls}:state;
     return {content:JSON.stringify(value),validated_output:value,tool_loop:{rounds,total_calls:totalCalls,observations:finalObservations,evidence_ids:finalRefs,tool_evidence_ids:finalToolRefs,base_evidence_ids:baseEvidenceIds,progress:state?.progress??null,parse_status:"FINAL",continuation_state:finalState},role_work_item:{key,revision:stage.revision,steps:stage.steps,status:stage.status}};
   }
   // Opt-in bounded same-item continuation through the EXISTING Diagnoser model.
@@ -746,7 +798,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     return stage.result;
   }
   async function continueRoleTask({runId,role,workItemId,inputBinding,task,baseEvidenceIds=[],
-    evidenceRecords=[],semanticCriteria=null,requireSemanticProgress=false,maxStepsPerCall=1,maxTotalSteps=12,signal=null,structuredTask=false,scoutRecovery=false,researcherRecovery=false,scoutProofAcquire=null,scoutProofRead=null,resumeSystem="",resumeSkillIds=null,resumeSkillTask=null,recoverCompletedOnly=false,recoverPendingRole=false,guardStepDispatch=false}={}){
+    evidenceRecords=[],semanticCriteria=null,requireSemanticProgress=false,maxStepsPerCall=1,maxTotalSteps=12,signal=null,structuredTask=false,scoutRecovery=false,researcherRecovery=false,scoutProofAcquire=null,scoutProofRead=null,supplementAcquire=null,supplementRead=null,supplementTools=[],resumeSystem="",resumeSkillIds=null,resumeSkillTask=null,recoverCompletedOnly=false,recoverPendingRole=false,guardStepDispatch=false}={}){
     if(!CONTINUABLE_ROLES.includes(role))throw new Error("ROLE_NOT_ALLOWED");
     if(!authority?.durableEnabled?.())throw new Error("ROLE_DURABLE_AUTHORITY_REQUIRED");
     if(typeof task!=="string"||!task.trim())throw new Error("ROLE_TASK_REQUIRED");
@@ -771,10 +823,19 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       if(!saved||saved.status!=="COMPLETE"&&(!recoverPendingRole||!await store.canResume(JSON.stringify([runId,role,workItemId]),saved)))throw Object.assign(Error("GRAPH_ROLE_COMPLETION_NOT_OBSERVED"),{outcome_unknown:true});
       if(saved.input_binding!==boundTask)throw Error("GRAPH_ROLE_COMPLETION_BINDING_MISMATCH");
     }
-    const currentEvidenceIds=()=>role==="code_scout"&&scoutRecovery&&scoutProofRead?mergeEvidenceIds(evidence,collectEvidenceIds(scoutProofRead())):evidence;
+    if(supplementAcquire){
+      const store=require("./control/role-work-item/durable-store.js").makeRoleWorkItemDurableStore({authority,runId}),itemKey=JSON.stringify([runId,role,workItemId]),prior=await store.load(itemKey);
+      if(prior&&prior.input_binding!==boundTask)throw Error("GRAPH_ROLE_COMPLETION_BINDING_MISMATCH");
+      if(prior?.status==="CONTINUE"&&Object.hasOwn(prior.progress||{},"missing_evidence_requests")){
+        if(!await store.canResume(itemKey,prior)||recoverCompletedOnly)throw Object.assign(Error("ROLE_STEP_OUTCOME_UNKNOWN"),{outcome_unknown:true});
+        await supplementAcquire(prior);
+      }
+    }
+    const currentEvidenceIds=()=>role==="code_scout"&&scoutRecovery&&scoutProofRead?mergeEvidenceIds(evidence,collectEvidenceIds(scoutProofRead())):supplementRead?mergeEvidenceIds(evidence,collectEvidenceIds(supplementRead())):evidence;
     function validateIntermediate({progress,previousProgress,ctx}){
       if(evaluator){try{return contentHash(evaluator.qualifyProgress({progress,previousProgress:previousProgress||ctx?.previousProgress||{}}))===contentHash(progress);}catch{return false;}}
       const available=new Set(currentEvidenceIds());
+      try{workItemEvidenceRequests(progress,supplementTools);}catch{return false;}
       return Boolean(progress&&typeof progress==="object"&&!Array.isArray(progress)&&
         Array.isArray(progress.evidence_refs)&&progress.evidence_refs.every(id=>typeof id==="string"&&available.has(id))&&
         typeof progress.remaining_work==="string"&&progress.remaining_work.trim());
@@ -787,8 +848,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       buildStepPrompt:async({step,previousProgress})=>({
         // Keep fixed task/evidence/criteria ahead of changing step/progress for
         // backend prefix reuse. Cache is never a semantic completion authority.
-        system:(role==="local_reviewer"&&workItemId==="analysis.local_review"?"REVIEW_PHASE=HYPOTHESIS\n":"")+(evaluator?"CONTINUE requires progress.verified_work [{criterion_id,evidence_refs}] and progress.remaining_work [unmet criterion IDs]. COMPLETE requires result.verified_work for ALL fixed criteria and a canonical role result inferred from evidence. COMPLETE result.verified_work must be an array of {criterion_id,evidence_refs} objects, exactly like progress.verified_work; retain every already verified marker with its associated Evidence references inside result. Do not replace markers with criterion ID strings or put them outside result. ":"")+`Role: ${role}. Continue ONLY the same assigned work item. ${aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"?"Progress must identify verified evidence_refs and concrete remaining_work. The Compiler supplies the canonical status envelope and Role contract.":"Use a bounded JSON response. status=CONTINUE requires progress.evidence_refs and progress.remaining_work. status=COMPLETE requires the original role's full canonical output under result. status=BLOCKED requires reason."} Do not invent evidence; preserve role-specific permissions. No tool execution or mutation in this opt-in interface.${role==="diagnoser"?" For each active HYPOTHESIS, include a concrete cause statement and falsification_condition grounded in supplied evidence; do not return only an opaque ID. If unavailable, explicitly report INSUFFICIENT_EVIDENCE instead of fabricating causality.":""}`,
-        user:((value)=>role==="causal_scout"||role==="diagnoser"?attachDiagnosticObservationAnchors(value,validatedRecords,evidence):value)(registeredEvidenceUserPayload({task,step,previousProgress:evaluator?{verified_work:previousProgress.verified_work||[],remaining_work:previousProgress.remaining_work||evaluator.criteria.map(c=>c.id),evidence_refs:previousProgress.evidence_refs||[]}:previousProgress,evidence,validatedRecords,structuredTask,criteria:evaluator?evaluator.criteria.map(({id,kind,evidence_id,source_ref})=>({id,kind,evidence_id,source_ref})):null}))
+        system:(role==="local_reviewer"&&workItemId==="analysis.local_review"?"REVIEW_PHASE=HYPOTHESIS\n":"")+(evaluator?"CONTINUE requires progress.verified_work [{criterion_id,evidence_refs}] and progress.remaining_work [unmet criterion IDs]. COMPLETE requires result.verified_work for ALL fixed criteria and a canonical role result inferred from evidence. COMPLETE result.verified_work must be an array of {criterion_id,evidence_refs} objects, exactly like progress.verified_work; retain every already verified marker with its associated Evidence references inside result. Do not replace markers with criterion ID strings or put them outside result. ":"")+`Role: ${role}. Continue ONLY the same assigned work item. ${aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"?"Progress must identify verified evidence_refs and concrete remaining_work. The Compiler supplies the canonical status envelope and Role contract.":"Use a bounded JSON response. status=CONTINUE requires progress.evidence_refs and progress.remaining_work. status=COMPLETE requires the original role's full canonical output under result. status=BLOCKED requires reason."} Do not invent evidence; preserve role-specific permissions. No direct tool execution or mutation in this opt-in interface.${supplementTools.length?` If new evidence is necessary, return CONTINUE with progress.missing_evidence_requests [{tool,arguments,reason}] (1-3 requests), using only ${supplementTools.join(",")}. The parent checks and executes admitted read-only requests before the next step. Requests are not observations; cite only returned evidence IDs. Do not repeat requests already observed.`:""}${role==="diagnoser"?" For each active HYPOTHESIS, include a concrete cause statement and falsification_condition grounded in supplied evidence; do not return only an opaque ID. If unavailable, explicitly report INSUFFICIENT_EVIDENCE instead of fabricating causality.":""}`,
+        user:((value)=>{const extra=supplementRead?supplementRead():[];const supplied=extra.length?JSON.stringify({...JSON.parse(value),runtime_supplemental_tool_evidence_data_only:observationPromptView(extra)}):value;return role==="causal_scout"||role==="diagnoser"?attachDiagnosticObservationAnchors(supplied,validatedRecords,currentEvidenceIds()):supplied;})(registeredEvidenceUserPayload({task,step,previousProgress:evaluator?{verified_work:previousProgress.verified_work||[],remaining_work:previousProgress.remaining_work||evaluator.criteria.map(c=>c.id),evidence_refs:previousProgress.evidence_refs||[]}:previousProgress,evidence:currentEvidenceIds(),validatedRecords,structuredTask,criteria:evaluator?evaluator.criteria.map(({id,kind,evidence_id,source_ref})=>({id,kind,evidence_id,source_ref})):null}))
       }),
       invokeRole:async(prompt,ctx)=>{
         if(recoverCompletedOnly)throw Object.assign(Error("GRAPH_ROLE_RECOVERY_NEW_EFFECT_FORBIDDEN"),{outcome_unknown:true});
@@ -1280,6 +1341,13 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     // sibling result on resume; never replay an unresolved execution effect.
     const graphVerification=new Map();
     const recoveredVerification=general?graph.filter(t=>t.kind==="verification").map(load).filter(Boolean):[];
+    const verificationReceiptKey=original=>"graph_verified_"+contentHash({artifactBinding,initial_id:original.candidate_id,initial_hash:original.candidate_hash}).slice(0,40);
+    const loadVerificationReceipt=original=>{
+      const saved=loadStageRef(runId,verificationReceiptKey(original))?.payload;
+      if(!saved)return null;
+      if(saved.artifact_binding!==artifactBinding||saved.observation?.result?.initial_candidate_id!==original.candidate_id||saved.observation?.result?.initial_candidate_hash!==original.candidate_hash)throw Error("GRAPH_VERIFICATION_RECEIPT_MISMATCH");
+      return saved.observation;
+    };
     // A crash can leave one verification task DISPATCHED while its sibling
     // has durably stored the shared full-inventory verification receipt.
     // Reconcile only that exact candidate chain; never rerun a lost effect.
@@ -1291,8 +1359,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const original=[...ancestors.values()].find(x=>x.result?.candidate_id&&x.result?.candidate_hash&&!x.result?.verification)?.result;
       if(!original)return null;
       const sibling=graph.filter(n=>n.kind==="verification"&&n.task_id!==task.task_id).map(load).find(r=>r?.status==="RESULT"&&r.observation?.result?.initial_candidate_id===original.candidate_id&&r.observation?.result?.initial_candidate_hash===original.candidate_hash);
-      if(!sibling)return null;
-      const observed=sibling.observation,result=observed.result,final=patchService.load(result.candidate_id),initial=patchService.load(original.candidate_id);
+      const observed=sibling?.observation??loadVerificationReceipt(original);if(!observed)return null;
+      const result=observed.result,final=patchService.load(result.candidate_id),initial=patchService.load(original.candidate_id);
       if(final.candidate_hash!==result.candidate_hash||initial.candidate_hash!==original.candidate_hash||final.repo!==targetRepo||initial.repo!==targetRepo||final.requirement_binding?.payload?.run_id!==runId||initial.requirement_binding?.payload?.run_id!==runId||!Array.isArray(result.verification?.checks)||result.verification.checks.some(c=>c.patch_candidate_id!==final.id||c.patch_candidate_hash!==final.candidate_hash))throw Error("GRAPH_CANDIDATE_BINDING_MISMATCH");
       for(const rec of observed.records||[])require("./control/evidence-registry.js").assertEvidenceRecord(rec);
       assertRevision();
@@ -1486,6 +1554,10 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         if(original.candidate_hash!==receipt.candidate_hash||original.repo!==targetRepo||original.requirement_binding?.payload?.run_id!==runId)throw Error("GRAPH_CANDIDATE_BINDING_MISMATCH");
         const packet=ancestor.patch_packet;
         if(!graphVerification.has(original.candidate_hash)){
+          const persisted=personalGraph?await reconcileGraphVerification(task):null;
+          if(persisted)graphVerification.set(original.candidate_hash,Promise.resolve(persisted));
+        }
+        if(!graphVerification.has(original.candidate_hash)){
           const prior=recoveredVerification.find(r=>r.status==="RESULT"&&r.observation?.result?.initial_candidate_id===original.id&&r.observation?.result?.initial_candidate_hash===original.candidate_hash);
           if(prior){
             const result=prior.observation.result,final=patchService.load(result.candidate_id);
@@ -1513,7 +1585,14 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
               const finalEvidence=[...(history.length?[{kind:"isolated_candidate_change",value:failedCandidateEvidence(candidate).value}]:[]),...(checked.checks||[]).map(reviewableVerificationCheck)];
               const proof=registerEvidenceList("LOCAL_RUNTIME",[...priorEvidence,...finalEvidence]);
               const repairRecords=generated.repairRecords||[],repairTools=generated.repairTools||[];
-              return {result:{initial_candidate_id:original.id,initial_candidate_hash:original.candidate_hash,candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,files:candidate.files,verification:{status:checked.status,checks:(checked.checks||[]).map(reviewableVerificationCheck)},refix_history:history.map(({failed_checks,failed_candidate,...entry})=>entry),...(generated.diagnosisOutcome?{diagnosis_outcome:generated.diagnosisOutcome}:{}),patch_applied:false},records:[...new Map([...proof,...repairRecords].map(r=>[r.evidence_id,r])).values()],tool_evidence:repairTools,evidence_refs:mergeEvidenceIds(refs,evidenceIds(proof),evidenceIds(repairRecords),repairTools.map(r=>r.evidence_id))};
+              const observation={result:{initial_candidate_id:original.id,initial_candidate_hash:original.candidate_hash,candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,files:candidate.files,verification:{status:checked.status,checks:(checked.checks||[]).map(reviewableVerificationCheck)},refix_history:history.map(({failed_checks,failed_candidate,...entry})=>entry),...(generated.diagnosisOutcome?{diagnosis_outcome:generated.diagnosisOutcome}:{}),patch_applied:false},records:[...new Map([...proof,...repairRecords].map(r=>[r.evidence_id,r])).values()],tool_evidence:repairTools,evidence_refs:mergeEvidenceIds(refs,evidenceIds(proof),evidenceIds(repairRecords),repairTools.map(r=>r.evidence_id))};
+              if(personalGraph&&!pin){
+                const index=verificationReceiptKey({candidate_id:original.id,candidate_hash:original.candidate_hash});
+                const made=makeDurableWorkflowStage({runId,key:index,payload:{artifact_binding:artifactBinding,observation}});
+                if(contentHash(made.payload.observation)!==contentHash(observation))throw Error("GRAPH_VERIFICATION_RECEIPT_MISMATCH");
+                await commitGraphStage(runId,index,made,{runId,expectedInputRef:{index,ref:null},manifestPatch:{workflow_input_refs:{[index]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});
+              }
+              return observation;
             })());
           }
         }
