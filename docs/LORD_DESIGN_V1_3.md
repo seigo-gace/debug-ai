@@ -1,6 +1,6 @@
 # Lord — 製品設計 v1.3
 
-関連文書：[開発計画・受入試験](./LORD_DEVELOPMENT_PLAN_V1_3.md) / [API・MCP契約](./PERSONAL_DEVELOPMENT_API.md)。製品の仕様は本書、作業と検証は開発計画、実行状態・認可・証拠は[Current #41](https://github.com/seigo-gace/debug-ai/issues/41)と[PR #115](https://github.com/seigo-gace/debug-ai/pull/115)を参照する。
+関連文書：[開発計画・受入試験](./LORD_DEVELOPMENT_PLAN_V1_3.md) / [API・MCP契約](./PERSONAL_DEVELOPMENT_API.md) / [既存実装・試験マッピング](./LORD_CURSOR_MAPPING_V1_3.md)。製品の仕様は本書、作業と検証は開発計画、実行状態・認可・証拠は[Current #41](https://github.com/seigo-gace/debug-ai/issues/41)と[PR #115](https://github.com/seigo-gace/debug-ai/pull/115)を参照する。
 
 ## 1. 製品目的と範囲
 
@@ -22,7 +22,7 @@ Lordは利用者の開発要求を理解し、必要な調査・設計・計画�
 | 開発 | Debug | 実再現・原因仮説/反証・原因・修正方向、修正要求なら候補・再試験 | causal_scout/diagnoser/patch_engineer、R3/R5/R6/E03/E07 |
 | 独立レビュー | 独立評価 | 元要求・原文・差分・実試験・反証の独立照合、正常/欠陥/誤合格/不足と判定 | local_reviewer、R7/E01〜E07/E12 |
 
-七能力は成果契約であり、新しい七つの実行エンジンではない。既存六役と指示役、R1〜R7のIDは維持する。能力と物理モデルは別。日本語原要求と受入・例外・識別子を保持し、指示役は日本語を理解し指定言語の成果を返す。専門処理・Skill・内部委任は英語可。明示された能力の直接利用と、必要能力を選ぶ複合利用を提供する。
+七能力は成果契約であり、個別利用と複合利用で共通実行機構を共有する。既存六役と指示役、R1〜R7のIDは維持する。能力と物理モデルは別。日本語原要求と受入・例外・識別子を保持し、指示役は日本語を理解し指定言語の成果を返す。専門処理・Skill・内部委任は英語可。明示された能力の直接利用と、必要能力を選ぶ複合利用を提供する。
 
 ### 2.2 モジュールと所有権
 
@@ -45,7 +45,7 @@ Lordは利用者の開発要求を理解し、必要な調査・設計・計画�
 
 ### 3.1 制御責務と適用境界
 
-次表は既存機構への責務配置であり、各行を必ず逐次通過する処理階層ではない。L0〜L10は制御責務の照合索引で、モデルProfile・Evidence Level・教材難易度とは独立する。旧階層の正式原本が確認された際は責務単位で対応を照合する。
+次表は既存機構への責務配置であり、各行を必ず逐次通過する処理階層ではない。L0〜L10は制御責務の照合索引で、モデルProfile・Evidence Level・教材難易度とは独立する。照合索引は製品の正式な新階層番号ではなく、既存制御責務の確認に使用する。
 
 | 索引 | 機械処理と既存所有者 | AIが担当する意味判断 |
 | --- | --- | --- |
@@ -179,7 +179,7 @@ Command Moduleが原要求・論点・受入ID・根拠・期待成果・反証�
 | mimo9b | MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf | 常駐 | code_scout、patch_engineer |
 | dasd4b | DASD-4B-Thinking.Q4_K_M.gguf | 必要時ロード/解放 | 指示役の難問判断 |
 
-既存roles.js、AI Core runtime/distilled-weights.json、compose.runtime.distilled.yml、model-policy.distilled.yaml、model_gate.py、Model Gate/AI Core adapterを使用。各物理モデルのAPI/identity/weight/tokenizer/chat template/context/output/Thinking/leaseを照合する。旧ROLE_PROFILEを暗黙使用しない。専門役の代替は許可済み常駐モデル、DASDは指示役用途内。各1slot、4B実推論最大2、9Bは排他。親CPU6、MemoryHigh34GiB/MemoryMax36GiB、各子CPU上限3（固定予約なし）、モデル別メモリ上限6/6/9/6GiB。Linux共有CPUと既存Gateで強制する。独立Workの並行と物理推論の重複を区別する。旧E09の3/4同時実推論条件は現行制約と両立しないため、計画の未決受入条件として保全する。正式な安全設計改訂と実証なしに制限を変更しない。
+既存roles.js、AI Core runtime/distilled-weights.json、compose.runtime.distilled.yml、model-policy.distilled.yaml、model_gate.py、Model Gate/AI Core adapterを使用。各物理モデルのAPI/identity/weight/tokenizer/chat template/context/output/Thinking/leaseを照合する。旧ROLE_PROFILEを暗黙使用しない。専門役の代替は許可済み常駐モデル、DASDは指示役用途内。単独モデルAPIと独立container/受付/leaseを維持し、同一モデルの追加要求は既存待ち行列で調停する。各1slot、4B実推論最大2、9Bは排他。親CPU6、MemoryHigh34GiB/MemoryMax36GiB、各子CPU上限3（固定予約なし）、モデル別メモリ上限6/6/9/6GiB。Linux共有CPUと既存Gateで強制する。独立Workの並行と物理推論の重複を区別する。E09の全実並列受入は開発計画§3の未決条件を含む。資源条件の変更は既存安全設計・認可と実測による確定を要する。
 
 高速化は固定prefix/KV cache、cache_prompt、実tokenizer、必要原文のprojection、構造化出力、定型Tool処理、独立I/O、必要時Thinking、既存成果再利用を中心にする。JCV/Jev・fernはAI Coreの既存decision_inference/public/fernと適合する公開済み重み・head・adapter・tokenizer・verbalizer・calibration・資源leaseを確認し、限定分類/選択/棄却に使う。HF用adapterをGGUFへ無条件装着しない。非互換/棄却は通常モデルへ戻す。追加常駐は不要。既存llama.cppの対応する投機的生成は互換性・資源・品質実測で選定する。
 

@@ -1,6 +1,8 @@
-# Lord v1.3 — Cursor用・監修済み実行マッピング / 2026-12-10
+# Lord v1.3 — 既存実装・試験マッピング / 2026-12-10
+
+この文書は基準SHA時点の実装・試験対応の参考資料である。製品仕様・受入は現行の設計と開発計画、実装状態はCurrentに従う。
 対象: seigo-gace/debug-ai PR #115（Draft）/ Current #41。基準コード f6780c23ba0568c88ea5e10e2553e89d5676b619。Core PR12 477e5f8d8366b416ba49a2a055bb0face13aaa45（Draft、共有提供元への変更許可ではない）。
-設計・計画: [設計全文](LORD_DESIGN_V1_3.md)・[計画全文](LORD_DEVELOPMENT_PLAN_V1_3.md)。両原本のv1.3を優先し、旧順序・旧ターン期限・旧IDE先行は履歴。原試験の詳細は計画§3、設計§7/§9を読むこと。資料の再作成・全マッピングの再調査を作業にしない。変更されたHEAD・対象関数・未確定証拠だけ更新する。
+設計・計画: [設計全文](LORD_DESIGN_V1_3.md)・[計画全文](LORD_DEVELOPMENT_PLAN_V1_3.md)。両原本のv1.3を優先し、旧順序・旧ターン期限・旧IDE先行は履歴。原試験の詳細は計画§4、設計§9/§5.3を読むこと。資料の再作成・全マッピングの再調査を作業にしない。変更されたHEAD・対象関数・未確定証拠だけ更新する。
 
 ## 2026-12-10 GPT_CHAT再開差分（旧Cursor実行許可に優先）
 
@@ -53,7 +55,7 @@ Masterの今回の明示許可: Cursor主担当は利用可能なClaude Opus 5.5
 - W2/W3 R7: local-reviewer-work-item-adapter.js: validatedClaims/makeReviewerContinuationInvoke/continueLocalReviewerWorkItem。workflow.js: toolEvidenceRecords/graphCandidateReviewEvidence 等の既存証拠処理を維持。
 - AI Core既存候補（別所有Repo、上記Core SHAでtree照合済）: `runtime/model_gate.py` / `runtime/decision_inference.py` / `runtime/decision_fern.py` / `runtime/third_party/fern/UPSTREAM.md` / `runtime/third_party/trainjev/UPSTREAM.md` / `tests/test_model_gate.py` / `tests/test_decision_inference.py` / `tests/test_decision_fern.py` / `router/scripts/resource_ceiling_gate.py`。既存API経由利用・適合性評価を優先。共有提供元の無断変更、新基盤、新規学習禁止。
 
-## 22原試験の全数（仕様は計画§3）
+## 22原試験の全数（仕様は計画§4）
 | 試験 | 工程 | 既存ID | 実合格要旨 | 状態 |
 |---|---|---|---|---|
 | R1 | W3 | C1,C3,C4,E2 | 設計8項目・計画9項目を別成果、元要求・必要調査・独立評価 | 未受入 |
@@ -80,7 +82,7 @@ Masterの今回の明示許可: Cursor主担当は利用可能なClaude Opus 5.5
 | E14 | W4 | A1,C3,E1,F2 | 異常/安全、境界拒否・未確定効果/復帰 | 未受入 |
 
 ## A〜G・4責務・7能力の完成照合
-A: A3/D1/E00/E09/E13、B: B2/C1-C4/D1/D3/E1/E2とR1-R7・§9、C: A2/B1/B2/E3/E10/E11、D: C1-C4/E1/E2/E01-E09/E12、E: A1/C3/F2/E07/E08/E14、F: D1-D3/E13、G: F2/E08/E14（F1/Gアプリ部分のみ後続）。原文の全条件は設計§7。4責務は司令塔（企画設計/開発計画）、調査（内部/外部）、開発（生成/Debug）、独立レビュー（独立レビュー）。7能力各々を直接実利用し統合する。難問相談は§9/ E12/E13/E14・独立レビュー代替不可。公開資産候補は設計v1.3の表の通り。既存→旧DebugAI→設定/接続→適合公開資産→不足Skill/Tool、license/版/互換を確認。必要な追加以外は再開発しない。
+A: A3/D1/E00/E09/E13、B: B2/C1-C4/D1/D3/E1/E2とR1-R7・設計§5.3、C: A2/B1/B2/E3/E10/E11、D: C1-C4/E1/E2/E01-E09/E12、E: A1/C3/F2/E07/E08/E14、F: D1-D3/E13、G: F2/E08/E14（F1/Gアプリ部分のみ後続）。原文の全条件は設計§9。4責務は司令塔（企画設計/開発計画）、調査（内部/外部）、開発（生成/Debug）、独立レビュー（独立レビュー）。7能力各々を直接実利用し統合する。難問相談は設計§5.3/ E12/E13/E14・独立レビュー代替不可。公開資産候補は設計v1.3の表の通り。既存→旧DebugAI→設定/接続→適合公開資産→不足Skill/Tool、license/版/互換を確認。必要な追加以外は再開発しない。
 
 ## Cursorへの実行指示
 読込後はマッピングの再作成ではなく実装・Debug・実試験を開始する。優先は本体能力完成、P0/W1/W2/W3の独立工程とW4の独立準備を進め、同一Run/共有資源/書込の実依存のみ調停する。独立可能な作業の選定・並列化・Composerの利用方法はCursor主担当が決める。既存候補・原本・テスト・成果を再利用し、合格済み項目の無意味な全面再試験禁止。コードを直しCIを通すだけで終了しない。原22試験・A-G・相談・高速化・実利用・採用/配備readbackまでの許可済み作業を進める。実機アクセス/承認がない場合は該当操作のみ保留、他の実装・検証を続ける。未完なら正確な差分、試験実行結果、実機証拠、残条件、障害、次の実操作、Composer実利用の事実を返す。架空結果/固定oracle/ダミー/skip/品質低下/テスト弱体化禁止。統合対象PR115、正式採用/本番の真の承認境界を維持。
