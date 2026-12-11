@@ -182,6 +182,11 @@ function scoutSourceIssues(value,observations,expectedContract=null,user=null,re
   // reads. An unattempted path is not evidence of absence; a failed read
   // supports explicit uncertainty only and never a source conclusion.
   const requested=[...new Set([...explicitlyBoundedScoutPaths(user),...assignedScoutPaths(user)])];
+  // Respect the explicit requested representation; a path list is not a symbol trace.
+  // Old source-only tasks retain their format.
+  let taskText="";try{const packet=JSON.parse(user);taskText=typeof packet?.task==="string"?packet.task:typeof packet?.task?.task==="string"?packet.task.task:typeof packet?.raw_request==="string"?packet.raw_request:"";}catch{if(typeof user==="string")taskText=user;}
+  const qualifiedRequired=/\bfile\s*:\s*symbol\b/i.test(taskText);
+  if(qualifiedRequired&&!calls.length&&!value?.unknowns?.length)issues.push({reason:"FILE_QUALIFIED_CALL_PATH_REQUIRED"});
   for(const file of requested){
     const read=reads.some(r=>r.data.path===file);
     const unknown=Array.isArray(value?.unknowns)&&value.unknowns.some(x=>typeof x==="string"&&x.includes(file));
@@ -213,7 +218,8 @@ function scoutSourceIssues(value,observations,expectedContract=null,user=null,re
     if(index>0){
       const file=node.slice(0,index),symbol=node.slice(index+1);
       if(!files.includes(file)||!symbol.trim()||!reads.some(r=>r.data.path===file&&r.data.content.includes(symbol)))issues.push({reason:"UNSUPPORTED_SYMBOL",path:file,symbol});
-    }else if(!files.includes(node)&&!reads.some(r=>files.includes(r.data.path)&&r.data.content.includes(node)))issues.push({reason:"UNSUPPORTED_CALL_PATH_NODE",node});
+    }else if(qualifiedRequired)issues.push({reason:"FILE_QUALIFIED_CALL_PATH_REQUIRED",node});
+    else if(!files.includes(node)&&!reads.some(r=>files.includes(r.data.path)&&r.data.content.includes(node)))issues.push({reason:"UNSUPPORTED_CALL_PATH_NODE",node});
   }
   if(mismatch){
     if(expectedContract!==null&&mismatch.expected!==expectedContract)issues.push({reason:"EXACT_CONTRACT_REQUIRED"});

@@ -1222,7 +1222,7 @@ for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false} of [{re
   const first=await apiStart();assert.equal(first.state,"PLANNING");await apiStart();
   for(let i=0;i<600;i++){accepted=await apiLookup();if(accepted.run_id||accepted.state==="PLANNING_FAILED_OR_UNCERTAIN")break;await new Promise(r=>setTimeout(r,10));}
   assert.ok(accepted?.run_id,JSON.stringify(accepted));
-  const conflict=await post("start",{...payload,request:rawRequest+" changed"});assert.equal(conflict.http,409);
+  const conflict=await post("start",{...payload,request:simple?JSON.stringify({task:directTask+" changed",paths:["b.js"]}):rawRequest+" changed"});assert.equal(conflict.http,409);
  }else accepted=await w.startAnalysis(input,opts);
  for(let i=0;i<600;i++){const st=w.status(accepted.run_id);if(["DONE","BLOCKED","FAILED"].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
  const st=w.status(accepted.run_id),result=st.development_graph;

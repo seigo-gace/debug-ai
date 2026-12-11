@@ -539,6 +539,17 @@ test("R2 direct Scout rejects uninspected secondary paths and fabricated file-qu
   assert.equal(scoutSourceProof({...result,excluded_files:["b.js"]},observations([a,b])),false);
  }finally{f.cleanup();}
 });
+test("R2 explicitly requested file:symbol trace does not accept a filename-only or empty resolved trace",()=>{
+ const {scoutSourceIssues}=require("../control/tool-loop.js"),{makeToolResult}=require("../control/read-only-tool-runtime-base.js");
+ const source=makeToolResult("source.read",{path:"a.js",content:"function invokeDirect(){return bindModel();} function bindModel(){return true;}"});
+ const obs=[{results:[{result:source}]}],user=JSON.stringify({task:{task:"Trace reviewPositiveAllowed. Return exact file:symbol nodes and actual source quotes, not a list of search hits."},evidence:[]});
+ const base={relevant_files:["a.js"],call_path:["a.js"],contract_mismatch:null,excluded_files:[],unknowns:[]};
+ assert.deepEqual(scoutSourceIssues(base,obs,null,user),[{reason:"FILE_QUALIFIED_CALL_PATH_REQUIRED",node:"a.js"}]);
+ assert.deepEqual(scoutSourceIssues({...base,call_path:[]},obs,null,user),[{reason:"FILE_QUALIFIED_CALL_PATH_REQUIRED"}]);
+ assert.deepEqual(scoutSourceIssues({...base,call_path:["a.js:invokeDirect","a.js:bindModel"]},obs,null,user),[]);
+ assert.deepEqual(scoutSourceIssues({...base,call_path:[],unknowns:["Call path remains unresolved; actual source does not establish the requested edge."]},obs,null,user),[]);
+ assert.deepEqual(scoutSourceIssues(base,obs,null,JSON.stringify({task:"List source files only",evidence:[{text:"file:symbol"}]})),[]);
+});
 test("R2 can return honest unresolved target after actual bounded alternative search",async()=>{
  const f=fixture();try{
   const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
