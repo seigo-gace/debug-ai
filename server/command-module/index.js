@@ -292,7 +292,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
         if(personalPlan&&!planningDeliverable&&input.evidence.some(e=>e.evidence_id==="repo_planning_scope")&&!Object.hasOwn(output.model_selection,"work_graph"))fail("PERSONAL_WORK_GRAPH_REQUIRED");
         if(personalPlan&&!planningDeliverable&&!planningSelection&&output.disposition==="PLAN"&&output.model_selection.work_graph?.some(t=>t.kind==="candidate")&&!output.model_selection.work_graph.some(t=>t.kind==="diagnosis")){
           if(output.model_selection.work_graph.some(t=>["design","planning"].includes(t.kind))&&!supportsDevelopmentPlanning(output))fail("PERSONAL_WORK_GRAPH_COMPOSITE_INVALID");
-          if(!developmentAcceptanceCoverage(output.model_selection.work_graph).complete)fail("PERSONAL_WORK_GRAPH_ACCEPTANCE_UNLINKED");
+          if(!developmentAcceptanceCoverage(output.model_selection.work_graph).complete||Array.isArray(output.model_selection.acceptance_catalog)&&output.model_selection.acceptance_catalog.some(c=>!output.model_selection.work_graph.some(t=>t.kind==="review"&&t.acceptance_ids.includes(c.acceptance_id))))fail("PERSONAL_WORK_GRAPH_ACCEPTANCE_UNLINKED");
         }
         calls.push({model,status:"CANDIDATE_VALID",output,output_digest:contentHash(output),...(planningSelection?{planning_selection:selection,planning_selection_digest:contentHash(selection)}:{}),telemetry:telemetry(response.telemetry),...provenance(),...(response.weight_identity?{weight_identity:response.weight_identity}:{})});
         return output;

@@ -61,3 +61,14 @@ test("read-only design or planning completion requires exact deliverable, source
  for(const change of [{patchApplied:true},{evidenceGap:true},{allTasksObserved:false},{repositoryRevision:"other"},{reviews:[{...review,claims:[]}]},{reviews:[{...review,claims:[{type:"UNKNOWN"}]}]},{deliverable:{...d,candidate:{...candidate,unknowns:["missing"]}}},{deliverable:{...d,candidate:{...candidate,evidence_refs:["EVI_request"]}}}])assert.equal(evaluatePlanningCompletion({...ok,...change}).complete,false);
  assert.equal(evaluateCompletionGate({}).complete,false);
 });
+
+test("explicit acceptance requires independent comparison bound to actual requirement and artifact",()=>{
+ const {evaluateAcceptanceReview,developmentAcceptanceReviewCoverage}=require("../control/completion-gate.js");
+ const requirements=[{acceptance_id:"export",requirement:"Export 43",verification:"Read actual export and execute assertion"}],anchorIds=["request","candidate"],availableEvidenceIds=["request","candidate","check"];
+ const review={verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"ACCEPTANCE export: source exports 43; executed check returns 43",evidence_refs:availableEvidenceIds}]},input={requirements,review,anchorIds,availableEvidenceIds};
+ assert.equal(evaluateAcceptanceReview(input).complete,true);
+ for(const claims of [[{...review.claims[0],statement:"Generic PASS"}],[{...review.claims[0],evidence_refs:["request","check"]}],[{...review.claims[0],evidence_refs:[...availableEvidenceIds,"unknown"]}],[...review.claims,{type:"UNKNOWN",statement:"Unresolved behavior"}]])assert.equal(evaluateAcceptanceReview({...input,review:{...review,claims}}).complete,false);
+ const plan={model_selection:{acceptance_catalog:requirements,work_graph:[{task_id:"review",kind:"review",acceptance_ids:["export"]}]}},row={task_id:"review",status:"RESULT",result:review,acceptance_review:evaluateAcceptanceReview(input)};
+ assert.equal(developmentAcceptanceReviewCoverage(plan,[row]).complete,true);
+ assert.equal(developmentAcceptanceReviewCoverage(plan,[{...row,acceptance_review:null}]).complete,false);
+});

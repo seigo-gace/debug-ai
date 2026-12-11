@@ -69,7 +69,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
   // A delivered candidate never grants apply authority or mission completion.
   function candidateDelivery(task,graph,settled,execution){
     const admitted=execution?.admitted_work_graph;
-    const plan=admitted===undefined?task.patchPlan:{disposition:"PLAN",unknowns:[],model_selection:{roles:execution.selected_roles,work_graph:admitted}};
+    const plan=admitted===undefined?task.patchPlan:{disposition:"PLAN",unknowns:[],model_selection:{roles:execution.selected_roles,work_graph:admitted,...(Array.isArray(execution.admitted_acceptance_catalog)?{acceptance_catalog:execution.admitted_acceptance_catalog}:{})}};
     return qualifyDevelopmentGraphDelivery({plan,graph,settled,directPaths:task.patchPlan?.model_selection.work_graph[0].paths??null});
   }
   function receipt(task,found){
@@ -82,7 +82,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     let readOnlyOutcome=null;
     const graph=found.development_graph;
     if(graph&&complete&&settled)return {schema:"debugai.personal-development/v1",request_id:task.id,state:"COMPLETE",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:true,execution_finished:true,followup_required:false};
-    if(graph?.schema==="debugai.development-graph/v1"&&graph.run_id===found.run_id&&found.durable?.active_in_process===false&&(settled||found.durable?.job_status==="BLOCKED")){const delivery=candidateDelivery(task,graph,settled,found.chat_execution);return {schema:"debugai.personal-development/v1",request_id:task.id,state:graph.pending_reconciliation?"DEVELOPMENT_GRAPH_RECONCILIATION_REQUIRED":graph.state,run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:false,execution_finished:settled,followup_required:true,...(delivery?{candidate_delivery:delivery}:{})};}
+    if(graph?.schema==="debugai.development-graph/v1"&&graph.run_id===found.run_id&&found.durable?.active_in_process===false&&(settled||found.durable?.job_status==="BLOCKED")){const delivery=candidateDelivery(task,graph,settled,found.chat_execution);return {schema:"debugai.personal-development/v1",request_id:task.id,state:graph.pending_reconciliation?"DEVELOPMENT_GRAPH_RECONCILIATION_REQUIRED":graph.state,run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:false,execution_finished:settled,followup_required:true,...(delivery?{candidate_delivery:delivery,...(task.patchPlan?{requested_result_complete:delivery.status==="VERIFIED_CANDIDATE_AVAILABLE"}:{})}:{})};}
     if(found.durable?.job_status==="BLOCKED"&&found.durable?.active_in_process===false&&research?.schema==="debugai.read-only-research/v1"&&research.run_id===found.run_id&&research.pending_reconciliation===true){
       return {schema:"debugai.personal-development/v1",request_id:task.id,state:"READ_ONLY_GRAPH_RECONCILIATION_REQUIRED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:false,execution_finished:false,followup_required:true};
     }

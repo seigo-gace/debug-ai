@@ -58,7 +58,7 @@ function buildCompletionGateInput({
   const graphEvidenceBound=graphPayload?.schema==="debugai.development-graph/v1"&&graphPayload.run_id===runId&&graphPayload.state==="CANDIDATE_TESTS_AND_REVIEW_OBSERVED"&&graphPayload.candidate?.candidate_id===candidateId&&graphPayload.candidate?.candidate_hash===candidateHash&&graphPayload.acceptance_linkage?.complete===true&&graphPayload.pending_reconciliation===false&&graphPayload.patch_applied===false&&graphPayload.mission_complete===false&&graphPayload.evidence_gap===false;
   const evidenceGapKnown=graphEvidenceBound||typeof analysisPayload?.evidence_gap==="boolean";
   const reviewedIds=new Set((Array.isArray(localReview?.claims)?localReview.claims:[]).filter(c=>["FACT","INFERENCE"].includes(c?.type)&&nonEmptyString(c.statement?.trim())&&Array.isArray(c.evidence_refs)).flatMap(c=>c.evidence_refs));
-  const graphFinalReviewBound=!graphFinalReviewRequired||Boolean(graphEvidenceBound&&Array.isArray(graphFinalReviewEvidenceIds)&&graphFinalReviewEvidenceIds.length>0&&localReview?.decision==="DONE"&&localReview.claims.every(c=>c.type!=="UNKNOWN")&&graphFinalReviewEvidenceIds.every(id=>reviewedIds.has(id)));
+  const graphFinalReviewBound=!graphFinalReviewRequired||Boolean(graphEvidenceBound&&Array.isArray(graphFinalReviewEvidenceIds)&&graphFinalReviewEvidenceIds.length>0&&localReview?.decision==="DONE"&&Array.isArray(localReview.claims)&&localReview.claims.every(c=>c.type!=="UNKNOWN")&&graphFinalReviewEvidenceIds.every(id=>reviewedIds.has(id)));
   const mandatoryUnknowns=[];
   if(graphFinalReviewRequired&&!graphFinalReviewBound)mandatoryUnknowns.push("graph_final_review_coverage");
   if(!revisionKnown)mandatoryUnknowns.push("repository_revision");
@@ -108,6 +108,30 @@ function developmentGraphCandidateObserved({candidate,evidenceGap,checks,reviews
 
 // Both candidate delivery and the explicit approval boundary consume the
 // same admitted graph proof. This function never grants mutation authority.
+// Criterion assessment must cite the actual requirement and artifact.
+// Citation coverage is necessary, not semantic proof by itself.
+function evaluateAcceptanceReview({requirements,review,anchorIds,availableEvidenceIds}={}){
+  if(requirements==null)return null;
+  const available=new Set(availableEvidenceIds||[]),anchors=[...new Set(anchorIds||[])],ids=requirements.map(r=>r.acceptance_id),claims=Array.isArray(review?.claims)?review.claims:[];
+  const covered=ids.filter(id=>claims.some(c=>{
+    const prefix="ACCEPTANCE "+id+":";
+    return ["FACT","INFERENCE"].includes(c?.type)&&typeof c.statement==="string"&&c.statement.startsWith(prefix)&&c.statement.slice(prefix.length).trim().length>0&&Array.isArray(c.evidence_refs)&&anchors.length>=2&&anchors.every(ref=>available.has(ref)&&c.evidence_refs.includes(ref))&&c.evidence_refs.every(ref=>available.has(ref));
+  }));
+  const missing=ids.filter(id=>!covered.includes(id));
+  return {complete:ids.length>0&&missing.length===0&&review?.verdict==="PASS"&&review?.decision==="DONE"&&!claims.some(c=>c.type==="UNKNOWN"),covered,missing,anchor_ids:anchors};
+}
+function developmentAcceptanceReviewCoverage(plan,rows){
+  const catalog=plan?.model_selection?.acceptance_catalog;
+  if(!Array.isArray(catalog))return null;
+  const reviews=(plan.model_selection.work_graph||[]).filter(t=>t.kind==="review"),byId=new Map((rows||[]).map(r=>[r.task_id,r])),covered=new Set(),unqualified=[];
+  for(const t of reviews){
+    const row=byId.get(t.task_id),proof=row?.acceptance_review,assigned=catalog.filter(c=>t.acceptance_ids.includes(c.acceptance_id)).map(c=>c.acceptance_id);
+    if(row?.status!=="RESULT"||proof?.complete!==true||row.result?.verdict!=="PASS"||row.result?.decision!=="DONE"||!assigned.length||assigned.some(id=>!proof.covered?.includes(id))){unqualified.push(t.task_id);continue;}
+    for(const id of assigned)covered.add(id);
+  }
+  const missing=catalog.map(c=>c.acceptance_id).filter(id=>!covered.has(id));
+  return {complete:catalog.length>0&&missing.length===0&&unqualified.length===0,covered:[...covered],missing,unqualified_reviews:unqualified};
+}
 function qualifyDevelopmentGraphDelivery({plan,graph,settled,directPaths=null,strictPlanning=false}={}){
   if(!plan)return null;
   const incomplete={status:"CANDIDATE_UNVERIFIED",patch_applied:false,apply_authority:"NONE"};
@@ -116,6 +140,8 @@ function qualifyDevelopmentGraphDelivery({plan,graph,settled,directPaths=null,st
   if(!candidate||candidate.patch_applied!==false||!Array.isArray(rows)||rows.length!==tasks.length||rows.some(r=>r.status!=="RESULT"))return incomplete;
   const byId=new Map(rows.map(r=>[r.task_id,r]));
   if(byId.size!==tasks.length||tasks.some(t=>!byId.has(t.task_id)))return incomplete;
+  const semantic=developmentAcceptanceReviewCoverage(plan,rows);
+  if(semantic&&(!semantic.complete||graph.acceptance_review?.complete!==true))return incomplete;
   const initial=byId.get(candidateTask.task_id)?.result,verifications=tasks.filter(t=>t.kind==="verification").map(t=>byId.get(t.task_id)?.result);
   const reviews=tasks.filter(t=>t.kind==="review"),finalReviews=reviews.filter(t=>developmentPlanningReviewTarget(tasks,t)===null).map(t=>byId.get(t.task_id));
   const planningReviews=reviews.filter(t=>developmentPlanningReviewTarget(tasks,t)!==null);
@@ -162,4 +188,4 @@ function evaluatePlanningCompletion({capability,deliverable,reviews,allTasksObse
   const failed=Object.keys(checks).filter(k=>!checks[k]);
   return Object.freeze({schema:"debugai.planning-completion/v1",capability,complete:failed.length===0,checks:Object.freeze(checks),section_review_coverage:Object.freeze(coverage),unresolved_research:Object.freeze(Array.isArray(unresolvedResearch)?[...unresolvedResearch]:[]),failed_requirements:Object.freeze(failed)});
 }
-module.exports={qualifyDevelopmentGraphDelivery,evaluatePlanningCompletion,REQUIRED_TRUE,reviewVerdict,completionChecksPass,completionGatesPass,buildCompletionGateInput,evaluateCompletionGate,assertCompletionGate,developmentGraphCandidateObserved};
+module.exports={evaluateAcceptanceReview,developmentAcceptanceReviewCoverage,qualifyDevelopmentGraphDelivery,evaluatePlanningCompletion,REQUIRED_TRUE,reviewVerdict,completionChecksPass,completionGatesPass,buildCompletionGateInput,evaluateCompletionGate,assertCompletionGate,developmentGraphCandidateObserved};
