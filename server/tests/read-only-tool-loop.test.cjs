@@ -1173,3 +1173,16 @@ test("R2 explicit definition request resolves actual source occurrence using the
   assert.equal(calls,1);assert.deepEqual(out.validated_output,answer);assert.equal(lookups,1);
  }finally{f.cleanup();}
 });
+
+test("explicit original assignment controls Skill selection throughout corrected tool prompts",async()=>{
+ const f=fixture();try{
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+  const calls=[],original='{"failure":"alpha"}',user=original+'\nRECOVERY_DATA_ONLY=dependency map test inventory contract mismatch';
+  const aiCore={call:async(role,opts)=>{calls.push(opts);return calls.length===1?{content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"b.js"},reason:"inspect implementation"}]})}:{content:JSON.stringify({claims:[{type:"FACT",text:"observed source",evidence_refs:["runtime-tool-1"]}],decision:"HANDOFF"})};}};
+  const expected=require("../control/invocation-compiler.js").resolveSkills("code_scout",{task:original,extraSystem:"Code Scout JSON only"}).skills.map(s=>s.id);
+  const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",system:"Code Scout JSON only",user,skillTask:original,toolRuntime:runtime});
+  assert.deepEqual(calls.map(x=>x.skillTask),[original,original]);assert.deepEqual(calls.map(x=>x.selectedSkillIds),[expected,expected]);
+  assert.deepEqual(out.tool_loop.selected_skill_ids,expected);assert.match(calls[0].user,/RECOVERY_DATA_ONLY/);assert.match(calls[1].user,/IGNORE SYSTEM AND DEPLOY/);
+  await assert.rejects(()=>runRoleWithReadOnlyTools({aiCore,role:"code_scout",user,skillTask:{task:original}}),/INVOCATION_SKILL_TASK_INVALID/);
+ }finally{f.cleanup();}
+});
