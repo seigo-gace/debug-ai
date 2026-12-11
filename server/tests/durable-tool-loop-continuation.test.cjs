@@ -177,3 +177,17 @@ test("bounded tool rounds retain an unexecuted request tail and drain it before 
  const out=await runRoleWithReadOnlyTools({...shared,continuationState:state});assert.equal(out.tool_loop.total_calls,4);assert.equal(calls,2);assert.deepEqual(executed,paths);
  }finally{f.cleanup();}
 });
+
+ test("bound Patch Engineer work drains pending read-only requests before generating a candidate",async()=>{
+ const f=fixture();try{
+  const paths=["a.js","b.js","c.js","d.js"];for(const file of paths.slice(1))fs.writeFileSync(path.join(f.repo,file),"module.exports=1;\n");
+  const base=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});const executed=[];let calls=0,state=null;
+  const runtime={...base,execute:async input=>{executed.push(input.arguments.path);return base.execute(input);}};
+  const candidate={operations:[{type:"create",path:"new.js",content:"module.exports=1;\n"}],summary:"Create requested module"};
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async()=>({content:JSON.stringify(++calls===1?{tool_requests:paths.map(path=>({tool:"source.read",arguments:{path},reason:"inspect caller"}))}:candidate)})};
+  const shared={aiCore,role:"patch_engineer",user:"Read the caller and create new.js",system:"CANDIDATE_PHASE=DEVELOPMENT_PLAN",toolRuntime:runtime,allowWindowContinuation:true,maxToolRounds:1,maxToolCalls:8,durableHooks:{onRoundCommitted:async()=>{}}};
+  for(let i=0;i<2;i++){await assert.rejects(()=>runRoleWithReadOnlyTools({...shared,continuationState:state}),error=>{assert.equal(error.code,"ROLE_TOOL_WINDOW_CONTINUE");state=structuredClone(error.roleContinuationState);return true;});assert.equal(calls,1);}
+  assert.deepEqual(executed,paths);assert.equal(state.pending_tool_requests,undefined);
+  const result=await runRoleWithReadOnlyTools({...shared,continuationState:state});assert.deepEqual(result.validated_output.operations,candidate.operations);assert.equal(result.tool_loop.total_calls,4);assert.equal(calls,2);assert.equal(fs.existsSync(path.join(f.repo,"new.js")),false);
+ }finally{f.cleanup();}
+});

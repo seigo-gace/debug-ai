@@ -291,13 +291,13 @@ test("candidate-only API delivers exact graph evidence without granting mission 
  let current=graph,job="DONE";
  workflow.findChatAnalysis=origin=>JSON.stringify(accepted?.origin)===JSON.stringify(origin)?{...accepted,durable:{job_status:job,active_in_process:false},development_graph:current}:null;
  await api.start(direct);await new Promise(r=>setImmediate(r));
- const out=await api.lookup(direct);assert.equal(out.candidate_delivery.status,"VERIFIED_CANDIDATE_AVAILABLE");assert.deepEqual(out.candidate_delivery.candidate_evidence,evidence);assert.equal(out.candidate_delivery.apply_authority,"NONE");assert.equal(out.complete,false);assert.equal(out.followup_required,true);
+ const out=await api.lookup(direct);assert.equal(out.candidate_delivery.status,"VERIFIED_CANDIDATE_AVAILABLE");assert.deepEqual(out.candidate_delivery.candidate_evidence,evidence);assert.equal(out.candidate_delivery.apply_authority,"NONE");assert.equal(out.complete,false);assert.equal(out.requested_result_complete,true);assert.equal(out.followup_required,false);
  for(const bad of [
    {...graph,pending_reconciliation:true},
    {...graph,result_evidence:[]},
    {...graph,result_evidence:[{...evidence,payload:{...evidence.payload,value:{...evidence.payload.value,operations:[{type:"create",path:"src/index.cjs",content:"changed"}]}}}]},
    {...graph,graph_results:graph.graph_results.map(x=>x.task_id==="review"?{...x,review_coverage:{complete:false}}:x)},
    {...graph,graph_results:graph.graph_results.map(x=>x.task_id==="verify"?{...x,result:{...receipt,candidate_hash:"b".repeat(64)}}:x)},
- ]){current=bad;const got=await api.lookup(direct);assert.equal(got.candidate_delivery.status,"CANDIDATE_UNVERIFIED");assert.equal(got.complete,false);assert.equal(got.candidate_delivery.apply_authority,"NONE");}
+ ]){current=bad;const got=await api.lookup(direct);assert.equal(got.candidate_delivery.status,"CANDIDATE_UNVERIFIED");assert.equal(got.complete,false);assert.equal(got.candidate_delivery.apply_authority,"NONE");assert.equal(got.requested_result_complete,false);assert.equal(got.followup_required,true);}
  current=graph;job="BLOCKED";assert.equal((await api.lookup(direct)).candidate_delivery.status,"CANDIDATE_UNVERIFIED");
 });

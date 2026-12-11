@@ -104,3 +104,9 @@ test("available capabilities rank optional JIT skills without changing admitted 
  assert.deepEqual(fixed.skills.map(s=>s.id),["source-contract-mismatch"]);
  assert.equal(fixed.mode,"RUNTIME_FIXED");
 });
+
+ test("personal candidate phases admit an explicit grounded insufficiency result without relaxing candidate operations",()=>{
+ const {compileInvocation}=require("../control/invocation-compiler.js");
+ for(const phase of ["DEVELOPMENT_PLAN","ISOLATED_REFIX","ISOLATED_REVIEW_REFIX"]){const x=compileInvocation("patch_engineer",{personalDevelopment:true,extraSystem:"CANDIDATE_PHASE="+phase+"\nComplete the assigned candidate"});assert.match(x.system,/For a grounded candidate, operations is required/);assert.match(x.system,/patch_status: INSUFFICIENT_EVIDENCE or BLOCKED/);assert.match(x.system,/this is not a candidate or successful completion/);}
+ assert.doesNotMatch(compileInvocation("patch_engineer",{}).system,/patch_status: INSUFFICIENT_EVIDENCE or BLOCKED/);
+});
