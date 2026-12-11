@@ -579,6 +579,7 @@ test("settled researcher response bound rejection permits one correction and ret
  let calls=0;
  const invoke=makeResearcherContinuationInvoke(async p=>{
   const x=JSON.parse(p.user);
+  assert.match(stepPolicy(p),/answer max 2400/);assert.match(stepPolicy(p),/Use CONTINUE with a bounded new completed_result/);
   if(++calls===1)throw error;
   if(calls===2){assert.deepEqual(x.runtime_response_bound_repair,{field:"researcher.answer",actual:2401,maxLength:2400});return {status:"CONTINUE",progress:{completed_result:supported(withQuote("license terms",b),[b.evidence_id])}};}
   assert.equal(x.completed_source_findings[0].answer,withQuote("license terms",b));

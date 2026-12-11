@@ -101,7 +101,9 @@ async function main(){
  fs.writeFileSync(path.join(out,"measurement-input.json"),JSON.stringify(info)+"\n",{flag:"wx",mode:0o600});
  let calls=0;const started=Date.now();
  const invoke=makeResearcherContinuationInvoke(async prompt=>{
-  calls++;const t=Date.now(),binding={call:calls,user_sha256:crypto.createHash("sha256").update(String(prompt.user)).digest("hex"),model:executionModel};
+  calls++;const t=Date.now(),data=JSON.parse(prompt.user),binding={call:calls,user_sha256:crypto.createHash("sha256").update(String(prompt.user)).digest("hex"),model:executionModel,
+   phase:prompt.researchSourceTarget!==undefined?"SOURCE_LOCAL":prompt.workItemStepKind==="synthesis"?"SYNTHESIS":"RECONCILIATION_OR_PAGE",
+   attempt_kind:data.runtime_response_bound_repair?"BOUND_CORRECTION":data.source_proof_diagnostic?"SOURCE_PROOF_CORRECTION":data.runtime_requirement_coverage_repair?"COVERAGE_CORRECTION":"NORMAL"};
   try{
    const result=await getRoleModule("researcher").execution.invokeDirect({aiCore,...route,...prompt});
    fs.appendFileSync(path.join(out,"measurement-calls.jsonl"),JSON.stringify({...binding,duration_ms:Date.now()-t,content:result.content})+"\n",{mode:0o600});

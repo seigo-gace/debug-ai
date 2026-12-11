@@ -8,6 +8,7 @@ const {assertToolResultIntegrity}=require("../../read-only-tool-runtime.js");
 const {verifiedPublicSourceReceipt,quoteStatus,MAX_TEXT}=require("../../source-verifier.js");
 const {createHash}=require("node:crypto");
 const {enrichPrimarySourceIdentity,licenseRequirementClauses}=require("../../source-document-kind.js");
+const {WORK_ITEM_RESPONSE_BOUNDS}=require("../../../adapters/command-model-gate.js");
 const hash=v=>createHash("sha256").update(stableStringify(v),"utf8").digest("hex");
 const capacity=e=>isOutputLimit(e)||isReviewContextLimit(e);
 const canonical=(v,ids)=>{
@@ -319,11 +320,16 @@ function makeResearcherContinuationInvoke(callModel,ids){
     };
     const invokeInner=(data,policy,target,requirement=scope.requirement,{ledgerCall=false,synthesis=false}={})=>{
       const requirementItemIds=ledgerCall?ledger.items.map(item=>item.id):undefined;
+      const bounds=WORK_ITEM_RESPONSE_BOUNDS;
+      const boundedPolicy=" RESPONSE_LIMITS: The receiver counts UTF-16 code units. answer max "+bounds.researcher_answer+"; each requirement coverage reason max "+bounds.requirement_coverage_reason+"; each quote max "+bounds.requirement_coverage_quote+"; contradictions max "+bounds.researcher_contradictions+" items. Do not repeat long text already retained in prior findings or the ledger. "+(target===undefined?
+        "For a whole-task synthesis preserve every required conclusion, uncertainty and evidence binding using concise distinct findings; do not replace conclusions with a transcript.":
+        "For this source-local step provide only new findings and select at most "+bounds.researcher_contradictions+" exact quote line IDs. The runtime retains the previous answer and source bytes. Use CONTINUE with a bounded new completed_result when more material findings remain; do not discard requirements or evidence.");
+
       return callModel({...prompt,...(target===undefined?{}:{researchSourceTarget:target,researchQuoteLineIndices:data.quote_line_indices}),
         ...(requirementItemIds?.length?{researchRequirementItemIds:requirementItemIds}:{}),
         ...(synthesis?{workItemStepKind:"synthesis"}:{}),
         system:RESEARCHER_WORK_ITEM_SYSTEM,
-        user:researcherWorkItemUser({scope,ids,requirement,data,policy})},ctx);
+        user:researcherWorkItemUser({scope,ids,requirement,data,policy:policy+boundedPolicy})},ctx);
     };
     const roleResultSlot=response=>{
       if(response?.status==="COMPLETE")return response.result;
