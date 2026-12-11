@@ -8,11 +8,18 @@
 
 Current #41 / PR115へCursor HEAD 298118fd46b5d375e1aa3c3f191947835890810cを非強制fast-forward統合（旧HEAD 2cea681、ahead20/behind0）。Cursor再委任禁止。Master確定Astera主経路: D3/R4/E06 → server/adapters/evidence-search.js（新旧契約分離・採用ID/原文/版/条件/候補のbinding）、server/main.js（Lord未設定時のみ任意依存）、server/workflow.js（既存Registry/Checkpoint接続・旧FINAL_VALID回復との分離）、server/tests/evidence-search-collection.test.cjs。採用/配備/実モデル/独立評価は別証拠。正式受入は0/4、0/7、0/16、1/22、A〜G未達を維持。W1a R2、W2 R3/R5/R6、W3 R1/R7/DASD、D2/E13、W4は引継ぎ記録の既存保存成果を再利用。Astera本体変更なし。
 
-## 実行入口・所有権
+## 過去のCursor実行入口・所有権（履歴・現在の委任許可ではない）
+以下は過去の隔離作業時の記録。現在の実装主体・権限・作業位置は最新Currentに従い、旧Cursor/Composerの許可・指示を再適用しない。
 Masterの今回の明示許可: Cursor主担当は利用可能なClaude Opus 5.5（High、既存契約範囲）、Composerをサブエージェントとして必ず実利用する。Composerをどの作業・何人・何回・どのタイミングで使用するかはCursor主担当の判断に全面委任する。固定分担・固定チェーン・別Provider・新規費用・自動PRレビューなし。Lord製品の物理モデル構成は変更しない。
 このブランチは監修の参照資料＋PR115の確認済み実コードからの隔離作業用。PR115/他CHATとの同一ファイル・Host/モデル競合を避ける。Cursorはserver-core README→LOAD_SCOPE→Manifest→Rule #16→Currentを適用し、通常のeditor/shell/testを使用する。CHAT専用#17/Notion/CHAT Host経路を必須にしない。既存Repoの中のowned branch/linked worktreeのみ。新規top-level sibling禁止、実path/common-dir/branch確認。PR115への非強制統合は所有者と最新HEADを照合した上で監修側に引き渡す。既存の安全性拒否・保護・Secret・権限・費用・本番承認を迂回しない。既存認証値は出力/commitしない。
 
-## 直近の実行結果（監修回収）
+## 現行差分監査（基準 f7af06f）
+- C1/C2：work-graph.js L14–22/L160–228の型・依存・循環・調査集約を再利用。複合要求の個別受入ID、scope/実tokenを含む集約、Compiler L73–94の明示kind/phaseに基づくSkill選択の差分をR1/R2/R4/E12/E13で確認。
+- A1/C2：execution-manifest.js L82–123の既存参照とrun-observation-context.js L78–82のmaster/Skill観測を再利用。実送信の構成bindingをE08/E14で照合。
+- C3/C4：work-graph-execution.js L100–182の並列・復元を保持。workflow.js L1439–1464の未達結果/DONE境界と回復可能taskへの接続をE07/E08/E12/E14で是正。結果観測と成果依存の充足を区別。既存独立reviewを維持。
+- A2/E3/F2：能力資格→認可済み実入口→配備前受入→正式反映→最終readbackの成果依存。原22試験は変更しない。
+
+## 直近の実行結果（過去基準の監修回収）
 - Current #41: https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7572817716 、 https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7573070640 、 https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7573155201 。最新PRのHEAD、6コミット/10変更ファイル（196c078→f6780c2、behind0）をGitHubで確認。
 - exact HEAD CI 5/5 success: Verify 48458543249、Core Verify 48458543263、Public Readiness Audit 48458543247、Runtime Volume Gate 48458543244、Targeted TGserver Logging 48458543313。製品受入ではない。
 - 6b7c31b: 相談資源制御・全祖先証拠・裁定復旧・独立review維持。90d286a: HTTPまで待機期限と同じRun維持。bc399dc: claim grammar（当該中間CIは失敗あり）。868285b: R4 source-local insufficiencyとCLI期限境界。350e8ac/f6780c2: R4 immutable checkpoint/保存済みprefixの限定再測定。これらを作り直さない。
@@ -84,5 +91,5 @@ Masterの今回の明示許可: Cursor主担当は利用可能なClaude Opus 5.5
 ## A〜G・4責務・7能力の完成照合
 A: A3/D1/E00/E09/E13、B: B2/C1-C4/D1/D3/E1/E2とR1-R7・設計§5.3、C: A2/B1/B2/E3/E10/E11、D: C1-C4/E1/E2/E01-E09/E12、E: A1/C3/F2/E07/E08/E14、F: D1-D3/E13、G: F2/E08/E14（F1/Gアプリ部分のみ後続）。原文の全条件は設計§9。4責務は司令塔（企画設計/開発計画）、調査（内部/外部）、開発（生成/Debug）、独立レビュー（独立レビュー）。7能力各々を直接実利用し統合する。難問相談は設計§5.3/ E12/E13/E14・独立レビュー代替不可。公開資産候補は設計v1.3の表の通り。既存→旧DebugAI→設定/接続→適合公開資産→不足Skill/Tool、license/版/互換を確認。必要な追加以外は再開発しない。
 
-## Cursorへの実行指示
+## 過去のCursorへの実行指示（履歴・現行指示ではない）
 読込後はマッピングの再作成ではなく実装・Debug・実試験を開始する。優先は本体能力完成、P0/W1/W2/W3の独立工程とW4の独立準備を進め、同一Run/共有資源/書込の実依存のみ調停する。独立可能な作業の選定・並列化・Composerの利用方法はCursor主担当が決める。既存候補・原本・テスト・成果を再利用し、合格済み項目の無意味な全面再試験禁止。コードを直しCIを通すだけで終了しない。原22試験・A-G・相談・高速化・実利用・採用/配備readbackまでの許可済み作業を進める。実機アクセス/承認がない場合は該当操作のみ保留、他の実装・検証を続ける。未完なら正確な差分、試験実行結果、実機証拠、残条件、障害、次の実操作、Composer実利用の事実を返す。架空結果/固定oracle/ダミー/skip/品質低下/テスト弱体化禁止。統合対象PR115、正式採用/本番の真の承認境界を維持。

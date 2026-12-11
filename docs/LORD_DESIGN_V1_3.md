@@ -71,7 +71,7 @@ Guardrailは受付・指示・取得・計画・handoff・モデル・Tool前後
 
 ### 3.3 Goal Object・Work契約・State Capsule
 
-Goal Objectは既存durable input/Work Graph/RunAuthorityから構成する論理ビュー。原要求、目的、必要成果、scope、制約（必須・選好・例外）、対象revision、受入IDと検証条件、成功/保留/中断条件を保持する。自然言語から要求への対応はモデルと独立評価、ID・依存・証拠・状態の照合はプログラム。複合要求は各受入IDに具体的成果と検証を結び付け、共通IDの存在だけで網羅を保証しない。
+Goal Objectは既存durable input/Work Graph/RunAuthorityから構成する論理ビュー。原要求、目的、必要成果、scope、制約（必須・選好・例外）、対象revision、受入IDと検証条件、成功/保留/中断条件を保持する。自然言語から要求への対応はモデルと独立評価、ID・依存・証拠・状態の照合はプログラム。複合要求は各受入IDに具体的成果と検証を結び付け、共通IDの存在だけで網羅を保証しない。原要求から意味上独立した受入項目を既存計画内で確定し、複数taskにまたがる項目も追跡する。既存Work Graphのacceptance_idsは当該項目への参照として用い、未知ID・未対応項目・対象の不一致を検出する。単一要求・legacyの互換を維持し、既存原22試験IDとは区別する。合格済み成果の再利用は原要求・対象revision・実効果・検証条件の一致で判断する。
 
 Work契約は既存task_id、kind、role、depends_on、paths、deliverable、verification、acceptance_idsを基本に、親のGoal/計画版、必要証拠、許可Tool、対象/権限、個別の終了・復帰条件を既存参照で束ねる。設計/計画成果物と実行graphは別。既知の直接経路は機械構成し、未確定の意味だけCommand Moduleに渡す。
 
@@ -93,7 +93,7 @@ PERSONAL_DEVELOPMENTの共通意味契約は既存Invocation CompilerのPERSONAL
 
 ### 4.2 System Prompt Builder と現場判断型プロンプト
 
-固定共通契約とrole/phase/必要Skill/出力契約をSystemに構成する。現在の作業指示、原要求・制約、現場判断、必要証拠、進捗、期待成果を信頼区分付きで組み立てる。固定prefixを安定させ、変動情報は後段。同じ意味の規則を重複注入せず、旧診断用規則は該当phaseのみ適用する。
+固定共通契約とrole/phase/必要Skill/出力契約をSystemに構成する。現在の作業指示、原要求・制約、現場判断、必要証拠、進捗、期待成果を信頼区分付きで組み立てる。固定prefixを安定させ、変動情報は後段。同じ意味の規則を重複注入せず、旧診断用規則は該当phaseのみ適用する。既存Compilerの選択結果とadapterが実送信するrole/phase・model・Skill・出力契約・規則版・入力binding・directiveの適用を、既存manifest参照とinvocation receiptで相関する。単に組立時のpolicy hashが一致したことを実送信の証明としない。必要なdigest/版/選択IDと実token数を保持し、秘密やraw推論を新たに保存しない。
 
 現場判断型は認可済み利用者/controlling parentの技術選定、設計判断、優先順位、手法、対象、必要Skill/Toolを実行中に反映する指示。初回は既存request/optional role、後続は既存resumeのfield_directiveを利用する。元要求の変更は正式改訂または元Run参照付き新依頼と区別する。
 
@@ -103,9 +103,9 @@ PERSONAL_DEVELOPMENTの共通意味契約は既存Invocation CompilerのPERSONAL
 
 ### 4.3 Skill、Tool、Context、Memory
 
-Skill Registry/Production Procedures/Role Contracts/Tool Riskで、明示role・phase・必要能力・実runtime availability・許可を交差させ、英語keywordは補助とする。概要→必要手順→参照/実Toolの段階的読込。選択済みSkill IDsをCompiler・Tool admission・継続で一致させる。明示path/symbol、取得・比較・計算・構造抽出・実試験等の確定処理は既存Toolで実行し、意味判断をモデルに渡す。
+Skill Registry/Production Procedures/Role Contracts/Tool Riskで、明示role・phase・必要能力・実runtime availability・許可を交差させ、英語keywordは補助とする。概要→必要手順→参照/実Toolの段階的読込。選択済みSkill IDsをCompiler・Tool admission・継続で一致させる。明示能力、kind/role/phaseと既知契約から必要Skillを決定し、日本語・英語の表現差だけで必須Skillが脱落しないようにする。未知の意味に限りモデル判断を利用し、既存許可・固定Skill・互換を維持する。明示path/symbol、取得・比較・計算・構造抽出・実試験等の確定処理は既存Toolで実行し、意味判断をモデルに渡す。
 
-文脈構成は既存LSP/context-core/active-evidence-window/role-prompt-evidence/context-compressionを利用する。原要求、必要な実source・caller/callee・契約・例外・反証・試験を優先。完全一致の重複だけ除き、過去原本は参照と必要時再取得。実tokenizerでSystem/User/template/出力余裕を評価し、容量不足時は既存継続で意味のある単位へ分ける。文字数上限とtoken予算を区別する。
+文脈構成は既存LSP/context-core/active-evidence-window/role-prompt-evidence/context-compressionを利用する。原要求、必要な実source・caller/callee・契約・例外・反証・試験を優先。完全一致の重複だけ除き、過去原本は参照と必要時再取得。実tokenizerでSystem/User/template/出力余裕を評価し、容量不足時は既存継続で意味のある単位へ分ける。文字数上限とtoken予算を区別する。同一role・依存の調査でも対象revision/scope・許可・必要原本・出力余裕・実token予算が適合する場合だけまとめる。全原質問と個別受入ID・成果対応を保持し、容量不足では既存checkpointを用いて分割・統合する。再取得・再推論・独立評価を含む総時間と品質で粒度を選び、固定件数の分割/統合を完成条件にしない。
 
 | 情報の責務 | 既存保存・参照方法 |
 | --- | --- |
@@ -128,11 +128,11 @@ Work制御は実行可能task、依存、資源、競合、未達、再開位置
 1. 原要求/Goal・snapshot・入力binding・受入を固定し、必要能力を選択する。
 2. Work Graphの型・依存・循環・書込範囲・資源・受入対応を機械検査。実行可能な独立taskを枠内で投入し、結果ごとに空き枠を補充する。
 3. 子taskは必要なモデル/Toolを呼び、観測・成果・証拠・未達を返す。既知の定型操作は直接実行する。
-4. 親はtask/attempt/plan revision/snapshot/依存成果/effect ID/receiptを照合し、実質的な進捗を確定。RESULTと要求受入を区別する。
+4. 親はtask/attempt/plan revision/snapshot/依存成果/effect ID/receiptを照合し、実質的な進捗を確定。RESULTと要求受入を区別する。依存先は必要な成果契約を満たしたかを確認してから実行する。失敗・反証・不足の観測も、それ自体を入力とする診断/修正taskには有効な成果として渡す。通常の成果依存を失敗観測だけで満たした扱いにしない。
 5. 必要な独立評価・実試験を実行し、未達を原因別修正・再計画・必要時相談へ戻す。完了済み成果はbindingが有効な範囲で再利用する。
 6. 原要求の全受入成立で成果返却。真正の阻害・利用者の中断は未完了状態として保持し、独立実行可能taskがあれば継続する。
 
-個別CONTINUE/COMPLETE/BLOCKED、maxStepsPerCall/maxTotalSteps/maxProgressBytes、progress-controllerの枯渇/無進展は局所契約。親は実質進捗をqualified progress等の既存検証で区別し、必要時に変更条件を持つ新attempt/bindingを作る。無進展を無条件延長せず、確定効果の再実行を避ける。新しいTask IDや観測件数そのものは進捗ではない。
+個別CONTINUE/COMPLETE/BLOCKED、maxStepsPerCall/maxTotalSteps/maxProgressBytes、progress-controllerの枯渇/無進展は局所契約。親は実質進捗をqualified progress等の既存検証で区別し、必要時に変更条件を持つ新attempt/bindingを作る。無進展を無条件延長せず、確定効果の再実行を避ける。新しいTask IDや観測件数そのものは進捗ではない。既存graphの実行枠が空になった時、未達の原因・依存・認可・未知効果を既存Workflowで評価し、既知の修正/復旧は機械選択、意味上の再計画のみCommand Moduleに委ねる。確定済みtask/receiptを保全し、変更条件と影響を持つ未実行/修正taskを既存計画版に結合する。回復可能な未達を未決DISPATCHEDがないという理由だけでJob DONEへ送らない。正常終了・候補観測・終端不成立・再開可能保留をAPIの既存契約で区別し、真の認可拒否や未知効果の強制再実行をしない。
 
 ### 5.2 障害復旧
 
@@ -205,7 +205,7 @@ GPT/GitHubは既存server-coreのChat Host Request/ServerTerminal/Actions/receip
 | F | 既存JCV/Jev互換高速判断・生成高速化の品質付き実測と採用、追加学習・有料教師0 |
 | G | 正式採用したsource/image/model/設定の実機readback、安全・復帰。アプリ部分はF1後続 |
 
-本体完成は4/4責務、7/7能力、16/16現段階作業（全17 ID、F1後続）、22/22原試験、A〜G本体、相談、高速化、全既存利用入口、正式採用・実機検証の成立。証拠は対象・revision・契約・実モデル・効果・独立判定に対応させる。限定利用は当該能力の必要受入と認可が成立した範囲。試験と正式利用は区別する。
+本体完成は4/4責務、7/7能力、16/16現段階作業（全17 ID、F1後続）、22/22原試験、A〜G本体、相談、高速化、全既存利用入口、正式採用・実機検証の成立。証拠は対象・revision・契約・実モデル・効果・独立判定に対応させる。限定利用は当該能力の必要受入と認可が成立した範囲。能力の実モデル資格確認、認可済み隔離環境での入口試験、正式採用前の受入、正式反映後のreadbackを区別する。正式完成は全段階の成立後であり、入口試験や配備前試験に最終完成を前提とする循環を作らない。試験と正式利用は区別する。
 
 ## 10. 実装接点・再利用参照
 
