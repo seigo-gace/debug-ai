@@ -442,7 +442,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
         const insufficientReconcile=priorStatus==="INSUFFICIENT_EVIDENCE";
         const supportedIds=insufficientReconcile?reconcile.source_supported:[];
         const supportedFindings=reconcile.source_supported_findings??[];
-        const documentReconcile=legacyReconcile&&supportedFindings.some(row=>sourceIndex.some(source=>source.evidence_id===row.id&&source.document_kind!=="LICENSE"));
+        const documentReconcile=legacyReconcile&&Array.isArray(supportedFindings)&&supportedFindings.some(row=>row&&sourceIndex.some(source=>source.evidence_id===row.id&&source.document_kind!=="LICENSE"));
         if(!reconcile||typeof priorStatus!=="string"||!canonical(reconcile.candidate,ids)||
            legacyReconcile&&(!Array.isArray(reconcile.source_local_insufficient)||new Set(reconcile.source_local_insufficient).size!==reconcile.source_local_insufficient.length)||
            insufficientReconcile&&(!Array.isArray(supportedIds)||!supportedIds.length||new Set(supportedIds).size!==supportedIds.length||
@@ -563,14 +563,23 @@ function makeResearcherContinuationInvoke(callModel,ids){
       const legacyReconcileNeeded=!remaining.length&&!missingTarget&&priorStatus!=="INSUFFICIENT_EVIDENCE"&&status==="INSUFFICIENT_EVIDENCE"&&targetInsufficient&&
         sourceLocalInsufficient.length;
       const insufficientEntryReconcile=!remaining.length&&!missingTarget&&sourceRepair.entry_insufficient&&sourceSupportedIds.length>0;
-      const documentReconcileNeeded=!remaining.length&&!missingTarget&&!unresolvedNext.length&&status!=="INSUFFICIENT_EVIDENCE"&&supportedFindings.some(row=>sourceIndex.some(source=>source.evidence_id===row.id&&source.document_kind!=="LICENSE"));
+      // An additional positive source is not itself a reason for another
+      // inference. Reconcile only an explicit contradiction or an actual
+      // option discrepancy in the prior answer; absence in an excerpt
+      // requests comparison, never proves that the option does not exist.
+      const documents=supportedFindings.filter(row=>sourceIndex.some(source=>source.evidence_id===row.id&&source.document_kind!=="LICENSE"));
+      const observedOptions=new Set(scope.primarySources.filter(source=>merged.evidence_refs.includes(source.evidence_id)).flatMap(source=>source.excerpt.match(/--[a-zA-Z][a-zA-Z0-9-]*/g)||[]));
+      const priorOptions=(candidate.answer.split("\n\nSupplemental source analysis (")[0].match(/--[a-zA-Z][a-zA-Z0-9-]*/g)||[]);
+      const documentDiscrepancy=documents.some(row=>row.research_status==="CONTRADICTORY_EVIDENCE")||
+        priorOptions.some(option=>!observedOptions.has(option))&&documents.some(row=>(row.answer.match(/--[a-zA-Z][a-zA-Z0-9-]*/g)||[]).some(option=>observedOptions.has(option)&&!priorOptions.includes(option)));
+      const documentReconcileNeeded=!remaining.length&&!missingTarget&&!unresolvedNext.length&&status!=="INSUFFICIENT_EVIDENCE"&&documentDiscrepancy;
       if(legacyReconcileNeeded||insufficientEntryReconcile||documentReconcileNeeded){
         const reconcileCandidate=legacyReconcileNeeded?{...merged,research_status:priorStatus}:merged;
         const reconcilePrior=legacyReconcileNeeded||documentReconcileNeeded?priorStatus:"INSUFFICIENT_EVIDENCE";
         const nextRepair={candidate:merged,target:remaining[0]?.evidence_id,pending:[],unresolved_source_refs:unresolvedNext,entry_insufficient:!!sourceRepair.entry_insufficient,
           source_supported_findings:supportedFindings,
           reconcile:legacyReconcileNeeded||documentReconcileNeeded?
-            {candidate:reconcileCandidate,source_local_insufficient:[...new Set(sourceLocalInsufficient)],source_supported_findings:supportedFindings,prior_status:reconcilePrior}:
+            {candidate:reconcileCandidate,source_local_insufficient:[...new Set(sourceLocalInsufficient)],...(documentReconcileNeeded?{source_supported_findings:supportedFindings}:{}),prior_status:reconcilePrior}:
             {candidate:reconcileCandidate,source_supported:sourceSupportedIds,source_supported_findings:supportedFindings,prior_status:reconcilePrior}};
         if(!remaining.length)delete nextRepair.target;
         return progress({...state,source_repair:nextRepair},documentReconcileNeeded?"Reconcile additional verified documentation against prior conclusions":insufficientEntryReconcile?
