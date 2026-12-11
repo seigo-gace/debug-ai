@@ -17,6 +17,28 @@ const {makeResearcherContinuationInvoke,beginResearcherSourceCoverageRepair}=req
 const {getRoleModule}=require("../server/role-modules/index.js");
 const {personalRoleModelForPlan,executionModelForRole}=require("../server/roles.js");
 function find(dir,name){const found=[];for(const e of fs.readdirSync(dir,{withFileTypes:true})){const p=path.join(dir,e.name);if(e.isSymbolicLink())continue;if(e.isDirectory())found.push(...find(p,name));else if(e.name===name)found.push(p);}return found;}
+// Old completed source-local measurements may reject exactly their last
+// target and predate the derived requirement ledger. Rebuild from the
+// original verified prompt; never import an unverified ledger or change
+// previously accepted source dispositions.
+function assertSavedPrefixRecovery(prior,saved,progress){
+ const before=saved.progress.research_recovery,repair=before.source_repair;
+ assert.deepEqual(prior.result.evidence_refs,repair.candidate.evidence_refs);
+ const rejected=repair.candidate.rejected_source_refs;
+ const observed=prior.result.rejected_source_refs;
+ if(JSON.stringify(observed)!==JSON.stringify(rejected)){
+  assert.ok(!rejected.includes(repair.target)&&!repair.candidate.evidence_refs.includes(repair.target));
+  assert.deepEqual(observed,[...rejected,repair.target]);
+ }
+ assert.equal(prior.result.bound_version,repair.candidate.bound_version);
+ const rebuilt=progress.research_recovery;
+ if(!Object.hasOwn(before,"requirement_ledger")){
+  const {requirement_ledger,...legacy}=rebuilt;
+  assert.ok(requirement_ledger&&typeof requirement_ledger==="object");
+  assert.deepEqual(legacy,before);
+ }else assert.deepEqual(rebuilt,before);
+ assert.deepEqual(progress.evidence_refs,saved.progress.evidence_refs);
+}
 async function main(){
  const [old,out,head,previousReport,previousReportSha,previousProgress,previousProgressSha]=process.argv.slice(2),runId="run_mxgfbuxu_f543e5d844";
  assert.ok(/^[a-f0-9]{40}$/.test(head));
@@ -70,11 +92,8 @@ async function main(){
    assert.ok(repair&&Array.isArray(repair.pending)&&repair.pending.length===0);
    assert.equal(repair.candidate.research_status,"SUPPORTED");
    assert.ok(prior.result.answer.startsWith(repair.candidate.answer+"\n\nSupplemental source analysis ("+repair.target+"):\n"));
-   assert.deepEqual(prior.result.evidence_refs,repair.candidate.evidence_refs);assert.deepEqual(prior.result.rejected_source_refs,repair.candidate.rejected_source_refs);
-   assert.equal(prior.result.bound_version,repair.candidate.bound_version);
    progress=beginResearcherSourceCoverageRepair(prompt,ids,repair.candidate);
-   assert.deepEqual(progress.research_recovery,saved.progress.research_recovery);
-   assert.deepEqual(progress.evidence_refs,saved.progress.evidence_refs);
+   assertSavedPrefixRecovery(prior,saved,progress);
    Object.assign(info,{prior_progress_sha256:previousProgressSha,prior_unresolved_source_id:repair.target,prior_terminal_status:prior.result.research_status,prior_prefix_reused:true});
   }else{assert.equal(previousProgressSha,undefined);progress=beginResearcherSourceCoverageRepair(prompt,ids,prior.result);}
   Object.assign(info,{prior_measurement_sha256:previousReportSha,prior_measurement_head:prior.head,prior_measurement_calls:prior.calls,source_reacquisition_count:0});
@@ -91,4 +110,6 @@ async function main(){
  fs.writeFileSync(path.join(out,"measurement-result.json"),JSON.stringify(report)+"\n",{flag:"wx",mode:0o600});
  process.stdout.write(JSON.stringify({status:result.status,calls,duration_ms:report.duration_ms,research_status:result.result?.research_status||null,evidence_refs:result.result?.evidence_refs||[],source_reacquisition_count:0})+"\n");
 }
-main().catch(e=>{process.stderr.write(JSON.stringify({code:String(e.code||e.message||"FAILED").split(":")[0],http_status:e.meta?.status??null,upstream_reported_code:e.meta?.upstream_reported_code??null,token_budget:e.meta?.upstream_token_budget??null})+"\n");process.exitCode=1;});
+if(require.main===module)main().catch(e=>{process.stderr.write(JSON.stringify({code:String(e.code||e.message||"FAILED").split(":")[0],http_status:e.meta?.status??null,upstream_reported_code:e.meta?.upstream_reported_code??null,token_budget:e.meta?.upstream_token_budget??null})+"\n");process.exitCode=1;});
+
+module.exports={assertSavedPrefixRecovery};

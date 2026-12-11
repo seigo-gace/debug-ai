@@ -556,3 +556,18 @@ for(const scenario of ["discrepancy","consistent","rejected"])test("supplemental
  const out=discrepancy?await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(mid.progress))}):mid;assert.equal(out.status,"COMPLETE");assert.equal(calls,discrepancy?2:1);
  assert.doesNotMatch(out.result.answer,/--grep/);assert.match(out.result.answer,/--test-name-pattern/);assert.deepEqual(out.result.evidence_refs,rejected?[guide.evidence_id]:[guide.evidence_id,cli.evidence_id]);assert.deepEqual(out.result.rejected_source_refs,rejected?[cli.evidence_id]:[]);
 });
+
+test("saved R4 completed prefix accepts only the old ledger shape and exact last-target rejection",()=>{
+ const {assertSavedPrefixRecovery}=require("../../scripts/review-saved-r4.cjs");
+ const cited=["TRE_original"],rejected=["TRE_unrelated"],target="TRE_last";
+ const candidate={research_status:"SUPPORTED",answer:"original supported answer",evidence_refs:cited,rejected_source_refs:rejected,bound_version:"v24.20.0"};
+ const legacy={binding:"original-binding",cursor:18,offset:0,page_chars:5200,findings:[],pending:[],source_repair:{candidate,target,pending:[]}};
+ const prior={result:{...candidate,research_status:"INSUFFICIENT_EVIDENCE",rejected_source_refs:[...rejected,target]}};
+ const saved={progress:{research_recovery:legacy,evidence_refs:[...cited,...rejected,target]}};
+ const rebuilt={research_recovery:{...legacy,requirement_ledger:{items:[]}},evidence_refs:saved.progress.evidence_refs};
+ assert.doesNotThrow(()=>assertSavedPrefixRecovery(prior,saved,rebuilt));
+ assert.throws(()=>assertSavedPrefixRecovery({...prior,result:{...prior.result,rejected_source_refs:[...rejected,"TRE_wrong"]}},saved,rebuilt));
+ assert.throws(()=>assertSavedPrefixRecovery(prior,saved,{...rebuilt,research_recovery:{...rebuilt.research_recovery,binding:"changed"}}));
+ assert.throws(()=>assertSavedPrefixRecovery(prior,{progress:{...saved.progress,research_recovery:{...legacy,requirement_ledger:{items:["different"]}}}},rebuilt));
+ assert.doesNotThrow(()=>assertSavedPrefixRecovery({...prior,result:{...prior.result,rejected_source_refs:rejected}},saved,rebuilt));
+});
