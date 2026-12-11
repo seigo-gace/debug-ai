@@ -229,3 +229,22 @@ test("state projection preserves the original request and bound acceptance catal
  const p=projectGraphState({runId,manifest:{workflow_input_refs:{analysis_input:ref},snapshot_refs:{repository_snapshot_id:"rev"}},authority:{readDurableRecord:()=>input}});
  assert.deepEqual(p.goal,{original_request:request,plan_digest:contentHash(candidate),repository_revision:"rev",acceptance_catalog:catalog});assert.deepEqual(p.acceptance.map(x=>[x.requirement,x.status]),catalog.map(x=>[x.requirement,"UNKNOWN"]));assert.deepEqual(p.ready_task_ids,["inspect"]);
 });
+
+test("revised graph observation uses the same bound revision as execution and rejects a stale repository binding",()=>{
+ const {projectGraphState}=require("../control/run-observation-provider.js");
+ const {makeWorkflowData,contentHash}=require("../../orchestrator/durable-contracts.js");
+ const {workflowInputPath}=require("../control/durable-workflow-input.js");
+ const {makeDurableWorkflowStage,loadEffectiveGraphRevision}=require("../control/durable-workflow-stage.js");
+ const runId="run_revised_graph",node=id=>({task_id:id,kind:"research",role:"code_scout",depends_on:[],acceptance_ids:["original_request"]});
+ const candidate={model_selection:{work_graph:[node("old")]}};
+ const input=makeWorkflowData({run_id:runId,kind:"INPUT_MANIFEST",payload:{command_plan:{graph_execution:"READ_ONLY_V1",candidate}},refs:{purpose:"analysis-resume/v1"}});
+ const inputRef=workflowInputPath(runId,input.workflow_data_id),next={...candidate,model_selection:{work_graph:[node("new")]}};
+ const stage=makeDurableWorkflowStage({runId,key:"graph_plan_revision",payload:{input_digest:input.payload_digest,repository_revision:"rev",ordinal:1,candidate:next,retired:[],context_refs:{}}});
+ const final=makeDurableWorkflowStage({runId,key:"read_only_research_result",payload:{run_id:runId,graph_results:[{task_id:"new",status:"RESULT"}],state:"COMPLETE"}});
+ const records=new Map([[inputRef,input],[stage.path,stage.record],[final.path,final.record]]),authority={readDurableRecord:ref=>records.get(ref)};
+ const manifest={workflow_input_refs:{analysis_input:inputRef,graph_plan_revision:stage.path,read_only_research_result:final.path},snapshot_refs:{repository_snapshot_id:"rev"},workflow_cursor:{step_id:"FINAL_ANALYSIS",step_result_ref:final.path}};
+ assert.deepEqual(loadEffectiveGraphRevision({authority,runId,inputRecord:input,manifest}).payload.candidate,next);
+ const view=projectGraphState({runId,manifest,authority});assert.deepEqual(view.tasks.map(x=>[x.task_id,x.status]),[["new","RESULT"]]);
+ assert.equal(view.acceptance_status,"NOT_EVALUATED_BY_STATE_PROJECTION");
+ assert.throws(()=>projectGraphState({runId,manifest:{...manifest,snapshot_refs:{repository_snapshot_id:"different"}},authority}),/GRAPH_PLAN_REVISION_BINDING_MISMATCH/);
+});

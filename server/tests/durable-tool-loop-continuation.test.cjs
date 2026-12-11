@@ -161,3 +161,19 @@ test("original task remains the skill eligibility input through tool observation
   assert.equal(seen.length,2);assert.ok(seen.every(p=>p.skillTask===original));assert.deepEqual(seen[0].selectedSkillIds,seen[1].selectedSkillIds);assert.equal(out.tool_loop.total_calls,1);
  }finally{f.cleanup();}
 });
+
+test("bounded tool rounds retain an unexecuted request tail and drain it before another inference",async()=>{
+ const f=fixture();try{
+ const paths=["a.js","b.js","c.js","d.js"];for(const name of paths.slice(1))fs.writeFileSync(path.join(f.repo,name),"module.exports="+JSON.stringify(name)+";\n");
+ const base=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+ const executed=[];let calls=0,committed=null,state=null;
+ const runtime={...base,execute:async input=>{executed.push(input.arguments.path);return base.execute(input);}};
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async()=>{calls++;return {content:JSON.stringify(calls===1?{tool_requests:paths.map(path=>({tool:"source.read",arguments:{path},reason:"inspect source"}))}:{research_status:"INSUFFICIENT_EVIDENCE",answer:"UNKNOWN",evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null})};}};
+ const shared={aiCore,role:"researcher",user:"Inspect the evidence",toolRuntime:runtime,allowWindowContinuation:true,maxToolRounds:1,maxToolCalls:8,durableHooks:{onRoundCommitted:async({continuationState})=>{committed=structuredClone(continuationState);}}};
+ await assert.rejects(()=>runRoleWithReadOnlyTools(shared),error=>{assert.equal(error.code,"ROLE_TOOL_WINDOW_CONTINUE");state=structuredClone(error.roleContinuationState);assert.deepEqual(state,committed);return true;});
+ assert.deepEqual(executed,paths.slice(0,3));assert.equal(state.pending_tool_requests.length,1);assert.equal(calls,1);
+ await assert.rejects(()=>runRoleWithReadOnlyTools({...shared,continuationState:state}),error=>{assert.equal(error.code,"ROLE_TOOL_WINDOW_CONTINUE");state=structuredClone(error.roleContinuationState);return true;});
+ assert.deepEqual(executed,paths);assert.equal(calls,1);assert.equal(state.pending_tool_requests,undefined);
+ const out=await runRoleWithReadOnlyTools({...shared,continuationState:state});assert.equal(out.tool_loop.total_calls,4);assert.equal(calls,2);assert.deepEqual(executed,paths);
+ }finally{f.cleanup();}
+});

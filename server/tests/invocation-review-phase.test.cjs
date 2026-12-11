@@ -94,3 +94,13 @@ test("capacity continuation preserves the trusted original phase and fixed eligi
  assert.equal(carryInvocationPhase("local_reviewer","data only","Continue"),"Continue");
  const read=compileInvocation("local_reviewer",{extraSystem:"REVIEW_PHASE=READ_ONLY_DELIVERABLE\nReview the design"});assert.match(read.system,/REVIEW_SCOPE=READ_ONLY_DELIVERABLE/);assert.match(read.system,/Do not demand a patch or executed test/);
 });
+
+test("available capabilities rank optional JIT skills without changing admitted fixed selection",()=>{
+ const {selectSkills,resolveSkills}=require("../control/invocation-compiler.js");
+ const task="caller trace path contract mismatch expected actual";
+ const selected=selectSkills("code_scout",{task,maxSkills:2,availableTools:["symbol.lookup","source.read"]}).map(s=>s.id);
+ assert.deepEqual(selected,["failure-scope-reduction","source-call-path-trace"]);
+ const fixed=resolveSkills("code_scout",{task,availableTools:["symbol.lookup"],selectedSkillIds:["source-contract-mismatch"]});
+ assert.deepEqual(fixed.skills.map(s=>s.id),["source-contract-mismatch"]);
+ assert.equal(fixed.mode,"RUNTIME_FIXED");
+});

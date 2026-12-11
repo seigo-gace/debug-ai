@@ -619,15 +619,18 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         if(!isCapacityBoundary(error)&&!isWindowBoundary(error)&&!isProofBoundary(error))throw error;
         const next=error.roleContinuationState??checkpoint.payload.state;
         const added=collectEvidenceIds(next.observations).some(id=>!priorIds.includes(id));
+        const pendingReduced=(before.pending_tool_requests?.length??0)>(next.pending_tool_requests?.length??0)&&next.total_calls>before.total_calls;
         const proof=isProofBoundary(error),issues=proof?error.meta.source_proof_issues:undefined;
         const priorIssues=new Set((previous.source_proof_issues??[]).map(stableStringify));
         const reduced=proof&&priorIssues.size>issues.length&&issues.every(x=>priorIssues.has(stableStringify(x)));
         const firstProof=proof&&priorIssues.size===0;
-        await persistRecovery(next,!(added||reduced||firstProof),contextOnly&&isWindowBoundary(error)?"CONTEXT_LIMIT":recoveryReason(error),issues,isReviewContextLimit(error)?require("./adapters/chat-model-gate.js").validateReportedTokenBudget(error.meta.upstream_token_budget,error.meta.upstream_reported_code):null);
+        await persistRecovery(next,!(added||pendingReduced||reduced||firstProof),contextOnly&&isWindowBoundary(error)?"CONTEXT_LIMIT":recoveryReason(error),issues,isReviewContextLimit(error)?require("./adapters/chat-model-gate.js").validateReportedTokenBudget(error.meta.upstream_token_budget,error.meta.upstream_reported_code):null);
       }
     }
     if(checkpoint.payload.reason==="SOURCE_PROOF"&&checkpoint.payload.tool_recovery_exhausted===true)throw Object.assign(Error("CODE_SCOUT_SOURCE_PROOF_REQUIRED"),{code:"CODE_SCOUT_SOURCE_PROOF_REQUIRED",meta:{role,retryable:false,source_proof_issues:checkpoint.payload.source_proof_issues}});
     const state=checkpoint.payload.state,observations=state?.observations||[];
+    // Never synthesize a final work item after dropping a still-pending tool request.
+    if(state?.pending_tool_requests?.length)throw Object.assign(Error("ROLE_TOOL_PENDING_REQUESTS:"+role),{code:"ROLE_TOOL_PENDING_REQUESTS",roleContinuationState:state});
     const toolRefs=collectEvidenceIds(observations),refs=mergeEvidenceIds(baseEvidenceIds,toolRefs);
     // All original requirements and completed observations remain available.
     // The work-item adapter does not own tool admission; the workflow injects
