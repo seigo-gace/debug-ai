@@ -52,6 +52,16 @@ function safeToolError(error){const diagnostic=error?.code==="EVIDENCE_SEARCH_NO
 function stableJson(value){if(value===undefined)return '"__DEBUGAI_UNDEFINED__"';if(value===null||typeof value!=="object")return JSON.stringify(value);if(Array.isArray(value))return `[${value.map(stableJson).join(",")}]`;const keys=Object.keys(value).sort();return `{${keys.map(k=>`${JSON.stringify(k)}:${stableJson(value[k])}`).join(",")}}`;}
 function toolFingerprint(tool,args){return `${tool}:${stableJson(args)}`;}
 function parseIntermediate(role,content){try{const parsed=parseJsonContent(content);if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw new Error("OBJECT_REQUIRED");return parsed;}catch(error){const e=new Error(`ROLE_OUTPUT_JSON_INVALID:${role}`);e.cause=error;throw e;}}
+// Only errors from the local artifact parser/validator, not upstream transport
+// or a model's explicit BLOCKED result, may enter semantic continuation.
+function markArtifactValidationBoundary(error,role,state){
+  const [category,owner]=String(error?.message||"").split(":");
+  if(owner===role&&/^(?:ROLE_OUTPUT_(?:JSON_INVALID|OBJECT_REQUIRED|CLAIMS_ARRAY_REQUIRED|TOOL_REQUESTS_ARRAY_REQUIRED)|ROLE_CLAIM_(?:EVIDENCE|BINDING)_INVALID|ROLE_SEMANTIC_INVALID|ROLE_REVIEW_(?:VERDICT_REQUIRED|VERDICT_INVALID|DECISION_REQUIRED|DECISION_INVALID|VERDICT_DECISION_CONFLICT))$/.test(category)){
+    error.roleArtifactValidation=category;
+    error.roleContinuationState=state;
+  }
+  return error;
+}
 function isOutputLimit(error){return error?.code==="COMMAND_GATE_INCOMPLETE_RESPONSE"&&error?.meta?.completion_kind==="OUTPUT_LIMIT"||error?.code==="AI_CORE_OUTPUT_TRUNCATED";}
 // Only an independently validated admission refusal is safe to repartition;
 // a transport timeout or unknown execution effect is not a context boundary.
@@ -722,7 +732,8 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",skillTask
     const evidenceGrammar=personalReview&&strictEvidenceRefs&&available.every(id=>/^(?:EVI|TRE)_[a-f0-9]{24}$/.test(id));
     if(reviewCitationTarget!==null&&(!evidenceGrammar||!available.includes(reviewCitationTarget.evidence_id)||available.length<2))throw Error("REVIEW_CITATION_TARGET_INVALID");
     const out=await aiCore.call(role,{system:[system,evidencePolicy].filter(Boolean).join("\n"),user,...(skillTask===null?{}:{skillTask:selectionTask}),availableTools:[],maxTokens:budget.max_tokens,timeoutMsOverride:budget.turn_timeout_ms,deadlineAt,queueTimeoutMs:budget.turn_timeout_ms,excludeQueueFromDeadline:true,...((personalReview||role==="patch_engineer"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT")?{toolBudgetFinalRound:true}:{}),...(evidenceGrammar?{reviewEvidenceIds:available}:{}),...(reviewCitationTarget!==null?{reviewCitationTarget}:{}),...(thinkingOverride===null?{}:{thinkingOverride})});
-    const telemetry=summarizeAiTelemetry([out.telemetry]),validated=parseAndValidateRoleOutput(role,out.content,{availableEvidenceIds:available,strictEvidenceRefs});
+    const telemetry=summarizeAiTelemetry([out.telemetry]);let validated;
+    try{validated=parseAndValidateRoleOutput(role,out.content,{availableEvidenceIds:available,strictEvidenceRefs});}catch(error){throw markArtifactValidationBoundary(error,role,null);}
     // Treat the grammar as a generation aid, never as proof of a citation.
     // A same-verdict supplement must actually contain the requested evidence pair.
     if(reviewCitationTarget!==null&&String(validated.verdict).toUpperCase()===reviewCitationTarget.verdict&&!validated.claims.some(c=>["FACT","INFERENCE","REJECTED"].includes(c.type)&&Array.isArray(c.evidence_refs)&&c.evidence_refs[0]===reviewCitationTarget.evidence_id&&c.evidence_refs.length===2&&c.evidence_refs[1]!==c.evidence_refs[0]))throw Error("REVIEW_CITATION_TARGET_NOT_PROVEN");
@@ -876,7 +887,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",skillTask
       try{last=await invoke();}catch(retryError){if(isOutputLimit(retryError)||(windowed&&isReviewContextLimit(retryError)))retryError.roleContinuationState=continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds,selectedSkillIds:[...selected.skillIds],pendingToolRequests});throw retryError;}
     }
     llmTelemetry.push(last?.telemetry||null);
-    parsed=parseIntermediate(role,last.content);
+    try{parsed=parseIntermediate(role,last.content);}catch(error){throw markArtifactValidationBoundary(error,role,continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds,selectedSkillIds:[...selected.skillIds],pendingToolRequests}));}
     }
     const requests=requestList(parsed).map(request=>personalResearch?canonicalResearchSearchRequest(request):request);
     if(!requests.length){
@@ -907,7 +918,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",skillTask
           if(claimRepairUsed){
             error.meta={...(error.meta||{}),role,rejected_output:last,correction_generation:1,rejected_output_digest:digestRejectedRoleOutput(last),evidence_ids:available};
           }
-          throw error;
+          throw markArtifactValidationBoundary(error,role,continuationSnapshot({roundsCompleted:round,totalCalls,observations,seenToolCalls,progress,completedWorkIds,completedEffectIds,selectedSkillIds:[...selected.skillIds],pendingToolRequests}));
         }
         claimRepairUsed=true;
         claimRepairFeedback=reviewerBinding?`VALIDATION_FEEDBACK_NOT_EVIDENCE=ROLE_CLAIM_BINDING_INVALID. Correct only the evidence bindings using the exact registered IDs ${JSON.stringify(available)} and the unchanged observations. Preserve every material statement, verdict, contradiction and uncertainty; unsupported statements must remain UNKNOWN, never fabricated or deleted to obtain PASS. Return complete canonical review JSON. No new tool requests.`:diagnosisStatus?`VALIDATION_FEEDBACK_NOT_EVIDENCE=${diagnosisStatus[1]}. Reassess the original evidence. Each hypotheses[].status must be exactly HYPOTHESIS, REJECTED, or UNKNOWN, not a diagnosis_status or a confidence label. Preserve every supported statement, reference, contradiction, and falsification condition. Return a complete diagnosis without inventing evidence.`:candidateClaims?`VALIDATION_FEEDBACK_NOT_EVIDENCE=${candidateClaims[2]}. Reassess the same original task and evidence. Return the complete canonical role JSON. Every claim requires type FACT, INFERENCE, HYPOTHESIS, UNKNOWN, or REJECTED. FACT and INFERENCE require supporting registered evidence_refs; HYPOTHESIS requires a falsification_condition; REJECTED requires counter_evidence_refs. Unsupported statements must remain UNKNOWN. Do not remove material claims, change requirements, fabricate evidence, grant PASS, or claim application to satisfy the validator.`:researcherShape?"VALIDATION_FEEDBACK_NOT_EVIDENCE=ROLE_FIELD_INVALID:contradictions. Reassess the original evidence and return the complete researcher JSON. contradictions must be an array of nonempty strings (or [] only when no contradiction exists). Describe actual conflicting observations as strings, retaining evidence references; do not fabricate, suppress, or promote evidence.":reviewerConflict?"VALIDATION_FEEDBACK_NOT_EVIDENCE=ROLE_REVIEW_VERDICT_DECISION_CONFLICT. Reassess the original evidence. Return a complete review with a consistent verdict and decision; a positive verdict requires DONE or HANDOFF and actual support. The prior rejected review and recorded check statuses are supplied separately as DATA_ONLY: inspect the exact conflicting fields and compare each with the actual receipts. decision describes whether the review work is finished; a completed review can report FAIL. An actually failed deterministic check cannot support PASS. Re-evaluate the unchanged evidence, report the failure and concrete findings if supported, or explicit insufficiency if not. Do not change a verdict merely to make the JSON valid. Return canonical review JSON; no new tools.":`VALIDATION_FEEDBACK_NOT_EVIDENCE=${missing[1]}. Re-evaluate the original task and observations. Return a complete final JSON object. FACT and INFERENCE require nonempty evidence_refs containing only supporting registered IDs. For unsupported statements return UNKNOWN with the missing observation. Do not invent evidence or request new tools in order to bypass the validator.`;
