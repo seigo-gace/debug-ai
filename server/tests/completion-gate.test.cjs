@@ -43,6 +43,7 @@ test("read-only design or planning completion requires exact deliverable, source
  const review={verdict:"PASS",decision:"DONE",claims:Object.keys(candidate.sections).map(key=>({type:"INFERENCE",statement:"SECTION "+key+": independent comparison to requested scope",evidence_refs:["EVI_artifact","EVI_request","EVI_source"]}))};
  const ok={capability:"design",deliverable:d,reviews:[review],allTasksObserved:true,evidenceGap:false,repositoryRevision:"rev",patchApplied:false};
  assert.equal(evaluatePlanningCompletion(ok).complete,true);
+ for(const type of ["UNKNOWN","HYPOTHESIS","REJECTED"]){const conflict=evaluatePlanningCompletion({...ok,reviews:[{...review,claims:[...review.claims,{type,statement:"SECTION requirements: material requirement remains unresolved"}]}]});assert.equal(conflict.complete,false);assert.equal(conflict.section_review_coverage.requirements,false);}
  // A deliverable and reviewer cannot erase an unresolved selected research task.
  const unresolved=evaluatePlanningCompletion({...ok,unresolvedResearch:[{task_id:"research_0",unknown:"Actual interface contract remains unread"}]});
  assert.equal(unresolved.complete,false);assert.equal(unresolved.checks.evidence_sufficient,false);

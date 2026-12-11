@@ -92,10 +92,13 @@ function projectGraphState({runId,manifest,authority}){
     final=stage.payload;
     for(const [id,row] of rows)receipts.set(id,row);
   }
+  const {blockers}=require("./work-graph-execution.js").graphDispatchPolicy(plan,input.payload.raw_request);
+  const observed=new Map([...receipts].map(([id,row])=>[id,{status:row.status,observation:row.observation??row}]));
   const tasks=graph.map(t=>{
     const receipt=receipts.get(t.task_id),waiting=t.depends_on.filter(id=>receipts.get(id)?.status!=="RESULT");
-    return {task_id:t.task_id,kind:t.kind,role:t.role,acceptance_ids:Array.isArray(t.acceptance_ids)?[...t.acceptance_ids]:[],depends_on:[...t.depends_on],waiting_for:waiting,
-      status:receipt?.status??(waiting.length?"DEPENDENCY_PENDING":"READY"),...(receipt?.status==="FAILED"&&typeof receipt.code==="string"&&/^[A-Z][A-Z0-9_]{0,79}$/.test(receipt.code)?{failure_code:receipt.code}:{})};
+    const qualificationWaiting=(!receipt||receipt.status==="DEPENDENCY_PENDING")?blockers(t,observed):[];
+    return {task_id:t.task_id,kind:t.kind,role:t.role,acceptance_ids:Array.isArray(t.acceptance_ids)?[...t.acceptance_ids]:[],depends_on:[...t.depends_on],waiting_for:waiting,...(qualificationWaiting.length?{qualification_waiting_for:qualificationWaiting}:{}),
+      status:receipt?.status??(waiting.length||qualificationWaiting.length?"DEPENDENCY_PENDING":"READY"),...(receipt?.status==="FAILED"&&typeof receipt.code==="string"&&/^[A-Z][A-Z0-9_]{0,79}$/.test(receipt.code)?{failure_code:receipt.code}:{})};
   });
   // Acceptance IDs come from the admitted plan. Link them to actual work
   // observations but do not infer semantic acceptance from receipt count.

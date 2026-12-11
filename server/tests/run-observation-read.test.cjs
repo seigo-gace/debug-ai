@@ -206,6 +206,7 @@ test("current-run graph projection retains ready work, dependencies, failed and 
  stage("research",{status:"RESULT",observation:{result:{research_status:"INSUFFICIENT_EVIDENCE"}}});stage("candidate",{status:"DISPATCHED"});stage("external",{status:"FAILED",code:"ROLE_OUTPUT_JSON_INVALID"});
  const authority={readDurableRecord:ref=>records.get(ref)},manifest={workflow_input_refs:refs};
  const p=projectGraphState({runId,authority,manifest});assert.deepEqual(p.tasks.map(t=>t.status),["RESULT","DISPATCHED","DEPENDENCY_PENDING","FAILED","READY"]);assert.deepEqual(p.ready_task_ids,["ready"]);assert.deepEqual(p.unresolved_effect_task_ids,["candidate"]);assert.deepEqual(p.failed_task_ids,["external"]);assert.deepEqual(p.tasks[2].waiting_for,["candidate"]);assert.equal(p.acceptance_status,"NOT_EVALUATED_BY_STATE_PROJECTION");assert.deepEqual(p.acceptance.map(x=>[x.acceptance_id,x.status]),[["A","UNKNOWN"],["B","UNMET"],["C","UNKNOWN"]]);
+ delete refs["graph_task_"+contentHash("candidate").slice(0,32)];const blocked=projectGraphState({runId,authority,manifest});assert.equal(blocked.tasks[1].status,"DEPENDENCY_PENDING");assert.deepEqual(blocked.tasks[1].qualification_waiting_for,["research"]);assert.deepEqual(blocked.ready_task_ids,["ready"]);
  stage("candidate",{status:"RESULT"},"run_other");assert.throws(()=>projectGraphState({runId,authority,manifest}),/RUN_OBSERVATION_GRAPH_STAGE_BINDING_MISMATCH/);
 });
 

@@ -733,7 +733,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",skillTask
   const rounds=maxToolRounds===null?budget.max_tool_rounds:maxToolRounds,calls=maxToolCalls===null?budget.max_tool_calls:maxToolCalls;
   if(!Number.isInteger(rounds)||rounds<1||rounds>3)throw new Error("TOOL_ROUNDS_INVALID");
   if(!Number.isInteger(calls)||calls<1||calls>8)throw new Error("TOOL_CALL_BUDGET_INVALID");
-  const windowed=allowWindowContinuation===true&&(role==="local_reviewer"||role==="researcher"||role==="code_scout"&&requireSourceRead)&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&typeof durableHooks?.onRoundCommitted==="function";
+  const windowed=allowWindowContinuation===true&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&typeof durableHooks?.onRoundCommitted==="function";
   if(acquireOnlyAfterContext&&(!windowed||!continuationState))throw Error("ROLE_CONTEXT_ACQUISITION_BINDING_INVALID");
   const resume=normalizeContinuationState(continuationState,{allowWindowContinuation:windowed});
   // A quote-only correction may synthesize from actual preserved reads, not replay them.
@@ -784,7 +784,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",skillTask
   const resumableReviewer=role==="local_reviewer"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
   // Use the same authoritative consistency check as final verification.
   const reviewPositiveAllowed=!(resumableReviewer&&strictEvidenceRefs&&registeredEvidence.some(r=>r.payload?.kind==="file_change_scope")&&!assessReviewerEvidenceCoverage({verdict:"PASS",claims:[]},registeredEvidence).deterministic_consistency);
-  const resumableSourceRole=resumableReviewer||windowed&&(role==="researcher"||role==="code_scout"&&requireSourceRead)||role==="code_scout"&&requireSourceRead&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
+  const resumableSourceRole=resumableReviewer||windowed||role==="code_scout"&&requireSourceRead&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
   if(resumableSourceRole)for(const observation of observations)for(const item of observation.results||[]){
     const fingerprint=item.request_fingerprint,result=item.result;
     if(typeof fingerprint!=="string"||!seenToolCalls.has(fingerprint)||result?.status!=="OK"||!selected.tools.includes(result.tool)||!fingerprint.startsWith(result.tool+":"))continue;
@@ -841,7 +841,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",skillTask
     const boundedPaths=windowed&&requireSourceRead?explicitlyBoundedScoutPaths(user):[];
     const boundedRequests=boundedPaths.length&&!quoteOnly&&!finalRound&&!claimRepairFeedback?boundedScoutReadRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     const assignedRequests=!boundedPaths.length&&windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&!claimRepairFeedback?assignedScoutReadRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
-    const callerRequests=role==="patch_engineer"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!finalRound&&!claimRepairFeedback?candidateCallerReadRequests(registeredEvidence,observations,seenToolCalls,calls-totalCalls,selected.tools):[];
+    const callerRequests=role==="patch_engineer"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!finalRound&&!claimRepairFeedback?candidateCallerReadRequests(registeredEvidence,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     const fallbackRequests=!boundedPaths.length&&windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&!claimRepairFeedback?scoutUnresolvedEntryRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     const symbolRequests=!boundedPaths.length&&windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&!claimRepairFeedback?scoutExplicitSymbolRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     const versionedRequests=personalResearch&&!finalRound&&!claimRepairFeedback?versionedPublicDocumentRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];

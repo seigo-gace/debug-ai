@@ -226,4 +226,54 @@ function graphJobStatus({pending,general,verified,planningCompletion}){
  if(pending||general&&verified!==true||planningCompletion!=null&&planningCompletion.complete!==true)return "BLOCKED";
  return "DONE";
 }
-module.exports={executeWorkGraph,prepareGraphCandidate,graphJobStatus};
+const {stableStringify}=require("../../orchestrator/durable-contracts.js");
+const {planningCapability,supportsPlanningGraph,developmentPlanningReviewTarget,developmentDiagnosisReviewTarget}=require("../command-module/work-graph.js");
+function activeHypothesisMaterial(value){
+  return (Array.isArray(value?.hypotheses)?value.hypotheses:[]).filter(h=>h?.status==="HYPOTHESIS").map(h=>({
+    statement:String(h.statement||h.causal_statement||h.hypothesis||"").trim().replace(/\s+/g," "),
+    evidence_refs:[...new Set(h.evidence_refs||[])].sort(),
+    counter_evidence_refs:[...new Set(h.counter_evidence_refs||[])].sort(),
+    falsification_condition:String(h.falsification_condition||"").trim().replace(/\s+/g," ")
+  })).sort((a,b)=>stableStringify(a).localeCompare(stableStringify(b)));
+}
+function graphDiagnosisQualified(observation){
+  const value=observation?.result,failed=new Set(observation?.failure_evidence_ids||[]),active=activeHypothesisMaterial(value);
+  return Boolean(observation?.diagnosis_performed&&failed.size&&!analysisReviewBlockReason(value)&&active.length&&active.every(h=>h.statement&&h.falsification_condition&&h.evidence_refs.some(id=>failed.has(id))));
+}
+function pickDiagnosisStatement(diagnosisJson){if(diagnosisJson?.public_statement)return String(diagnosisJson.public_statement);if(diagnosisJson?.hypothesis)return String(diagnosisJson.hypothesis);if(Array.isArray(diagnosisJson?.hypotheses)&&diagnosisJson.hypotheses[0]){const first=diagnosisJson.hypotheses.find(h=>h?.status==="HYPOTHESIS")||diagnosisJson.hypotheses[0];if(first.statement)return String(first.statement);if(first.hypothesis)return String(first.hypothesis);if(first.id)return null;}if(Array.isArray(diagnosisJson?.diagnoses)&&diagnosisJson.diagnoses[0]?.hypothesis)return String(diagnosisJson.diagnoses[0].hypothesis);return "behavioral mismatch";}
+function reviewableHypothesisStatement(diagnosisJson){const status=diagnosisJson?.diagnosis_status,active=Array.isArray(diagnosisJson?.hypotheses)?diagnosisJson.hypotheses.find(h=>h?.status==="HYPOTHESIS"):null;const reject=code=>{const error=new Error(code);error.code=code;throw error;};if(status==="INSUFFICIENT_EVIDENCE"||status==="NO_ACTIVE_HYPOTHESIS"||(status==="HYPOTHESES_RETAINED"&&!active))reject("HYPOTHESIS_REVIEW_NO_ACTIVE_HYPOTHESIS");const statement=active?(typeof active.statement==="string"&&active.statement.trim()?active.statement:typeof active.causal_statement==="string"&&active.causal_statement.trim()?active.causal_statement:typeof active.hypothesis==="string"&&active.hypothesis.trim()?active.hypothesis:null):pickDiagnosisStatement(diagnosisJson);if(active&&(!statement||statement.trim()===String(active.id||"").trim()))reject("HYPOTHESIS_REVIEW_STATEMENT_MISSING");return statement;}
+function analysisReviewBlockReason(diagnosisJson){if(!diagnosisJson?.diagnosis_status)return null;try{reviewableHypothesisStatement(diagnosisJson);return null;}catch(error){if(error?.code==="HYPOTHESIS_REVIEW_NO_ACTIVE_HYPOTHESIS")return"NO_ACTIVE_REVIEWABLE_HYPOTHESIS";if(error?.code==="HYPOTHESIS_REVIEW_STATEMENT_MISSING")return"HYPOTHESIS_REVIEW_STATEMENT_MISSING";throw error;}}
+// One semantic dependency policy for the scheduler and observation projection.
+function graphDispatchPolicy(plan,rawRequest){
+  const graph=plan.candidate.model_selection.work_graph,general=plan.graph_execution==="DEVELOPMENT_V1",capability=!general&&supportsPlanningGraph(plan.candidate)?planningCapability(rawRequest):null;
+  const compoundPlanning=general&&graph.some(t=>["design","planning"].includes(t.kind));
+  const planningArtifacts=compoundPlanning?graph.filter(t=>["design","planning"].includes(t.kind)):capability?graph.filter(t=>t.kind==="design"):[];
+  const byTask=new Map(graph.map(t=>[t.task_id,t]));
+  const ancestorsOf=task=>{const found=new Set();function visit(id){if(found.has(id))return;found.add(id);for(const p of byTask.get(id)?.depends_on||[])visit(p);}for(const d of task.depends_on)visit(d);return found;};
+  const reviewersFor=artifact=>graph.filter(t=>compoundPlanning?developmentPlanningReviewTarget(graph,t)===artifact.task_id:t.kind==="review");
+  const researchQualified=(t,o)=>t.role==="researcher"?o?.result?.research_status==="SUPPORTED":Array.isArray(o?.result?.unknowns)&&o.result.unknowns.length===0;
+  const requiredResearch=general||capability||Array.isArray(plan.candidate.model_selection.acceptance_catalog)?graph.filter(t=>t.kind==="research"&&["code_scout","researcher"].includes(t.role)):[];
+  const diagnosisTasks=general?graph.filter(t=>t.kind==="diagnosis"):[];
+  const diagnosisReviewers=d=>graph.filter(t=>developmentDiagnosisReviewTarget(graph,t)===d.task_id);
+  const blockers=(task,records)=>{
+    const ancestors=ancestorsOf(task),blocked=[];
+    for(const d of diagnosisTasks){
+      if(!ancestors.has(d.task_id))continue;
+      const target=records.get(d.task_id)?.observation;
+      if(!graphDiagnosisQualified(target)){blocked.push(d.task_id);continue;}
+      const reviewers=diagnosisReviewers(d);
+      if(!reviewers.includes(task)&&!reviewers.some(r=>ancestors.has(r.task_id)&&records.get(r.task_id)?.status==="RESULT"&&records.get(r.task_id).observation?.diagnosis_ref===target.diagnosis_ref&&records.get(r.task_id).observation?.diagnosis_review_complete===true))blocked.push(d.task_id);
+    }
+    for(const t of requiredResearch)if(ancestors.has(t.task_id)&&!researchQualified(t,records.get(t.task_id)?.observation))blocked.push(t.task_id);
+    for(const a of planningArtifacts){
+      const reviewers=reviewersFor(a);
+      if(!compoundPlanning||!ancestors.has(a.task_id)||reviewers.includes(task))continue;
+      const artifact=records.get(a.task_id)?.observation?.result;
+      if(!(artifact?.deliverable_ref&&reviewers.length&&reviewers.every(r=>{const row=records.get(r.task_id);return row?.status==="RESULT"&&row.observation?.planning_deliverable_ref===artifact.deliverable_ref&&row.observation?.planning_completion?.complete===true;})))blocked.push(a.task_id);
+    }
+    return [...new Set(blocked)];
+  };
+  const canDispatch=(compoundPlanning||requiredResearch.length||diagnosisTasks.length)?(task,records)=>blockers(task,records).length===0:null;
+  return {byTask,ancestorsOf,reviewersFor,researchQualified,requiredResearch,planningArtifacts,blockers,canDispatch};
+}
+module.exports={executeWorkGraph,prepareGraphCandidate,graphJobStatus,graphDispatchPolicy,activeHypothesisMaterial,graphDiagnosisQualified,pickDiagnosisStatement,reviewableHypothesisStatement,analysisReviewBlockReason};
