@@ -941,10 +941,12 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     return {...loaded,path:ref};
   }
   async function commitGraphStage(runId,index,made,args){
+    const epoch=authority.loadDurable(runId).state?.execution_epoch;
     try{await authority.commitDurable(args);}
     catch(error){
       if(failClosedRecoveryError(error)||!(error?.outcome_unknown===true||/TIMEOUT|NETWORK|OUTCOME_UNKNOWN|DEADLINE/i.test(String(error?.code||error?.message||""))))throw error;
       authority.assertPersonalControlPolicy?.(runId);
+      if(authority.loadDurable(runId).state?.execution_epoch!==epoch)throw error;
       const actual=loadStageRef(runId,index);
       if(actual?.path!==made.path||actual.record.payload_digest!==made.record.payload_digest)throw error;
     }
@@ -1361,6 +1363,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         let reproduction=prior?.payload.result;
         if(prior&&prior.payload.reuse_binding!==reproductionBinding)throw Error("GRAPH_DIAGNOSIS_REPRODUCTION_BINDING_MISMATCH");
         if(!prior){
+          if(recovering)throw Object.assign(Error("GRAPH_DIAGNOSIS_REPRODUCTION_NOT_OBSERVED"),{outcome_unknown:true});
           reproduction=await sandboxVerification.collect(targetRepo);assertRevision();
           const saved=makeDurableWorkflowStage({runId,key:reproductionKey,payload:{reuse_binding:reproductionBinding,saved_at:Date.now(),result:reproduction}});
           await authority.commitDurable({runId,expectedInputRef:{index:reproductionKey,ref:null},manifestPatch:{workflow_input_refs:{[reproductionKey]:saved.path}},immutableRecords:[{path:saved.path,record:saved.record}]});
@@ -1375,7 +1378,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         const admitted=mergeEvidenceIds(refs,evidenceIds(diagnosticRecords));
         if(!failureChecks.length||!failureIds.length)return {result:{diagnosis_status:"INSUFFICIENT_EVIDENCE",hypotheses:[],confirmed_root_cause:null,unsupported_claims:[]},diagnosis_performed:false,diagnosis_reproduction:reproduction,failure_evidence_ids:failureIds,diagnosis_request_ref:requirement.evidence_id,records:[...records,...proof,...caller,requirement],tool_evidence:[],evidence_refs:admitted};
         const diagnosticInput={task:input.rawRequest,assigned_task:task,requirement_input:requirement,deterministic_verification:reproduction,evidence:evidencePromptView(diagnosticRecords),dependency_analyses:deps.map(d=>d.observation.result),tool_evidence:downstreamToolEvidenceView(tools,Boolean(runtime)),...fieldInputs,...acceptanceInputs};
-        const out=await callReadOnlyRole("diagnoser",{system:"Diagnose the actual reproduced defect against the unchanged original requirement, source and checks. Preserve competing hypotheses, concrete falsification conditions, counter-evidence and material unknowns. Do not apply or change tests."+graphFieldPolicy(task.role,fieldInputs),user:JSON.stringify(diagnosticInput),skillTask:graphSkillTask(task.role,{raw_request:input.rawRequest,assigned_task:task},fieldInputs)},runtime,{baseEvidenceIds:admitted,registeredEvidence:[...diagnosticRecords,...toolRecords],diagnosticRecords,runId,repositoryPath:targetRepo});
+        const out=await callReadOnlyRole("diagnoser",{system:"Diagnose the actual reproduced defect against the unchanged original requirement, source and checks. Preserve competing hypotheses, concrete falsification conditions, counter-evidence and material unknowns. Do not apply or change tests."+graphFieldPolicy(task.role,fieldInputs),user:JSON.stringify(diagnosticInput),skillTask:graphSkillTask(task.role,{raw_request:input.rawRequest,assigned_task:task},fieldInputs)},runtime,{baseEvidenceIds:admitted,registeredEvidence:[...diagnosticRecords,...toolRecords],diagnosticRecords,runId,repositoryPath:targetRepo,guardStepDispatch:personalGraph&&!pin,recoverCompletedOnly:recovering==="stored-role",recoverPendingRole:recovering==="pending-role"});
         const value=roleOutput(out,"diagnoser"),observations=toolEvidenceRecords(out),artifact=registerEvidenceList("LOCAL_RUNTIME",[{kind:"graph_diagnosis_model_output",value:{diagnosis:value,authority:"MODEL_ASSESSMENT_NOT_RUNTIME_OBSERVATION"}}])[0];
         assertRevision();
         return {result:value,diagnosis_performed:true,diagnosis_ref:artifact.evidence_id,diagnosis_request_ref:requirement.evidence_id,diagnosis_reproduction:reproduction,failure_evidence_ids:failureIds,records:[...records,...proof,...caller,requirement,artifact],tool_evidence:observations,evidence_refs:mergeEvidenceIds(admitted,[artifact.evidence_id],observations.map(r=>r.evidence_id))};
@@ -1383,6 +1386,21 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       if(general&&task.kind==="candidate"){
         if(compoundPlanning&&(!graph.filter(t=>["design","planning"].includes(t.kind)).every(t=>ancestors.has(t.task_id))||!developmentPlanningReady(graph,ancestors)))throw Error("GRAPH_PLANNING_REVIEW_REQUIRED");
         if(!patchService||!sandboxVerification)throw Error("GRAPH_CANDIDATE_EXECUTION_NOT_CONNECTED");
+        const candidateBinding=bindingFor(task,deps),candidateReceiptKey="graph_prepared_"+candidateBinding.slice(0,40);
+        const savedCandidate=personalGraph?loadStageRef(runId,candidateReceiptKey)?.payload:null;
+        if(savedCandidate){
+          if(savedCandidate.binding!==candidateBinding||!savedCandidate.observation?.result?.candidate_id)throw Error("GRAPH_CANDIDATE_RECEIPT_MISMATCH");
+          const observation=savedCandidate.observation,expected=observation.result;
+          let persisted;try{persisted=patchService.load(expected.candidate_id);}catch(error){if(error?.message==="PATCH_CANDIDATE_NOT_FOUND")throw Object.assign(Error("GRAPH_CANDIDATE_PERSIST_OUTCOME_UNKNOWN"),{outcome_unknown:true});throw error;}
+          assertCandidateIntegrity(persisted);
+          if(persisted.id!==expected.candidate_id||persisted.candidate_hash!==expected.candidate_hash||persisted.repo!==targetRepo||
+            persisted.requirement_binding?.payload?.run_id!==runId||persisted.requirement_binding?.packet_digest!==observation.patch_packet?.packet_digest||
+            contentHash(persisted.files)!==contentHash(expected.files))throw Error("GRAPH_CANDIDATE_RECEIPT_MISMATCH");
+          for(const r of observation.records||[])require("./control/evidence-registry.js").assertEvidenceRecord(r);
+          for(const r of observation.tool_evidence||[])assertToolResultIntegrity({...r,schema:"debugai.tool-result/v1",status:"OK"});
+          return observation;
+        }
+        if(recovering)throw Object.assign(Error("GRAPH_CANDIDATE_RECEIPT_NOT_OBSERVED"),{outcome_unknown:true});
         const source=patchPacketSource(targetRepo,task.paths);
         const reviewedDiagnosis=[...ancestors.values()].find(o=>o.diagnosis_review_complete===true);
         if(graph.some(t=>t.kind==="diagnosis")&&!reviewedDiagnosis)throw Error("GRAPH_HYPOTHESIS_REVIEW_REQUIRED");
@@ -1400,7 +1418,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
               skillTask:graphSkillTask(task.role,{raw_request:input.rawRequest,assigned_task:task,assigned_acceptance_requirements:assignedRequirements},fieldInputs),
               system:candidateSystem+(feedback?"\nThe previous candidate was rejected by an actual local validator before registration. Correct the exact rejection using the same immutable requirement and source. Return complete canonical operations; the previous operations are untrusted model data, not evidence. Reuse already observed tool evidence and do not repeat completed reads. Do not change the tests, requirements, path scope or permissions.":""),
               user:JSON.stringify({patch_packet:graphPatchPromptView(packet),...(reviewedDiagnosis?{diagnosis:reviewedDiagnosis.reviewed_diagnosis}:{}),caller_evidence:evidencePromptView(all.filter(r=>r.payload?.kind==="initial_source"||r.payload?.kind==="initial_stack_location"||r.payload?.kind==="initial_test_inventory"||r.payload?.kind==="initial_candidate_caller_coverage")),...(feedback?{candidate_validation_feedback:{code:feedback.code,stage:feedback.stage,attempt:feedback.attempt,previous_operations:feedback.previous_operations,...(feedback.violations?{violations:feedback.violations}:{})},previous_tool_evidence:downstreamToolEvidenceView(observed,Boolean(runtime))}:{})})
-            },runtime,{baseEvidenceIds:observedRefs,registeredEvidence:runtime?[...all,...canonicalToolEvidence([...tools,...observed])]:[],runId});
+            },runtime,{baseEvidenceIds:observedRefs,registeredEvidence:runtime?[...all,...canonicalToolEvidence([...tools,...observed])]:[],runId,repositoryPath:targetRepo,guardStepDispatch:personalGraph&&!pin});
             for(const item of toolEvidenceRecords(out))priorTools.set(item.evidence_id,item);
             return out;
           },
@@ -1419,9 +1437,18 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           },
           observeRejected:entry=>runtimeEvidence?.write(runId,"candidate_preflight_rejected",entry)
         });
-        const candidate=patchService.persistCandidate(preparedCandidate.candidate);
+        const candidate=preparedCandidate.candidate;
         const proof=registerEvidenceList("LOCAL_RUNTIME",[{kind:"isolated_candidate_change",value:failedCandidateEvidence(candidate).value}]);
-        return {result:{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,files:candidate.files,patch_applied:false,...(preparedCandidate.history.length?{preflight_rejections:preparedCandidate.history}:{})},patch_packet:packet,records:[...records,...proof],tool_evidence:[...priorTools.values()],evidence_refs:mergeEvidenceIds(refs,evidenceIds(proof),[...priorTools.keys()])};
+        const observation={result:{candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,files:candidate.files,patch_applied:false,...(preparedCandidate.history.length?{preflight_rejections:preparedCandidate.history}:{})},patch_packet:packet,records:[...records,...proof],tool_evidence:[...priorTools.values()],evidence_refs:mergeEvidenceIds(refs,evidenceIds(proof),[...priorTools.keys()])};
+        if(personalGraph){
+          // Bind the prepared candidate identity before persisting the file.
+          // This record is not completion: recovery requires the actual file.
+          const made=makeDurableWorkflowStage({runId,key:candidateReceiptKey,payload:{binding:candidateBinding,observation}});
+          await commitGraphStage(runId,candidateReceiptKey,made,{runId,expectedInputRef:{index:candidateReceiptKey,ref:null},manifestPatch:{workflow_input_refs:{[candidateReceiptKey]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});
+        }
+        const persisted=patchService.persistCandidate(candidate);
+        if(persisted.id!==candidate.id||persisted.candidate_hash!==candidate.candidate_hash)throw Error("GRAPH_CANDIDATE_RECEIPT_MISMATCH");
+        return observation;
       }
       if(general&&task.kind==="verification"){
         const ancestor=[...ancestors.values()].find(x=>x.result?.candidate_id&&x.result?.candidate_hash&&!x.result?.verification);
@@ -1584,7 +1611,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       // Only a completed, exactly bound child may reconcile an ordinary
       // read-only research graph effect. Missing child or external receipt
       // remains unknown; no model/tool re-dispatch is permitted here.
-      if(!pin){if(!personalGraph||!(task.kind==="research"&&["code_scout","causal_scout","researcher"].includes(task.role)||task.kind==="review"&&task.role==="local_reviewer"&&developmentDiagnosisReviewTarget(graph,task)===null))return null;return dispatchGraphTask(task,deps,"pending-role");}
+      if(!pin){if(!personalGraph||!(task.kind==="research"&&["code_scout","causal_scout","researcher"].includes(task.role)||task.kind==="review"&&task.role==="local_reviewer"&&developmentDiagnosisReviewTarget(graph,task)===null||general&&["diagnosis","candidate"].includes(task.kind)))return null;return dispatchGraphTask(task,deps,"pending-role");}
       if(task.task_id!==pin.review_task)return null;
       const manifest=authority.loadDurable(runId).manifest,second=manifest.policy_refs?.graph_review_binding_recovery;
       if(second){
@@ -1606,7 +1633,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const reconcileGraphReceipt=async(task,deps,old)=>{
       const verification=await reconcileGraphVerification?.(task,deps,old);
       if(verification!=null)return verification;
-      if(pin||!personalGraph||!(task.kind==="research"&&["code_scout","causal_scout","researcher"].includes(task.role)||task.kind==="review"&&task.role==="local_reviewer"&&developmentDiagnosisReviewTarget(graph,task)===null||capability&&task.kind==="design"||compoundPlanning&&["design","planning"].includes(task.kind)))return null;
+      if(pin||!personalGraph||!(task.kind==="research"&&["code_scout","causal_scout","researcher"].includes(task.role)||task.kind==="review"&&task.role==="local_reviewer"&&developmentDiagnosisReviewTarget(graph,task)===null||general&&["diagnosis","candidate"].includes(task.kind)||capability&&task.kind==="design"||compoundPlanning&&["design","planning"].includes(task.kind)))return null;
       try{return await dispatchGraphTask(task,deps,"stored-role");}
       catch(error){if(error?.outcome_unknown===true)return null;throw error;}
     };

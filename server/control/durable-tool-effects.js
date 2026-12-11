@@ -33,7 +33,13 @@ function createDurableToolEffectHooks({authority,runId,roleExecutionId,attemptId
       const fields=effectFields({...base,tool,args});const effectId=deriveEffectId(fields);const record=authority.readDurableRecord(effectRecordPath(effectId),{expectedSchema:"effect-record/v1",allowMissing:true});
       if(!record||record.status!=="SUCCEEDED"){
         if(guardDispatch&&readDispatch(effectId)){
-          if(record?.status==="FAILED")throw Object.assign(Error("DURABLE_TOOL_PREVIOUS_FAILURE"),{code:"DURABLE_TOOL_PREVIOUS_FAILURE"});
+          if(record?.status==="FAILED"){
+            verifyEffectIdentity(record);
+            if(!recoveryOfPending||record.effect_id!==effectId||record.result_ref!==toolResultPath(effectId))throw Object.assign(Error("DURABLE_TOOL_PREVIOUS_FAILURE"),{code:"DURABLE_TOOL_PREVIOUS_FAILURE"});
+            const result=authority.readDurableRecord(record.result_ref,{expectedSchema:"debugai.tool-result/v1",allowMissing:true});
+            if(!result||result.status!=="ERROR"||typeof result.error_code!=="string"||contentHash(result)!==record.result_digest)throw Error("DURABLE_TOOL_FAILURE_RECEIPT_MISMATCH");
+            return {reused:false,observed_failure:true,result,effect_id:effectId};
+          }
           throw Object.assign(Error("DURABLE_TOOL_OUTCOME_UNKNOWN"),{outcome_unknown:true});
         }
         return{reused:false};
@@ -49,8 +55,11 @@ function createDurableToolEffectHooks({authority,runId,roleExecutionId,attemptId
         if(guardDispatch){
           const id=expectedEffectId({...base,tool,args}),authorized=readDispatch(id);
           if(!authorized)throw Error("DURABLE_TOOL_DISPATCH_RECEIPT_MISSING");
-          const failed=makeFailedRecord({authorizedRecord:authorized,producing_attempt_id:attemptId,failure_class:"TOOL_RESULT_NOT_OK"});
-          await authority.commitDurable({runId,immutableRecords:[{path:effectRecordPath(id),record:failed}]});
+          if(!result||result.schema!=="debugai.tool-result/v1"||result.status!=="ERROR"||typeof result.error_code!=="string")throw Error("DURABLE_TOOL_FAILURE_RECEIPT_INVALID");
+          verifyEffectIdentity(authorized);
+          const failed=makeFailedRecord({authorizedRecord:authorized,producing_attempt_id:attemptId,failure_class:"TOOL_RESULT_NOT_OK",result_ref:toolResultPath(id),result_digest:contentHash(result)});
+          await authority.commitDurable({runId,immutableRecords:[{path:toolResultPath(id),record:result},{path:effectRecordPath(id),record:failed}]});
+          return {effect_id:id};
         }
         return null;
       }

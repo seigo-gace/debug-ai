@@ -57,9 +57,10 @@ function makeSucceededRecord({authorizedRecord,producing_attempt_id,result_ref,r
   if(typeof result_digest!=="string"||!/^[a-f0-9]{64}$/i.test(result_digest))throw new DurableContractError("effect-ledger","result_digest must be SHA-256");
   return makeEffectRecord({...baseFrom(authorizedRecord),status:EffectStatus.SUCCEEDED,producing_attempt_id,result_ref,result_digest,evidence_refs,tool_result_identity});
 }
-function makeFailedRecord({authorizedRecord,producing_attempt_id,failure_class}){
+function makeFailedRecord({authorizedRecord,producing_attempt_id,failure_class,result_ref=null,result_digest=null}){
   validateEffectRecord(authorizedRecord);assertReplayEligibleOperation(authorizedRecord.operation_name);
-  return makeEffectRecord({...baseFrom(authorizedRecord),status:EffectStatus.FAILED,producing_attempt_id,failure_class});
+  if((result_ref===null)!==(result_digest===null)||result_ref!==null&&(typeof result_ref!=="string"||!result_ref||!/^[a-f0-9]{64}$/.test(result_digest)))throw new DurableContractError("effect-ledger","failure result binding invalid");
+  return makeEffectRecord({...baseFrom(authorizedRecord),status:EffectStatus.FAILED,producing_attempt_id,failure_class,result_ref,result_digest});
 }
 function makeUnknownRecord({priorRecord,producing_attempt_id}){
   validateEffectRecord(priorRecord);assertReplayEligibleOperation(priorRecord.operation_name);

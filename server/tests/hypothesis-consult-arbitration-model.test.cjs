@@ -88,7 +88,7 @@ test("DASD advisory arbitration validates a graph without expanding its executio
  const command=createCommandModule({aiCore:ai});
  const evaluate=(case_id="consult_"+"a".repeat(24)+"_arbitrate")=>command.evaluate({packet:localTaskPacket({case_id,instruction:"Advisory arbitration",context:"{}",evidence:[{evidence_id:id,observation:"Actual candidate failure"}],data_class:"LOCAL_ONLY"}),mode:"QWEN_ONLY",deadlineAt:Date.now()+60000,maxTokensByModel:{dasd4b:512},commandModel:"dasd4b"});
  const accepted=await evaluate();
- assert.equal(accepted.state,"CANDIDATE_ONLY");assert.equal(accepted.execution_authority,"NONE");assert.deepEqual(accepted.selected_candidate,decision);assert.equal(observed.model,"dasd4b");assert.equal(observed.opts.outputEnvelope,undefined);
+ assert.equal(accepted.state,"CANDIDATE_ONLY");assert.equal(accepted.execution_authority,"NONE");assert.deepEqual(accepted.selected_candidate,decision);assert.equal(observed.model,"dasd4b");assert.equal(observed.opts.outputEnvelope,require("../command-module/index.js").PERSONAL_ADVISORY_ENVELOPE);
  answer={...decision,model_selection:{roles:["patch_engineer"],policy:"advisory",work_graph:[{...task,kind:"candidate",role:"patch_engineer",paths:["x.js"]}]}};
  assert.equal((await evaluate()).selected_candidate,null);
  answer=decision;assert.equal((await evaluate("ordinary_dasd")).selected_candidate,null);
