@@ -42,7 +42,9 @@ function buildCompletionGateInput({
   externalFinal=null,
   localFinalFallback=null,
   analysisEvidenceRecord=null,
-  graphEvidenceRecord=null
+  graphEvidenceRecord=null,
+  graphFinalReviewRequired=false,
+  graphFinalReviewEvidenceIds=null
 }={}){
   const candidate=patchResult?.candidate||null,receipt=patchResult?.applied?.receipt||null;
   const candidateIdentityValid=Boolean(candidate&&nonEmptyString(candidateId)&&nonEmptyString(candidateHash)&&candidate.id===candidateId&&candidate.candidate_hash===candidateHash);
@@ -55,7 +57,10 @@ function buildCompletionGateInput({
   const graphPayload=graphEvidenceRecord?.type==="development_graph_result"?graphEvidenceRecord.payload:null;
   const graphEvidenceBound=graphPayload?.schema==="debugai.development-graph/v1"&&graphPayload.run_id===runId&&graphPayload.state==="CANDIDATE_TESTS_AND_REVIEW_OBSERVED"&&graphPayload.candidate?.candidate_id===candidateId&&graphPayload.candidate?.candidate_hash===candidateHash&&graphPayload.acceptance_linkage?.complete===true&&graphPayload.pending_reconciliation===false&&graphPayload.patch_applied===false&&graphPayload.mission_complete===false&&graphPayload.evidence_gap===false;
   const evidenceGapKnown=graphEvidenceBound||typeof analysisPayload?.evidence_gap==="boolean";
+  const reviewedIds=new Set((Array.isArray(localReview?.claims)?localReview.claims:[]).filter(c=>["FACT","INFERENCE"].includes(c?.type)&&nonEmptyString(c.statement?.trim())&&Array.isArray(c.evidence_refs)).flatMap(c=>c.evidence_refs));
+  const graphFinalReviewBound=!graphFinalReviewRequired||Boolean(graphEvidenceBound&&Array.isArray(graphFinalReviewEvidenceIds)&&graphFinalReviewEvidenceIds.length>0&&localReview?.decision==="DONE"&&localReview.claims.every(c=>c.type!=="UNKNOWN")&&graphFinalReviewEvidenceIds.every(id=>reviewedIds.has(id)));
   const mandatoryUnknowns=[];
+  if(graphFinalReviewRequired&&!graphFinalReviewBound)mandatoryUnknowns.push("graph_final_review_coverage");
   if(!revisionKnown)mandatoryUnknowns.push("repository_revision");
   if(!evidenceGapKnown)mandatoryUnknowns.push("analysis_evidence_gap");
   return Object.freeze({
@@ -66,10 +71,10 @@ function buildCompletionGateInput({
     required_verification_executed:requiredVerificationExecuted,
     deterministic_verification_pass:deterministicVerificationPass,
     invariants_pass:patchResult?.invariants?.pass===true,
-    local_review_pass:reviewVerdict(localReview)==="PASS",
+    local_review_pass:reviewVerdict(localReview)==="PASS"&&graphFinalReviewBound,
     required_external_final_pass:reviewVerdict(externalFinal)==="PASS",
     required_final_review_pass:reviewVerdict(externalFinal)==="PASS"||(!externalFinal&&localFinalFallback?.provider==="local_reviewer"&&localFinalFallback?.review_kind==="final"&&localFinalFallback?.external_status==="UNAVAILABLE"&&nonEmptyString(localFinalFallback?.unavailable_code)&&reviewVerdict(localFinalFallback)==="PASS"&&reviewVerdict(localReview)==="PASS"),
-    no_blocking_evidence_gap:graphEvidenceBound||evidenceGapKnown&&analysisPayload?.evidence_gap===false,
+    no_blocking_evidence_gap:graphFinalReviewRequired?graphEvidenceBound:graphEvidenceBound||evidenceGapKnown&&analysisPayload?.evidence_gap===false,
     run_final_contract_valid:nonEmptyString(runId)&&runState==="RETESTING",
     mandatory_unknowns:Object.freeze(mandatoryUnknowns)
   });
