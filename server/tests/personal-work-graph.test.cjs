@@ -201,3 +201,15 @@ test("compound diagnosis is routed through reviewed prerequisite while simple De
   assert.equal(supportsDevelopmentGraph(unreviewed),false);
   assert.equal(supportsDevelopmentGraph({...plan,model_selection:{roles,work_graph:graph}}),false);
 });
+
+ test("read-only replan uses the same revision contract without granting build authority",()=>{
+  const {validateDevelopmentGraphRevision}=require("../command-module/work-graph.js");
+  const task=(task_id,kind,role,paths,depends_on=[])=>({task_id,kind,role,paths,depends_on,deliverable:task_id,verification:"source evidence",acceptance_ids:["source"]});
+  const old=[task("read","research","code_scout",["a.js"]),task("review","review","local_reviewer",[],["read"])];
+  const replacement=[task("read_more","research","code_scout",["a.js"]),task("review","review","local_reviewer",[],["read_more"])];
+  const catalog=[{acceptance_id:"source",requirement:"read a.js",verification:"inspect source"}];
+  const plan=graph=>({disposition:"PLAN",unknowns:[],model_selection:{roles:["code_scout","local_reviewer"],work_graph:graph,acceptance_catalog:catalog}});
+  const args={previous:plan(old),next:plan(replacement),request:"read a.js",boundIds:["read"],retirableIds:["read"]};
+  assert.equal(validateDevelopmentGraphRevision(args),true);
+  const build=structuredClone(args.next);build.model_selection.work_graph[0].kind="candidate";build.model_selection.work_graph[0].role="patch_engineer";build.model_selection.roles[0]="patch_engineer";assert.equal(validateDevelopmentGraphRevision({...args,next:build}),false);
+ });

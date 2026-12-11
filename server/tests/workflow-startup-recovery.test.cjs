@@ -655,7 +655,7 @@ test("chat candidate receipt cannot promote a rejected or unsettled candidate me
  assert.equal(chatCandidateReceiptStatus("WAITING_APPROVAL","FINAL_INVALID"),"CANDIDATE_NOT_QUALIFIED");
 });
 
-for(const reviewed of [false,true])test("new personal read-only graph dispatches distinct real repository tasks through existing durable role adapters; reviewed="+reviewed,async t=>{
+for(const reviewed of [false,true,"replan"])test("new personal read-only graph dispatches distinct real repository tasks through existing durable role adapters; reviewed="+reviewed,async t=>{
  const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js");
  const {RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto");
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-live-graph-fixture-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
@@ -663,10 +663,10 @@ for(const reviewed of [false,true])test("new personal read-only graph dispatches
  const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
  const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
  const calls=[],seen=[];
- const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callCommandModel:async(_model,opts)=>{assert.equal(reviewed,"replan");const p=JSON.parse(opts.user).task;assert.ok(p.case_id.startsWith("replan_"));const revised=structuredClone(plan);revised.model_selection.work_graph=revised.model_selection.work_graph.map(t=>t.task_id==="a"?{...t,task_id:"a_more",deliverable:"Inspect exact a.js export for the missing condition"}:{...t,depends_on:t.depends_on.map(id=>id==="a"?"a_more":id)});calls.push("replan");return {content:JSON.stringify(revised)};},callRoleModel:async(role,model,opts)=>{
   const p=JSON.parse(opts.user),task=p.assigned_task;
   calls.push(task.task_id);seen.push({task:task.task_id,model,dependencies:p.dependencies});
-  if(role==="code_scout")return {content:JSON.stringify({relevant_files:task.paths,call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};
+  if(role==="code_scout")return {content:JSON.stringify({relevant_files:task.paths,call_path:[],contract_mismatch:null,excluded_files:[],unknowns:reviewed==="replan"&&task.task_id==="a"?["Missing exact source condition"]:[]})};
   assert.equal(role,"local_reviewer");assert.equal(p.dependencies.length,2);
   const evidence=p.evidence.filter(e=>["research_original_requirement","research_deliverable_model_output"].includes(e.payload?.kind));
   if(reviewed)assert.equal(evidence.length,3);
@@ -684,13 +684,14 @@ for(const reviewed of [false,true])test("new personal read-only graph dispatches
  assert.equal(status.durable.job_status,"DONE",JSON.stringify(status.durable));
  assert.equal(status.chat_execution.execution_stage,"READ_ONLY_GRAPH");
  assert.deepEqual(calls.slice(0,2).sort(),["a","b"]);assert.equal(calls.at(-1),"review");
+ if(reviewed==="replan"){assert.ok(calls.includes("replan"));assert.ok(calls.includes("a_more"));assert.equal(status.chat_execution.plan_revision,1);}
  assert.equal(seen.at(-1).model,"qwen38");assert.deepEqual(seen.at(-1).dependencies.map(x=>x.relevant_files[0]),["a.js","b.js"]);
  assert.deepEqual(status.read_only_research.graph_results.map(x=>x.status),["RESULT","RESULT","RESULT"]);
  assert.equal(status.read_only_research.mission_complete,false);
  if(reviewed){assert.equal(status.read_only_research.requested_result_complete,true,JSON.stringify(status.read_only_research));assert.equal(status.read_only_research.acceptance_review.complete,true);}else assert.notEqual(status.read_only_research.requested_result_complete,true);
  assert.equal(status.read_only_research.patch_applied,false);
- assert.equal(Object.keys(authority.loadDurable(accepted.run_id).manifest.workflow_input_refs).filter(k=>k.startsWith("graph_task_")).length,3);
- assert.equal((await w.startAnalysis(input,opts)).run_id,accepted.run_id);assert.equal(calls.length,3);
+ assert.equal(Object.keys(authority.loadDurable(accepted.run_id).manifest.workflow_input_refs).filter(k=>k.startsWith("graph_task_")).length,reviewed==="replan"?4:3);
+ const priorCallCount=calls.length;assert.equal((await w.startAnalysis(input,opts)).run_id,accepted.run_id);assert.equal(calls.length,priorCallCount);
  assert.equal(fs.readFileSync(path.join(repo,"a.js"),"utf8"),"module.exports=42;\n");
  assert.equal(fs.readFileSync(path.join(repo,"b.js"),"utf8"),"module.exports=7;\n");
 });

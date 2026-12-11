@@ -1093,7 +1093,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const stage=loadStageRef(runId,"graph_plan_revision");
     if(!stage)return null;
     const p=stage.payload,original=inputRecord.payload.command_plan;
-    if(original?.graph_execution!=="DEVELOPMENT_V1"||p.input_digest!==inputRecord.payload_digest||
+    if(!["DEVELOPMENT_V1","READ_ONLY_V1"].includes(original?.graph_execution)||p.input_digest!==inputRecord.payload_digest||
        p.repository_revision!==authority.loadDurable(runId).manifest.snapshot_refs?.repository_snapshot_id||
        !Number.isSafeInteger(p.ordinal)||p.ordinal<1||!Array.isArray(p.retired)||!p.context_refs||!p.candidate?.model_selection?.work_graph)
       throw Error("GRAPH_PLAN_REVISION_BINDING_MISMATCH");
@@ -1535,7 +1535,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     // do not dispatch a descendant of an artifact until its exact independent
     // reviews are accepted. Unrelated branches remain eligible.
     const researchQualified=(t,o)=>t.role==="researcher"?o?.result?.research_status==="SUPPORTED":Array.isArray(o?.result?.unknowns)&&o.result.unknowns.length===0;
-    const requiredResearch=general||capability?graph.filter(t=>t.kind==="research"&&["code_scout","researcher"].includes(t.role)):[];
+    const requiredResearch=general||capability||Array.isArray(plan.candidate.model_selection.acceptance_catalog)?graph.filter(t=>t.kind==="research"&&["code_scout","researcher"].includes(t.role)):[];
     const diagnosisTasks=general?graph.filter(t=>t.kind==="diagnosis"):[];
     const diagnosisReviewers=d=>graph.filter(t=>developmentDiagnosisReviewTarget(graph,t)===d.task_id);
     const canDispatch=(compoundPlanning||requiredResearch.length||diagnosisTasks.length)?(task,records)=>diagnosisTasks.every(d=>{
@@ -1685,7 +1685,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     // result, the existing Command Module may choose a materially different
     // read-only assignment before any candidate effect has been dispatched.
     // Unknown effects and all other bound work remain untouched.
-    const replanCandidate=general&&personalGraph&&typeof aiCore.callCommandModel==="function"&&!correctionPending&&!results.some(r=>r.status==="DISPATCHED")&&!load(graph.find(t=>t.kind==="candidate"))&&
+    const replanCandidate=(general||!capability&&Array.isArray(plan.candidate.model_selection.acceptance_catalog))&&personalGraph&&typeof aiCore.callCommandModel==="function"&&!correctionPending&&!results.some(r=>r.status==="DISPATCHED")&&(!general||!load(graph.find(t=>t.kind==="candidate")))&&
       (planRevision?.payload.ordinal??0)<MAX_AUTOMATIC_REFIX_ATTEMPTS;
     if(replanCandidate){
       const retiring=requiredResearch.filter(t=>{
@@ -1709,7 +1709,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           assertRevision();const old=loadStageRef(runId,replanKey),made=makeDurableWorkflowStage({runId,key:replanKey,payload:record});
           await authority.commitDurable({runId,expectedInputRef:{index:replanKey,ref:old?.path??null},manifestPatch:{workflow_input_refs:{[replanKey]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});return made.payload;
         },concurrency:1,dispatch:async()=>{
-          const packet=localTaskPacket({case_id:"replan_"+replanBinding.slice(0,40),instruction:input.rawRequest,context:JSON.stringify({purpose:"Revise the existing execution graph only. Replace the listed unqualified research tasks with materially different read-only work using new task IDs. Preserve every started task verbatim and every unstarted field-directed task unchanged except necessary dependency changes. Preserve exact candidate paths, original acceptance and required design/planning artifacts, tests and reviews. Existing field clarifications apply within their admitted scope; they are not observations or expanded permission. Reuse registered observations; do not repeat identical failed acquisitions. Do not grant apply permission.",previous_plan:plan.candidate,bound_task_ids:boundIds,started_task_ids:startedIds,field_bound_task_ids:fieldOnlyIds,authorized_field_directives:admittedFields,retiring_task_ids:retiring.map(t=>t.task_id),prior_research:observations}),evidence:evidence.map(r=>({evidence_id:r.evidence_id,observation:JSON.stringify(r)})),data_class:"LOCAL_ONLY"});
+          const packet=localTaskPacket({case_id:"replan_"+replanBinding.slice(0,40),instruction:input.rawRequest,context:JSON.stringify({purpose:"Revise the existing execution graph only. Replace the listed unqualified research tasks with materially different read-only work using new task IDs. Preserve every started task verbatim and every unstarted field-directed task unchanged except necessary dependency changes. Preserve exact candidate paths (if any), original acceptance and required design/planning artifacts, tests and reviews. A read-only graph must stay read-only. Existing field clarifications apply within their admitted scope; they are not observations or expanded permission. Reuse registered observations; do not repeat identical failed acquisitions. Do not grant apply permission.",previous_plan:plan.candidate,bound_task_ids:boundIds,started_task_ids:startedIds,field_bound_task_ids:fieldOnlyIds,authorized_field_directives:admittedFields,retiring_task_ids:retiring.map(t=>t.task_id),prior_research:observations}),evidence:evidence.map(r=>({evidence_id:r.evidence_id,observation:JSON.stringify(r)})),data_class:"LOCAL_ONLY"});
           const model=aiCore.planning_model??"deepseek4b";
           const evaluation=await commandModule.evaluate({packet,mode:"QWEN_ONLY",deadlineAt:Date.now()+getRoleRuntimeBudget("researcher").turn_timeout_ms,maxTokensByModel:{[model]:aiCore.local_thinking_max_tokens??1024}});
           assertRevision();return {evaluation};
