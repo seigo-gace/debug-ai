@@ -1418,7 +1418,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     // A single correction mechanism handles both standalone artifacts and
     // compound design/plan prerequisites. Only the latter needs atomic
     // publication to unlock existing downstream nodes.
-    const planningCorrectionHistory=compoundPlanning?[...(loadStageRef(runId,"graph_planning_correction_history")?.payload||[])]:[];
+    const planningCorrectionHistory=compoundPlanning?[...(loadStageRef(runId,"graph_planning_correction_history")?.payload.entries||[])]:[];
     const designContent=o=>contentHash({disposition:o.result.candidate.disposition,sections:o.result.candidate.sections,unknowns:o.result.candidate.unknowns});
     for(const designTask of planningArtifacts.slice().sort((a,b)=>ancestorsOf(a).size-ancestorsOf(b).size)){
       const reviewTasks=reviewersFor(designTask),artifactCapability=compoundPlanning?designTask.kind:capability;
@@ -1490,7 +1490,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         if(downstream.some(t=>load(t)))throw Error("GRAPH_PLANNING_REVISION_DOWNSTREAM_ADMITTED");
         const historyKey="graph_planning_correction_history",priorHistory=loadStageRef(runId,historyKey);
         entry.prior_refs=priorRefs;entry.corrected_refs=newRefs;
-        const history=makeDurableWorkflowStage({runId,key:historyKey,payload:planningCorrectionHistory});
+        const history=makeDurableWorkflowStage({runId,key:historyKey,payload:{entries:planningCorrectionHistory}});
         await authority.commitDurable({runId,expectedInputRefs:[...Object.entries(priorRefs).map(([index,ref])=>({index,ref})),...downstream.map(t=>({index:key(t),ref:null})),{index:historyKey,ref:priorHistory?.path??null}],manifestPatch:{workflow_input_refs:{...newRefs,[historyKey]:history.path}},immutableRecords:[...changes,history].map(m=>({path:m.path,record:m.record}))});
         results=await runGraph();
       }
