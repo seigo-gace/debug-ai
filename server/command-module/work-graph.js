@@ -174,7 +174,8 @@ function validateDevelopmentGraphRevision({previous,next,request,boundIds=[],ret
   if(old.some(t=>t.acceptance_ids.some(id=>!coverage.has(id))))return false;
   // A same ID cannot silently change an already admitted input or be reused
   // after an earlier attempt was retired. A correction uses a new work ID.
-  if(boundIds.some(id=>!retirable.has(id)&&(!oldById.has(id)||!byId.has(id)||!same(oldById.get(id),byId.get(id)))))return false;
+  if(boundIds.some(id=>!retirable.has(id)&&(!oldById.has(id)||!byId.has(id)||!same(oldById.get(id),byId.get(id))||
+      !same(assignedAcceptanceRequirements(previous,oldById.get(id)),assignedAcceptanceRequirements(next,byId.get(id))))))return false;
   if(graph.some(t=>reserved.has(t.task_id)||retirable.has(t.task_id)))return false;
   if(!retirableIds.length||retirableIds.some(id=>oldById.get(id)?.kind!=="research"))return false;
   // Preserve each original non-research deliverable and its exact acceptance

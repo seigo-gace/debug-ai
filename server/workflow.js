@@ -1600,9 +1600,11 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       if(retiring.length){
         const priorRefs=retiring.map(t=>({task:t,ref:loadStageRef(runId,key(t)).path}));
         const priorPlanRef=planRevision?.path??null;
-        const replanBinding=contentHash({graphBinding,priorPlanRef,priorRefs});
+        const checks=graph.map(t=>({index:key(t),ref:loadStageRef(runId,key(t))?.path??null}));
+        const fieldChecks=graph.map(t=>({index:fieldTaskKey(t.task_id),ref:directiveFor(t)?.path??null}));
+        const replanBinding=contentHash({graphBinding,priorPlanRef,priorRefs,checks,fieldChecks});
         const replanKey="graph_replan_"+replanBinding.slice(0,32);
-        const boundIds=graph.filter(t=>load(t)||directiveFor(t)).map(t=>t.task_id);
+        const boundIds=graph.filter((t,i)=>checks[i].ref||fieldChecks[i].ref).map(t=>t.task_id);
         const observations=retiring.map(t=>({task_id:t.task_id,assigned_task:t.deliverable,observed:load(t).observation.result,external_acquisition:load(t).observation.external_acquisition??null,evidence_refs:load(t).observation.evidence_refs??[]}));
         const evidence=registerEvidenceList("LOCAL_RUNTIME",observations.map(value=>({kind:"graph_unmet_research",value})));
         const outcomes=await executeWorkGraph({graph:[{task_id:"replan",depends_on:[]}],load:()=>loadStageRef(runId,replanKey)?.payload??null,bindingFor:()=>replanBinding,save:async(t,record)=>{
@@ -1620,9 +1622,16 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         if(outcome.status==="RESULT"&&validateDevelopmentGraphRevision({previous:plan.candidate,next,request:input.rawRequest,boundIds,retirableIds:retiring.map(t=>t.task_id),reservedIds:(planRevision?.payload.retired??[]).map(x=>x.task.task_id)})){
           const contextRefs=Object.fromEntries(next.model_selection.work_graph.map(t=>[t.task_id,boundIds.includes(t.task_id)?priorResearchRefs(t):retired.filter(x=>x.task.acceptance_ids.some(id=>t.acceptance_ids.includes(id))).map(x=>x.ref)]).filter(([,refs])=>refs.length));
           const made=makeDurableWorkflowStage({runId,key:"graph_plan_revision",payload:{input_digest:inputRecord.payload_digest,repository_revision:revision,ordinal:(planRevision?.payload.ordinal??0)+1,prior_plan_ref:priorPlanRef,candidate:next,retired,context_refs:contextRefs}});
-          const checks=graph.map(t=>({index:key(t),ref:loadStageRef(runId,key(t))?.path??null}));
-          const fieldChecks=graph.map(t=>({index:fieldTaskKey(t.task_id),ref:directiveFor(t)?.path??null}));
-          await authority.commitDurable({runId,expectedInputRefs:[{index:"graph_plan_revision",ref:priorPlanRef},...checks,...fieldChecks],manifestPatch:{workflow_input_refs:{graph_plan_revision:made.path}},immutableRecords:[{path:made.path,record:made.record}]});
+          const previousHistory=loadStageRef(runId,"graph_research_correction_history");
+          const history=makeDurableWorkflowStage({runId,key:"graph_research_correction_history",payload:{entries:researchCorrectionHistory}});
+          try{
+            await authority.commitDurable({runId,expectedInputRefs:[{index:"graph_plan_revision",ref:priorPlanRef},{index:"graph_research_correction_history",ref:previousHistory?.path??null},...checks,...fieldChecks],manifestPatch:{workflow_input_refs:{graph_plan_revision:made.path,graph_research_correction_history:history.path}},immutableRecords:[made,history].map(r=>({path:r.path,record:r.record}))});
+          }catch(error){
+            // A newly accepted field clarification invalidates only this
+            // advisory replan. Re-enter the same graph with the new binding.
+            if(error?.code!=="STALE_WORK_ITEM_REVISION"||!fieldChecks.some(c=>loadStageRef(runId,c.index)?.path!==(c.ref??undefined)&&Boolean(loadStageRef(runId,c.index))))throw error;
+            return executePlannedGraph(prepared);
+          }
           return executePlannedGraph(prepared);
         }
       }
@@ -3834,8 +3843,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const {record,payload}=loadDurableAnalysisInput({authority,recordPath:ref});
     if(!payload.chat_origin)return null;
     if(record.run_id!==runId)throw new Error("DURABLE_CHAT_RUN_MISMATCH");
-    const plan=effectiveGraphPlan(runId,record);
-    return {execution_stage:plan?.graph_execution==="DEVELOPMENT_V1"?"DEVELOPMENT_GRAPH":payload.command_plan?.graph_execution==="READ_ONLY_V1"?"READ_ONLY_GRAPH":payload.research_roles?.length===1&&payload.research_roles[0]==="local_reviewer"?"READ_ONLY_VERIFICATION":payload.research_roles?"READ_ONLY_RESEARCH":"DIAGNOSIS",execution_profile:payload.execution_profile??null,command_mode:payload.command_mode??null,input_digest:record.payload_digest,selected_roles:plan?.resolved_roles??plan?.candidate?.model_selection?.roles??payload.research_roles??null,...(plan?.graph_execution==="DEVELOPMENT_V1"?{admitted_work_graph:plan.candidate.model_selection.work_graph,...(Array.isArray(plan.candidate.model_selection.acceptance_catalog)?{admitted_acceptance_catalog:plan.candidate.model_selection.acceptance_catalog}:{})}:{}),...(payload.command_plan&&Object.hasOwn(payload.command_plan,"planning_weight_identity")?{planning_weight_identity:payload.command_plan.planning_weight_identity}:{})};
+    const revision=effectiveGraphRevision(runId,record),plan=effectiveGraphPlan(runId,record);
+    return {...(revision?{plan_revision:revision.payload.ordinal}:{}),execution_stage:plan?.graph_execution==="DEVELOPMENT_V1"?"DEVELOPMENT_GRAPH":payload.command_plan?.graph_execution==="READ_ONLY_V1"?"READ_ONLY_GRAPH":payload.research_roles?.length===1&&payload.research_roles[0]==="local_reviewer"?"READ_ONLY_VERIFICATION":payload.research_roles?"READ_ONLY_RESEARCH":"DIAGNOSIS",execution_profile:payload.execution_profile??null,command_mode:payload.command_mode??null,input_digest:record.payload_digest,selected_roles:plan?.resolved_roles??plan?.candidate?.model_selection?.roles??payload.research_roles??null,...(plan?.graph_execution==="DEVELOPMENT_V1"?{admitted_work_graph:plan.candidate.model_selection.work_graph,...(Array.isArray(plan.candidate.model_selection.acceptance_catalog)?{admitted_acceptance_catalog:plan.candidate.model_selection.acceptance_catalog}:{})}:{}),...(payload.command_plan&&Object.hasOwn(payload.command_plan,"planning_weight_identity")?{planning_weight_identity:payload.command_plan.planning_weight_identity}:{})};
   }
   function publicAutoProcessing(runId){
     const value=loadStageRef(runId,"auto_teacher_processing")?.payload;if(!value)return {};
