@@ -218,9 +218,14 @@ for(const capability of ["design","planning"]){
   const {localTaskPacket,PLANNING_DELIVERABLE_FIELDS,PERSONAL_DESIGN_DELIVERABLE_ENVELOPE,PERSONAL_PLAN_DELIVERABLE_ENVELOPE}=require("../command-module/index.js");
   const packet=localTaskPacket({case_id:"actual_"+capability,instruction:JSON.stringify({capability,task:"Return the requested deliverable without mutation"}),context:"Actual research",evidence:[{evidence_id:"source",observation:"Observed source"}],data_class:"LOCAL_ONLY"});
   const output={disposition:"PLAN",capability,sections:Object.fromEntries(PLANNING_DELIVERABLE_FIELDS[capability].map(k=>[k,"Observed and proposed "+k])),evidence_refs:["source"],unknowns:[]};
-  const calls=[],ai={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async(_,opts)=>{calls.push(opts);return{content:JSON.stringify(output)};}};
+  const calls=[],ai={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async(_,opts)=>{calls.push(opts);return{content:JSON.stringify(output),telemetry:{request_body_sha256:"a".repeat(64),prefix_hash:"b".repeat(64),prompt_cache_requested:true,prompt_tokens:123,prompt_eval_ms:456}};}};
   const result=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024},planningDeliverable:true});
   assert.deepEqual(result.selected_candidate,output);
+  assert.equal(result.calls[0].telemetry.request_body_sha256,"a".repeat(64));
+  assert.equal(result.calls[0].telemetry.prefix_hash,"b".repeat(64));
+  assert.equal(result.calls[0].telemetry.prompt_cache_requested,true);
+  assert.equal(result.calls[0].telemetry.prompt_tokens,123);
+  assert.equal(result.calls[0].telemetry.prompt_eval_ms,456);
   assert.equal(calls[0].outputEnvelope,capability==="design"?PERSONAL_DESIGN_DELIVERABLE_ENVELOPE:PERSONAL_PLAN_DELIVERABLE_ENVELOPE);
   assert.match(calls[0].system,/not a selection or execution graph/);assert.ok(calls[0].system.startsWith(require("../control/invocation-compiler.js").PERSONAL_MASTER_PREFIX+"\n"));
   assert.match(calls[0].system,/absence of a not-yet-implemented interface in existing source is not itself missing evidence/);

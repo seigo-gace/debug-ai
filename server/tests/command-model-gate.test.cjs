@@ -19,6 +19,9 @@ test("same Gate credential and private origin, authenticated identity check then
   assert.deepEqual(calls.map(c=>c.url),[candidate.qwen35.origin+"/v1/models",candidate.qwen35.origin+"/v1/chat/completions"]);
   assert.ok(calls.every(c=>c.o.redirect==="error"&&c.o.headers.authorization==="Bearer synthetic-auth-example"));
   assert.equal(JSON.parse(calls[1].o.body).chat_template_kwargs.enable_thinking,false);
+  const {createHash}=require("node:crypto");
+  assert.equal(out.telemetry.request_body_sha256,createHash("sha256").update(calls[1].o.body).digest("hex"));
+  assert.equal(out.telemetry.prefix_hash,createHash("sha256").update(JSON.parse(calls[1].o.body).messages[0].content).digest("hex"));
   assert.equal(ai.endpointForRole("researcher"),existing.granite+"/v1/chat/completions");
 });
 test("wrong identity never dispatches inference",async()=>{

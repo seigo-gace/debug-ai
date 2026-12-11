@@ -203,6 +203,11 @@ function telemetry(value){
   }
   // Preserve measured prefill/decode separately from queue and transport.
   for(const key of ["prompt_eval_ms","decode_ms","cache_hit_tokens","cache_miss_tokens"]){const n=value?.[key];if(typeof n==="number"&&Number.isFinite(n)&&n>=0)out[key]=n;}
+  // Retain only validated digest/cache metadata produced at the model Gate.
+  // A planned prompt is not an observed dispatch. Never synthesize these
+  // values for legacy receipts or for bounded reasoning without a body hash.
+  for(const key of ["request_body_sha256","prefix_hash"]){const v=value?.[key];if(typeof v==="string"&&/^[a-f0-9]{64}$/.test(v))out[key]=v;}
+  if(typeof value?.prompt_cache_requested==="boolean")out.prompt_cache_requested=value.prompt_cache_requested;
   return out;
 }
 function safeCode(error){const code=error?.code;return typeof code==="string"&&/^[A-Z0-9_]{1,100}$/.test(code)?code:"COMMAND_MODEL_CALL_FAILED";}
