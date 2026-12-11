@@ -1383,7 +1383,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     // for bounded repair of a verified, concrete final-review rejection.
     const reviewCorrectionHistory=[];
     let correctionPending=false,correctionIncomplete=false;
-    if(compoundPlanning&&results.every(r=>r.status==="RESULT")){
+    if(general&&results.every(r=>r.status==="RESULT")){
       const finalTasks=graph.filter(t=>t.kind==="review"&&!developmentPlanningReviewTarget(graph,t)),checkTasks=graph.filter(t=>t.kind==="verification");
       const candidateTask=graph.find(t=>t.kind==="candidate"),packet=candidateTask&&load(candidateTask)?.observation?.patch_packet;
       for(let round=0;round<MAX_AUTOMATIC_REFIX_ATTEMPTS&&packet;round++){
