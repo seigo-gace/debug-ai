@@ -621,3 +621,47 @@ test("source reconciliation saves bounded CONTINUE and resumes the same partitio
  const done=await invoke(prompt,{previousProgress:checkpoint});assert.equal(done.status,"COMPLETE");assert.equal(calls,3);
  assert.deepEqual(done.result.evidence_refs,[a.evidence_id]);assert.deepEqual(done.result.rejected_source_refs,[c.evidence_id,b.evidence_id]);assert.match(done.result.answer,/license remains unclear/);
 });
+
+
+test("settled 3088/2400 reconciliation switches to bounded requirement sections and assembles without full-answer regeneration",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture(),{beginResearcherSourceCoverageRepair}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const initial=beginResearcherSourceCoverageRepair(prompt,ids,supported("guide establishes use",[a.evidence_id],[c.evidence_id]));
+ const row=(id,disposition,refs=[],reason="Scoped assessment")=>({item_id:id,disposition,evidence_refs:refs,reason});
+ const parts=[
+  {result:supported("Use finding: "+"a".repeat(1550),[a.evidence_id]),coverage:row("req-0","supported",[a.evidence_id],"Guide supports the use condition")},
+  {result:{...result("License uncertainty: "+"b".repeat(1550)),rejected_source_refs:[b.evidence_id]},coverage:row("req-1","unresolved",[],"License is not established")},
+  {result:result("Cite only admitted primary sources"),coverage:row("req-2","directive",[],"Citation requirement")}
+ ];
+ let calls=0,whole=0;
+ const fn=async p=>{
+  const x=JSON.parse(p.user);calls++;
+  if(x.unaccounted_source)return{status:"COMPLETE",result:{...result("license unclear"),rejected_source_refs:[b.evidence_id],requirement_item_coverage:[row("req-1","unresolved",[],"License unclear")]}};
+  if(x.cumulative_answer){whole++;throw Object.assign(Error("COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE"),{code:"COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE",meta:{field:"researcher.answer",actual:3088,maxLength:2400}});}
+  assert.equal(x.runtime_response_bound_repair,undefined);
+  if(x.section_requirement){
+   const i=Number(x.section_requirement.id.slice(4));
+   assert.deepEqual(p.researchRequirementItemIds,[x.section_requirement.id]);
+   assert.deepEqual(x.completed_section_ids,parts.slice(0,i).map(x=>x.coverage.item_id));
+   assert.equal(x.original_requirement.task,x.section_requirement.text);
+   assert.equal(x.completed_reconciliation,undefined);
+   return{status:"COMPLETE",result:{...parts[i].result,requirement_item_coverage:[parts[i].coverage]}};
+  }
+  assert.equal(x.section_decisions.length,3);assert.equal(JSON.stringify(x.section_decisions).includes("a".repeat(50)),false);
+  return{status:"COMPLETE",result:{...result("Use is supported; the license remains unresolved.",[a.evidence_id]),rejected_source_refs:[c.evidence_id,b.evidence_id],bound_version:"v1",requirement_item_coverage:parts.map(x=>x.coverage)}};
+ };
+ const invoke=baseResearcherContinuationInvoke(fn,ids);
+ const first=await invoke(prompt,{previousProgress:initial});assert.ok(first.progress.research_recovery.source_repair.reconcile);
+ const split=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(first.progress))});assert.equal(split.status,"CONTINUE");assert.equal(whole,1);
+ const firstSection=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(split.progress))});
+ assert.equal(firstSection.progress.research_recovery.section_assembly.sections.length,1);
+ const checkpoint=JSON.parse(JSON.stringify(firstSection.progress)),bad=structuredClone(checkpoint);
+ bad.research_recovery.section_assembly.sections[0].parts[0].result.answer="tampered";
+ await assert.rejects(invoke(prompt,{previousProgress:bad}),/RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID/);
+ let next=firstSection;
+ while(next.status==="CONTINUE"){assert.ok(calls<9);next=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(next.progress))});}
+ assert.equal(next.status,"COMPLETE");assert.equal(whole,1);assert.equal(calls,6);
+ assert.equal(next.result.research_status,"INSUFFICIENT_EVIDENCE");
+ assert.ok(next.result.answer.length>3088);assert.ok(next.result.answer.includes(parts[0].result.answer));assert.ok(next.result.answer.includes(parts[1].result.answer));
+ assert.deepEqual(next.result.evidence_refs,[a.evidence_id]);assert.deepEqual(next.result.rejected_source_refs,[c.evidence_id,b.evidence_id]);
+ assert.equal(next.result.bound_version,"v1");assert.ok(next.result.answer.includes(a.data.source_ref));
+});
