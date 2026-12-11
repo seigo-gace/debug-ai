@@ -76,12 +76,40 @@ function projectGraphState({runId,manifest,authority}){
     if(stage.record.run_id!==runId||ref!==workflowStagePath(runId,stage.record.workflow_data_id)||!["DISPATCHED","RESULT","FAILED"].includes(stage.payload.status))throw Error("RUN_OBSERVATION_GRAPH_STAGE_BINDING_MISMATCH");
     receipts.set(task.task_id,stage.payload);
   }
+  // A corrected graph may supersede its original per-task observations.
+  // Use the existing final stage only when the current cursor names it.
+  // A previous final stage is not authority for a new in-progress recovery.
+  const resultKey=plan.graph_execution==="DEVELOPMENT_V1"?"development_graph_result":"read_only_research_result";
+  const finalRef=manifest.workflow_input_refs?.[resultKey];
+  let final=null;
+  if(finalRef&&manifest.workflow_cursor?.step_id==="FINAL_ANALYSIS"&&manifest.workflow_cursor?.step_result_ref===finalRef){
+    const stage=loadDurableWorkflowStage({authority,recordPath:finalRef,expectedKey:resultKey});
+    if(stage.record.run_id!==runId||stage.payload.run_id!==runId||finalRef!==workflowStagePath(runId,stage.record.workflow_data_id)||!Array.isArray(stage.payload.graph_results))throw Error("RUN_OBSERVATION_GRAPH_FINAL_BINDING_MISMATCH");
+    const rows=new Map(stage.payload.graph_results.map(row=>[row.task_id,row]));
+    if(rows.size!==graph.length||graph.some(t=>!rows.has(t.task_id))||[...rows.values()].some(row=>!["DISPATCHED","RESULT","FAILED","DEPENDENCY_PENDING"].includes(row.status)))throw Error("RUN_OBSERVATION_GRAPH_FINAL_BINDING_MISMATCH");
+    final=stage.payload;
+    for(const [id,row] of rows)receipts.set(id,row);
+  }
   const tasks=graph.map(t=>{
     const receipt=receipts.get(t.task_id),waiting=t.depends_on.filter(id=>receipts.get(id)?.status!=="RESULT");
     return {task_id:t.task_id,kind:t.kind,role:t.role,acceptance_ids:Array.isArray(t.acceptance_ids)?[...t.acceptance_ids]:[],depends_on:[...t.depends_on],waiting_for:waiting,
       status:receipt?.status??(waiting.length?"DEPENDENCY_PENDING":"READY"),...(receipt?.status==="FAILED"&&typeof receipt.code==="string"&&/^[A-Z][A-Z0-9_]{0,79}$/.test(receipt.code)?{failure_code:receipt.code}:{})};
   });
-  return {execution:plan.graph_execution,original_request_digest:input.payload_digest,tasks,
+  // Acceptance IDs come from the admitted plan. Link them to actual work
+  // observations but do not infer semantic acceptance from receipt count.
+  const acceptanceIds=[...new Set(tasks.flatMap(t=>t.acceptance_ids))];
+  const acceptance=acceptanceIds.map(id=>{
+    const assigned=tasks.filter(t=>t.acceptance_ids.includes(id));
+    const failed=assigned.filter(t=>{
+      const row=receipts.get(t.task_id),value=row?.observation?.result??row?.result;
+      return t.status==="FAILED"||(t.kind==="review"&&value?.verdict==="FAIL")||(t.kind==="verification"&&value?.verification?.status==="FINAL_INVALID");
+    }).map(t=>t.task_id);
+    const pending=assigned.filter(t=>t.status!=="RESULT").map(t=>t.task_id);
+    const met=acceptanceIds.length===1&&id==="original_request"&&final?.mission_complete===true&&final?.planning_completion?.complete===true&&final?.patch_applied===false&&!failed.length&&!pending.length;
+    return {acceptance_id:id,task_ids:assigned.map(t=>t.task_id),failed_task_ids:failed,pending_task_ids:pending,status:met?"MET":failed.length?"UNMET":"UNKNOWN"};
+  });
+  return {execution:plan.graph_execution,original_request_digest:input.payload_digest,tasks,acceptance,
+    final_observation:final?{state:final.state,mission_complete:final.mission_complete===true,pending_reconciliation:final.pending_reconciliation===true}:null,
     ready_task_ids:tasks.filter(t=>t.status==="READY").map(t=>t.task_id),
     unresolved_effect_task_ids:tasks.filter(t=>t.status==="DISPATCHED").map(t=>t.task_id),
     failed_task_ids:tasks.filter(t=>t.status==="FAILED").map(t=>t.task_id),

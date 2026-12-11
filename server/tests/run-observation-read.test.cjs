@@ -205,6 +205,18 @@ test("current-run graph projection retains ready work, dependencies, failed and 
  function stage(id,payload,owner=runId){const key="graph_task_"+contentHash(id).slice(0,32),made=makeDurableWorkflowStage({runId:owner,key,payload});records.set(made.path,made.record);refs[key]=made.path;}
  stage("research",{status:"RESULT",observation:{result:{research_status:"INSUFFICIENT_EVIDENCE"}}});stage("candidate",{status:"DISPATCHED"});stage("external",{status:"FAILED",code:"ROLE_OUTPUT_JSON_INVALID"});
  const authority={readDurableRecord:ref=>records.get(ref)},manifest={workflow_input_refs:refs};
- const p=projectGraphState({runId,authority,manifest});assert.deepEqual(p.tasks.map(t=>t.status),["RESULT","DISPATCHED","DEPENDENCY_PENDING","FAILED","READY"]);assert.deepEqual(p.ready_task_ids,["ready"]);assert.deepEqual(p.unresolved_effect_task_ids,["candidate"]);assert.deepEqual(p.failed_task_ids,["external"]);assert.deepEqual(p.tasks[2].waiting_for,["candidate"]);assert.equal(p.acceptance_status,"NOT_EVALUATED_BY_STATE_PROJECTION");
+ const p=projectGraphState({runId,authority,manifest});assert.deepEqual(p.tasks.map(t=>t.status),["RESULT","DISPATCHED","DEPENDENCY_PENDING","FAILED","READY"]);assert.deepEqual(p.ready_task_ids,["ready"]);assert.deepEqual(p.unresolved_effect_task_ids,["candidate"]);assert.deepEqual(p.failed_task_ids,["external"]);assert.deepEqual(p.tasks[2].waiting_for,["candidate"]);assert.equal(p.acceptance_status,"NOT_EVALUATED_BY_STATE_PROJECTION");assert.deepEqual(p.acceptance.map(x=>[x.acceptance_id,x.status]),[["A","UNKNOWN"],["B","UNMET"],["C","UNKNOWN"]]);
  stage("candidate",{status:"RESULT"},"run_other");assert.throws(()=>projectGraphState({runId,authority,manifest}),/RUN_OBSERVATION_GRAPH_STAGE_BINDING_MISMATCH/);
+});
+
+
+test("state projection follows the exact current corrected graph result instead of stale task observations",()=>{
+ const {projectGraphState}=require("../control/run-observation-provider.js");const {makeWorkflowData,contentHash}=require("../../orchestrator/durable-contracts.js");const {workflowInputPath}=require("../control/durable-workflow-input.js");const {makeDurableWorkflowStage}=require("../control/durable-workflow-stage.js");
+ const runId="run_corrected_graph",task={task_id:"review",kind:"review",role:"local_reviewer",depends_on:[],acceptance_ids:["original_request"]};
+ const input=makeWorkflowData({run_id:runId,kind:"INPUT_MANIFEST",payload:{command_plan:{graph_execution:"DEVELOPMENT_V1",candidate:{model_selection:{work_graph:[task]}}}},refs:{purpose:"analysis-resume/v1"}});
+ const inputRef=workflowInputPath(runId,input.workflow_data_id),key="graph_task_"+contentHash(task.task_id).slice(0,32),original=makeDurableWorkflowStage({runId,key,payload:{status:"RESULT",observation:{result:{verdict:"FAIL"}}}});
+ const final=makeDurableWorkflowStage({runId,key:"development_graph_result",payload:{run_id:runId,state:"CANDIDATE_TESTS_AND_REVIEW_OBSERVED",mission_complete:false,patch_applied:false,pending_reconciliation:false,graph_results:[{task_id:"review",status:"RESULT",result:{verdict:"PASS"}}]}});
+ const records=new Map([[inputRef,input],[original.path,original.record],[final.path,final.record]]),authority={readDurableRecord:ref=>records.get(ref)},manifest={workflow_input_refs:{analysis_input:inputRef,[key]:original.path,development_graph_result:final.path},workflow_cursor:{step_id:"FINAL_ANALYSIS",step_result_ref:final.path}};
+ const p=projectGraphState({runId,authority,manifest});assert.equal(p.acceptance[0].status,"UNKNOWN");assert.equal(p.final_observation.mission_complete,false);
+ manifest.workflow_cursor={step_id:"CODE_SCOUT",step_result_ref:null};const q=projectGraphState({runId,authority,manifest});assert.equal(q.final_observation,null);assert.equal(q.acceptance[0].status,"UNMET");
 });

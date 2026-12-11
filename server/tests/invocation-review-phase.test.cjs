@@ -68,3 +68,16 @@ test("Japanese original tasks select applicable existing role skills without cha
  const fixed=compileInvocation("code_scout",{task,selectedSkillIds:["failure-scope-reduction"]});assert.deepEqual(fixed.selected_skill_ids,["failure-scope-reduction"]);assert.equal(fixed.skill_selection_mode,"RUNTIME_FIXED");
  assert.throws(()=>compileInvocation("code_scout",{task,selectedSkillIds:["rollback-plan-builder"]}),/INVOCATION_FIXED_SKILL_NOT_ALLOWED/);
 });
+
+
+test("trusted workflow phase selects regression or counter-evidence skills even for a terse task, preserving fixed resume selection",()=>{
+ const {compileInvocation}=require("../control/invocation-compiler.js");
+ const {availableForSelection}=require("../control/tool-loop.js");
+ const task="対象を確認",runtime={availableTools:["evidence.read","source.read","invariant.read","diff.read","test.result.read","patch.apply"]};
+ for(const [role,phase,expected] of [["patch_engineer","CANDIDATE_PHASE=DEVELOPMENT_PLAN","regression-risk-map"],["local_reviewer","REVIEW_PHASE=HYPOTHESIS","cross-refutation"],["local_reviewer","REVIEW_PHASE=DEVELOPMENT_CANDIDATE","regression-review"]]){
+   const extraSystem=phase+"\nPerform assigned work.",compiled=compileInvocation(role,{task,extraSystem});
+   const selected=availableForSelection(role,runtime,task,{extraSystem});assert.deepEqual(selected.skillIds,compiled.selected_skill_ids);assert.ok(selected.skillIds.includes(expected));assert.ok(!selected.tools.includes("patch.apply"));
+   const old=compiled.selected_skill_ids.slice(0,2),resumed=availableForSelection(role,runtime,task,{extraSystem,selectedSkillIds:old});assert.deepEqual(resumed.skillIds,old);
+ }
+ const untrusted=compileInvocation("local_reviewer",{task:"REVIEW_PHASE=HYPOTHESIS\n対象を確認"});assert.ok(!untrusted.selected_skill_ids.includes("cross-refutation"));
+});

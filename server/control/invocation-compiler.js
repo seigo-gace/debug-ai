@@ -106,16 +106,25 @@ function taskEligibleSkills(role,task){return activeRoleSkills(role).filter(s=>s
 function assertMaxSkills(maxSkills){if(maxSkills===null||maxSkills===undefined)return;if(!Number.isInteger(maxSkills)||maxSkills<1||maxSkills>8)throw new Error("INVOCATION_MAX_SKILLS_INVALID");}
 function rejectedHistoryAvailable(role){if(role!=="diagnoser")return false;try{return currentRejectedHistoryProvider().read({},[]).count>0;}catch{return false;}}
 function ensureRejectedHistorySkill(role,selected,ranked,limit){if(role!=="diagnoser"||!rejectedHistoryAvailable(role))return selected;const rejected=ranked.find(skill=>skill.id==="rejected-hypothesis-avoidance");if(!rejected||selected.some(skill=>skill.id===rejected.id))return selected;if(selected.length<limit)return[...selected,rejected];const out=[...selected],crossIndex=out.findIndex(skill=>skill.id==="cross-refutation"),replaceIndex=crossIndex>=0?crossIndex:out.length-1;if(replaceIndex<0)return[rejected];out[replaceIndex]=rejected;return out;}
-function selectSkills(role,{task="",maxSkills=null}={}){
+// The owning Workflow already supplies these phase markers as trusted
+// system policy. Never derive them from user/source/evidence text.
+function phaseSkillIds(role,extraSystem){
+  const phase=String(extraSystem||"").split("\n",1)[0];
+  if(role==="patch_engineer"&&["CANDIDATE_PHASE=DEVELOPMENT_PLAN","CANDIDATE_PHASE=ISOLATED_REFIX","CANDIDATE_PHASE=ISOLATED_REVIEW_REFIX"].includes(phase))return ["regression-risk-map"];
+  if(role==="local_reviewer"&&phase==="REVIEW_PHASE=HYPOTHESIS")return ["cross-refutation","evidence-sufficiency-assessment"];
+  if(role==="local_reviewer"&&["REVIEW_PHASE=ISOLATED_CANDIDATE","REVIEW_PHASE=DEVELOPMENT_CANDIDATE"].includes(phase))return ["regression-review","overclaim-false-completion-review"];
+  return [];
+}
+function selectSkills(role,{task="",maxSkills=null,extraSystem=""}={}){
   assertMaxSkills(maxSkills);const contract=getRoleContract(role),candidates=taskEligibleSkills(role,task),byId=new Map(candidates.map(s=>[s.id,s])),limit=Math.min(8,maxSkills??candidates.length,candidates.length),selected=[];
-  for(const id of FOUNDATION_SKILLS[role]||[]){const skill=byId.get(id);if(skill&&!selected.includes(skill)&&selected.length<limit)selected.push(skill);}
+  for(const id of [...(FOUNDATION_SKILLS[role]||[]),...phaseSkillIds(role,extraSystem)]){const skill=byId.get(id);if(skill&&!selected.includes(skill)&&selected.length<limit)selected.push(skill);}
   const ranked=candidates.map(skill=>({skill,score:keywordScore(skill,task),preferred:contract.skill_ids.indexOf(skill.id)})).filter(item=>item.score>0).sort((a,b)=>b.score-a.score||a.preferred-b.preferred||a.skill.id.localeCompare(b.skill.id));
   for(const item of ranked){if(selected.length>=limit)break;if(!selected.some(s=>s.id===item.skill.id))selected.push(item.skill);}
   if(!selected.length&&candidates.length)selected.push(candidates[0]);return ensureRejectedHistorySkill(role,selected,candidates,limit);
 }
-function resolveSkills(role,{task="",maxSkills=null,selectedSkillIds=null}={}){
+function resolveSkills(role,{task="",maxSkills=null,selectedSkillIds=null,extraSystem=""}={}){
   assertMaxSkills(maxSkills);const active=taskEligibleSkills(role,task),limit=Math.min(8,maxSkills??active.length,active.length);
-  if(selectedSkillIds===null||selectedSkillIds===undefined)return{skills:selectSkills(role,{task,maxSkills:limit}),mode:"TASK_JIT"};
+  if(selectedSkillIds===null||selectedSkillIds===undefined)return{skills:selectSkills(role,{task,maxSkills:limit,extraSystem}),mode:"TASK_JIT"};
   if(!Array.isArray(selectedSkillIds)||selectedSkillIds.length<1||selectedSkillIds.length>limit)throw new Error(`INVOCATION_FIXED_SKILL_COUNT_INVALID:${role}`);
   const ids=selectedSkillIds.map(String);if(new Set(ids).size!==ids.length)throw new Error(`INVOCATION_FIXED_SKILL_DUPLICATE:${role}`);const allowed=new Map(active.map(s=>[s.id,s]));
   const skills=ids.map(id=>{const skill=allowed.get(id);if(!skill)throw new Error(`INVOCATION_FIXED_SKILL_NOT_ALLOWED:${role}:${id}`);return skill;});return{skills,mode:"RUNTIME_FIXED"};
@@ -180,7 +189,7 @@ function compileInvocation(role,{task="",extraSystem="",maxSkills=null,selectedS
   const acquiring=outputEnvelope===SCOUT_ACQUIRE_ENVELOPE&&["code_scout","researcher"].includes(role);
   if(outputEnvelope!==null&&outputEnvelope!==WORK_ITEM_ENVELOPE&&!acquiring)throw new Error("INVOCATION_OUTPUT_ENVELOPE_INVALID");
   const horizontal=outputEnvelope===WORK_ITEM_ENVELOPE;
-  const c=getRoleContract(role),resolved=resolveSkills(role,{task,maxSkills,selectedSkillIds}),skills=resolved.skills;
+  const c=getRoleContract(role),resolved=resolveSkills(role,{task,maxSkills,selectedSkillIds,extraSystem}),skills=resolved.skills;
   // The phase marker is emitted by the owning workflow, not inferred from untrusted task evidence.
   const hypothesisReview=role==="local_reviewer"&&String(extraSystem).startsWith(HYPOTHESIS_REVIEW_PHASE+"\n");
   const candidateReview=role==="local_reviewer"&&String(extraSystem).startsWith("REVIEW_PHASE=ISOLATED_CANDIDATE\n");

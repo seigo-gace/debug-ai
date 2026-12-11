@@ -12,7 +12,7 @@
  * stale revision and durably commit before returning (including first revision).
  * The storage port is intentionally supplied by the existing Run Authority.
  */
-const {createHash}=require("node:crypto");
+const {contentHash}=require("../../../orchestrator/durable-contracts.js");
 
 const STATUS=Object.freeze({CONTINUE:"CONTINUE",COMPLETE:"COMPLETE",BLOCKED:"BLOCKED"});
 class ContinuationError extends Error{
@@ -22,7 +22,8 @@ function requireString(value,name){
   if(typeof value!=="string"||!value.trim())throw new ContinuationError(name+"_REQUIRED");
   return value;
 }
-function digest(value){return createHash("sha256").update(JSON.stringify(value)).digest("hex");}
+// Canonical object-key order is not a new observation or semantic progress.
+function digest(value){return contentHash(value);}
 function assertResult(value){
   if(!value||typeof value!=="object"||Array.isArray(value)||!Object.values(STATUS).includes(value.status))
     throw new ContinuationError("INVALID_STEP_STATUS");

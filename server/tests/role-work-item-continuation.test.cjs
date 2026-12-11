@@ -660,3 +660,11 @@ test("R2 source-proof correction uses actual rejected output and preserves the o
  const out=await invoke(prompt,{previousProgress:prior});
  assert.equal(calls,2);assert.deepEqual(out,{status:"COMPLETE",result:{...candidate,call_path:partial.call_path}});
 });
+
+
+test("reordered progress object keys do not masquerade as semantic work",async()=>{
+ const s=store();const initial={completed:1,remaining:{path:"a.js",task:"verify"}};
+ const req=base(s,async({step})=>({status:STATUS.CONTINUE,progress:step===1?initial:{remaining:{task:"verify",path:"a.js"},completed:1}}));
+ await continueWorkItem(req);await assert.rejects(continueWorkItem(req),{code:"NO_SEMANTIC_PROGRESS"});
+ const saved=[...s.records.values()][0];assert.equal(saved.steps,1);assert.deepEqual(saved.progress,initial);
+});
