@@ -219,4 +219,11 @@ async function prepareGraphCandidate({generate,prepare,observeRejected,maxCorrec
     }
   }
 }
-module.exports={executeWorkGraph,prepareGraphCandidate};
+// Operational settlement is not mission acceptance. An observed read-only
+// result may be delivered honestly even if evidence is insufficient, but a
+// development or planning deliverable must not settle as DONE while unverified.
+function graphJobStatus({pending,general,verified,planningCompletion}){
+ if(pending||general&&verified!==true||planningCompletion!=null&&planningCompletion.complete!==true)return "BLOCKED";
+ return "DONE";
+}
+module.exports={executeWorkGraph,prepareGraphCandidate,graphJobStatus};

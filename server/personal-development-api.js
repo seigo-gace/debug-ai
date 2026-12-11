@@ -115,9 +115,9 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
       return {schema:"debugai.personal-development/v1",request_id:task.id,state:reviewed?"DIAGNOSIS_REVIEWED":"DIAGNOSIS_UNVERIFIED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:false,execution_finished:true,followup_required:true};
     }
     const capability=task.role===null?planningCapability(task.rawRequest):null;
-    if(capability&&settled&&research?.schema==="debugai.read-only-research/v1"&&research.run_id===found.run_id&&research.planning_capability===capability){
-      const g=research.planning_completion,done=research.mission_complete===true&&research.patch_applied===false&&g?.schema==="debugai.planning-completion/v1"&&g.capability===capability&&g.complete===true;
-      return {schema:"debugai.personal-development/v1",request_id:task.id,state:done?"PLANNING_DELIVERABLE_COMPLETE":"PLANNING_DELIVERABLE_UNVERIFIED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",planning_capability:capability,complete:done,execution_finished:true,followup_required:!done};
+    if(capability&&(settled||found.durable?.job_status==="BLOCKED"&&found.durable?.active_in_process===false)&&research?.schema==="debugai.read-only-research/v1"&&research.run_id===found.run_id&&research.planning_capability===capability){
+      const g=research.planning_completion,done=settled&&research.mission_complete===true&&research.patch_applied===false&&g?.schema==="debugai.planning-completion/v1"&&g.capability===capability&&g.complete===true;
+      return {schema:"debugai.personal-development/v1",request_id:task.id,state:done?"PLANNING_DELIVERABLE_COMPLETE":"PLANNING_DELIVERABLE_UNVERIFIED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",planning_capability:capability,complete:done,execution_finished:settled,followup_required:!done};
     }
     if(settled&&research?.schema==="debugai.read-only-research/v1"&&research.run_id===found.run_id){
       readOnlyOutcome=research.evidence_gap===true||research.source_result_status==="INSUFFICIENT_EVIDENCE"||research.research?.research_status==="INSUFFICIENT_EVIDENCE"||research.local_review?.verdict==="INSUFFICIENT_EVIDENCE"?"READ_ONLY_INSUFFICIENT_EVIDENCE":"READ_ONLY_RESULT_UNVERIFIED";

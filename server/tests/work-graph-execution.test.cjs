@@ -1,6 +1,6 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict");
-const {executeWorkGraph}=require("../control/work-graph-execution.js");
+const {executeWorkGraph,graphJobStatus}=require("../control/work-graph-execution.js");
 const task=(task_id,depends_on=[])=>({task_id,depends_on});
 function fixture(graph,dispatch,records=new Map()){
  return {graph,dispatch,load:async t=>records.get(t.task_id)||null,save:async(t,r)=>{records.set(t.task_id,r);return r;},bindingFor:(t,ds)=>JSON.stringify([t,ds]),concurrency:2};
@@ -380,4 +380,15 @@ test("compound acceptance linkage requires each original declared ID on its actu
  assert.deepEqual(developmentAcceptanceCoverage(graph),{complete:true,missing:[]});
  const broken=graph.map(t=>t.task_id==="design_review"?{...t,acceptance_ids:["OTHER"]}:t.task_id==="test"?{...t,acceptance_ids:["C1","T"]}:t.task_id==="review"?{...t,acceptance_ids:["C1"]}:t);
  const result=developmentAcceptanceCoverage(broken);assert.equal(result.complete,false);assert.deepEqual(result.missing,[{task_id:"design",acceptance_id:"D",required:"review"},{task_id:"build",acceptance_id:"C2",required:"verification"},{task_id:"build",acceptance_id:"C2",required:"review"},{task_id:"test",acceptance_id:"T",required:"review"}]);
+});
+
+test("graph job settlement distinguishes pending, unverified delivery and observed read-only results",()=>{
+ const base={pending:false,general:false,verified:false,planningCompletion:null};
+ assert.equal(graphJobStatus(base),"DONE");
+ assert.equal(graphJobStatus({...base,pending:true}),"BLOCKED");
+ assert.equal(graphJobStatus({...base,general:true}),"BLOCKED");
+ assert.equal(graphJobStatus({...base,general:true,verified:true}),"DONE");
+ assert.equal(graphJobStatus({...base,general:true,verified:true,pending:true}),"BLOCKED");
+ assert.equal(graphJobStatus({...base,planningCompletion:{complete:false}}),"BLOCKED");
+ assert.equal(graphJobStatus({...base,planningCompletion:{complete:true}}),"DONE");
 });

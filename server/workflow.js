@@ -15,7 +15,7 @@ const {normalizeExecutionProfile,executionModelForRole,personalRoleModelForPlan,
 const {createCommandModule,localTaskPacket}=require("./command-module/index.js");
 const {declaredCandidatePaths,planningCapability,supportsPlanningGraph,consultationResearchGraph,validateWorkGraph,developmentPlanningReviewTarget,developmentPlanningReady,assignedAcceptanceRequirements}=require("./command-module/work-graph.js");
 const {carryInvocationPhase}=require("./control/invocation-compiler.js");
-const {executeWorkGraph,prepareGraphCandidate}=require("./control/work-graph-execution.js");
+const {executeWorkGraph,prepareGraphCandidate,graphJobStatus}=require("./control/work-graph-execution.js");
 const {parseAndValidateRoleOutput,createRoleProgressEvaluator,assessReviewerEvidenceCoverage,reviewerReceiptReport}=require("./control/role-output-validator.js");
 const {getRoleRuntimeBudget}=require("./control/role-runtime-budgets.js");
 const {registerEvidenceList,evidenceIds,registrySummary}=require("./control/evidence-registry.js");
@@ -746,7 +746,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           reviewEvidenceIds=personalReviewerModelEvidenceIds(evidence,refs);
         }
         try{
-          const output=parseJson((await callDirectRole(role,{...prompt,system:carryInvocationPhase(role,resumeSystem,prompt.system),selectedSkillIds:resumeSkillIds,skillTask:resumeSkillTask},runId,{signal,reviewEvidenceIds,...(reviewEvidenceIds?.length===1&&prompt.reviewSourceScope===true?{reviewSourceScope:true}:{}),...(reviewEvidenceIds?.length&&prompt.reviewSynthesis===true?{reviewSynthesis:true}:{}),...(role==="researcher"&&!evaluator&&prompt.researchSourceTarget!==undefined?{researchSourceTarget:prompt.researchSourceTarget,...(prompt.researchQuoteLineIndices===undefined?{}:{researchQuoteLineIndices:prompt.researchQuoteLineIndices})}:{}),...(role==="researcher"&&!evaluator&&prompt.workItemStepKind==="synthesis"?{workItemStepKind:"synthesis"}:{}),...(role==="researcher"&&!evaluator&&Array.isArray(prompt.researchRequirementItemIds)&&prompt.researchRequirementItemIds.length?{researchRequirementItemIds:prompt.researchRequirementItemIds}:{}),scoutWorkItem:role==="code_scout"&&scoutRecovery&&!evaluator,scoutPageFinal:role==="code_scout"&&scoutRecovery&&!evaluator&&prompt.scoutPageFinal===true,...(reviewEvidenceIds!==undefined&&(reviewEvidenceIds.length===0||prompt.reviewPositiveAllowed===false)?{reviewPositiveAllowed:false}:{}),...(reviewEvidenceIds!==undefined&&prompt.reviewNegativeAllowed===false?{reviewNegativeAllowed:false}:{})})).content);
+          const output=parseJson((await callDirectRole(role,{...prompt,system:carryInvocationPhase(role,resumeSystem,prompt.system),selectedSkillIds:resumeSkillIds,skillTask:resumeSkillTask??task},runId,{signal,reviewEvidenceIds,...(reviewEvidenceIds?.length===1&&prompt.reviewSourceScope===true?{reviewSourceScope:true}:{}),...(reviewEvidenceIds?.length&&prompt.reviewSynthesis===true?{reviewSynthesis:true}:{}),...(role==="researcher"&&!evaluator&&prompt.researchSourceTarget!==undefined?{researchSourceTarget:prompt.researchSourceTarget,...(prompt.researchQuoteLineIndices===undefined?{}:{researchQuoteLineIndices:prompt.researchQuoteLineIndices})}:{}),...(role==="researcher"&&!evaluator&&prompt.workItemStepKind==="synthesis"?{workItemStepKind:"synthesis"}:{}),...(role==="researcher"&&!evaluator&&Array.isArray(prompt.researchRequirementItemIds)&&prompt.researchRequirementItemIds.length?{researchRequirementItemIds:prompt.researchRequirementItemIds}:{}),scoutWorkItem:role==="code_scout"&&scoutRecovery&&!evaluator,scoutPageFinal:role==="code_scout"&&scoutRecovery&&!evaluator&&prompt.scoutPageFinal===true,...(reviewEvidenceIds!==undefined&&(reviewEvidenceIds.length===0||prompt.reviewPositiveAllowed===false)?{reviewPositiveAllowed:false}:{}),...(reviewEvidenceIds!==undefined&&prompt.reviewNegativeAllowed===false?{reviewNegativeAllowed:false}:{})})).content);
           if(evaluator&&output.status==="CONTINUE")output.progress=evaluator.qualifyProgress({progress:output.progress,previousProgress:ctx.previousProgress});
           if(evaluator&&output.status==="COMPLETE")output.result=evaluator.restoreCompletionMarkers({result:output.result,previousProgress:ctx.previousProgress});
           return output;
@@ -792,7 +792,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         user:attachDiagnosticObservationAnchors(registeredEvidenceUserPayload({task,step,previousProgress,evidence,validatedRecords,structuredTask}),validatedRecords,evidence)
       }),
       invokeDiagnoser:async prompt=>{
-        const out=await callDirectRole("diagnoser",prompt,runId,{signal});
+        const out=await callDirectRole("diagnoser",{...prompt,skillTask:task},runId,{signal});
         return parseJson(out.content);
       },
       validateIntermediate:async({progress})=>{
@@ -1470,7 +1470,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const final=general?{schema:"debugai.development-graph/v1",run_id:runId,state:verified?"CANDIDATE_TESTS_AND_REVIEW_OBSERVED":"DEVELOPMENT_GRAPH_INCOMPLETE",candidate,graph_results:result.graph_results,result_evidence:resultEvidence,acceptance_linkage:acceptanceCoverage,...(reviewCorrectionHistory.length?{review_correction_history:reviewCorrectionHistory}:{}),mission_complete:false,patch_applied:false,pending_reconciliation:pending}: {...result,result_evidence:resultEvidence,pending_reconciliation:pending,...(capability?{planning_capability:capability,planning_deliverable:deliverable,planning_completion:planningCompletion,mission_complete:planningCompletion.complete}:{})};
     const stage=await saveStage(runId,general?"development_graph_result":"read_only_research_result",final,WorkflowStepId.FINAL_ANALYSIS);
     runtimeEvidence?.write(runId,general?"development_graph_result":"read_only_research_result",stage.payload);
-    await setCursor(runId,WorkflowStepId.FINAL_ANALYSIS,pending?StepPhase.BLOCKED:StepPhase.DONE,{stepResultRef:stage.path,jobStatus:pending?"BLOCKED":"DONE"});
+    const jobStatus=graphJobStatus({pending,general,verified,planningCompletion});
+    await setCursor(runId,WorkflowStepId.FINAL_ANALYSIS,jobStatus==="BLOCKED"?StepPhase.BLOCKED:StepPhase.DONE,{stepResultRef:stage.path,jobStatus});
     return stage.payload;
   }
   async function executeAnalysis(prepared){
