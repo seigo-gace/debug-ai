@@ -1341,7 +1341,7 @@ for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false,planning
    assert.equal(model,"deepseek4b");const cap=JSON.parse(p.instruction).capability;
    calls.push(cap);
    const attempt=(planningAttempts.get(cap)||0)+1;planningAttempts.set(cap,attempt);
-   if(attempt>1){assert.equal(cap,planningRed);assert.match(p.context,/PLANNING_REVISION_DATA_ONLY/);assert.match(p.context,/Missing requirement/);}
+   if(attempt>1){assert.equal(cap,planningRed);const feedback=JSON.parse(opts.user).planning_revision_data_only;assert.ok(feedback?.prior_deliverable?.candidate);assert.ok(feedback.independent_reviews.some(r=>r.verdict==="FAIL"&&r.claims.some(c=>c.statement.includes("Missing requirement"))));assert.doesNotMatch(p.context,/PLANNING_REVISION_DATA_ONLY|Missing requirement/);}
    assert.match(p.context,/Original compound request/);
    if(researchRed==="external-field-recovery"&&cap==="design")assert.match(p.context,/Use the authoritative Node export contract as the design basis/);
    const admitted=p.evidence.map(e=>({id:e.evidence_id,record:JSON.parse(e.observation)}));
@@ -1579,7 +1579,7 @@ for(const {unchanged=false,researchRecovery=null,conflict=false} of [{},{unchang
    return {content:JSON.stringify(next)};
   }
   generations++;calls.push("design");
-  if(generations===2){assert.match(p.context,/PLANNING_REVISION_DATA_ONLY/);if(conflict){assert.match(p.context,/consultation_advice_data_only/);assert.match(p.context,/ARBITRATED/);}assert.match(p.context,/Missing explicit verification/);assert.ok(p.evidence.some(e=>JSON.parse(e.observation).payload?.kind==="planning_deliverable_model_output"));}
+  if(generations===2){const feedback=JSON.parse(opts.user).planning_revision_data_only;assert.ok(feedback?.prior_deliverable?.candidate);assert.ok(feedback.independent_reviews.some(r=>r.verdict==="FAIL"&&r.claims.some(c=>c.statement.includes("Missing explicit verification"))));assert.doesNotMatch(p.context,/PLANNING_REVISION_DATA_ONLY|Missing explicit verification/);if(conflict){assert.ok(feedback.consultation_advice_data_only);assert.match(JSON.stringify(feedback.consultation_advice_data_only),/ARBITRATED/);}assert.ok(p.evidence.some(e=>JSON.parse(e.observation).payload?.kind==="planning_deliverable_model_output"));}
   return {content:JSON.stringify({disposition:"PLAN",capability:"design",sections:Object.fromEntries(PLANNING_DELIVERABLE_FIELDS.design.map(k=>[k,"Inventory a.js "+(generations===2&&!unchanged?"with explicit verification and error handling":"initial design")+" "+k])),evidence_refs:p.evidence.filter(e=>JSON.parse(e.observation).payload?.kind!=="planning_deliverable_model_output").map(e=>e.evidence_id),unknowns:[]})};
  },
  callRoleModel:async(role,model,opts)=>{
