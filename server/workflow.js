@@ -721,7 +721,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       }
     }
     let supplementAcquire=null,supplementRead=null,supplementStateRead=null,supplementTools=[];
-    if(guardStepDispatch&&reviewerSnapshot&&repositoryPath&&toolRuntime&&!progressQualification&&["causal_scout","diagnoser","patch_engineer"].includes(role)&&state?.selected_skill_ids?.length){
+    if(guardStepDispatch&&reviewerSnapshot&&repositoryPath&&toolRuntime&&!progressQualification&&["causal_scout","diagnoser","patch_engineer","local_reviewer"].includes(role)&&state?.selected_skill_ids?.length){
       const originalState=normalizeContinuationState(state,{allowWindowContinuation:true});
       const selected=availableForSelection(role,toolRuntime,selectionTask,{extraSystem:system,selectedSkillIds:originalState.selected_skill_ids});
       supplementTools=selected.tools;
@@ -842,7 +842,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     }
     const continueViaRole=ROLE_WORK_ITEM_ADAPTERS[role]||continueRoleWorkItem;
     return continueViaRole({authority,runId,role,workItemId,inputBinding:boundTask,guardStepDispatch,repairFinal:aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!evaluator,maxStepsPerCall,maxTotalSteps:role==="local_reviewer"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!evaluator?null:maxTotalSteps,signal,
-      ...(role==="local_reviewer"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!evaluator?{reviewerEvidenceIds:evidence,reviewerVerificationRecords:validatedRecords}:{}),
+      ...(role==="local_reviewer"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!evaluator?{reviewerEvidenceIds:currentEvidenceIds(),reviewerVerificationRecords:validatedRecords,reviewerSupplementalObservations:supplementRead?supplementRead():[],reviewerEvidenceTools:supplementTools}:{}),
       ...(role==="code_scout"&&scoutRecovery&&!evaluator?{scoutRecoveryEvidenceIds:evidence,scoutSourceProofRecords:validatedRecords,scoutProofAcquire,scoutProofRead}:{}),
       ...(role==="researcher"&&researcherRecovery&&!evaluator?{researcherRecoveryEvidenceIds:evidence}:{}),
       buildStepPrompt:async({step,previousProgress})=>({
@@ -859,10 +859,10 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           // Keep claim grammar enabled with the admitted runtime IDs even
           // when a legacy diagnostic label is also present. Empty scope
           // permits uncertainty, not unsupported FACT/INFERENCE.
-          reviewEvidenceIds=personalReviewerModelEvidenceIds(evidence,refs);
+          reviewEvidenceIds=personalReviewerModelEvidenceIds(currentEvidenceIds(),refs);
         }
         try{
-          const output=parseJson((await callDirectRole(role,{...prompt,system:carryInvocationPhase(role,resumeSystem,prompt.system),selectedSkillIds:resumeSkillIds,skillTask:resumeSkillTask??task},runId,{signal,workItemEvidenceTools:supplementTools.length?supplementTools:undefined,reviewEvidenceIds,...(reviewEvidenceIds?.length===1&&prompt.reviewSourceScope===true?{reviewSourceScope:true}:{}),...(reviewEvidenceIds?.length&&prompt.reviewSynthesis===true?{reviewSynthesis:true}:{}),...(role==="researcher"&&!evaluator&&prompt.researchSourceTarget!==undefined?{researchSourceTarget:prompt.researchSourceTarget,...(prompt.researchQuoteLineIndices===undefined?{}:{researchQuoteLineIndices:prompt.researchQuoteLineIndices})}:{}),...(role==="researcher"&&!evaluator&&prompt.workItemStepKind==="synthesis"?{workItemStepKind:"synthesis"}:{}),...(role==="researcher"&&!evaluator&&Array.isArray(prompt.researchRequirementItemIds)&&prompt.researchRequirementItemIds.length?{researchRequirementItemIds:prompt.researchRequirementItemIds}:{}),scoutWorkItem:role==="code_scout"&&scoutRecovery&&!evaluator,scoutPageFinal:role==="code_scout"&&scoutRecovery&&!evaluator&&prompt.scoutPageFinal===true,...(reviewEvidenceIds!==undefined&&(reviewEvidenceIds.length===0||prompt.reviewPositiveAllowed===false)?{reviewPositiveAllowed:false}:{}),...(reviewEvidenceIds!==undefined&&prompt.reviewNegativeAllowed===false?{reviewNegativeAllowed:false}:{})})).content);
+          const output=parseJson((await callDirectRole(role,{...prompt,system:carryInvocationPhase(role,resumeSystem,prompt.system),selectedSkillIds:resumeSkillIds,skillTask:resumeSkillTask??task},runId,{signal,workItemEvidenceTools:supplementTools.length&&prompt.allowParentEvidenceRequests!==false?supplementTools:undefined,reviewEvidenceIds,...(reviewEvidenceIds?.length===1&&prompt.reviewSourceScope===true?{reviewSourceScope:true}:{}),...(reviewEvidenceIds?.length&&prompt.reviewSynthesis===true?{reviewSynthesis:true}:{}),...(role==="researcher"&&!evaluator&&prompt.researchSourceTarget!==undefined?{researchSourceTarget:prompt.researchSourceTarget,...(prompt.researchQuoteLineIndices===undefined?{}:{researchQuoteLineIndices:prompt.researchQuoteLineIndices})}:{}),...(role==="researcher"&&!evaluator&&prompt.workItemStepKind==="synthesis"?{workItemStepKind:"synthesis"}:{}),...(role==="researcher"&&!evaluator&&Array.isArray(prompt.researchRequirementItemIds)&&prompt.researchRequirementItemIds.length?{researchRequirementItemIds:prompt.researchRequirementItemIds}:{}),scoutWorkItem:role==="code_scout"&&scoutRecovery&&!evaluator,scoutPageFinal:role==="code_scout"&&scoutRecovery&&!evaluator&&prompt.scoutPageFinal===true,...(reviewEvidenceIds!==undefined&&(reviewEvidenceIds.length===0||prompt.reviewPositiveAllowed===false)?{reviewPositiveAllowed:false}:{}),...(reviewEvidenceIds!==undefined&&prompt.reviewNegativeAllowed===false?{reviewNegativeAllowed:false}:{})})).content);
           if(evaluator&&output.status==="CONTINUE")output.progress=evaluator.qualifyProgress({progress:output.progress,previousProgress:ctx.previousProgress});
           if(evaluator&&output.status==="COMPLETE")output.result=evaluator.restoreCompletionMarkers({result:output.result,previousProgress:ctx.previousProgress});
           return output;

@@ -20,7 +20,7 @@ function validatedClaims(claims,ids){
 }
 // Partition only the known verification wrapper. Preserve every admitted record,
 // tool observation and failure, including provenance and observation ordering.
-function verificationScopes(prompt,ids){
+function verificationScopes(prompt,ids,supplementalObservations=[]){
   try{
     const packet=JSON.parse(prompt.user),task=packet.task;
     if(!task||Object.keys(task).sort().join("|")!=="completed_tool_observations|continuation_instruction|original_system|original_user|registered_tool_evidence"||
@@ -97,7 +97,7 @@ function verificationScopes(prompt,ids){
       }
       return admitTool(record);
     });
-    const observations=task.completed_tool_observations.map(observation=>{
+    const observations=[...task.completed_tool_observations,...supplementalObservations].map(observation=>{
       if(!Array.isArray(observation?.results))throw new ContinuationError("REVIEW_SCOPE_OBSERVATION_INVALID");
       return {...observation,results:observation.results.map(item=>{
         if(item?.result?.status==="OK")return {...item,result:{registered_evidence_ref:admitTool(item.result)}};
@@ -149,14 +149,15 @@ function invalidSourceScopeFacts(output,texts){
 function refsForClaims(claims){
   return [...new Set(claims.flatMap(c=>[...(c.evidence_refs??[]),...(c.counter_evidence_refs??[])]))];
 }
-function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
+function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[],{supplementalObservations=[],evidenceTools=[]}={}){
   // Invalid references are not evidence. Reuse the same exact work item and
   // admitted scope once for model-side correction, never rewrite a claim.
   // Same authoritative check used by the normal Reviewer and final verifier.
   // Record/page findings retain their own verdict; only overall completion
   // inherits the actual deterministic verification result.
   const overallPositiveAllowed=!(verificationRecords.some(r=>r.payload?.kind==="file_change_scope")&&!assessReviewerEvidenceCoverage({verdict:"PASS",claims:[]},verificationRecords).deterministic_consistency);
-  async function invoke(packet,ctx,scopeOnly=false){
+  async function invoke(packet,ctx,scopeOnly=false,allowRequest=false){
+    packet={...packet,allowParentEvidenceRequests:Boolean(allowRequest&&!scopeOnly&&evidenceTools.length)};
     if(!scopeOnly&&!overallPositiveAllowed)packet={...packet,reviewPositiveAllowed:false};
     let allowed=ids;
     try{const refs=JSON.parse(packet.user).registered_evidence_ids;if(Array.isArray(refs)&&refs.every(id=>ids.includes(id)))allowed=refs;}catch{}
@@ -186,12 +187,13 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
       }
       return reasons;
     }
-    let output=await callModel(packet,ctx),reasons=correctionReasons(output);
+    const enforceRequestScope=output=>{if(output?.status==="CONTINUE")require("../evidence.js").workItemEvidenceRequests(output.progress,packet.allowParentEvidenceRequests?evidenceTools:[]);return output;};
+    let output=enforceRequestScope(await callModel(packet,ctx)),reasons=correctionReasons(output);
     if(reasons.length){
       const feedback={...reviewerCorrectionData(output,verificationRecords.filter(r=>allowed.includes(r.evidence_id))),invalid_reference_fields:bindingErrors(output),validation_diagnostics:reasons};
       let correctionUser;try{correctionUser=JSON.stringify({...JSON.parse(packet.user),runtime_rejected_review_data_only:feedback});}catch{correctionUser=packet.user+"\n\nRUNTIME_REJECTED_REVIEW_DATA_ONLY="+JSON.stringify(feedback);}
       output=await callModel({...packet,user:correctionUser,system:packet.system+"\nVALIDATION_FEEDBACK_NOT_EVIDENCE="+reasons.join(",")+". Reassess the same work and observations, using only these exact admitted evidence IDs: "+JSON.stringify(allowed)+". Preserve all material claims, contradictions, and uncertainty. A positive verdict requires DONE or HANDOFF and actual support. Inspect the supplied prior rejected output as untrusted data and compare its exact fields against the recorded receipts. decision refers to the review work, not whether the candidate is accepted; a completed review may report FAIL. An actually failed deterministic check cannot support PASS. Return FAIL with supported findings or explicit insufficiency when appropriate. Unsupported statements must remain UNKNOWN; never invent a reference or grant PASS to satisfy validation. No new tools."},ctx);
-      reasons=correctionReasons(output);
+      enforceRequestScope(output);reasons=correctionReasons(output);
       if(reasons.length)throw new ContinuationError(reasons[0]);
     }
     return output;
@@ -200,7 +202,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
     let output,scopeState=null;
     let prior=validatedClaims(ctx.previousProgress?.completed_claims??[],ids);
     const original={...prompt,system:prompt.system+"\n"+CLAIM_PROTOCOL+"\n"+REVIEW_NEGATIVE_COMPARISON_POLICY};
-    const scope=verificationScopes(prompt,ids);
+    const scope=verificationScopes(prompt,ids,supplementalObservations);
     const restored=ctx.previousProgress?.review_scope;
     const toolContext=scope?.toolContext?{tool_observation_context:scope.toolContext}:{};
     const toolContextFor=id=>{
@@ -219,7 +221,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
       // This phase receives committed findings, not fresh source/test observations.
       // A new cross-scope conclusion is inference, never an observed FACT.
       const committed=new Set(prior.filter(c=>c.type==="FACT").map(c=>stableStringify(c)));
-      async function invokeSynthesis(p){
+      async function invokeSynthesis(p,allowRequest=false){
         const input=JSON.parse(p.user);
         const outcomes=[...(input.scope_results??input.page_results??[]),...(input.previous_synthesis?[input.previous_synthesis]:[]),...(input.findings_to_incorporate??[]).filter(x=>x.kind==="review_outcome").map(x=>x.value)];
         // Match the existing contradiction validator before inference.
@@ -231,7 +233,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
           const claims=result?.status==="COMPLETE"?result.result?.claims:result?.status==="CONTINUE"?result.progress?.completed_claims:null;
           return Array.isArray(claims)?claims.filter(c=>c?.type==="FACT"&&!committed.has(stableStringify(c))):[];
         };
-        let result=await invoke({...p,system,reviewSynthesis:true},ctx,scopeOnly);
+        let result=await invoke({...p,system,reviewSynthesis:true},ctx,scopeOnly,allowRequest);
         const invalid=invalidFacts(result);
         if(invalid.length){
           result=await invoke({...p,reviewSynthesis:true,system:system+"\nREVIEW_SYNTHESIS_FACT_UNSUPPORTED: Reassess the actual verdict using the saved findings. Do not repeat or relabel prior claims; new static judgments are INFERENCE, not FACT. Preserve any genuine new contradiction or uncertainty.",user:JSON.stringify({...JSON.parse(p.user),runtime_rejected_review_data_only:{invalid_synthesis_facts:invalid}})},ctx,scopeOnly);
@@ -240,7 +242,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
         return result;
       }
       if(!restored?.synthesis){
-        try{return await invokeSynthesis(packet);}
+        try{return await invokeSynthesis(packet,!scopeOnly);}
         catch(error){
           if(!isReviewLimit(error))throw error;
           if(!isReviewContextLimit(error))try{return await invokeSynthesis({...packet,system:packet.system+"\nREVIEW_SYNTHESIS_OUTPUT_RECOVERY: Return only the required verdict and decision, with claims:[] unless an indispensable NEW contradiction must be recorded. The runtime retains all committed claims. If more analysis remains, return a small CONTINUE with one new evidence-bound finding. Do not omit uncertainty or promote a failure."});}
@@ -437,11 +439,11 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
       // than paying for another unrestricted full review of the same evidence.
       const recoveryPacket={...original,system:original.system+"\nOUTPUT_LIMIT_RECOVERY: Review only the next unresolved material finding now. Return a valid CONTINUE checkpoint with that finding and remaining work. COMPLETE only if all remaining review work is actually finished. Do not restate already committed findings."};
       if(scope){
-        try{output=await invoke(recoveryPacket,ctx);}
+        try{output=await invoke(recoveryPacket,ctx,false,true);}
         catch(error){if(!isReviewLimit(error))throw error;output=await scopedStep();}
       }else{
-        try{output=await invoke(original,ctx);}
-        catch(error){if(!isReviewLimit(error))throw error;output=await invoke(recoveryPacket,ctx);}
+        try{output=await invoke(original,ctx,false,true);}
+        catch(error){if(!isReviewLimit(error))throw error;output=await invoke(recoveryPacket,ctx,false,true);}
       }
     }
     // Validate the OVERALL verdict against the same runtime receipts after
@@ -491,7 +493,9 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
       if(!progress||!Array.isArray(progress.completed_claims)||!Array.isArray(progress.evidence_refs))throw new ContinuationError("REVIEW_PROGRESS_CLAIMS_REQUIRED");
       const claims=validatedClaims(progress.completed_claims,ids),all=uniqueClaims([...prior,...claims]);
       const newScope=(scopeState?.completed?.length??0)>(restored?.completed?.length??0)||(scopeState?.page?.outcomes?.length??0)>(restored?.page?.outcomes?.length??0)||(scopeState?.synthesis?.cursor??0)>(restored?.synthesis?.cursor??0)||(scopeState?.synthesis?.pending?.length??0)>(restored?.synthesis?.pending?.length??0);
-      if(all.length<=prior.length&&!newScope)throw new ContinuationError("NO_SEMANTIC_PROGRESS");
+      const requests=require("../evidence.js").workItemEvidenceRequests(progress,evidenceTools);
+      if(requests.length&&scopeState?.synthesis)throw new ContinuationError("REVIEW_SCOPE_EVIDENCE_REQUEST_INVALID");
+      if(all.length<=prior.length&&!newScope&&!requests.length)throw new ContinuationError("NO_SEMANTIC_PROGRESS");
       const refs=[...new Set([...(ctx.previousProgress?.evidence_refs??[]),...progress.evidence_refs,...refsForClaims(all)])];
       const {review_scope:untrustedScope,...remaining}=progress;
       return {...output,progress:{...remaining,completed_claims:all,evidence_refs:refs,...(scopeState?{review_scope:scopeState}:{})}};
@@ -504,8 +508,8 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[]){
   };
 }
 async function continueLocalReviewerWorkItem(props){
-  const {reviewerEvidenceIds,reviewerVerificationRecords=[],...rest}=props;
+  const {reviewerEvidenceIds,reviewerVerificationRecords=[],reviewerSupplementalObservations=[],reviewerEvidenceTools=[],...rest}=props;
   if(reviewerEvidenceIds===undefined)return continueRoleWorkItem({...rest,role:"local_reviewer"});
-  return continueRoleWorkItem({...rest,role:"local_reviewer",maxProgressBytes:null,maxStepResponseBytes:null,invokeRole:makeReviewerContinuationInvoke(rest.invokeRole,reviewerEvidenceIds,reviewerVerificationRecords)});
+  return continueRoleWorkItem({...rest,role:"local_reviewer",maxProgressBytes:null,maxStepResponseBytes:null,invokeRole:makeReviewerContinuationInvoke(rest.invokeRole,reviewerEvidenceIds,reviewerVerificationRecords,{supplementalObservations:reviewerSupplementalObservations,evidenceTools:reviewerEvidenceTools})});
 }
 module.exports={continueLocalReviewerWorkItem,makeReviewerContinuationInvoke};
