@@ -13,13 +13,20 @@ Current #41 / PR115へCursor HEAD 298118fd46b5d375e1aa3c3f191947835890810cを非
 Masterの今回の明示許可: Cursor主担当は利用可能なClaude Opus 5.5（High、既存契約範囲）、Composerをサブエージェントとして必ず実利用する。Composerをどの作業・何人・何回・どのタイミングで使用するかはCursor主担当の判断に全面委任する。固定分担・固定チェーン・別Provider・新規費用・自動PRレビューなし。Lord製品の物理モデル構成は変更しない。
 このブランチは監修の参照資料＋PR115の確認済み実コードからの隔離作業用。PR115/他CHATとの同一ファイル・Host/モデル競合を避ける。Cursorはserver-core README→LOAD_SCOPE→Manifest→Rule #16→Currentを適用し、通常のeditor/shell/testを使用する。CHAT専用#17/Notion/CHAT Host経路を必須にしない。既存Repoの中のowned branch/linked worktreeのみ。新規top-level sibling禁止、実path/common-dir/branch確認。PR115への非強制統合は所有者と最新HEADを照合した上で監修側に引き渡す。既存の安全性拒否・保護・Secret・権限・費用・本番承認を迂回しない。既存認証値は出力/commitしない。
 
-## 現行差分監査（f7af06fの監査＋d05bf90の再照合。製品Source基準43704ee、文書差分のみ）
+## 現行差分監査（f7af06f/d05bf90/30257dbの監査。製品Source基準43704ee、文書差分のみ）
 - C1/C2：work-graph.js L14–22/L160–228の型・依存・循環・調査集約を再利用。複合要求の個別受入ID、scope/実tokenを含む集約、Compiler L73–94の明示kind/phaseに基づくSkill選択の差分をR1/R2/R4/E12/E13で確認。
 - A1/C2：execution-manifest.js L82–123の既存参照とrun-observation-context.js L78–82のmaster/Skill観測を再利用。実送信の構成bindingをE08/E14で照合。
 - C3/C4：work-graph-execution.js L100–182の並列・復元を保持。workflow.js L1439–1464の未達結果/DONE境界と回復可能taskへの接続をE07/E08/E12/E14で是正。結果観測と成果依存の充足を区別。既存独立reviewを維持。
 - A2/E3/F2：能力資格→認可済み実入口→配備前受入→正式反映→最終readbackの成果依存。原22試験は変更しない。
 - B2/C3/C4/E3：personal-development-api.js L69–125、workflow.js L1457–1461/L1878、completion-gate.js L3–97、MCP server.mjs L209。診断/調査/候補の成果とmission completionが別。一般graphは候補観測・mission_complete=false、既存自動patch継続はHYPOTHESIS_APPROVED経路。適用要求に同一候補が到達する既存承認・適用・再試験・最終gateの経路を確認し不足を修正。固定3task候補deliveryは再計画後の契約との整合を検証。既存互換と認可は保持。
 - E03：scripts/real-debug-corpus.json v2026-12-05.1の旧L4/L5実課題、保存候補・原因oracle・独立holdout・旧未達記録をW2/E1/E2へ保持。旧6役全体をLordの7能力と等置しない。
+
+### AI制御層・KBの追加Source照合
+- C1/C2/C3：recovered-assets.js L10–37はABR8/KAGRRA/KAGURA/Claude/旧DebugAIの既存再利用分類を持つ。control-plane-gap-audit.js L55–120はTool一覧/Procedure/決定的Core probeから静的不足を検出。実入出力・実dispatch・role/Skill/permission・復帰の実適用までは証明しない。既存監査と実試験を接続し、分類の旧判定を現行契約で再評価。
+- C2/D3/D1：tool-loop.js L34/L1000–1025はSkill/role/runtime交差、最大3要求/round・順次実行、fingerprint/永続再利用・result integrity・progress。独立した定型読取の安全な集約/並列余地を既存Runtimeで検証し、実token/時間/品質で採用。command-model-gate.js L428–432/L498の実wire設定、Compiler L80–94/L134–167、run-observation-context.js、context-compression.jsの既存投影・復帰を保持。
+- A1/C2/D3：invariant-authority-provider.js L19–36、rejected-history-provider.js L14–35、debug-governance-core.jsの再現/原因/生成テスト資格を再利用。原要求・反証・未達を親子Workに結合、記録の数を進捗としない。
+- D3/C2/E2：read-only-tool-runtime-base.js L455–474のknowledge.searchはTGserver.searchへ接続、tgserver.js L191–208は既存project検索/登録。workflow.js L1696–1723は旧診断でINTERNAL_KBと公式原本を別登録。現行Graph/直接役にも既存必要時検索を使い、検索結果の実出所・版/条件/元digest・検証水準を選別する。evidence-registry.js L18–33のID/hashはsource_type/payloadが対象、source_ref自体はhash材料外。既存IDを保持し、元出所をpayload/既存bindingで照合する不足を確認・是正。hash/登録だけで意味的信頼を与えない。
+- 旧学習KB：teaching-kb-store.js L109–186/L303–355/L403、runtimeRoot/teaching-kb/candidates・既存TGserver。assertRecordIntegrity/hasBoundTrainingEvidence、登録ACCEPTED_UNVERIFIEDと実読戻しの区別。teaching-distill-adapter.jsは固定合成課題・独立Sandbox証拠と学習実行権限なしを保持。AI Core PR12 training_kb_authority.py/training_kb_transport.pyは学習専用認可付きowner境界、通常知識検索と混同しない。既存holdout/評価解答を生成側へ渡さない。teaching-coordinator.js L681–684はPERSONAL_DEVELOPMENT localOnlyでLOCAL_REPLAN_AVAILABLE。これを維持し学習/teacherを再開しない。実KB件数・現地path・検索品質は現時点UNKNOWN。
 
 ## 直近の実行結果（過去基準の監修回収）
 - Current #41: https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7572817716 、 https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7573070640 、 https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7573155201 。最新PRのHEAD、6コミット/10変更ファイル（196c078→f6780c2、behind0）をGitHubで確認。
