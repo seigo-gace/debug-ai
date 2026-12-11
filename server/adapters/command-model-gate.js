@@ -219,6 +219,7 @@ function selectWorkItemResponseFormat(options){
  if(options.scoutWorkItem===true)return scoutWorkItemResponseFormat(options.scoutPageFinal===true);
  if(options.reviewEvidenceIds!==undefined)return reviewerWorkItemResponseFormat(options.reviewEvidenceIds,options.reviewPositiveAllowed!==false,options.reviewNegativeAllowed!==false,(options.reviewSourceScope===true||options.reviewSynthesis===true));
  if(workItemEnvelopeRequiresRequirementCoverage(options))return researcherRecoveryWorkItemResponseFormat(options.researchRequirementItemIds);
+ if(options.workItemEvidenceTools!==undefined)return workItemResponseFormat({progress:{type:"object",properties:{missing_evidence_requests:{type:"array",minItems:1,maxItems:3,items:{type:"object",properties:{tool:{type:"string",enum:options.workItemEvidenceTools},arguments:{type:"object",additionalProperties:true},reason:{type:"string",minLength:1,maxLength:300}},required:["tool","arguments","reason"],additionalProperties:false}}},additionalProperties:true}});
  return workItemResponseFormat();
 }
 function reviewerResultVariants(positiveAllowed=true,evidenceIds=null,additionalProperties=false,negativeAllowed=true,sourceScope=false){
@@ -344,7 +345,7 @@ async function boundedJson(response,limit){
   }
   try{return JSON.parse(raw);}catch{reject("COMMAND_GATE_RESPONSE_JSON_INVALID");}
 }
-function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dataClass,thinkingOverride,outputEnvelope,reviewPositiveAllowed,reviewNegativeAllowed,reviewEvidenceIds,reviewCitationTarget,scoutWorkItem,scoutPageFinal,reviewSourceScope,reviewSynthesis,researchAcquisition,researchSourceTarget,researchQuoteLineIndices,researchRequirementItemIds,workItemRole,workItemStepKind,promptCache}={},externalQualification){
+function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dataClass,thinkingOverride,outputEnvelope,reviewPositiveAllowed,reviewNegativeAllowed,reviewEvidenceIds,reviewCitationTarget,scoutWorkItem,scoutPageFinal,reviewSourceScope,reviewSynthesis,researchAcquisition,researchSourceTarget,researchQuoteLineIndices,researchRequirementItemIds,workItemRole,workItemStepKind,workItemEvidenceTools,promptCache}={},externalQualification){
   if(!spec)reject("COMMAND_MODEL_NOT_CONFIGURED");
   if(promptCache!==undefined&&(!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||typeof promptCache!=="boolean"))reject("COMMAND_PROMPT_CACHE_INVALID");
   let advisoryCase=false;
@@ -354,6 +355,7 @@ function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dat
   if(researchQuoteLineIndices!==undefined&&(researchSourceTarget===undefined||!Array.isArray(researchQuoteLineIndices)||researchQuoteLineIndices.some(n=>!Number.isSafeInteger(n)||n<1)||new Set(researchQuoteLineIndices).size!==researchQuoteLineIndices.length))reject("COMMAND_GATE_RESEARCH_QUOTE_LINES_INVALID");
   if(researchRequirementItemIds!==undefined&&(!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||outputEnvelope!==WORK_ITEM_ENVELOPE||scoutWorkItem!==undefined||reviewEvidenceIds!==undefined||workItemRole!=="researcher"))reject("COMMAND_GATE_RESEARCH_REQUIREMENT_ITEM_IDS_INVALID");
   if(researchRequirementItemIds!==undefined)normalizeRequirementItemIds(researchRequirementItemIds);
+  if(workItemEvidenceTools!==undefined&&(!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||outputEnvelope!==WORK_ITEM_ENVELOPE||!["causal_scout","diagnoser","patch_engineer"].includes(workItemRole)||scoutWorkItem!==undefined||reviewEvidenceIds!==undefined||researchSourceTarget!==undefined||researchRequirementItemIds!==undefined||workItemStepKind!==undefined||!Array.isArray(workItemEvidenceTools)||!workItemEvidenceTools.length||new Set(workItemEvidenceTools).size!==workItemEvidenceTools.length||workItemEvidenceTools.some(t=>typeof t!=="string"||!require("../control/role-contracts.js").getRoleContract(workItemRole).allowed_tools.includes(t))))reject("COMMAND_GATE_WORK_ITEM_EVIDENCE_TOOLS_INVALID");
   if(workItemStepKind!==undefined&&(workItemStepKind!=="synthesis"||outputEnvelope!==WORK_ITEM_ENVELOPE))reject("COMMAND_GATE_WORK_ITEM_STEP_KIND_INVALID");
   if(researchAcquisition!==undefined&&(researchAcquisition!==true||!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||outputEnvelope!==SCOUT_ACQUIRE_ENVELOPE))reject("COMMAND_GATE_RESEARCH_ACQUISITION_INVALID");
   if(scoutWorkItem!==undefined&&(scoutWorkItem!==true||!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||outputEnvelope!==WORK_ITEM_ENVELOPE||reviewEvidenceIds!==undefined))reject("COMMAND_GATE_SCOUT_WORK_ITEM_INVALID");
