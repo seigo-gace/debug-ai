@@ -732,7 +732,9 @@ test("general development graph creates a real isolated candidate and invokes ve
   if(!failure){try{await Promise.race([readStarted,new Promise((_,reject)=>{const timer=setTimeout(()=>reject(Error("READ_NOT_STARTED")),5000);timer.unref();})]);const initial=authority.loadDurable(accepted.run_id);fieldReceipt=await w.resumeAnalysis({runId:accepted.run_id,field_directive:{directive_id:"build_choice",expected_generation:initial.state.generation,task_id:"build",instruction:"Use the existing CommonJS convention."}},{fieldDirectiveSource:"PERSONAL_LOOPBACK"});assert.equal(fieldReceipt.state,"ACCEPTED_PENDING");}finally{releaseRead();}}
   for(let i=0;i<400;i++){const st=w.status(accepted.run_id);if(["DONE","BLOCKED"].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
   const st=w.status(accepted.run_id);
-  assert.equal(st.durable.job_status,"DONE",JSON.stringify(st.durable));
+  assert.equal(st.durable.job_status,failure?"BLOCKED":"DONE",JSON.stringify(st.durable));
+  assert.equal(st.durable.workflow_cursor.step_phase,failure?"BLOCKED":"DONE");
+  assert.equal(st.development_graph.pending_reconciliation,false);
   assert.equal(st.chat_execution.execution_stage,"DEVELOPMENT_GRAPH");assert.equal(st.development_graph.state,failure?"DEVELOPMENT_GRAPH_INCOMPLETE":"CANDIDATE_TESTS_AND_REVIEW_OBSERVED",JSON.stringify(st.development_graph));
   assert.equal(st.development_graph.mission_complete,false);assert.equal(st.development_graph.patch_applied,false);
   assert.equal(st.development_graph.graph_results.find(x=>x.task_id==="verify").result.verification.status,failure?"FINAL_INVALID":"FINAL_VALID");
