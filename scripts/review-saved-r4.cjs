@@ -100,7 +100,17 @@ async function main(){
  }else {assert.equal(previousReportSha,undefined);assert.equal(previousProgress,undefined);assert.equal(previousProgressSha,undefined);}
  fs.writeFileSync(path.join(out,"measurement-input.json"),JSON.stringify(info)+"\n",{flag:"wx",mode:0o600});
  let calls=0;const started=Date.now();
- const invoke=makeResearcherContinuationInvoke(async prompt=>{calls++;const t=Date.now(),result=await getRoleModule("researcher").execution.invokeDirect({aiCore,...route,...prompt});fs.appendFileSync(path.join(out,"measurement-calls.jsonl"),JSON.stringify({call:calls,duration_ms:Date.now()-t,user_sha256:crypto.createHash("sha256").update(String(prompt.user)).digest("hex"),content:result.content})+"\n",{mode:0o600});return JSON.parse(result.content);},ids);
+ const invoke=makeResearcherContinuationInvoke(async prompt=>{
+  calls++;const t=Date.now(),binding={call:calls,user_sha256:crypto.createHash("sha256").update(String(prompt.user)).digest("hex"),model:executionModel};
+  try{
+   const result=await getRoleModule("researcher").execution.invokeDirect({aiCore,...route,...prompt});
+   fs.appendFileSync(path.join(out,"measurement-calls.jsonl"),JSON.stringify({...binding,duration_ms:Date.now()-t,content:result.content})+"\n",{mode:0o600});
+   return JSON.parse(result.content);
+  }catch(error){
+   fs.appendFileSync(path.join(out,"measurement-failures.jsonl"),JSON.stringify({...binding,duration_ms:Date.now()-t,...safeMeasurementError(error)})+"\n",{mode:0o600});
+   throw error;
+  }
+ },ids);
  let result;do{
   result=await invoke(prompt,{previousProgress:progress});progress=result.progress||progress;
   const dest=path.join(out,"measurement-progress.json"),temp=dest+".tmp";
@@ -110,6 +120,17 @@ async function main(){
  fs.writeFileSync(path.join(out,"measurement-result.json"),JSON.stringify(report)+"\n",{flag:"wx",mode:0o600});
  process.stdout.write(JSON.stringify({status:result.status,calls,duration_ms:report.duration_ms,research_status:result.result?.research_status||null,evidence_refs:result.result?.evidence_refs||[],source_reacquisition_count:0})+"\n");
 }
-if(require.main===module)main().catch(e=>{process.stderr.write(JSON.stringify({code:String(e.code||e.message||"FAILED").split(":")[0],http_status:e.meta?.status??null,upstream_reported_code:e.meta?.upstream_reported_code??null,token_budget:e.meta?.upstream_token_budget??null})+"\n");process.exitCode=1;});
+function safeMeasurementError(e){
+ const code=String(e?.code||e?.message||"FAILED").split(":")[0],m=e?.meta||{};
+ const safeCode=x=>typeof x==="string"&&/^[A-Z0-9_]{1,100}$/.test(x)?x:null;
+ const count=x=>Number.isSafeInteger(x)&&x>=0?x:null;
+ const result={code:safeCode(code)||"FAILED",http_status:count(m.status),upstream_reported_code:safeCode(m.upstream_reported_code),token_budget:count(m.upstream_token_budget)};
+ if(code==="COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE"){
+  if(typeof m.field==="string"&&/^(?:researcher|requirement_item_coverage|progress|blocked|envelope)(?:\.[a-z_]+(?:\[\])?)*$/.test(m.field))result.field=m.field;
+  for(const k of ["actual","maxLength","maxItems"])if(count(m[k])!==null)result[k]=m[k];
+ }
+ return result;
+}
+if(require.main===module)main().catch(e=>{process.stderr.write(JSON.stringify(safeMeasurementError(e))+"\n");process.exitCode=1;});
 
-module.exports={assertSavedPrefixRecovery};
+module.exports={assertSavedPrefixRecovery,safeMeasurementError};

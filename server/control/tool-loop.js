@@ -173,10 +173,10 @@ function scoutClaimSourceIssues(value,observations,registered=[]){
     if(r?.payload?.kind!=="initial_source")continue;
     assertEvidenceRecord(r);
     const v=r.payload.value;
-    if(typeof v?.path==="string"&&typeof v.content==="string")sources.push({id:r.evidence_id,path:v.path,content:v.content});
+    if(typeof v?.path==="string"&&typeof v.content==="string")sources.push({id:r.evidence_id,path:v.path,content:v.content,sha256:v.sha256});
   }
   for(const r of scoutSourceObservations(observations)){
-    if(r.tool==="source.read"&&typeof r.data?.content==="string")sources.push({id:r.evidence_id,path:r.data.path,content:visibleSourceData(r.data).content});
+    if(r.tool==="source.read"&&typeof r.data?.content==="string")sources.push({id:r.evidence_id,path:r.data.path,content:visibleSourceData(r.data).content,sha256:r.data.sha256});
   }
   const paths=[...new Set(sources.map(r=>r.path))],issues=[];
   const tokens=s=>new Set(String(s).match(/[A-Za-z_$][\w$]*/g)||[]);
@@ -185,6 +185,12 @@ function scoutClaimSourceIssues(value,observations,registered=[]){
     if(!["FACT","INFERENCE"].includes(c?.type)||typeof c.statement!=="string")continue;
     const refs=new Set(c.evidence_refs||[]),cited=sourceTokens.filter(s=>refs.has(s.id));
     const named=paths.filter(p=>c.statement.includes(p));
+    // A claim cannot join incompatible versions of the same file.
+    // Matching revision is necessary, never proof of a semantic call edge.
+    for(const path of new Set(cited.map(s=>s.path))){
+      const versions=new Set(cited.filter(s=>s.path===path&&/^[a-f0-9]{64}$/.test(s.sha256||"")).map(s=>s.sha256));
+      if(versions.size>1)issues.push({reason:"CLAIM_SOURCE_REVISION_CONFLICT",claim_index:index,path});
+    }
     // A camelCase identifier unique to one acquired file is a locator,
     // not proof of behavior. This also catches claims without a file name.
     const uniqueSymbols=[...tokens(c.statement)].filter(k=>/[a-z][A-Z]/.test(k)).flatMap(k=>{

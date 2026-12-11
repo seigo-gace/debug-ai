@@ -332,7 +332,19 @@ function makeResearcherContinuationInvoke(callModel,ids){
     };
     const bindingRepairFeedback=errors=>" VALIDATION_FEEDBACK_NOT_EVIDENCE=ROLE_CLAIM_BINDING_INVALID:researcher. Correct only the evidence bindings using the exact registered evidence IDs "+JSON.stringify(ids)+". Preserve every material finding, version, contradiction and uncertainty; a statement without an admitted ID must be stated as uncertainty, never given a fabricated ID. No new sources.";
     const invoke=async(data,policy,target,requirement=scope.requirement,{ledgerCall=false,synthesis=false}={})=>{
-      const response=await invokeInner(data,policy,target,requirement,{ledgerCall,synthesis});
+      let response;
+      try{response=await invokeInner(data,policy,target,requirement,{ledgerCall,synthesis});}
+      catch(error){
+        const m=error?.meta||{},field=m.field,limit=Number.isSafeInteger(m.maxLength)?m.maxLength:m.maxItems;
+        // Only a settled response-bound rejection with a concrete numeric
+        // violation permits one corrective call. Unknown effects never retry.
+        if(error?.code!=="COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE"||
+           typeof field!=="string"||!/^(?:researcher|requirement_item_coverage|progress|blocked)(?:\.[a-z_]+(?:\[\])?)*$/.test(field)||
+           !Number.isSafeInteger(limit)||limit<1||!Number.isSafeInteger(m.actual)||m.actual<=limit)throw error;
+        const diagnostic={field,actual:m.actual,...(Number.isSafeInteger(m.maxLength)?{maxLength:limit}:{maxItems:limit})};
+        response=await invokeInner({...data,runtime_response_bound_repair:diagnostic},
+          policy+" RESPONSE_BOUND_REPAIR: Return a new bounded result for this exact step. Do not repeat cumulative findings or quotes. Preserve every material requirement and evidence reference through the existing ledger; if more findings remain, use CONTINUE with a new bounded completed_result. Do not truncate evidence, invent support or claim whole-task success.",target,requirement,{ledgerCall,synthesis});
+      }
       const raw=roleResultSlot(response);
       if(raw===undefined)return response;
       try{

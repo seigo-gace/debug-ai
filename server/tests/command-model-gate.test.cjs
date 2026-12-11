@@ -604,3 +604,20 @@ test("bound manifest accounting occurs before the actual model POST and after me
  assert.deepEqual(events,[{kind:"MODEL_REQUEST"},"POST",{kind:"MODEL_USAGE",total_tokens:15}]);
  events.length=0;await assert.rejects(()=>ai.callCommandModel("qwen35",{...opts(),dispatchBudget:async()=>{throw Object.assign(Error("RUN_BUDGET_DISPATCH_EXHAUSTED"),{code:"RUN_BUDGET_DISPATCH_EXHAUSTED"});}}),e=>e.code==="RUN_BUDGET_DISPATCH_EXHAUSTED");assert.deepEqual(events,[]);
 });
+
+test("Researcher source quote schema cannot exceed receiver quote count limit",()=>{
+ const {researcherSourceWorkItemResponseFormat,WORK_ITEM_RESPONSE_BOUNDS}=require("../adapters/command-model-gate.js");
+ const id="TRE_"+"a".repeat(24),indices=Array.from({length:20},(_,i)=>i+1);
+ const format=researcherSourceWorkItemResponseFormat(id,indices);
+ const result=format.schema.oneOf.find(v=>v.properties.result).properties.result.anyOf[0];
+ assert.equal(result.properties.source_quote_lines.maxItems,WORK_ITEM_RESPONSE_BOUNDS.researcher_contradictions);
+ assert.equal(result.properties.source_quote_lines.items.enum.length,20);
+});
+test("R4 failure receipt exposes only allowlisted bounds, never model text",()=>{
+ const {safeMeasurementError}=require("../../scripts/review-saved-r4.cjs");
+ const error={code:"COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE",meta:{field:"researcher.answer",actual:2401,maxLength:2400,raw:"SECRET",response:"PRIVATE"}};
+ const result=safeMeasurementError(error);
+ assert.equal(result.field,"researcher.answer");assert.equal(result.actual,2401);assert.equal(result.maxLength,2400);
+ assert.doesNotMatch(JSON.stringify(result),/SECRET|PRIVATE/);
+ assert.equal(safeMeasurementError({...error,meta:{...error.meta,field:"secret token"}}).field,undefined);
+});

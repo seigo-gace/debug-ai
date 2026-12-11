@@ -571,3 +571,26 @@ test("saved R4 completed prefix accepts only the old ledger shape and exact last
  assert.throws(()=>assertSavedPrefixRecovery(prior,{progress:{...saved.progress,research_recovery:{...legacy,requirement_ledger:{items:["different"]}}}},rebuilt));
  assert.doesNotThrow(()=>assertSavedPrefixRecovery({...prior,result:{...prior.result,rejected_source_refs:rejected}},saved,rebuilt));
 });
+
+test("settled researcher response bound rejection permits one correction and retains saved source findings",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture(),{beginResearcherSourceCoverageRepair}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const previous=beginResearcherSourceCoverageRepair(prompt,ids,supported("guide",[a.evidence_id],[c.evidence_id]));
+ const error=Object.assign(Error("COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE"),{code:"COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE",meta:{field:"researcher.answer",maxLength:2400,actual:2401}});
+ let calls=0;
+ const invoke=makeResearcherContinuationInvoke(async p=>{
+  const x=JSON.parse(p.user);
+  if(++calls===1)throw error;
+  if(calls===2){assert.deepEqual(x.runtime_response_bound_repair,{field:"researcher.answer",actual:2401,maxLength:2400});return {status:"CONTINUE",progress:{completed_result:supported(withQuote("license terms",b),[b.evidence_id])}};}
+  assert.equal(x.completed_source_findings[0].answer,withQuote("license terms",b));
+  return {status:"COMPLETE",result:supported("license applicability comparison",[a.evidence_id])};
+ },ids);
+ const mid=await invoke(prompt,{previousProgress:previous});assert.equal(mid.status,"CONTINUE");
+ const out=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(mid.progress))});
+ assert.equal(out.status,"COMPLETE");assert.equal(calls,3);assert.deepEqual(out.result.evidence_refs,[a.evidence_id,b.evidence_id]);
+ let refused=0;
+ await assert.rejects(makeResearcherContinuationInvoke(async()=>{refused++;throw error;},ids)(prompt,{previousProgress:previous}),/COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE/);
+ assert.equal(refused,2);
+ let unknown=0;
+ await assert.rejects(makeResearcherContinuationInvoke(async()=>{unknown++;throw Object.assign(Error("COMMAND_GATE_TRANSPORT_FAILED"),{code:"COMMAND_GATE_TRANSPORT_FAILED"});},ids)(prompt,{previousProgress:previous}),/COMMAND_GATE_TRANSPORT_FAILED/);
+ assert.equal(unknown,1);
+});

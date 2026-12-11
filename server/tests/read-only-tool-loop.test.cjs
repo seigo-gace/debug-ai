@@ -1204,3 +1204,12 @@ test("rejected structured role artifact is correction data, scrubbed and never a
   assert.equal(e.roleRejectedArtifact.format,"PARSED_JSON");assert.equal(e.roleRejectedArtifact.result.verdict,"PASS");assert.equal(e.roleRejectedArtifact.result.decision,"BLOCKED");assert.equal(e.roleRejectedArtifact.result.reasoning_content,"[REDACTED]");assert.equal(e.roleRejectedArtifact.result.password,"[REDACTED]");return true;
  });
 });
+
+test("Scout claim cannot combine source receipts from conflicting file versions",()=>{
+ const {scoutSourceIssues}=require("../control/tool-loop.js"),{makeToolResult}=require("../control/read-only-tool-runtime-base.js");
+ const a=makeToolResult("source.read",{path:"a.js",content:"function alpha(){return 1;}",sha256:"a".repeat(64)});
+ const b=makeToolResult("source.read",{path:"a.js",content:"function alpha(){return 2;}",sha256:"b".repeat(64)});
+ const v={relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[],claims:[{type:"INFERENCE",statement:"a.js alpha returns 1 and 2",evidence_refs:[a.evidence_id,b.evidence_id]}]};
+ const issues=scoutSourceIssues(v,[{results:[{result:a},{result:b}]}]);
+ assert.ok(issues.some(i=>i.reason==="CLAIM_SOURCE_REVISION_CONFLICT"&&i.path==="a.js"));
+});

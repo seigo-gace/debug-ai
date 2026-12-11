@@ -15,8 +15,10 @@ function integer(value,label){
 async function main(){
   const args=process.argv.slice(2),training=args[0]==="--training",personal=args[0]==="--personal",local=args[0]==="--local"||personal;
   if(training||local)args.shift();
+  const planningDeliverable=personal&&args[0]==="--deliverable";
+  if(planningDeliverable)args.shift();
   const [file,id,mode,qwenBudget,deepseekBudget,wallMs,...extra]=args;
-  if(!file||!id||!MODES.includes(mode)||extra.length||!wallMs)throw new Error("USAGE: qualify-command-module.cjs [--training|--local|--personal] <input.jsonl> <case-id> <mode> <qwen-max-tokens-or-0> <deepseek-max-tokens-or-0> <deadline-ms>");
+  if(!file||!id||!MODES.includes(mode)||extra.length||!wallMs)throw new Error("USAGE: qualify-command-module.cjs [--training|--local|--personal [--deliverable]] <input.jsonl> <case-id> <mode> <qwen-max-tokens-or-0> <deepseek-max-tokens-or-0> <deadline-ms>");
   const raw=fs.readFileSync(file),sourceRecords=raw.toString("utf8").split(/\r?\n/).filter(x=>x.trim()).map(line=>JSON.parse(line));
   const records=sourceRecords.map(local?localTaskPacket:training?trainingPacket:qualificationPacket);
   if(new Set(records.map(x=>x.case_id)).size!==records.length)throw new Error("COMMAND_CASE_ID_DUPLICATE");
@@ -35,7 +37,7 @@ async function main(){
     commandExternalQualification
   });
   const commandModule=createCommandModule({aiCore,allowExternalQualification:commandExternalQualification,standalone:!personal});
-  const result=await commandModule.evaluate({packet,mode,maxTokensByModel,deadlineAt:Date.now()+integer(wallMs,"COMMAND_WALL_BUDGET_INVALID")});
+  const result=await commandModule.evaluate({packet,mode,maxTokensByModel,planningDeliverable,deadlineAt:Date.now()+integer(wallMs,"COMMAND_WALL_BUDGET_INVALID")});
   const teacherCandidate=training&&mode==="DEEPSEEK_ONLY"&&result.state==="CANDIDATE_ONLY"?
     {teacher_training_candidate:teacherTrainingCandidate(sourceRecords[records.indexOf(packet)],result)}:{};
   console.log(JSON.stringify({prompt_file_sha256:createHash("sha256").update(raw).digest("hex"),input_split:personal?"PERSONAL_LOCAL_TASK":local?"LOCAL_TASK":training?"TRAINING_CANDIDATE":"HELDOUT_PROMPT_ONLY",...result,...teacherCandidate}));
