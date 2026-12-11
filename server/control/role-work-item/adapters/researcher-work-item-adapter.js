@@ -580,7 +580,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
         }
         return {item_id:item.id,result:p,coverage:row,...(record.range?{range:record.range}:{}),digest:record.digest};
       };
-      const normalized=p=>p.result.answer.trim().replace(/\s+/g," ")+(p.coverage.disposition==="page_local_absence"&&p.range?"@"+hash(p.range):"");
+      const normalized=p=>p.result.answer.trim().replace(/\s+/g," ")+(p.coverage.disposition==="page_local_absence"&&p.range?"@"+hash({unit:p.range.unit,start:p.range.start,end:p.range.end,binding:p.range.binding}):"");
       const makeRecord=(item,raw,range=null)=>{
         const {result,coverage}=stripRequirementCoverage(raw);
         if(!coverage||coverage.length!==1||coverage[0].item_id!==item.id)
@@ -704,16 +704,100 @@ function makeResearcherContinuationInvoke(callModel,ids){
         finding:r.result.answer,evidence_refs:r.result.evidence_refs}));
       const comparisonSources=scope.primarySources.filter(s=>comparisonRefs.has(s.evidence_id))
         .map(s=>({...sourceIdentity(s),excerpt:s.excerpt}));
-      const response=await invoke({section_decisions:summaries,section_comparison_material:comparisonMaterial,
+      const comparisonData={section_decisions:summaries,section_comparison_material:comparisonMaterial,
         verified_primary_sources:comparisonSources,source_inventory:sourceIndex.map(({evidence_id,source_ref,version,document_kind})=>({evidence_id,source_ref,version,document_kind})),
         requirement_items:ledger.items.map(({id,text})=>({id,text})),...(fixed?{required_source_partition:dispositionMap(fixed)}:{}),
-        unaccounted_primary_sources:sourceIndex.filter(s=>!cited.includes(s.evidence_id)&&!rejected.includes(s.evidence_id))},
-        "RESEARCH_SECTION_CONSISTENCY: Decide only the cross-requirement compatibility, unresolved contradictions, remaining source dispositions and overall research_status from the separately assessed section decisions. Return COMPLETE with a brief consistency rationale (not the section prose), exact cited/rejected partition, version, and one requirement_item_coverage row per original item. Do not regenerate, quote or summarize each full section. Compare the supplied actual section findings with the admitted primary excerpts, including differences between versions and conditions. Preserve all earlier part evidence, contradictions, and unresolved or rejected judgments, not only the last part. A page_local_absence is a local range observation, never whole-item negation; if no range supports an item, the item remains unresolved. Do not change an established section disposition or omit material unknowns. If the semantic comparison needs evidence not supplied, report insufficient evidence, never manufacture support. The runtime assembles the original section text after this decision.",
-        undefined,scope.requirement,{ledgerCall:true,synthesis:true,splitOnOversize:true});
-      if(response?.status==="BLOCKED")return response;
-      if(response?.status!=="COMPLETE")throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
-      const {result,coverage}=stripRequirementCoverage(response.result),decision=canonical(result,ids);
-      if(!partitionValid(decision)||!decision.answer.trim()||decision.answer.length>answerLimit||
+        unaccounted_primary_sources:sourceIndex.filter(s=>!cited.includes(s.evidence_id)&&!rejected.includes(s.evidence_id))};
+      const consistencyPolicy="RESEARCH_SECTION_CONSISTENCY: Decide only the cross-requirement compatibility, unresolved contradictions, remaining source dispositions and overall research_status from the separately assessed section decisions. Return COMPLETE with a brief consistency rationale (not the section prose), exact cited/rejected partition, version, and one requirement_item_coverage row per original item. Do not regenerate, quote or summarize each full section. Compare the supplied actual section findings with the admitted primary excerpts, including differences between versions and conditions. Preserve all earlier part evidence, contradictions, and unresolved or rejected judgments, not only the last part. A page_local_absence is a local range observation, never whole-item negation; if no range supports an item, the item remains unresolved. Do not change an established section disposition or omit material unknowns. If the semantic comparison needs evidence not supplied, report insufficient evidence, never manufacture support. The runtime assembles the original section text after this decision.";
+      const compareBinding=hash({assembly:assembly.binding,sections:records.map(r=>r.digest),comparisonData});
+      const compareRecord=(raw,itemId=null)=>{
+        const {result,coverage}=stripRequirementCoverage(raw),decision=canonical(result,ids);
+        if(!partitionValid(decision)||!decision.answer.trim()||decision.answer.length>answerLimit||
+          !Array.isArray(coverage)||!coverage.length||new Set(coverage.map(r=>r.item_id)).size!==coverage.length||
+          coverage.some(row=>!ledger.items.some(x=>x.id===row.item_id)||itemId!==null&&row.item_id!==itemId||
+            !Array.isArray(row.evidence_refs)||row.evidence_refs.some(id=>!decision.evidence_refs.includes(id)&&!decision.rejected_source_refs.includes(id))||
+            typeof row.reason!=="string"||!row.reason.trim()||
+            (row.quote!==undefined&&(typeof row.quote!=="string"||!row.quote.trim()||!exactQuote(row.evidence_refs,row.quote)))))
+          throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
+        const record={decision,coverage};
+        return {...record,digest:hash(record)};
+      };
+      const restoreComparison=(record,id=null)=>{
+        const value=compareRecord({...record.decision,requirement_item_coverage:record.coverage},id);
+        if(value.digest!==record.digest)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
+        return value;
+      };
+      let decision,coverage;
+      const comparison=assembly.consistency;
+      if(comparison===undefined){
+        let response;
+        try{response=await invoke(comparisonData,consistencyPolicy,undefined,scope.requirement,{ledgerCall:true,synthesis:true,splitOnOversize:true});}
+        catch(e){
+          if(!settledOversize(e))throw e;
+          return progress({...state,section_assembly:{...assembly,consistency:{binding:compareBinding,completed:[],pending:[],initial:null}}},"Compare one original requirement at a time");
+        }
+        if(response?.status==="BLOCKED")return response;
+        if(response?.status==="CONTINUE"){
+          const initial=compareRecord(roleResultSlot(response));
+          return progress({...state,section_assembly:{...assembly,consistency:{binding:compareBinding,completed:[],pending:[],initial}}},"Preserve partial consistency and compare each original requirement");
+        }
+        if(response?.status!=="COMPLETE")throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
+        ({decision,coverage}=compareRecord(response.result));
+      }else{
+        if(comparison.binding!==compareBinding||!Array.isArray(comparison.completed)||!Array.isArray(comparison.pending)||
+          comparison.completed.length>sections.length)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
+        const initial=comparison.initial===null?null:restoreComparison(comparison.initial);
+        const completed=comparison.completed.map((entry,index)=>{
+          const id=sections[index].item_id;
+          if(entry.item_id!==id||!Array.isArray(entry.parts)||!entry.parts.length)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
+          const parts=entry.parts.map(r=>restoreComparison(r,id));
+          if(new Set(parts.map(r=>r.digest)).size!==parts.length)throw new ContinuationError("NO_SEMANTIC_PROGRESS");
+          return {item_id:id,parts};
+        });
+        const activeSection=sections[completed.length];
+        if(activeSection){
+          const id=activeSection.item_id,item=ledger.items.find(x=>x.id===id);
+          const pending=comparison.pending.map(r=>restoreComparison(r,id));
+          if(new Set(pending.map(r=>r.digest)).size!==pending.length)throw new ContinuationError("NO_SEMANTIC_PROGRESS");
+          const ownRefs=new Set(activeSection.parts.flatMap(r=>[...r.result.evidence_refs,...r.result.rejected_source_refs,...r.coverage.evidence_refs]));
+          // Actual cross-section findings remain visible. Only the original
+          // source excerpts relevant to the active requirement are sent.
+          // The model may not resolve a claim using unseen source bytes.
+          const focusedSources=comparisonSources.filter(r=>ownRefs.has(r.evidence_id));
+          const response=await invoke({...comparisonData,requirement_items:[{id,text:item.text}],
+            verified_primary_sources:focusedSources,consistency_scope:{item_id:id},
+            completed_consistency_ids:completed.map(r=>r.item_id),
+            prior_partial_consistency:initial?.coverage.some(r=>r.item_id===id)?initial:null,
+            pending_consistency:pending.map(r=>({decision:r.decision,coverage:r.coverage,digest:r.digest}))},
+            consistencyPolicy+" SCOPED_CONSISTENCY: Decide only the specified item against the actual cross-section findings. Return a brief new rationale and exactly one coverage row for the selected ID. Cite only evidence whose relevance is established; preserve any material uncertainty in earlier comparisons. COMPLETE means this item has been assessed, not whole-task success. CONTINUE must add distinct findings. Do not re-emit the section prose.",
+            undefined,scope.requirement,{ledgerCall:true,synthesis:true,itemIds:[id],splitOnOversize:true});
+          if(response?.status==="BLOCKED")return response;
+          if(!["COMPLETE","CONTINUE"].includes(response?.status))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
+          const record=compareRecord(roleResultSlot(response),id);
+          if(pending.some(r=>r.digest===record.digest||r.decision.answer.trim()===record.decision.answer.trim()))throw new ContinuationError("NO_SEMANTIC_PROGRESS");
+          const next=[...pending,record];
+          if(response.status==="CONTINUE")return progress({...state,section_assembly:{...assembly,consistency:{...comparison,completed,pending:next}}},"Continue the current original requirement comparison");
+          return progress({...state,section_assembly:{...assembly,consistency:{...comparison,completed:[...completed,{item_id:id,parts:next}],pending:[]}}},"Compare remaining original requirements");
+        }
+        if(comparison.pending.length)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
+        const compared=completed.flatMap(r=>r.parts),all=initial?[initial,...compared]:compared;
+        // A partial comparison cannot be silently overwritten. Reconcile
+        // every actually returned row and retain its evidence and uncertainty.
+        coverage=completed.map(entry=>{
+          const rows=[...(initial?.coverage.filter(r=>r.item_id===entry.item_id)??[]),...entry.parts.flatMap(r=>r.coverage)];
+          const last=rows.at(-1),dispositions=new Set(rows.map(r=>r.disposition));
+          const disposition=dispositions.has("contradiction")?"contradiction":dispositions.has("unresolved")?"unresolved":dispositions.has("rejected")?"rejected":dispositions.has("supported")?"supported":last.disposition;
+          return {...last,disposition,evidence_refs:[...new Set(rows.flatMap(r=>r.evidence_refs))],reason:rows.map(r=>r.reason).join("; ")};
+        });
+        const observedContradictions=unique(all.flatMap(r=>r.decision.contradictions));
+        const statuses=all.map(r=>r.decision.research_status);
+        const boundVersions=[...new Set(all.map(r=>r.decision.bound_version).filter(Boolean))];
+        if(boundVersions.length>1)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_VERSION_CONFLICT");
+        decision=canonical({research_status:observedContradictions.length||statuses.includes("CONTRADICTORY_EVIDENCE")?"CONTRADICTORY_EVIDENCE":statuses.includes("INSUFFICIENT_EVIDENCE")?"INSUFFICIENT_EVIDENCE":"SUPPORTED",
+          answer:all.map(r=>r.decision.answer).join("\n\n"),evidence_refs:[...new Set(all.flatMap(r=>r.decision.evidence_refs))],
+          rejected_source_refs:[...new Set(all.flatMap(r=>r.decision.rejected_source_refs))],contradictions:observedContradictions,bound_version:boundVersions[0]??null},ids);
+      }
+      if(!partitionValid(decision)||!decision.answer.trim()||(comparison===undefined&&decision.answer.length>answerLimit)||
         !Array.isArray(coverage)||coverage.length!==sections.length||
         new Set(coverage.map(r=>r.item_id)).size!==sections.length||
         cited.some(id=>!decision.evidence_refs.includes(id))||rejected.some(id=>!decision.rejected_source_refs.includes(id))||
