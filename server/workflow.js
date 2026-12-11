@@ -557,7 +557,9 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const eligible=runId&&authority?.durableEnabled?.()&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT";
     // Same run + role + immutable task/evidence/route; not a new provider,
     // model, retry loop or work-item store. Restore before the original call.
-    const roleInput={role,system,user,baseEvidenceIds,registeredEvidence,route,thinkingOverride,...(skillTask!==null?{skillTask}:{}),...(reviewCitationTarget!==null?{reviewCitationTarget}:{})};
+    // Selection is derived by the admitted graph caller from the original task;
+    // keep the existing immutable request/checkpoint identity on recovery.
+    const roleInput={role,system,user,baseEvidenceIds,registeredEvidence,route,thinkingOverride,...(reviewCitationTarget!==null?{reviewCitationTarget}:{})};
     const resolved=eligible&&(role==="researcher"||role==="code_scout"&&requireSourceRead)?resolveStructuredRoleCheckpoint(roleInput,k=>loadStageRef(runId,k)):null;
     if(resolved)user=resolved.user;
     const selectionTask=skillTask??user;
