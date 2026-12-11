@@ -155,4 +155,13 @@ function effectiveGraphView({authority,runId,inputRecord,manifest}){
   const goal=selection?{original_request:inputRecord.payload.raw_request,plan_digest:contentHash(plan.candidate),repository_revision:manifest.snapshot_refs?.repository_snapshot_id??null,acceptance_catalog:selection.acceptance_catalog??null}:null;
   return {plan,revision,goal};
 }
-module.exports={effectiveGraphView,loadEffectiveGraphRevision,graphReviewClaimRecoveryPin,pinnedGraphReviewWorkItem,assertPinnedGraphBindingRecovery,requalifyPinnedGraphReview,resolveStructuredRoleCheckpoint,workflowStagePath,normalizeStagePayload,makeDurableWorkflowStage,loadDurableWorkflowStage,LOCAL_STAGE_MAX_AGE_MS,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding};
+// Field authority is read from the same immutable task binding by both
+// execution and observation. The model cannot promote a directive.
+function loadBoundFieldDirective({authority,runId,manifest,task,inputDigest,revision}){
+  const key="field_task_"+contentHash(task.task_id).slice(0,32),ref=manifest.workflow_input_refs?.[key];
+  if(!ref)return null;
+  const stage=loadDurableWorkflowStage({authority,recordPath:ref,expectedKey:key}),d=stage.payload;
+  if(stage.record.run_id!==runId||ref!==workflowStagePath(runId,stage.record.workflow_data_id)||d.schema!=="debugai.field-directive/v1"||d.source!=="PERSONAL_LOOPBACK"||d.original_input_digest!==inputDigest||d.repository_revision!==revision||d.task_hash!==contentHash(task)||d.directive?.task_id!==task.task_id||d.directive_hash!==contentHash(d.directive))throw Object.assign(Error("FIELD_DIRECTIVE_BINDING_MISMATCH"),{code:"FIELD_DIRECTIVE_BINDING_MISMATCH"});
+  return {...stage,path:ref};
+}
+module.exports={loadBoundFieldDirective,effectiveGraphView,loadEffectiveGraphRevision,graphReviewClaimRecoveryPin,pinnedGraphReviewWorkItem,assertPinnedGraphBindingRecovery,requalifyPinnedGraphReview,resolveStructuredRoleCheckpoint,workflowStagePath,normalizeStagePayload,makeDurableWorkflowStage,loadDurableWorkflowStage,LOCAL_STAGE_MAX_AGE_MS,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding};

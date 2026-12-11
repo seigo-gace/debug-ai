@@ -531,11 +531,13 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   }
   function executionBindingForRun(role,runId){
     if(!runId||!authority?.durableEnabled?.())return {executionModel:"legacy"};
-    const ref=authority.loadDurable(runId)?.manifest?.workflow_input_refs?.analysis_input;
+    authority.assertPersonalControlPolicy?.(runId);
+    const manifest=authority.loadDurable(runId).manifest,ref=manifest.workflow_input_refs?.analysis_input;
     if(!ref)return {executionModel:"legacy"}; // Existing separately admitted work-item routes.
-    const {payload}=loadDurableAnalysisInput({authority,recordPath:ref});
+    const {record,payload}=loadDurableAnalysisInput({authority,recordPath:ref});
     assertExecutionRouteBinding(payload,aiCore.local_role_route_binding);
-    const executionModel=personalRoleModelForPlan(role,payload.execution_profile,payload.command_plan?.candidate);
+    const plan=payload.command_plan?.graph_execution?effectiveGraphView({authority,runId,inputRecord:record,manifest}).plan:payload.command_plan;
+    const executionModel=personalRoleModelForPlan(role,payload.execution_profile,plan?.candidate);
     const preferredModel=executionModelForRole(role,payload.execution_profile);
     if(executionModel==="legacy"&&["QWEN_CODER","PERSONAL_DEVELOPMENT"].includes(aiCore.active_role_profile))throw Object.assign(new Error("LEGACY_ROLE_PROFILE_RETIRED"),{code:"LEGACY_ROLE_PROFILE_RETIRED"});
     const identity=payload.command_plan?.planning_weight_identity;
@@ -1091,6 +1093,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   }
   async function executePlannedGraph(prepared){
     const {runId,targetRepo,input,inputRecord,inputManifestRef}=prepared;
+    authority.assertPersonalControlPolicy?.(runId);
     const {revision:planRevision,plan}=effectiveGraphView({authority,runId,inputRecord,manifest:authority.loadDurable(runId).manifest}),graph=plan.candidate.model_selection.work_graph,general=plan.graph_execution==="DEVELOPMENT_V1";
     const capability=!general&&supportsPlanningGraph(plan.candidate)?planningCapability(input.rawRequest):null;
     const compoundPlanning=general&&graph.some(t=>["design","planning"].includes(t.kind));
@@ -1098,7 +1101,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const pinned=authority.loadDurable(runId).manifest.snapshot_refs?.repository_snapshot_id;
     if(pinned&&pinned!==revision)throw Error("READ_ONLY_GRAPH_REPOSITORY_MISMATCH");
     const graphBinding=contentHash({input:inputRecord.payload_digest,revision,route:aiCore.runtime_route_binding??null,implementation:localStageBinding({repo:targetRepo,repoSnapshotId:revision,inputDigest:inputRecord.payload_digest,workflowPolicy:plan.graph_execution})});
-    const assertRevision=()=>{if(snapshotRepo(targetRepo)!==revision)throw Error("READ_ONLY_GRAPH_REPOSITORY_MISMATCH");};
+    const assertRevision=()=>{authority.assertPersonalControlPolicy?.(runId);if(snapshotRepo(targetRepo)!==revision)throw Error("READ_ONLY_GRAPH_REPOSITORY_MISMATCH");};
     const key=task=>"graph_task_"+contentHash(task.task_id).slice(0,32);
     const manifest=authority.loadDurable(runId).manifest,pin=manifest.policy_refs?.graph_review_recovery;
     const artifactBinding=general?graphArtifactBinding({repo:targetRepo,repoSnapshotId:revision,inputDigest:inputRecord.payload_digest,route:aiCore.runtime_route_binding,workflowPolicy:plan.graph_execution}):null;
@@ -2319,13 +2322,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   const graphTaskKey=id=>"graph_task_"+contentHash(id).slice(0,32);
   const fieldError=code=>Object.assign(Error(code),{code});
   function readFieldDirective(runId,task,inputDigest,revision){
-    const stage=loadStageRef(runId,fieldTaskKey(task.task_id));
-    if(!stage)return null;
-    const d=stage.payload;
-    if(d.schema!=="debugai.field-directive/v1"||d.source!=="PERSONAL_LOOPBACK"||
-      d.original_input_digest!==inputDigest||d.repository_revision!==revision||d.task_hash!==contentHash(task)||
-      d.directive?.task_id!==task.task_id||d.directive_hash!==contentHash(d.directive))throw fieldError("FIELD_DIRECTIVE_BINDING_MISMATCH");
-    return stage;
+    return require("./control/durable-workflow-stage.js").loadBoundFieldDirective({authority,runId,manifest:authority.loadDurable(runId).manifest,task,inputDigest,revision});
   }
   function fieldReceipt(runId,stage){
     const d=stage.payload,task=loadStageRef(runId,graphTaskKey(d.directive.task_id));
@@ -2357,6 +2354,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       typeof directive.task_id!=="string"||!directive.task_id||
       typeof directive.instruction!=="string"||!directive.instruction.trim()||Buffer.byteLength(directive.instruction,"utf8")>65536||
       scrub(directive.instruction)!==directive.instruction)throw fieldError("FIELD_DIRECTIVE_INVALID");
+    authority.assertPersonalControlPolicy?.(runId);
     const {state,manifest}=authority.loadDurable(runId),refs=manifest.workflow_input_refs||{},digest=contentHash(directive);
     function priorReceipt(){
       const current=authority.loadDurable(runId).manifest.workflow_input_refs||{};

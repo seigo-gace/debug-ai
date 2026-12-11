@@ -62,10 +62,10 @@ function projectGraphState({runId,manifest,authority}){
   if(!inputRef||typeof authority.readDurableRecord!=="function")return null;
   const {contentHash}=require("../../orchestrator/durable-contracts.js");
   const {workflowInputPath}=require("./durable-workflow-input.js");
-  const {loadDurableWorkflowStage,workflowStagePath,effectiveGraphView}=require("./durable-workflow-stage.js");
+  const {loadDurableWorkflowStage,workflowStagePath,effectiveGraphView,loadBoundFieldDirective}=require("./durable-workflow-stage.js");
   const input=authority.readDurableRecord(inputRef,{expectedSchema:"workflow-data/v1"});
   if(input.run_id!==runId||input.kind!=="INPUT_MANIFEST"||inputRef!==workflowInputPath(runId,input.workflow_data_id)||contentHash(input.payload)!==input.payload_digest)throw Error("RUN_OBSERVATION_GRAPH_INPUT_BINDING_MISMATCH");
-  const {plan,goal}=effectiveGraphView({authority,runId,inputRecord:input,manifest}),graph=plan?.candidate?.model_selection?.work_graph;
+  const {plan,goal,revision}=effectiveGraphView({authority,runId,inputRecord:input,manifest}),graph=plan?.candidate?.model_selection?.work_graph;
   if(!plan?.graph_execution||!Array.isArray(graph))return null;
   const byId=new Map(graph.map(t=>[t.task_id,t])),receipts=new Map();
   if(byId.size!==graph.length||graph.some(t=>typeof t.task_id!=="string"||!Array.isArray(t.depends_on)||t.depends_on.some(id=>!byId.has(id))))throw Error("RUN_OBSERVATION_GRAPH_INVALID");
@@ -94,9 +94,10 @@ function projectGraphState({runId,manifest,authority}){
   const observed=new Map([...receipts].map(([id,row])=>[id,{status:row.status,observation:row.observation??row}]));
   const tasks=graph.map(t=>{
     const receipt=receipts.get(t.task_id),waiting=t.depends_on.filter(id=>receipts.get(id)?.status!=="RESULT");
+    const directive=loadBoundFieldDirective({authority,runId,manifest,task:t,inputDigest:input.payload_digest,revision:manifest.snapshot_refs?.repository_snapshot_id??null})?.payload;
     const qualificationWaiting=(!receipt||receipt.status==="DEPENDENCY_PENDING")?blockers(t,observed):[];
     return {task_id:t.task_id,kind:t.kind,role:t.role,acceptance_ids:Array.isArray(t.acceptance_ids)?[...t.acceptance_ids]:[],depends_on:[...t.depends_on],waiting_for:waiting,...(qualificationWaiting.length?{qualification_waiting_for:qualificationWaiting}:{}),
-      ...(Array.isArray(t.paths)?{paths:[...t.paths]}:{}),...(typeof t.deliverable==="string"?{deliverable:t.deliverable}:{}),...(typeof t.verification==="string"?{verification:t.verification}:{}),status:receipt?.status??(waiting.length||qualificationWaiting.length?"DEPENDENCY_PENDING":"READY"),...(receipt?.status==="FAILED"&&typeof receipt.code==="string"&&/^[A-Z][A-Z0-9_]{0,79}$/.test(receipt.code)?{failure_code:receipt.code}:{})};
+      ...(directive?{field_directive:{directive_id:directive.directive.directive_id,directive_hash:directive.directive_hash,accepted_generation:directive.accepted_generation}}:{}),...(Array.isArray(t.paths)?{paths:[...t.paths]}:{}),...(typeof t.deliverable==="string"?{deliverable:t.deliverable}:{}),...(typeof t.verification==="string"?{verification:t.verification}:{}),status:receipt?.status??(waiting.length||qualificationWaiting.length?"DEPENDENCY_PENDING":"READY"),...(receipt?.status==="FAILED"&&typeof receipt.code==="string"&&/^[A-Z][A-Z0-9_]{0,79}$/.test(receipt.code)?{failure_code:receipt.code}:{})};
   });
   // Acceptance IDs come from the admitted plan. Link them to actual work
   // observations but do not infer semantic acceptance from receipt count.
@@ -117,7 +118,7 @@ function projectGraphState({runId,manifest,authority}){
     const requirement=catalog?.find(row=>row.acceptance_id===id);
     return {acceptance_id:id,...(requirement?{requirement:requirement.requirement,verification:requirement.verification}:{}),task_ids:assigned.map(t=>t.task_id),failed_task_ids:failed,pending_task_ids:pending,status:met?"MET":failed.length?"UNMET":"UNKNOWN"};
   });
-  return {execution:plan.graph_execution,original_request_digest:input.payload_digest,...(catalog===null?{}:{goal}),tasks,acceptance,
+  return {execution:plan.graph_execution,original_request_digest:input.payload_digest,...(revision?{graph_revision:revision.payload.ordinal}:{}),...(catalog===null?{}:{goal}),tasks,acceptance,
     final_observation:final?{state:final.state,mission_complete:final.mission_complete===true,pending_reconciliation:final.pending_reconciliation===true}:null,
     ready_task_ids:tasks.filter(t=>t.status==="READY").map(t=>t.task_id),
     unresolved_effect_task_ids:tasks.filter(t=>t.status==="DISPATCHED").map(t=>t.task_id),
