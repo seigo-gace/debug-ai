@@ -35,7 +35,7 @@ const ROLE_WORK_ITEM_ADAPTERS=Object.freeze({code_scout:continueCodeScoutWorkIte
 const {createDurableToolEffectHooks,toolResultPath,TOOL_CONTRACT_VERSION}=require("./control/durable-tool-effects.js");
 const {ROLE_CONTRACT_VERSION}=require("./control/role-contracts.js");
 const {normalizeResearchRoles,executionRouteBindingForProfile,assertExecutionRouteBinding,makeDurableAnalysisInput,loadDurableAnalysisInput,normalizeChatOrigin,normalizeAnalysisInput}=require("./control/durable-workflow-input.js");
-const {makeDurableWorkflowStage,loadDurableWorkflowStage,loadEffectiveGraphRevision,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding,resolveStructuredRoleCheckpoint,requalifyPinnedGraphReview,assertPinnedGraphBindingRecovery,pinnedGraphReviewWorkItem,graphReviewClaimRecoveryPin}=require("./control/durable-workflow-stage.js");
+const {makeDurableWorkflowStage,loadDurableWorkflowStage,loadEffectiveGraphRevision,effectiveGraphView,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding,resolveStructuredRoleCheckpoint,requalifyPinnedGraphReview,assertPinnedGraphBindingRecovery,pinnedGraphReviewWorkItem,graphReviewClaimRecoveryPin}=require("./control/durable-workflow-stage.js");
 const {buildStructuredEvidenceQuery,isEvidenceSearchUnavailable}=require("./adapters/evidence-search.js");
 const OFFICIAL_SEARCH_NEUTRAL_POLICY="If payload includes official_search with admitted false, treat it as neutral acquisition metadata only; it is not evidence about the task question. Verified tool observations remain independently evaluable.";
 const OFFICIAL_SEARCH_GAP_MEANING="No admissible external search result. This is not evidence about the question; rely on verified tool observations.";
@@ -1087,12 +1087,11 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     return loadEffectiveGraphRevision({authority,runId,inputRecord,manifest:authority.loadDurable(runId).manifest});
   }
   function effectiveGraphPlan(runId,inputRecord){
-    const revision=effectiveGraphRevision(runId,inputRecord);
-    return revision?{...inputRecord.payload.command_plan,candidate:revision.payload.candidate,resolved_roles:revision.payload.candidate.model_selection.roles}:inputRecord.payload.command_plan;
+    return effectiveGraphView({authority,runId,inputRecord,manifest:authority.loadDurable(runId).manifest}).plan;
   }
   async function executePlannedGraph(prepared){
     const {runId,targetRepo,input,inputRecord,inputManifestRef}=prepared;
-    const planRevision=effectiveGraphRevision(runId,inputRecord),plan=effectiveGraphPlan(runId,inputRecord),graph=plan.candidate.model_selection.work_graph,general=plan.graph_execution==="DEVELOPMENT_V1";
+    const {revision:planRevision,plan}=effectiveGraphView({authority,runId,inputRecord,manifest:authority.loadDurable(runId).manifest}),graph=plan.candidate.model_selection.work_graph,general=plan.graph_execution==="DEVELOPMENT_V1";
     const capability=!general&&supportsPlanningGraph(plan.candidate)?planningCapability(input.rawRequest):null;
     const compoundPlanning=general&&graph.some(t=>["design","planning"].includes(t.kind));
     const revision=snapshotRepo(targetRepo);

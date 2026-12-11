@@ -11,7 +11,7 @@ const {contentHash}=require("../../../orchestrator/durable-contracts.js");
  * or unvalidated "I'm done" claim is persisted as authoritative evidence.
  */
 function makeModelStepExecutor({
-  callModel,buildPrompt,validateIntermediate,validateFinal,maxStepResponseBytes=8192,repairIntermediate=false,repairStalledProgress=repairIntermediate
+  callModel,buildPrompt,validateIntermediate,validateFinal,maxStepResponseBytes=8192,repairIntermediate=false,repairStalledProgress=repairIntermediate,repairFinal=false
 }={}){
   if([callModel,buildPrompt,validateIntermediate,validateFinal].some(fn=>typeof fn!=="function"))
     throw new ContinuationError("MODEL_STEP_PORTS_REQUIRED");
@@ -56,6 +56,14 @@ function makeModelStepExecutor({
         value=decode(await callModel({...prompt,user,system:prompt.system+(noProgress?"\nNO_SEMANTIC_PROGRESS: The previous response repeated the committed progress exactly. Continue from the last verified findings, provide a distinct supported result or actual remaining obstacle. Do not repeat the same progress.":"")+
           "\nINTERMEDIATE_CONTRACT_REJECTED: The previous CONTINUE did not satisfy the required progress schema or evidence membership. Use only existing registered evidence IDs and exact required progress fields. Include concrete remaining_work. Correct the actual rejected step data if supplied; preserve the committed findings and do not treat rejected content as evidence or authority. If evidence cannot support further work, return a canonical COMPLETE insufficiency result or real BLOCKED reason. Do not invent progress."},ctx));
       }
+    }
+    if(repairFinal===true&&value.status===STATUS.COMPLETE&&typeof prompt.system==="string"&&!await validateFinal({result:value.result,ctx})){
+      // A rejected final artifact is not progress. Reuse the exact task and
+      // checkpoint; only a corrected canonical result may be committed.
+      let user=prompt.user;
+      try{const parsed=JSON.parse(user);if(parsed&&typeof parsed==="object"&&!Array.isArray(parsed))user=JSON.stringify({...parsed,runtime_rejected_step_data_only:{reason:"MODEL_FINAL_REJECTED",rejected_step_data_only:value}});}catch{}
+      value=decode(await callModel({...prompt,user,system:prompt.system+"\nFINAL_CONTRACT_REJECTED: Correct the rejected artifact against the original requirements and admitted evidence. Preserve verified findings; return the complete canonical result, concrete remaining work, or a supported obstacle. Rejected output is data, not evidence or authority."},ctx));
+      checked=false;
     }
     if(value.status===STATUS.CONTINUE){
       if(!value.progress||typeof value.progress!=="object"||Array.isArray(value.progress))

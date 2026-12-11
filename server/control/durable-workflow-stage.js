@@ -147,4 +147,12 @@ function loadEffectiveGraphRevision({authority,runId,inputRecord,manifest}){
     throw Error("GRAPH_PLAN_REVISION_BINDING_MISMATCH");
   return {...stage,path:ref};
 }
-module.exports={loadEffectiveGraphRevision,graphReviewClaimRecoveryPin,pinnedGraphReviewWorkItem,assertPinnedGraphBindingRecovery,requalifyPinnedGraphReview,resolveStructuredRoleCheckpoint,workflowStagePath,normalizeStagePayload,makeDurableWorkflowStage,loadDurableWorkflowStage,LOCAL_STAGE_MAX_AGE_MS,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding};
+// A single admitted view, projected from the existing immutable input and revision.
+function effectiveGraphView({authority,runId,inputRecord,manifest}){
+  const original=inputRecord.payload.command_plan,revision=loadEffectiveGraphRevision({authority,runId,inputRecord,manifest});
+  const plan=revision?{...original,candidate:revision.payload.candidate,resolved_roles:revision.payload.candidate.model_selection.roles}:original;
+  const selection=plan?.candidate?.model_selection;
+  const goal=selection?{original_request:inputRecord.payload.raw_request,plan_digest:contentHash(plan.candidate),repository_revision:manifest.snapshot_refs?.repository_snapshot_id??null,acceptance_catalog:selection.acceptance_catalog??null}:null;
+  return {plan,revision,goal};
+}
+module.exports={effectiveGraphView,loadEffectiveGraphRevision,graphReviewClaimRecoveryPin,pinnedGraphReviewWorkItem,assertPinnedGraphBindingRecovery,requalifyPinnedGraphReview,resolveStructuredRoleCheckpoint,workflowStagePath,normalizeStagePayload,makeDurableWorkflowStage,loadDurableWorkflowStage,LOCAL_STAGE_MAX_AGE_MS,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding};

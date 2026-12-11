@@ -62,12 +62,10 @@ function projectGraphState({runId,manifest,authority}){
   if(!inputRef||typeof authority.readDurableRecord!=="function")return null;
   const {contentHash}=require("../../orchestrator/durable-contracts.js");
   const {workflowInputPath}=require("./durable-workflow-input.js");
-  const {loadDurableWorkflowStage,workflowStagePath,loadEffectiveGraphRevision}=require("./durable-workflow-stage.js");
+  const {loadDurableWorkflowStage,workflowStagePath,effectiveGraphView}=require("./durable-workflow-stage.js");
   const input=authority.readDurableRecord(inputRef,{expectedSchema:"workflow-data/v1"});
   if(input.run_id!==runId||input.kind!=="INPUT_MANIFEST"||inputRef!==workflowInputPath(runId,input.workflow_data_id)||contentHash(input.payload)!==input.payload_digest)throw Error("RUN_OBSERVATION_GRAPH_INPUT_BINDING_MISMATCH");
-  const originalPlan=input.payload?.command_plan;
-  const revision=loadEffectiveGraphRevision({authority,runId,inputRecord:input,manifest});
-  const plan=revision?{...originalPlan,candidate:revision.payload.candidate}:originalPlan,graph=plan?.candidate?.model_selection?.work_graph;
+  const {plan,goal}=effectiveGraphView({authority,runId,inputRecord:input,manifest}),graph=plan?.candidate?.model_selection?.work_graph;
   if(!plan?.graph_execution||!Array.isArray(graph))return null;
   const byId=new Map(graph.map(t=>[t.task_id,t])),receipts=new Map();
   if(byId.size!==graph.length||graph.some(t=>typeof t.task_id!=="string"||!Array.isArray(t.depends_on)||t.depends_on.some(id=>!byId.has(id))))throw Error("RUN_OBSERVATION_GRAPH_INVALID");
@@ -116,7 +114,7 @@ function projectGraphState({runId,manifest,authority}){
     const requirement=catalog?.find(row=>row.acceptance_id===id);
     return {acceptance_id:id,...(requirement?{requirement:requirement.requirement,verification:requirement.verification}:{}),task_ids:assigned.map(t=>t.task_id),failed_task_ids:failed,pending_task_ids:pending,status:met?"MET":failed.length?"UNMET":"UNKNOWN"};
   });
-  return {execution:plan.graph_execution,original_request_digest:input.payload_digest,...(catalog===null?{}:{goal:{original_request:input.payload.raw_request,plan_digest:contentHash(plan.candidate),repository_revision:manifest.snapshot_refs?.repository_snapshot_id??null,acceptance_catalog:catalog}}),tasks,acceptance,
+  return {execution:plan.graph_execution,original_request_digest:input.payload_digest,...(catalog===null?{}:{goal}),tasks,acceptance,
     final_observation:final?{state:final.state,mission_complete:final.mission_complete===true,pending_reconciliation:final.pending_reconciliation===true}:null,
     ready_task_ids:tasks.filter(t=>t.status==="READY").map(t=>t.task_id),
     unresolved_effect_task_ids:tasks.filter(t=>t.status==="DISPATCHED").map(t=>t.task_id),

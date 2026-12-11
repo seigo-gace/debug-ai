@@ -130,7 +130,8 @@ function developmentAcceptanceReviewCoverage(plan,rows){
   const reviews=(plan.model_selection.work_graph||[]).filter(t=>t.kind==="review"),byId=new Map((rows||[]).map(r=>[r.task_id,r])),covered=new Set(),unqualified=[];
   for(const t of reviews){
     const row=byId.get(t.task_id),proof=row?.acceptance_review,assigned=catalog.filter(c=>t.acceptance_ids.includes(c.acceptance_id)).map(c=>c.acceptance_id);
-    if(row?.status!=="RESULT"||proof?.complete!==true||row.result?.verdict!=="PASS"||row.result?.decision!=="DONE"||!assigned.length||assigned.some(id=>!proof.covered?.includes(id))){unqualified.push(t.task_id);continue;}
+    if(row?.status!=="RESULT"||proof?.complete!==true||row.result?.verdict!=="PASS"||row.result?.decision!=="DONE"||!assigned.length||assigned.some(id=>!proof.covered?.includes(id))||
+      (row.result.claims||[]).some(c=>["UNKNOWN","HYPOTHESIS","REJECTED"].includes(c?.type)&&typeof c.statement==="string"&&assigned.some(id=>c.statement.startsWith("ACCEPTANCE "+id+":")))){unqualified.push(t.task_id);continue;}
     for(const id of assigned)covered.add(id);
   }
   const missing=catalog.map(c=>c.acceptance_id).filter(id=>!covered.has(id));
@@ -152,7 +153,7 @@ function qualifyDevelopmentGraphDelivery({plan,graph,settled,directPaths=null,st
   const planningReviews=reviews.filter(t=>developmentPlanningReviewTarget(tasks,t)!==null);
   if(!initial||verifications.some(v=>!v||v.initial_candidate_id!==initial.candidate_id||v.initial_candidate_hash!==initial.candidate_hash||
     v.candidate_id!==candidate.candidate_id||v.candidate_hash!==candidate.candidate_hash||!Array.isArray(v.verification?.checks)||!v.verification.checks.every(c=>c.patch_candidate_id===candidate.candidate_id&&c.patch_candidate_hash===candidate.candidate_hash))||
-    finalReviews.some(r=>r.review_coverage?.complete!==true)||
+    finalReviews.some(r=>r.review_coverage?.complete!==true||r.result?.claims?.some(c=>c.type==="UNKNOWN"))||
     diagnosisReviews.some(t=>{const target=developmentDiagnosisReviewTarget(tasks,t),row=byId.get(t.task_id),source=byId.get(target);return row.diagnosis_review_target!==target||source?.diagnosis_performed!==true||!source.diagnosis_ref||!source.failure_evidence_ids?.length||row.diagnosis_ref!==source.diagnosis_ref||!row.reviewed_diagnosis_ref||row.diagnosis_review_complete!==true||row.result?.verdict!=="PASS"||row.result?.decision!=="DONE";})||
     planningReviews.some(t=>{const target=developmentPlanningReviewTarget(tasks,t),row=byId.get(t.task_id);return row.planning_review_target!==target||(strictPlanning&&(!nonEmptyString(byId.get(target)?.result?.deliverable_ref)||row.planning_deliverable_ref!==byId.get(target)?.result?.deliverable_ref))||row.planning_completion?.complete!==true||row.result?.verdict!=="PASS";})||
     !Array.isArray(candidate.files)||!candidate.files.length||candidate.files.some(f=>!candidateTask.paths.includes(f))||
