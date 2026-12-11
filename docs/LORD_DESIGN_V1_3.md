@@ -6,7 +6,7 @@
 
 Lordは利用者の開発要求を理解し、必要な調査・設計・計画・新規開発・機能追加・修正・Debug・試験・独立レビューを行い、要求された実成果を返す開発特化AIである。単独能力、複合開発、途中の追加判断、長時間の継続、失敗からの復旧を共通実行機構で提供する。調査・設計・計画のみの依頼も独立した成果として扱う。
 
-利用入口は既存API、CLI、MCP（Cursor/VS Code）、GPTによるGitHub/Host委任。専用アプリF1は本体完成後に同じAPIへ接続する。既存DebugAIの実行・Skill・Tool・学習済み重み・検証資産、既存AI Core、公開済み適合資産を利用する。追加学習・蒸留・有料教師・追加物理モデルは本製品の範囲外。旧API、役割ID、schema、Run、証拠、既存利用者の互換性を維持する。
+利用入口は既存API、CLI、MCP（Cursor/VS Code）、GPTによるGitHub/Host委任。専用アプリF1は本体完成後に同じAPIへ接続する。既存DebugAIの実行・Skill・Tool・学習済み重み・検証資産、既存AI Core、公開済み適合資産、およびMasterが個人利用のために保有し利用を指定したミラーコピー・非公開資料を利用する。公開の有無だけを理由に調査・比較・再利用の対象から除外しない。追加学習・蒸留・有料教師・追加物理モデルは本製品の範囲外。旧API、役割ID、schema、Run、証拠、既存利用者の互換性を維持する。
 
 ## 2. 能力とモジュール構成
 
@@ -219,6 +219,6 @@ GPT/GitHubは既存server-coreのChat Host Request/ServerTerminal/Actions/receip
 | 検証 | sandbox-patch-candidate.js、sandbox-verification.js、repository-snapshot.js、role-output-validator.js、completion-gate.js |
 | 物理実行 | server/roles.js、server/adapters/ai-core.js、command-model-gate.js、model-profiles.js、role-runtime-budgets.js、AI Core PR12 |
 
-既存資産の適合確認→設定/接続→必要な公開資産→必要最小実装の順で選定する。公開資産はrevision・license・依存・資源・既存接点・実試験を確認する。
+既存資産の適合確認→設定/接続→必要な外部資産（公開資産・Master指定の個人利用ミラー資料）→必要最小実装の順で選定する。Claude概念資料の未公開ミラー、PDF、RAW原本、コード・設定・技術資料も調査・比較・適合検討の対象に含める。公開/非公開を技術的採否の基準にせず、原本・版・真正性・依存・資源・既存接点・実試験を照合する。利用権限・ライセンス・機密境界は別途維持し、個人利用の指定を公開・再配布・権限拡大の許可とは扱わない。資料に記載された内部仕様は独立確認できた事実と未確認の記述を区別する。
 
 参考設計原理：[Codex Agent Loop](https://openai.com/index/unrolling-the-codex-agent-loop/)、[OpenAI Harness Engineering](https://openai.com/index/harness-engineering/)、[Anthropic Effective Agents](https://www.anthropic.com/research/building-effective-agents)、[Long-running Harness](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents)、[Context Engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)、[Advanced Tool Use](https://www.anthropic.com/engineering/advanced-tool-use)、[Agent Skills](https://agentskills.io/specification)、[Temporal Workflow](https://docs.temporal.io/workflow-definition)、[OpenAI Agents Guardrails](https://openai.github.io/openai-agents-python/guardrails/)、[mini-SWE-agent](https://github.com/SWE-agent/mini-swe-agent)、[OpenHands](https://github.com/OpenHands/software-agent-sdk)、[LangGraph Persistence](https://docs.langchain.com/oss/javascript/langgraph/persistence)、[Symphony](https://github.com/openai/symphony/blob/main/SPEC.md)、[Aider repo map](https://aider.chat/docs/repomap.html)、[Tree-sitter](https://tree-sitter.github.io/tree-sitter/)、[SWE-bench](https://www.swebench.com/SWE-bench/reference/harness/)、[llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)、[train-jev](https://github.com/shibing624/train-jev)、[fern](https://github.com/reoring/fern)、既存MCP SDK、[GitHub Contents API](https://docs.github.com/en/rest/repos/contents)。採用は既存構成に適合する原理・実装単位とし、既存実行機構の所有権を維持する。
