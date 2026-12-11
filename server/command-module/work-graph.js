@@ -104,7 +104,7 @@ function supportsDevelopmentGraph(decision){
   const ancestors=task=>{const found=new Set();function visit(id){if(found.has(id))return;found.add(id);for(const d of byId.get(id)?.depends_on||[])visit(d);}for(const id of task.depends_on)visit(id);return found;};
   const finalReviews=reviews.filter(t=>checks.some(c=>ancestors(t).has(c.task_id)));
   return checks.every(t=>ancestors(t).has(candidate.task_id))&&reviews.every(t=>finalReviews.includes(t)||developmentPlanningReviewTarget(graph,t)!==null||developmentDiagnosisReviewTarget(graph,t)!==null)&&checks.every(c=>finalReviews.some(t=>ancestors(t).has(c.task_id)))&&
-    diagnoses.every(d=>ancestors(candidate).has(d.task_id)&&reviews.some(r=>developmentDiagnosisReviewTarget(graph,r)===d.task_id&&ancestors(candidate).has(r.task_id)));
+    diagnoses.every(d=>{const qualifiedReviews=reviews.filter(r=>developmentDiagnosisReviewTarget(graph,r)===d.task_id);return ancestors(candidate).has(d.task_id)&&graph.filter(t=>ancestors(t).has(d.task_id)&&!qualifiedReviews.includes(t)).every(t=>qualifiedReviews.some(r=>ancestors(t).has(r.task_id)));});
 
 }
 // Planning artifacts remain on the existing durable graph. A pre-build
