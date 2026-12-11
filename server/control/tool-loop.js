@@ -198,6 +198,13 @@ function scoutClaimSourceIssues(value,observations,registered=[]){
   }
   return issues;
 }
+// Exact lexical boundaries prevent a shorter invented symbol from matching
+// a different identifier. This is still a locator, not semantic call proof.
+function scoutSymbolPresent(content,symbol){
+  if(!/^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(symbol))return content.includes(symbol);
+  const escaped=symbol.replace(/[$]/g,"\\$&");
+  return new RegExp("(?<![\\p{L}\\p{N}_$])"+escaped+"(?![\\p{L}\\p{N}_$])","u").test(content);
+}
 function scoutSourceIssues(value,observations,expectedContract=null,user=null,registered=[]){
   const records=scoutSourceObservations(observations);
   const reads=scoutSourceSpans(records);const issues=[];
@@ -242,9 +249,9 @@ function scoutSourceIssues(value,observations,expectedContract=null,user=null,re
     const index=node.indexOf(":");
     if(index>0){
       const file=node.slice(0,index),symbol=node.slice(index+1);
-      if(!files.includes(file)||!symbol.trim()||!reads.some(r=>r.data.path===file&&r.data.content.includes(symbol)))issues.push({reason:"UNSUPPORTED_SYMBOL",path:file,symbol});
+      if(!files.includes(file)||!symbol.trim()||!reads.some(r=>r.data.path===file&&scoutSymbolPresent(r.data.content,symbol)))issues.push({reason:"UNSUPPORTED_SYMBOL",path:file,symbol});
     }else if(qualifiedRequired)issues.push({reason:"FILE_QUALIFIED_CALL_PATH_REQUIRED",node});
-    else if(!files.includes(node)&&!reads.some(r=>files.includes(r.data.path)&&r.data.content.includes(node)))issues.push({reason:"UNSUPPORTED_CALL_PATH_NODE",node});
+    else if(!files.includes(node)&&!reads.some(r=>files.includes(r.data.path)&&scoutSymbolPresent(r.data.content,node)))issues.push({reason:"UNSUPPORTED_CALL_PATH_NODE",node});
   }
   if(mismatch){
     if(expectedContract!==null&&mismatch.expected!==expectedContract)issues.push({reason:"EXACT_CONTRACT_REQUIRED"});

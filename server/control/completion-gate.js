@@ -142,7 +142,7 @@ function developmentAcceptanceReviewCoverage(plan,rows){
 function qualifyDevelopmentGraphDelivery({plan,graph,settled,directPaths=null,strictPlanning=false}={}){
   if(!plan)return null;
   const incomplete={status:"CANDIDATE_UNVERIFIED",patch_applied:false,apply_authority:"NONE"};
-  if(!supportsDevelopmentGraph(plan)||!developmentAcceptanceCoverage(plan.model_selection.work_graph).complete||!settled||graph.pending_reconciliation||graph.state!=="CANDIDATE_TESTS_AND_REVIEW_OBSERVED"||graph.patch_applied!==false||graph.mission_complete!==false)return incomplete;
+  if(!supportsDevelopmentGraph(plan)||!developmentAcceptanceCoverage(plan.model_selection.work_graph).complete||!settled||graph.pending_reconciliation||graph.evidence_gap===true||graph.state!=="CANDIDATE_TESTS_AND_REVIEW_OBSERVED"||graph.patch_applied!==false||graph.mission_complete!==false)return incomplete;
   const tasks=plan.model_selection.work_graph,candidateTask=tasks.find(t=>t.kind==="candidate"),candidate=graph.candidate,rows=graph.graph_results;
   if(!candidate||candidate.patch_applied!==false||!Array.isArray(rows)||rows.length!==tasks.length||rows.some(r=>r.status!=="RESULT"))return incomplete;
   const byId=new Map(rows.map(r=>[r.task_id,r]));

@@ -294,6 +294,7 @@ test("candidate-only API delivers exact graph evidence without granting mission 
  const out=await api.lookup(direct);assert.equal(out.candidate_delivery.status,"VERIFIED_CANDIDATE_AVAILABLE");assert.deepEqual(out.candidate_delivery.candidate_evidence,evidence);assert.equal(out.candidate_delivery.apply_authority,"NONE");assert.equal(out.complete,false);assert.equal(out.requested_result_complete,true);assert.equal(out.followup_required,false);
  for(const bad of [
    {...graph,pending_reconciliation:true},
+   {...graph,evidence_gap:true},
    {...graph,result_evidence:[]},
    {...graph,result_evidence:[{...evidence,payload:{...evidence.payload,value:{...evidence.payload.value,operations:[{type:"create",path:"src/index.cjs",content:"changed"}]}}}]},
    {...graph,graph_results:graph.graph_results.map(x=>x.task_id==="review"?{...x,review_coverage:{complete:false}}:x)},

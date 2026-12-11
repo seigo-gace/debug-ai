@@ -547,6 +547,7 @@ test("R2 explicitly requested file:symbol trace does not accept a filename-only 
  assert.deepEqual(scoutSourceIssues(base,obs,null,user),[{reason:"FILE_QUALIFIED_CALL_PATH_REQUIRED",node:"a.js"}]);
  assert.deepEqual(scoutSourceIssues({...base,call_path:[]},obs,null,user),[{reason:"FILE_QUALIFIED_CALL_PATH_REQUIRED"}]);
  assert.deepEqual(scoutSourceIssues({...base,call_path:["a.js:invokeDirect","a.js:bindModel"]},obs,null,user),[]);
+ assert.deepEqual(scoutSourceIssues({...base,call_path:["a.js:invoke","a.js:Model"]},obs,null,user),[{reason:"UNSUPPORTED_SYMBOL",path:"a.js",symbol:"invoke"},{reason:"UNSUPPORTED_SYMBOL",path:"a.js",symbol:"Model"}]);
  assert.deepEqual(scoutSourceIssues({...base,call_path:[],unknowns:["Call path remains unresolved; actual source does not establish the requested edge."]},obs,null,user),[]);
  assert.deepEqual(scoutSourceIssues(base,obs,null,JSON.stringify({task:"List source files only",evidence:[{text:"file:symbol"}]})),[]);
 });
