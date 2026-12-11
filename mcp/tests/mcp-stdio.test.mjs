@@ -103,6 +103,8 @@ test('real stdio MCP handshake lists guarded tools and calls health', { timeout:
     assert.equal(invalid.isError, true);
     assert.equal(mock.requests.length, before+4);
     const resume=listed.tools.find(tool=>tool.name==='debugai_resume');
+    assert.match(resume.description,/fixed-path candidate generation/);
+    assert.match(resume.description,/Independent review.*cannot be overridden/);
     assert.deepEqual(Object.keys(resume.inputSchema.properties).sort(),['field_directive','recovery','run_id']);
     assert.deepEqual(Object.keys(resume.inputSchema.properties.field_directive.properties).sort(),['directive_id','expected_generation','instruction','task_id']);
     assert.equal(resume.inputSchema.additionalProperties,false);

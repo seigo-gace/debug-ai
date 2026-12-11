@@ -13,7 +13,7 @@ function usage(){return [
   'debugai develop <start|lookup> --input-json <request-id/repo/request JSON>',
   'debugai analyze "<request>" [--repo <server-visible-path>] [--run-id <id>]',
   'debugai start "<request>" [--repo <server-visible-path>]',
-  'debugai resume [--run-id <id>] [--recovery-json <exact server recovery contract>]',
+  'debugai resume [--run-id <id>] [--recovery-json <exact server recovery contract> | --field-directive-json <scoped clarification; requires exact run ID>]',
   'debugai wait [<run-id>] [--interval-ms <n>] [--timeout-ms <n>]',
   'debugai patch "<purpose>" [--run-id <id>] [--paths <a,b>]',
   "debugai verify [--repo <server-visible-path>] [--paths <a,b>]",

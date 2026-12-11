@@ -139,7 +139,7 @@ export function createDebugAIMcpServer({ execute = defaultExecute, env = process
   }, invoke('debugai_start'));
 
   server.registerTool('debugai_resume', {
-    description: 'Resume an existing durable DebugAI analysis run by exact run_id. For an explicitly recoverable blocked run, supply the exact observed generation, step and server recovery code. Optional field_directive adds a clarification to an unstarted research/design/planning task in a personal run at the observed generation; cannot be combined with recovery. The existing server validates admission; no new run, automatic retry, approval or apply is authorized.',
+    description: 'Resume an existing durable DebugAI analysis run by exact run_id. For an explicitly recoverable blocked run, supply the exact observed generation, step and server recovery code. Optional field_directive adds one clarification to an unstarted research/design/planning or fixed-path candidate generation task in a personal run at the observed generation; cannot be combined with recovery. Independent review and permission to execute, apply or publish cannot be overridden. The existing server validates admission; no new run, automatic retry, approval or apply is authorized.',
     inputSchema: z.strictObject({ run_id: runIdSchema, recovery: z.strictObject({ expected_generation:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), expected_step:z.string().min(1), failure_code:z.string().min(1) }).optional(), field_directive:z.strictObject({directive_id:z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),expected_generation:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),task_id:z.string().min(1),instruction:z.string().min(1).max(65536)}).optional() }),
   }, invoke('debugai_resume'));
 
