@@ -146,3 +146,15 @@ test("RunAuthority checks the generation and both task/directive refs atomically
   assert.equal(a.loadDurable(runId).manifest.workflow_input_refs.graph_task,undefined);
  }finally{fs.rmSync(runtimeRoot,{recursive:true,force:true});}
 });
+
+
+test("existing personal manifest budget counts admitted dispatches and only measured tokens",()=>{
+ const {makeInitialManifest,applyPersonalBudgetEvent}=require("../../orchestrator/execution-manifest.js");
+ let m=makeInitialManifest({run_id:"run_budget",request_digest:"a".repeat(64),policy_refs:{personal_control_policy:{schema:"fixture"}},budget_policy:{max_model_dispatches_per_run:1,max_tool_dispatches_per_run:1,max_tokens_per_run:30,max_wall_time_ms_per_run:100}});
+ m=applyPersonalBudgetEvent(m,{kind:"MODEL_REQUEST"},100);assert.equal(m.job.model_dispatches,1);assert.equal(m.job.started_at,100);
+ assert.throws(()=>applyPersonalBudgetEvent(m,{kind:"MODEL_REQUEST"},101),/RUN_BUDGET_DISPATCH_EXHAUSTED/);
+ m=applyPersonalBudgetEvent(m,{kind:"MODEL_USAGE",total_tokens:20},102);assert.equal(m.job.tokens_consumed,20);
+ m=applyPersonalBudgetEvent(m,{kind:"MODEL_USAGE",total_tokens:null},103);assert.equal(m.job.tokens_consumed,20);assert.equal(m.policy_refs.personal_token_accounting_incomplete,true);
+ m=applyPersonalBudgetEvent(m,{kind:"TOOL_REQUEST"},104);assert.equal(m.job.tool_dispatches,1);
+ assert.throws(()=>applyPersonalBudgetEvent(m,{kind:"TOOL_REQUEST"},200),/RUN_BUDGET_WALL_EXHAUSTED/);
+});

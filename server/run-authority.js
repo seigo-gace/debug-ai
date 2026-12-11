@@ -7,7 +7,7 @@ const {Store}=require("../orchestrator/store.js");
 const {StateMachine}=require("../orchestrator/state-machine.js");
 const {CommitProtocol,makeCommitId}=require("../orchestrator/commit-protocol.js");
 const {makeRunStateV2,validateRunStateV2,validateExecutionManifest,contentHash}=require("../orchestrator/durable-contracts.js");
-const {makeInitialManifest,evolveManifest,digestManifest}=require("../orchestrator/execution-manifest.js");
+const {makeInitialManifest,evolveManifest,digestManifest,applyPersonalBudgetEvent}=require("../orchestrator/execution-manifest.js");
 const {normalizeChatOrigin,workflowInputPath,loadDurableAnalysisInput}=require("./control/durable-workflow-input.js");
 const {PERSONAL_DIRECT_ROLES}=require("./roles.js");
 // Bind only newly admitted personal input. Historical runs keep their
@@ -228,7 +228,13 @@ class RunAuthority{
     if(record.run_id!==runId||record.payload.execution_profile!=="PERSONAL_DEVELOPMENT"||contentHash(personalControlPolicy(manifest,record))!==contentHash(pinned))throw chatOriginError("PERSONAL_CONTROL_POLICY_BINDING_MISMATCH");
     return pinned;
   }
-  async commitDurable({runId,manifestPatch={},runStatePatch={},immutableRecords=[],commitId=null,expectedInputRef=null,expectedInputRefs=[],expectedGeneration=null}={}){
+  async accountPersonalDispatch(runId,event){
+    if(!this.durableEnabled())return null;
+    const live=this.loadDurable(runId,{allowMissing:true});if(!live?.manifest?.policy_refs?.personal_control_policy)return null;
+    this.assertPersonalControlPolicy(runId);
+    return this.commitDurable({runId,budgetEvent:event});
+  }
+  async commitDurable({runId,manifestPatch={},runStatePatch={},immutableRecords=[],commitId=null,expectedInputRef=null,expectedInputRefs=[],expectedGeneration=null,budgetEvent=null}={}){
     const protocol=this._requireDurable(),epoch=this.loadDurable(runId).state.execution_epoch;
     const prior=this.durableCommitTails.get(runId)||Promise.resolve();
     const operation=prior.then(async()=>{
@@ -247,6 +253,7 @@ class RunAuthority{
         }
       }
       assertPersonalPolicyPreserved(manifest,nextManifest);
+      if(budgetEvent!==null)nextManifest=applyPersonalBudgetEvent(nextManifest,budgetEvent);
       const committed=await protocol.commit({runId:state.run_id,expected:{generation:state.generation,execution_epoch:state.execution_epoch},manifest:nextManifest,runStatePatch,immutableRecords,commitId});
       return{state:committed.state,manifest:nextManifest,commit:committed};
     });

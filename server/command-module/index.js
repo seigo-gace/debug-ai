@@ -237,7 +237,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
   const planner=aiCore.planning_model??"qwen35";
   if(planner!=="qwen35"&&planner!==PERSONAL_PLANNER)fail("COMMAND_PLANNER_INVALID");
   function status(){return {schema:VERSION,configured_models:(planner==="qwen35"?MODELS:[planner]).filter(x=>configured().has(x)),external_qualification_enabled:allowExternalQualification,execution_authority:"NONE",quality_status:"NOT_VERIFIED"};}
-  async function evaluate({packet,mode,deadlineAt,maxTokensByModel,signal=null,planningSelection=false,planningDeliverable=false,commandModel=null,advisoryTask=null}={}){
+  async function evaluate({packet,mode,deadlineAt,maxTokensByModel,signal=null,planningSelection=false,planningDeliverable=false,commandModel=null,advisoryTask=null,dispatchBudget=null}={}){
     const input=makePacket(packet);
     if(advisoryTask!==null){
       if(planner!==PERSONAL_PLANNER||standalone||planningSelection||planningDeliverable||mode!=="QWEN_ONLY"||input.data_class!=="LOCAL_ONLY"||!/^consult_[a-f0-9]{24}_work_arbitrate$/.test(input.case_id)||!advisoryTask||!["research","design","planning","candidate","review"].includes(advisoryTask.kind)||!ROLE_IDS.has(advisoryTask.role)||![PERSONAL_PLANNER,"dasd4b"].includes(commandModel))fail("PERSONAL_ARBITRATION_HANDOFF_INVALID");
@@ -286,7 +286,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
       try{
         response=await aiCore.callCommandModel(model,{
           system,user,
-          maxTokens:maxTokensByModel[model],deadlineAt,signal,dataClass:input.data_class,...(personalPlan?{outputEnvelope:planningDeliverable?(deliverableCapability==="design"?PERSONAL_DESIGN_DELIVERABLE_ENVELOPE:PERSONAL_PLAN_DELIVERABLE_ENVELOPE):planningSelection?PERSONAL_PLANNING_SELECTION_ENVELOPE:PERSONAL_PLAN_ENVELOPE}:{}),...(model==="deepseek"?{effectId:"command:"+contentHash({case_id:input.case_id,input_digest:contentHash(input),system,user})}:{})
+          maxTokens:maxTokensByModel[model],deadlineAt,signal,...(dispatchBudget?{dispatchBudget}:{}),dataClass:input.data_class,...(personalPlan?{outputEnvelope:planningDeliverable?(deliverableCapability==="design"?PERSONAL_DESIGN_DELIVERABLE_ENVELOPE:PERSONAL_PLAN_DELIVERABLE_ENVELOPE):planningSelection?PERSONAL_PLANNING_SELECTION_ENVELOPE:PERSONAL_PLAN_ENVELOPE}:{}),...(model==="deepseek"?{effectId:"command:"+contentHash({case_id:input.case_id,input_digest:contentHash(input),system,user})}:{})
         });
         if(signal?.aborted)fail("COMMAND_CANCELLED");
         if(Date.now()>=deadlineAt)fail("COMMAND_DEADLINE_EXPIRED");

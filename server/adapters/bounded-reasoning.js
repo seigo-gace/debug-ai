@@ -104,7 +104,8 @@ async function runBoundedReasoningCompletion({
   onDelta=null,
   streamPhaseOne=true,
   responseFormat=null,
-  temperature=0.2
+  temperature=0.2,
+  dispatchBudget=null
 }){
   const started=performance.now();
   const telemetry={phases:[],reasoning_char_length:0,reasoning_digest:null};
@@ -119,6 +120,7 @@ async function runBoundedReasoningCompletion({
     chat_template_kwargs:{enable_thinking:false},
     ...(responseFormat?{response_format:responseFormat}:{})
   };
+  await dispatchBudget?.({kind:"MODEL_REQUEST"});
   const phaseOneResponse=await dispatchCompletion({fetchImpl,url:spec.origin+"/v1/chat/completions",req,headers,body:phaseOneBody,expectStream:streamPhaseOne});
   try{
     weightIdentity=readInferenceWeightIdentity(phaseOneResponse,model,modelId,expectedBinding);
@@ -156,6 +158,7 @@ async function runBoundedReasoningCompletion({
     content_chars:phaseOne.content.length,
     reasoning_chars:phaseOne.reasoning.length
   }));
+  await dispatchBudget?.({kind:"MODEL_USAGE",total_tokens:Number.isSafeInteger(phaseOne.usage?.total_tokens)?phaseOne.usage.total_tokens:null});
   if(phaseOneAnswer){
     return Object.freeze({
       content:phaseOneAnswer,
@@ -180,6 +183,7 @@ async function runBoundedReasoningCompletion({
     ...(responseFormat?{response_format:responseFormat}:{})
   };
   const phaseTwoStarted=performance.now();
+  await dispatchBudget?.({kind:"MODEL_REQUEST"});
   const phaseTwoResponse=await dispatchCompletion({fetchImpl,url:spec.origin+"/v1/chat/completions",req,headers,body:phaseTwoBody,expectStream:false});
   let phaseTwoWeight=null,phaseTwoBudget=null;
   try{
@@ -204,6 +208,7 @@ async function runBoundedReasoningCompletion({
     content_chars:choice.message.content.length,
     reasoning_chars:0
   }));
+  await dispatchBudget?.({kind:"MODEL_USAGE",total_tokens:Number.isSafeInteger(envelope.usage?.total_tokens)?envelope.usage.total_tokens:null});
   if(!answer.trim())fail("DASD_REASONING_BUDGET_EXHAUSTED_NO_ANSWER",{bounded_reasoning:telemetry});
   if(onDelta)onDelta(answer);
   if(phaseTwoWeight)weightIdentity=phaseTwoWeight;
@@ -266,7 +271,8 @@ async function executeBoundedReasoningForCommand({model,spec,options,fetchImpl,a
     onDelta:null,
     streamPhaseOne:true,
     responseFormat,
-    temperature:0
+    temperature:0,
+    dispatchBudget:options.dispatchBudget??null
   });
 }
 

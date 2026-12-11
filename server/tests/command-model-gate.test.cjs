@@ -596,3 +596,11 @@ test("continued reviewer grammar requires actual admitted citations for facts an
   }
  }
 });
+
+
+test("bound manifest accounting occurs before the actual model POST and after measured usage",async()=>{
+ const events=[],ai=adapter(async(_,o)=>{if(o.method==="GET")return identity(QWEN_MODEL);events.push("POST");return answer(QWEN_MODEL);});
+ const out=await ai.callCommandModel("qwen35",{...opts(),dispatchBudget:async e=>events.push(e)});assert.equal(out.telemetry.total_tokens,15);
+ assert.deepEqual(events,[{kind:"MODEL_REQUEST"},"POST",{kind:"MODEL_USAGE",total_tokens:15}]);
+ events.length=0;await assert.rejects(()=>ai.callCommandModel("qwen35",{...opts(),dispatchBudget:async()=>{throw Object.assign(Error("RUN_BUDGET_DISPATCH_EXHAUSTED"),{code:"RUN_BUDGET_DISPATCH_EXHAUSTED"});}}),e=>e.code==="RUN_BUDGET_DISPATCH_EXHAUSTED");assert.deepEqual(events,[]);
+});

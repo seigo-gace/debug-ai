@@ -51,7 +51,7 @@ function wrapAuthorityForRunObservation(authority,runtimeEvidence){
   WRAPPED.set(authority,proxy);return proxy;
 }
 
-function observeAiCalls({aiCore,runId,runtimeEvidence,onEvent=null}={}){
+function observeAiCalls({aiCore,runId,runtimeEvidence,onEvent=null,authority=null}={}){
   return new Proxy(aiCore,{
     get(target,property){
       if(property!=="call"&&property!=="callRoleModel")return Reflect.get(target,property);
@@ -94,7 +94,7 @@ function observeAiCalls({aiCore,runId,runtimeEvidence,onEvent=null}={}){
         }
         persist({phase:"ROLE_START"});
         try{
-          const observedOptions={...options,...(["code_scout","causal_scout"].includes(role)?{scoutBatchId:runId}:{}),onProgress:event=>{persist(event);options.onProgress?.(event);}};
+          const observedOptions={...options,...(authority?.accountPersonalDispatch?{dispatchBudget:event=>authority.accountPersonalDispatch(runId,event)}:{}),...(["code_scout","causal_scout"].includes(role)?{scoutBatchId:runId}:{}),onProgress:event=>{persist(event);options.onProgress?.(event);}};
           const out=await Reflect.apply(method,target,switched?[role,modelOrOptions,observedOptions]:[role,observedOptions]);
           bindObservedModel(out.model);
           persist({phase:"SUCCEEDED",telemetry:out.telemetry,control_plane:out.control_plane,dispatch_attempt:out.attempts,continuation_assessment:"TERMINAL"});
@@ -110,7 +110,7 @@ function observeAiCalls({aiCore,runId,runtimeEvidence,onEvent=null}={}){
   });
 }
 
-function observeToolCalls({toolRuntime,runId,runtimeEvidence,onEvent=null,observationIntervalMs=60000}={}){
+function observeToolCalls({toolRuntime,runId,runtimeEvidence,onEvent=null,observationIntervalMs=60000,authority=null}={}){
   if(!toolRuntime||typeof toolRuntime!=="object")return toolRuntime;
   if(!Number.isInteger(observationIntervalMs)||observationIntervalMs<1||observationIntervalMs>60000)throw new Error("TOOL_OBSERVATION_INTERVAL_INVALID");
   return new Proxy(toolRuntime,{get(target,property){
@@ -125,6 +125,7 @@ function observeToolCalls({toolRuntime,runId,runtimeEvidence,onEvent=null,observ
         runtimeEvidence?.write(runId,"tool_invocation",payload);
         if(onEvent)Promise.resolve(onEvent({run_id:runId,kind:"tool_invocation",severity:phase==="FAILED"?"error":"info",...payload})).catch(()=>console.error("DebugAI tool observation log delivery failed"));
       }
+      await authority?.accountPersonalDispatch?.(runId,{kind:"TOOL_REQUEST"});
       persist("TOOL_WAIT");const heartbeat=setInterval(()=>persist("TOOL_WAIT","OBSERVATION"),observationIntervalMs);heartbeat.unref?.();
       try{const result=await target.execute(request);persist(result?.status==="OK"?"SUCCEEDED":"FAILED");return result;}
       catch(error){persist("FAILED","PROGRESS","TOOL_EXECUTION_ERROR");throw error;}

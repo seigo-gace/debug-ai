@@ -509,6 +509,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
         if(attemptDeadline<=attemptStarted)reject("COMMAND_DEADLINE_EXPIRED");
         attemptTimeoutSignal=AbortSignal.timeout(Math.max(1,attemptDeadline-attemptStarted));
         const attemptSignal=AbortSignal.any([abort,attemptTimeoutSignal]);
+        await options.dispatchBudget?.({kind:"MODEL_REQUEST"});
         response=await fetchImpl(spec.origin+"/v1/chat/completions",{method:"POST",headers:{...requestHeaders},body:serialized,dispatcher:transport,signal:attemptSignal,redirect:"error"});
         if(response?.ok&&response.status===200){deadlineAt=attemptDeadline;break;}
         if(model==="deepseek"){await response?.body?.cancel?.();reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null});}
@@ -551,6 +552,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     const choice=envelope.choices[0],content=choice?.message?.content,usage=envelope.usage;
     const elapsed=Math.max(0,Math.floor(performance.now()-started));
     const telemetry={queue_wait_ms:queueWaitMs+confirmedGateWaitMs,upstream_request_wall_ms:Math.max(0,elapsed-confirmedGateWaitMs),role_wall_ms:queueWaitMs+elapsed,prompt_tokens:number(usage?.prompt_tokens),completion_tokens:number(usage?.completion_tokens),total_tokens:number(usage?.total_tokens),...(localModel(model)?{request_body_sha256:createHash("sha256").update(serialized).digest("hex"),system_prompt_sha256:createHash("sha256").update(system).digest("hex"),user_prompt_sha256:createHash("sha256").update(user).digest("hex"),prefix_hash:createHash("sha256").update(system).digest("hex"),prompt_cache_requested:options.promptCache??null,prompt_eval_ms:number(envelope.timings?.prompt_ms)??number(envelope.timings?.prompt_eval_ms),decode_ms:number(envelope.timings?.predicted_ms)??number(envelope.timings?.decode_ms),cache_hit_tokens:number(envelope.timings?.cache_hit_tokens)??number(envelope.timings?.cached_tokens)??number(envelope.timings?.cache_n)??number(usage?.prompt_tokens_details?.cached_tokens),cache_miss_tokens:number(envelope.timings?.cache_miss_tokens)??number(envelope.timings?.prompt_n)}:{}),cost:teacherReceipt?teacherReceipt.charge_units/1e12:number(usage?.cost)};
+    await options.dispatchBudget?.({kind:"MODEL_USAGE",total_tokens:Number.isSafeInteger(telemetry.total_tokens)?telemetry.total_tokens:null});
     if(choice?.finish_reason!=="stop"||typeof content!=="string"||!content.trim()||choice?.message?.tool_calls?.length){
       const completion_kind=choice?.finish_reason==="length"?"OUTPUT_LIMIT":choice?.message?.tool_calls?.length?"UNEXPECTED_TOOL_CALL":typeof content!=="string"||!content.trim()?(typeof choice?.message?.reasoning_content==="string"&&choice.message.reasoning_content.trim()?"REASONING_ONLY":"EMPTY_FINAL"):"OTHER_FINISH";
       reject("COMMAND_GATE_INCOMPLETE_RESPONSE",{telemetry,completion_kind,work_item_step_max_tokens:options.outputEnvelope===WORK_ITEM_ENVELOPE?dispatchMaxTokens:null,...(localBudget?{local_context_budget:localBudget}:{})});
@@ -565,7 +567,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
   }catch(error){
     // No automatic retry after a paid/ambiguous request, and no upstream
     // response body, credentials or raw reasoning exposed to the caller.
-    if(error instanceof CommandGateError)throw error;
+    if(error instanceof CommandGateError||/^(?:RUN_BUDGET_|PERSONAL_CONTROL_POLICY_|EPOCH_FENCED)/.test(error?.code||""))throw error;
     reject(signal?.aborted?"COMMAND_CANCELLED":(deadlineSignal.aborted||attemptTimeoutSignal?.aborted)?"COMMAND_DEADLINE_EXPIRED":"COMMAND_GATE_TRANSPORT_FAILED",{dispatch_started:dispatched});
   }
 }
