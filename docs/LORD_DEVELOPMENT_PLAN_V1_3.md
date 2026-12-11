@@ -44,31 +44,19 @@
 
 ## 3. 実装基準と残作業
 
-製品基準：[43704ee](https://github.com/seigo-gace/debug-ai/commit/43704ee1550e3345e3811c6bf409241694a12bd0)。固定master単一所有/版/hash、司令塔・専門・会話適用、通常調査phase分離、同一Run追加指示の未着手research/design/planning/candidate受付・依存継承、atomic binding・receipt・再起動照会、CLI/MCP互換、設計提案/既存事実の分離を実装済み。CI 5ワークフロー合格（7 check-run）、Verify 1874+125=1999/1999（[実行](https://github.com/seigo-gace/debug-ai/actions/runs/48685024647)）。実HTTP→永続graph→fixture model inputの回帰は実モデル受入ではない。
+製品基準：[43704ee](https://github.com/seigo-gace/debug-ai/commit/43704ee1550e3345e3811c6bf409241694a12bd0)。固定master、既存Graph/永続状態・field directive・候補/試験・CLI/MCP互換を再利用。基準CI 7チェック成功、Verify 1874+125=1999/1999（[実行](https://github.com/seigo-gace/debug-ai/actions/runs/48685024647)）。fixtureは実モデル受入ではない。実行の詳細・保存証拠は[対応表](./LORD_CURSOR_MAPPING_V1_3.md)・[実装Current](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7605828535)。
 
-| 系統 | 残作業と検証 |
+| 既存系統 | 完成のための最小残作業 |
 | --- | --- |
-| A | 共通契約を再実装せず、C1/C2/A1で実送信経路の適用版/hash・role/phase/Skill・Tool admission、Goal/受入IDを接続。work-graph.jsの定型graphで共通original_requestだけとなる経路を複合要求の成果別対応へ適合させ、Compilerの英語keyword依存を明示kind/role/phase優先へ。R1/E12/E14で要求欠落・不明ID・未適用指示を検出。run-observation-context/Manifestの既存参照で実送信を照合する |
-| B | C3/C4：現行field directiveの未着手候補までの接続を保持。work-graph-executionの並列/復元/効果照合を維持し、WorkflowのRESULT/依存成果と未達評価、未決DISPATCHEDなしでDONEとなる経路を原因別再計画/再修正へ接続。次taskへの追加訂正、実適用receipt、State Capsuleの既存状態view、独立task補充をE07/E08/E12/E14で確認。真正の保留・終端不成立・候補のみの契約を維持 |
-| C | 保存済みR2実source/LSP/依存/引用、R4 Astera原本と実Node検証を再利用。C1/D3で調査集約のscope/依存/受入対応/実token余裕を検査し、既存原質問と必要原文を保持。正確な実source/条件別根拠と意味評価の不足のみ補う。段階的Skill/Tool、原本・決定・未達・次作業の投影と同課題総時間をR2/R4/E06/E13で確認 |
-| D | 保存候補246ce331…の実caller/直接export・機能/holdout結果を用い誤った意味レビューを是正。W3既存設計8項目と未確定2点を保持し、既存API事実と新interface提案を区別して解決、計画9項目・独立評価・相談/通常復帰へ。候補/適用/完成を分離。E03に含む旧L4/L5の失敗・実課題・独立oracle/holdoutを保持し、現行物理モデルで既存の原因/試験・候補を照合、未達条件を是正。旧段階全体を新規開発にしない。C3/C4/B2/E3で個別依頼成果の受入と処理終了・適用missionの区別を既存receipt/inspectへ接続。一般開発Graphの検証済み同一候補を、適用要求時は既存承認→適用→反映後再試験→独立最終評価→Strict Completionに渡す実経路を確認・不足のみ修正 |
-| E | 実model/weight/資源、品質同一の性能比較、既存Jev/fern適合、実利用・正式配備readback。正式認可未成立の操作は保留し、許可済みの独立工程を先行 |
+| P0 共通/C3/C4/B2 | 既存API・Graph・候補・継続を実利用し、回復可能な未達→次作業、要求別成果/依存/個別受入、同一候補→既存承認・適用・再試験・独立最終判定の不足のみ接続。固定3task deliveryの再計画互換、field directiveと実送信の適用、必要Skill選択は実要求で問題が出る箇所を修正。E07/E08/E12/E14 |
+| W1a/W1b | R2の既存LSP/source/caller/依存・R4のAstera原本とNode試験を再利用し、必要根拠の意味評価・原文・版/条件の不足だけ補う。必要時既存KB、実tokenに応じた取得/文脈/集約改善。R2/R4/E06 |
+| W2 | 保存候補246ce331…と実caller/function export・機能/holdoutを使って意味誤判定を是正。旧L4/L5を含むE03既存課題・原因oracle、R3/R5/R6、E01〜E07の実成果を成立させる。候補/適用/完成を区別、既存E02限定合格保持 |
+| W3 | 保存設計8項目のunknown2点を解決、既存事実と新提案を区別し、計画9項目・独立評価へ。R1/R7/E12、必要時のみ難問相談→裁定→通常実行 |
+| P0 性能/W4 | 成立能力から既存API/GPT/GitHub/MCP/IDEを実利用、既存Jev/fern・cache・生成高速化を品質/資源付き実測で選定。認可済み正式採用・配備・readbackへ。E00/E09/E10/E11/E13/E14、A〜G |
 
-上表A〜Eは残作業の系統名であり、設計§9の正式受入A〜Gや作業IDの接頭文字ではない。実行単位は既存IDで管理する。P0の全機構完成を待たず、R2/R4保存成果の意味判定、W2既存候補の実caller照合、W3設計/計画の不足解決、許可済み入口・性能計測を独立して進める。回復可能な未達の実行接続を先行し、根拠/候補/実試験の成立単位から既存入口で成果取得を実証する。新しい管理機構・試験IDを設置しない。C1/C2/C3/D2/D3の技術比較・既存資産選定では、Master指定の個人利用ミラー（Claude未公開資料、PDF・RAW・コード・設定を含む）も必要な責務に対応付けて確認し、適合する方式・実装資産を利用する。未公開という理由だけで除外しない。真正性・互換性・利用権限・実効果を区別し、E06の公開技術による原試験条件は維持する。
+上記は§1の既存ID/§2の工程を進める実作業であり、新しい工程・試験ID・管理機構ではない。5系統の実行可能部分を独立並行し、確認済み成果を引き渡す。P0全完了、資料/制御/KB棚卸し、全旧資産の再評価を開始条件にしない。既存制御層・Claude概念（個人利用ミラーを含む）・公開資産・旧KBは、実際に不足を補う場合だけ使用する。新学習・教師・新DB・新scheduler・無関係な最適化なし。保護評価、認可、原受入を維持する。正式受入の現状はCurrentで管理（既存E02以外未受入）。
 
-AI制御層の追加監査を既存作業へ統合する（新作業ID・新基盤なし）。優先は実要求完遂と既存成果の再利用であり、監査表の更新だけを完成としない。
-
-| 既存ID | 実装確認・不足分の是正・実試験 |
-| --- | --- |
-| A1/C1/C2/C3 | recovered-assets/control-plane-gap-audit、既存RunAuthority/Manifest/role contracts/Compilerを利用。ABR8/KAGURAのPreflight、Material scope、Role/phase/Skill、Tool前後、親子成果/失敗継続、停止/復帰をAPI/CLI/MCP/Graph/直接役の実境界で照合。静的登録だけの合格を避け、既存正常/拒否/復帰試験に不足ケースを結合（E08/E12/E14） |
-| C2/D3/D1 | Tool選択とSkill procedureの単一binding、既存tool-loop L34/L1000–1025の許可・重複・個別receipt・定型取得を維持。プログラム内の安全な定型batch/独立I/O、引数例・結果projection、実token/予算/未実行要求保持を実課題で評価（R2/R4/E06/E13） |
-| D3/C2/C4/E1/E2 | 旧学習KBを必要時読取：tgserver.search/knowledge.search、evidence-registry、rejected-history-provider、既存teaching-kb-storeのintegrity/receiptを再利用。現地既存資産の存在と許可済み読取、検証済み知識/参考/保護評価の区別、版・scope・fingerprint・元digest/原本・出所のbinding、漏出/古い知識/不適合拒否を確認。未確認または不要なら通常経路。学習/teacher/export/再登録を起動しない（R2/R4/R5/R6/R7/E06/E12/E13/E14の該当条件） |
-| C3/C4/E3 | 前回の一般graph→既存適用・Strict Completion接続を最優先で継続。子の観測・要求成果・適用完了を混同せず、既存検証済み候補・原本の再利用。独立評価と適用後の実試験から次作業。KB由来の成功主張や候補を現行実効果に置換しない |
-| E1/E2/F2 | 原22試験・A〜Gの実成果・受入を維持。公開資料やミラー/KBの採用は対象機能・利用権限・適合性・実効果で選定。実機状態・Source CI・実モデル・KB適用性は別。既存L4/L5課題・E02証拠・全確定成果を保持 |
-
-保存成果・失敗原因・具体的Run/receipt/認可対象は[実装Current](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7605828535)を参照する。現時点の正式受入は4責務0/4、7能力0/7、本体0/16、1/22（E02受入済み）。これは機能実装率ではない。
-
-**未決の受入条件（E09）**：原条件の1/2/3/4モデル実推論時間重複（MiMo含む）と現行4B最大2・9B排他が競合する。許可範囲内の1/2推論・4モデル利用・独立Work並行・競合隔離を先に実証する。3/4実推論重複は未達として残し、資源安全を含む正式仕様調停が成立するまでE09全合格および本体正式完成に算入しない。原条件を縮小する場合は正式仕様変更として扱う。
+**E09未決**：原1/2/3/4モデル実推論時間重複と4B最大2/9B排他が競合する。許可範囲の実測・他工程は継続し、3/4同時の正式受入だけ未決とする。原条件を変更せず、安全設計・正式仕様調停に従う。
 
 ## 4. 実践試験（原22件）
 

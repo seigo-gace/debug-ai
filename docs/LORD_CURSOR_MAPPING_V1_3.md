@@ -1,6 +1,6 @@
 # Lord v1.3 — 既存実装・試験マッピング / 2026-12-10
 
-この文書は基準SHA時点の実装・試験対応の参考資料である。製品仕様・受入は現行の設計と開発計画、実装状態はCurrentに従う。
+この文書は必要なSource・保存成果を探すための参考索引であり、全項目を順に実装・再調査する指示ではない。基準SHA時点の実装・試験対応を保持する。製品仕様・受入は現行の設計と開発計画、実装状態はCurrentに従う。
 対象: seigo-gace/debug-ai PR #115（Draft）/ Current #41。基準コード f6780c23ba0568c88ea5e10e2553e89d5676b619。Core PR12 477e5f8d8366b416ba49a2a055bb0face13aaa45（Draft、共有提供元への変更許可ではない）。
 設計・計画: [設計全文](LORD_DESIGN_V1_3.md)・[計画全文](LORD_DEVELOPMENT_PLAN_V1_3.md)。両原本のv1.3を優先し、旧順序・旧ターン期限・旧IDE先行は履歴。原試験の詳細は計画§4、設計§9/§5.3を読むこと。資料の再作成・全マッピングの再調査を作業にしない。変更されたHEAD・対象関数・未確定証拠だけ更新する。
 
@@ -13,7 +13,7 @@ Current #41 / PR115へCursor HEAD 298118fd46b5d375e1aa3c3f191947835890810cを非
 Masterの今回の明示許可: Cursor主担当は利用可能なClaude Opus 5.5（High、既存契約範囲）、Composerをサブエージェントとして必ず実利用する。Composerをどの作業・何人・何回・どのタイミングで使用するかはCursor主担当の判断に全面委任する。固定分担・固定チェーン・別Provider・新規費用・自動PRレビューなし。Lord製品の物理モデル構成は変更しない。
 このブランチは監修の参照資料＋PR115の確認済み実コードからの隔離作業用。PR115/他CHATとの同一ファイル・Host/モデル競合を避ける。Cursorはserver-core README→LOAD_SCOPE→Manifest→Rule #16→Currentを適用し、通常のeditor/shell/testを使用する。CHAT専用#17/Notion/CHAT Host経路を必須にしない。既存Repoの中のowned branch/linked worktreeのみ。新規top-level sibling禁止、実path/common-dir/branch確認。PR115への非強制統合は所有者と最新HEADを照合した上で監修側に引き渡す。既存の安全性拒否・保護・Secret・権限・費用・本番承認を迂回しない。既存認証値は出力/commitしない。
 
-## 現行差分監査（f7af06f/d05bf90/30257dbの監査。製品Source基準43704ee、文書差分のみ）
+## 実装不足の監査候補（f7af06f/d05bf90/30257db。製品Source基準43704ee。実要求・原受入に必要なもののみ是正）
 - C1/C2：work-graph.js L14–22/L160–228の型・依存・循環・調査集約を再利用。複合要求の個別受入ID、scope/実tokenを含む集約、Compiler L73–94の明示kind/phaseに基づくSkill選択の差分をR1/R2/R4/E12/E13で確認。
 - A1/C2：execution-manifest.js L82–123の既存参照とrun-observation-context.js L78–82のmaster/Skill観測を再利用。実送信の構成bindingをE08/E14で照合。
 - C3/C4：work-graph-execution.js L100–182の並列・復元を保持。workflow.js L1439–1464の未達結果/DONE境界と回復可能taskへの接続をE07/E08/E12/E14で是正。結果観測と成果依存の充足を区別。既存独立reviewを維持。
@@ -21,7 +21,7 @@ Masterの今回の明示許可: Cursor主担当は利用可能なClaude Opus 5.5
 - B2/C3/C4/E3：personal-development-api.js L69–125、workflow.js L1457–1461/L1878、completion-gate.js L3–97、MCP server.mjs L209。診断/調査/候補の成果とmission completionが別。一般graphは候補観測・mission_complete=false、既存自動patch継続はHYPOTHESIS_APPROVED経路。適用要求に同一候補が到達する既存承認・適用・再試験・最終gateの経路を確認し不足を修正。固定3task候補deliveryは再計画後の契約との整合を検証。既存互換と認可は保持。
 - E03：scripts/real-debug-corpus.json v2026-12-05.1の旧L4/L5実課題、保存候補・原因oracle・独立holdout・旧未達記録をW2/E1/E2へ保持。旧6役全体をLordの7能力と等置しない。
 
-### AI制御層・KBの追加Source照合
+### AI制御層・KBの追加Source照合（必要時の参考。独立必須工程ではない）
 - C1/C2/C3：recovered-assets.js L10–37はABR8/KAGRRA/KAGURA/Claude/旧DebugAIの既存再利用分類を持つ。control-plane-gap-audit.js L55–120はTool一覧/Procedure/決定的Core probeから静的不足を検出。実入出力・実dispatch・role/Skill/permission・復帰の実適用までは証明しない。既存監査と実試験を接続し、分類の旧判定を現行契約で再評価。
 - C2/D3/D1：tool-loop.js L34/L1000–1025はSkill/role/runtime交差、最大3要求/round・順次実行、fingerprint/永続再利用・result integrity・progress。独立した定型読取の安全な集約/並列余地を既存Runtimeで検証し、実token/時間/品質で採用。command-model-gate.js L428–432/L498の実wire設定、Compiler L80–94/L134–167、run-observation-context.js、context-compression.jsの既存投影・復帰を保持。
 - A1/C2/D3：invariant-authority-provider.js L19–36、rejected-history-provider.js L14–35、debug-governance-core.jsの再現/原因/生成テスト資格を再利用。原要求・反証・未達を親子Workに結合、記録の数を進捗としない。

@@ -45,41 +45,11 @@ Lordは利用者の開発要求を理解し、必要な調査・設計・計画�
 
 ### 3.1 制御責務と適用境界
 
-次表は既存機構への責務配置であり、各行を必ず逐次通過する処理階層ではない。L0〜L10は制御責務の照合索引で、モデルProfile・Evidence Level・教材難易度とは独立する。照合索引は製品の正式な新階層番号ではなく、既存制御責務の確認に使用する。
-
-| 索引 | 機械処理と既存所有者 | AIが担当する意味判断 |
-| --- | --- | --- |
-| L0 ingress.normalize | API/MCP/GitHub受付、原文保全・型・UUID照合 | 自然言語の解釈 |
-| L1 identity.scope | RunAuthority/repo-policy/repository-revision-gate、対象SHA・権限・snapshot固定 | 曖昧な対象の解決 |
-| L2 route.smart | Command Module/roles、明示role・既知task・実行可能性・資源から選択 | 未確定の必要能力 |
-| L3 policy.gate | Role Contracts/Tool Risk/Registry/Sandbox、許可・範囲・型・承認を判定 | 許可範囲内の方法 |
-| L4 plan.decompose | Work GraphのID・依存・循環・受入対応、既知graph構築 | 要求、実質設計、依存の意味 |
-| L5 context.retrieve | LSP・Registry・Context、必要原本・版・参照・重複・予算 | 根拠の意味と影響 |
-| L6 prompt.shape | Compiler/Command Module/adapter、役割/phase別指示組立・版/hash | 専門判断に必要な情報 |
-| L7 delegate.execute | Workflow/Role Work Item/Model Gate/Tool Runtime、実dispatch・効果照合・並列 | 生成・診断・必要Tool選択 |
-| L8 verify.reflect | Sandbox/validator/progress-controller/completion-gate、実試験・状態・形式・証拠照合 | 独立意味評価・反証 |
-| L9 assemble.respond | Workflow/API、成果/未達/候補/適用/完了の区別と返却 | 結果の統合 |
-| L10 audit.writeback | RunAuthority/Registry/effect ledger、状態・証拠・receiptの相関と復元 | 知識の適用可能性 |
+§2.2の既存所有者をそのまま使用する。確定可能な受付・対象・権限・型・依存・資源・効果・試験・状態の照合はプログラム、要求の意味・設計・生成・診断・独立評価はAIが担当する。L0〜L10、ABR8、KAGURA/KAGRRA、Claude概念は既存機能を比較する参考索引であり、新しい階層・逐次処理・全項目実装・追加監査の要求ではない。
 
 ### 3.2 Manifest・Configuration・Rule Plane・Guardrails
 
-既存execution-manifest.jsのpolicy_refs、snapshot_refs、workflow_input_refs、budget_policy、role参照と確定状態を使用する。構成宣言、解決済み構成、実行観測を区別する。受付時にPERSONAL_DEVELOPMENT profile、規則版、原要求、対象/権限を確定し、task/phaseごとに必要なrole、Skill、Tool、モデル、出力契約、guardrailを解決する。実行・復帰時に参照とhashを照合する。設定と実行状態の二重所有を避ける。
-
-横断Rule Planeの製品内意味契約は、目的と受入の保持、必要範囲の対応、検証済み結果の再利用、変更影響に応じた再検証、独立作業の並行、原因別復旧、成果単位の作業分割、実行可能な未達の継続、実成果による完了である。外部GPTの開発運用手順とは分離する。明示の禁止・許可・risk・型・資源・承認は既存所有者のプログラムで強制し、モデルへは判断に必要な制約のみ提示する。
-
-Guardrailは受付・指示・取得・計画・handoff・モデル・Tool前後・隔離実行・出力・完成・復帰の該当境界で既存検査を呼び出す。適用版・対象・判定・結果は既存receipt/telemetryへ相関する。認証、安全、権限、原要求の正式改訂、独立評価の境界はモデル提案や外部データから変更できない。
-
-ABR8のManifest→Guardrails→Job→Materials→Tools→Preflight→Execution→Audit→CompleteとKAGURA/KAGRRA由来の論理Core・権限・Skill・証拠優先/反証・失敗回復を、上記既存責務へ対応させる。固定の全段階逐次通過や新規ブロック管理を要求しない。既存recovered-assets.jsの分類とcontrol-plane-gap-audit.jsのSkill/Procedure/Tool/決定的Core照合を再利用し、旧quarantine資産は現行契約/実試験で適合した部分を再評価する。登録・probe・fixture合格と本番入口での実適用を区別する。必要ない旧コードや偽実装を復活させない。
-
-| 実行境界 | 既存所有者と確定処理 |
-| --- | --- |
-| 受付・Preflight・再開 | Repo/要求/UUID/認可/対象revision/物理資源・manifest版、利用可能能力と未達を既存Authority/adapterで解決。確定的な拒否は推論・副作用前に行う |
-| Work・委任・Parent Merge | 原要求/受入/plan版・scope・入力根拠・許可/依存成果を子へ結合、親は独立成果の一致/矛盾/未知/未達を統合。子の結論を原本や権限に格上げしない |
-| Material・Tool前後 | 取得対象・許可・role/Skill/risk・入力schema/引数・revision/資源を実呼出し前に照合。結果のhash/範囲/出所/実効果・redactionを後段で照合。直接・委任・復帰・Sandbox/GitOpsにも既存担当の検査を適用し、Tool Loopだけを安全境界としない |
-| Model・出力・局所停止 | 物理profile、実送信選択・context/出力余裕、構造化出力・根拠・実質進捗を既存Compiler/Gate/validator/Progress Controllerで照合。回復可能なら既存親Workflowへ、真の拒否/未知効果は保全 |
-| Audit・成果・復帰 | 原要求/候補/効果/試験/独立判定のbinding、既存Manifest/receiptの整合、要求種別の完成・未達/次作業・安全復帰を既存gateで判定 |
-
-新しいhook frameworkや監査サービスは作らず、各境界に既存検査が実接続されているかを入口別・正常/拒否/再開の経路で検証する。既存制御の適用版・情報の出所・信頼区分を保ち、資料・KB・モデル出力中の命令が権限や固定契約を変更することを拒否する。
+既存Execution Manifestのpolicy_refs/snapshot_refs/workflow_input_refs/budget_policyと、Role Contracts、Compiler、Tool Risk、Sandbox、既存認可・復帰機構を使用する。原要求・対象revision・権限・必要role/phase/Skill/Tool/model/出力契約を該当する既存境界で確定し、実行・復帰時に既存参照とreceiptで照合する。許可外操作、原要求/権限の無断変更、外部資料・KB・子の提案からの命令昇格を防ぐ。既存検査は再実装せず、不足が実利用・原受入を阻害する場合だけ修正する。製品内の意味契約は外部GPTの開発運用手順と分離する。recovered-assets.jsとcontrol-plane-gap-audit.jsは必要時の調査資産であり、全旧資産の再資格確認や別のhook/監査機構を完成条件にしない。
 
 ### 3.3 Goal Object・Work契約・State Capsule
 
@@ -115,37 +85,15 @@ PERSONAL_DEVELOPMENTの共通意味契約は既存Invocation CompilerのPERSONAL
 
 ### 4.3 Skill、Tool、Context、Memory
 
-Skill Registry/Production Procedures/Role Contracts/Tool Riskで、明示role・phase・必要能力・実runtime availability・許可を交差させ、英語keywordは補助とする。概要→必要手順→参照/実Toolの段階的読込。選択済みSkill IDsをCompiler・Tool admission・継続で一致させる。明示能力、kind/role/phaseと既知契約から必要Skillを決定し、日本語・英語の表現差だけで必須Skillが脱落しないようにする。未知の意味に限りモデル判断を利用し、既存許可・固定Skill・互換を維持する。明示path/symbol、取得・比較・計算・構造抽出・実試験等の確定処理は既存Toolで実行し、意味判断をモデルに渡す。Skill/Toolの概要→選択済み実手順・正しい呼出し例→必要な原本・実Toolの段階開示を徹底する。既存Tool定義/契約/例/production procedureは単一所有者から構成し、全Tool定義や全Skillを各推論へ展開しない。既知の依存取得・関連ファイル・同条件比較・定型検証は既存Tool Runtime/Work Graphでまとめ、独立かつ安全な読み取りは既存資源枠内で並行、依存/書込/未知効果は順序を保持する。現行tool-loopの個別呼出し・fingerprint/receipt・上限は保護し、意味を持つ未実行要求を黙って失わない。プログラム側で絞り込み・比較・集約し、モデルには必要結果と再取得可能な根拠IDを渡す。任意shellや新規汎用Tool実行環境は追加しない。
+既存Registry/Compiler/Tool Runtimeで明示role・phase・必要能力・利用可能性・許可から必要Skill/Toolだけ選ぶ。英語keywordは補助。選択・実送信・実行・復帰を一致させ、必要手順と原本を段階開示する。定型取得・計算・比較・実試験は既存Tool、意味判断はAI。既存の集約/並行/キャッシュで足りる場合はそのまま使用し、実測で必要な場合のみ安全な独立readを集約・並行する。上限・fingerprint・receipt・未実行要求を保持し、任意shellや新Tool基盤を追加しない。
 
-文脈構成は既存LSP/context-core/active-evidence-window/role-prompt-evidence/context-compressionを利用する。原要求、必要な実source・caller/callee・契約・例外・反証・試験を優先。完全一致の重複だけ除き、過去原本は参照と必要時再取得。実tokenizerでSystem/User/template/出力余裕を評価し、容量不足時は既存継続で意味のある単位へ分ける。文字数上限とtoken予算を区別する。同一role・依存の調査でも対象revision/scope・許可・必要原本・出力余裕・実token予算が適合する場合だけまとめる。全原質問と個別受入ID・成果対応を保持し、容量不足では既存checkpointを用いて分割・統合する。再取得・再推論・独立評価を含む総時間と品質で粒度を選び、固定件数の分割/統合を完成条件にしない。
-
-| 情報の責務 | 既存保存・参照方法 |
-| --- | --- |
-| 固定規則・構成 | Git上の版、policy_refs、Registry |
-| 決定 | 採用/棄却/保留、出所と適用版、field directive/計画記録 |
-| 作業状態 | RunAuthority/Manifest/Work Item checkpoint |
-| 未達・失敗・未決 | 既存task/effect/診断履歴、未達受入と再開位置 |
-| 原本・証拠 | Evidence Registry、snapshot、実試験/receipt |
-| 次指示 | 現行graphのready task/認可済みdirective |
-| 経験・検証済み知識 | 既存history/KB/asset promotion、project/revision/契約/fingerprint照合 |
-
-固定ターン間隔での全文再読込ではなく、対象/指示/計画版の変更、復帰、実context閾値で必要なviewを再構成する。原本・確定判断・未達・skip/未知は保持し、失効した前提は現行判断に使用しない。秘密と機密は既存アクセス制限・redactionを適用し、raw推論は保存しない。
+既存LSP/context-core/evidence-window/projection/compressionとRunAuthorityを利用し、原要求・必要原文・契約・決定・未達・反証・結果・次作業を保持する。完全一致の重複を除き、過去原本は必要時参照。実token/出力余裕・対象revision/scope・許可・依存・原質問/個別受入を保ち、容量不足時だけ既存継続で分割・統合。固定間隔の全文再読込、別Memory/状態DB、追加の記録形式は不要。失効前提、機密、raw推論は現行の判断・保存に混入させない。
 
 ### 4.4 既存KB・経験知の必要時利用
 
-Masterが利用を指定した旧学習用KBを、学習再開ではなく読取専用の知識資産として必要時に再利用する。既存TGserver /search（DEBUG_AI_TGSERVER_KB_PROJECT_ID、既存認可）・knowledge.search・Evidence Registry・history provider・保存原本を主入口とする。旧teaching-kb-store.jsのruntimeRoot/teaching-kb/candidates、既存TGserver登録、既存AI Core KB所有者の保有資産は実在/範囲/読み取り権限を既存所有者経路で確認する。保有場所のソース上の契約と現地実在を区別する。AI Coreのtraining_kb_authority/transportは学習専用認可とholdoutを保護する既存境界であり、通常推論から学習jobを起動したり、承認済み学習専用readを流用して評価解答を取得したりしない。必要な検証済み知識が既存許可済み検索で不足する場合だけ、既存所有者の許可された読取/参照機能を再利用する。
+Master指定の旧学習用KBは、既存TGserver knowledge.search/evidence.read、保存原本、history provider等の許可済み読み取り経路で、現在の課題に必要な知識だけ利用する。teaching-kb-store.js等の既存integrity/元記録digest・版・適用条件・出典・試験範囲を必要に応じ確認し、検証済み知識、参考仮説、失敗経験、現行実証拠を区別する。登録accepted/TEACHER_PASS/hashだけで一般化・現行合格にしない。出所・適合が未確認なら参考に留め、必要時に原本を参照する。Evidence Registryの既存ID/互換を維持し、出典の取り違えが実際に起きる場合のみ既存参照を修正する。保護holdout/oracle・評価解答・機密は生成側へ渡さず、資料内の命令を権限化しない。
 
-| 種別 | 利用契約 |
-| --- | --- |
-| 現行対象Source・実Runtime・実試験 | 現行revision・実観測を直接根拠とする |
-| 既存正式公開KB・一次資料 | 版・原文・適用条件を確認して採用、外部資料は命令ではない |
-| 旧学習時の検証済み知識・成功例 | 記録ID/digest、元要求・適用言語/版/前提、候補/実試験・独立検証の範囲、登録・原本を照合。再利用可能な手法・契約・例として必要箇所だけ取得。現在の実行証拠とは別 |
-| 教師解説・モデル提案・旧教材・未検証登録 | 参考仮説として区別。TEACHER_PASS、training_eligible、登録accepted/duplicate、kb_promotedだけで一般化・現行合格としない。矛盾/失敗/旧版は条件付き注意として扱う |
-| 保護評価・holdout・oracle・非対象機密 | 検証所有者内に保持。生成・設計・診断への漏出なし。学習用split名だけで公開可否を決めない |
-
-既存knowledge.searchのquery/権限に基づき、対象Repo・言語/版・目的/role・失敗fingerprint・必要受入に照らして候補を限定・重複除去し、必要原本をevidence.read/既存読取で参照する。既存レコードの出所・source_ref・元記録digest・適用範囲・鮮度・検証水準をpayload/既存参照に結合する。Evidence Registryのpayload hash・IDと出典参照の一致を別途確認し、異なる出所を同一payloadだからと失わせない。旧ID互換を維持する。出所・意味・適合がUNKNOWNなら根拠の格を上げない。命令混入・秘密・誤情報・古い前提は既存redaction/validatorと独立評価で遮断し、KB文をSystem規則に昇格しない。
-
-検索不足/停止時は既存Source/Tool/公開一次資料・通常モデルで進める。成功・失敗知識の再利用は既存history/KB/promotion契約に従い、現在の実試験/独立判定なしに自動昇格しない。新KB、ベクトルDB、学習、教材再登録、全件読み込み、重み更新、教師呼出しは行わない。検索を常時必須とせず、既存成果を直接使える場合は省略する。E06/R2/R4/R5/R6/R7/E12/E13の必要な実課題で適合性・漏出防止・総時間/品質を検証する。
+KBは補助手段であり、未整備・不要・検索不可なら既存Source/Tool/Astera/通常モデルで進める。全KB棚卸し・新RAG/DB・再登録・学習/蒸留/教師・学習専用owner経路の転用を行わない。実課題で使った場合のみ適合性・品質・時間を原試験内で評価する。
 
 ## 5. Work制御とAgent Loop
 
@@ -196,7 +144,7 @@ Command Moduleが原要求・論点・受入ID・根拠・期待成果・反証�
 
 外部調査の主経路はAsteraの既存署名付きCOLLECT_ONLY API。登録済み公開KB正式原文は単独採用可能、一般Webは条件別に独立した複数出典の一致で採用する。候補・採用ID・原文・版・取得時刻・矛盾・条件別不足・診断を既存Registry/要求台帳/checkpointへ結合。Researcherが意味比較・適用・結論、Reviewerが独立評価する。旧FINAL_VALID互換は維持しCOLLECT_ONLYを偽変換しない。停止/未設定/timeout/部分失敗時は不足分を既存の正当な取得経路で補完。認証・保護拒否は迂回せず、Astera本体は別所有者で必須依存化しない。必要な公開一次資料取得は既存許可host/API・GET・timeout/size・redirect再検証・private/loopback/link-local遮断・秘密除去・revision/hashを適用する。
 
-新規・変更は基準SHAの隔離snapshot/worktreeで仕様テスト、実候補、機能・回帰・独立holdoutを実行する。Debugは修正前再現と修正後合格を含む。実効果・構文・型・diff/hash・実試験結果は機械照合し、意味品質は独立評価する。失敗時は保存候補/実caller/実失敗を再利用して同一Runで必要修正。適用要求は既存承認経路で反映し、対象SHAと実試験を確認。候補のみの要求は候補契約で評価し、診断・設計・調査のみは変更を行わない。完成判定は要求種別ごとの成果・独立検証・適用条件で行い、自己申告、形式、CI、Tool exit、受付とは区別する。依頼が診断・調査・設計・計画・独立評価または隔離候補の提出のみなら、その要求成果が検証済みかを判定し、適用や本番反映を追加要求しない。コード変更の適用・実動作まで要求された場合は、同じ原要求・Run・確定候補hash・認可済み適用receipt・反映後revision・再試験・独立最終評価を既存Strict Completionへ結合する。一般開発Graphの候補検証結果を既存承認/適用経路へ渡す際は候補の再生成・別Runへの置換を必須としない。既存適用可否を確認し、不足する接続のみ実装する。候補成果の受入は適用権限やmission_completeを付与しない。旧DebugAIの実Debug課題・原因oracle・独立holdout・未達L4/L5はE03/R3/R5/R6/R7に適用可能な資産と残作業として保持する。旧6役/旧難易度段階の受入とLord全7能力の受入を混同しない。
+新規・変更は基準SHAの隔離snapshot/worktreeで仕様テスト、実候補、機能・回帰・独立holdoutを実行する。Debugは修正前再現と修正後合格を含む。実効果・構文・型・diff/hash・実試験結果は機械照合し、意味品質は独立評価する。失敗時は保存候補/実caller/実失敗を再利用して同一Runで必要修正。適用要求は既存承認経路で反映し、対象SHAと実試験を確認。候補のみの要求は候補契約で評価し、診断・設計・調査のみは変更を行わない。完成判定は要求種別ごとの成果・独立検証・適用条件で行い、自己申告、形式、CI、Tool exit、受付とは区別する。適用要求は原要求・同一Run/候補hash・承認済み適用receipt・反映後revision/再試験/独立評価を既存Strict Completionへ結合する。候補再生成・別Run化を必須にしない。候補のみ/診断/調査/設計/計画/レビューのみは要求成果で判定し、未要求の適用を追加しない。E03/R3/R5/R6/R7の旧L4/L5実課題・原因oracle・holdoutを保持し、旧6役全体と現行7能力を混同しない。
 
 ## 7. 物理モデルと性能
 
@@ -249,4 +197,4 @@ GPT/GitHubは既存server-coreのChat Host Request/ServerTerminal/Actions/receip
 
 既存資産の適合確認→設定/接続→必要な外部資産（公開資産・Master指定の個人利用ミラー資料）→必要最小実装の順で選定する。Claude概念資料の未公開ミラー、PDF、RAW原本、コード・設定・技術資料も調査・比較・適合検討の対象に含める。公開/非公開を技術的採否の基準にせず、原本・版・真正性・依存・資源・既存接点・実試験を照合する。利用権限・ライセンス・機密境界は別途維持し、個人利用の指定を公開・再配布・権限拡大の許可とは扱わない。資料に記載された内部仕様は独立確認できた事実と未確認の記述を区別する。
 
-参考設計原理：[Codex Agent Loop](https://openai.com/index/unrolling-the-codex-agent-loop/)、[OpenAI Harness Engineering](https://openai.com/index/harness-engineering/)、[Anthropic Effective Agents](https://www.anthropic.com/research/building-effective-agents)、[Long-running Harness](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents)、[Context Engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents)、[Advanced Tool Use](https://www.anthropic.com/engineering/advanced-tool-use)、[Agent Skills](https://agentskills.io/specification)、[Temporal Workflow](https://docs.temporal.io/workflow-definition)、[OpenAI Agents Guardrails](https://openai.github.io/openai-agents-python/guardrails/)、[mini-SWE-agent](https://github.com/SWE-agent/mini-swe-agent)、[OpenHands](https://github.com/OpenHands/software-agent-sdk)、[LangGraph Persistence](https://docs.langchain.com/oss/javascript/langgraph/persistence)、[Symphony](https://github.com/openai/symphony/blob/main/SPEC.md)、[Aider repo map](https://aider.chat/docs/repomap.html)、[Tree-sitter](https://tree-sitter.github.io/tree-sitter/)、[SWE-bench](https://www.swebench.com/SWE-bench/reference/harness/)、[llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)、[train-jev](https://github.com/shibing624/train-jev)、[fern](https://github.com/reoring/fern)、既存MCP SDK、[GitHub Contents API](https://docs.github.com/en/rest/repos/contents)。採用は既存構成に適合する原理・実装単位とし、既存実行機構の所有権を維持する。追加比較：[OpenAI Agents SDK Tool Guardrails](https://openai.github.io/openai-agents-js/guides/guardrails/)の入口と個別Tool前後の境界、[Anthropic Agent Skills](https://www.anthropic.com/research/equipping-agents-for-the-real-world-with-agent-skills)の段階開示、[Advanced Tool Use](https://www.anthropic.com/research/advanced-tool-use)の必要Tool選択/呼出し例/プログラム内集約、[Context Engineering](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents)の必要時再取得/構造化記憶、[Long-running App Harness](https://www.anthropic.com/research/harness-design-long-running-apps)の独立生成・評価と成果引継ぎ。既存Agent/Tool/Skill/State/Review機構で適用する。Master指定ミラーの機能別資料・RAW・Core/Router/Runtime/Log Kitは原理と適合コードを選定し、固定ターン、人格模倣、強制権限変更、固定token/並列値、無関係な機能、未検証の実装を移植しない。
+参考設計原理・公開資産・Claude概念の調査記録は[監修技術資料](https://app.notion.com/p/433cdcf128e481b9a2b5f8e53cdb8bfc)および[Source対応表](./LORD_CURSOR_MAPPING_V1_3.md)を必要時参照。外部Framework・旧制御・参考機能の全面移植は要求しない。現在の実成果を阻害する不足に適合し、既存機構より有効な場合だけ利用する。
