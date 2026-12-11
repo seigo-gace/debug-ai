@@ -369,3 +369,31 @@ test("actual rejected design and plan revisions consume feedback, reject unchang
   }
  }
 });
+
+test("section-scoped revision preserves unassigned sections, authentic refs and independent quality",async()=>{
+ const {localTaskPacket,PLANNING_DELIVERABLE_FIELDS,planningDeliverableResponseFormat}=require("../command-module/index.js");
+ for(const capability of ["design","planning"]){
+  const fields=PLANNING_DELIVERABLE_FIELDS[capability], [a,b,c]=fields;
+  const evidence=[{evidence_id:"source_a",observation:"Observed A"},{evidence_id:"source_b",observation:"Observed B"},{evidence_id:"other",observation:"Unrelated"}];
+  const packet=localTaskPacket({case_id:"scoped_"+capability,instruction:JSON.stringify({capability,task:"Design or plan the complete interface without editing"}),context:"Original context",evidence,data_class:"LOCAL_ONLY"});
+  const prior={disposition:"PLAN",capability,sections:Object.fromEntries(fields.map(k=>[k,"Prior "+k])),evidence_refs:["other"],unknowns:[]};
+  const feedback={prior_deliverable:{candidate:prior},independent_reviews:[{verdict:"FAIL",claims:[{statement:"SECTION "+a+"/"+b+": Missing contracts",evidence_refs:["source_a"]},{statement:"SECTION "+c+": Missing verification",evidence_refs:["source_b"]}]}]};
+  const calls=[];
+  const ai={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async(_,p)=>{
+   calls.push(p);const scope=p.planningRevisionSections,u=JSON.parse(p.user);
+   assert.deepEqual(Object.keys(u.planning_revision_data_only.prior_deliverable.candidate.sections),scope);
+   assert.equal(u.task.instruction,packet.instruction);
+   assert.equal(u.task.evidence.length,1);
+   assert.deepEqual(planningDeliverableResponseFormat(capability,scope).schema.properties.sections.required,scope);
+   return {content:JSON.stringify({disposition:"PLAN",capability,sections:Object.fromEntries(scope.map(k=>[k,"Corrected "+k])),evidence_refs:[u.task.evidence[0].evidence_id],unknowns:[]})};
+  }};
+  const cmd=createCommandModule({aiCore:ai}),args={packet,mode:"QWEN_ONLY",planningDeliverable:true,planningRevision:feedback,deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024}};
+  const out=await cmd.evaluate(args);
+  assert.equal(calls.length,2);assert.equal(out.state,"CANDIDATE_ONLY");assert.equal(out.quality_status,"NOT_VERIFIED");
+  assert.deepEqual(out.selected_candidate.sections,Object.fromEntries(fields.map((k,i)=>[k,(i<3?"Corrected ":"Prior ")+k])));
+  assert.deepEqual(out.selected_candidate.evidence_refs,["other","source_a","source_b"]);
+  assert.deepEqual(out.calls.map(c=>c.revision_sections),[[a,b],[c]]);
+  const bad={...feedback,independent_reviews:[{verdict:"FAIL",claims:[...feedback.independent_reviews[0].claims,{statement:"SECTION invalid: Missing",evidence_refs:["source_a"]}]}]};
+  await assert.rejects(cmd.evaluate({...args,planningRevision:bad}),/PERSONAL_PLANNING_REVISION_SCOPE_INVALID/);
+ }
+});
