@@ -45,6 +45,22 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
   // may overlap; record writes are serialized even when two finish together.
   let tail=Promise.resolve();
   const persist=(task,record,dispatchContext)=>{const p=tail.then(async()=>{const saved=await save(task,record,dispatchContext);records.set(task.task_id,saved);return saved;});tail=p.catch(()=>{});return p;};
+  async function settleResult(task,binding,observation){
+    const proposed={status:"RESULT",binding,observation};
+    try{await persist(task,proposed);return true;}
+    catch(error){
+      const code=String(error?.code||error?.message||"");
+      if(/STALE|EPOCH|FENCE|CONFLICT|DENIED|MISMATCH|CORRUPT|FORBIDDEN/i.test(code)||!(error?.outcome_unknown===true||/TIMEOUT|NETWORK|OUTCOME_UNKNOWN|DEADLINE/i.test(code)))throw error;
+      const saved=await load(task);
+      if(saved?.binding!==binding)throw error;
+      if(saved.status==="RESULT"&&stableStringify(saved.observation)===stableStringify(observation)){records.set(task.task_id,saved);return true;}
+      // The effect is already observed, but its parent commit is not.
+      // Retain DISPATCHED and let the owner reconcile the original receipt.
+      // Never dispatch the underlying action again to repair a write failure.
+      if(saved.status==="DISPATCHED"&&saved.observation==null){records.set(task.task_id,saved);return false;}
+      throw error;
+    }
+  }
   const depsOf=task=>task.depends_on.map(id=>records.get(id));
   const ready=task=>task.depends_on.every(id=>records.get(id)?.status==="RESULT");
   // Restore only in dependency order; bind the exact upstream observations.
@@ -87,7 +103,7 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
         if(old.binding!==bindingFor(task,dependencies))throw Error("WORK_GRAPH_RESTORE_BINDING_MISMATCH");
         const observation=await reconcile(task,dependencies,old);
         if(observation===null||observation===undefined)continue;
-        await persist(task,{status:"RESULT",binding:old.binding,observation});changed=true;
+        if(await settleResult(task,old.binding,observation))changed=true;
       }
     }
   }
@@ -121,7 +137,7 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
         throw error;
       }
       if(observation!==null&&observation!==undefined)
-        await persist(task,{status:"RESULT",binding:old.binding,observation});
+        await settleResult(task,old.binding,observation);
     })().catch(error=>{fatal??=error;}).finally(()=>{active.delete(task.task_id);activeResources.delete(task.task_id);});
     active.set(task.task_id,job);activeResources.set(task.task_id,resources.get(task.task_id));
   }
@@ -143,7 +159,7 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
       // Preserve the original DISPATCHED identity for reconciliation; never
       // unlock dependent work or replay an effect of unknown outcome.
       if(observation===null||observation===undefined)return;
-      await persist(task,{status:"RESULT",binding,observation});
+      await settleResult(task,binding,observation);
     })().catch(error=>{fatal??=error;}).finally(()=>{active.delete(task.task_id);activeResources.delete(task.task_id);});
     active.set(task.task_id,job);activeResources.set(task.task_id,resources.get(task.task_id));
   }
