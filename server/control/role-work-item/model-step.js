@@ -11,7 +11,7 @@ const {contentHash}=require("../../../orchestrator/durable-contracts.js");
  * or unvalidated "I'm done" claim is persisted as authoritative evidence.
  */
 function makeModelStepExecutor({
-  callModel,buildPrompt,validateIntermediate,validateFinal,maxStepResponseBytes=8192,repairIntermediate=false
+  callModel,buildPrompt,validateIntermediate,validateFinal,maxStepResponseBytes=8192,repairIntermediate=false,repairStalledProgress=repairIntermediate
 }={}){
   if([callModel,buildPrompt,validateIntermediate,validateFinal].some(fn=>typeof fn!=="function"))
     throw new ContinuationError("MODEL_STEP_PORTS_REQUIRED");
@@ -38,7 +38,7 @@ function makeModelStepExecutor({
     let value=decode(await callModel(prompt,ctx)),checked=false;
     if(repairIntermediate===true&&value.status===STATUS.CONTINUE&&typeof prompt.system==="string"){
       checked=await validProgress(value);
-      const noProgress=checked&&stalled(value);
+      const noProgress=repairStalledProgress===true&&checked&&stalled(value);
       if(!checked||noProgress){
         // One semantic correction, not a transport retry. The original user
         // input, checkpoint and route are unchanged; rejected progress is not stored.

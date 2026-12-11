@@ -294,3 +294,15 @@ test("same committed progress triggers one bounded semantic correction and never
   assert.equal(calls.length,2);assert.match(calls[1].system,/NO_SEMANTIC_PROGRESS/);assert.equal(JSON.parse(calls[1].user).runtime_rejected_step_data_only.reason,"NO_SEMANTIC_PROGRESS");
  }
 });
+
+
+test("legacy no-progress policy preserves one model call while invalid intermediate correction remains enabled",async()=>{
+ const prior={evidence_refs:["E1"],remaining_work:"verify second source"},same={status:"CONTINUE",progress:prior};
+ for(const invalidFirst of [false,true]){
+  const calls=[];
+  const execute=makeModelStepExecutor({buildPrompt:async()=>({system:"Role",user:JSON.stringify({task:"original"})}),callModel:async p=>{calls.push(p);return invalidFirst&&calls.length===1?{status:"CONTINUE",progress:{evidence_refs:["BAD"]}}:same;},validateIntermediate:async({progress})=>progress.evidence_refs.every(id=>id==="E1"),validateFinal:async()=>true,repairIntermediate:true,repairStalledProgress:false});
+  await assert.rejects(execute({previousProgress:prior,step:2}),{code:"NO_SEMANTIC_PROGRESS"});
+  assert.equal(calls.length,invalidFirst?2:1);
+  if(invalidFirst)assert.equal(JSON.parse(calls[1].user).runtime_rejected_step_data_only.reason,"MODEL_INTERMEDIATE_REJECTED");
+ }
+});
