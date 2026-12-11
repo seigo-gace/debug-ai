@@ -392,3 +392,9 @@ test("graph job settlement distinguishes pending, unverified delivery and observ
  assert.equal(graphJobStatus({...base,planningCompletion:{complete:false}}),"BLOCKED");
  assert.equal(graphJobStatus({...base,planningCompletion:{complete:true}}),"DONE");
 });
+
+test("semantic dependency gating preserves observed failure and leaves unrelated work eligible",async()=>{
+ const graph=[{task_id:"review",depends_on:[]},{task_id:"dependent",depends_on:["review"]},{task_id:"independent",depends_on:[]}],saved=new Map(),calls=[];
+ const result=await executeWorkGraph({graph,load:t=>saved.get(t.task_id),save:async(t,r)=>{saved.set(t.task_id,r);return r;},bindingFor:t=>t.task_id,dispatch:async t=>{calls.push(t.task_id);return {verdict:t.task_id==="review"?"FAIL":"PASS"};},canDispatch:(t,records)=>t.task_id!=="dependent"||records.get("review")?.observation?.verdict==="PASS"});
+ assert.deepEqual(calls.sort(),["independent","review"]);assert.equal(result.find(r=>r.task_id==="review").status,"RESULT");assert.equal(result.find(r=>r.task_id==="dependent").status,"DEPENDENCY_PENDING");assert.equal(saved.has("dependent"),false);
+});

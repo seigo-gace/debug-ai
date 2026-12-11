@@ -1394,12 +1394,109 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       }
       return dispatchGraphTask(task,deps,true);
     }:null;
-    let results=await executeWorkGraph({graph,load,save,bindingFor,concurrency:personalGraph?Object.keys(PERSONAL_MODEL_IDS).length:2,resourceFor:graphResources,resourceAvailable:personalGraph?personalGraphResourceAvailable:null,reconcile:reconcileGraphVerification,restore,recover,dispatch:(task,deps)=>dispatchGraphTask(task,deps)});
+    const planningArtifacts=compoundPlanning?graph.filter(t=>["design","planning"].includes(t.kind)):capability?graph.filter(t=>t.kind==="design"):[];
+    const byTask=new Map(graph.map(t=>[t.task_id,t]));
+    const ancestorsOf=task=>{const found=new Set();function visit(id){if(found.has(id))return;found.add(id);for(const p of byTask.get(id)?.depends_on||[])visit(p);}for(const d of task.depends_on)visit(d);return found;};
+    const reviewersFor=artifact=>graph.filter(t=>compoundPlanning?developmentPlanningReviewTarget(graph,t)===artifact.task_id:t.kind==="review");
+    // Observation and qualified dependency are separate. In compound work
+    // do not dispatch a descendant of an artifact until its exact independent
+    // reviews are accepted. Unrelated branches remain eligible.
+    const canDispatch=compoundPlanning?(task,records)=>planningArtifacts.every(a=>{
+      if(!ancestorsOf(task).has(a.task_id)||reviewersFor(a).includes(task))return true;
+      const artifact=records.get(a.task_id)?.observation?.result;
+      const reviewers=reviewersFor(a);
+      return Boolean(artifact?.deliverable_ref&&reviewers.length&&reviewers.every(r=>{
+        const row=records.get(r.task_id);
+        return row?.status==="RESULT"&&row.observation.planning_deliverable_ref===artifact.deliverable_ref&&row.observation.planning_completion?.complete===true;
+      }));
+    }):null;
+    const runGraph=()=>executeWorkGraph({graph,load,save,bindingFor,concurrency:personalGraph?Object.keys(PERSONAL_MODEL_IDS).length:2,resourceFor:graphResources,resourceAvailable:personalGraph?personalGraphResourceAvailable:null,reconcile:reconcileGraphVerification,restore,recover,canDispatch,dispatch:(task,deps)=>dispatchGraphTask(task,deps)});
+    let results=await runGraph();
     assertRevision();
-    // Preserve original graph receipts. Reuse the durable graph executor
-    // for bounded repair of a verified, concrete final-review rejection.
     const reviewCorrectionHistory=[];
     let correctionPending=false,correctionIncomplete=false;
+    // A single correction mechanism handles both standalone artifacts and
+    // compound design/plan prerequisites. Only the latter needs atomic
+    // publication to unlock existing downstream nodes.
+    const planningCorrectionHistory=compoundPlanning?[...(loadStageRef(runId,"graph_planning_correction_history")?.payload||[])]:[];
+    const designContent=o=>contentHash({disposition:o.result.candidate.disposition,sections:o.result.candidate.sections,unknowns:o.result.candidate.unknowns});
+    for(const designTask of planningArtifacts.slice().sort((a,b)=>ancestorsOf(a).size-ancestorsOf(b).size)){
+      const reviewTasks=reviewersFor(designTask),artifactCapability=compoundPlanning?designTask.kind:capability;
+      const ancestors=ancestorsOf(designTask);
+      const researchRows=graph.filter(t=>t.kind==="research"&&ancestors.has(t.task_id));
+      const researchGap=researchRows.some(t=>{const row=results.find(r=>r.task_id===t.task_id),v=row?.observation?.result;return row?.status!=="RESULT"||(t.role==="researcher"?v?.research_status!=="SUPPORTED":!Array.isArray(v?.unknowns)||v.unknowns.length>0);});
+      const priorRounds=planningCorrectionHistory.filter(x=>x.task_id===designTask.task_id).length;
+      if(compoundPlanning&&graph.some(t=>t!==designTask&&!reviewTasks.includes(t)&&ancestorsOf(t).has(designTask.task_id)&&load(t)))continue;
+      for(let round=priorRounds;!researchGap&&round<MAX_AUTOMATIC_REFIX_ATTEMPTS;round++){
+        const prior=results.find(r=>r.task_id===designTask.task_id)?.observation;
+        const priorReviews=reviewTasks.map(t=>results.find(r=>r.task_id===t.task_id)?.observation);
+        if(!prior?.result?.deliverable_ref||!prior.result.request_ref||!priorReviews.length||priorReviews.some(r=>!r))break;
+        const a=prior.result;
+        const concrete=priorReviews.some(r=>r.result?.verdict==="FAIL"&&Array.isArray(r.result.claims)&&r.result.claims.some(c=>c.type==="INFERENCE"&&typeof c.statement==="string"&&/^SECTION [^:]+:\s*\S/.test(c.statement)&&c.evidence_refs?.includes(a.deliverable_ref)&&c.evidence_refs?.includes(a.request_ref)));
+        if(!concrete||priorReviews.some(r=>!["PASS","FAIL"].includes(r.result?.verdict)))break;
+        const roundBinding=contentHash({graphBinding,capability:artifactCapability,round,prior:contentHash(prior),reviews:priorReviews.map(contentHash)});
+        const reviewId=id=>"review_"+id;
+        const reviewIds=new Set(reviewTasks.map(t=>t.task_id));
+        const nodes=[{task_id:"repair",depends_on:[]},...reviewTasks.map(t=>({task_id:reviewId(t.task_id),original:t.task_id,depends_on:["repair",...t.depends_on.filter(id=>reviewIds.has(id)).map(reviewId)]}))];
+        const roundKey=t=>"graph_planning_cycle_"+contentHash([roundBinding,t.task_id]).slice(0,32);
+        const readRound=t=>loadStageRef(runId,roundKey(t))?.payload||null;
+        const resolve=id=>{
+          const node=id===designTask.task_id?nodes[0]:nodes.find(n=>n.original===id);
+          const stored=node?readRound(node):null;
+          return stored?.status==="RESULT"?stored.observation:null;
+        };
+        const outcomes=await executeWorkGraph({graph:nodes,load:readRound,bindingFor:(t,deps)=>contentHash({roundBinding,t,deps:deps.map(d=>contentHash(d))}),save:async(t,record)=>{
+          assertRevision();const k=roundKey(t),old=loadStageRef(runId,k),made=makeDurableWorkflowStage({runId,key:k,payload:record});
+          await authority.commitDurable({runId,manifestPatch:{workflow_input_refs:{[k]:made.path}},expectedInputRef:{index:k,ref:old?.path??null},immutableRecords:[{path:made.path,record:made.record}]});return made.payload;
+        },concurrency:personalGraph?Object.keys(PERSONAL_MODEL_IDS).length:2,resourceFor:t=>t.original?executionModelForRun("local_reviewer",runId):aiCore.planning_model??"deepseek4b",resourceAvailable:personalGraph?personalGraphResourceAvailable:null,dispatch:async(t,deps)=>{
+          if(!t.original){
+            return dispatchGraphTask(designTask,designTask.depends_on.map(id=>load(graph.find(x=>x.task_id===id))),false,null,{priorObservation:prior,feedbackObservations:priorReviews,feedback:{prior_deliverable:a,independent_reviews:priorReviews.map(r=>r.result)}});
+          }
+          const corrected=deps[0].observation,old=priorReviews[reviewTasks.findIndex(x=>x.task_id===t.original)];
+          if(designContent(corrected)===designContent(prior))return old;
+          const task=reviewTasks.find(x=>x.task_id===t.original);
+          const actualDeps=task.depends_on.map(id=>{const revised=resolve(id);return revised?{status:"RESULT",observation:revised}:load(graph.find(x=>x.task_id===id));});
+          return dispatchGraphTask(task,actualDeps,false,null,{priorObservation:old,resolve});
+        }});
+        const repaired=outcomes.find(r=>r.task_id==="repair"),newArtifact=repaired?.observation;
+        const entry={task_id:designTask.task_id,round:round+1,prior_deliverable_ref:a.deliverable_ref,repair_status:repaired?.status??"NOT_OBSERVED",corrected_deliverable_ref:newArtifact?.result?.deliverable_ref??null,reviews:outcomes.filter(r=>r.task_id!=="repair").map(r=>({task_id:r.task_id,status:r.status,verdict:r.observation?.result?.verdict??null}))};
+        const incomplete=outcomes.some(r=>r.status!=="RESULT");
+        correctionPending||=outcomes.some(r=>r.status==="DISPATCHED");correctionIncomplete||=incomplete;
+        planningCorrectionHistory.push(entry);
+        if(incomplete||!newArtifact||designContent(newArtifact)===designContent(prior))break;
+        if(!compoundPlanning){
+          results=results.map(r=>{const revised=r.task_id===designTask.task_id?repaired:outcomes.find(x=>x.task_id===reviewId(r.task_id));return revised?{...revised,task_id:r.task_id}:r;});
+          continue;
+        }
+        // Publish only a complete correction round, with exact original
+        // task IDs and rebinding of affected review dependencies. The old
+        // immutable observations remain addressable through history.
+        const pendingTasks=[designTask,...reviewTasks],effective=new Map(),priorRefs={},newRefs={},changes=[];
+        while(pendingTasks.length){
+          const index=pendingTasks.findIndex(t=>t.depends_on.every(id=>!pendingTasks.some(p=>p.task_id===id)));
+          if(index<0)throw Error("GRAPH_PLANNING_REVISION_DEPENDENCY");
+          const [t]=pendingTasks.splice(index,1),observation=t===designTask?newArtifact:resolve(t.task_id);
+          const deps=t.depends_on.map(id=>effective.get(id)??load(byTask.get(id)));
+          if(!observation||deps.some(d=>d?.status!=="RESULT"))throw Error("GRAPH_PLANNING_REVISION_BINDING");
+          const k=key(t),current=loadStageRef(runId,k),record={status:"RESULT",binding:bindingFor(t,deps),observation};
+          if(!current||current.payload.status!=="RESULT")throw Error("GRAPH_PLANNING_REVISION_BINDING");
+          const made=makeDurableWorkflowStage({runId,key:k,payload:record});
+          effective.set(t.task_id,record);priorRefs[k]=current.path;newRefs[k]=made.path;changes.push(made);
+        }
+        // All publication targets must still be the observed prior receipts;
+        // no descendant outside the correction group may have been admitted.
+        const affected=new Set([designTask.task_id,...reviewTasks.map(t=>t.task_id)]);
+        const downstream=graph.filter(t=>!affected.has(t.task_id)&&[...ancestorsOf(t)].some(id=>affected.has(id)));
+        if(downstream.some(t=>load(t)))throw Error("GRAPH_PLANNING_REVISION_DOWNSTREAM_ADMITTED");
+        const historyKey="graph_planning_correction_history",priorHistory=loadStageRef(runId,historyKey);
+        entry.prior_refs=priorRefs;entry.corrected_refs=newRefs;
+        const history=makeDurableWorkflowStage({runId,key:historyKey,payload:planningCorrectionHistory});
+        await authority.commitDurable({runId,expectedInputRefs:[...Object.entries(priorRefs).map(([index,ref])=>({index,ref})),...downstream.map(t=>({index:key(t),ref:null})),{index:historyKey,ref:priorHistory?.path??null}],manifestPatch:{workflow_input_refs:{...newRefs,[historyKey]:history.path}},immutableRecords:[...changes,history].map(m=>({path:m.path,record:m.record}))});
+        results=await runGraph();
+      }
+    }
+    // Preserve original graph receipts. Reuse the durable graph executor
+    // for bounded repair of a verified, concrete final-review rejection.
     if(general&&results.every(r=>r.status==="RESULT")){
       const finalTasks=graph.filter(t=>t.kind==="review"&&!developmentPlanningReviewTarget(graph,t)),checkTasks=graph.filter(t=>t.kind==="verification");
       const candidateTask=graph.find(t=>t.kind==="candidate"),packet=candidateTask&&load(candidateTask)?.observation?.patch_packet;
@@ -1446,60 +1543,12 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         }});
         const repair=outcomes.find(r=>r.task_id==="repair");
         reviewCorrectionHistory.push({round:round+1,original_candidate_id:receipt.candidate_id,original_candidate_hash:receipt.candidate_hash,rejections:reviewRejections,repair_status:repair.status,corrected_candidate_id:repair.observation?.result?.candidate_id??null,corrected_candidate_hash:repair.observation?.result?.candidate_hash??null,diagnosis:repair.observation?.correction_diagnosis??repair.observation?.result?.diagnosis_outcome??null,reviews:outcomes.filter(r=>r.task_id!=="repair").map(r=>({task_id:r.task_id,status:r.status,verdict:r.observation?.result?.verdict??null}))});
-        correctionPending=outcomes.some(r=>r.status==="DISPATCHED");correctionIncomplete=outcomes.some(r=>r.status!=="RESULT");
+        correctionPending||=outcomes.some(r=>r.status==="DISPATCHED");correctionIncomplete||=outcomes.some(r=>r.status!=="RESULT");
         if(repair.status!=="RESULT")break;
         results=results.map(r=>checkTasks.some(t=>t.task_id===r.task_id)?{...r,observation:repair.observation}:r);
         if(repair.observation.result.candidate_id===receipt.candidate_id)break;
         results=results.map(r=>{const next=outcomes.find(x=>x.task_id==="review_"+r.task_id);return next?{...next,task_id:r.task_id}:r;});
         if(correctionIncomplete)break;
-      }
-    }
-    // An actual, evidence-bound rejection of a standalone planning artifact
-    // selects correction and independent re-review, not a new user request.
-    // Original graph receipts remain immutable. Reuse the same Graph owner,
-    // original research, role/resource admission and deterministic round IDs.
-    const planningCorrectionHistory=[];
-    if(capability&&results.every(r=>r.status==="RESULT")){
-      const designTask=graph.find(t=>t.kind==="design"),reviewTasks=graph.filter(t=>t.kind==="review");
-      const researchRows=results.filter(r=>graph.find(t=>t.task_id===r.task_id)?.kind==="research");
-      const researchGap=researchRows.some(r=>{const role=graph.find(t=>t.task_id===r.task_id).role,v=r.observation.result;return role==="researcher"?v?.research_status!=="SUPPORTED":!Array.isArray(v?.unknowns)||v.unknowns.length>0;});
-      const designContent=o=>contentHash({disposition:o.result.candidate.disposition,sections:o.result.candidate.sections,unknowns:o.result.candidate.unknowns});
-      for(let round=0;!researchGap&&round<MAX_AUTOMATIC_REFIX_ATTEMPTS;round++){
-        const prior=results.find(r=>r.task_id===designTask.task_id)?.observation;
-        const priorReviews=reviewTasks.map(t=>results.find(r=>r.task_id===t.task_id)?.observation);
-        if(!prior?.result?.deliverable_ref||!prior.result.request_ref||!priorReviews.length||priorReviews.some(r=>!r))break;
-        const a=prior.result;
-        const concrete=priorReviews.some(r=>r.result?.verdict==="FAIL"&&Array.isArray(r.result.claims)&&r.result.claims.some(c=>c.type==="INFERENCE"&&typeof c.statement==="string"&&/^SECTION [^:]+:\s*\S/.test(c.statement)&&c.evidence_refs?.includes(a.deliverable_ref)&&c.evidence_refs?.includes(a.request_ref)));
-        if(!concrete||priorReviews.some(r=>!["PASS","FAIL"].includes(r.result?.verdict)))break;
-        const roundBinding=contentHash({graphBinding,capability,round,prior:contentHash(prior),reviews:priorReviews.map(contentHash)});
-        const reviewId=id=>"review_"+id;
-        const reviewIds=new Set(reviewTasks.map(t=>t.task_id));
-        const nodes=[{task_id:"repair",depends_on:[]},...reviewTasks.map(t=>({task_id:reviewId(t.task_id),original:t.task_id,depends_on:["repair",...t.depends_on.filter(id=>reviewIds.has(id)).map(reviewId)]}))];
-        const roundKey=t=>"graph_planning_cycle_"+contentHash([roundBinding,t.task_id]).slice(0,32);
-        const readRound=t=>loadStageRef(runId,roundKey(t))?.payload||null;
-        const resolve=id=>{
-          const node=id===designTask.task_id?nodes[0]:nodes.find(n=>n.original===id);
-          const stored=node?readRound(node):null;
-          return stored?.status==="RESULT"?stored.observation:null;
-        };
-        const outcomes=await executeWorkGraph({graph:nodes,load:readRound,bindingFor:(t,deps)=>contentHash({roundBinding,t,deps:deps.map(d=>contentHash(d))}),save:async(t,record)=>{
-          assertRevision();const k=roundKey(t),old=loadStageRef(runId,k),made=makeDurableWorkflowStage({runId,key:k,payload:record});
-          await authority.commitDurable({runId,manifestPatch:{workflow_input_refs:{[k]:made.path}},expectedInputRef:{index:k,ref:old?.path??null},immutableRecords:[{path:made.path,record:made.record}]});return made.payload;
-        },concurrency:personalGraph?Object.keys(PERSONAL_MODEL_IDS).length:2,resourceFor:t=>t.original?executionModelForRun("local_reviewer",runId):aiCore.planning_model??"deepseek4b",resourceAvailable:personalGraph?personalGraphResourceAvailable:null,dispatch:async(t,deps)=>{
-          if(!t.original){
-            return dispatchGraphTask(designTask,designTask.depends_on.map(id=>load(graph.find(x=>x.task_id===id))),false,null,{priorObservation:prior,feedbackObservations:priorReviews,feedback:{prior_deliverable:a,independent_reviews:priorReviews.map(r=>r.result)}});
-          }
-          const corrected=deps[0].observation,old=priorReviews[reviewTasks.findIndex(x=>x.task_id===t.original)];
-          if(designContent(corrected)===designContent(prior))return old;
-          const task=reviewTasks.find(x=>x.task_id===t.original);
-          const actualDeps=task.depends_on.map(id=>{const revised=resolve(id);return revised?{status:"RESULT",observation:revised}:load(graph.find(x=>x.task_id===id));});
-          return dispatchGraphTask(task,actualDeps,false,null,{priorObservation:old,resolve});
-        }});
-        const repaired=outcomes.find(r=>r.task_id==="repair"),newArtifact=repaired?.observation;
-        planningCorrectionHistory.push({round:round+1,prior_deliverable_ref:a.deliverable_ref,repair_status:repaired?.status??"NOT_OBSERVED",corrected_deliverable_ref:newArtifact?.result?.deliverable_ref??null,reviews:outcomes.filter(r=>r.task_id!=="repair").map(r=>({task_id:r.task_id,status:r.status,verdict:r.observation?.result?.verdict??null}))});
-        correctionPending=outcomes.some(r=>r.status==="DISPATCHED");correctionIncomplete=outcomes.some(r=>r.status!=="RESULT");
-        if(correctionIncomplete||!newArtifact||designContent(newArtifact)===designContent(prior))break;
-        results=results.map(r=>{const revised=r.task_id===designTask.task_id?repaired:outcomes.find(x=>x.task_id===reviewId(r.task_id));return revised?{...revised,task_id:r.task_id}:r;});
       }
     }
     assertRevision();
@@ -1520,7 +1569,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const verified=general&&candidateBound&&acceptanceCoverage.complete&&developmentGraphCandidateObserved({candidate,evidenceGap,checks,reviews});
     const deliverable=capability?all.find(r=>r.task.kind==="design")?.result??null:null;
     const planningCompletion=capability?evaluatePlanningCompletion({capability,deliverable,reviews,allTasksObserved:results.every(r=>r.status==="RESULT"),evidenceGap,unresolvedResearch,repositoryRevision:revision,patchApplied:false}):null;
-    const final=general?{schema:"debugai.development-graph/v1",run_id:runId,state:verified?"CANDIDATE_TESTS_AND_REVIEW_OBSERVED":"DEVELOPMENT_GRAPH_INCOMPLETE",candidate,graph_results:result.graph_results,result_evidence:resultEvidence,acceptance_linkage:acceptanceCoverage,...(reviewCorrectionHistory.length?{review_correction_history:reviewCorrectionHistory}:{}),mission_complete:false,patch_applied:false,pending_reconciliation:pending}: {...result,result_evidence:resultEvidence,pending_reconciliation:pending,...(planningCorrectionHistory.length?{planning_correction_history:planningCorrectionHistory}:{}),...(capability?{planning_capability:capability,planning_deliverable:deliverable,planning_completion:planningCompletion,mission_complete:planningCompletion.complete}:{})};
+    const final=general?{schema:"debugai.development-graph/v1",run_id:runId,state:verified?"CANDIDATE_TESTS_AND_REVIEW_OBSERVED":"DEVELOPMENT_GRAPH_INCOMPLETE",candidate,graph_results:result.graph_results,result_evidence:resultEvidence,acceptance_linkage:acceptanceCoverage,...(planningCorrectionHistory.length?{planning_correction_history:planningCorrectionHistory}:{}),...(reviewCorrectionHistory.length?{review_correction_history:reviewCorrectionHistory}:{}),mission_complete:false,patch_applied:false,pending_reconciliation:pending}: {...result,result_evidence:resultEvidence,pending_reconciliation:pending,...(planningCorrectionHistory.length?{planning_correction_history:planningCorrectionHistory}:{}),...(capability?{planning_capability:capability,planning_deliverable:deliverable,planning_completion:planningCompletion,mission_complete:planningCompletion.complete}:{})};
     const stage=await saveStage(runId,general?"development_graph_result":"read_only_research_result",final,WorkflowStepId.FINAL_ANALYSIS);
     runtimeEvidence?.write(runId,general?"development_graph_result":"read_only_research_result",stage.payload);
     const jobStatus=graphJobStatus({pending,general,verified,planningCompletion});

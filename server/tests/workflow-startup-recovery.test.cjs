@@ -1126,7 +1126,7 @@ test("deterministic invocation envelope failure is blocked at the first failure,
  await assert.rejects(wf.resumeAnalysis({runId:accepted.run_id}),/RUN_NOT_RECOVERABLE:BLOCKED/);
 });
 
-for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false} of [{redFirst:false,dispute:false},{redFirst:true,dispute:false},{redFirst:true,dispute:true},{redFirst:false,dispute:false,reviewFirst:true},{redFirst:true,dispute:true,viaApi:true},{redFirst:false,dispute:false,reviewFirst:true,viaApi:true,simple:true}])test("compound graph connects source and external research, reviewed design, reviewed plan, candidate and shared Sandbox receipts; repair="+redFirst+"; dispute="+dispute+"; final review repair="+reviewFirst+"; HTTP ingress="+viaApi+"; direct candidate="+simple,async t=>{
+for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false,planningRed=null} of [{redFirst:false,dispute:false},{redFirst:true,dispute:false},{redFirst:true,dispute:true},{redFirst:false,dispute:false,reviewFirst:true},{redFirst:true,dispute:true,viaApi:true},{redFirst:false,dispute:false,reviewFirst:true,viaApi:true,simple:true},{redFirst:false,dispute:false,planningRed:"design"},{redFirst:false,dispute:false,planningRed:"planning"}])test("compound graph connects source and external research, reviewed design, reviewed plan, candidate and shared Sandbox receipts; repair="+redFirst+"; dispute="+dispute+"; final review repair="+reviewFirst+"; HTTP ingress="+viaApi+"; direct candidate="+simple+"; prerequisite rejection="+planningRed,async t=>{
  const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto");
  const {PLANNING_DELIVERABLE_FIELDS}=require("../command-module/index.js");
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-compound-graph-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
@@ -1135,7 +1135,7 @@ for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false} of [{re
  const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})}),patchService=new PatchService({runtimeRoot,repoPolicy:policy});
  const directTask="Create b.js exporting 43, test without applying. Use exactly one export assignment.";
  const rawRequest=simple?JSON.stringify({task:directTask,paths:["b.js"]}):"Read a.js, research CommonJS export contract, produce design and development plan for b.js exporting 43, independently review each, create and test candidate without applying. Use exactly one export assignment.";
- const calls=[],candidateChecks=[],fixtureErrors=[];let reads=0,searches=0,plannerCalls=0;
+ const calls=[],candidateChecks=[],fixtureErrors=[],planningAttempts=new Map();let reads=0,searches=0,plannerCalls=0;
  const external={title:"CommonJS modules",url:"https://nodejs.org/api/modules.html",authority:"REGISTERED_PUBLIC_KB",excerpt:"module.exports defines the exported value.",source_ref:"fixture-node-modules",version:"v22",canonical_record_id:"fixture-node-v22"};
  const evidenceSearch={collect:async()=>{searches++;return {official:[external],evidence_gap:false,request_id:"fixture-external",missing_conditions:[],collection:{status:"COLLECTED",result_limit_reached:false,assessment:{conditions:[]}}};}};
  // Model transport is a fixture; all workflow, evidence records, dependency
@@ -1147,11 +1147,13 @@ for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false} of [{re
    if(p.case_id.startsWith("consult_")){const arbitration=p.case_id.endsWith("_arbitrate");assert.equal(model,arbitration?"dasd4b":"deepseek4b");calls.push(arbitration?"arbitrate":"consult_select");const role=arbitration?"diagnoser":"researcher";return {content:JSON.stringify({disposition:"PLAN",expected_decision:"Bound advisory result",action_plan:["Check actual failed export"],model_selection:{roles:[role],policy:"read only",work_graph:[{task_id:"consult",kind:arbitration?"diagnosis":"research",role,paths:[],depends_on:[],deliverable:"Check failing export evidence",verification:"Actual failed check",acceptance_ids:["export"]}]},tool_selection:"existing evidence",correction:"preserve original",verification:"registered evidence",completion_criteria:"advisory result",evidence_refs:[p.evidence[0].evidence_id],unknowns:[]})};}
    assert.equal(model,"deepseek4b");const cap=JSON.parse(p.instruction).capability;
    calls.push(cap);
+   const attempt=(planningAttempts.get(cap)||0)+1;planningAttempts.set(cap,attempt);
+   if(attempt>1){assert.equal(cap,planningRed);assert.match(p.context,/PLANNING_REVISION_DATA_ONLY/);assert.match(p.context,/Missing requirement/);}
    assert.match(p.context,/Original compound request/);
    const admitted=p.evidence.map(e=>({id:e.evidence_id,record:JSON.parse(e.observation)}));
    assert.ok(admitted.some(e=>e.record.source_type==="OFFICIAL_EXTERNAL"));
    if(cap==="planning")assert.ok(admitted.some(e=>e.record.payload?.kind==="planning_deliverable_model_output"&&e.record.payload.value.capability==="design"));
-   return {content:JSON.stringify({disposition:"PLAN",capability:cap,sections:Object.fromEntries(PLANNING_DELIVERABLE_FIELDS[cap].map(k=>[k,"Fixture "+k+": b.js exports 43, preserve a.js and independently test the isolated candidate."])),evidence_refs:admitted.map(e=>e.id),unknowns:[]})};
+   return {content:JSON.stringify({disposition:"PLAN",capability:cap,sections:Object.fromEntries(PLANNING_DELIVERABLE_FIELDS[cap].map(k=>[k,"Fixture "+k+": b.js exports 43, preserve a.js and independently test the isolated candidate."+(attempt>1?" Revised explicit contract.":"")])),evidence_refs:admitted.map(e=>e.id),unknowns:[]})};
   },
   callRoleModel:async(role,model,opts)=>{
    // Source tool continuation appends actual runtime observations to the
@@ -1188,7 +1190,8 @@ for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false} of [{re
     const a=p.planning_deliverable;calls.push(a.capability+"_review");
     assert.equal(p.raw_request,rawRequest);
     assert.ok(p.evidence.some(e=>e.evidence_id===a.deliverable_ref));
-    return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:PLANNING_DELIVERABLE_FIELDS[a.capability].map(k=>({type:"INFERENCE",statement:"SECTION "+k+": fixture comparison of the complete export and isolated testing contract.",evidence_refs:[a.deliverable_ref,a.request_ref]}))})};
+    const reject=a.capability===planningRed&&planningAttempts.get(a.capability)===1;
+    return {content:JSON.stringify({verdict:reject?"FAIL":"PASS",decision:reject?"BLOCKED":"DONE",claims:PLANNING_DELIVERABLE_FIELDS[a.capability].map(k=>({type:"INFERENCE",statement:"SECTION "+k+": "+(reject?"Missing requirement for explicit error handling.":"fixture comparison of the complete export and isolated testing contract."),evidence_refs:[a.deliverable_ref,a.request_ref]}))})};
    }
    if(!opts.system.includes("REVIEW_NEGATIVE_RECHECK:"))calls.push("candidate_review");
    if(!simple)assert.ok(p.tool_evidence?.some(e=>e.evidence_id?.startsWith("TRE_")),"actual inherited source Tool evidence is visible to compound reviewer");
@@ -1236,7 +1239,8 @@ for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false} of [{re
  if(!simple){assert.equal(result.graph_results.find(r=>r.task_id==="design_review").planning_completion.complete,true);
  assert.equal(result.graph_results.find(r=>r.task_id==="planning_review").planning_completion.complete,true);
  assert.deepEqual(calls.slice(0,2).sort(),["external","source"]);
- assert.deepEqual(calls.slice(2),["design","design_review","planning","planning_review","candidate",...(redFirst?["diagnosis","diagnosis_review",...(dispute?["consult_select","consult_research","arbitrate","revised_diagnosis","diagnosis_review"]:[]),"repair"]:[]),"candidate_review",...(reviewFirst?["diagnosis","diagnosis_review","repair","candidate_review"]:[])]);}else assert.deepEqual(calls,["candidate","candidate_review","diagnosis","diagnosis_review","repair","candidate_review"]);
+ assert.deepEqual(calls.slice(2),["design","design_review",...(planningRed==="design"?["design","design_review"]:[]),"planning","planning_review",...(planningRed==="planning"?["planning","planning_review"]:[]),"candidate",...(redFirst?["diagnosis","diagnosis_review",...(dispute?["consult_select","consult_research","arbitrate","revised_diagnosis","diagnosis_review"]:[]),"repair"]:[]),"candidate_review",...(reviewFirst?["diagnosis","diagnosis_review","repair","candidate_review"]:[])]);}else assert.deepEqual(calls,["candidate","candidate_review","diagnosis","diagnosis_review","repair","candidate_review"]);
+ if(planningRed){assert.equal(result.planning_correction_history.length,1);const c=result.planning_correction_history[0];assert.equal(c.task_id,planningRed);assert.notEqual(c.prior_deliverable_ref,c.corrected_deliverable_ref);assert.equal(c.reviews[0].verdict,"PASS");assert.ok(Object.keys(c.prior_refs).length>=2);assert.equal(result.graph_results.find(r=>r.task_id===planningRed).result.deliverable_ref,c.corrected_deliverable_ref);}
  if(reviewFirst){assert.equal(result.review_correction_history.length,1);const h=result.review_correction_history[0];assert.equal(h.repair_status,"RESULT");assert.notEqual(h.original_candidate_id,h.corrected_candidate_id);assert.equal(h.rejections[0].review.verdict,"FAIL");assert.equal(h.reviews[0].verdict,"PASS");}
  if(redFirst||reviewFirst){const v=result.graph_results.find(r=>r.task_id===(simple?"verify":"verify_a")).result;assert.equal(v.diagnosis_outcome.state,"REVIEWED_CANDIDATE_DIAGNOSIS");if(dispute){assert.equal(v.diagnosis_outcome.feedback.consultation.state,"ARBITRATED");assert.equal(v.diagnosis_outcome.feedback.accepted,true);}assert.equal(v.refix_history.length,1);assert.notEqual(v.candidate_id,v.initial_candidate_id);}
  assert.equal(searches,simple?0:1);assert.equal(candidateChecks.length,redFirst||reviewFirst?2:1);

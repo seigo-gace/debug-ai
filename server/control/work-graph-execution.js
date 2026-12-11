@@ -14,8 +14,8 @@ function taskFailureCode(error){
   const category=typeof error?.message==="string"?error.message.split(":")[0]:"";
   return category.length<=80&&(FAILURE_CATEGORY.test(category)||CANDIDATE_FAILURE_CODES.has(category))?category:"TASK_EXECUTION_FAILED";
 }
-async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency=2,reconcile=null,resourceFor=null,resourceAvailable=null,restore=null,recover=null}){
-  if(!Array.isArray(graph)||typeof load!=="function"||typeof save!=="function"||typeof dispatch!=="function"||typeof bindingFor!=="function"||!Number.isSafeInteger(concurrency)||concurrency<1||(resourceFor!==null&&typeof resourceFor!=="function")||(resourceAvailable!==null&&typeof resourceAvailable!=="function")||(restore!==null&&typeof restore!=="function")||(recover!==null&&typeof recover!=="function"))throw Error("WORK_GRAPH_PORT_INVALID");
+async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency=2,reconcile=null,resourceFor=null,resourceAvailable=null,restore=null,recover=null,canDispatch=null}){
+  if(!Array.isArray(graph)||typeof load!=="function"||typeof save!=="function"||typeof dispatch!=="function"||typeof bindingFor!=="function"||!Number.isSafeInteger(concurrency)||concurrency<1||(resourceFor!==null&&typeof resourceFor!=="function")||(resourceAvailable!==null&&typeof resourceAvailable!=="function")||(restore!==null&&typeof restore!=="function")||(recover!==null&&typeof recover!=="function")||(canDispatch!==null&&typeof canDispatch!=="function"))throw Error("WORK_GRAPH_PORT_INVALID");
   // The runtime also consumes restored/owner-supplied graph records, not just
   // newly validated command plans. Reject malformed/cyclic graphs before effects.
   if(graph.some(t=>!t||typeof t!=="object"||Array.isArray(t)||typeof t.task_id!=="string"||!t.task_id.trim()||
@@ -151,7 +151,7 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
     if(!fatal){
       try{
         await settleKnown();
-        const eligible=graph.filter(task=>!active.has(task.task_id)&&ready(task)&&(!records.has(task.task_id)||recoverable(task)));
+        const eligible=graph.filter(task=>!active.has(task.task_id)&&ready(task)&&(!records.has(task.task_id)||recoverable(task))&&(canDispatch===null||canDispatch(task,new Map(records))===true));
         // Existing pinned recovery admission precedes a fresh dispatch when
         // both are ready. Thereafter resource-aware selection remains shared.
         eligible.sort((a,b)=>Number(Boolean(recoverable(b)))-Number(Boolean(recoverable(a)))||(resourceFor===null?0:downstreamDepth.get(b.task_id)-downstreamDepth.get(a.task_id)));
