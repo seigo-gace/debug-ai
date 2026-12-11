@@ -505,7 +505,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
         !p.evidence_refs.some(id=>p.rejected_source_refs.includes(id))&&
         (!fixed||(p.evidence_refs.every(id=>fixed.evidence_refs.includes(id))&&p.rejected_source_refs.every(id=>fixed.rejected_source_refs.includes(id))))&&
         (!base?.bound_version||!p.bound_version||base.bound_version===p.bound_version);
-      const exactQuote=(refs,quote)=>sourceIndex.some(s=>refs.includes(s.evidence_id)&&s.excerpt.includes(quote))||
+      const exactQuote=(refs,quote)=>sourceIndex.some(s=>refs.includes(s.evidence_id)&&typeof s.excerpt==="string"&&s.excerpt.includes(quote))||
         scope.units.some(u=>{const r=u.value?.result??u.value;return refs.includes(r?.evidence_id)&&typeof r.data?.content==="string"&&r.data.content.includes(quote);});
       const checkPart=(item,record)=>{
         if(!record||record.item_id!==item.id||record.digest!==hash({item_id:record.item_id,result:record.result,coverage:record.coverage}))
