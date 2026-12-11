@@ -4,6 +4,7 @@
 // Tool Loop, Sandbox, independent review and Strict Completion own execution.
 const {ROLES,PERSONAL_PLANNER,PERSONAL_SPECIALIST_MODELS,isPersonalModel}=require("../roles.js");
 const {contentHash}=require("../../orchestrator/durable-contracts.js");
+const {personalMasterSystem,PERSONAL_MASTER_PROMPT_VERSION,PERSONAL_MASTER_PROMPT_HASH}=require("../control/invocation-compiler.js");
 const {validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,planningCapability,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,supportsDevelopmentPlanning}=require("./work-graph.js");
 
 const VERSION="debugai.command-module/v1";
@@ -255,9 +256,11 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
       // used by the planner, then constrain it to a diagnosis-only handoff.
       const personalArbitration=planner===PERSONAL_PLANNER&&model==="dasd4b"&&commandModel==="dasd4b"&&!standalone&&!peer&&!planningSelection&&!planningDeliverable&&mode==="QWEN_ONLY"&&input.data_class==="LOCAL_ONLY"&&/^consult_[a-f0-9]{24}_arbitrate$/.test(input.case_id);
       const deliverableProtocol=deliverableCapability?"Produce the actual requested "+deliverableCapability+" in JSON, not a selection or execution graph. Populate every sections field with concrete technical content tied to the original request and admitted evidence: "+PLANNING_DELIVERABLE_FIELDS[deliverableCapability].join(", ")+". Use only supplied evidence IDs. Distinguish proposals from observed facts. Identify unresolved material prerequisites in unknowns and disposition NEEDS_EVIDENCE; never invent facts, omit mandatory requirements, execute future work or claim permission. PLAN denotes a complete proposed artifact for independent review, not completed implementation.":null;
-      const system=[...(planningDeliverable?[deliverableProtocol]:planningSelection?[PLANNING_SELECTION_PROTOCOL]:[baseSystem,...(personalPlan?[PERSONAL_PLAN_PROTOCOL]:[]),...(personalArbitration?[PERSONAL_PLAN_PROTOCOL,"Advisory arbitration only. Return a PLAN with exactly one diagnosis task, role diagnoser, no dependencies or model override, and registered evidence_refs, or NEEDS_EVIDENCE with concrete unknowns. No execution or approval authority."]:[])]),...(correction?[correction]:[])].join("\n");
+      const phaseSystem=[...(planningDeliverable?[deliverableProtocol]:planningSelection?[PLANNING_SELECTION_PROTOCOL]:[baseSystem,...(personalPlan?[PERSONAL_PLAN_PROTOCOL]:[]),...(personalArbitration?[PERSONAL_PLAN_PROTOCOL,"Advisory arbitration only. Return a PLAN with exactly one diagnosis task, role diagnoser, no dependencies or model override, and registered evidence_refs, or NEEDS_EVIDENCE with concrete unknowns. No execution or approval authority."]:[])]),...(correction?[correction]:[])].join("\n");
+      const personalPolicy=planner===PERSONAL_PLANNER&&isPersonalModel(model)&&input.data_class==="LOCAL_ONLY";
+      const system=personalPolicy?personalMasterSystem(phaseSystem):phaseSystem;
       const user=JSON.stringify(peer?{task:input,student_candidate:peer}:{task:input,...(planningSelection&&correction&&rejectedSelection!==null?{rejected_selection_data_only:rejectedSelection}:{}),...(planningDeliverable&&correction&&rejectedDeliverable!==null?{rejected_deliverable_data_only:rejectedDeliverable}:{})});
-      const provenance=()=>standalone?{model_id:typeof response?.model_id==="string"?response.model_id:null,prompt_digest:contentHash({system,user}),...(response?.teacher_receipt?{teacher_receipt:response.teacher_receipt}:{} )}:{};
+      const provenance=()=>({... (personalPolicy?{master_policy_version:PERSONAL_MASTER_PROMPT_VERSION,master_policy_hash:PERSONAL_MASTER_PROMPT_HASH}:{}),...(standalone?{model_id:typeof response?.model_id==="string"?response.model_id:null,prompt_digest:contentHash({system,user}),...(response?.teacher_receipt?{teacher_receipt:response.teacher_receipt}:{} )}:{})});
       try{
         response=await aiCore.callCommandModel(model,{
           system,user,

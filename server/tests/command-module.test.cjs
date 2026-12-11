@@ -188,7 +188,7 @@ test("personal explicit planning uses semantic selection and preserves model sel
  const calls=[];const ai={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async(model,p)=>{calls.push(p);return {content:JSON.stringify(selection),telemetry:{}};}};
  const packet=localTaskPacket({case_id:"explicit",instruction:JSON.stringify({capability:"planning",task:"Plan without editing"}),context:"read only",evidence:[],data_class:"LOCAL_ONLY"});
  const out=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024},planningSelection:true});
- assert.equal(calls.length,1);assert.equal(calls[0].outputEnvelope,PERSONAL_PLANNING_SELECTION_ENVELOPE);assert.deepEqual(out.calls[0].planning_selection,selection);assert.equal(out.selected_candidate.model_selection.work_graph[1].deliverable,"Plan without editing");
+ assert.equal(calls.length,1);assert.ok(calls[0].system.startsWith(require("../control/invocation-compiler.js").PERSONAL_MASTER_PREFIX+"\n"));assert.equal(calls[0].outputEnvelope,PERSONAL_PLANNING_SELECTION_ENVELOPE);assert.deepEqual(out.calls[0].planning_selection,selection);assert.equal(out.selected_candidate.model_selection.work_graph[1].deliverable,"Plan without editing");
 });
 
 test("personal planning selection repairs the actual validator field without exposing rejected content",async()=>{
@@ -222,7 +222,7 @@ for(const capability of ["design","planning"]){
   const result=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024},planningDeliverable:true});
   assert.deepEqual(result.selected_candidate,output);
   assert.equal(calls[0].outputEnvelope,capability==="design"?PERSONAL_DESIGN_DELIVERABLE_ENVELOPE:PERSONAL_PLAN_DELIVERABLE_ENVELOPE);
-  assert.match(calls[0].system,/not a selection or execution graph/);
+  assert.match(calls[0].system,/not a selection or execution graph/);assert.ok(calls[0].system.startsWith(require("../control/invocation-compiler.js").PERSONAL_MASTER_PREFIX+"\n"));
   assert.equal(calls.length,1);
   delete output.sections[PLANNING_DELIVERABLE_FIELDS[capability][0]];
   const rejected=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024},planningDeliverable:true});
@@ -259,3 +259,21 @@ for(const capability of ["design","planning"]){
   assert.deepEqual(out.selected_candidate,corrected);assert.equal(out.quality_status,"NOT_VERIFIED");
  });
 }
+
+// Formal Lord common policy remains present across planner selection, deliverable and repair.
+test("Lord fixed master policy is shared with personal specialists and absent from legacy compiler",()=>{
+ const {compileInvocation,personalMasterSystem,PERSONAL_MASTER_PREFIX,PERSONAL_MASTER_PROMPT_HASH,WORK_ITEM_ENVELOPE,SCOUT_ACQUIRE_ENVELOPE}=require("../control/invocation-compiler.js");
+ for(const role of ["code_scout","causal_scout","researcher","diagnoser","patch_engineer","local_reviewer"]){
+  for(const outputEnvelope of [null,WORK_ITEM_ENVELOPE,...(["code_scout","researcher"].includes(role)?[SCOUT_ACQUIRE_ENVELOPE]:[])]){
+   const x=compileInvocation(role,{task:"Read actual source",extraSystem:"Trusted phase policy",personalDevelopment:true,outputEnvelope});
+   assert.ok(x.system.startsWith(PERSONAL_MASTER_PREFIX+"\n"));
+   assert.equal(x.system.split(PERSONAL_MASTER_PREFIX).length,2);
+   assert.equal(x.master_policy_hash,PERSONAL_MASTER_PROMPT_HASH);
+   assert.equal(personalMasterSystem(x.system),x.system);
+   assert.ok(!compileInvocation(role,{task:"Read actual source",outputEnvelope}).system.includes(PERSONAL_MASTER_PREFIX));
+  }
+ }
+ const scout=compileInvocation("code_scout",{task:"Inspect normal development",personalDevelopment:true});
+ assert.match(scout.system,/do not require or invent a failure/);
+ assert.match(scout.system,/requested_source_facts_established/);
+});

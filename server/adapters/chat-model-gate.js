@@ -183,7 +183,7 @@ async function executeChat({spec,model="qwen35",options,fetchImpl,apiKey,transpo
   if(model==="dasd4b"){
     const mode=options.chatMode==="develop"?"develop":"converse";
     const {executeBoundedReasoningForChat}=require("./bounded-reasoning.js");
-    return executeBoundedReasoningForChat({spec,model,options,fetchImpl,apiKey,transport,timeoutMs,queueWaitMs,systemPrompt:CHAT_SYSTEM_PROMPTS[mode]});
+    return executeBoundedReasoningForChat({spec,model,options,fetchImpl,apiKey,transport,timeoutMs,queueWaitMs,systemPrompt:require("../roles.js").isPersonalModel(model)?require("../control/invocation-compiler.js").personalMasterSystem(CHAT_SYSTEM_PROMPTS[mode]):CHAT_SYSTEM_PROMPTS[mode]});
   }
   const remaining=Math.min(timeoutMs,options.deadlineAt-Date.now());if(remaining<=0)fail("CHAT_DEADLINE_EXPIRED");
   const deadline=AbortSignal.timeout(Math.max(1,Math.floor(remaining))), signal=options.signal?AbortSignal.any([options.signal,deadline]):deadline;
@@ -194,7 +194,7 @@ async function executeChat({spec,model="qwen35",options,fetchImpl,apiKey,transpo
   if(signal.aborted)fail("CHAT_CANCELLED");
   const started=performance.now();
   const mode=options.chatMode==="develop"?"develop":"converse";
-  const system=CHAT_SYSTEM_PROMPTS[mode];
+  const system=require("../roles.js").isPersonalModel(model)?require("../control/invocation-compiler.js").personalMasterSystem(CHAT_SYSTEM_PROMPTS[mode]):CHAT_SYSTEM_PROMPTS[mode];
   const body={model:spec.model_id,messages:[{role:"system",content:system},...options.messages],max_tokens:options.maxTokens,temperature:0.2,stream:typeof options.onDelta==="function",...((model==="qwen35"||require("../roles.js").isPersonalModel(model))?{chat_template_kwargs:{enable_thinking:options.thinkingOverride===true}}:{})};
   const expectedBinding=bindExpectedWeight(headers,options.expectedWeightBinding);
   const response=await fetchImpl(spec.origin+"/v1/chat/completions",{...req,method:"POST",body:JSON.stringify(body)});
