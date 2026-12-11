@@ -14,7 +14,7 @@
 
 ### 2026-12-11 統合実行計画 — LORD-PROMPT-CONTROL-INTEGRATED-20261211
 
-[統合確定仕様](./LORD_DESIGN_V1_3.md)に従う。先行LORD-PROMPT-CONTROL-OPTIMIZATION-20261211 / LORD-DUAL-PROMPT-CONTROL-20261211の実行差分を本節に統合し、重複した独立工程にしない。元17ID/22試験・現段階16（F1後続）・4責務/7能力/A〜G本体・工期・権限を保持。既存機能を実際に使い、プロンプト/入力/既存ルール/Skill/Tool/Agent Loop/モデル選択で解消できない必須欠陥だけ追加修正する。監修側が公開資産比較、旧/現行Source比較、経路、契約、受入を確定済み。調査の全面再実施、階層命名、新規管理基盤、追加試験体系は禁止。
+[統合確定仕様](./LORD_DESIGN_V1_3.md)に従い、固定マスタープロンプトと現場判断型（投稿・投入型）プロンプトの両方をLordの全制御責務へ接続する。先行LORD-PROMPT-CONTROL-OPTIMIZATION-20261211 / LORD-DUAL-PROMPT-CONTROL-20261211の実行差分を本節に統合し、重複した独立工程にしない。元17ID/22試験・現段階16（F1後続）・4責務/7能力/A〜G本体・工期・権限を保持。既存機能を実際に使い、プロンプト/入力/既存ルール/Skill/Tool/Agent Loop/モデル選択で解消できない必須欠陥だけ追加修正する。監修側が公開資産比較、旧/現行Source比較、経路、契約、受入を確定済み。調査の全面再実施、階層命名、新規管理基盤、追加試験体系は禁止。
 
 | 並列レーン（既存ID） | 直ちに実装する統合単位 / 所有Source | 実成果・依存・既存受入 |
 | --- | --- | --- |
@@ -24,7 +24,7 @@
 | D W2/W3 C3/C4/E1/E2 | 保存済み候補246ce331・実試験・レビューを維持、実caller/契約/具体的反証を動的指示として使用。必要独立reviewと修正→実成果へ。W3保存設計8項目を保持し不明2件解消、計画9項目、独立評価、難問相談→通常graphへ。 | R3/R5/R6/R7/R1/E01/E03/E04/E05/E07/E12。E02保持。実利用と候補/適用/mission COMPLETEを区別。 |
 | E P0/W4 A2/A3/D1-D3/E3/F2 | 既存物理Gate/実token/固定prefix/cache/Thinking/Schema/metrics/Jev・fern適合経路を利用し、同原課題の品質/総時間比較。成立済み能力をGPT/API/GitHub/MCP/Cursor/VS Code実利用へ即接続。既存18787認可は該当配備だけ保留。 | E00/E09/E13、E08/E10/E11/E12/E14、4/4・7/7・16/16・22/22・A〜G本体、正式採用/配備/readback/復帰。 |
 
-順序は依存のみ：A/Bの共通契約を先に決めて既存実装に反映、C/Dは既存有効経路・保存原本から実働、Eは現行の性能証拠と利用経路を並行。A/Bの全完了待ちを他系統に強制しない。推論/CI/認可待ちにGPT自身が他の独立実装・Debug・結果回収・評価を行う。実資源4B最大2/9B排他/各1slot/CPU6/High34GiB/Max36GiB。固定3〜5「予約」ではなく3〜5独立実働を維持。採用済み次世代Agent Loopの実用可能経路を優先し、不足は旧CU40の採用済み経路で補う。Lord自身のWorkflow/RunAuthorityと外部GPTの開発Agent Loopを混同せず、CU445本体開発を本件へ追加しない。AI_REQUIRED取得→実作業→submit→advance→次作業を実行可能な範囲で回し、未達を保持。未確認のRev復元/submit/advanceを実施済み扱いしない。
+順序は依存のみ：A/Bの共通契約を先に決めて既存実装に反映、C/Dは既存有効経路・保存原本から実働、Eは現行の性能証拠と利用経路を並行。A/Bの全完了待ちを他系統に強制しない。推論/CI/認可待ちにGPT自身が他の独立実装・Debug・結果回収・評価を行う。現行実資源4B最大2/9B排他/各1slot/CPU6/High34GiB/Max36GiB。旧E09の3/4同時実推論要求との矛盾は統合設計§4に従い未達を保持し、安全制約を解除せず現行許可範囲の実並列・競合隔離・4モデル利用を進める。固定3〜5「予約」ではなく3〜5独立実働を維持。採用済み次世代Agent Loopの実用可能経路を優先し、不足は旧CU40の採用済み経路で補う。Lord自身のWorkflow/RunAuthorityと外部GPTの開発Agent Loopを混同せず、CU445本体開発を本件へ追加しない。AI_REQUIRED取得→実作業→submit→advance→次作業を実行可能な範囲で回し、未達を保持。未確認のRev復元/submit/advanceを実施済み扱いしない。
 
 現行HEAD・Current #41を差分取得し、保存Run/receipt/候補・原本を保持。旧L0原本未特定は番号採用未確認であり、実装対象となる責務・経路は統合設計§5で明確。旧正本探索/監査を完成の別Gateにしない。既存control-plane-gap-auditは実不足の確認にのみ活用。実送信の固定/動的binding・role/phase/Skill・実モデル・観測/成果を既存記録で照合し、保存されたR2/R4/W2/W3/R7の失敗原本を再利用。必要な意味品質・権限・独立評価を維持し、実装後の元R/E試験とE13比較へ直接つなぐ。形式・mock・CI・API受付・新規プロンプト・統合文書だけで終了しない。実利用・全受入まで既存正規工程を継続する。
 
@@ -32,9 +32,9 @@
 
 | 優先・系統 | 直ちに実行する残作業・既存資産 | 完成・依存 |
 | --- | --- | --- |
-| P0 共通阻害解除 A1/A3/C2/C3/D1-D3 | 保存Run/receipt/候補回収、選択物理モデルcontext/tokenizer/出力/上流HTTP、Skill/Tool/phase不一致、入力重複を既存経路で是正。JCV/Jev・fern既存互換経路と生成高速化を同時実測 | W1〜W3で成果共有。共通修正全体の完了を待たず成立済み経路で進む |
+| P0 共通阻害解除 A1/A3/C1/C2/C3/D1-D3 | 統合計画A/Bの固定・動的指示・全制御責務の接続と保存Run/receipt/候補回収、選択物理モデルcontext/tokenizer/出力/上流HTTP、Skill/Tool/phase不一致、入力重複を既存経路で是正。JCV/Jev・fern既存互換経路と生成高速化を同時実測 | W1〜W3で成果共有。共通修正全体の完了を待たず成立済み経路で進む |
 | P0 W1a 内部調査 C2/D3/E2 | R2保存済み原本・LSP・source/dependency・入力分割・引用binding。必要な未読sourceだけ取得、実callers/影響/契約を独立評価 | R2原課題。W2/W3へ取得済み成果供給 |
-| P0 W1b 外部調査 C2/D3/E2 | R4既存Researcher/KB/authority/source.verify、既存取得経路の拒否原因を特定。足りなければ許可済みGitHub公開API/公式docs取得の最小Tool。版/根拠/ライセンス/実採用 | R4/E06。未完成Astera待ちなし |
+| P0 W1b 外部調査 C2/D3/E2 | R4既存Researcher/Astera COLLECT_ONLY/KB/authority/source.verify、取得済み根拠を再利用し不足経路の拒否原因を特定。足りなければ許可済みGitHub公開API/公式docs取得の最小Tool。版/根拠/ライセンス/実採用 | R4/E06。未完成Astera待ちなし |
 | P0 W2 生成・Debug C4/E1/E2 | 保存済み修正候補と実verify receiptから未達レビュー・修正だけ進める。既存新規生成phase、Causal Scout/Diagnoser/Patch Engineer・Sandbox。別課題のE01/E03/E04/E05/E07を独立実行、E02保持 | R3/R5/R6、実再現/原因/候補/実テスト/holdout、同一Run再修正 |
 | P0 W3 指示役・独立レビュー C1/C4/E1/E2 | 保存済み調査・claim checkpoint・実チェックを再利用し設計8項目/計画9項目の成果と独立判定。R7の不足意味判定、既存reviewを使用。難問相談の選択/反証/裁定・通常復帰を既存graph/Work Itemに接続 | R1/R7、E01/E04/E05/E12。調査の成立部分から成果へ、相談準備は他能力と並行 |
 | P1 W4 統合 A2/B1/B2/E3/F2 | 成立能力を指示役/Agent Loop/難問相談として統合しE12/E08/E09/E13/E14を完遂。既存MCP/API/GitHubの実成果、Cursor/VS Code利用、E00残条件、採用/実機読戻し | 4/4・7/7・16/16・22/22・A〜G本体部分。F1待ちなし |
@@ -43,7 +43,7 @@ GPT自身が3〜5系統の独立実働（調査2種、生成/Debug、設計/レ�
 
 ### 直近の再開位置と完遂の短縮
 
-監修基準HEAD82b7541b39bde87c12c0708607b29c8f3c2ccd84 CI5/5 Draft。15:44/15:46実原本 receipt7542820751/artifact16255428977・receipt7542863087/artifact16255219824 SHA照合済み（以前の監修）。repair run\_mxfp4sd7\_e3eb4f5eb3 gen9 BLOCKED CONTEXT\_LIMIT、candidate/verify RESULT・review DISPATCHED。design run\_mxfp64tt\_31c5bf2a5d gen39 BLOCKED、research2/3 RESULT、0/5 FAILED COMMAND\_GATE\_INFERENCE\_HTTP、1/4 DISPATCHED。scout run\_mxfpo6db\_26b912fd5d gen22 BLOCKED context/HTTP、review run\_mxfpo738\_d5d5735051 gen6 RUNNING OUTPUT\_LIMIT checkpoint（15:44）。旧revision結果。新チャットではこれより新しい実行結果だけ差分回収。現行d902f51入力分割、82b7541未解決調査保持、31b83f3検証receipt復元等を再実装しない。候補や取得済み証拠を捨てない。終端Runは書換えず、必要な同一Run継続/新規回帰を区別。正式能力合格増分は未確認。
+旧再開記録（履歴）：監修基準HEAD82b7541b39bde87c12c0708607b29c8f3c2ccd84 CI5/5 Draft。最新Current #41とPR115にあるより新しいRun・実成果・未達を優先し、以下は保存証拠の所在として利用する。15:44/15:46実原本 receipt7542820751/artifact16255428977・receipt7542863087/artifact16255219824 SHA照合済み（以前の監修）。repair run\_mxfp4sd7\_e3eb4f5eb3 gen9 BLOCKED CONTEXT\_LIMIT、candidate/verify RESULT・review DISPATCHED。design run\_mxfp64tt\_31c5bf2a5d gen39 BLOCKED、research2/3 RESULT、0/5 FAILED COMMAND\_GATE\_INFERENCE\_HTTP、1/4 DISPATCHED。scout run\_mxfpo6db\_26b912fd5d gen22 BLOCKED context/HTTP、review run\_mxfpo738\_d5d5735051 gen6 RUNNING OUTPUT\_LIMIT checkpoint（15:44）。旧revision結果。新チャットではこれより新しい実行結果だけ差分回収。現行d902f51入力分割、82b7541未解決調査保持、31b83f3検証receipt復元等を再実装しない。候補や取得済み証拠を捨てない。終端Runは書換えず、必要な同一Run継続/新規回帰を区別。正式能力合格増分は未確認。
 
 ### 全項目と試験への対応
 

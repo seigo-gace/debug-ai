@@ -66,7 +66,7 @@ R4/E06/D3: Astera PR46の同一署名付きAPI COLLECT_ONLYをLord外部調査�
 | 物理Gate：roles.js L11–32/56–63、command-model-gate.js L315–324/428–432/552、model-profiles.js | 既存物理モデルID/実GGUF/Chat Template/context/出力/Thinkingの実契約を適用。model-profilesのPERSONAL_MODEL_PROFILESは現状DASD専用定義を含むが、他3モデルはGateの実specも所有するため未実装と断定しない。古いROLE_PROFILEをpersonalへ誤適用しない。既存Schema/semantic validation/cache_prompt/telemetry利用。 |
 | 受入：role-output-validator.js L158–178/211/252、completion-gate.js、Sandbox、personal-development-api.js L69–98 | shadow警告とenforce、形式と意味、候補と適用、read-only成果とmission COMPLETEを区別。既存独立評価・実チェックを必須。単純に全shadowをenforceへ変更せず実不合格の原因・契約に応じて最小是正。 |
 
-実送信前の既存境界で、適用固定policyの版/hash、選択role/phase/Skill、動的directive ID/hash、原要求・snapshot・step binding、実model ID、実token/応答・結果の相関を既存runtime-evidence/observed calls/manifest/telemetryへ記録。原本の機密情報を除去・既存アクセス制限を維持し、全プロンプト公開・秘密やraw推論記録はしない。固定prefix/cacheを活用し、動的修正で無関係な固定内容を変えない。定型事実/型/権限/実試験/状態はプログラム、意味理解/設計/生成/診断/独立評価はモデル。既存Jev/fernの実証済み限定分類・選択のみ、棄却/非互換は通常推論。物理4B最大2（DASD含む）、9B排他、各1slot、CPU6/High34GiB/Max36GiB。追加学習/蒸留/モデルなし。
+実送信前の既存境界で、適用固定policyの版/hash、選択role/phase/Skill、動的directive ID/hash、原要求・snapshot・step binding、実model ID、実token/応答・結果の相関を既存runtime-evidence/observed calls/manifest/telemetryへ記録。原本の機密情報を除去・既存アクセス制限を維持し、全プロンプト公開・秘密やraw推論記録はしない。固定prefix/cacheを活用し、動的修正で無関係な固定内容を変えない。定型事実/型/権限/実試験/状態はプログラム、意味理解/設計/生成/診断/独立評価はモデル。既存Jev/fernの実証済み限定分類・選択のみ、棄却/非互換は通常推論。現行実行制約：物理4B最大2（DASD含む）、9B排他、各1slot、CPU6/High34GiB/Max36GiB。roles.js L24–28の実装と一致。旧§7B/E09にある1/2/3/4モデルの同時実推論要求および12/7の並列方針とは矛盾が残る。現行安全制約を優先し、1〜4モデルの利用・独立依頼/待機/競合隔離と実時間重複を区別して測定する。3/4同時推論が未成立なら未受入と明示し、旧受入を削除/偽合格にしない。安全な正式調停・実証なしに制限を解除しない。GPTの並列作業と物理推論を混同しない。追加学習/蒸留/モデルなし。
 
 #### 5. L0起点の外部Control Plane適合（Model Profileは別責務）
 
@@ -114,8 +114,8 @@ R4/E06/D3: Astera PR46の同一署名付きAPI COLLECT_ONLYをLord外部調査�
 | --- | --- | --- |
 | 企画設計立案 | Command Module、設計deliverable、内部/外部調査成果、R5解決案 | 要求・構成・責務・契約・技術再利用・依存・例外・検証の8項目。実調査→設計→独立評価。R1/E01/E12 |
 | 開発計画 | Command Module、計画deliverable、Work Graph | 要求設計対応・作業・依存・並列・再利用・資源・工期・検証・再計画の9項目。実行graphと計画成果を区別。R1/E12 |
-| 内部調査 | Code Scout、failure-scope-reduction/source-call-path-trace/source-contract-mismatch/evidence-pack-builder、LSP、[source.read/search、symbol.lookup、dependency.map、history/test.inventory](http://source.read/search%E3%80%81symbol.lookup%E3%80%81dependency.map%E3%80%81history/test.inventory) | 実source・呼出元/参照元・逆依存・影響・契約・未探索範囲・revision/根拠。既存LSP優先、他言語で実不足時のみ構文索引補完。R2 |
-| 外部調査 | Researcher、evidence-first-research/source-verifier/source-priority-filter/version-specific-research/contradictory-source-detection、KB/TGserver・[authority.search/source.verify](http://authority.search/source.verify) | 版指定公式原本・公開資産・URL/revision/取得時刻/根拠/矛盾/互換/ライセンス。既存許可取得経路を優先し、不足時は公開資料取得Toolを最小追加。未完成Astera待ちなし。R4/E06 |
+| 内部調査 | Code Scout、source-call-path-trace/source-contract-mismatch/evidence-pack-builder（failure-scope-reductionは障害調査時のみ）、LSP、[source.read/search、symbol.lookup、dependency.map、history/test.inventory](http://source.read/search%E3%80%81symbol.lookup%E3%80%81dependency.map%E3%80%81history/test.inventory) | 実source・呼出元/参照元・逆依存・影響・契約・未探索範囲・revision/根拠。既存LSP優先、他言語で実不足時のみ構文索引補完。R2 |
+| 外部調査 | Researcher、evidence-first-research/source-verifier/source-priority-filter/version-specific-research/contradictory-source-detection、Astera COLLECT_ONLY主経路・KB/TGserver・[authority.search/source.verify](http://authority.search/source.verify) | 版指定公式原本・公開資産・URL/revision/取得時刻/根拠/矛盾/互換/ライセンス。既存許可取得経路を優先し、不足時は公開資料取得Toolを最小追加。未完成Astera待ちなし。R4/E06 |
 | コード生成 | Patch Engineer、minimal-diff-planner/regression-risk-map/rollback-plan-builder/python-edge-semantics（必要時）、既存候補・Sandbox | 新規/機能追加/責務分離、実caller/import-export/基準hash、候補→機能試験→回帰→独立review。既存新規生成phase再利用、不要な事前故障診断なし。R6/E01/E02/E04/E05 |
 | Debug | Causal Scout/Diagnoser、failure-taxonomy-router/source-runtime-correlation/causal-chain-builder/alternate-hypothesis-seed/hypothesis-falsification/cross-refutation/evidence-sufficiency-assessment/rejected-hypothesis-avoidance/reproduce-before-fix、DAP、Patch Engineer | 実再現→競合仮説/反証→原因→修正→red/green/回帰・holdout・独立評価。同一Runで必要再修正。診断のみなら候補不要。R3/R5/R6/E03/E07 |
 | 独立レビュー | Local Reviewer、fresh-context-review/overclaim-false-completion-review/claim-evidence-review/regression-review、既存source-verifier・diff/test.result/invariant/evidence、holdout | 生成者と独立した文脈・実証拠。正常/欠陥/不足/誤合格を区別。自己判定・固定oracle代行禁止。R7/E01〜E07/E12 |
@@ -124,14 +124,14 @@ R4/E06/D3: Astera PR46の同一署名付きAPI COLLECT_ONLYをLord外部調査�
 
 ### 既存資産適用と具体的な不足
 
-設計確認基準：PR115 HEAD 82b7541b39bde87c12c0708607b29c8f3c2ccd84、base bb08aef1d92271d1fb4ab9f37309535811d48180。tree比較旧375/現行447 blob、関連74実装ファイル抽出・同一/改訂/新規を照合。26 Skill契約、6役効果測定、MCP旧14 Tool確認を再利用。CI5/5 Draft。ファイル存在は実機合格ではない。既存role contract→selected Skill→Tool許可→実runtime→物理model/output→保存結果→独立oracleの実行経路を照合し、旧有効証拠は一致範囲で継承。
+以前の資産照合基準（履歴証拠）：PR115 HEAD 82b7541b39bde87c12c0708607b29c8f3c2ccd84、base bb08aef1d92271d1fb4ab9f37309535811d48180。現行実装と未達の判断は統合確定仕様と最新Current/HEADを優先する。tree比較旧375/現行447 blob、関連74実装ファイル抽出・同一/改訂/新規を照合。26 Skill契約、6役効果測定、MCP旧14 Tool確認を再利用。CI5/5 Draft。ファイル存在は実機合格ではない。既存role contract→selected Skill→Tool許可→実runtime→物理model/output→保存結果→独立oracleの実行経路を照合し、旧有効証拠は一致範囲で継承。
 
 | 確認点 | 最小是正 |
 | --- | --- |
 | 旧故障診断前提 | role-contracts.jsのScout/生成/レビュー入口とinvocation-compilerのtrusted phaseを照合。通常調査・新規生成・隔離再修正・仮説評価に不要な診断条件を適用しない。既存phaseを優先 |
-| Skill/Tool接続 | FOUNDATION\_SKILLS/TASK\_JIT/英語KEYWORDSとrole契約・Skill Registry・tool-risk・実runtimeを照合。source.verifyは実装ありだが一部review Skill/roleの許可不一致候補あり。必要経路の実不具合だけ修正し、リスク区分・権限は維持 |
+| Skill/Tool接続 | FOUNDATION\_SKILLS/TASK\_JIT/英語KEYWORDSとrole契約・Skill Registry・tool-risk・実runtimeを照合。source.verifyは拡張Runtimeに実装済み。旧review Skill/roleの許可不一致候補は現行許可・選択・実行証拠で確認し、成立済み経路を変更しない。必要経路の実不具合だけ修正し、リスク区分・権限は維持 |
 | 内部調査 | 既存LSP/offset/入力分割・coverage・原文引用を利用。取得済みsourceを保持し必要な参照だけ補う。実原文が主張を支持するかを評価 |
-| 外部調査 | 既存Evidence Search adapterのFINAL\_VALID/非AI/free-only契約を維持。拒否原因とTool未起動を分離。既存取得経路が不足する場合だけ独立の正当な一次資料取得をEvidence Registryへ接続。Astera開発・品質ゲート緩和なし |
+| 外部調査 | 現行Astera COLLECT_ONLYを主経路とし、旧FINAL\_VALID/非AI/free-onlyは該当する互換経路のみ維持。COLLECT_ONLYをFINAL_VALIDへ偽変換しない。拒否原因とTool未起動を分離。既存取得経路が不足する場合だけ独立の正当な一次資料取得をEvidence Registryへ接続。Astera開発・品質ゲート緩和なし |
 | context/output/HTTP503・429 | queue/受付/上流/実推論/prefill/decodeを分離。物理tokenizer/context/Thinking/出力・既存継続を適用。実不足だけ修正。同一条件反復なし |
 | 一般graph・相談 | 既存Work Graph/executeWorkGraph/Workflow/RunAuthority・計画版を再利用。固定graph/単一候補chain/concurrency2は現行制約であり必要差分のみ是正。RESULT・receipt再利用、未知効果再dispatch禁止 |
 | 独立レビュー | 保存済みcandidate/verify/claim checkpoint・実invariantを利用。機械的事実はTool、意味判断と反証はモデル。既存合格・独立holdout維持 |
@@ -153,7 +153,7 @@ R4/E06/D3: Astera PR46の同一署名付きAPI COLLECT_ONLYをLord外部調査�
 
 ### 高速推論・物理資源
 
-deepseek4b（指示役/因果診断）、qwen38（外部調査/独立review）、mimo9b（内部調査/生成）、dasd4b（高難度指示役判断）を既存優先値として利用。3常駐＋DASD必要時、親CPU6/High34GiB/Max36GiB、各子CPU上限3（予約なし）、各モデル1slot、異なるモデル独立並列。実model hash・profile・tokenizer・許可選択を維持。
+deepseek4b（指示役/因果診断）、qwen38（外部調査/独立review）、mimo9b（内部調査/生成）、dasd4b（高難度指示役判断）を既存優先値として利用。3常駐＋DASD必要時、親CPU6/High34GiB/Max36GiB、各子CPU上限3（予約なし）、各モデル1slot、現行4B最大2・9B排他を守る独立並列（統合仕様§4の旧受入との矛盾・未達の扱いを適用）。実model hash・profile・tokenizer・許可選択を維持。
 
 JCV/Jev・fernの既存AI Core PR12 HEAD477e5f8d8366b416ba49a2a055bb0face13aaa45の経路を利用。base/tokenizer/head/precision/calibration/leaseの互換が必要。HF用adapterをGGUFへ無条件装着しない。追加常駐なしで現有枠内の適合経路を実測し、限定判断の棄却/非互換は通常モデルへ戻す。F/E13の正式受入を満たすまで完成扱いしない。
 
@@ -167,7 +167,7 @@ JCV/Jev・fernの既存AI Core PR12 HEAD477e5f8d8366b416ba49a2a055bb0face13aaa45
 
 ### 最終受入・禁止事項
 
-4/4責務、7/7能力、16/16現段階作業（全17 ID保全、F1後続未受入）、22/22原課題、§7 A〜G本体部分と§9相談判定、JCV/Jev/生成高速化、1〜4モデル実並列・資源、既存MCPのCursor/VS Code実成果、API/GitHub委任、正式採用・実機SHA/image/model hash/設定読戻し、安全・復帰。日本語指示役は日本語要求→実成果で確認、専門AI日本語能力を独立条件にしない。既存E02保持。調査・計画・fixture・CI・通信成功だけでは完成ではない。専用アプリ、未完成Astera/CU40の追加開発、追加学習・モデル・別基盤、既存機能再開発は行わない。工期維持、達成予測は実測に基づく。
+4/4責務、7/7能力、16/16現段階作業（全17 ID保全、F1後続未受入）、22/22原課題、§7 A〜G本体部分と§9相談判定、JCV/Jev/生成高速化、1〜4モデル利用・E09実並列・資源（統合仕様§4の安全制約と旧3/4同時推論未受入の扱いを適用）、既存MCPのCursor/VS Code実成果、API/GitHub委任、正式採用・実機SHA/image/model hash/設定読戻し、安全・復帰。日本語指示役は日本語要求→実成果で確認、専門AI日本語能力を独立条件にしない。既存E02保持。調査・計画・fixture・CI・通信成功だけでは完成ではない。専用アプリ、未完成Astera/CU40の追加開発、追加学習・モデル・別基盤、既存機能再開発は行わない。工期維持、達成予測は実測に基づく。
 
 ## 履歴（v1.3に統合済み） — 本体能力最優先・既存MCP再利用（2026-12-09 / LORD-CAPABILITY-FIRST-20261209）
 
