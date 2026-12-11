@@ -91,7 +91,7 @@ async function main(){
   assert.ok(typeof bind.system==="string"&&bind.system.trim());
   p.system=bind.system;p.user=JSON.stringify({task:actual.original_task});p.expectedContract=actual.original_task.contract;
   direct={candidate:prior.validated,model:bind.model,binding_sha256:bh,result_sha256:rh,proof_sha256:ph,
-    verified_excerpt_count:actual.verified_excerpts.length,original_user_sha256:sha(Buffer.from(bind.user))};
+    verified_excerpt_count:actual.verified_excerpts.length,verified_excerpts:actual.verified_excerpts,original_user_sha256:sha(Buffer.from(bind.user))};
  }
  const packet={task:{original_system:p.system,original_user:p.user,completed_tool_observations:direct?proofObservations:observations,registered_tool_evidence:[],...(!direct&&stage.source_proof_issues?.length?{unresolved_source_proof_issues:stage.source_proof_issues}:{})},registered_evidence:evidencePromptView(p.records)};
  const aiCore=createPersonalReviewerBenchmarkAdapter();assertExecutionRouteBinding(input.payload,aiCore.local_role_route_binding);
@@ -113,6 +113,7 @@ async function main(){
   original_role_binding_mismatch_reason:"Authenticated direct-role answer repaired against saved original receipts; not an identical production role envelope",
   direct_binding_sha256:direct.binding_sha256,direct_result_sha256:direct.result_sha256,direct_proof_sha256:direct.proof_sha256,
   direct_original_user_sha256:direct.original_user_sha256,direct_verified_excerpt_count:direct.verified_excerpt_count,
+  direct_verified_projection_digest:contentHash(direct.verified_excerpts),direct_verified_projection_chars:direct.verified_excerpts.reduce((n,e)=>n+e.source_excerpt.length,0),
   final_proof_evidence_ids:collectEvidenceIds(proofObservations)});
  if(supplement)Object.assign(info,{saved_source_spans_sha256:savedSpansSha,supplemental_source_ids:supplement.evidence_ids,supplemental_source_hashes:proofObservations.slice(observations.length).flatMap(o=>o.results.map(x=>x.result.integrity.result_sha256))});
  const prompt={system:'Role: code_scout. Continue the exact original assigned work item. Return the canonical work-item envelope with all material evidence and unknowns; no tools or mutation.',user:JSON.stringify(packet)};
@@ -178,7 +179,7 @@ async function main(){
   validateScoutProofExtension(proofObservations,result.observations);proofObservations=result.observations;return result;
  };
  let sourceReacquisitionCount=0;
- const invoke=makeScoutContinuationInvoke(async prompt=>{calls++;const r=await getRoleModule('code_scout').execution.invokeDirect({aiCore,...p.route,...prompt,scoutWorkItem:true});return JSON.parse(r.content);},ids,p.records,scoutProofAcquire,n=>{sourceReacquisitionCount+=n;},()=>proofObservations);
+ const invoke=makeScoutContinuationInvoke(async prompt=>{calls++;const r=await getRoleModule('code_scout').execution.invokeDirect({aiCore,...p.route,...prompt,scoutWorkItem:true});return JSON.parse(r.content);},ids,p.records,scoutProofAcquire,n=>{sourceReacquisitionCount+=n;},()=>proofObservations,direct?.verified_excerpts??null);
  do{
   result=await invoke(prompt,{previousProgress:progress});
   progress=result.progress||{};

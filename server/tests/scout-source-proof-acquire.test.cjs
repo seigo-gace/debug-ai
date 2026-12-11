@@ -223,3 +223,26 @@ test("file-only Scout repair supplies actual source bytes for symbol and quote c
  const out=await invoke(prompt,{previousProgress});
  assert.equal(out.status,"COMPLETE");assert.equal(calls,1);assert.deepEqual(out.result.call_path,["a.js:entry","a.js:worker"]);
 });
+
+
+test("authenticated file-only repair projects exact saved excerpts without replaying surrounding receipts",async()=>{
+ const a="function entry(){return worker();}",b="function worker(){return 1;}",padding="// "+"z".repeat(1200)+"\n";
+ const read=(path,content)=>makeToolResult("source.read",{path,content,sha256:crypto.createHash("sha256").update(content).digest("hex"),size:Buffer.byteLength(content),offset_chars:0,source_length_chars:content.length,next_offset_chars:null,truncated:false});
+ const ar=read("a.js",padding+a+padding),br=read("b.js",padding+b+padding);
+ const observations=[{round:1,results:[{result:ar},{result:br}]}],ids=[ar.evidence_id,br.evidence_id];
+ const projection=[[ar,a],[br,b]].map(([r,excerpt])=>({evidence_id:r.evidence_id,path:r.data.path,source_sha256:r.data.sha256,offset_chars:r.data.content.indexOf(excerpt),source_excerpt:excerpt}));
+ const task={original_system:"Trace actual call edges",original_user:JSON.stringify({task:"Trace exact file:symbol nodes and exact source quotes"}),completed_tool_observations:observations,registered_tool_evidence:[]};
+ const prompt={system:"Continue",user:JSON.stringify({task,registered_evidence:[]})},candidate={relevant_files:["a.js","b.js"],call_path:["a.js","b.js"],excluded_files:[],unknowns:[],contract_mismatch:null,claims:[]};
+ const initial=beginScoutSourceProofRepair(prompt,ids,[],candidate);
+ const claim=(r,quote,statement)=>({type:"INFERENCE",statement,evidence_refs:[r.evidence_id],comparison:{condition:"source trace",expected:"qualified source path",observed:quote,requirement_quote:"exact source quotes",source_ref:r.evidence_id,source_quote:quote}});
+ let calls=0;
+ const fn=async p=>{calls++;const x=JSON.parse(p.user);assert.deepEqual(x.actual_source_locators.map(v=>v.source_span.content),[a,b]);assert.equal(p.user.includes("z".repeat(100)),false);
+  return {status:"COMPLETE",result:{...candidate,call_path:["a.js:entry","b.js:worker"],claims:[claim(ar,"return worker();","entry invokes worker"),claim(br,b,"worker definition is present")]}};
+ };
+ const invoke=makeScoutContinuationInvoke(fn,ids,[],null,null,null,projection);
+ const out=await invoke(prompt,{previousProgress:initial});assert.equal(out.status,"COMPLETE");assert.equal(calls,1);
+ const forged=structuredClone(projection);forged[0].source_excerpt="invented";
+ await assert.rejects(makeScoutContinuationInvoke(fn,ids,[],null,null,null,forged)(prompt,{previousProgress:initial}),/SCOUT_RECOVERY_PROJECTION_INVALID/);
+ await assert.rejects(makeScoutContinuationInvoke(fn,ids,[],null,null,null,projection.slice(0,1))(prompt,{previousProgress:initial}),/SCOUT_RECOVERY_PROJECTION_INVALID/);
+ assert.equal(calls,1);
+});

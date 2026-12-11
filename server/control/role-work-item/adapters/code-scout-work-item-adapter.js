@@ -146,7 +146,25 @@ function proofScope(prompt,records){
   return {issues:result=>scoutSourceIssues(result,observations,expected,typeof raw==="string"?raw:JSON.stringify(raw),records),
     observations,expected};
 }
-function proofLocators(proof,candidate,issues){
+function proofLocators(proof,candidate,issues,verifiedProjection=null){
+  if(verifiedProjection!==null&&issues.every(i=>i.reason==="FILE_QUALIFIED_CALL_PATH_REQUIRED"&&typeof i.node==="string")){
+    // A previously authenticated exact excerpt is a projection of the
+    // original receipt, not a new source observation or permission to
+    // invent the unseen call graph. Keep full receipts for validation.
+    const files=new Set(issues.map(i=>i.node)),receipts=proof.observations.flatMap(o=>(o.results||[]).map(x=>x.result));
+    if(!Array.isArray(verifiedProjection)||!verifiedProjection.length)throw new ContinuationError("SCOUT_RECOVERY_PROJECTION_INVALID");
+    const views=verifiedProjection.map(e=>{
+      const r=receipts.find(x=>x?.tool==="source.read"&&x.status==="OK"&&x.evidence_id===e?.evidence_id);
+      if(!r||r.data.path!==e.path||r.data.sha256!==e.source_sha256||!Number.isSafeInteger(e.offset_chars)||typeof e.source_excerpt!=="string"||!e.source_excerpt.length)throw new ContinuationError("SCOUT_RECOVERY_PROJECTION_INVALID");
+      assertToolResultIntegrity(r);
+      const d=visibleSourceData(r.data),offset=e.offset_chars-d.offset_chars;
+      if(offset<0||d.content.slice(offset,offset+e.source_excerpt.length)!==e.source_excerpt)throw new ContinuationError("SCOUT_RECOVERY_PROJECTION_INVALID");
+      return {path:e.path,evidence_id:e.evidence_id,source_span:{sha256:d.sha256,offset_chars:e.offset_chars,content:e.source_excerpt,source_length_chars:d.source_length_chars,next_offset_chars:e.offset_chars+e.source_excerpt.length},exact_symbol_locators:[]};
+    });
+    const selected=unique(views.filter(v=>files.has(v.path)));
+    if([...files].some(path=>!selected.some(v=>v.path===path)))throw new ContinuationError("SCOUT_RECOVERY_PROJECTION_INVALID");
+    return selected;
+  }
   const wanted=new Set([...issues.map(x=>x.symbol),...candidate.call_path.map(x=>x.includes(":")?x.slice(x.indexOf(":")+1):x)].filter(x=>typeof x==="string"&&x.length));
   return proof.observations.flatMap(o=>(o.results||[]).map(x=>x.result)).filter(r=>r?.tool==="source.read"&&r.status==="OK").map(r=>{
     assertToolResultIntegrity(r);
@@ -166,7 +184,7 @@ function beginScoutSourceProofRepair(prompt,ids,records,prior){
   if(!issues.length)throw new ContinuationError("SCOUT_RECOVERY_NO_PROOF_REPAIR");
   return {evidence_refs:ids,remaining_work:"Correct unsupported source claims against saved receipts",scout_recovery:{binding:scope.binding,cursor:scope.units.length,offset:0,findings:[],pending:[],synthesis:[],page_budget:SCOUT_INITIAL_PAGE_CHARS,proof_repair:{candidate,issues}}};
 }
-function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scoutProofAcquire=null,onProofSourceAcquired=null,scoutProofRead=null){
+function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scoutProofAcquire=null,onProofSourceAcquired=null,scoutProofRead=null,verifiedProofProjection=null){
   const admittedIds=[...ids];
   const admitId=id=>{if(typeof id==="string"&&id&&!admittedIds.includes(id))admittedIds.push(id);};
   return async(prompt,ctx)=>{
@@ -311,7 +329,7 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scout
         return remaining.length?progress({...state,proof_repair:{candidate:result,issues:remaining}},"Supplement remaining required source quotations"):{status:"COMPLETE",result};
       }
       const focused=candidate.call_path.length>0&&issues.every(x=>x.reason==="UNSUPPORTED_SYMBOL");
-      const locators=proofLocators(repairProof,candidate,issues);
+      const locators=proofLocators(repairProof,candidate,issues,verifiedProofProjection);
       // Old guessed symbol names may have no matching locator at all.
       // Supply the actual already-observed spans for the affected file(s)
       // so the model can find the real call, rather than guess a new symbol.
