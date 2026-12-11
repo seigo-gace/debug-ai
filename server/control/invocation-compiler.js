@@ -148,7 +148,7 @@ function selectSkills(role,{task="",maxSkills=null,extraSystem="",availableTools
   // Keep phase/foundation policy skills even when their evidence is already supplied.
   // For optional acquisition skills prefer capabilities actually admitted by this runtime.
   const runtime=availableTools===null?null:new Set(availableTools);
-  const capabilityFit=skill=>runtime===null?0:skill.required_capabilities.filter(id=>runtime.has(id)&&contract.allowed_tools.includes(id)&&skill.allowed_tools.includes(id)).length;
+  const capabilityFit=skill=>runtime===null?0:skill.required_capabilities.filter(id=>runtime.has(id)&&require("./tool-risk.js").skillToolAdmitted(contract,skill,id)).length;
   const ranked=candidates.map(skill=>({skill,score:keywordScore(skill,task),fit:capabilityFit(skill),full:runtime!==null&&skill.required_capabilities.length>0&&capabilityFit(skill)===skill.required_capabilities.length?1:0,preferred:contract.skill_ids.indexOf(skill.id)})).filter(item=>item.score>0).sort((a,b)=>b.full-a.full||b.fit-a.fit||b.score-a.score||a.preferred-b.preferred||a.skill.id.localeCompare(b.skill.id));
   for(const item of ranked){if(selected.length>=limit)break;if(!selected.some(s=>s.id===item.skill.id))selected.push(item.skill);}
   if(!selected.length&&candidates.length)selected.push(candidates[0]);return ensureRejectedHistorySkill(role,selected,candidates,limit);

@@ -1191,7 +1191,15 @@ test("local artifact validation failure preserves actual tool observations witho
  const f=fixture();try{const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});let calls=0,reads=0;
  const wrapped={...runtime,execute:async x=>{reads++;return runtime.execute(x);}};
  const aiCore={call:async()=>({content:++calls===1?JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"}}]}):"invalid JSON"})};
- await assert.rejects(runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:"inspect alpha",toolRuntime:wrapped,maxToolRounds:1,maxToolCalls:1,strictEvidenceRefs:true}),e=>{assert.equal(e.roleArtifactValidation,"ROLE_OUTPUT_JSON_INVALID");assert.equal(e.roleContinuationState.total_calls,1);assert.equal(e.roleContinuationState.observations[0].results[0].result.status,"OK");return true;});assert.equal(reads,1);assert.equal(calls,2);
+ await assert.rejects(runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:"inspect alpha",toolRuntime:wrapped,maxToolRounds:1,maxToolCalls:1,strictEvidenceRefs:true}),e=>{assert.equal(e.roleArtifactValidation,"ROLE_OUTPUT_JSON_INVALID");assert.equal(e.roleRejectedArtifact.format,"UNPARSEABLE");assert.equal(e.roleRejectedArtifact.artifact_omitted,true);assert.match(e.roleRejectedArtifact.digest,/^[a-f0-9]{64}$/);assert.equal(e.roleContinuationState.total_calls,1);assert.equal(e.roleContinuationState.observations[0].results[0].result.status,"OK");return true;});assert.equal(reads,1);assert.equal(calls,2);
  await assert.rejects(runRoleWithReadOnlyTools({aiCore:{call:async()=>({content:JSON.stringify({patch_status:"BLOCKED",reason:"missing required source"})})},role:"patch_engineer",user:"produce candidate"}),e=>{assert.equal(e.code,"PATCH_CANDIDATE_BLOCKED");assert.equal(e.roleArtifactValidation,undefined);return true;});
  }finally{f.cleanup();}
+});
+
+test("rejected structured role artifact is correction data, scrubbed and never a valid observation",async()=>{
+ const value={verdict:"PASS",decision:"BLOCKED",claims:[],reasoning_content:"private reasoning",password:"private credential"};
+ await assert.rejects(runRoleWithReadOnlyTools({aiCore:{call:async()=>({content:JSON.stringify(value)})},role:"local_reviewer",user:"review"}),e=>{
+  assert.equal(e.roleArtifactValidation,"ROLE_REVIEW_VERDICT_DECISION_CONFLICT");
+  assert.equal(e.roleRejectedArtifact.format,"PARSED_JSON");assert.equal(e.roleRejectedArtifact.result.verdict,"PASS");assert.equal(e.roleRejectedArtifact.result.decision,"BLOCKED");assert.equal(e.roleRejectedArtifact.result.reasoning_content,"[REDACTED]");assert.equal(e.roleRejectedArtifact.result.password,"[REDACTED]");return true;
+ });
 });

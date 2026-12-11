@@ -71,7 +71,8 @@ test("explicit acceptance requires independent comparison bound to actual requir
  for(const type of ["UNKNOWN","HYPOTHESIS","REJECTED"]){const conflict=evaluateAcceptanceReview({...input,review:{...review,claims:[...review.claims,{type,statement:"ACCEPTANCE export: original requirement remains unverified"}]}});assert.equal(conflict.complete,false);assert.deepEqual(conflict.missing,["export"]);}
  for(const claims of [[{...review.claims[0],statement:"Generic PASS"}],[{...review.claims[0],evidence_refs:["request","check"]}],[{...review.claims[0],evidence_refs:[...availableEvidenceIds,"unknown"]}],[...review.claims,{type:"UNKNOWN",statement:"Unresolved behavior"}]])assert.equal(evaluateAcceptanceReview({...input,review:{...review,claims}}).complete,false);
  const plan={model_selection:{acceptance_catalog:requirements,work_graph:[{task_id:"review",kind:"review",acceptance_ids:["export"]}]}},row={task_id:"review",status:"RESULT",result:review,acceptance_review:evaluateAcceptanceReview(input)};
- assert.equal(developmentAcceptanceReviewCoverage(plan,[row]).complete,true);
+ assert.equal(developmentAcceptanceReviewCoverage(plan,[row]).complete,false);
+ assert.equal(developmentAcceptanceReviewCoverage(plan,[{...row,evidence_refs:availableEvidenceIds}]).complete,true);
  assert.equal(developmentAcceptanceReviewCoverage(plan,[row,row]).complete,false);
  assert.equal(developmentAcceptanceReviewCoverage(plan,[{...row,result:{...review,claims:[...review.claims,{type:"UNKNOWN",statement:"Material remaining uncertainty"}]}}]).complete,false);
  assert.equal(developmentAcceptanceReviewCoverage(plan,[{...row,evidence_refs:availableEvidenceIds}]).complete,true);

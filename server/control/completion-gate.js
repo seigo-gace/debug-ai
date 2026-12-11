@@ -132,7 +132,7 @@ function developmentAcceptanceReviewCoverage(plan,rows){
   for(const t of reviews){
     const row=byId.get(t.task_id),proof=row?.acceptance_review,requirements=catalog.filter(c=>t.acceptance_ids.includes(c.acceptance_id)),assigned=requirements.map(c=>c.acceptance_id);
     const recomputed=Array.isArray(row?.evidence_refs)?evaluateAcceptanceReview({requirements,review:row.result,anchorIds:proof?.anchor_ids,availableEvidenceIds:row.evidence_refs}):null;
-    if(row?.status!=="RESULT"||proof?.complete!==true||(recomputed!==null&&recomputed.complete!==true)||row.result?.verdict!=="PASS"||row.result?.decision!=="DONE"||!assigned.length||assigned.some(id=>!proof.covered?.includes(id))||
+    if(row?.status!=="RESULT"||proof?.complete!==true||recomputed?.complete!==true||row.result?.verdict!=="PASS"||row.result?.decision!=="DONE"||!assigned.length||assigned.some(id=>!proof.covered?.includes(id))||
       (!Array.isArray(row.result.claims)||row.result.claims.some(c=>c?.type==="UNKNOWN"||["HYPOTHESIS","REJECTED"].includes(c?.type)&&typeof c.statement==="string"&&assigned.some(id=>c.statement.startsWith("ACCEPTANCE "+id+":"))))){unqualified.push(t.task_id);continue;}
     for(const id of assigned)covered.add(id);
   }
