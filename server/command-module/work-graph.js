@@ -177,7 +177,7 @@ function validateDevelopmentGraphRevision({previous,next,request,boundIds=[],fie
   if(readOnly){try{validateWorkGraph(next.model_selection.work_graph,next.model_selection.roles,"PLAN");}catch{return false;}}
   const before=previous.model_selection,after=next.model_selection,old=before.work_graph,graph=after.work_graph;
   const byId=new Map(graph.map(t=>[t.task_id,t])),oldById=new Map(old.map(t=>[t.task_id,t])),retirable=new Set(retirableIds),reserved=new Set(reservedIds);
-  if(!same(before.role_models??[],after.role_models??[]))return false;
+  if(!same(before.role_models??[],after.role_models??[])||!same(before.delivery_intent??null,after.delivery_intent??null))return false;
   const candidate=tasks=>tasks.find(t=>t.kind==="candidate");
   if(development&&!same([...candidate(old).paths].sort(),[...candidate(graph).paths].sort()))return false;
   const oldCatalog=before.acceptance_catalog,newCatalog=after.acceptance_catalog;
