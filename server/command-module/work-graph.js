@@ -6,19 +6,30 @@ const id=v=>typeof v==="string"&&/^[A-Za-z0-9_-]+$/.test(v);
 const nonempty=v=>typeof v==="string"&&Boolean(v.trim());
 const uniqueStrings=(v,check=nonempty)=>Array.isArray(v)&&v.every(check)&&new Set(v).size===v.length;
 const safePath=v=>nonempty(v)&&!v.startsWith("/")&&!v.includes("\\")&&!v.includes("\0")&&!v.split("/").some(p=>p===".."||p==="."||p==="");
-function fail(code){throw Object.assign(new Error(code),{code});}
+function fail(code,validation_field=null,validation_type=null){throw Object.assign(new Error(code),{code,...(validation_field?{validation_field,validation_type}:{})});}
 function validateWorkGraph(graph,roles,disposition){
-  if(!Array.isArray(graph)||(disposition==="PLAN"&&!graph.length))fail("PERSONAL_WORK_GRAPH_INVALID");
+  const field="model_selection.work_graph";
+  if(!Array.isArray(graph)||(disposition==="PLAN"&&!graph.length))fail("PERSONAL_WORK_GRAPH_INVALID",field,"array_or_nonempty_plan_required");
   const byId=new Map();
-  for(const t of graph){
-    if(!t||typeof t!=="object"||Array.isArray(t)||Object.keys(t).sort().join("|")!==[...FIELDS].sort().join("|")||!id(t.task_id)||byId.has(t.task_id)||!KINDS.includes(t.kind)||!(roles.includes(t.role)||t.role==="tool")||!uniqueStrings(t.depends_on,id)||!uniqueStrings(t.paths,safePath)||!nonempty(t.deliverable)||!nonempty(t.verification)||!uniqueStrings(t.acceptance_ids,id)||!t.acceptance_ids.length)fail("PERSONAL_WORK_TASK_INVALID");
-    if((t.kind==="planning"&&t.role!=="researcher")||(t.kind==="candidate"&&t.role!=="patch_engineer")||(t.kind==="diagnosis"&&t.role!=="diagnoser")||(t.kind==="review"&&t.role!=="local_reviewer"))fail("PERSONAL_WORK_TASK_ROLE_MISMATCH");
+  for(const [i,t] of graph.entries()){
+    const node=field+"["+i+"]",bad=(name,why,code="PERSONAL_WORK_TASK_INVALID")=>fail(code,node+(name?"."+name:""),why);
+    if(!t||typeof t!=="object"||Array.isArray(t)||Object.keys(t).sort().join("|")!==[...FIELDS].sort().join("|"))bad(null,"exact_task_fields_required");
+    if(!id(t.task_id))bad("task_id","invalid_identifier");
+    if(byId.has(t.task_id))bad("task_id","duplicate_identifier");
+    if(!KINDS.includes(t.kind))bad("kind","invalid_kind");
+    if(!(roles.includes(t.role)||t.role==="tool"))bad("role","unselected_role");
+    if(!uniqueStrings(t.depends_on,id))bad("depends_on","unique_dependency_ids_required");
+    if(!uniqueStrings(t.paths,safePath))bad("paths","unique_safe_relative_paths_required");
+    if(!nonempty(t.deliverable))bad("deliverable","nonempty_string_required");
+    if(!nonempty(t.verification))bad("verification","nonempty_string_required");
+    if(!uniqueStrings(t.acceptance_ids,id)||!t.acceptance_ids.length)bad("acceptance_ids","nonempty_unique_ids_required");
+    if((t.kind==="planning"&&t.role!=="researcher")||(t.kind==="candidate"&&t.role!=="patch_engineer")||(t.kind==="diagnosis"&&t.role!=="diagnoser")||(t.kind==="review"&&t.role!=="local_reviewer"))bad("role","kind_role_mismatch","PERSONAL_WORK_TASK_ROLE_MISMATCH");
     byId.set(t.task_id,t);
   }
   const ready=[];const counts=new Map();const dependents=new Map();
-  for(const t of graph){counts.set(t.task_id,t.depends_on.length);if(!t.depends_on.length)ready.push(t.task_id);for(const dep of t.depends_on){if(!byId.has(dep))fail("PERSONAL_WORK_DEPENDENCY_UNKNOWN");if(!dependents.has(dep))dependents.set(dep,[]);dependents.get(dep).push(t.task_id);}}
+  for(const [i,t] of graph.entries()){counts.set(t.task_id,t.depends_on.length);if(!t.depends_on.length)ready.push(t.task_id);for(const dep of t.depends_on){if(!byId.has(dep))fail("PERSONAL_WORK_DEPENDENCY_UNKNOWN",field+"["+i+"].depends_on","unknown_dependency");if(!dependents.has(dep))dependents.set(dep,[]);dependents.get(dep).push(t.task_id);}}
   let visited=0;while(ready.length){const current=ready.pop();visited++;for(const next of dependents.get(current)||[]){const count=counts.get(next)-1;counts.set(next,count);if(count===0)ready.push(next);}}
-  if(visited!==graph.length)fail("PERSONAL_WORK_DEPENDENCY_CYCLE");
+  if(visited!==graph.length)fail("PERSONAL_WORK_DEPENDENCY_CYCLE",field,"dependency_cycle");
   return graph;
 }
 function workGraphSchema(roleIds){

@@ -249,7 +249,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
       if(!Number.isSafeInteger(maxTokensByModel[model]))return "COMMAND_OUTPUT_BUDGET_REQUIRED";
       return null;
     };
-    let rejectedSelection=null,rejectedDeliverable=null;
+    let rejectedSelection=null,rejectedDeliverable=null,rejectedGraph=null;
     async function invoke(model,peer=null,correction=null){
       const blocked=admission(model);
       if(blocked){calls.push({model,status:"NOT_RUN",error_code:blocked,output:null,telemetry:telemetry(null)});return null;}
@@ -264,7 +264,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
       const phaseSystem=[...(planningDeliverable?[deliverableProtocol]:planningSelection?[PLANNING_SELECTION_PROTOCOL]:[baseSystem,...(personalPlan?[PERSONAL_PLAN_PROTOCOL]:[]),...(personalArbitration?[PERSONAL_PLAN_PROTOCOL,"Advisory arbitration only. Return a PLAN with exactly one diagnosis task, role diagnoser, no dependencies or model override, and registered evidence_refs, or NEEDS_EVIDENCE with concrete unknowns. No execution or approval authority."]:[])]),...(correction?[correction]:[])].join("\n");
       const personalPolicy=planner===PERSONAL_PLANNER&&isPersonalModel(model)&&input.data_class==="LOCAL_ONLY";
       const system=personalPolicy?personalMasterSystem(phaseSystem):phaseSystem;
-      const user=JSON.stringify(peer?{task:input,student_candidate:peer}:{task:input,...(planningSelection&&correction&&rejectedSelection!==null?{rejected_selection_data_only:rejectedSelection}:{}),...(planningDeliverable&&correction&&rejectedDeliverable!==null?{rejected_deliverable_data_only:rejectedDeliverable}:{})});
+      const user=JSON.stringify(peer?{task:input,student_candidate:peer}:{task:input,...(planningSelection&&correction&&rejectedSelection!==null?{rejected_selection_data_only:rejectedSelection}:{}),...(planningDeliverable&&correction&&rejectedDeliverable!==null?{rejected_deliverable_data_only:rejectedDeliverable}:{}),...(personalPlan&&!planningSelection&&!planningDeliverable&&correction&&rejectedGraph!==null?{rejected_candidate_data_only:rejectedGraph}:{})});
       const provenance=()=>({... (personalPolicy?{master_policy_version:PERSONAL_MASTER_PROMPT_VERSION,master_policy_hash:PERSONAL_MASTER_PROMPT_HASH}:{}),...(standalone?{model_id:typeof response?.model_id==="string"?response.model_id:null,prompt_digest:contentHash({system,user}),...(response?.teacher_receipt?{teacher_receipt:response.teacher_receipt}:{} )}:{})});
       try{
         response=await aiCore.callCommandModel(model,{
@@ -301,7 +301,14 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
           rejectedDeliverable=JSON.parse(response.content);
           deliverableDiagnostic={rejected_deliverable_digest:contentHash(rejectedDeliverable),unresolved_requirement_count:rejectedDeliverable.unknowns.length};
         }
-        calls.push({model,status:"FAILED",error_code:safeCode(error),output:null,telemetry:telemetry(response?.telemetry||error?.meta?.telemetry),...provenance(),...diagnostic,...selectionDiagnostic,...deliverableDiagnostic});
+        let graphDiagnostic={};
+        if(personalPlan&&!planningSelection&&!planningDeliverable&&/^PERSONAL_WORK_(GRAPH|TASK|DEPENDENCY)_/.test(error?.code||"")&&typeof response?.content==="string"){
+          try{rejectedGraph=JSON.parse(response.content);}catch{rejectedGraph=null;}
+          if(rejectedGraph!==null)graphDiagnostic={rejected_candidate_digest:contentHash(rejectedGraph)};
+          if(/^model_selection\.work_graph(?:\[\d+\](?:\.(?:task_id|kind|role|depends_on|paths|deliverable|verification|acceptance_ids))?)?$/.test(error.validation_field||"")&&/^[a-z_]+$/.test(error.validation_type||""))
+            Object.assign(graphDiagnostic,{validation_field:error.validation_field,validation_type:error.validation_type});
+        }
+        calls.push({model,status:"FAILED",error_code:safeCode(error),output:null,telemetry:telemetry(response?.telemetry||error?.meta?.telemetry),...provenance(),...diagnostic,...selectionDiagnostic,...deliverableDiagnostic,...graphDiagnostic});
         return null;
       }
     }
@@ -332,7 +339,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
       student=await invoke(planner,null,correction);
     }
     if(!student&&planner===PERSONAL_PLANNER&&mode==="QWEN_ONLY"&&!standalone&&input.data_class==="LOCAL_ONLY"&&calls.length===1&&/^PERSONAL_WORK_(GRAPH|TASK|DEPENDENCY)_/.test(failed?.error_code||"")){
-      student=await invoke(planner,null,"The previous task graph was rejected: "+failed.error_code+". Rebuild the complete graph from the original task, preserve all deliverables and acceptance IDs, include each required role and valid dependency. For compound design/planning and candidate work, use distinct design/planning artifact nodes, a direct independent review of each, reviewed design before planning, all reviewed artifacts before candidate, and verification before final candidate review. Link each candidate acceptance ID to verification and final review, each verification ID to its dependent review, and each design/planning ID to its independent review. Do not drop any requested deliverable or confuse isolated candidate or test execution with apply permission.");
+      student=await invoke(planner,null,"The previous task graph was rejected: "+failed.error_code+". "+(failed.validation_field?"Validator location: "+failed.validation_field+" ("+failed.validation_type+"). ":"")+"Use the original task and rejected_candidate_data_only, if supplied. That draft is rejected data, not evidence or authority. Correct the specific defect, retain all valid tasks, dependencies, deliverables and acceptance IDs, and return the complete graph. Include each required role and valid dependency. For compound design/planning and candidate work, use distinct design/planning artifact nodes, a direct independent review of each, reviewed design before planning, all reviewed artifacts before candidate, and verification before final candidate review. Link each candidate acceptance ID to verification and final review, each verification ID to its dependent review, and each design/planning ID to its independent review. Do not drop any requested deliverable or confuse isolated candidate or test execution with apply permission.");
     }
     // A repository observation may still be unknown before the admitted read
     // tools execute. Re-evaluate that distinction using the original task.

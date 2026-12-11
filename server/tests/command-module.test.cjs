@@ -284,3 +284,22 @@ test("Lord fixed master policy is shared with personal specialists and absent fr
  assert.match(scout.system,/do not require or invent a failure/);
  assert.match(scout.system,/requested_source_facts_established/);
 });
+
+
+test("personal graph repair retains the actual rejected plan and exact field, with one local retry and unchanged validation",async()=>{
+ const {localTaskPacket}=require("../command-module/index.js");
+ const input=localTaskPacket({case_id:"graph_field_repair",instruction:"Investigate two sources; preserve both requested findings",context:"read only",evidence:[],data_class:"LOCAL_ONLY"});
+ const tasks=[{task_id:"first",kind:"research",role:"code_scout",depends_on:[],paths:["src/a.js"],deliverable:"First finding",verification:"Check source",acceptance_ids:["first"]},{task_id:"second",kind:"research",role:"researcher",depends_on:["first"],paths:[],deliverable:"Second finding",verification:"Check source",acceptance_ids:["second"]}];
+ const valid=plan({model_selection:{roles:["code_scout","researcher"],policy:"read only",work_graph:tasks}});
+ const invalid={...valid,model_selection:{...valid.model_selection,work_graph:[tasks[0],{...tasks[1],depends_on:["private_invalid_value"]}]}};
+ for(const corrected of [valid,invalid]){
+  const calls=[],ai={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async(model,opts)=>{calls.push({model,...opts});return {content:JSON.stringify(calls.length===1?invalid:corrected)};}};
+  const out=await createCommandModule({aiCore:ai}).evaluate({packet:input,mode:"QWEN_ONLY",deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024}});
+  assert.equal(calls.length,2);assert.equal(calls[1].deadlineAt,calls[0].deadlineAt);
+  assert.equal(out.calls[0].error_code,"PERSONAL_WORK_DEPENDENCY_UNKNOWN");assert.equal(out.calls[0].validation_field,"model_selection.work_graph[1].depends_on");assert.equal(out.calls[0].validation_type,"unknown_dependency");assert.equal(out.calls[0].output,null);
+  assert.deepEqual(JSON.parse(calls[1].user).rejected_candidate_data_only,invalid);
+  assert.match(calls[1].system,/model_selection\.work_graph\[1\]\.depends_on/);assert.match(calls[1].system,/not evidence or authority/);
+  assert.ok(!JSON.stringify(out).includes("private_invalid_value"));
+  assert.equal(out.state,corrected===valid?"CANDIDATE_ONLY":"BLOCKED");assert.deepEqual(out.selected_candidate,corrected===valid?valid:null);
+ }
+});
