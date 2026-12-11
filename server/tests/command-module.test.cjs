@@ -223,6 +223,8 @@ for(const capability of ["design","planning"]){
   assert.deepEqual(result.selected_candidate,output);
   assert.equal(calls[0].outputEnvelope,capability==="design"?PERSONAL_DESIGN_DELIVERABLE_ENVELOPE:PERSONAL_PLAN_DELIVERABLE_ENVELOPE);
   assert.match(calls[0].system,/not a selection or execution graph/);assert.ok(calls[0].system.startsWith(require("../control/invocation-compiler.js").PERSONAL_MASTER_PREFIX+"\n"));
+  assert.match(calls[0].system,/absence of a not-yet-implemented interface in existing source is not itself missing evidence/);
+  assert.match(calls[0].system,/Do not convert an actual missing source fact, requirement or permission into a proposal/);
   assert.equal(calls.length,1);
   delete output.sections[PLANNING_DELIVERABLE_FIELDS[capability][0]];
   const rejected=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024},planningDeliverable:true});
