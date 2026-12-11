@@ -13,15 +13,17 @@ function projectRolePrompt({task,step,previousProgress,evidence,views,structured
   if(!structuredTask)return out;
   const obj=JSON.parse(task);
   if(!obj||typeof obj!=="object"||Array.isArray(obj))throw Error("ROLE_STRUCTURED_TASK_INVALID");
-  const known=new Map(),ambiguous=new Set();
-  for(const v of views){if(!v||typeof v.evidence_id!=="string")continue;const digest=contentHash(v),id=v.evidence_id;if(known.has(id)&&known.get(id)!==digest)ambiguous.add(id);known.set(id,digest);}
+  const admitted=new Set(evidence),known=new Map(),ambiguous=new Set();
+  for(const v of views){if(!v||typeof v.evidence_id!=="string"||!admitted.has(v.evidence_id))continue;const digest=contentHash(v),id=v.evidence_id;if(known.has(id)&&known.get(id)!==digest)ambiguous.add(id);known.set(id,digest);}
   const refs=[];
   const project=(target,prefix="")=>{for(const key of STRUCTURED_GROUPS){
     const group=target[key];if(!Array.isArray(group)||!group.length)continue;
     const ids=[];let exact=true;
     for(const v of group){if(!v||typeof v.evidence_id!=="string"||ambiguous.has(v.evidence_id)||known.get(v.evidence_id)!==contentHash(v)){exact=false;break;}ids.push(v.evidence_id);}
     if(!exact)continue;
-    target[key]={registered_evidence_refs:ids};refs.push(prefix+key);
+    const pointer={registered_evidence_refs:ids};
+    if(Buffer.byteLength(JSON.stringify(pointer))>=Buffer.byteLength(JSON.stringify(group)))continue;
+    target[key]=pointer;refs.push(prefix+key);
   }};
   project(obj);
   // Scout recovery may carry exact unresolved proof diagnostics. They do not

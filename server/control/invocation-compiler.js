@@ -70,7 +70,36 @@ function normalizeTaskSpecificPolicy(value){
   text=text.replace(/\s{2,}/g," ").replace(/\s+([,.;:])/g,"$1").trim();
   return `${text}${softTargets.size?`\nOUTPUT_SOFT_TARGETS=${[...softTargets].join("; ")}. Prefer these targets only when all material content fits; exceed them rather than truncate or omit required evidence.`:""}\nOUTPUT_COMPLETENESS_OVERRIDE=Do not omit material facts, evidence refs, hypotheses, falsification conditions, contradictions, rejected hypotheses, unknowns, patch details, review findings, or required schema content for brevity. Numeric or cardinality brevity limits in older caller prompts are superseded.`;
 }
-function keywordScore(skill,task){const q=String(task||"").toLowerCase();let score=0;for(const word of KEYWORDS[skill.id]||[])if(q.includes(word))score+=20;return score;}
+// Japanese task terms are only supplementary ranking signals. The role
+// registry and existing runtime selection still determine admissible skills.
+const JAPANESE_KEYWORDS=Object.freeze({
+  "failure-scope-reduction":["障害","不具合","調査範囲","ソース"],
+  "source-call-path-trace":["呼出元","呼び出し元","呼出先","呼び出し先","依存関係","シンボル","呼出経路"],
+  "source-contract-mismatch":["契約","インターフェース","不一致","仕様差分"],
+  "evidence-pack-builder":["根拠","証拠","引継ぎ"],
+  "failure-taxonomy-router":["障害","不具合","失敗","タイムアウト"],
+  "source-runtime-correlation":["実行状態","実行ログ","状態遷移","時系列"],
+  "causal-chain-builder":["原因","因果関係"],
+  "alternate-hypothesis-seed":["対立仮説","代替仮説"],
+  "evidence-first-research":["根拠","調査","出典"],
+  "source-verifier":["出典","原文","根拠確認"],
+  "source-priority-filter":["公式資料","一次資料","正本"],
+  "version-specific-research":["バージョン","リリース","互換性","非推奨"],
+  "contradictory-source-detection":["矛盾","反対証拠","反証"],
+  "hypothesis-falsification":["原因","再現","仮説"],
+  "cross-refutation":["反証","反例","対立仮説"],
+  "evidence-sufficiency-assessment":["根拠","証拠不足","未確認"],
+  "rejected-hypothesis-avoidance":["棄却済み仮説","却下済み仮説"],
+  "reproduce-before-fix":["再現","失敗","試験"],
+  "minimal-diff-planner":["修正","実装","変更差分"],
+  "regression-risk-map":["回帰","互換性","不変条件"],
+  "rollback-plan-builder":["ロールバック","切り戻し","復元"],
+  "fresh-context-review":["独立レビュー","最終評価"],
+  "overclaim-false-completion-review":["完成判定","未達","過大申告"],
+  "claim-evidence-review":["根拠","証拠","事実"],
+  "regression-review":["回帰","試験","受入条件","不変条件"]
+});
+function keywordScore(skill,task){const q=String(task||"").toLowerCase();let score=0;for(const word of [...(KEYWORDS[skill.id]||[]),...(JAPANESE_KEYWORDS[skill.id]||[])])if(q.includes(word))score+=20;return score;}
 function activeRoleSkills(role){return getRoleSkills(role).filter(s=>ACTIVE_SKILL_STATUS.has(s.status));}
 function pythonSourceTask(task){const text=String(task||"");if(/\.debugai_codegen_benchmark\/|SYNTHETIC_CODEGEN_BENCHMARK/i.test(text))return false;return /(?:\bpython\b|\.py(?:\b|["\x27\\/])|\bpyproject\.toml\b)/i.test(text);}
 function taskEligibleSkills(role,task){return activeRoleSkills(role).filter(s=>s.id!=="python-edge-semantics"||(["patch_engineer","local_reviewer"].includes(role)&&pythonSourceTask(task)));}

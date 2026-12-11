@@ -50,9 +50,42 @@ function projectCursor(cursor){
 function projectRoleExecutions(refs){
   const out={};
   for(const [id,ref] of Object.entries(refs||{})){
-    out[id]={role:ref?.role??null,status:ref?.status??null,attempt_no:Number.isFinite(Number(ref?.attempt_no))?Number(ref.attempt_no):null};
+    out[id]={role:ref?.role??null,status:ref?.status??null,attempt_no:Number.isInteger(ref?.attempt_no)&&ref.attempt_no>=0?ref.attempt_no:null};
   }
   return out;
+}
+// Project the existing command plan and committed graph receipts; this is
+// observation only. RESULT means a task returned an observation, not that its
+// acceptance criteria passed. DISPATCHED retains an unknown outcome.
+function projectGraphState({runId,manifest,authority}){
+  const inputRef=manifest.workflow_input_refs?.analysis_input;
+  if(!inputRef||typeof authority.readDurableRecord!=="function")return null;
+  const {contentHash}=require("../../orchestrator/durable-contracts.js");
+  const {workflowInputPath}=require("./durable-workflow-input.js");
+  const {loadDurableWorkflowStage,workflowStagePath}=require("./durable-workflow-stage.js");
+  const input=authority.readDurableRecord(inputRef,{expectedSchema:"workflow-data/v1"});
+  if(input.run_id!==runId||input.kind!=="INPUT_MANIFEST"||inputRef!==workflowInputPath(runId,input.workflow_data_id)||contentHash(input.payload)!==input.payload_digest)throw Error("RUN_OBSERVATION_GRAPH_INPUT_BINDING_MISMATCH");
+  const plan=input.payload?.command_plan,graph=plan?.candidate?.model_selection?.work_graph;
+  if(!plan?.graph_execution||!Array.isArray(graph))return null;
+  const byId=new Map(graph.map(t=>[t.task_id,t])),receipts=new Map();
+  if(byId.size!==graph.length||graph.some(t=>typeof t.task_id!=="string"||!Array.isArray(t.depends_on)||t.depends_on.some(id=>!byId.has(id))))throw Error("RUN_OBSERVATION_GRAPH_INVALID");
+  for(const task of graph){
+    const key="graph_task_"+contentHash(task.task_id).slice(0,32),ref=manifest.workflow_input_refs?.[key];
+    if(!ref)continue;
+    const stage=loadDurableWorkflowStage({authority,recordPath:ref,expectedKey:key});
+    if(stage.record.run_id!==runId||ref!==workflowStagePath(runId,stage.record.workflow_data_id)||!["DISPATCHED","RESULT","FAILED"].includes(stage.payload.status))throw Error("RUN_OBSERVATION_GRAPH_STAGE_BINDING_MISMATCH");
+    receipts.set(task.task_id,stage.payload);
+  }
+  const tasks=graph.map(t=>{
+    const receipt=receipts.get(t.task_id),waiting=t.depends_on.filter(id=>receipts.get(id)?.status!=="RESULT");
+    return {task_id:t.task_id,kind:t.kind,role:t.role,acceptance_ids:Array.isArray(t.acceptance_ids)?[...t.acceptance_ids]:[],depends_on:[...t.depends_on],waiting_for:waiting,
+      status:receipt?.status??(waiting.length?"DEPENDENCY_PENDING":"READY"),...(receipt?.status==="FAILED"&&typeof receipt.code==="string"&&/^[A-Z][A-Z0-9_]{0,79}$/.test(receipt.code)?{failure_code:receipt.code}:{})};
+  });
+  return {execution:plan.graph_execution,original_request_digest:input.payload_digest,tasks,
+    ready_task_ids:tasks.filter(t=>t.status==="READY").map(t=>t.task_id),
+    unresolved_effect_task_ids:tasks.filter(t=>t.status==="DISPATCHED").map(t=>t.task_id),
+    failed_task_ids:tasks.filter(t=>t.status==="FAILED").map(t=>t.task_id),
+    acceptance_status:"NOT_EVALUATED_BY_STATE_PROJECTION"};
 }
 function createRunObservationProvider({runId,authority=null,runtimeEvidence=null}={}){
   const boundRunId=String(runId||"");if(!boundRunId)throw new Error("RUN_OBSERVATION_RUN_ID_REQUIRED");
@@ -69,6 +102,7 @@ function createRunObservationProvider({runId,authority=null,runtimeEvidence=null
         job_status:loaded.state.job_status,
         workflow_cursor:projectCursor(loaded.manifest.workflow_cursor),
         role_executions:projectRoleExecutions(loaded.manifest.role_execution_refs),
+        work_graph:projectGraphState({runId:boundRunId,manifest:loaded.manifest,authority}),
       };
     }
     return{
@@ -100,4 +134,4 @@ function createRunObservationProvider({runId,authority=null,runtimeEvidence=null
   return Object.freeze({run_id:boundRunId,readState,readTrace});
 }
 
-module.exports={TRACE_TYPES,stable,digest,boundedPayload,normalizeTraceTypes,projectCursor,projectRoleExecutions,createRunObservationProvider};
+module.exports={TRACE_TYPES,stable,digest,boundedPayload,normalizeTraceTypes,projectCursor,projectRoleExecutions,projectGraphState,createRunObservationProvider};

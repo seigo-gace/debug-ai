@@ -192,3 +192,19 @@ test("personal default role calls retain observed model identity and incomplete 
  await assert.rejects(bad.call("local_reviewer",{}),/incomplete/);
  assert.equal(invalid.at(-1).completion_kind,null);assert.equal(invalid.at(-1).model,null);
 });
+
+
+test("current-run graph projection retains ready work, dependencies, failed and unresolved effects without claiming acceptance",()=>{
+ const {projectGraphState}=require("../control/run-observation-provider.js");
+ const {makeWorkflowData,contentHash}=require("../../orchestrator/durable-contracts.js");
+ const {workflowInputPath}=require("../control/durable-workflow-input.js");
+ const {makeDurableWorkflowStage}=require("../control/durable-workflow-stage.js");
+ const runId="run_graph_state",nodes=[{task_id:"research",kind:"research",role:"code_scout",depends_on:[],acceptance_ids:["A"]},{task_id:"candidate",kind:"candidate",role:"patch_engineer",depends_on:["research"],acceptance_ids:["A"]},{task_id:"review",kind:"review",role:"local_reviewer",depends_on:["candidate"],acceptance_ids:["A"]},{task_id:"external",kind:"research",role:"researcher",depends_on:[],acceptance_ids:["B"]},{task_id:"ready",kind:"research",role:"code_scout",depends_on:[],acceptance_ids:["C"]}];
+ const input=makeWorkflowData({run_id:runId,kind:"INPUT_MANIFEST",payload:{command_plan:{graph_execution:"DEVELOPMENT_V1",candidate:{model_selection:{work_graph:nodes}}}},refs:{purpose:"analysis-resume/v1"}});
+ const inputRef=workflowInputPath(runId,input.workflow_data_id),records=new Map([[inputRef,input]]),refs={analysis_input:inputRef};
+ function stage(id,payload,owner=runId){const key="graph_task_"+contentHash(id).slice(0,32),made=makeDurableWorkflowStage({runId:owner,key,payload});records.set(made.path,made.record);refs[key]=made.path;}
+ stage("research",{status:"RESULT",observation:{result:{research_status:"INSUFFICIENT_EVIDENCE"}}});stage("candidate",{status:"DISPATCHED"});stage("external",{status:"FAILED",code:"ROLE_OUTPUT_JSON_INVALID"});
+ const authority={readDurableRecord:ref=>records.get(ref)},manifest={workflow_input_refs:refs};
+ const p=projectGraphState({runId,authority,manifest});assert.deepEqual(p.tasks.map(t=>t.status),["RESULT","DISPATCHED","DEPENDENCY_PENDING","FAILED","READY"]);assert.deepEqual(p.ready_task_ids,["ready"]);assert.deepEqual(p.unresolved_effect_task_ids,["candidate"]);assert.deepEqual(p.failed_task_ids,["external"]);assert.deepEqual(p.tasks[2].waiting_for,["candidate"]);assert.equal(p.acceptance_status,"NOT_EVALUATED_BY_STATE_PROJECTION");
+ stage("candidate",{status:"RESULT"},"run_other");assert.throws(()=>projectGraphState({runId,authority,manifest}),/RUN_OBSERVATION_GRAPH_STAGE_BINDING_MISMATCH/);
+});

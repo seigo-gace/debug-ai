@@ -74,3 +74,12 @@ test("direct Tool Loop correction preserves upstream and failed check full recor
  const out=JSON.parse(deduplicateRoleEvidence(JSON.stringify(task),["EVI_1"]).user);
  assert.deepEqual(out.upstream_evidence,[record]);assert.deepEqual(out.failed_checks,[record]);
 });
+
+
+test("structured evidence references only admitted IDs and never enlarge a short evidence group",()=>{
+ const unadmitted={evidence_id:"EVI_not_admitted",payload:{source:"x".repeat(1000)}};
+ const tiny={evidence_id:"T"};
+ const task={evidence:[unadmitted],localEvidence:[tiny],caller_evidence:[views[0]]};
+ const p=projectRolePrompt({task:JSON.stringify(task),step:1,previousProgress:{},evidence:["T","EVI_1"],views:[unadmitted,tiny,views[0]],structuredTask:true});
+ assert.deepEqual(p.task.evidence,[unadmitted]);assert.deepEqual(p.task.localEvidence,[tiny]);assert.deepEqual(p.task.caller_evidence,{registered_evidence_refs:["EVI_1"]});assert.deepEqual(p.registered_evidence,[unadmitted,tiny,views[0]]);
+});
