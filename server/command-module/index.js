@@ -18,6 +18,7 @@ const ROLE_IDS=new Set(Object.keys(ROLES));
 const PLAN_FIELDS=["disposition","expected_decision","action_plan","model_selection","tool_selection","correction","verification","completion_criteria","evidence_refs","unknowns"];
 const PLAN_STRING_FIELDS=Object.freeze(["expected_decision","tool_selection","correction","verification","completion_criteria"]);
 const PERSONAL_PLAN_ENVELOPE="PERSONAL_COMMAND_PLAN_V1";
+const PERSONAL_ADVISORY_ENVELOPE="PERSONAL_COMMAND_ADVISORY_V1";
 const PERSONAL_PLANNING_SELECTION_ENVELOPE="PERSONAL_PLANNING_SELECTION_V1";
 // The actual deliverable is not the executable selection graph. Its fields
 // describe proposed architecture or future work, never an observed effect.
@@ -58,6 +59,19 @@ const PERSONAL_PLAN_PROTOCOL="Every required text field (expected_decision, tool
 function personalPlanResponseFormat(){
   const str={type:"string"};const strings={type:"array",items:str};
   return {type:"json_object",schema:{type:"object",properties:{disposition:{type:"string",enum:[...DISPOSITIONS]},...Object.fromEntries(PLAN_STRING_FIELDS.map(field=>[field,str])),action_plan:strings,model_selection:{type:"object",properties:{roles:{type:"array",items:{type:"string",enum:[...ROLE_IDS]}},policy:str,work_graph:workGraphSchema(ROLE_IDS),acceptance_catalog:acceptanceCatalogSchema(),delivery_intent:{type:"object",properties:{mode:{type:"string",enum:["CANDIDATE_ONLY","APPLY_REQUIRED"]},acceptance_id:str},required:["mode","acceptance_id"],additionalProperties:false},role_models:{type:"array",items:{type:"object",properties:{role:{type:"string",enum:[...ROLE_IDS]},model:{type:"string",enum:[...PERSONAL_SPECIALIST_MODELS]}},required:["role","model"],additionalProperties:false}}},required:["roles","policy","work_graph","acceptance_catalog"],additionalProperties:false},evidence_refs:strings,unknowns:strings},required:[...PLAN_FIELDS],additionalProperties:false}};
+}
+function personalAdvisoryResponseFormat(){
+  const format=personalPlanResponseFormat(),selection=format.schema.properties.model_selection;
+  // Advisory handoff has no acceptance-catalog or delivery authority.
+  // The runtime separately verifies the exact already assigned task.
+  delete selection.properties.acceptance_catalog;
+  delete selection.properties.delivery_intent;
+  delete selection.properties.role_models;
+  selection.required=["roles","policy","work_graph"];
+  selection.properties.roles.maxItems=1;
+  selection.properties.work_graph.maxItems=1;
+  selection.properties.work_graph.items.properties.depends_on.maxItems=0;
+  return format;
 }
 const PLAN_OUTPUT_PROTOCOL="Return JSON only, with exactly disposition (PLAN, NEEDS_EVIDENCE, ABSTAIN), expected_decision (string), action_plan (array of nonempty strings), model_selection ({roles: array of existing role IDs, policy: string}), tool_selection, correction, verification, completion_criteria (strings), evidence_refs (array of supplied IDs), unknowns (array of strings). For NEEDS_EVIDENCE or ABSTAIN identify missing evidence or constraints in unknowns. Never cite an unavailable evidence ID.";
 const TYPED_PLAN_OUTPUT_POLICY="Return a candidate under the admitted plan schema. For NEEDS_EVIDENCE or ABSTAIN identify missing evidence or constraints in unknowns. Never cite an unavailable evidence ID.";
@@ -275,13 +289,14 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
       const baseSystem=standalone?(peer?STANDALONE_PEER_SYSTEM:STANDALONE_SYSTEM):(peer?PEER_SYSTEM:SYSTEM);
       const personalPlan=planner===PERSONAL_PLANNER&&model===PERSONAL_PLANNER&&!standalone&&!peer&&input.data_class==="LOCAL_ONLY";
       // DASD is admitted only as an advisory arbitrator here. Its existing
-      // JSON transport is unchanged; validate the exact same graph contract
-      // used by the planner, then constrain it to a diagnosis-only handoff.
+      // Advisory output has its own constrained schema and still passes
+      // the exact assigned-task validator before it can advise the Workflow.
       const personalArbitration=planner===PERSONAL_PLANNER&&model==="dasd4b"&&commandModel==="dasd4b"&&!standalone&&!peer&&!planningSelection&&!planningDeliverable&&mode==="QWEN_ONLY"&&input.data_class==="LOCAL_ONLY"&&/^consult_[a-f0-9]{24}_arbitrate$/.test(input.case_id);
       const workArbitration=advisoryTask!==null&&!peer&&[PERSONAL_PLANNER,"dasd4b"].includes(model);
       const deliverableProtocol=deliverableCapability?"Produce the actual requested "+deliverableCapability+" in JSON, not a selection or execution graph. Populate every sections field with concrete technical content tied to the original request and admitted evidence: "+PLANNING_DELIVERABLE_FIELDS[deliverableCapability].join(", ")+". Use only supplied evidence IDs. Distinguish proposals from observed facts. For a requested new design, explicitly choose proposed names, input/output contracts, invariants and error behavior within the original requirements; the absence of a not-yet-implemented interface in existing source is not itself missing evidence. Use observed source for existing compatibility constraints, state proposed decisions as proposals, and distinguish future verification from actual observations. For planning, choose concrete work units, dependencies, resources and estimates as proposed implementation decisions, not observed execution. Do not convert an actual missing source fact, requirement or permission into a proposal. Identify unresolved material prerequisites in unknowns and disposition NEEDS_EVIDENCE; never invent facts, omit mandatory requirements, execute future work or claim permission. PLAN denotes a complete proposed artifact for independent review, not completed implementation.":null;
-      const effectiveBaseSystem=personalPlan?baseSystem.replace(PLAN_OUTPUT_PROTOCOL,TYPED_PLAN_OUTPUT_POLICY):baseSystem;
-      const phaseSystem=[...(planningDeliverable?[deliverableProtocol]:planningSelection?[PLANNING_SELECTION_PROTOCOL]:[effectiveBaseSystem,...(personalPlan?[PERSONAL_PLAN_PROTOCOL]:[]),...(personalArbitration?[PERSONAL_PLAN_PROTOCOL,"Advisory arbitration only. Return a PLAN with exactly one diagnosis task, role diagnoser, no dependencies or model override, and registered evidence_refs, or NEEDS_EVIDENCE with concrete unknowns. No execution or approval authority."]:[]),...(workArbitration?[...(!personalPlan?[PERSONAL_PLAN_PROTOCOL]:[]),"Advisory arbitration only. Compare the conflicting analyses against registered evidence and the original requirements. Return advice in the existing plan fields, with exactly the original assigned task and role (dependencies empty in this advisory projection), no model override, no expanded scope, no approval, and registered evidence_refs. If unresolved, return NEEDS_EVIDENCE."]:[])]),...(correction?[correction]:[])].join("\n");
+      const advisory=personalArbitration||workArbitration;
+      const effectiveBaseSystem=personalPlan||advisory?baseSystem.replace(PLAN_OUTPUT_PROTOCOL,TYPED_PLAN_OUTPUT_POLICY):baseSystem;
+      const phaseSystem=[...(planningDeliverable?[deliverableProtocol]:planningSelection?[PLANNING_SELECTION_PROTOCOL]:[effectiveBaseSystem,...(personalPlan&&!advisory?[PERSONAL_PLAN_PROTOCOL]:[]),...(personalArbitration?["Advisory arbitration only. Return a PLAN with exactly one diagnosis task, role diagnoser, no dependencies or model override, and registered evidence_refs, or NEEDS_EVIDENCE with concrete unknowns. No execution or approval authority."]:[]),...(workArbitration?["Advisory arbitration only. Compare the conflicting analyses against registered evidence and the original requirements. Return advice in the existing plan fields, with exactly the original assigned task and role (dependencies empty in this advisory projection), no model override, no expanded scope, no approval, and registered evidence_refs. If unresolved, return NEEDS_EVIDENCE."]:[])]),...(correction?[correction]:[])].join("\n");
       const personalPolicy=planner===PERSONAL_PLANNER&&isPersonalModel(model)&&input.data_class==="LOCAL_ONLY";
       const system=personalPolicy?personalMasterSystem(phaseSystem):phaseSystem;
       const user=JSON.stringify(peer?{task:input,student_candidate:peer}:{task:input,...(planningSelection&&correction&&rejectedSelection!==null?{rejected_selection_data_only:rejectedSelection}:{}),...(planningDeliverable&&correction&&rejectedDeliverable!==null?{rejected_deliverable_data_only:rejectedDeliverable}:{}),...(personalPlan&&!planningSelection&&!planningDeliverable&&correction&&rejectedGraph!==null?{rejected_candidate_data_only:rejectedGraph}:{})});
@@ -289,7 +304,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
       try{
         response=await aiCore.callCommandModel(model,{
           system,user,
-          maxTokens:maxTokensByModel[model],deadlineAt,signal,...(dispatchBudget?{dispatchBudget}:{}),dataClass:input.data_class,...(personalPlan?{outputEnvelope:planningDeliverable?(deliverableCapability==="design"?PERSONAL_DESIGN_DELIVERABLE_ENVELOPE:PERSONAL_PLAN_DELIVERABLE_ENVELOPE):planningSelection?PERSONAL_PLANNING_SELECTION_ENVELOPE:PERSONAL_PLAN_ENVELOPE}:{}),...(model==="deepseek"?{effectId:"command:"+contentHash({case_id:input.case_id,input_digest:contentHash(input),system,user})}:{})
+          maxTokens:maxTokensByModel[model],deadlineAt,signal,...(dispatchBudget?{dispatchBudget}:{}),dataClass:input.data_class,...(advisory?{outputEnvelope:PERSONAL_ADVISORY_ENVELOPE}:personalPlan?{outputEnvelope:planningDeliverable?(deliverableCapability==="design"?PERSONAL_DESIGN_DELIVERABLE_ENVELOPE:PERSONAL_PLAN_DELIVERABLE_ENVELOPE):planningSelection?PERSONAL_PLANNING_SELECTION_ENVELOPE:PERSONAL_PLAN_ENVELOPE}:{}),...(model==="deepseek"?{effectId:"command:"+contentHash({case_id:input.case_id,input_digest:contentHash(input),system,user})}:{})
         });
         if(signal?.aborted)fail("COMMAND_CANCELLED");
         if(Date.now()>=deadlineAt)fail("COMMAND_DEADLINE_EXPIRED");
@@ -298,7 +313,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
         const output=planningDeliverable?validatePlanningDeliverable(response.content,input,deliverableCapability):validateCandidate(planningSelection?JSON.stringify(buildPlanningSelectionCandidate(selection,input.instruction)):response.content,input,{peer:Boolean(peer),personal:personalPlan||personalArbitration||workArbitration});
         if(personalArbitration&&output.disposition==="PLAN"){
           const sel=output.model_selection,graph=sel.work_graph;
-          if(sel.roles.length!==1||sel.roles[0]!=="diagnoser"||sel.role_models?.length||graph?.length!==1||graph[0].kind!=="diagnosis"||graph[0].role!=="diagnoser"||graph[0].depends_on.length||!output.evidence_refs.length||output.unknowns.length)fail("PERSONAL_ARBITRATION_HANDOFF_INVALID");
+          if(sel.roles.length!==1||sel.roles[0]!=="diagnoser"||sel.role_models?.length||sel.acceptance_catalog||sel.delivery_intent||graph?.length!==1||graph[0].kind!=="diagnosis"||graph[0].role!=="diagnoser"||graph[0].depends_on.length||!output.evidence_refs.length||output.unknowns.length)fail("PERSONAL_ARBITRATION_HANDOFF_INVALID");
         }
         if(workArbitration&&output.disposition==="PLAN"){
           const sel=output.model_selection,graph=sel.work_graph;
@@ -430,4 +445,4 @@ function selectResearchRoles(decision,{executionProfile=null}={}){
   const allowed=executionProfile==="PERSONAL_DEVELOPMENT"?[...READ_ONLY_RESEARCH_ROLES,"local_reviewer"]:READ_ONLY_RESEARCH_ROLES;
   return decision?.disposition==="PLAN"&&Array.isArray(decision.unknowns)&&decision.unknowns.length===0&&Array.isArray(roles)&&roles.length>0&&roles.length<=allowed.length&&new Set(roles).size===roles.length&&roles.every(role=>allowed.includes(role))?roles:null;
 }
-module.exports={VERSION,MODES,MODELS,TEACHER_MODEL_ID,PERSONAL_PLAN_ENVELOPE,PERSONAL_PLANNING_SELECTION_ENVELOPE,PERSONAL_DESIGN_DELIVERABLE_ENVELOPE,PERSONAL_PLAN_DELIVERABLE_ENVELOPE,PLANNING_DELIVERABLE_FIELDS,planningDeliverableResponseFormat,validatePlanningDeliverable,personalPlanResponseFormat,planningSelectionResponseFormat,teacherTrainingCandidate,SYSTEM,PEER_SYSTEM,STANDALONE_SYSTEM,STANDALONE_PEER_SYSTEM,makePacket,localTaskPacket,qualificationPacket,trainingPacket,validateCandidate,admitsDiagnosis,resolveDiagnosisRoles,selectResearchRoles,READ_ONLY_RESEARCH_ROLES,createCommandModule};
+module.exports={VERSION,MODES,MODELS,TEACHER_MODEL_ID,PERSONAL_PLAN_ENVELOPE,PERSONAL_ADVISORY_ENVELOPE,PERSONAL_PLANNING_SELECTION_ENVELOPE,PERSONAL_DESIGN_DELIVERABLE_ENVELOPE,PERSONAL_PLAN_DELIVERABLE_ENVELOPE,PLANNING_DELIVERABLE_FIELDS,planningDeliverableResponseFormat,validatePlanningDeliverable,personalPlanResponseFormat,personalAdvisoryResponseFormat,planningSelectionResponseFormat,teacherTrainingCandidate,SYSTEM,PEER_SYSTEM,STANDALONE_SYSTEM,STANDALONE_PEER_SYSTEM,makePacket,localTaskPacket,qualificationPacket,trainingPacket,validateCandidate,admitsDiagnosis,resolveDiagnosisRoles,selectResearchRoles,READ_ONLY_RESEARCH_ROLES,createCommandModule};
