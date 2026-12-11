@@ -318,3 +318,16 @@ test("design and planning repair exact malformed sections without discarding val
   }
  }
 });
+
+test("existing local advisory arbitrator retains the exact assigned role, paths and acceptance scope for every work kind",async()=>{
+ const {localTaskPacket}=require("../command-module/index.js");
+ const packet=localTaskPacket({case_id:"consult_"+"a".repeat(24)+"_work_arbitrate",instruction:"Resolve the observed conflicting interpretation",context:"Admitted work conflict",evidence:[{evidence_id:"source",observation:"Actual source"}],data_class:"LOCAL_ONLY"});
+ for(const [kind,role] of [["research","code_scout"],["research","researcher"],["research","causal_scout"],["design","researcher"],["planning","researcher"],["candidate","patch_engineer"],["review","local_reviewer"]])for(const model of ["dasd4b","deepseek4b"]){
+  const task={task_id:"assigned",kind,role,paths:["a.js"],depends_on:["source"],deliverable:"Original assigned work",verification:"Original verification",acceptance_ids:["requirement"]};
+  const projected={...task,depends_on:[]};let candidate=plan({model_selection:{roles:[role],policy:"Advisory only",work_graph:[projected]},evidence_refs:["source"]});
+  const calls=[];const ai={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b","dasd4b"]}),callCommandModel:async(m,o)=>{calls.push({m,o});return {content:JSON.stringify(candidate)};}};
+  const cmd=createCommandModule({aiCore:ai}),args={packet,mode:"QWEN_ONLY",deadlineAt:Date.now()+10000,maxTokensByModel:{[model]:1024},commandModel:model,advisoryTask:task};
+  const result=await cmd.evaluate(args);assert.equal(result.state,"CANDIDATE_ONLY");assert.equal(result.execution_authority,"NONE");assert.deepEqual(result.selected_candidate.model_selection.work_graph,[projected]);assert.equal(calls[0].m,model);assert.match(calls[0].o.system,/Advisory arbitration only/);
+  candidate={...candidate,model_selection:{...candidate.model_selection,work_graph:[{...projected,paths:["outside.js"]}]}};const rejected=await cmd.evaluate(args);assert.equal(rejected.selected_candidate,null);assert.equal(rejected.reason,"PERSONAL_ARBITRATION_HANDOFF_INVALID");
+ }
+});
