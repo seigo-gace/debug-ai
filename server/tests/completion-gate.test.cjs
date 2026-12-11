@@ -73,4 +73,5 @@ test("explicit acceptance requires independent comparison bound to actual requir
  const plan={model_selection:{acceptance_catalog:requirements,work_graph:[{task_id:"review",kind:"review",acceptance_ids:["export"]}]}},row={task_id:"review",status:"RESULT",result:review,acceptance_review:evaluateAcceptanceReview(input)};
  assert.equal(developmentAcceptanceReviewCoverage(plan,[row]).complete,true);
  assert.equal(developmentAcceptanceReviewCoverage(plan,[{...row,acceptance_review:null}]).complete,false);
+ for(const type of ["UNKNOWN","HYPOTHESIS","REJECTED"]){const contradictory={...row,result:{...review,claims:[...review.claims,{type,statement:"ACCEPTANCE export: unresolved original requirement"}]}};assert.equal(developmentAcceptanceReviewCoverage(plan,[contradictory]).complete,false);}
 });

@@ -115,3 +115,10 @@ test("personal development returns each role result to the parent Work instead o
  const {compileInvocation}=require("../control/invocation-compiler.js");
  for(const role of ["code_scout","researcher","diagnoser","causal_scout","patch_engineer","local_reviewer"]){const personal=compileInvocation(role,{personalDevelopment:true});assert.match(personal.system,/HANDOFF=Return the canonical artifact or concrete unmet evidence to the owning Work/);assert.match(personal.system,/Parent Work selects the next admitted task/);assert.doesNotMatch(compileInvocation(role,{}).system,/HANDOFF=Return the canonical artifact/);}
 });
+
+test("trusted compiler tool scope is the admitted role/skill/runtime intersection, including a final no-tool phase",()=>{
+ const {compileInvocation}=require("../control/invocation-compiler.js");const task="caller trace path contract mismatch expected actual";
+ const x=compileInvocation("code_scout",{task,maxSkills:2,personalDevelopment:true,availableTools:["symbol.lookup","source.read"]});assert.deepEqual(x.selected_skill_ids,["failure-scope-reduction","source-call-path-trace"]);assert.deepEqual(x.admitted_tool_ids,["source.read","symbol.lookup"]);assert.match(x.system,/ADMITTED_TOOL_SCOPE=source.read,symbol.lookup/);
+ const y=compileInvocation("code_scout",{task,personalDevelopment:true,selectedSkillIds:x.selected_skill_ids,availableTools:[]});assert.deepEqual(y.selected_skill_ids,x.selected_skill_ids);assert.deepEqual(y.admitted_tool_ids,[]);assert.match(y.system,/ADMITTED_TOOL_SCOPE=NONE/);
+ assert.throws(()=>compileInvocation("code_scout",{task,availableTools:["patch.apply"]}),/INVOCATION_TOOL_ADMISSION_INVALID/);
+});

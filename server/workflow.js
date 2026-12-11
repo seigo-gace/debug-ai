@@ -726,7 +726,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         typeof progress.remaining_work==="string"&&progress.remaining_work.trim());
     }
     const continueViaRole=ROLE_WORK_ITEM_ADAPTERS[role]||continueRoleWorkItem;
-    return continueViaRole({authority,runId,role,workItemId,inputBinding:boundTask,maxStepsPerCall,maxTotalSteps:role==="local_reviewer"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!evaluator?null:maxTotalSteps,signal,
+    return continueViaRole({authority,runId,role,workItemId,inputBinding:boundTask,repairFinal:aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!evaluator,maxStepsPerCall,maxTotalSteps:role==="local_reviewer"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!evaluator?null:maxTotalSteps,signal,
       ...(role==="local_reviewer"&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&!evaluator?{reviewerEvidenceIds:evidence,reviewerVerificationRecords:validatedRecords}:{}),
       ...(role==="code_scout"&&scoutRecovery&&!evaluator?{scoutRecoveryEvidenceIds:evidence,scoutSourceProofRecords:validatedRecords,scoutProofAcquire,scoutProofRead}:{}),
       ...(role==="researcher"&&researcherRecovery&&!evaluator?{researcherRecoveryEvidenceIds:evidence}:{}),
@@ -786,7 +786,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const boundInput=contentHash({role:"diagnoser",task,evidence,input_binding:inputBinding,...(executionModel!=="legacy"?{execution_model:executionModel}:{}),...(aiCore.runtime_route_binding?{core_route_binding:aiCore.runtime_route_binding}:{})});
     workItemId=recoveryRoleWorkId(runId,"diagnoser",workItemId);
     return continueDiagnoserWorkItem({authority,runId,workItemId,inputBinding:boundInput,
-      maxStepsPerCall,maxTotalSteps,signal,repairStalledProgress:executionModel!=="legacy",
+      maxStepsPerCall,maxTotalSteps,signal,repairStalledProgress:executionModel!=="legacy",repairFinal:aiCore.active_role_profile==="PERSONAL_DEVELOPMENT",
       buildStepPrompt:async({step,previousProgress})=>({
         system:"Diagnoser. Investigate only the SAME diagnosis task. Each response must be a compact JSON object with status CONTINUE, COMPLETE, or BLOCKED. For CONTINUE return progress with verified evidence_refs and explicit remaining_work. For COMPLETE return result matching the existing Diagnoser canonical role contract. Every active hypothesis must contain a concrete cause statement and falsification condition grounded in evidence; if unavailable return INSUFFICIENT_EVIDENCE rather than an ID-only claim. No unsupported evidence or hidden reasoning. No tools or mutations in this opt-in path.",
         user:attachDiagnosticObservationAnchors(registeredEvidenceUserPayload({task,step,previousProgress,evidence,validatedRecords,structuredTask}),validatedRecords,evidence)
@@ -1277,7 +1277,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         const artifact=registerEvidenceList("LOCAL_RUNTIME",[{kind:"planning_deliverable_model_output",value:actual}])[0];
         // Keep control/measurement observations in the existing graph record,
         // outside the model-authored artifact and its downstream prompt data.
-        const command_execution={input_digest:evaluated.input_digest,elapsed_ms:evaluated.elapsed_ms,calls:evaluated.calls.map(({model,status,telemetry,master_policy_version,master_policy_hash,output_digest,error_code})=>({model,status,telemetry,...(master_policy_version?{master_policy_version,master_policy_hash}:{}),...(output_digest?{output_digest}:{}),...(error_code?{error_code}:{})}))};
+        const command_execution={input_digest:evaluated.input_digest,elapsed_ms:evaluated.elapsed_ms,calls:evaluated.calls.map(({model,status,telemetry,master_policy_version,master_policy_hash,output_digest,error_code,model_id,compiled_prompt_digest})=>({model,status,telemetry,...(model_id?{model_id}:{}),...(compiled_prompt_digest?{compiled_prompt_digest}:{}),...(master_policy_version?{master_policy_version,master_policy_hash}:{}),...(output_digest?{output_digest}:{}),...(error_code?{error_code}:{})}))};
         return {result:{...actual,deliverable_ref:artifact.evidence_id},records:[...new Map([...records,requestRecord,artifact].map(r=>[r.evidence_id,r])).values()],tool_evidence:planningRevision?[...tools]:[],evidence_refs:mergeEvidenceIds(refs,[requestRecord.evidence_id,artifact.evidence_id]),command_execution};
       }
       if(general&&task.kind==="diagnosis"){

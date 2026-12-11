@@ -8,7 +8,7 @@ const ROLES=Object.freeze(["code_scout","causal_scout","researcher","diagnoser",
 /** Per-invocation adapter; NOT a replacement for role orchestration. */
 async function continueRoleWorkItem({authority,runId,role,workItemId,inputBinding,
   invokeRole,buildStepPrompt,validateIntermediate,validateRoleResult,
-  maxStepsPerCall=1,maxTotalSteps=12,maxProgressBytes=8192,maxStepResponseBytes=8192,signal=null}={}){
+  maxStepsPerCall=1,maxTotalSteps=12,maxProgressBytes=8192,maxStepResponseBytes=8192,signal=null,repairFinal=false}={}){
   if(!ROLES.includes(role))throw new ContinuationError("ROLE_NOT_ALLOWED");
   if([invokeRole,buildStepPrompt,validateIntermediate,validateRoleResult].some(f=>typeof f!=="function"))
     throw new ContinuationError("ROLE_PORT_REQUIRED");
@@ -16,7 +16,7 @@ async function continueRoleWorkItem({authority,runId,role,workItemId,inputBindin
     callModel:invokeRole,
     buildPrompt:ctx=>buildStepPrompt({...ctx,role,required_statuses:[STATUS.CONTINUE,STATUS.COMPLETE,STATUS.BLOCKED]}),
     validateIntermediate,
-    validateFinal:validateRoleResult,maxStepResponseBytes,repairIntermediate:role==="causal_scout"||role==="diagnoser"
+    validateFinal:validateRoleResult,maxStepResponseBytes,repairFinal,repairIntermediate:role==="causal_scout"||role==="diagnoser"
   });
   return continueWorkItem({
     runId,role,workItemId,inputBinding,store:makeRoleWorkItemDurableStore({authority,runId}),

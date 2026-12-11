@@ -217,7 +217,7 @@ function telemetry(value){
   // Retain only validated digest/cache metadata produced at the model Gate.
   // A planned prompt is not an observed dispatch. Never synthesize these
   // values for legacy receipts or for bounded reasoning without a body hash.
-  for(const key of ["request_body_sha256","prefix_hash"]){const v=value?.[key];if(typeof v==="string"&&/^[a-f0-9]{64}$/.test(v))out[key]=v;}
+  for(const key of ["request_body_sha256","system_prompt_sha256","user_prompt_sha256","prefix_hash"]){const v=value?.[key];if(typeof v==="string"&&/^[a-f0-9]{64}$/.test(v))out[key]=v;}
   if(typeof value?.prompt_cache_requested==="boolean")out.prompt_cache_requested=value.prompt_cache_requested;
   return out;
 }
@@ -281,7 +281,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
       const personalPolicy=planner===PERSONAL_PLANNER&&isPersonalModel(model)&&input.data_class==="LOCAL_ONLY";
       const system=personalPolicy?personalMasterSystem(phaseSystem):phaseSystem;
       const user=JSON.stringify(peer?{task:input,student_candidate:peer}:{task:input,...(planningSelection&&correction&&rejectedSelection!==null?{rejected_selection_data_only:rejectedSelection}:{}),...(planningDeliverable&&correction&&rejectedDeliverable!==null?{rejected_deliverable_data_only:rejectedDeliverable}:{}),...(personalPlan&&!planningSelection&&!planningDeliverable&&correction&&rejectedGraph!==null?{rejected_candidate_data_only:rejectedGraph}:{})});
-      const provenance=()=>({... (personalPolicy?{master_policy_version:PERSONAL_MASTER_PROMPT_VERSION,master_policy_hash:PERSONAL_MASTER_PROMPT_HASH}:{}),...(standalone?{model_id:typeof response?.model_id==="string"?response.model_id:null,prompt_digest:contentHash({system,user}),...(response?.teacher_receipt?{teacher_receipt:response.teacher_receipt}:{} )}:{})});
+      const provenance=()=>({... (personalPolicy?{master_policy_version:PERSONAL_MASTER_PROMPT_VERSION,master_policy_hash:PERSONAL_MASTER_PROMPT_HASH}:{}),...(personalPolicy&&!standalone?{model_id:typeof response?.model_id==="string"?response.model_id:null,compiled_prompt_digest:contentHash({system,user})}:{}),...(standalone?{model_id:typeof response?.model_id==="string"?response.model_id:null,prompt_digest:contentHash({system,user}),...(response?.teacher_receipt?{teacher_receipt:response.teacher_receipt}:{} )}:{})});
       try{
         response=await aiCore.callCommandModel(model,{
           system,user,

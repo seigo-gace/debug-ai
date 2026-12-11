@@ -80,6 +80,12 @@ function observeAiCalls({aiCore,runId,runtimeEvidence,onEvent=null}={}){
             observed.master_policy_hash===require("./invocation-compiler.js").PERSONAL_MASTER_PROMPT_HASH){
             payload.master_policy_version=observed.master_policy_version;payload.master_policy_hash=observed.master_policy_hash;
             if(Array.isArray(observed.selected_skill_ids)&&observed.selected_skill_ids.every(s=>typeof s==="string"&&/^[a-z0-9_-]+$/.test(s)))payload.selected_skill_ids=observed.selected_skill_ids;
+            const c=require("./role-contracts.js").getRoleContract(role);
+            if(observed.role_contract_version===c.version)payload.role_contract_version=c.version;
+            if(observed.guardrail_profile===c.guardrail_profile)payload.guardrail_profile=c.guardrail_profile;
+            if(observed.output_schema===c.output_schema)payload.output_schema=c.output_schema;
+            if(Array.isArray(observed.admitted_tool_ids)&&observed.admitted_tool_ids.every(id=>c.allowed_tools.includes(id)))payload.admitted_tool_ids=[...observed.admitted_tool_ids];
+            for(const field of ["request_body_sha256","system_prompt_sha256","user_prompt_sha256"]){const v=event.telemetry?.[field];if(typeof v==="string"&&/^[a-f0-9]{64}$/.test(v))payload[field]=v;}
           }
           last=payload;runtimeEvidence?.write(runId,"ai_invocation",payload);
           if(onEvent)Promise.resolve(onEvent({run_id:runId,kind:"ai_invocation",severity:payload.phase==="FAILED"?"error":"info",...payload})).catch(()=>console.error("DebugAI AI observation log delivery failed"));

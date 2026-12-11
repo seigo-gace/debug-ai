@@ -306,3 +306,11 @@ test("legacy no-progress policy preserves one model call while invalid intermedi
   if(invalidFirst)assert.equal(JSON.parse(calls[1].user).runtime_rejected_step_data_only.reason,"MODEL_INTERMEDIATE_REJECTED");
  }
 });
+
+test("personal final contract correction keeps original task and committed progress and does not publish rejected results",async()=>{
+ const invalid={status:"COMPLETE",result:{evidence_refs:["unregistered"]}},valid={status:"COMPLETE",result:{evidence_refs:["E1"]}};
+ const ctx={previousProgress:{evidence_refs:["E1"]},step:2};const calls=[];
+ const executor=makeModelStepExecutor({repairFinal:true,buildPrompt:async()=>({system:"trusted phase",user:JSON.stringify({task:"original",previous_progress:ctx.previousProgress})}),callModel:async p=>{calls.push(p);return calls.length===1?invalid:valid;},validateIntermediate:async()=>true,validateFinal:async({result})=>result.evidence_refs.every(id=>id==="E1")});
+ assert.deepEqual(await executor(ctx),valid);assert.equal(calls.length,2);assert.match(calls[1].system,/FINAL_CONTRACT_REJECTED/);const input=JSON.parse(calls[1].user);assert.equal(input.task,"original");assert.deepEqual(input.previous_progress,ctx.previousProgress);assert.deepEqual(input.runtime_rejected_step_data_only.rejected_step_data_only,invalid);
+ let n=0;const blocked=makeModelStepExecutor({repairFinal:true,buildPrompt:async()=>({system:"same",user:"literal"}),callModel:async()=>{n++;return invalid;},validateIntermediate:async()=>true,validateFinal:async()=>false});await assert.rejects(blocked(ctx),{code:"MODEL_FINAL_REJECTED"});assert.equal(n,2);
+});
