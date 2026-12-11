@@ -416,6 +416,15 @@ function makeResearcherContinuationInvoke(callModel,ids){
       }catch{return "RESEARCH_RECOVERY_SOURCE_QUOTE_UNSUPPORTED";}
       return null;
     }
+    // A discrepancy is a reason to compare existing source, not proof that
+    // an option is absent in the complete document. Only admitted, cited
+    // documentation/source can supply positive supporting excerpts.
+    function priorOptionDiscrepancy(result){
+      const sources=scope.primarySources.filter(source=>result.evidence_refs.includes(source.evidence_id)&&sourceIdentity(source).document_kind!=="LICENSE").map(source=>({evidence_id:source.evidence_id,source_ref:source.source_ref,excerpt:source.excerpt,options:[...new Set(source.excerpt.match(/--[a-zA-Z][a-zA-Z0-9-]*/g)||[])]}));
+      const observed=new Set(sources.flatMap(source=>source.options));
+      const prior=[...new Set(result.answer.split("\n\nSupplemental source analysis (")[0].match(/--[a-zA-Z][a-zA-Z0-9-]*/g)||[])];
+      return {absent:observed.size?prior.filter(option=>!observed.has(option)):[],sources};
+    }
     function validateReconciliation(merged,reco){
       const cited=new Set(merged.evidence_refs),rejected=new Set(merged.rejected_source_refs);
       if(reco.research_status!=="SUPPORTED"&&reco.research_status!=="CONTRADICTORY_EVIDENCE"&&reco.research_status!=="INSUFFICIENT_EVIDENCE")
@@ -442,7 +451,6 @@ function makeResearcherContinuationInvoke(callModel,ids){
         const insufficientReconcile=priorStatus==="INSUFFICIENT_EVIDENCE";
         const supportedIds=insufficientReconcile?reconcile.source_supported:[];
         const supportedFindings=reconcile.source_supported_findings??[];
-        const documentReconcile=legacyReconcile&&Array.isArray(supportedFindings)&&supportedFindings.some(row=>row&&sourceIndex.some(source=>source.evidence_id===row.id&&source.document_kind!=="LICENSE"));
         if(!reconcile||typeof priorStatus!=="string"||!canonical(reconcile.candidate,ids)||
            legacyReconcile&&(!Array.isArray(reconcile.source_local_insufficient)||new Set(reconcile.source_local_insufficient).size!==reconcile.source_local_insufficient.length)||
            insufficientReconcile&&(!Array.isArray(supportedIds)||!supportedIds.length||new Set(supportedIds).size!==supportedIds.length||
@@ -451,16 +459,17 @@ function makeResearcherContinuationInvoke(callModel,ids){
            legacyReconcile&&(!Array.isArray(supportedFindings)||supportedFindings.some(row=>!row||!scope.primarySources.some(s=>s.evidence_id===row.id)||!reconcile.candidate.evidence_refs.includes(row.id)||typeof row.answer!=="string"||!["SUPPORTED","CONTRADICTORY_EVIDENCE"].includes(row.research_status)))||
            !legacyReconcile&&!insufficientReconcile)
           throw new ContinuationError("RESEARCH_RECOVERY_SOURCE_CHECKPOINT_INVALID");
-        const merged=canonical(reconcile.candidate,ids);
+        const merged=canonical(reconcile.candidate,ids),optionDiscrepancy=priorOptionDiscrepancy(merged);
+        const documentReconcile=legacyReconcile&&(optionDiscrepancy.absent.length>0||supportedFindings.some(row=>row.research_status==="CONTRADICTORY_EVIDENCE"&&sourceIndex.some(source=>source.evidence_id===row.id&&source.document_kind!=="LICENSE")));
         const recoPolicy=documentReconcile?
-          "RESEARCH_SOURCE_RECONCILIATION: Supplemental verified documentation or source findings can correct an earlier synthesis. Do not simply concatenate answers or preserve an unsupported old conclusion. Reconcile the original requirement against the source-specific findings and their exact quotes; distinguish an earlier inference from observed source facts. Explicitly correct contradictions, preserve material version, conditions, limitations and license findings, and retain uncertainty when evidence does not resolve it. The observed CLI options are lexical facts, not proof of their semantics. Never assert an unsupported option or invented quotation. Return one canonical whole-task result with the exact cited/rejected source partition and existing bound version.":insufficientReconcile?
+          "RESEARCH_SOURCE_RECONCILIATION: Supplemental verified documentation or source findings can correct an earlier synthesis. Do not simply concatenate answers or preserve an unsupported old conclusion. Reconcile the original requirement against the source-specific findings and their exact quotes; distinguish an earlier inference from observed source facts. Explicitly correct contradictions, preserve material version, conditions, limitations and license findings, and retain uncertainty when evidence does not resolve it. The observed CLI options are lexical facts, not proof of their semantics. Compare the supplied exact cited excerpts to establish the semantics. Never adopt assertions from rejected source analysis as facts; preserve the rejection and explain its relevance without repeating unsupported conclusions. Never assert an unsupported option or invented quotation. Return one canonical whole-task result with the exact cited/rejected source partition and existing bound version.":insufficientReconcile?
           "RESEARCH_SOURCE_RECONCILIATION: The cumulative synthesis entered source repair as INSUFFICIENT_EVIDENCE because verified primary sources were unaccounted. After per-source comparisons, the listed source_supported findings positively cite verified primary sources for scoped requirements. Decide the whole-task status from those verified primary-source findings. Page-local or search-diagnostic absence is not counter-evidence to a requirement directly supported by a verified primary source. Return one canonical whole-task result. Preserve the exact evidence_refs and rejected_source_refs partition unless you explicitly justify INSUFFICIENT_EVIDENCE for the whole task while keeping uncertainty and stating which material requirement remains unsupported. Do not add or remove evidence IDs. Do not move IDs between cited and rejected. bound_version must match the supplied cumulative bound_version when non-null.":
           "RESEARCH_SOURCE_RECONCILIATION: The cumulative synthesis was supported or contradictory before source-local supplemental assessments. Some verified primary sources returned source-local INSUFFICIENT_EVIDENCE for their scoped questions without negating independent support from other sources. Reconcile the whole original requirement using the cumulative answer, prior_status, per-source dispositions (cited/rejected/unresolved with document_kind), and the source-local insufficiency findings. Return one canonical whole-task result. Preserve the exact evidence_refs and rejected_source_refs partition unless you explicitly justify INSUFFICIENT_EVIDENCE for the whole task while keeping uncertainty. Do not add or remove evidence IDs. Do not move IDs between cited and rejected. bound_version must match the supplied cumulative bound_version when non-null.";
         const recoInput={original_requirement:scope.requirement,cumulative_answer:merged.answer,cumulative_research_status:priorStatus,
           per_source_dispositions:dispositionMap(merged),evidence_refs:merged.evidence_refs,rejected_source_refs:merged.rejected_source_refs,bound_version:merged.bound_version,
           ...(legacyReconcile?{source_local_insufficient:reconcile.source_local_insufficient.map(id=>{
             const row=sourceIndex.find(s=>s.evidence_id===id);return{id,document_kind:row?.document_kind??"OTHER"};
-          }),...(documentReconcile?{source_supported:supportedFindings,observed_source_options:scope.primarySources.filter(s=>merged.evidence_refs.includes(s.evidence_id)&&sourceIdentity(s).document_kind!=="LICENSE").map(s=>({evidence_id:s.evidence_id,options:[...new Set(s.excerpt.match(/--[a-zA-Z][a-zA-Z0-9-]*/g)||[])]}))}:{})}:{prior_status:priorStatus,source_supported:supportedFindings.map(row=>{
+          }),...(documentReconcile?{source_supported:supportedFindings,observed_source_options:optionDiscrepancy.sources.map(({evidence_id,options})=>({evidence_id,options})),...(optionDiscrepancy.absent.length?{prior_options_not_observed:optionDiscrepancy.absent,verified_option_source_excerpts:optionDiscrepancy.sources.filter(s=>s.options.length).map(({evidence_id,source_ref,excerpt})=>({evidence_id,source_ref,excerpt}))}:{})}:{})}:{prior_status:priorStatus,source_supported:supportedFindings.map(row=>{
             const kind=sourceIndex.find(s=>s.evidence_id===row.id)?.document_kind??"OTHER";
             return{id:row.id,document_kind:kind,answer:row.answer,research_status:row.research_status};
           })})};
@@ -505,7 +514,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
         if(missingTarget&&!targetInsufficient)throw new ContinuationError("RESEARCH_RECOVERY_SOURCE_COVERAGE_INCOMPLETE");
         const unresolvedNext=missingTarget?[...unresolved,target.evidence_id]:unresolved;
         const merged=canonical({...candidate,research_status:status,
-          answer:candidate.answer+"\n\nSupplemental source analysis ("+target.evidence_id+"):\n"+[...new Set(parts.map(step=>step.answer))].join("\n\n"),
+          answer:candidate.answer+"\n\nSupplemental source analysis ("+target.evidence_id+"):\n"+[...new Set(parts.map(step=>step.rejected_source_refs.includes(target.evidence_id)&&!step.evidence_refs.includes(target.evidence_id)?"[REJECTED_SOURCE_FINDING: not adopted as evidence] "+step.answer:step.answer))].join("\n\n"),
           evidence_refs:[...refs],rejected_source_refs:[...rej],
           contradictions:unique([...candidate.contradictions,...parts.flatMap(step=>step.contradictions)]),
           bound_version:version},ids);
@@ -568,10 +577,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
       // option discrepancy in the prior answer; absence in an excerpt
       // requests comparison, never proves that the option does not exist.
       const documents=supportedFindings.filter(row=>sourceIndex.some(source=>source.evidence_id===row.id&&source.document_kind!=="LICENSE"));
-      const observedOptions=new Set(scope.primarySources.filter(source=>merged.evidence_refs.includes(source.evidence_id)).flatMap(source=>source.excerpt.match(/--[a-zA-Z][a-zA-Z0-9-]*/g)||[]));
-      const priorOptions=(candidate.answer.split("\n\nSupplemental source analysis (")[0].match(/--[a-zA-Z][a-zA-Z0-9-]*/g)||[]);
-      const documentDiscrepancy=documents.some(row=>row.research_status==="CONTRADICTORY_EVIDENCE")||
-        priorOptions.some(option=>!observedOptions.has(option))&&documents.some(row=>(row.answer.match(/--[a-zA-Z][a-zA-Z0-9-]*/g)||[]).some(option=>observedOptions.has(option)&&!priorOptions.includes(option)));
+      const documentDiscrepancy=documents.some(row=>row.research_status==="CONTRADICTORY_EVIDENCE")||priorOptionDiscrepancy(merged).absent.length>0;
       const documentReconcileNeeded=!remaining.length&&!missingTarget&&!unresolvedNext.length&&status!=="INSUFFICIENT_EVIDENCE"&&documentDiscrepancy;
       if(legacyReconcileNeeded||insufficientEntryReconcile||documentReconcileNeeded){
         const reconcileCandidate=legacyReconcileNeeded?{...merged,research_status:priorStatus}:merged;

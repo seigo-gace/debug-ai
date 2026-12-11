@@ -534,7 +534,8 @@ test("Researcher refuses conflicting registered copies without a completed obser
 });
 
 
-for(const discrepancy of [true,false])test("supplemental documentation reconciles only a concrete CLI discrepancy; discrepancy="+discrepancy,async()=>{
+for(const scenario of ["discrepancy","consistent","rejected"])test("supplemental documentation reconciles only a concrete CLI discrepancy; scenario="+scenario,async()=>{
+ const discrepancy=scenario!=="consistent",rejected=scenario==="rejected";
  const mk=(path,excerpt)=>makeToolResult("authority.github.read",{path,source_ref:"https://github.com/nodejs/node/blob/v24/"+path,version:"v1",revision:"rev",excerpt,retrieval_status:"VERIFIED_BLOB"});
  const guide=mk("doc/api/test.md","Use --test-name-pattern to select tests by name."),cli=mk("doc/api/cli.md","The --test-name-pattern option applies a regular expression.");
  const {verifySourceBoundary}=require("../control/source-verifier.js");
@@ -546,12 +547,12 @@ for(const discrepancy of [true,false])test("supplemental documentation reconcile
  const previous=beginResearcherSourceCoverageRepair(prompt,ids,supported(discrepancy?"Use --grep to select tests.":"Use --test-name-pattern to select tests.",[guide.evidence_id]));
  let calls=0;
  const invoke=makeResearcherContinuationInvoke(async p=>{const x=JSON.parse(p.user);calls++;
-  if(x.unaccounted_source){assert.equal(x.unaccounted_source.evidence_id,cli.evidence_id);return {status:"COMPLETE",result:supported(withQuote("Native --test-name-pattern selects names by regular expression.",cli),[cli.evidence_id])};}
-  assert.match(stepPolicy(p),/Do not simply concatenate answers/);assert.match(x.cumulative_answer,/--grep/);assert.equal(x.source_supported[0].id,cli.evidence_id);
-  assert.deepEqual(x.observed_source_options.map(s=>s.options),[["--test-name-pattern"],["--test-name-pattern"]]);
-  return {status:"COMPLETE",result:supported(withQuote("Use --test-name-pattern for name selection.",guide),[guide.evidence_id,cli.evidence_id])};
+  if(x.unaccounted_source){assert.equal(x.unaccounted_source.evidence_id,cli.evidence_id);return {status:"COMPLETE",result:rejected?supported("Use --test to select test names by glob.",[],[cli.evidence_id]):supported(withQuote("Native --test-name-pattern selects names by regular expression.",cli),[cli.evidence_id])};}
+  assert.match(stepPolicy(p),/Do not simply concatenate answers/);assert.match(x.cumulative_answer,/--grep/);if(rejected){assert.deepEqual(x.source_supported,[]);assert.match(x.cumulative_answer,/REJECTED_SOURCE_FINDING/);assert.deepEqual(x.rejected_source_refs,[cli.evidence_id]);}else assert.equal(x.source_supported[0].id,cli.evidence_id);
+  assert.deepEqual(x.observed_source_options.map(s=>s.options),rejected?[["--test-name-pattern"]]:[["--test-name-pattern"],["--test-name-pattern"]]);assert.deepEqual(x.prior_options_not_observed,["--grep"]);assert.equal(x.verified_option_source_excerpts[0].excerpt,guide.data.excerpt);
+  return {status:"COMPLETE",result:supported(withQuote("Use --test-name-pattern for name selection.",guide),rejected?[guide.evidence_id]:[guide.evidence_id,cli.evidence_id],rejected?[cli.evidence_id]:[])};
  },ids);
  const mid=await invoke(prompt,{previousProgress:previous});assert.equal(mid.status,discrepancy?"CONTINUE":"COMPLETE");
  const out=discrepancy?await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(mid.progress))}):mid;assert.equal(out.status,"COMPLETE");assert.equal(calls,discrepancy?2:1);
- assert.doesNotMatch(out.result.answer,/--grep/);assert.match(out.result.answer,/--test-name-pattern/);assert.deepEqual(out.result.evidence_refs,[guide.evidence_id,cli.evidence_id]);
+ assert.doesNotMatch(out.result.answer,/--grep/);assert.match(out.result.answer,/--test-name-pattern/);assert.deepEqual(out.result.evidence_refs,rejected?[guide.evidence_id]:[guide.evidence_id,cli.evidence_id]);assert.deepEqual(out.result.rejected_source_refs,rejected?[cli.evidence_id]:[]);
 });
