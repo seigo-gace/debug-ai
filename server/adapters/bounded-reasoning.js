@@ -7,7 +7,7 @@ const {
   readInferenceWeightIdentity,
   bindExpectedWeight,
   readLocalTokenBudget,
-  readGateErrorCode
+  readGateErrorCode,chatDispatchDigests
 }=require("./chat-model-gate.js");
 
 async function readJson(r,limit){
@@ -146,6 +146,9 @@ async function runBoundedReasoningCompletion({
   telemetry.reasoning_digest=phaseOne.reasoning?reasoningDigest(phaseOne.reasoning):null;
   telemetry.phases.push(Object.freeze({
     phase:1,
+    ...chatDispatchDigests(phaseOneBody,JSON.stringify(phaseOneBody)),
+    prompt_tokens:Number.isFinite(phaseOne.usage?.prompt_tokens)?phaseOne.usage.prompt_tokens:null,
+    completion_tokens:usageTokens(phaseOne.usage),total_tokens:Number.isFinite(phaseOne.usage?.total_tokens)?phaseOne.usage.total_tokens:null,
     elapsed_ms:phaseOneMs,
     finish_reason:phaseOne.finish_reason,
     reasoning_tokens:usageReasoning,
@@ -191,6 +194,9 @@ async function runBoundedReasoningCompletion({
   const phaseTwoMs=Math.max(0,Math.round(performance.now()-phaseTwoStarted));
   telemetry.phases.push(Object.freeze({
     phase:2,
+    ...chatDispatchDigests(phaseTwoBody,JSON.stringify(phaseTwoBody)),
+    prompt_tokens:Number.isFinite(envelope.usage?.prompt_tokens)?envelope.usage.prompt_tokens:null,
+    completion_tokens:usageAnswer,total_tokens:Number.isFinite(envelope.usage?.total_tokens)?envelope.usage.total_tokens:null,
     elapsed_ms:phaseTwoMs,
     finish_reason:choice.finish_reason,
     reasoning_tokens:0,

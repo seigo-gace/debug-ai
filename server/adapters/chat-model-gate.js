@@ -1,5 +1,7 @@
 "use strict";
 const {performance}=require("node:perf_hooks");
+const {createHash}=require("node:crypto");
+function chatDispatchDigests(body,serialized){const hash=v=>createHash("sha256").update(v).digest("hex");const messages=body.messages||[];return {request_body_sha256:hash(serialized),system_prompt_sha256:hash(messages[0]?.content||""),user_prompt_sha256:hash(messages.length===2&&messages[1]?.role==="user"?messages[1].content:JSON.stringify(messages.filter(m=>m.role==="user")))};}
 // Only previously verified AI Core Gate error identifiers are retained. Unknown or
 // untrusted response bodies stay redacted; this is reported provenance, not RCA.
 const KNOWN_CORE_GATE_ERROR_CODES=new Set([
@@ -197,19 +199,20 @@ async function executeChat({spec,model="qwen35",options,fetchImpl,apiKey,transpo
   const system=require("../roles.js").isPersonalModel(model)?require("../control/invocation-compiler.js").personalMasterSystem(CHAT_SYSTEM_PROMPTS[mode]):CHAT_SYSTEM_PROMPTS[mode];
   const body={model:spec.model_id,messages:[{role:"system",content:system},...options.messages],max_tokens:options.maxTokens,temperature:0.2,stream:typeof options.onDelta==="function",...((model==="qwen35"||require("../roles.js").isPersonalModel(model))?{chat_template_kwargs:{enable_thinking:options.thinkingOverride===true}}:{})};
   const expectedBinding=bindExpectedWeight(headers,options.expectedWeightBinding);
-  const response=await fetchImpl(spec.origin+"/v1/chat/completions",{...req,method:"POST",body:JSON.stringify(body)});
+  const serialized=JSON.stringify(body),dispatch=chatDispatchDigests(body,serialized);
+  const response=await fetchImpl(spec.origin+"/v1/chat/completions",{...req,method:"POST",body:serialized});
   if(!response?.ok||response.status!==200)fail(body.stream?"CHAT_STREAM_HTTP":"CHAT_GATE_HTTP",{status:response?.status??null,upstream_reported_code:await readGateErrorCode(response)});
   let weightIdentity=null,localBudget=null;
   if(response?.ok){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);localBudget=readLocalTokenBudget(response,body.max_tokens);}catch(e){await response.body?.cancel?.();throw e;}}
   if(body.stream){
     const result=await readStream(response,spec.model_id,options.onDelta);
     if(signal.aborted)fail("CHAT_CANCELLED");
-    return {...result,model_id:spec.model_id,...(weightIdentity?{weight_identity:weightIdentity}:{}),...(localBudget?{local_context_budget:localBudget}:{}),queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
+    return {...result,model_id:spec.model_id,telemetry:{...dispatch,prompt_tokens:null,completion_tokens:null,total_tokens:null},...(weightIdentity?{weight_identity:weightIdentity}:{}),...(localBudget?{local_context_budget:localBudget}:{}),queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
   }
   const result=await readJson(response,2*1024*1024);
   const choice=result.choices?.[0];
   if(result.model!==spec.model_id||result.choices?.length!==1||typeof choice?.message?.content!=="string"||!choice.message.content.trim()||choice.message.tool_calls?.length||!["stop","length"].includes(choice.finish_reason))fail("CHAT_GATE_RESPONSE_INVALID");
   if(signal.aborted)fail("CHAT_CANCELLED");
-  return {content:choice.message.content,model_id:result.model,...(weightIdentity?{weight_identity:weightIdentity}:{}),...(localBudget?{local_context_budget:localBudget}:{}),finish_reason:choice.finish_reason,queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
+  return {content:choice.message.content,model_id:result.model,telemetry:{...dispatch,...Object.fromEntries(["prompt_tokens","completion_tokens","total_tokens"].map(k=>[k,Number.isFinite(result.usage?.[k])&&result.usage[k]>=0?result.usage[k]:null]))},...(weightIdentity?{weight_identity:weightIdentity}:{}),...(localBudget?{local_context_budget:localBudget}:{}),finish_reason:choice.finish_reason,queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
 }
-module.exports={validateChat,executeChat,readStream,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode,readGateErrorCode,readGateErrorDiagnostics,reportedGateTokenBudget,validateReportedTokenBudget};
+module.exports={chatDispatchDigests,validateChat,executeChat,readStream,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode,readGateErrorCode,readGateErrorDiagnostics,reportedGateTokenBudget,validateReportedTokenBudget};

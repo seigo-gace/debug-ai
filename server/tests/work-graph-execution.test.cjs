@@ -391,6 +391,8 @@ test("graph job settlement distinguishes pending, unverified delivery and observ
  assert.equal(graphJobStatus({...base,general:true,verified:true,pending:true}),"BLOCKED");
  assert.equal(graphJobStatus({...base,planningCompletion:{complete:false}}),"BLOCKED");
  assert.equal(graphJobStatus({...base,planningCompletion:{complete:true}}),"DONE");
+ assert.equal(graphJobStatus({...base,requestedResultComplete:false}),"BLOCKED");
+ assert.equal(graphJobStatus({...base,requestedResultComplete:true}),"DONE");
 });
 
 test("semantic dependency gating preserves observed failure and leaves unrelated work eligible",async()=>{

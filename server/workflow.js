@@ -1820,7 +1820,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const final=general?{schema:"debugai.development-graph/v1",run_id:runId,input_digest:inputRecord.payload_digest,repository_revision:revision,evidence_gap:evidenceGap,state:verified?"CANDIDATE_TESTS_AND_REVIEW_OBSERVED":"DEVELOPMENT_GRAPH_INCOMPLETE",candidate,graph_results:result.graph_results,result_evidence:resultEvidence,acceptance_linkage:acceptanceCoverage,...(semanticAcceptance?{acceptance_review:semanticAcceptance}:{}),...(researchCorrectionHistory.length?{research_correction_history:researchCorrectionHistory}:{}),...(planningCorrectionHistory.length?{planning_correction_history:planningCorrectionHistory}:{}),...(reviewCorrectionHistory.length?{review_correction_history:reviewCorrectionHistory}:{}),mission_complete:false,patch_applied:false,pending_reconciliation:pending}: {...result,result_evidence:resultEvidence,pending_reconciliation:pending,...(!capability&&semanticAcceptance?{acceptance_review:semanticAcceptance,requested_result_complete:researchReviewed}:{}),...(researchCorrectionHistory.length?{research_correction_history:researchCorrectionHistory}:{}),...(planningCorrectionHistory.length?{planning_correction_history:planningCorrectionHistory}:{}),...(capability?{planning_capability:capability,planning_deliverable:deliverable,planning_completion:planningCompletion,mission_complete:planningCompletion.complete}:{})};
     const stage=await saveStage(runId,general?"development_graph_result":"read_only_research_result",final,WorkflowStepId.FINAL_ANALYSIS);
     runtimeEvidence?.write(runId,general?"development_graph_result":"read_only_research_result",stage.payload);
-    const jobStatus=graphJobStatus({pending,general,verified,planningCompletion});
+    const jobStatus=graphJobStatus({pending,general,verified,planningCompletion,requestedResultComplete:!general&&!capability&&semanticAcceptance?researchReviewed:null});
     await setCursor(runId,WorkflowStepId.FINAL_ANALYSIS,jobStatus==="BLOCKED"?StepPhase.BLOCKED:StepPhase.DONE,{stepResultRef:stage.path,jobStatus});
     return stage.payload;
   }
@@ -2339,12 +2339,13 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   function fieldRecoveryGraphKind(plan,input){
     if(plan?.graph_execution==="DEVELOPMENT_V1")return "DEVELOPMENT_GRAPH_INCOMPLETE";
     if(plan?.graph_execution==="READ_ONLY_V1"&&supportsPlanningGraph(plan.candidate)&&planningCapability(input.raw_request))return "PLANNING_DELIVERABLE_UNVERIFIED";
+    if(plan?.graph_execution==="READ_ONLY_V1"&&Array.isArray(plan.candidate?.model_selection?.acceptance_catalog))return "READ_ONLY_DELIVERABLE_UNVERIFIED";
     return null;
   }
   function fieldRecoveryResultMatches(result,kind){
     if(!result||result.pending_reconciliation!==false||result.patch_applied!==false||!Array.isArray(result.graph_results)||result.graph_results.some(r=>r.status==="DISPATCHED"))return false;
     if(kind==="DEVELOPMENT_GRAPH_INCOMPLETE")return result.state==="DEVELOPMENT_GRAPH_INCOMPLETE";
-    return kind==="PLANNING_DELIVERABLE_UNVERIFIED"&&result.state==="READ_ONLY_GRAPH_RESULT"&&result.mission_complete===false&&result.planning_completion?.complete===false;
+    return result.state==="READ_ONLY_GRAPH_RESULT"&&result.mission_complete===false&&(kind==="PLANNING_DELIVERABLE_UNVERIFIED"&&result.planning_completion?.complete===false||kind==="READ_ONLY_DELIVERABLE_UNVERIFIED"&&result.requested_result_complete===false);
   }
   async function admitFieldDirective(runId,directive,source){
     if(source!=="PERSONAL_LOOPBACK"||!authority?.durableEnabled?.()||aiCore.active_role_profile!=="PERSONAL_DEVELOPMENT")
@@ -2415,7 +2416,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       if(!authority?.durableEnabled?.())throw new Error("BLOCKED_RECOVERY_DURABLE_REQUIRED");
       const loaded=authority.loadDurable(runId),cursor=loaded.manifest.workflow_cursor;
       if(loaded.manifest.cancellation!==null||loaded.state.job_status==="CANCELLED")throw new Error("RUN_CANCELLED");
-      if(["DEVELOPMENT_GRAPH_INCOMPLETE","PLANNING_DELIVERABLE_UNVERIFIED"].includes(recovery.failure_code)){
+      if(["DEVELOPMENT_GRAPH_INCOMPLETE","PLANNING_DELIVERABLE_UNVERIFIED","READ_ONLY_DELIVERABLE_UNVERIFIED"].includes(recovery.failure_code)){
         const refs=loaded.manifest.workflow_input_refs||{},result=loadStageRef(runId,recovery.failure_code==="DEVELOPMENT_GRAPH_INCOMPLETE"?"development_graph_result":"read_only_research_result");
         if(loaded.state.job_status!=="BLOCKED"||cursor.step_id!==WorkflowStepId.FINAL_ANALYSIS||cursor.step_phase!==StepPhase.BLOCKED||
           cursor.step_result_ref!==result?.path||activeRuns.has(runId)||recovery.expected_step!==cursor.step_id||recovery.expected_generation!==loaded.state.generation||

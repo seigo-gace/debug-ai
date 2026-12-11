@@ -222,8 +222,8 @@ async function prepareGraphCandidate({generate,prepare,observeRejected,maxCorrec
 // Operational settlement is not mission acceptance. An observed read-only
 // result may be delivered honestly even if evidence is insufficient, but a
 // development or planning deliverable must not settle as DONE while unverified.
-function graphJobStatus({pending,general,verified,planningCompletion}){
- if(pending||general&&verified!==true||planningCompletion!=null&&planningCompletion.complete!==true)return "BLOCKED";
+function graphJobStatus({pending,general,verified,planningCompletion,requestedResultComplete=null}){
+ if(pending||general&&verified!==true||planningCompletion!=null&&planningCompletion.complete!==true||requestedResultComplete===false)return "BLOCKED";
  return "DONE";
 }
 const {stableStringify}=require("../../orchestrator/durable-contracts.js");

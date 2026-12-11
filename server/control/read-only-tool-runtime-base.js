@@ -473,6 +473,7 @@ function createReadOnlyToolRuntime({repo,repoPolicy=new RepoPolicy(),tgserver=nu
     else if(tool==="authority.github.read"){if(blockedReadPath(args.path))throw new Error("PUBLIC_GITHUB_PROTECTED_PATH");data=await readPublicGitHubSource(args,{fetchImpl:publicGitHubFetch});}
     const result=makeToolResult(tool,data,{searchCoverage});assertToolResultIntegrity(result);if(evidenceContext)addEvidenceToContext(evidenceContext,[result]);return result;
   }
-  return {repo:root,availableTools:[...AVAILABLE_TOOLS],createEvidenceContext,addEvidenceToContext,execute};
+  const availableTools=AVAILABLE_TOOLS.filter(tool=>tool==="knowledge.search"?typeof tgserver?.search==="function":tool==="authority.search"?typeof evidenceSearch?.search==="function":tool==="authority.github.read"?typeof publicGitHubFetch==="function":true);
+  return {repo:root,availableTools,createEvidenceContext,addEvidenceToContext,execute};
 }
 module.exports={AVAILABLE_TOOLS,stableStringify,normalizeRel,blockedReadPath,resolveSafeFile,readText,walkFiles,planningSourceLocators,searchSource,localDependencyMap,testInventory,observedStackLocations,initialInvestigationEvidence,languageIdFor,repoRelativeLocation,sanitizeSymbols,symbolLookup,toolResultHash,makeToolResult,assertToolResultIntegrity,normalizeRegisteredEvidence,evidenceProjection,evidenceViewCandidates,addEvidenceToContext,createEvidenceContext,createReadOnlyToolRuntime};

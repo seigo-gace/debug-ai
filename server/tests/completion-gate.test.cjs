@@ -72,6 +72,8 @@ test("explicit acceptance requires independent comparison bound to actual requir
  for(const claims of [[{...review.claims[0],statement:"Generic PASS"}],[{...review.claims[0],evidence_refs:["request","check"]}],[{...review.claims[0],evidence_refs:[...availableEvidenceIds,"unknown"]}],[...review.claims,{type:"UNKNOWN",statement:"Unresolved behavior"}]])assert.equal(evaluateAcceptanceReview({...input,review:{...review,claims}}).complete,false);
  const plan={model_selection:{acceptance_catalog:requirements,work_graph:[{task_id:"review",kind:"review",acceptance_ids:["export"]}]}},row={task_id:"review",status:"RESULT",result:review,acceptance_review:evaluateAcceptanceReview(input)};
  assert.equal(developmentAcceptanceReviewCoverage(plan,[row]).complete,true);
+ assert.equal(developmentAcceptanceReviewCoverage(plan,[{...row,evidence_refs:availableEvidenceIds}]).complete,true);
+ assert.equal(developmentAcceptanceReviewCoverage(plan,[{...row,evidence_refs:["request","candidate"]}]).complete,false);
  assert.equal(developmentAcceptanceReviewCoverage(plan,[{...row,acceptance_review:null}]).complete,false);
  for(const type of ["UNKNOWN","HYPOTHESIS","REJECTED"]){const contradictory={...row,result:{...review,claims:[...review.claims,{type,statement:"ACCEPTANCE export: unresolved original requirement"}]}};assert.equal(developmentAcceptanceReviewCoverage(plan,[contradictory]).complete,false);}
 });

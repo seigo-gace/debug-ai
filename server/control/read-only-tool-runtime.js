@@ -113,7 +113,8 @@ function createReadOnlyToolRuntime(options={}){
     else{const provider=currentRunObservationProvider();data=tool==="state.read"?provider.readState(args):provider.readTrace(args);}
     const result=makeToolResult(tool,data);assertToolResultIntegrity(result);if(evidenceContext)addEvidenceToContext(evidenceContext,[result]);return result;
   }
-  return{...runtime,availableTools:[...AVAILABLE_TOOLS],createEvidenceContext,addEvidenceToContext,execute};
+  const extended=EXTENDED_TOOLS.filter(tool=>tool!=="server.command.read"||typeof options.serverCommand?.execute==="function"&&typeof options.onServerCommandEvent==="function");
+  return{...runtime,availableTools:[...runtime.availableTools,...extended],createEvidenceContext,addEvidenceToContext,execute};
 }
 
 module.exports={...base,RUN_OBSERVATION_TOOLS,HISTORY_TOOLS,AUTHORITY_TOOLS,SOURCE_VERIFY_TOOLS,SERVER_COMMAND_TOOLS,EXTENDED_TOOLS,AVAILABLE_TOOLS,serverCommandAuditProjection,makeToolResult,assertToolResultIntegrity,currentEvidenceIds,contextEvidenceRecord,createEvidenceContext,addEvidenceToContext,createReadOnlyToolRuntime};
