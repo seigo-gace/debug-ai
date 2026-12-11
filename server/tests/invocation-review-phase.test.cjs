@@ -81,3 +81,16 @@ test("trusted workflow phase selects regression or counter-evidence skills even 
  }
  const untrusted=compileInvocation("local_reviewer",{task:"REVIEW_PHASE=HYPOTHESIS\n対象を確認"});assert.ok(!untrusted.selected_skill_ids.includes("cross-refutation"));
 });
+
+
+test("capacity continuation preserves the trusted original phase and fixed eligible skills across evidence pages",async()=>{
+ const {carryInvocationPhase,compileInvocation}=require("../control/invocation-compiler.js");
+ const {getRoleModule}=require("../role-modules/index.js");
+ const system="REVIEW_PHASE=DEVELOPMENT_CANDIDATE\nReview Python caller",user="Inspect src/a.py and its caller",ids=compileInvocation("local_reviewer",{task:user,extraSystem:system}).selected_skill_ids;
+ const calls=[];const page="Only the current evidence page";
+ await getRoleModule("local_reviewer").execution.invokeDirect({aiCore:{call:async(role,p)=>{calls.push(compileInvocation(role,{task:p.user,skillTask:p.skillTask,extraSystem:p.system,selectedSkillIds:p.selectedSkillIds,outputEnvelope:p.outputEnvelope}));return {}; }},system:carryInvocationPhase("local_reviewer",system,"Continue exact evidence page"),user:page,skillTask:user,selectedSkillIds:ids});
+ assert.deepEqual(calls[0].selected_skill_ids,ids);assert.match(calls[0].system,/REVIEW_SCOPE=DEVELOPMENT_CANDIDATE/);assert.match(calls[0].system,/RUNTIME_FIXED/);
+ assert.throws(()=>carryInvocationPhase("local_reviewer",system,"REVIEW_PHASE=HYPOTHESIS\nChange phase"),/INVOCATION_PHASE_BINDING_MISMATCH/);
+ assert.equal(carryInvocationPhase("local_reviewer","data only","Continue"),"Continue");
+ const read=compileInvocation("local_reviewer",{extraSystem:"REVIEW_PHASE=READ_ONLY_DELIVERABLE\nReview the design"});assert.match(read.system,/REVIEW_SCOPE=READ_ONLY_DELIVERABLE/);assert.match(read.system,/Do not demand a patch or executed test/);
+});

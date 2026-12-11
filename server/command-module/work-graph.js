@@ -36,6 +36,31 @@ function workGraphSchema(roleIds){
   const str={type:"string"},strings={type:"array",items:str};
   return {type:"array",items:{type:"object",properties:{task_id:str,kind:{type:"string",enum:[...KINDS]},role:{type:"string",enum:[...roleIds,"tool"]},depends_on:strings,paths:strings,deliverable:str,verification:str,acceptance_ids:strings},required:[...FIELDS],additionalProperties:false}};
 }
+// Model-selected requirement IDs refer to exact original request excerpts.
+// Structural coverage is not proof that the semantic decomposition is complete.
+function validateAcceptanceCatalog(catalog,graph,instruction,disposition){
+  const field="model_selection.acceptance_catalog";
+  if(!Array.isArray(catalog)||typeof instruction!=="string")fail("PERSONAL_WORK_GRAPH_ACCEPTANCE_CATALOG_INVALID",field,"catalog_or_request_invalid");
+  const byId=new Map();
+  for(const row of catalog){
+    if(!row||typeof row!=="object"||Array.isArray(row)||Object.keys(row).sort().join("|")!=="acceptance_id|requirement|verification"||!id(row.acceptance_id)||byId.has(row.acceptance_id)||!nonempty(row.requirement)||!instruction.includes(row.requirement)||!nonempty(row.verification))
+      fail("PERSONAL_WORK_GRAPH_ACCEPTANCE_CATALOG_INVALID",field,"invalid_or_unbound_requirement");
+    byId.set(row.acceptance_id,row);
+  }
+  if(disposition!=="PLAN")return catalog;
+  if(!catalog.length)fail("PERSONAL_WORK_GRAPH_ACCEPTANCE_CATALOG_INVALID",field,"nonempty_catalog_required");
+  const assigned=new Set(graph.flatMap(t=>t.acceptance_ids));
+  if([...assigned].some(id=>!byId.has(id)))fail("PERSONAL_WORK_GRAPH_ACCEPTANCE_CATALOG_INVALID",field,"unknown_acceptance_id");
+  if(catalog.some(row=>!assigned.has(row.acceptance_id)))fail("PERSONAL_WORK_GRAPH_ACCEPTANCE_CATALOG_INVALID",field,"unassigned_requirement");
+  return catalog;
+}
+function acceptanceCatalogSchema(){
+  const str={type:"string"};return {type:"array",items:{type:"object",properties:{acceptance_id:str,requirement:str,verification:str},required:["acceptance_id","requirement","verification"],additionalProperties:false}};
+}
+function assignedAcceptanceRequirements(candidate,task){
+  const catalog=candidate?.model_selection?.acceptance_catalog;
+  return Array.isArray(catalog)?catalog.filter(row=>task.acceptance_ids.includes(row.acceptance_id)):null;
+}
 // Historical plans did not have a graph. Keep their replay contract unchanged.
 function permitsReadOnlyResearch(decision){
   const graph=decision?.model_selection?.work_graph;
@@ -256,4 +281,4 @@ function buildPlanningSelectionCandidate(selection,instruction){
   validateWorkGraph(workGraph,roles,executionDisposition);
   return {disposition:executionDisposition,expected_decision:planned?"Produce the requested "+capability+" using the read-only workflow."+pendingPolicy:"Unresolved prerequisite: "+unknowns.join("; "),action_plan:workGraph.map(t=>t.deliverable),model_selection:{roles,policy:"Model-selected read-only research; existing deterministic graph; independent review.",work_graph:workGraph},tool_selection:"Existing admitted read-only tools for selected research.",correction:"No source mutation, test execution, or application of future work.",verification:"Independent evidence-based evaluation against the complete original request."+pendingPolicy,completion_criteria:task,evidence_refs:[],unknowns:planned?[]:[...unknowns]};
 }
-module.exports={developmentAcceptanceCoverage,supportsDevelopmentPlanning,developmentPlanningReviewTarget,developmentPlanningReady,consultationResearchGraph,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,extractPlanningTaskPaths,mergePlanningResearchByScope,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};
+module.exports={validateAcceptanceCatalog,acceptanceCatalogSchema,assignedAcceptanceRequirements,developmentAcceptanceCoverage,supportsDevelopmentPlanning,developmentPlanningReviewTarget,developmentPlanningReady,consultationResearchGraph,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,extractPlanningTaskPaths,mergePlanningResearchByScope,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};

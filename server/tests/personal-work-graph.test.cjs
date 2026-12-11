@@ -155,3 +155,19 @@ test("new planning graph reuses exactly identical evidence requests and remaps e
  assert.deepEqual(g[4].depends_on,["research_0","research_2","research_3","research_4"]);
  assert.equal(g[4].deliverable,"All requirements remain");
 });
+
+
+test("the original request acceptance catalog rejects unknown or omitted work IDs and retains verbatim requirement excerpts",()=>{
+ const {validateAcceptanceCatalog,assignedAcceptanceRequirements}=require("../command-module/work-graph.js");const {validateCandidate,personalPlanResponseFormat}=require("../command-module/index.js");
+ const instruction="Inspect the API. Preserve compatibility. Do not apply changes.";
+ const g=[{...graph[0],acceptance_ids:["API","COMPAT"]},{...graph[4],depends_on:["read"],acceptance_ids:["API","COMPAT","NO_APPLY"]}];
+ const catalog=[{acceptance_id:"API",requirement:"Inspect the API.",verification:"Read original implementation"},{acceptance_id:"COMPAT",requirement:"Preserve compatibility.",verification:"Compare interface"},{acceptance_id:"NO_APPLY",requirement:"Do not apply changes.",verification:"No mutation"}];
+ assert.deepEqual(validateAcceptanceCatalog(catalog,g,instruction,"PLAN"),catalog);
+ assert.throws(()=>validateAcceptanceCatalog(catalog.slice(0,2),g,instruction,"PLAN"),e=>e.validation_type==="unknown_acceptance_id");
+ assert.throws(()=>validateAcceptanceCatalog([...catalog,{acceptance_id:"EXTRA",requirement:"Inspect the API.",verification:"extra"}],g,instruction,"PLAN"),e=>e.validation_type==="unassigned_requirement");
+ assert.throws(()=>validateAcceptanceCatalog([{...catalog[0],requirement:"invented requirement"},...catalog.slice(1)],g,instruction,"PLAN"),e=>e.validation_type==="invalid_or_unbound_requirement");
+ const plan={disposition:"PLAN",expected_decision:"inspect",action_plan:["inspect","review"],model_selection:{roles:["code_scout","local_reviewer"],policy:"read only",work_graph:g,acceptance_catalog:catalog},tool_selection:"read",correction:"none",verification:"review",completion_criteria:instruction,evidence_refs:[],unknowns:[]};
+ assert.deepEqual(validateCandidate(JSON.stringify(plan),{evidence:[],instruction},{personal:true}),plan);
+ assert.deepEqual(assignedAcceptanceRequirements(plan,g[0]),catalog.slice(0,2));
+ assert.ok(personalPlanResponseFormat().schema.properties.model_selection.required.includes("acceptance_catalog"));
+});

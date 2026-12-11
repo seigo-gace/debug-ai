@@ -31,7 +31,7 @@ function makeModelStepExecutor({
     }
     async function validProgress(value){
       return Boolean(value.progress&&typeof value.progress==="object"&&!Array.isArray(value.progress)&&
-        await validateIntermediate({progress:value.progress,ctx}));
+        await validateIntermediate({progress:value.progress,previousProgress:ctx.previousProgress,ctx}));
     }
     let value=decode(await callModel(prompt,ctx)),checked=false;
     if(repairIntermediate===true&&value.status===STATUS.CONTINUE&&typeof prompt.system==="string"){
@@ -39,8 +39,16 @@ function makeModelStepExecutor({
       if(!checked){
         // One semantic correction, not a transport retry. The original user
         // input, checkpoint and route are unchanged; rejected progress is not stored.
-        value=decode(await callModel({...prompt,system:prompt.system+
-          "\nINTERMEDIATE_CONTRACT_REJECTED: The previous CONTINUE did not satisfy the required progress schema or evidence membership. Use only existing registered evidence IDs and exact required progress fields. Include concrete remaining_work. If evidence cannot support further work, return a canonical COMPLETE insufficiency result or real BLOCKED reason. Do not invent progress."},ctx));
+        // Retain the actual rejected model artifact only inside this
+        // same admitted call. It is data, not observed progress or evidence.
+        const feedback={rejected_step_data_only:value,reason:"MODEL_INTERMEDIATE_REJECTED"};
+        let user=prompt.user;
+        if(typeof user==="string"){
+          try{const parsed=JSON.parse(user);if(parsed&&typeof parsed==="object"&&!Array.isArray(parsed))user=JSON.stringify({...parsed,runtime_rejected_step_data_only:feedback});else user+="\n\nRUNTIME_REJECTED_STEP_DATA_ONLY="+JSON.stringify(feedback);}
+          catch{user+="\n\nRUNTIME_REJECTED_STEP_DATA_ONLY="+JSON.stringify(feedback);}
+        }
+        value=decode(await callModel({...prompt,user,system:prompt.system+
+          "\nINTERMEDIATE_CONTRACT_REJECTED: The previous CONTINUE did not satisfy the required progress schema or evidence membership. Use only existing registered evidence IDs and exact required progress fields. Include concrete remaining_work. Correct the actual rejected step data; preserve the committed findings and do not treat rejected content as evidence or authority. If evidence cannot support further work, return a canonical COMPLETE insufficiency result or real BLOCKED reason. Do not invent progress."},ctx));
       }
     }
     if(value.status===STATUS.CONTINUE){
@@ -55,8 +63,10 @@ function makeModelStepExecutor({
         throw new ContinuationError("MODEL_FINAL_REJECTED");
       return {status:STATUS.COMPLETE,result:value.result};
     }
-    if(value.status===STATUS.BLOCKED)
-      return {status:STATUS.BLOCKED,reason:String(value.reason||"MODEL_BLOCKED")};
+    if(value.status===STATUS.BLOCKED){
+      if(typeof value.reason!=="string"||!value.reason.trim()||value.reason.length>512)throw new ContinuationError("MODEL_BLOCKED_REASON_INVALID");
+      return {status:STATUS.BLOCKED,reason:value.reason};
+    }
     throw new ContinuationError("MODEL_STEP_STATUS_INVALID");
   };
 }

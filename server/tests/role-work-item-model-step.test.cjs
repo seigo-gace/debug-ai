@@ -273,3 +273,13 @@ test("causal diagnosis intermediate rejection gets one contract-specific correct
  const transport=makeModelStepExecutor({buildPrompt:async()=>prompt,repairIntermediate:true,callModel:async()=>{n++;throw Object.assign(Error("upstream"),{code:"COMMAND_GATE_INFERENCE_HTTP"});},validateIntermediate:async()=>false,validateFinal:async()=>false});
  await assert.rejects(transport(ctx),{code:"COMMAND_GATE_INFERENCE_HTTP"});assert.equal(n,1);
 });
+
+
+test("bounded intermediate correction uses the actual rejected step and committed prior work, never retries an unknown effect",async()=>{
+ const prior={evidence_refs:["E1"],remaining_work:"second item"},rejected={status:"CONTINUE",progress:{evidence_refs:["invented"],remaining_work:"second item"}},fixed={status:"CONTINUE",progress:{evidence_refs:["E1","E2"],remaining_work:"final review"}};
+ const calls=[],ctx={previousProgress:prior,step:2};
+ const exec=makeModelStepExecutor({buildPrompt:async()=>({system:"same role contract",user:JSON.stringify({task:"original",previous_progress:prior})}),callModel:async(p,c)=>{calls.push(p);assert.strictEqual(c,ctx);return calls.length===1?rejected:fixed;},validateIntermediate:async({progress,previousProgress})=>{assert.deepEqual(previousProgress,prior);return progress.evidence_refs.every(x=>["E1","E2"].includes(x));},validateFinal:async()=>true,repairIntermediate:true});
+ assert.deepEqual(await exec(ctx),fixed);assert.equal(calls.length,2);const u=JSON.parse(calls[1].user);assert.equal(u.task,"original");assert.deepEqual(u.previous_progress,prior);assert.deepEqual(u.runtime_rejected_step_data_only.rejected_step_data_only,rejected);
+ let attempts=0;const unknown=makeModelStepExecutor({buildPrompt:async()=>({system:"same",user:"same"}),callModel:async()=>{attempts++;throw Object.assign(Error("unknown"),{outcome_unknown:true});},validateIntermediate:async()=>true,validateFinal:async()=>true,repairIntermediate:true});await assert.rejects(unknown(ctx),/unknown/);assert.equal(attempts,1);
+ for(const reason of [null,{}, "", "x".repeat(513)]){const blocked=makeModelStepExecutor({buildPrompt:async()=>({}),callModel:async()=>({status:"BLOCKED",reason}),validateIntermediate:async()=>true,validateFinal:async()=>true});await assert.rejects(blocked(ctx),{code:"MODEL_BLOCKED_REASON_INVALID"});}
+});

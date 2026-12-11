@@ -268,7 +268,7 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
     }
     return {previous,predecessorRole,release};
   }
-  async function execute(role,{system="",user="",maxTokens=1024,responseFormat="json_object",temperature=0,topP=null,topK=null,selectedSkillIds=null,timeoutMsOverride=null,deadlineAt=null,toolBudgetFinalRound=null,signal=null,outputEnvelope=null,thinkingOverride=null,expectedWeightBinding=null}={},runtimeMeta={}){
+  async function execute(role,{system="",user="",maxTokens=1024,responseFormat="json_object",temperature=0,topP=null,topK=null,selectedSkillIds=null,skillTask=null,timeoutMsOverride=null,deadlineAt=null,toolBudgetFinalRound=null,signal=null,outputEnvelope=null,thinkingOverride=null,expectedWeightBinding=null}={},runtimeMeta={}){
     const roleStartedAt=Date.now(),prepareStartedAt=Date.now();
     if(signal?.aborted)throw new AiCoreError("AI_CORE_ABORTED","DebugAI role invocation cancelled before dispatch",{role,timeout_class:TIMEOUT_CLASS.EXTERNAL_ABORT,attempts:0});
     const original=ROLES[role];if(!original)throw new AiCoreError("ROLE_INVALID",`Unknown DebugAI role: ${role}`);
@@ -280,7 +280,7 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
     const effectiveMaxTokens=tokenBudget.effective_max_tokens;
     let effectiveTimeoutMs=resolveEffectiveTimeoutMs(role,timeoutMs,{timeoutMsOverride,deadlineAt,now:Date.now()});
     const preparedSystem=typeof runtimeMeta.preparedSystem==="string"&&runtimeMeta.preparedSystem?runtimeMeta.preparedSystem:null;
-    const invocation=preparedSystem?null:compileInvocation(role,{task:user,extraSystem:system,selectedSkillIds,outputEnvelope});
+    const invocation=preparedSystem?null:compileInvocation(role,{task:user,skillTask,extraSystem:system,selectedSkillIds,outputEnvelope});
     const effectiveSystem=preparedSystem||invocation.system;
     const compiledPrefixHash=prefixHash(effectiveSystem);
     const wireUser=runtimeControlWireUser(user,toolBudgetFinalRound);
@@ -574,7 +574,7 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
       executeCandidate:async(id,opts,meta)=>{
         const budget=resolveEffectiveMaxTokens(id,opts.maxTokens??1024,{runtimeContextTokens:spec.runtime_context_tokens,requireRuntimeContextQualification:true,...(personalDevelopment?{physicalModelSpec:spec}:{})});
         if((opts.responseFormat!==undefined&&opts.responseFormat!=="json_object")||(opts.temperature!==undefined&&opts.temperature!==0)||opts.topP!=null||opts.topK!=null||(opts.thinkingOverride!==undefined&&typeof opts.thinkingOverride!=="boolean"))throw new AiCoreError("ROLE_MODEL_OPTIONS_NOT_QUALIFIED","Candidate Gate does not support requested role options");
-        const invocation=compileInvocation(id,{task:opts.user??"",extraSystem:(opts.system??"")+(personalDevelopment&&id==="patch_engineer"&&opts.outputEnvelope==null?"\nIf no grounded candidate can be produced, report patch_status INSUFFICIENT_EVIDENCE or BLOCKED and a specific reason instead of inventing operations. These are not candidate success.":""),selectedSkillIds:opts.selectedSkillIds??null,outputEnvelope:opts.outputEnvelope??null,scoutPageFinal:personalDevelopment&&id==="code_scout"&&opts.scoutPageFinal===true,personalDevelopment});
+        const invocation=compileInvocation(id,{task:opts.user??"",skillTask:opts.skillTask??null,extraSystem:(opts.system??"")+(personalDevelopment&&id==="patch_engineer"&&opts.outputEnvelope==null?"\nIf no grounded candidate can be produced, report patch_status INSUFFICIENT_EVIDENCE or BLOCKED and a specific reason instead of inventing operations. These are not candidate success.":""),selectedSkillIds:opts.selectedSkillIds??null,outputEnvelope:opts.outputEnvelope??null,scoutPageFinal:personalDevelopment&&id==="code_scout"&&opts.scoutPageFinal===true,personalDevelopment});
         const maxTokens=Math.min(budget.effective_max_tokens,spec.max_output_tokens);
         const now=Date.now(),roleTimeoutMs=resolveEffectiveTimeoutMs(id,timeoutMs,{...opts,now});
         const deadlineAt=now+roleTimeoutMs;
