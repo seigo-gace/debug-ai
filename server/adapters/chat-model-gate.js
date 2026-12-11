@@ -215,4 +215,10 @@ async function executeChat({spec,model="qwen35",options,fetchImpl,apiKey,transpo
   if(signal.aborted)fail("CHAT_CANCELLED");
   return {content:choice.message.content,model_id:result.model,telemetry:{...dispatch,...Object.fromEntries(["prompt_tokens","completion_tokens","total_tokens"].map(k=>[k,Number.isFinite(result.usage?.[k])&&result.usage[k]>=0?result.usage[k]:null]))},...(weightIdentity?{weight_identity:weightIdentity}:{}),...(localBudget?{local_context_budget:localBudget}:{}),finish_reason:choice.finish_reason,queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
 }
-module.exports={chatDispatchDigests,validateChat,executeChat,readStream,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode,readGateErrorCode,readGateErrorDiagnostics,reportedGateTokenBudget,validateReportedTokenBudget};
+function validatedDispatchPhaseReceipts(value){
+  if(!Array.isArray(value)||value.length<1||value.length>2)return null;
+  const hashes=["request_body_sha256","system_prompt_sha256","user_prompt_sha256"],tokens=["prompt_tokens","completion_tokens","total_tokens"];
+  if(value.some((row,i)=>!row||row.phase!==i+1||hashes.some(k=>typeof row[k]!=="string"||! /^[a-f0-9]{64}$/.test(row[k]))||tokens.some(k=>row[k]!=null&&(!Number.isSafeInteger(row[k])||row[k]<0))))return null;
+  return value.map(row=>({phase:row.phase,...Object.fromEntries(hashes.map(k=>[k,row[k]])),...Object.fromEntries(tokens.map(k=>[k,row[k]??null]))}));
+}
+module.exports={validatedDispatchPhaseReceipts,chatDispatchDigests,validateChat,executeChat,readStream,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode,readGateErrorCode,readGateErrorDiagnostics,reportedGateTokenBudget,validateReportedTokenBudget};

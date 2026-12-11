@@ -40,4 +40,9 @@ function assertToolRiskRegistry(){
   return true;
 }
 
-module.exports={TOOL_RISK,TOOL_RULES,classifyTool,assertToolAdmission,assertToolRiskRegistry};
+// The same deterministic predicate is used for selection and actual execution.
+function skillToolAdmitted(roleContract,skill,tool){
+  if(!roleContract||!skill||!skill.allowed_roles.includes(roleContract.role_id)||!skill.allowed_tools.includes(tool))return false;
+  try{assertToolAdmission({roleContract,tool,riskCeiling:skill.tool_risk_ceiling,humanApproved:false});return true;}catch{return false;}
+}
+module.exports={TOOL_RISK,TOOL_RULES,classifyTool,assertToolAdmission,assertToolRiskRegistry,skillToolAdmitted};

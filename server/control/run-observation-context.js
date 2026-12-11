@@ -84,6 +84,8 @@ function observeAiCalls({aiCore,runId,runtimeEvidence,onEvent=null}={}){
             if(observed.role_contract_version===c.version)payload.role_contract_version=c.version;
             if(observed.guardrail_profile===c.guardrail_profile)payload.guardrail_profile=c.guardrail_profile;
             if(observed.output_schema===c.output_schema)payload.output_schema=c.output_schema;
+            if(typeof observed.invocation_phase==="string"&&/^(?:CANDIDATE|REVIEW)_PHASE=[A-Z_]+$/.test(observed.invocation_phase))payload.invocation_phase=observed.invocation_phase;
+            const phases=require("../adapters/chat-model-gate.js").validatedDispatchPhaseReceipts(event.telemetry?.dispatch_phase_receipts);if(phases)payload.dispatch_phase_receipts=phases;
             if(Array.isArray(observed.admitted_tool_ids)&&observed.admitted_tool_ids.every(id=>c.allowed_tools.includes(id)))payload.admitted_tool_ids=[...observed.admitted_tool_ids];
             for(const field of ["request_body_sha256","system_prompt_sha256","user_prompt_sha256"]){const v=event.telemetry?.[field];if(typeof v==="string"&&/^[a-f0-9]{64}$/.test(v))payload[field]=v;}
           }

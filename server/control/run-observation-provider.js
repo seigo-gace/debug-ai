@@ -96,7 +96,7 @@ function projectGraphState({runId,manifest,authority}){
     const receipt=receipts.get(t.task_id),waiting=t.depends_on.filter(id=>receipts.get(id)?.status!=="RESULT");
     const qualificationWaiting=(!receipt||receipt.status==="DEPENDENCY_PENDING")?blockers(t,observed):[];
     return {task_id:t.task_id,kind:t.kind,role:t.role,acceptance_ids:Array.isArray(t.acceptance_ids)?[...t.acceptance_ids]:[],depends_on:[...t.depends_on],waiting_for:waiting,...(qualificationWaiting.length?{qualification_waiting_for:qualificationWaiting}:{}),
-      status:receipt?.status??(waiting.length||qualificationWaiting.length?"DEPENDENCY_PENDING":"READY"),...(receipt?.status==="FAILED"&&typeof receipt.code==="string"&&/^[A-Z][A-Z0-9_]{0,79}$/.test(receipt.code)?{failure_code:receipt.code}:{})};
+      ...(Array.isArray(t.paths)?{paths:[...t.paths]}:{}),...(typeof t.deliverable==="string"?{deliverable:t.deliverable}:{}),...(typeof t.verification==="string"?{verification:t.verification}:{}),status:receipt?.status??(waiting.length||qualificationWaiting.length?"DEPENDENCY_PENDING":"READY"),...(receipt?.status==="FAILED"&&typeof receipt.code==="string"&&/^[A-Z][A-Z0-9_]{0,79}$/.test(receipt.code)?{failure_code:receipt.code}:{})};
   });
   // Acceptance IDs come from the admitted plan. Link them to actual work
   // observations but do not infer semantic acceptance from receipt count.
@@ -110,7 +110,10 @@ function projectGraphState({runId,manifest,authority}){
       return t.status==="FAILED"||(t.kind==="review"&&value?.verdict==="FAIL")||(t.kind==="verification"&&value?.verification?.status==="FINAL_INVALID");
     }).map(t=>t.task_id);
     const pending=assigned.filter(t=>t.status!=="RESULT").map(t=>t.task_id);
-    const met=acceptanceIds.length===1&&id==="original_request"&&final?.mission_complete===true&&final?.planning_completion?.complete===true&&final?.patch_applied===false&&!failed.length&&!pending.length;
+    const planningMet=acceptanceIds.length===1&&id==="original_request"&&final?.mission_complete===true&&final?.planning_completion?.complete===true&&final?.patch_applied===false;
+    const proof=final&&catalog!==null?require("./completion-gate.js").developmentAcceptanceReviewCoverage(plan.candidate,final.graph_results):null;
+    const reviewed=proof?.complete===true&&final?.acceptance_review?.complete===true&&proof.covered.includes(id)&&final.acceptance_review.covered?.includes(id)&&final.pending_reconciliation===false;
+    const met=(planningMet||reviewed)&&!failed.length&&!pending.length;
     const requirement=catalog?.find(row=>row.acceptance_id===id);
     return {acceptance_id:id,...(requirement?{requirement:requirement.requirement,verification:requirement.verification}:{}),task_ids:assigned.map(t=>t.task_id),failed_task_ids:failed,pending_task_ids:pending,status:met?"MET":failed.length?"UNMET":"UNKNOWN"};
   });
