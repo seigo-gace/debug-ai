@@ -122,13 +122,13 @@ function evaluateAcceptanceReview({requirements,review,anchorIds,availableEviden
     return ["FACT","INFERENCE"].includes(c?.type)&&typeof c.statement==="string"&&c.statement.startsWith(prefix)&&c.statement.slice(prefix.length).trim().length>0&&Array.isArray(c.evidence_refs)&&anchors.length>=2&&anchors.every(ref=>available.has(ref)&&c.evidence_refs.includes(ref))&&c.evidence_refs.every(ref=>available.has(ref));
   }));
   const missing=ids.filter(id=>!covered.includes(id));
-  return {complete:ids.length>0&&missing.length===0&&review?.verdict==="PASS"&&review?.decision==="DONE"&&!claims.some(c=>c.type==="UNKNOWN"),covered,missing,anchor_ids:anchors};
+  return {complete:ids.length>0&&new Set(ids).size===ids.length&&ids.every(id=>typeof id==="string"&&id.trim().length>0)&&missing.length===0&&review?.verdict==="PASS"&&review?.decision==="DONE"&&!claims.some(c=>c.type==="UNKNOWN"),covered,missing,anchor_ids:anchors};
 }
 function developmentAcceptanceReviewCoverage(plan,rows){
   const catalog=plan?.model_selection?.acceptance_catalog;
   if(!Array.isArray(catalog))return null;
   const reviews=(plan.model_selection.work_graph||[]).filter(t=>t.kind==="review"),byId=new Map((rows||[]).map(r=>[r.task_id,r])),covered=new Set(),unqualified=[];
-  if(byId.size!==(rows||[]).length)return {complete:false,covered:[],missing:catalog.map(c=>c.acceptance_id),unqualified_reviews:reviews.map(t=>t.task_id)};
+  if(byId.size!==(rows||[]).length||new Set(catalog.map(c=>c.acceptance_id)).size!==catalog.length)return {complete:false,covered:[],missing:catalog.map(c=>c.acceptance_id),unqualified_reviews:reviews.map(t=>t.task_id)};
   for(const t of reviews){
     const row=byId.get(t.task_id),proof=row?.acceptance_review,requirements=catalog.filter(c=>t.acceptance_ids.includes(c.acceptance_id)),assigned=requirements.map(c=>c.acceptance_id);
     const recomputed=Array.isArray(row?.evidence_refs)?evaluateAcceptanceReview({requirements,review:row.result,anchorIds:proof?.anchor_ids,availableEvidenceIds:row.evidence_refs}):null;
