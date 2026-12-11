@@ -206,3 +206,20 @@ test('quote-only Scout repair preserves ordered call path and supplements one ac
   await assert.rejects(malicious(prompt,{previousProgress:structuredClone(mid.progress)}),/SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE/);
   const out=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(mid.progress))});assert.equal(out.status,'COMPLETE');assert.equal(calls,2);assert.deepEqual(out.result.call_path,candidate.call_path);assert.deepEqual(out.result.relevant_files,candidate.relevant_files);assert.equal(out.result.claims.length,2);
 });
+
+test("file-only Scout repair supplies actual source bytes for symbol and quote correction",async()=>{
+ const source="function entry(){return worker();} function worker(){return 1;}";
+ const read=makeToolResult("source.read",{path:"a.js",content:source,sha256:crypto.createHash("sha256").update(source).digest("hex"),size:Buffer.byteLength(source),offset_chars:0,source_length_chars:source.length,next_offset_chars:null,truncated:false});
+ const observations=[{round:1,results:[{result:read}]}],ids=[read.evidence_id];
+ const task={original_system:"Trace source",original_user:JSON.stringify({task:"Trace exact file:symbol nodes and exact source quotes"}),completed_tool_observations:observations,registered_tool_evidence:[]};
+ const prompt={system:"Continue",user:JSON.stringify({task,registered_evidence:[]})},candidate={relevant_files:["a.js"],call_path:["a.js"],excluded_files:[],unknowns:[],contract_mismatch:null,claims:[]};
+ const previousProgress=beginScoutSourceProofRepair(prompt,ids,[],candidate);
+ let calls=0;
+ const invoke=makeScoutContinuationInvoke(async p=>{
+  calls++;const x=JSON.parse(p.user),locator=x.actual_source_locators.find(v=>v.evidence_id===read.evidence_id);
+  assert.equal(locator.source_span.content,source);assert.equal(locator.source_span.offset_chars,0);assert.equal(locator.source_span.sha256,read.data.sha256);
+  return {status:"COMPLETE",result:{...candidate,call_path:["a.js:entry","a.js:worker"],claims:[{type:"INFERENCE",statement:"entry invokes worker",evidence_refs:ids,comparison:{condition:"source trace",expected:"qualified invocation",observed:"return worker();",requirement_quote:"exact source quotes",source_ref:read.evidence_id,source_quote:"return worker();"}}]}};
+ },ids,[]);
+ const out=await invoke(prompt,{previousProgress});
+ assert.equal(out.status,"COMPLETE");assert.equal(calls,1);assert.deepEqual(out.result.call_path,["a.js:entry","a.js:worker"]);
+});
