@@ -491,9 +491,39 @@ function makeResearcherContinuationInvoke(callModel,ids){
             const kind=sourceIndex.find(s=>s.evidence_id===row.id)?.document_kind??"OTHER";
             return{id:row.id,document_kind:kind,answer:row.answer,research_status:row.research_status};
           })})};
-        const recoResponse=await invoke(recoInput,recoPolicy,undefined,scope.requirement,{ledgerCall:true});
-        const reco=recoResponse?.status==="COMPLETE"?partFromRaw(recoResponse.result,ledgerCtx()):null;
-        if(!reco||!validateReconciliation(merged,reco))throw new ContinuationError("RESEARCH_RECOVERY_RECONCILIATION_INVALID");
+        // Reuse the existing pending/fold contract: a bounded response is
+        // a completed section, never a whole-task verdict. Bind it to the
+        // exact input, candidate and source partition before model dispatch.
+        const reconciliationBinding=hash({scope:scope.binding,candidate:merged,prior_status:priorStatus,source_supported_findings:supportedFindings,source_local_insufficient:reconcile.source_local_insufficient??[],source_supported:reconcile.source_supported??[],sources:sourceIndex});
+        const saved=reconcile.fold??{binding:reconciliationBinding,pending:[]};
+        const maxPending=ledger.items.length+merged.evidence_refs.length+merged.rejected_source_refs.length;
+        const validPartial=p=>typeof p.answer==="string"&&p.answer.trim()&&
+          p.evidence_refs.every(id=>merged.evidence_refs.includes(id))&&
+          p.rejected_source_refs.every(id=>merged.rejected_source_refs.includes(id))&&
+          new Set(p.evidence_refs).size===p.evidence_refs.length&&
+          new Set(p.rejected_source_refs).size===p.rejected_source_refs.length&&
+          (!merged.bound_version||!p.bound_version||merged.bound_version===p.bound_version);
+        const normalizeAnswer=p=>p.answer.trim().replace(/\s+/g," ");
+        if(saved.binding!==reconciliationBinding||!Array.isArray(saved.pending)||saved.pending.length>maxPending)
+          throw new ContinuationError("RESEARCH_RECOVERY_SOURCE_CHECKPOINT_INVALID");
+        const prior=saved.pending.map(p=>canonical(p,ids));
+        if(prior.some(p=>!validPartial(p))||new Set(prior.map(normalizeAnswer)).size!==prior.length)
+          throw new ContinuationError("RESEARCH_RECOVERY_SOURCE_CHECKPOINT_INVALID");
+        const recoResponse=await invoke({...recoInput,...ledgerPromptView(ledger),...(prior.length?{completed_reconciliation:prior}:{})},
+          recoPolicy+" For a bounded intermediate response, return CONTINUE with only new material completed_result findings, preserving the exact original source partition and version (a partial may cite a subset, never change dispositions). The runtime saves those findings. COMPLETE must integrate all completed_reconciliation findings and the original requirement with the full original cited/rejected partition; do not simply concatenate conflicting verdicts or drop a supported requirement.",undefined,scope.requirement,{ledgerCall:true,synthesis:true});
+        if(recoResponse?.status==="BLOCKED")return recoResponse;
+        const raw=roleResultSlot(recoResponse);
+        if(!raw)throw new ContinuationError("RESEARCH_RECOVERY_RECONCILIATION_INVALID");
+        const stripped=canonical(stripRequirementCoverage(raw).result,ids);
+        if(recoResponse.status==="CONTINUE"){
+          if(!validPartial(stripped))throw new ContinuationError("RESEARCH_RECOVERY_RECONCILIATION_INVALID");
+          if(prior.length>=maxPending)throw new ContinuationError("RESEARCH_RECOVERY_RECONCILIATION_PROGRESS_EXHAUSTED");
+          if(prior.some(p=>normalizeAnswer(p)===normalizeAnswer(stripped)))throw new ContinuationError("NO_SEMANTIC_PROGRESS");
+          const p=part(recoResponse,ledgerCtx());
+          return progress({...state,source_repair:{...sourceRepair,reconcile:{...reconcile,fold:{binding:reconciliationBinding,pending:addNew(prior,p)}}}},"Finish source reconciliation with saved material findings");
+        }
+        if(recoResponse.status!=="COMPLETE"||!validateReconciliation(merged,stripped))throw new ContinuationError("RESEARCH_RECOVERY_RECONCILIATION_INVALID");
+        const reco=part(recoResponse,ledgerCtx());
         return await finalizeWholeTask(reco);
       }
 

@@ -284,6 +284,29 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scout
         state.proof_acquired_spans=unique([...(state.proof_acquired_spans||[]),...acquisition.acquired_spans]);
         if(!issues.length)return {status:"COMPLETE",result:candidate};
       }
+      // Quote-only repairs must not rewrite the already inspected call path
+      // or delete implementation files simply to evade a required citation.
+      // Reuse the existing proof-repair cursor, one affected file at a time.
+      if(issues.every(x=>x.reason==="REQUIRED_SOURCE_QUOTE_MISSING")){
+        const target=issues[0];
+        const sourceSpans=repairProof.observations.flatMap(o=>(o.results||[]).map(x=>x.result))
+          .filter(r=>r?.tool==="source.read"&&r.status==="OK"&&r.data?.path===target.path&&target.available_refs.includes(r.evidence_id))
+          .map(r=>{assertToolResultIntegrity(r);const d=visibleSourceData(r.data);return{path:d.path,evidence_id:r.evidence_id,sha256:d.sha256,offset_chars:d.offset_chars,content:d.content};});
+        if(!sourceSpans.length)throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE");
+        const reply=await invoke({source_proof_issues:[target],implementation_file:target.path,ordered_call_path:candidate.call_path,source_spans:sourceSpans},
+          "SCOUT_QUOTE_SUPPLEMENT: Provide only new FACT or INFERENCE claims for the target implementation file, explaining actual invocation or argument propagation with exact contiguous source_quote and source_ref from source_spans. No fabricated quote or dynamic execution claim. Return COMPLETE with claims and empty relevant_files, call_path, excluded_files, unknowns, and null contract_mismatch. Runtime preserves all previous findings. If evidence is insufficient return BLOCKED.",true);
+        if(reply?.status==="BLOCKED")return reply;
+        if(reply?.status!=="COMPLETE")throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE");
+        const supplement=partOf(reply);
+        if(!supplement.claims?.length||["relevant_files","call_path","excluded_files","unknowns"].some(k=>supplement[k]?.length)||supplement.contract_mismatch!==null||
+           supplement.claims.some(c=>!target.available_refs.includes(c.comparison?.source_ref)||!c.evidence_refs?.includes(c.comparison.source_ref)))
+          throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE");
+        const result=canonical({...candidate,claims:unique([...(candidate.claims||[]),...supplement.claims])},admittedIds);
+        const remaining=repairProof.issues(result),old=new Set(issues.map(stableStringify));
+        if(remaining.length>=issues.length||remaining.some(x=>!old.has(stableStringify(x))))
+          throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE");
+        return remaining.length?progress({...state,proof_repair:{candidate:result,issues:remaining}},"Supplement remaining required source quotations"):{status:"COMPLETE",result};
+      }
       const focused=candidate.call_path.length>0&&issues.every(x=>x.reason==="UNSUPPORTED_SYMBOL");
       const locators=proofLocators(repairProof,candidate,issues);
       // Old guessed symbol names may have no matching locator at all.

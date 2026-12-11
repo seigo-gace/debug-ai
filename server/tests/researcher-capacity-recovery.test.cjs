@@ -595,3 +595,29 @@ test("settled researcher response bound rejection permits one correction and ret
  await assert.rejects(makeResearcherContinuationInvoke(async()=>{unknown++;throw Object.assign(Error("COMMAND_GATE_TRANSPORT_FAILED"),{code:"COMMAND_GATE_TRANSPORT_FAILED"});},ids)(prompt,{previousProgress:previous}),/COMMAND_GATE_TRANSPORT_FAILED/);
  assert.equal(unknown,1);
 });
+
+test("source reconciliation saves bounded CONTINUE and resumes the same partition without source replay",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture(),{beginResearcherSourceCoverageRepair}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const prior=supported("guide supports use",[a.evidence_id],[c.evidence_id]);
+ const previous=beginResearcherSourceCoverageRepair(prompt,ids,prior);
+ let calls=0;
+ const invoke=makeResearcherContinuationInvoke(async p=>{
+  const x=JSON.parse(p.user);calls++;
+  if(calls===1){assert.equal(x.unaccounted_source.evidence_id,b.evidence_id);return {status:"COMPLETE",result:{...result("license unclear"),rejected_source_refs:[b.evidence_id]}};}
+  assert.ok(x.cumulative_answer);assert.equal(x.unaccounted_source,undefined);assert.equal(p.workItemStepKind,"synthesis");
+  if(calls===2)return {status:"CONTINUE",progress:{completed_result:supported("Use confirmed by guide",[a.evidence_id])}};
+  assert.equal(x.completed_reconciliation[0].answer,"Use confirmed by guide");
+  return {status:"COMPLETE",result:{...prior,answer:"Use confirmed by guide; license remains unclear.",research_status:"INSUFFICIENT_EVIDENCE",rejected_source_refs:[c.evidence_id,b.evidence_id]}};
+ },ids);
+ const a1=await invoke(prompt,{previousProgress:previous});assert.ok(a1.progress.research_recovery.source_repair.reconcile);
+ const a2=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(a1.progress))});assert.equal(a2.status,"CONTINUE");
+ const checkpoint=JSON.parse(JSON.stringify(a2.progress));assert.equal(checkpoint.research_recovery.source_repair.reconcile.fold.pending.length,1);
+ const bad=structuredClone(checkpoint);bad.research_recovery.source_repair.reconcile.fold.binding="different";
+ await assert.rejects(invoke(prompt,{previousProgress:bad}),/RESEARCH_RECOVERY_SOURCE_CHECKPOINT_INVALID/);assert.equal(calls,2);
+ const repeated=makeResearcherContinuationInvoke(async()=>({status:"CONTINUE",progress:{completed_result:supported("Use confirmed by guide",[a.evidence_id])}}),ids);
+ await assert.rejects(repeated(prompt,{previousProgress:structuredClone(checkpoint)}),/NO_SEMANTIC_PROGRESS/);
+ const moved=makeResearcherContinuationInvoke(async()=>({status:"CONTINUE",progress:{completed_result:supported("promoted rejected license",[b.evidence_id])}}),ids);
+ await assert.rejects(moved(prompt,{previousProgress:structuredClone(checkpoint)}),/RESEARCH_RECOVERY_RECONCILIATION_INVALID/);
+ const done=await invoke(prompt,{previousProgress:checkpoint});assert.equal(done.status,"COMPLETE");assert.equal(calls,3);
+ assert.deepEqual(done.result.evidence_refs,[a.evidence_id]);assert.deepEqual(done.result.rejected_source_refs,[c.evidence_id,b.evidence_id]);assert.match(done.result.answer,/license remains unclear/);
+});

@@ -185,3 +185,24 @@ test("navigation-assisted Scout repair supplies contiguous local windows instead
  const out=await invoke(prompt,{previousProgress:beginScoutSourceProofRepair(prompt,ids,[],candidate)});
  assert.equal(out.status,"COMPLETE");
 });
+
+test('quote-only Scout repair preserves ordered call path and supplements one actual file at a time',async()=>{
+  const a=makeToolResult('source.read',{path:'a.js',content:'function invokeDirect(){ return bindModel(); }',sha256:'a'.repeat(64),truncated:false});
+  const b=makeToolResult('source.read',{path:'b.js',content:'function bindModel(){ return 1; }',sha256:'b'.repeat(64),truncated:false});
+  const observations=[{round:1,results:[{result:a},{result:b}]}],ids=[a.evidence_id,b.evidence_id];
+  const task={original_system:'Trace actual call edges',original_user:JSON.stringify({task:'Trace exact file:symbol nodes and exact source quotes'}),completed_tool_observations:observations,registered_tool_evidence:[]};
+  const prompt={system:'Continue',user:JSON.stringify({task,registered_evidence:[]})};
+  const candidate={relevant_files:['a.js','b.js'],call_path:['a.js:invokeDirect','b.js:bindModel'],excluded_files:[],unknowns:[],contract_mismatch:null,claims:[]};
+  const initial=beginScoutSourceProofRepair(prompt,ids,[],candidate);
+  const part=(r,statement,quote)=>({relevant_files:[],call_path:[],excluded_files:[],unknowns:[],contract_mismatch:null,claims:[{type:'INFERENCE',statement,evidence_refs:[r.evidence_id],comparison:{condition:'read-only source trace',expected:'trace exact invocation',observed:quote,requirement_quote:'exact source quotes',source_ref:r.evidence_id,source_quote:quote}}]});
+  let calls=0;
+  const invoke=makeScoutContinuationInvoke(async p=>{
+    const x=JSON.parse(p.user);calls++;assert.equal(p.scoutPageFinal,true);assert.deepEqual(x.ordered_call_path,candidate.call_path);
+    if(calls===1){assert.equal(x.implementation_file,'a.js');assert.equal(x.source_spans[0].content,a.data.content);return{status:'COMPLETE',result:part(a,'a.js contains the invocation','return bindModel();')};}
+    assert.equal(x.implementation_file,'b.js');return{status:'COMPLETE',result:part(b,'b.js contains the definition','function bindModel(){ return 1; }')};
+  },ids,[]);
+  const mid=await invoke(prompt,{previousProgress:initial});assert.equal(mid.status,'CONTINUE');assert.deepEqual(mid.progress.scout_recovery.proof_repair.candidate.call_path,candidate.call_path);
+  const malicious=makeScoutContinuationInvoke(async()=>({status:'COMPLETE',result:{...part(b,'b.js','return 1;'),call_path:['b.js:bindModel']}}),ids,[]);
+  await assert.rejects(malicious(prompt,{previousProgress:structuredClone(mid.progress)}),/SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE/);
+  const out=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(mid.progress))});assert.equal(out.status,'COMPLETE');assert.equal(calls,2);assert.deepEqual(out.result.call_path,candidate.call_path);assert.deepEqual(out.result.relevant_files,candidate.relevant_files);assert.equal(out.result.claims.length,2);
+});
