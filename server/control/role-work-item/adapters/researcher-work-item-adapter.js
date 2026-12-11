@@ -280,6 +280,15 @@ function researcherWorkItemUser({scope,ids,requirement,data,policy}){
 }
 const INITIAL_PAGE=5200;
 const unique=xs=>[...new Map(xs.map(x=>[hash(x),x])).values()];
+function sectionMaterial(state,ledger,ids){
+  return unique([...state.findings,...state.pending,...(state.fold?.carry?[state.fold.carry]:[]),
+    ...(state.fold?.pending??[]),...(state.source_repair?.pending??[]),
+    ...(state.source_repair?.reconcile?.fold?.pending??[]),...Object.values(ledger.validated_source_findings)].map(x=>canonical(x,ids)));
+}
+function sectionBinding(scope,state,ledger,ids,origin,base,unresolved){
+  return hash({scope:scope.binding,origin,base,unresolved,material:sectionMaterial(state,ledger,ids),
+    requirements:ledger.items,sources:scope.primarySources.map(enrichPrimarySourceIdentity)});
+}
 function makeResearcherContinuationInvoke(callModel,ids){
   return async(prompt,ctx)=>{
     const scope=recoveryScope(prompt,ids);if(!scope)return callModel(prompt,ctx);
@@ -473,13 +482,8 @@ function makeResearcherContinuationInvoke(callModel,ids){
       Number.isSafeInteger(e.meta?.actual)&&Number.isSafeInteger(e.meta?.maxLength??e.meta?.maxItems)&&
       e.meta.actual>(e.meta.maxLength??e.meta.maxItems)&&
       /^(researcher|requirement_item_coverage|progress)(?:\.[a-z_]+(?:\[\])?)*$/.test(e.meta?.field??"");
-    const assemblyMaterial=()=>unique([...findings,...pending,...(state.fold?.carry?[canonical(state.fold.carry,ids)]:[]),
-      ...(state.fold?.pending??[]).map(x=>canonical(x,ids)),
-      ...(state.source_repair?.pending??[]).map(x=>canonical(x,ids)),
-      ...(state.source_repair?.reconcile?.fold?.pending??[]).map(x=>canonical(x,ids)),
-      ...Object.values(ledger.validated_source_findings).map(x=>canonical(x,ids))]);
-    const assemblyBinding=(origin,base,unresolved)=>hash({scope:scope.binding,origin,base,unresolved,
-      material:assemblyMaterial(),requirements:ledger.items.map(({id,text})=>({id,text})),sources:sourceIndex});
+    const assemblyMaterial=()=>sectionMaterial(state,ledger,ids);
+    const assemblyBinding=(origin,base,unresolved)=>sectionBinding(scope,state,ledger,ids,origin,base,unresolved);
     function beginScopedAssembly(origin,base=null,unresolved=[]){
       const candidate=base===null?null:canonical(base,ids);
       return progress({...state,section_assembly:{origin,base:candidate,unresolved:[...unresolved],
@@ -488,13 +492,13 @@ function makeResearcherContinuationInvoke(callModel,ids){
     const assembly=state.section_assembly;
     if(assembly!==undefined){
       const {origin,base,unresolved,sections:stored, pending:active}=assembly;
-      if(!["reconciliation","ledger","synthesis"].includes(origin)||!Array.isArray(unresolved)||
+      if(!["reconciliation","ledger","synthesis","saved_assessment"].includes(origin)||!Array.isArray(unresolved)||
         new Set(unresolved).size!==unresolved.length||unresolved.some(id=>!sourceIndex.some(s=>s.evidence_id===id))||
         !Array.isArray(stored)||!Array.isArray(active)||stored.length>ledger.items.length||
         assembly.binding!==assemblyBinding(origin,base,unresolved)||
         (origin==="reconciliation"&&(!base||hash(base)!==hash(canonical(state.source_repair?.reconcile?.candidate,ids)))))
         throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
-      const fixed=origin==="reconciliation"?canonical(base,ids):null;
+      const fixed=["reconciliation","saved_assessment"].includes(origin)?canonical(base,ids):null;
       const material=assemblyMaterial();
       const partitionValid=p=>new Set(p.evidence_refs).size===p.evidence_refs.length&&
         new Set(p.rejected_source_refs).size===p.rejected_source_refs.length&&
@@ -554,7 +558,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
           !ledger.items.some(i=>i.supporting_evidence_refs.includes(s.evidence_id))||fixed?.rejected_source_refs.includes(s.evidence_id));
         const localMaterial=material.filter(p=>!relevant.size||p.evidence_refs.some(id=>relevant.has(id)));
         const previous=prior.map(p=>({digest:p.digest,coverage:p.coverage,version:p.result.bound_version,evidence_refs:p.result.evidence_refs,rejected_source_refs:p.result.rejected_source_refs}));
-        const response=await invoke({section_requirement:{id:current.id,text:current.text},requirement_items:[current],
+        const response=await invoke({section_requirement:{id:current.id,text:current.text},original_task_context:scope.requirement.task,requirement_items:[current],
           saved_findings:localMaterial,
           ...(base?{previous_candidate_data_only:base.answer.length<=answerLimit?base.answer:null,
             previous_candidate_digest:hash(base),previous_source_partition:dispositionMap(base)}:{}),
@@ -611,11 +615,15 @@ function makeResearcherContinuationInvoke(callModel,ids){
           last.coverage.evidence_refs.some(id=>!row.evidence_refs.includes(id))||
           (row.quote!==undefined&&(typeof row.quote!=="string"||!row.quote.trim()||!exactQuote(row.evidence_refs,row.quote)))||
           (decision.research_status==="SUPPORTED"&&(!["supported","directive"].includes(row.disposition)||
-           entry.parts.some(r=>r.result.research_status==="CONTRADICTORY_EVIDENCE"))))
+           entry.parts.some(r=>r.result.research_status==="CONTRADICTORY_EVIDENCE"||r.result.contradictions.length))))
           throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
       }
-      for(const r of records)applyRequirementCoverage(ledger,[r.coverage],r.result,ids);
-      applyRequirementCoverage(ledger,coverage,decision,ids);
+      // Reassessment can explicitly classify an old falsely cited constraint
+      // as a directive. Keep the old ledger in the saved checkpoint; the
+      // final proof is evaluated against a fresh ledger of actual decisions.
+      const assessedLedger=initRequirementLedger(scope.requirement);
+      for(const r of records)applyRequirementCoverage(assessedLedger,[r.coverage],r.result,ids);
+      applyRequirementCoverage(assessedLedger,coverage,decision,ids);
       const assembled=canonical({...decision,answer:sections.map(entry=>{
         const item=ledger.items.find(x=>x.id===entry.item_id);
         return "["+item.id+"] "+item.text+"\n"+entry.parts.map(r=>{
@@ -624,7 +632,8 @@ function makeResearcherContinuationInvoke(callModel,ids){
         }).join("\n\n");
       }).join("\n\n")+"\n\nConsistency:\n"+decision.answer,
         contradictions:[...new Set([...records.flatMap(r=>r.result.contradictions),...decision.contradictions])]},ids);
-      if(collectLedgerValidationIssues(ledger,assembled,scope.primarySources,ids,{strict:true,unresolvedPrimaryRefs:unresolved}).length)
+      if(collectLedgerValidationIssues(assessedLedger,assembled,scope.primarySources,ids,{strict:true,unresolvedPrimaryRefs:unresolved}).length||
+         ledger.items.some(item=>item.status==="supported"&&!item.supporting_evidence_refs.some(id=>assembled.evidence_refs.includes(id))))
         throw new ContinuationError("RESEARCH_RECOVERY_REQUIREMENT_LEDGER_INCOMPLETE");
       return complete(assembled);
     }
@@ -917,4 +926,26 @@ function beginResearcherSourceCoverageRepair(prompt,ids,priorResult){
     research_recovery:{binding:scope.binding,cursor:scope.units.length,offset:0,page_chars:INITIAL_PAGE,findings:[],pending:[],
       requirement_ledger:initRequirementLedger(scope.requirement),source_repair:repair}};
 }
-module.exports={collectionPrimarySource,continueResearcherWorkItem,makeResearcherContinuationInvoke,beginResearcherSourceCoverageRepair,decomposeRequirementItems,initRequirementLedger,COVERAGE_REQUIRED_CODE};
+
+ // Qualification-only entry: a caller must authenticate the terminal result
+ // and checkpoint files independently before calling this helper. The old
+ // measurement is not a production role checkpoint or an accepted verdict.
+function beginResearcherSectionAssessment(prompt,ids,priorResult,priorProgress){
+  const scope=recoveryScope(prompt,ids),candidate=canonical(priorResult,ids);
+  const saved=priorProgress?.research_recovery;
+  if(!scope||!saved||saved.binding!==scope.binding||saved.cursor!==scope.units.length||saved.offset!==0||
+     saved.section_assembly!==undefined||!Array.isArray(saved.findings)||!Array.isArray(saved.pending)||
+     !Array.isArray(priorProgress.evidence_refs)||hash(priorProgress.evidence_refs)!==hash(ids))
+    throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
+  if(new Set(candidate.evidence_refs).size!==candidate.evidence_refs.length||
+     new Set(candidate.rejected_source_refs).size!==candidate.rejected_source_refs.length||
+     candidate.evidence_refs.some(id=>candidate.rejected_source_refs.includes(id))||
+     scope.primarySources.some(s=>!candidate.evidence_refs.includes(s.evidence_id)&&!candidate.rejected_source_refs.includes(s.evidence_id)))
+    throw new ContinuationError("RESEARCH_RECOVERY_SECTION_DISPOSITION_CONFLICT");
+  const state=JSON.parse(JSON.stringify(saved)),ledger=ensureRequirementLedger(state,scope.requirement);
+  const origin="saved_assessment",unresolved=[];
+  return {...priorProgress,remaining_work:"Reassess original requirement sections from authenticated prior result",
+    research_recovery:{...state,section_assembly:{origin,base:candidate,unresolved,
+      binding:sectionBinding(scope,state,ledger,ids,origin,candidate,unresolved),sections:[],pending:[]}}};
+}
+module.exports={collectionPrimarySource,continueResearcherWorkItem,makeResearcherContinuationInvoke,beginResearcherSourceCoverageRepair,beginResearcherSectionAssessment,decomposeRequirementItems,initRequirementLedger,COVERAGE_REQUIRED_CODE};

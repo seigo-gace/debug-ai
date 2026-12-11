@@ -13,7 +13,7 @@ const {collectEvidenceIds,mergeEvidenceIds}=require("../server/control/tool-loop
 const {validateEvidenceRecords}=require("../server/control/role-work-item-evidence.js");
 const {evidencePromptView,canonicalToolEvidence,dapHintProtocol}=require("../server/workflow.js");
 const {createPersonalReviewerBenchmarkAdapter}=require("../server/control/local-reviewer-benchmark.js");
-const {makeResearcherContinuationInvoke,beginResearcherSourceCoverageRepair}=require("../server/control/role-work-item/adapters/researcher-work-item-adapter.js");
+const {makeResearcherContinuationInvoke,beginResearcherSourceCoverageRepair,beginResearcherSectionAssessment}=require("../server/control/role-work-item/adapters/researcher-work-item-adapter.js");
 const {getRoleModule}=require("../server/role-modules/index.js");
 const {personalRoleModelForPlan,executionModelForRole}=require("../server/roles.js");
 function find(dir,name){const found=[];for(const e of fs.readdirSync(dir,{withFileTypes:true})){const p=path.join(dir,e.name);if(e.isSymbolicLink())continue;if(e.isDirectory())found.push(...find(p,name));else if(e.name===name)found.push(p);}return found;}
@@ -71,6 +71,9 @@ async function main(){
  const info={authority:"SAVED_EVIDENCE_REAL_MODEL_MEASUREMENT_ONLY",head,runId,stage_key:key,original_input_digest:input.record.payload_digest,original_role_binding_match:binding===stage.binding,source_ids:tools.map(r=>r.evidence_id),source_hashes:hashes,model:executionModel};
  const prompt={system:"Existing Researcher continuation",user:JSON.stringify(packet)};
  let progress={};
+ const scoped=process.env.LORD_R4_SECTION_ASSESSMENT;
+ assert.ok(scoped===undefined||scoped==="1");
+ if(scoped)assert.ok(previousReport&&previousProgress);
  if(previousReport){
   assert.match(previousReportSha||"",/^[a-f0-9]{64}$/);
   const bytes=fs.readFileSync(previousReport);
@@ -88,6 +91,11 @@ async function main(){
    const bytes=fs.readFileSync(previousProgress);assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"),previousProgressSha);
    const saved=JSON.parse(bytes),repair=saved.progress?.research_recovery?.source_repair;
    assert.equal(saved.status,"COMPLETE");assert.equal(saved.calls,prior.calls);
+   if(scoped){
+    assert.equal(prior.source_reacquisition_count,0);
+    progress=beginResearcherSectionAssessment(prompt,ids,prior.result,saved.progress);
+    Object.assign(info,{prior_progress_sha256:previousProgressSha,prior_terminal_status:prior.result.research_status,prior_prefix_reused:true,section_assessment:true});
+   }else{
    assert.equal(prior.result?.research_status,"INSUFFICIENT_EVIDENCE");
    assert.ok(repair&&Array.isArray(repair.pending)&&repair.pending.length===0);
    assert.equal(repair.candidate.research_status,"SUPPORTED");
@@ -95,6 +103,7 @@ async function main(){
    progress=beginResearcherSourceCoverageRepair(prompt,ids,repair.candidate);
    assertSavedPrefixRecovery(prior,saved,progress);
    Object.assign(info,{prior_progress_sha256:previousProgressSha,prior_unresolved_source_id:repair.target,prior_terminal_status:prior.result.research_status,prior_prefix_reused:true});
+   }
   }else{assert.equal(previousProgressSha,undefined);progress=beginResearcherSourceCoverageRepair(prompt,ids,prior.result);}
   Object.assign(info,{prior_measurement_sha256:previousReportSha,prior_measurement_head:prior.head,prior_measurement_calls:prior.calls,source_reacquisition_count:0});
  }else {assert.equal(previousReportSha,undefined);assert.equal(previousProgress,undefined);assert.equal(previousProgressSha,undefined);}
@@ -102,7 +111,7 @@ async function main(){
  let calls=0;const started=Date.now();
  const invoke=makeResearcherContinuationInvoke(async prompt=>{
   calls++;const t=Date.now(),data=JSON.parse(prompt.user),binding={call:calls,user_sha256:crypto.createHash("sha256").update(String(prompt.user)).digest("hex"),model:executionModel,
-   phase:prompt.researchSourceTarget!==undefined?"SOURCE_LOCAL":prompt.workItemStepKind==="synthesis"?"SYNTHESIS":"RECONCILIATION_OR_PAGE",
+   phase:data.section_requirement?"REQUIREMENT_SECTION":data.section_decisions?"SECTION_CONSISTENCY":prompt.researchSourceTarget!==undefined?"SOURCE_LOCAL":prompt.workItemStepKind==="synthesis"?"SYNTHESIS":"RECONCILIATION_OR_PAGE",
    attempt_kind:data.runtime_response_bound_repair?"BOUND_CORRECTION":data.source_proof_diagnostic?"SOURCE_PROOF_CORRECTION":data.runtime_requirement_coverage_repair?"COVERAGE_CORRECTION":"NORMAL"};
   try{
    const result=await getRoleModule("researcher").execution.invokeDirect({aiCore,...route,...prompt});

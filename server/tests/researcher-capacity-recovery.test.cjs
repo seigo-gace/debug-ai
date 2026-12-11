@@ -665,3 +665,34 @@ test("settled 3088/2400 reconciliation switches to bounded requirement sections 
  assert.deepEqual(next.result.evidence_refs,[a.evidence_id]);assert.deepEqual(next.result.rejected_source_refs,[c.evidence_id,b.evidence_id]);
  assert.equal(next.result.bound_version,"v1");assert.ok(next.result.answer.includes(a.data.source_ref));
 });
+
+
+test("authenticated completed Researcher measurement can be reassessed in bounded sections without replaying source acquisition",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture();
+ const {beginResearcherSourceCoverageRepair,beginResearcherSectionAssessment}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const previous=beginResearcherSourceCoverageRepair(prompt,ids,supported("guide",[a.evidence_id],[c.evidence_id]));
+ const complete={...supported("prior completed candidate",[a.evidence_id,b.evidence_id],[c.evidence_id])};
+ const initial=beginResearcherSectionAssessment(prompt,ids,complete,previous);
+ assert.equal(initial.research_recovery.section_assembly.origin,"saved_assessment");
+ assert.deepEqual(initial.research_recovery.section_assembly.base,complete);
+ assert.throws(()=>beginResearcherSectionAssessment(prompt,ids,{...complete,rejected_source_refs:[]},previous),/RESEARCH_RECOVERY_SECTION_DISPOSITION_CONFLICT/);
+ const bad=structuredClone(previous);bad.research_recovery.binding="different";
+ assert.throws(()=>beginResearcherSectionAssessment(prompt,ids,complete,bad),/RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID/);
+ let calls=0;
+ const row={item_id:"req-0",disposition:"supported",evidence_refs:[a.evidence_id],reason:"Use compared"};
+ const fn=async p=>{calls++;const x=JSON.parse(p.user);assert.equal(x.section_requirement.id,"req-0");assert.equal(x.evidence_pages,undefined);
+  if(calls===1)return{status:"CONTINUE",progress:{completed_result:{...supported("bounded first use finding",[a.evidence_id]),requirement_item_coverage:[row]}}};
+  assert.equal(x.completed_section_parts.length,1);assert.equal(JSON.stringify(x.completed_section_parts).includes("bounded first use finding"),false);
+  return{status:"COMPLETE",result:{...supported("another distinct use finding",[a.evidence_id]),requirement_item_coverage:[row]}};
+ };
+ const invoke=baseResearcherContinuationInvoke(fn,ids);
+ const first=await invoke(prompt,{previousProgress:initial});assert.equal(first.progress.research_recovery.section_assembly.pending.length,1);
+ const next=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(first.progress))});
+ assert.equal(next.progress.research_recovery.section_assembly.sections[0].parts.length,2);assert.equal(calls,2);
+ const forged=baseResearcherContinuationInvoke(async()=>({status:"COMPLETE",result:{...supported("fake quote",[a.evidence_id]),requirement_item_coverage:[{...row,quote:"not present in source"}]}}),ids);
+ await assert.rejects(forged(prompt,{previousProgress:initial}),/RESEARCH_RECOVERY_SECTION_INVALID/);
+ const moved=baseResearcherContinuationInvoke(async()=>({status:"COMPLETE",result:{...supported("wrong source",[c.evidence_id]),requirement_item_coverage:[{...row,evidence_refs:[c.evidence_id]}]}}),ids);
+ await assert.rejects(moved(prompt,{previousProgress:initial}),/RESEARCH_RECOVERY_SECTION_INVALID/);
+ const unknown=baseResearcherContinuationInvoke(async()=>{throw Object.assign(Error("COMMAND_GATE_TRANSPORT_FAILED"),{code:"COMMAND_GATE_TRANSPORT_FAILED"});},ids);
+ await assert.rejects(unknown(prompt,{previousProgress:initial}),/COMMAND_GATE_TRANSPORT_FAILED/);
+});
