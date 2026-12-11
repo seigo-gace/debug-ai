@@ -156,7 +156,7 @@ function developmentPlanningReady(graph,ancestors){
 }
 // A semantic replan uses the same existing graph contract. Preserve bound
 // effects, original write scope, artifact obligations, and every acceptance ID.
-function validateDevelopmentGraphRevision({previous,next,request,boundIds=[],retirableIds=[],reservedIds=[]}={}){
+function validateDevelopmentGraphRevision({previous,next,request,boundIds=[],fieldOnlyIds=[],retirableIds=[],reservedIds=[]}={}){
   const same=(a,b)=>require("../../orchestrator/durable-contracts.js").contentHash(a)===require("../../orchestrator/durable-contracts.js").contentHash(b);
   if(!supportsDevelopmentGraph(previous)||!supportsDevelopmentGraph(next)||!developmentAcceptanceCoverage(next.model_selection.work_graph).complete||!supportsDevelopmentPlanning(next))return false;
   const before=previous.model_selection,after=next.model_selection,old=before.work_graph,graph=after.work_graph;
@@ -168,14 +168,25 @@ function validateDevelopmentGraphRevision({previous,next,request,boundIds=[],ret
   if(oldCatalog&&!newCatalog)return false;
   if(newCatalog){
     try{validateAcceptanceCatalog(newCatalog,graph,request,"PLAN");}catch{return false;}
-    if(oldCatalog?.some(row=>!newCatalog.some(n=>same(n,row))))return false;
+    if(oldCatalog?.some(row=>!newCatalog.some(n=>same(n,row)))||newCatalog.some(row=>!graph.some(t=>t.kind==="review"&&t.acceptance_ids.includes(row.acceptance_id))))return false;
   }
   const coverage=new Set(graph.flatMap(t=>t.acceptance_ids));
   if(old.some(t=>t.acceptance_ids.some(id=>!coverage.has(id))))return false;
   // A same ID cannot silently change an already admitted input or be reused
   // after an earlier attempt was retired. A correction uses a new work ID.
-  if(boundIds.some(id=>!retirable.has(id)&&(!oldById.has(id)||!byId.has(id)||!same(oldById.get(id),byId.get(id))||
-      !same(assignedAcceptanceRequirements(previous,oldById.get(id)),assignedAcceptanceRequirements(next,byId.get(id))))))return false;
+
+  const fieldOnly=new Set(fieldOnlyIds);
+  if(fieldOnlyIds.some(id=>!boundIds.includes(id)||retirable.has(id)))return false;
+  for(const id of boundIds){
+    if(retirable.has(id))continue;
+    const a=oldById.get(id),b=byId.get(id);if(!a||!b)return false;
+    if(fieldOnly.has(id)){
+      // An authorized clarification can move to the same unstarted task
+      // after dependency revision, never to changed scope or an already
+      // executed work item. The owner atomically rebinds its receipt.
+      if(!same({...a,depends_on:[]},{...b,depends_on:[]})||a.depends_on.some(dep=>!retirable.has(dep)&&!b.depends_on.includes(dep)))return false;
+    }else if(!same(a,b)||(!same(assignedAcceptanceRequirements(previous,a),assignedAcceptanceRequirements(next,b))&&!(a.kind==="research"&&!oldCatalog)))return false;
+  }
   if(graph.some(t=>reserved.has(t.task_id)||retirable.has(t.task_id)))return false;
   if(!retirableIds.length||retirableIds.some(id=>oldById.get(id)?.kind!=="research"))return false;
   // Preserve each original non-research deliverable and its exact acceptance

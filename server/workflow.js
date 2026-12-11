@@ -1595,7 +1595,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const retiring=requiredResearch.filter(t=>{
         const row=results.find(r=>r.task_id===t.task_id);
         return row?.status==="RESULT"&&!researchQualified(t,row.observation)&&!directiveFor(t)&&
-          !graph.some(n=>n!==t&&ancestorsOf(n).has(t.task_id)&&(load(n)||directiveFor(n)));
+          !graph.some(n=>n!==t&&ancestorsOf(n).has(t.task_id)&&load(n));
       });
       if(retiring.length){
         const priorRefs=retiring.map(t=>({task:t,ref:loadStageRef(runId,key(t)).path}));
@@ -1604,14 +1604,16 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         const fieldChecks=graph.map(t=>({index:fieldTaskKey(t.task_id),ref:directiveFor(t)?.path??null}));
         const replanBinding=contentHash({graphBinding,priorPlanRef,priorRefs,checks,fieldChecks});
         const replanKey="graph_replan_"+replanBinding.slice(0,32);
-        const boundIds=graph.filter((t,i)=>checks[i].ref||fieldChecks[i].ref).map(t=>t.task_id);
+        const startedIds=graph.filter((t,i)=>checks[i].ref).map(t=>t.task_id),fieldOnlyIds=graph.filter((t,i)=>!checks[i].ref&&fieldChecks[i].ref).map(t=>t.task_id);
+        const boundIds=[...startedIds,...fieldOnlyIds];
+        const admittedFields=graph.flatMap((t,i)=>fieldChecks[i].ref?[loadDurableWorkflowStage({authority,recordPath:fieldChecks[i].ref,expectedKey:fieldChecks[i].index}).payload.directive]:[]);
         const observations=retiring.map(t=>({task_id:t.task_id,assigned_task:t.deliverable,observed:load(t).observation.result,external_acquisition:load(t).observation.external_acquisition??null,evidence_refs:load(t).observation.evidence_refs??[]}));
         const evidence=registerEvidenceList("LOCAL_RUNTIME",observations.map(value=>({kind:"graph_unmet_research",value})));
         const outcomes=await executeWorkGraph({graph:[{task_id:"replan",depends_on:[]}],load:()=>loadStageRef(runId,replanKey)?.payload??null,bindingFor:()=>replanBinding,save:async(t,record)=>{
           assertRevision();const old=loadStageRef(runId,replanKey),made=makeDurableWorkflowStage({runId,key:replanKey,payload:record});
           await authority.commitDurable({runId,expectedInputRef:{index:replanKey,ref:old?.path??null},manifestPatch:{workflow_input_refs:{[replanKey]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});return made.payload;
         },concurrency:1,dispatch:async()=>{
-          const packet=localTaskPacket({case_id:"replan_"+replanBinding.slice(0,40),instruction:input.rawRequest,context:JSON.stringify({purpose:"Revise the existing execution graph only. Replace the listed unqualified research tasks with materially different read-only work using new task IDs. Preserve every other bound task verbatim, exact candidate paths, original acceptance and required design/planning artifacts, tests and reviews. Reuse registered observations; do not repeat identical failed acquisitions. Do not grant apply permission.",previous_plan:plan.candidate,bound_task_ids:boundIds,retiring_task_ids:retiring.map(t=>t.task_id),prior_research:observations}),evidence:evidence.map(r=>({evidence_id:r.evidence_id,observation:JSON.stringify(r)})),data_class:"LOCAL_ONLY"});
+          const packet=localTaskPacket({case_id:"replan_"+replanBinding.slice(0,40),instruction:input.rawRequest,context:JSON.stringify({purpose:"Revise the existing execution graph only. Replace the listed unqualified research tasks with materially different read-only work using new task IDs. Preserve every started task verbatim and every unstarted field-directed task unchanged except necessary dependency changes. Preserve exact candidate paths, original acceptance and required design/planning artifacts, tests and reviews. Existing field clarifications apply within their admitted scope; they are not observations or expanded permission. Reuse registered observations; do not repeat identical failed acquisitions. Do not grant apply permission.",previous_plan:plan.candidate,bound_task_ids:boundIds,started_task_ids:startedIds,field_bound_task_ids:fieldOnlyIds,authorized_field_directives:admittedFields,retiring_task_ids:retiring.map(t=>t.task_id),prior_research:observations}),evidence:evidence.map(r=>({evidence_id:r.evidence_id,observation:JSON.stringify(r)})),data_class:"LOCAL_ONLY"});
           const model=aiCore.planning_model??"deepseek4b";
           const evaluation=await commandModule.evaluate({packet,mode:"QWEN_ONLY",deadlineAt:Date.now()+getRoleRuntimeBudget("researcher").turn_timeout_ms,maxTokensByModel:{[model]:aiCore.local_thinking_max_tokens??1024}});
           assertRevision();return {evaluation};
@@ -1619,13 +1621,20 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         const outcome=outcomes[0],next=outcome.observation?.evaluation?.selected_candidate;
         correctionPending||=outcome.status==="DISPATCHED";
         const retired=[...(planRevision?.payload.retired??[]),...priorRefs];
-        if(outcome.status==="RESULT"&&validateDevelopmentGraphRevision({previous:plan.candidate,next,request:input.rawRequest,boundIds,retirableIds:retiring.map(t=>t.task_id),reservedIds:(planRevision?.payload.retired??[]).map(x=>x.task.task_id)})){
-          const contextRefs=Object.fromEntries(next.model_selection.work_graph.map(t=>[t.task_id,boundIds.includes(t.task_id)?priorResearchRefs(t):retired.filter(x=>x.task.acceptance_ids.some(id=>t.acceptance_ids.includes(id))).map(x=>x.ref)]).filter(([,refs])=>refs.length));
+        if(outcome.status==="RESULT"&&validateDevelopmentGraphRevision({previous:plan.candidate,next,request:input.rawRequest,boundIds,fieldOnlyIds,retirableIds:retiring.map(t=>t.task_id),reservedIds:(planRevision?.payload.retired??[]).map(x=>x.task.task_id)})){
+          const contextRefs=Object.fromEntries(next.model_selection.work_graph.map(t=>[t.task_id,startedIds.includes(t.task_id)?priorResearchRefs(t):retired.filter(x=>x.task.acceptance_ids.some(id=>t.acceptance_ids.includes(id))).map(x=>x.ref)]).filter(([,refs])=>refs.length));
           const made=makeDurableWorkflowStage({runId,key:"graph_plan_revision",payload:{input_digest:inputRecord.payload_digest,repository_revision:revision,ordinal:(planRevision?.payload.ordinal??0)+1,prior_plan_ref:priorPlanRef,candidate:next,retired,context_refs:contextRefs}});
+          const reboundFields=fieldOnlyIds.flatMap(id=>{
+            const old=graph.find(t=>t.task_id===id),nextTask=next.model_selection.work_graph.find(t=>t.task_id===id);
+            if(contentHash(old)===contentHash(nextTask))return [];
+            const expected=fieldChecks[graph.indexOf(old)],prior=loadDurableWorkflowStage({authority,recordPath:expected.ref,expectedKey:expected.index});
+            if(prior.record.run_id!==runId||prior.payload.task_hash!==contentHash(old))throw fieldError("FIELD_DIRECTIVE_BINDING_MISMATCH");
+            return [makeDurableWorkflowStage({runId,key:expected.index,payload:{...prior.payload,task_hash:contentHash(nextTask)}})];
+          });
           const previousHistory=loadStageRef(runId,"graph_research_correction_history");
           const history=makeDurableWorkflowStage({runId,key:"graph_research_correction_history",payload:{entries:researchCorrectionHistory}});
           try{
-            await authority.commitDurable({runId,expectedInputRefs:[{index:"graph_plan_revision",ref:priorPlanRef},{index:"graph_research_correction_history",ref:previousHistory?.path??null},...checks,...fieldChecks],manifestPatch:{workflow_input_refs:{graph_plan_revision:made.path,graph_research_correction_history:history.path}},immutableRecords:[made,history].map(r=>({path:r.path,record:r.record}))});
+            await authority.commitDurable({runId,expectedInputRefs:[{index:"graph_plan_revision",ref:priorPlanRef},{index:"graph_research_correction_history",ref:previousHistory?.path??null},...checks,...fieldChecks],manifestPatch:{workflow_input_refs:{graph_plan_revision:made.path,graph_research_correction_history:history.path,...Object.fromEntries(reboundFields.map(r=>[r.record.payload.directive?fieldTaskKey(r.record.payload.directive.task_id):"",r.path]))}},immutableRecords:[made,history,...reboundFields].map(r=>({path:r.path,record:r.record}))});
           }catch(error){
             // A newly accepted field clarification invalidates only this
             // advisory replan. Re-enter the same graph with the new binding.
@@ -2249,7 +2258,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       return null;
     }
     const previous=priorReceipt();if(previous)return previous;
-    if(state.job_status!=="RUNNING"||manifest.cancellation!==null||manifest.policy_refs?.archive_receipt_ref||
+    if(!["RUNNING","BLOCKED"].includes(state.job_status)||manifest.cancellation!==null||manifest.policy_refs?.archive_receipt_ref||
       refs.chat_patch_intent||refs.chat_patch_approval_intent||!refs.analysis_input)throw fieldError("FIELD_DIRECTIVE_RUN_STATE_NOT_ADMITTED");
     if(state.generation!==directive.expected_generation)throw fieldError("DURABLE_GENERATION_CONFLICT");
     const input=loadDurableAnalysisInput({authority,recordPath:refs.analysis_input}),plan=effectiveGraphPlan(runId,input.record);
@@ -2264,8 +2273,17 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(!task||!(["research","design","planning"].includes(task.kind)&&task.role!=="tool"||task.kind==="candidate"&&task.role==="patch_engineer"&&Array.isArray(task.paths)&&task.paths.length))throw fieldError("FIELD_DIRECTIVE_TASK_NOT_ADMITTED");
     const key=fieldTaskKey(task.task_id),taskKey=graphTaskKey(task.task_id);
     if(refs[key]||refs[taskKey])throw fieldError("FIELD_DIRECTIVE_TASK_ALREADY_BOUND");
+    const blockedResult=state.job_status==="BLOCKED"?loadStageRef(runId,"development_graph_result"):null;
+    if(state.job_status==="BLOCKED"&&(!blockedResult||plan.graph_execution!=="DEVELOPMENT_V1"||activeRuns.has(runId)||
+      manifest.workflow_cursor.step_id!==WorkflowStepId.FINAL_ANALYSIS||manifest.workflow_cursor.step_phase!==StepPhase.BLOCKED||
+      manifest.workflow_cursor.step_result_ref!==blockedResult.path||blockedResult.payload.state!=="DEVELOPMENT_GRAPH_INCOMPLETE"||
+      blockedResult.payload.input_digest!==input.record.payload_digest||blockedResult.payload.repository_revision!==revision||
+      blockedResult.payload.pending_reconciliation!==false||blockedResult.payload.graph_results?.some(r=>r.status==="DISPATCHED")||
+      !blockedResult.payload.graph_results?.some(r=>r.task_id===task.task_id&&r.status==="DEPENDENCY_PENDING")||
+      refs[graphTaskKey(plan.candidate.model_selection.work_graph.find(t=>t.kind==="candidate").task_id)]))
+      throw fieldError("FIELD_DIRECTIVE_RUN_STATE_NOT_ADMITTED");
     const payload={schema:"debugai.field-directive/v1",source,directive,directive_hash:digest,
-      original_input_digest:input.record.payload_digest,repository_revision:revision,task_hash:contentHash(task),accepted_generation:state.generation+1};
+      original_input_digest:input.record.payload_digest,repository_revision:revision,task_hash:contentHash(task),accepted_generation:state.generation+1,...(blockedResult?{accepted_from_blocked_result_ref:blockedResult.path}:{})};
     const made=makeDurableWorkflowStage({runId,key,payload});
     if(contentHash(made.payload)!==contentHash(payload))throw fieldError("FIELD_DIRECTIVE_PERSISTENCE_MISMATCH");
     try{await authority.commitDurable({runId,expectedGeneration:state.generation,
@@ -2287,6 +2305,32 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       if(!authority?.durableEnabled?.())throw new Error("BLOCKED_RECOVERY_DURABLE_REQUIRED");
       const loaded=authority.loadDurable(runId),cursor=loaded.manifest.workflow_cursor;
       if(loaded.manifest.cancellation!==null||loaded.state.job_status==="CANCELLED")throw new Error("RUN_CANCELLED");
+      if(recovery.failure_code==="DEVELOPMENT_GRAPH_INCOMPLETE"){
+        const refs=loaded.manifest.workflow_input_refs||{},result=loadStageRef(runId,"development_graph_result");
+        if(loaded.state.job_status!=="BLOCKED"||cursor.step_id!==WorkflowStepId.FINAL_ANALYSIS||cursor.step_phase!==StepPhase.BLOCKED||
+          cursor.step_result_ref!==result?.path||activeRuns.has(runId)||recovery.expected_step!==cursor.step_id||recovery.expected_generation!==loaded.state.generation||
+          loaded.manifest.policy_refs?.archive_receipt_ref||refs.chat_patch_intent||refs.chat_patch_approval_intent||
+          result?.payload.state!=="DEVELOPMENT_GRAPH_INCOMPLETE"||result.payload.pending_reconciliation!==false||result.payload.graph_results?.some(r=>r.status==="DISPATCHED"))
+          throw fieldError("BLOCKED_RECOVERY_STATE_MISMATCH");
+        const input=loadDurableAnalysisInput({authority,recordPath:refs.analysis_input}),plan=effectiveGraphPlan(runId,input.record),revision=snapshotRepo(loaded.state.project_dir);
+        if(input.payload.execution_profile!=="PERSONAL_DEVELOPMENT"||aiCore.active_role_profile!=="PERSONAL_DEVELOPMENT"||!input.payload.chat_origin||
+           plan.graph_execution!=="DEVELOPMENT_V1"||result.payload.input_digest!==input.record.payload_digest||
+           result.payload.repository_revision!==revision||loaded.manifest.snapshot_refs?.repository_snapshot_id!==revision||
+           refs[graphTaskKey(plan.candidate.model_selection.work_graph.find(t=>t.kind==="candidate").task_id)])
+          throw fieldError("BLOCKED_RECOVERY_EVIDENCE_DENIED");
+        assertExecutionRouteBinding(input.payload,aiCore.local_role_route_binding);
+        const admitted=plan.candidate.model_selection.work_graph.flatMap(t=>{
+          if(refs[graphTaskKey(t.task_id)])return [];
+          const field=readFieldDirective(runId,t,input.record.payload_digest,revision);
+          return field?.payload.accepted_from_blocked_result_ref===result.path?[field.payload.directive_hash]:[];
+        });
+        const binding=contentHash({result_ref:result.path,directives:admitted});
+        if(!admitted.length||loaded.manifest.policy_refs?.graph_field_recovery?.binding===binding)throw fieldError("BLOCKED_RECOVERY_EVIDENCE_DENIED");
+        await authority.bumpDurableEpoch({runId,expectedGeneration:loaded.state.generation,manifestPatch:{job:{status:"RUNNING"},
+          workflow_cursor:{step_id:WorkflowStepId.CODE_SCOUT,step_phase:StepPhase.PENDING,step_result_ref:null,active_role_execution_id:null},
+          policy_refs:{graph_field_recovery:{binding,result_ref:result.path,from_generation:loaded.state.generation}}},runStatePatch:{job_status:"RUNNING"}});
+        return startAnalysis({runId});
+      }
       if(recovery.failure_code==="PERSONAL_GRAPH_REVIEW_CONTEXT_RECOVERY"){
         const refs=loaded.manifest.workflow_input_refs||{},policy=loaded.manifest.policy_refs||{};
         // A binding-only interruption after the original recovery admission

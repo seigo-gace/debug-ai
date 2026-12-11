@@ -181,6 +181,9 @@ test("replan replaces only unqualified research with new work while retaining th
   const args={previous:prior,next:revised,request:"original",boundIds:["read"],retirableIds:["read"]};
   assert.equal(validateDevelopmentGraphRevision(args),true);
   assert.equal(validateDevelopmentGraphRevision({...args,boundIds:["read","patch"]}),false);
+  assert.equal(validateDevelopmentGraphRevision({...args,boundIds:["read","patch"],fieldOnlyIds:["patch"]}),true);
+  const steered=structuredClone(revised);steered.model_selection.work_graph[1].deliverable="change original scope";
+  assert.equal(validateDevelopmentGraphRevision({...args,next:steered,boundIds:["read","patch"],fieldOnlyIds:["patch"]}),false);
   assert.equal(validateDevelopmentGraphRevision({...args,reservedIds:["read_more"]}),false);
   const changed=structuredClone(revised);changed.model_selection.work_graph[1].paths=["other.cjs"];
   assert.equal(validateDevelopmentGraphRevision({...args,next:changed}),false);
