@@ -647,6 +647,9 @@ test("settled 3088/2400 reconciliation switches to bounded requirement sections 
    return{status:"COMPLETE",result:{...parts[i].result,requirement_item_coverage:[parts[i].coverage]}};
   }
   assert.equal(x.section_decisions.length,3);assert.equal(JSON.stringify(x.section_decisions).includes("a".repeat(50)),false);
+  assert.equal(x.section_comparison_material.length,2);
+  assert.equal(x.section_comparison_material[0].finding,parts[0].result.answer);
+  assert.equal(x.verified_primary_sources.find(s=>s.evidence_id===a.evidence_id).excerpt,a.data.excerpt);
   return{status:"COMPLETE",result:{...result("Use is supported; the license remains unresolved.",[a.evidence_id]),rejected_source_refs:[c.evidence_id,b.evidence_id],bound_version:"v1",requirement_item_coverage:parts.map(x=>x.coverage)}};
  };
  const invoke=baseResearcherContinuationInvoke(fn,ids);
@@ -695,4 +698,29 @@ test("authenticated completed Researcher measurement can be reassessed in bounde
  await assert.rejects(moved(prompt,{previousProgress:initial}),/RESEARCH_RECOVERY_SECTION_INVALID/);
  const unknown=baseResearcherContinuationInvoke(async()=>{throw Object.assign(Error("COMMAND_GATE_TRANSPORT_FAILED"),{code:"COMMAND_GATE_TRANSPORT_FAILED"});},ids);
  await assert.rejects(unknown(prompt,{previousProgress:initial}),/COMMAND_GATE_TRANSPORT_FAILED/);
+});
+
+
+test("section consistency cannot erase earlier unresolved findings or their evidence",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture();
+ const {beginResearcherSourceCoverageRepair,beginResearcherSectionAssessment}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const saved=beginResearcherSourceCoverageRepair(prompt,ids,supported("guide",[a.evidence_id],[c.evidence_id]));
+ const initial=beginResearcherSectionAssessment(prompt,ids,supported("prior",[a.evidence_id,b.evidence_id],[c.evidence_id]),saved);
+ const row=(id,disposition,refs=[])=>({item_id:id,disposition,evidence_refs:refs,reason:"Scoped judgment"});
+ let first=true;
+ const fn=async p=>{
+  const x=JSON.parse(p.user);
+  if(x.section_requirement?.id==="req-0"){
+   if(first){first=false;return{status:"CONTINUE",progress:{completed_result:{...result("Earlier material condition is unresolved",[b.evidence_id]),requirement_item_coverage:[row("req-0","unresolved",[b.evidence_id])]}}};}
+   return{status:"COMPLETE",result:{...supported("Later distinct supported finding",[a.evidence_id]),requirement_item_coverage:[row("req-0","supported",[a.evidence_id])]}};
+  }
+  if(x.section_requirement?.id==="req-1")return{status:"COMPLETE",result:{...supported("License finding",[b.evidence_id]),requirement_item_coverage:[row("req-1","supported",[b.evidence_id])]}};
+  if(x.section_requirement?.id==="req-2")return{status:"COMPLETE",result:{...result("Citation directive"),requirement_item_coverage:[row("req-2","directive")]}};
+  assert.ok(x.section_comparison_material.some(r=>r.finding==="Earlier material condition is unresolved"));
+  return{status:"COMPLETE",result:{...supported("All supported",[a.evidence_id,b.evidence_id],[c.evidence_id]),requirement_item_coverage:[row("req-0","supported",[a.evidence_id]),row("req-1","supported",[b.evidence_id]),row("req-2","directive")]}};
+ };
+ const invoke=baseResearcherContinuationInvoke(fn,ids);
+ let current={status:"CONTINUE",progress:initial};
+ for(let i=0;i<4;i++)current=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(current.progress))});
+ await assert.rejects(invoke(prompt,{previousProgress:current.progress}),/RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID/);
 });

@@ -593,10 +593,20 @@ function makeResearcherContinuationInvoke(callModel,ids){
       const summaries=sections.map(s=>({item_id:s.item_id,findings:s.parts.map(r=>({digest:r.digest,coverage:r.coverage,
         research_status:r.result.research_status,version:r.result.bound_version,evidence_refs:r.result.evidence_refs,
         rejected_source_refs:r.result.rejected_source_refs,contradictions:r.result.contradictions}))}));
-      const response=await invoke({section_decisions:summaries,source_inventory:sourceIndex.map(({evidence_id,source_ref,version,document_kind})=>({evidence_id,source_ref,version,document_kind})),
+      // Compare actual findings, not merely their digests and verdicts. The
+      // existing verified excerpts remain the quotation authority. Project
+      // only evidence cited by the factual sections being compared.
+      const factualRecords=records.filter(r=>r.coverage.disposition!=="directive");
+      const comparisonRefs=new Set(factualRecords.flatMap(r=>[...r.result.evidence_refs,...r.coverage.evidence_refs]));
+      const comparisonMaterial=factualRecords.map(r=>({item_id:r.item_id,digest:r.digest,
+        finding:r.result.answer,evidence_refs:r.result.evidence_refs}));
+      const comparisonSources=scope.primarySources.filter(s=>comparisonRefs.has(s.evidence_id))
+        .map(s=>({...sourceIdentity(s),excerpt:s.excerpt}));
+      const response=await invoke({section_decisions:summaries,section_comparison_material:comparisonMaterial,
+        verified_primary_sources:comparisonSources,source_inventory:sourceIndex.map(({evidence_id,source_ref,version,document_kind})=>({evidence_id,source_ref,version,document_kind})),
         requirement_items:ledger.items.map(({id,text})=>({id,text})),...(fixed?{required_source_partition:dispositionMap(fixed)}:{}),
         unaccounted_primary_sources:sourceIndex.filter(s=>!cited.includes(s.evidence_id)&&!rejected.includes(s.evidence_id))},
-        "RESEARCH_SECTION_CONSISTENCY: Decide only the cross-requirement compatibility, unresolved contradictions, remaining source dispositions and overall research_status from the separately assessed section decisions. Return COMPLETE with a brief consistency rationale (not the section prose), exact cited/rejected partition, version, and one requirement_item_coverage row per original item. Do not regenerate, quote or summarize each full section. Do not change an established section disposition or omit material unknowns. If the semantic comparison needs evidence not supplied, report insufficient evidence, never manufacture support. The runtime assembles the original section text after this decision.",
+        "RESEARCH_SECTION_CONSISTENCY: Decide only the cross-requirement compatibility, unresolved contradictions, remaining source dispositions and overall research_status from the separately assessed section decisions. Return COMPLETE with a brief consistency rationale (not the section prose), exact cited/rejected partition, version, and one requirement_item_coverage row per original item. Do not regenerate, quote or summarize each full section. Compare the supplied actual section findings with the admitted primary excerpts, including differences between versions and conditions. Preserve all earlier part evidence, contradictions, and unresolved or rejected judgments, not only the last part. Do not change an established section disposition or omit material unknowns. If the semantic comparison needs evidence not supplied, report insufficient evidence, never manufacture support. The runtime assembles the original section text after this decision.",
         undefined,scope.requirement,{ledgerCall:true,synthesis:true,splitOnOversize:true});
       if(response?.status==="BLOCKED")return response;
       if(response?.status!=="COMPLETE")throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
@@ -611,9 +621,17 @@ function makeResearcherContinuationInvoke(callModel,ids){
         throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
       for(const entry of sections){
         const last=entry.parts.at(-1),row=coverage.find(r=>r.item_id===entry.item_id);
-        if(!row||row.disposition!==last.coverage.disposition||!Array.isArray(row.evidence_refs)||
+        const earlierDispositions=new Set(entry.parts.map(r=>r.coverage.disposition));
+        const allPartRefs=new Set(entry.parts.flatMap(r=>r.coverage.evidence_refs));
+        // A later positive finding cannot silently erase an earlier unresolved
+        // or contradictory material finding. A later stage may explicitly
+        // reassess it against evidence; absent such a proof, keep it open.
+        const expectedDisposition=earlierDispositions.has("contradiction")?"contradiction":
+          earlierDispositions.has("unresolved")?"unresolved":
+          earlierDispositions.has("rejected")?"rejected":last.coverage.disposition;
+        if(!row||row.disposition!==expectedDisposition||!Array.isArray(row.evidence_refs)||
           row.evidence_refs.some(id=>!decision.evidence_refs.includes(id)&&!decision.rejected_source_refs.includes(id))||
-          last.coverage.evidence_refs.some(id=>!row.evidence_refs.includes(id))||
+          [...allPartRefs].some(id=>!row.evidence_refs.includes(id))||
           (row.quote!==undefined&&(typeof row.quote!=="string"||!row.quote.trim()||!exactQuote(row.evidence_refs,row.quote)))||
           (decision.research_status==="SUPPORTED"&&(!["supported","directive"].includes(row.disposition)||
            entry.parts.some(r=>r.result.research_status==="CONTRADICTORY_EVIDENCE"||r.result.contradictions.length))))
@@ -625,6 +643,13 @@ function makeResearcherContinuationInvoke(callModel,ids){
       const assessedLedger=initRequirementLedger(scope.requirement);
       for(const r of records)applyRequirementCoverage(assessedLedger,[r.coverage],r.result,ids);
       applyRequirementCoverage(assessedLedger,coverage,decision,ids);
+      // The generic ledger deliberately retains positive page-local support.
+      // Here the validated consistency row is the whole-item disposition,
+      // so restore it without deleting the earlier supporting references.
+      for(const row of coverage){
+        const item=assessedLedger.items.find(i=>i.id===row.item_id);
+        item.status=row.disposition;
+      }
       const assembled=canonical({...decision,answer:sections.map(entry=>{
         const item=ledger.items.find(x=>x.id===entry.item_id);
         return "["+item.id+"] "+item.text+"\n"+entry.parts.map(r=>{
