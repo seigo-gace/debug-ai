@@ -70,7 +70,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
   function candidateDelivery(task,graph,settled,execution){
     const admitted=execution?.admitted_work_graph;
     const plan=admitted===undefined?task.patchPlan:{disposition:"PLAN",unknowns:[],model_selection:{roles:execution.selected_roles,work_graph:admitted,...(Array.isArray(execution.admitted_acceptance_catalog)?{acceptance_catalog:execution.admitted_acceptance_catalog}:{})}};
-    return qualifyDevelopmentGraphDelivery({plan,graph,settled,directPaths:task.patchPlan?.model_selection.work_graph[0].paths??null});
+    return qualifyDevelopmentGraphDelivery({plan,graph,settled,directPaths:task.patchPlan?.model_selection.work_graph[0].paths??null,strictPlanning:true});
   }
   function receipt(task,found){
     // A completed read-only stage is not necessarily an accepted mission.

@@ -1012,6 +1012,8 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",skillTask
     }
     if(finalRound)throw new Error(`ROLE_TOOL_LOOP_LIVELOCK:${role}`);
     const remaining=calls-(totalCalls-callStart);if(remaining<=0)throw new Error(`ROLE_TOOL_CALL_BUDGET_EXHAUSTED:${role}`);
+    // Validate the whole requested batch before dispatch or durable retention.
+    for(const req of requests){if(!req||typeof req!=="object"||Array.isArray(req))throw new Error(`ROLE_TOOL_REQUEST_INVALID:${role}`);const tool=String(req.tool||"");if(!selected.tools.includes(tool))throw new Error(`ROLE_TOOL_REQUEST_NOT_ADMITTED:${role}:${tool||"<empty>"}`);}
     const bounded=requests.slice(0,Math.min(3,remaining)),results=[];
     // Preserve the unexecuted tail across bounded rounds and durable windows.
     pendingToolRequests=requests.slice(bounded.length);

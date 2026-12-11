@@ -110,3 +110,8 @@ test("available capabilities rank optional JIT skills without changing admitted 
  for(const phase of ["DEVELOPMENT_PLAN","ISOLATED_REFIX","ISOLATED_REVIEW_REFIX"]){const x=compileInvocation("patch_engineer",{personalDevelopment:true,extraSystem:"CANDIDATE_PHASE="+phase+"\nComplete the assigned candidate"});assert.match(x.system,/For a grounded candidate, operations is required/);assert.match(x.system,/patch_status: INSUFFICIENT_EVIDENCE or BLOCKED/);assert.match(x.system,/this is not a candidate or successful completion/);}
  assert.doesNotMatch(compileInvocation("patch_engineer",{}).system,/patch_status: INSUFFICIENT_EVIDENCE or BLOCKED/);
 });
+
+test("personal development returns each role result to the parent Work instead of forcing legacy diagnosis routing",()=>{
+ const {compileInvocation}=require("../control/invocation-compiler.js");
+ for(const role of ["code_scout","researcher","diagnoser","causal_scout","patch_engineer","local_reviewer"]){const personal=compileInvocation(role,{personalDevelopment:true});assert.match(personal.system,/HANDOFF=Return the canonical artifact or concrete unmet evidence to the owning Work/);assert.match(personal.system,/Parent Work selects the next admitted task/);assert.doesNotMatch(compileInvocation(role,{}).system,/HANDOFF=Return the canonical artifact/);}
+});

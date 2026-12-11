@@ -191,3 +191,13 @@ test("bounded tool rounds retain an unexecuted request tail and drain it before 
   const result=await runRoleWithReadOnlyTools({...shared,continuationState:state});assert.deepEqual(result.validated_output.operations,candidate.operations);assert.equal(result.tool_loop.total_calls,4);assert.equal(calls,2);assert.equal(fs.existsSync(path.join(f.repo,"new.js")),false);
  }finally{f.cleanup();}
 });
+
+test("inadmissible tool in a deferred batch is rejected before any acquisition or durable queue commit",async()=>{
+ const f=fixture();try{
+  const base=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});let executed=0,committed=0;
+  const runtime={...base,execute:async input=>{executed++;return base.execute(input);}};
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async()=>({content:JSON.stringify({tool_requests:[...Array.from({length:3},()=>({tool:"source.read",arguments:{path:"a.js"},reason:"inspect"})),{tool:"patch.apply",arguments:{},reason:"apply"}]})})};
+  await assert.rejects(()=>runRoleWithReadOnlyTools({aiCore,role:"patch_engineer",user:"Inspect a.js",system:"CANDIDATE_PHASE=DEVELOPMENT_PLAN",toolRuntime:runtime,allowWindowContinuation:true,durableHooks:{onRoundCommitted:async()=>{committed++;}}}),/ROLE_TOOL_REQUEST_NOT_ADMITTED:patch_engineer:patch.apply/);
+  assert.equal(executed,0);assert.equal(committed,0);
+ }finally{f.cleanup();}
+});
