@@ -14,7 +14,7 @@ function taskFailureCode(error){
   const category=typeof error?.message==="string"?error.message.split(":")[0]:"";
   return category.length<=80&&(FAILURE_CATEGORY.test(category)||CANDIDATE_FAILURE_CODES.has(category))?category:"TASK_EXECUTION_FAILED";
 }
-async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency=2,reconcile=null,resourceFor=null,resourceAvailable=null,restore=null,recover=null,canDispatch=null}){
+async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency=2,reconcile=null,resourceFor=null,resourceAvailable=null,restore=null,recover=null,canDispatch=null,recoverNewPending=false}){
   if(!Array.isArray(graph)||typeof load!=="function"||typeof save!=="function"||typeof dispatch!=="function"||typeof bindingFor!=="function"||!Number.isSafeInteger(concurrency)||concurrency<1||(resourceFor!==null&&typeof resourceFor!=="function")||(resourceAvailable!==null&&typeof resourceAvailable!=="function")||(restore!==null&&typeof restore!=="function")||(recover!==null&&typeof recover!=="function")||(canDispatch!==null&&typeof canDispatch!=="function"))throw Error("WORK_GRAPH_PORT_INVALID");
   // The runtime also consumes restored/owner-supplied graph records, not just
   // newly validated command plans. Reject malformed/cyclic graphs before effects.
@@ -101,7 +101,7 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
   }
   function recoverable(task){
     const old=records.get(task.task_id);
-    return typeof recover==="function"&&restored.has(task.task_id)&&
+    return typeof recover==="function"&&(restored.has(task.task_id)||recoverNewPending&&old?.status==="DISPATCHED")&&
       !recoveryAttempted.has(task.task_id)&&old&&
       ["FAILED","DISPATCHED"].includes(old.status)&&ready(task);
   }

@@ -48,3 +48,11 @@ test("reject stale per-item revision",async()=>{
   await store.commit(key,0,first);
   await assert.rejects(store.commit(key,0,{...first,revision:1}),{code:"STALE_WORK_ITEM_REVISION"});
 });
+
+ test("graph guarded step can resume only after exact committed CONTINUE; lost next invocation stays unknown",async()=>{
+ const auth=authority(),runId="run1",role="diagnoser",workItemId="A",inputBinding="bound",key=JSON.stringify([runId,role,workItemId]);const store=makeRoleWorkItemDurableStore({authority:auth,runId});let calls=0;
+ const opts={runId,role,workItemId,inputBinding,store,guardStepDispatch:true,validateProgress:async()=>true,validateCompletion:async()=>true,executeStep:async({step})=>{calls++;if(step===1)return {status:"CONTINUE",progress:{completed:1}};throw Object.assign(Error("AI_CORE_TIMEOUT"),{outcome_unknown:true});}};
+ const first=await continueWorkItem(opts);assert.equal(await store.canResume(key,first),true);assert.equal(calls,1);
+ await assert.rejects(continueWorkItem(opts),/AI_CORE_TIMEOUT/);assert.equal(await store.canResume(key,first),false);await assert.rejects(continueWorkItem(opts),e=>e.code==="ROLE_STEP_OUTCOME_UNKNOWN"&&e.outcome_unknown===true);assert.equal(calls,2);
+ const unguarded=makeRoleWorkItemDurableStore({authority:authority(),runId});assert.equal(await unguarded.canResume(key,first),false);
+});

@@ -52,7 +52,7 @@ function stateKey({runId,role,workItemId}){
 async function continueWorkItem({
   runId,role,workItemId,inputBinding,store,executeStep,
   validateProgress,validateCompletion,
-  maxStepsPerCall=1,maxTotalSteps=16,maxProgressBytes=8192,signal=null
+  maxStepsPerCall=1,maxTotalSteps=16,maxProgressBytes=8192,signal=null,guardStepDispatch=false
 }={}){
   if(signal!=null&&(typeof signal.aborted!=="boolean"||typeof signal.addEventListener!=="function"||typeof signal.removeEventListener!=="function"))
     throw new ContinuationError("ROLE_WORK_ITEM_SIGNAL_INVALID");
@@ -93,6 +93,10 @@ async function continueWorkItem({
     }
     // Execute is never speculatively replayed after an uncertain commit failure.
     // Caller's effect ledger/idempotency policy owns external side effects.
+    if(guardStepDispatch){
+      if(typeof store.beginStep!=="function")throw new ContinuationError("ROLE_STEP_GUARD_REQUIRED");
+      await store.beginStep(key,state);assertNotCancelled();
+    }
     const output=assertResult(await executeStep({
       runId,role,workItemId,inputBinding,step:state.steps+1,
       previousProgress:boundedJSON(state.progress,maxProgressBytes,"STORED_PROGRESS_TOO_LARGE")

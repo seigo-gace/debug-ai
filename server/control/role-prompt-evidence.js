@@ -30,8 +30,19 @@ function projectRolePrompt({task,step,previousProgress,evidence,views,structured
   // alter the internal wrapper's original evidence identity or permit truncation.
   const wrapperKeys=Object.keys(obj).sort().join("|");
   const baseWrapper="completed_tool_observations|continuation_instruction|original_system|original_user|registered_tool_evidence";
-  const proofWrapper=wrapperKeys===baseWrapper+"|unresolved_source_proof_issues"&&Array.isArray(obj.unresolved_source_proof_issues);
-  if((wrapperKeys===baseWrapper||proofWrapper)&&typeof obj.original_user==="string"){
+  const allowedOptional=["rejected_artifact_data_only","unresolved_source_proof_issues"];
+  const required=baseWrapper.split("|");
+  const actual=wrapperKeys.split("|");
+  const rejected=obj.rejected_artifact_data_only;
+  const rejectedValid=!Object.hasOwn(obj,"rejected_artifact_data_only")||(
+    rejected&&typeof rejected==="object"&&!Array.isArray(rejected)&&
+    typeof rejected.digest==="string"&&/^[a-f0-9]{64}$/.test(rejected.digest)&&
+    typeof rejected.category==="string"&&Array.isArray(rejected.violations)&&
+    ["PARSED_JSON","UNPARSEABLE","SIZE_LIMIT"].includes(rejected.format)&&
+    typeof rejected.artifact_omitted==="boolean");
+  const knownWrapper=required.every(k=>actual.includes(k))&&actual.every(k=>required.includes(k)||allowedOptional.includes(k))&&
+    (!Object.hasOwn(obj,"unresolved_source_proof_issues")||Array.isArray(obj.unresolved_source_proof_issues))&&rejectedValid;
+  if(knownWrapper&&typeof obj.original_user==="string"){
     // Full observations and registered tool records can contain the same
     // authenticated result. Preserve the observation ordering, provenance and
     // original registry order; replace only byte-equivalent canonical records.

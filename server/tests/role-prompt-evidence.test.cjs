@@ -87,3 +87,14 @@ test("structured evidence references only admitted IDs and never enlarge a short
 test("duplicate graph tool evidence is referenced only when its exact admitted record is present",()=>{
  const {deduplicateRoleEvidence}=require("../control/role-prompt-evidence.js");const rec={evidence_id:"TRE_graph",tool:"source.read",data:{content:"abc".repeat(1000)}};const user=JSON.stringify({raw_request:"Preserve both sources",scout_tool_evidence:[rec],tool_evidence:[rec]});const out=deduplicateRoleEvidence(user,["TRE_graph"]);assert.equal(out.deduplicated_records,1);const v=JSON.parse(out.user);assert.deepEqual(v.scout_tool_evidence,[rec]);assert.deepEqual(v.tool_evidence,[{registered_evidence_ref:"TRE_graph"}]);assert.equal(v.raw_request,"Preserve both sources");assert.equal(deduplicateRoleEvidence(user,[]).user,user);
 });
+
+ test("rejected artifact wrapper keeps correction data separate and projects only exact admitted evidence",()=>{
+ const tool={schema:"debugai.tool-result/v1",status:"OK",tool:"source.read",evidence_id:"TRE_a",data:{path:"a.js",content:"x".repeat(3000)}};
+ const rejected={digest:"a".repeat(64),category:"ROLE_SEMANTIC_INVALID",violations:["ROLE_FIELD_INVALID:contradictions"],format:"PARSED_JSON",artifact_omitted:false,result:{evidence:views,claims:[{evidence_refs:["EVI_not_admitted"]}]}};
+ const raw={original_system:"review",original_user:JSON.stringify({requirement_input:{raw_request:"keep exact original"},evidence:views}),completed_tool_observations:[{results:[{result:tool}]}],registered_tool_evidence:[tool],continuation_instruction:"correct",rejected_artifact_data_only:rejected};
+ const project=task=>projectRolePrompt({task:JSON.stringify(task),step:2,previousProgress:{},evidence:["TRE_a","EVI_1","EVI_2"],views,structuredTask:true});
+ for(const task of [raw,{...raw,unresolved_source_proof_issues:[{reason:"MISSING_SOURCE_READ",path:"b.js"}]}]){
+ const p=project(task);assert.deepEqual(p.task.original_user.evidence,{registered_evidence_refs:["EVI_1","EVI_2"]});assert.deepEqual(p.task.registered_tool_evidence,[{completed_observation_evidence_ref:"TRE_a"}]);assert.deepEqual(p.task.rejected_artifact_data_only,rejected);assert.deepEqual(p.task.completed_tool_observations,raw.completed_tool_observations);assert.equal(p.task.original_user.requirement_input.raw_request,"keep exact original");assert.ok(!p.registered_evidence_ids.includes("EVI_not_admitted"));
+ }
+ for(const task of [{...raw,unknown_extra:true},{...raw,rejected_artifact_data_only:{digest:"invalid"}}])assert.equal(project(task).task.original_user,raw.original_user);
+});

@@ -1,6 +1,8 @@
 "use strict";
 const {createHash}=require("node:crypto");
 const {ContinuationError}=require("./continuation.js");
+const {makeDurableWorkflowStage,loadDurableWorkflowStage}=require("../durable-workflow-stage.js");
+const {contentHash}=require("../../../orchestrator/durable-contracts.js");
 
 /**
  * Reuses RunAuthority's existing atomic durable commit and immutable records.
@@ -16,9 +18,35 @@ function makeRoleWorkItemDurableStore({authority,runId}={}){
     if(!Array.isArray(tuple)||tuple.length!==3||tuple[0]!==runId)
       throw new ContinuationError("WORK_ITEM_KEY_INVALID");
     const hash=createHash("sha256").update(key).digest("hex");
-    return {index:"role_work_item_"+hash,pathPrefix:"durable/work-item/"+runId+"/"+hash};
+    return {index:"role_work_item_"+hash,stepIndex:"role_step_"+hash.slice(0,48),pathPrefix:"durable/work-item/"+runId+"/"+hash};
+  }
+  function stepReceipt(key,manifest){
+    const {stepIndex}=locate(key),ref=manifest.workflow_input_refs?.[stepIndex];
+    if(!ref)return null;
+    const stage=loadDurableWorkflowStage({authority,recordPath:ref,expectedKey:stepIndex}),p=stage.payload;
+    if(stage.record.run_id!==runId||p.work_item_digest!==contentHash(key)||!Number.isSafeInteger(p.prior_revision)||p.prior_revision<0||!Number.isSafeInteger(p.step)||p.step<1)
+      throw new ContinuationError("WORK_ITEM_STEP_BINDING_MISMATCH");
+    return {ref,p};
+  }
+  function settledStep(receipt,state){
+    return Boolean(receipt&&state&&receipt.p.input_binding===state.input_binding&&receipt.p.prior_revision+1===state.revision&&receipt.p.step===state.steps);
   }
   return {
+    // A committed CONTINUE alone is insufficient: the next invocation might
+    // have been dispatched already. Only a positively settled step marker
+    // permits automatic continuation; legacy or uncertain effects stay pending.
+    async canResume(key,state){
+      const {manifest}=authority.loadDurable(runId);
+      return state?.status==="CONTINUE"&&settledStep(stepReceipt(key,manifest),state);
+    },
+    async beginStep(key,state){
+      const {index,stepIndex}=locate(key),{manifest}=authority.loadDurable(runId),ref=manifest.workflow_input_refs?.[index]??null;
+      const current=ref?authority.readDurableRecord(ref):null,prior=stepReceipt(key,manifest);
+      if((current?.revision??0)!==state.revision||current&&contentHash(current)!==contentHash(state))throw new ContinuationError("STALE_WORK_ITEM_REVISION");
+      if(prior&&!settledStep(prior,state))throw Object.assign(new ContinuationError("ROLE_STEP_OUTCOME_UNKNOWN"),{outcome_unknown:true});
+      const made=makeDurableWorkflowStage({runId,key:stepIndex,payload:{work_item_digest:contentHash(key),input_binding:state.input_binding,prior_revision:state.revision,step:state.steps+1}});
+      await authority.commitDurable({runId,expectedInputRefs:[{index,ref},{index:stepIndex,ref:prior?.ref??null}],manifestPatch:{workflow_input_refs:{[stepIndex]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});
+    },
     async load(key){
       const {index}=locate(key);
       const {manifest}=authority.loadDurable(runId);

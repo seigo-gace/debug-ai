@@ -122,3 +122,12 @@ test("trusted compiler tool scope is the admitted role/skill/runtime intersectio
  const y=compileInvocation("code_scout",{task,personalDevelopment:true,selectedSkillIds:x.selected_skill_ids,availableTools:[]});assert.deepEqual(y.selected_skill_ids,x.selected_skill_ids);assert.deepEqual(y.admitted_tool_ids,[]);assert.match(y.system,/ADMITTED_TOOL_SCOPE=NONE/);
  assert.throws(()=>compileInvocation("code_scout",{task,availableTools:["patch.apply"]}),/INVOCATION_TOOL_ADMISSION_INVALID/);
 });
+
+ test("schema-backed personal role invocation removes only redundant envelope repetition",()=>{
+ const {WORK_ITEM_ENVELOPE}=require("../control/invocation-compiler.js");
+ for(const role of ["code_scout","causal_scout","researcher","diagnoser","patch_engineer","local_reviewer"]){
+ const opts={outputEnvelope:WORK_ITEM_ENVELOPE,personalDevelopment:true,extraSystem:"Preserve exact original task"};const legacy=compileInvocation(role,opts).system,actual=compileInvocation(role,{...opts,schemaBoundWorkItem:true}).system;
+ assert.match(legacy,/FINAL_FORMAT_CHECK=/);assert.doesNotMatch(actual,/FINAL_FORMAT_CHECK=/);assert.equal(actual,legacy.split("\n").filter(x=>!x.startsWith("FINAL_FORMAT_CHECK=")).join("\n"));assert.match(actual,/TOP_LEVEL_PROTOCOL=/);assert.match(actual,/Preserve exact original task/);
+ }
+ assert.throws(()=>compileInvocation("code_scout",{schemaBoundWorkItem:true}),/INVOCATION_SCHEMA_BOUND_WORK_ITEM_INVALID/);
+});

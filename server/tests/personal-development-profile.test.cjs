@@ -183,3 +183,20 @@ test("personal command gate forwards existing cache setting for both planner and
   assert.deepEqual(sent.map(x=>x.cache_prompt),[promptCache,promptCache]);
  }
 });
+
+ test("all six personal role work item wire requests keep the admitted schema, phase and semantic policies without duplicate format check",async()=>{
+ const {WORK_ITEM_ENVELOPE,PERSONAL_MASTER_PREFIX}=require("../control/invocation-compiler.js"),{createHash}=require("node:crypto");
+ const gates=config(),calls=[];
+ const fetchImpl=async(url,o)=>{const model=Object.values(gates).find(g=>url.startsWith(g.origin)).model_id;if(o.method==="GET")return {ok:true,status:200,text:async()=>JSON.stringify({object:"list",data:[{object:"model",id:model}]})};const body=JSON.parse(o.body);calls.push({body,wire:o.body});return {ok:true,status:200,text:async()=>JSON.stringify({model,choices:[{finish_reason:"stop",message:{content:JSON.stringify({status:"BLOCKED",reason:"fixture requires additional evidence"})}}],usage:{prompt_tokens:24,completion_tokens:10,total_tokens:34}})};};
+ const ai=createAiCoreAdapter({baseUrl:"http://127.0.0.1:18187",apiKey:"test",dispatchMode:"model_gates",commandModelGates:gates,personalDevelopment:true,runtimeContextTokens:8192,dispatcher:{},fetchImpl});
+ for(const role of Object.keys(ROLE_EXECUTION_PROFILES.PERSONAL_DEVELOPMENT)){
+ const phase=role==="local_reviewer"?"REVIEW_PHASE=READ_ONLY_DELIVERABLE\n":role==="patch_engineer"?"CANDIDATE_PHASE=DEVELOPMENT_PLAN\n":"";
+ const user=JSON.stringify({task:"Keep original requested source and scope"}),out=await ai.callRoleModel(role,executionModelForRole(role,"PERSONAL_DEVELOPMENT"),{system:phase+"Preserve the exact original requirement",user,maxTokens:512,outputEnvelope:WORK_ITEM_ENVELOPE,availableTools:[],deadlineAt:Date.now()+10000});
+ const {body,wire}=calls.at(-1),system=body.messages[0].content;
+ assert.ok(system.startsWith(PERSONAL_MASTER_PREFIX+"\n"));assert.doesNotMatch(system,/FINAL_FORMAT_CHECK=/);assert.match(system,/TOP_LEVEL_PROTOCOL=/);assert.match(system,/ADMITTED_TOOL_SCOPE=NONE/);assert.match(system,/Preserve the exact original requirement/);assert.equal(body.messages[1].content,user);
+ assert.deepEqual(body.response_format.schema.oneOf.map(v=>v.properties.status.enum[0]),["CONTINUE","COMPLETE","BLOCKED"]);assert.ok(body.response_format.schema.oneOf.every(v=>v.additionalProperties===false));
+ if(role==="local_reviewer"){assert.match(system,/REVIEW_SCOPE=READ_ONLY_DELIVERABLE/);assert.doesNotMatch(system,/REVIEW_SCOPE=HYPOTHESIS_ONLY/);}
+ if(role==="patch_engineer")assert.match(system,/CANDIDATE_SCOPE=ISOLATED_ONLY/);
+ assert.equal(out.telemetry.request_body_sha256,createHash("sha256").update(wire).digest("hex"));assert.equal(out.telemetry.system_prompt_sha256,createHash("sha256").update(system).digest("hex"));
+ }assert.equal(calls.length,6);
+});
