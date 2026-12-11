@@ -793,3 +793,18 @@ test("oversized consistency is resumed per original item without redoing complet
  assert.equal(next.status,"COMPLETE");assert.equal(next.result.research_status,"SUPPORTED");assert.equal(whole,1);assert.equal(sectionCalls,3);assert.deepEqual(scoped,[0,1,2]);
  assert.ok(next.result.answer.includes("Actual finding 0"));assert.ok(next.result.answer.includes("Comparison 2"));
 });
+
+
+test("saved source disposition is correctable only with the exact admitted source and explicit reason",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture();
+ const {beginResearcherSourceCoverageRepair,beginResearcherSectionAssessment}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const saved=beginResearcherSourceCoverageRepair(prompt,ids,supported("guide",[a.evidence_id],[c.evidence_id]));
+ const initial=beginResearcherSectionAssessment(prompt,ids,supported("prior",[a.evidence_id,b.evidence_id],[c.evidence_id]),saved);
+ const row={item_id:"req-0",disposition:"supported",evidence_refs:[c.evidence_id],quote:c.data.excerpt,reason:"SOURCE_DISPOSITION_CORRECTION: Reassessed the actual admitted source against the requested condition"};
+ const mock=row=>baseResearcherContinuationInvoke(async()=>({status:"COMPLETE",result:{...supported("Reassessed source finding",[c.evidence_id]),requirement_item_coverage:[row]}}),ids);
+ const result=await mock(row)(prompt,{previousProgress:initial});
+ assert.equal(result.status,"CONTINUE");
+ assert.equal(result.progress.research_recovery.section_assembly.sections[0].parts[0].result.evidence_refs[0],c.evidence_id);
+ await assert.rejects(mock({...row,quote:a.data.excerpt})(prompt,{previousProgress:initial}),/RESEARCH_RECOVERY_SECTION_INVALID/);
+ await assert.rejects(mock({...row,reason:"Changed without proof"})(prompt,{previousProgress:initial}),/RESEARCH_RECOVERY_SECTION_INVALID/);
+});

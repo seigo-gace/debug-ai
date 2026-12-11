@@ -510,8 +510,11 @@ function makeResearcherContinuationInvoke(callModel,ids){
       const partitionValid=p=>new Set(p.evidence_refs).size===p.evidence_refs.length&&
         new Set(p.rejected_source_refs).size===p.rejected_source_refs.length&&
         !p.evidence_refs.some(id=>p.rejected_source_refs.includes(id))&&
-        (!fixed||(p.evidence_refs.every(id=>fixed.evidence_refs.includes(id))&&p.rejected_source_refs.every(id=>fixed.rejected_source_refs.includes(id))))&&
-        (!base?.bound_version||!p.bound_version||base.bound_version===p.bound_version);
+        (!fixed||[...p.evidence_refs,...p.rejected_source_refs].every(id=>fixed.evidence_refs.includes(id)||fixed.rejected_source_refs.includes(id)))&&
+        (!p.bound_version||!base?.bound_version||p.bound_version===base.bound_version||
+          sourceIndex.some(source=>p.evidence_refs.includes(source.evidence_id)&&source.version===p.bound_version));
+      const dispositionChanges=p=>fixed?[...p.evidence_refs.filter(id=>fixed.rejected_source_refs.includes(id)),
+        ...p.rejected_source_refs.filter(id=>fixed.evidence_refs.includes(id))]:[];
       // Reuse the admitted source and saved finding inventory. A split is
       // a cursor over the same material, never a new retrieval or task ID.
       function sectionInputs(item){
@@ -547,12 +550,16 @@ function makeResearcherContinuationInvoke(callModel,ids){
       }
       const exactQuote=(refs,quote)=>scope.primarySources.some(s=>refs.includes(s.evidence_id)&&typeof s.excerpt==="string"&&s.excerpt.includes(quote))||
         scope.units.some(u=>{const r=u.value?.result??u.value;return refs.includes(r?.evidence_id)&&typeof r.data?.content==="string"&&r.data.content.includes(quote);});
+      const correctionProven=(id,row)=>row?.evidence_refs?.includes(id)&&typeof row.reason==="string"&&
+        /^SOURCE_DISPOSITION_CORRECTION:\s*\S/.test(row.reason)&&typeof row.quote==="string"&&row.quote.trim()&&
+        scope.primarySources.some(source=>source.evidence_id===id&&source.excerpt.includes(row.quote));
       const checkPart=(item,record)=>{
         if(!record||record.item_id!==item.id||record.digest!==hash({item_id:record.item_id,result:record.result,coverage:record.coverage,
           ...(record.range?{range:record.range}:{})}))
           throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
         const p=canonical(record.result,ids),row=record.coverage;
         if(!partitionValid(p)||!p.answer.trim()||p.answer.length>answerLimit||!row||row.item_id!==item.id||
+          dispositionChanges(p).some(id=>!correctionProven(id,row))||
           !["supported","contradiction","unresolved","rejected","directive",...(record.range?["page_local_absence"]:[])].includes(row.disposition)||
           typeof row.reason!=="string"||!row.reason.trim()||!Array.isArray(row.evidence_refs)||
           new Set(row.evidence_refs).size!==row.evidence_refs.length||
@@ -623,7 +630,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
           range={binding:input.binding,unit:split.cursor,start:split.offset,end,complete:false};
           windowText=window.text.slice(range.start,range.end);
         }else if(prior.some(p=>p.range))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
-        const sectionPolicy="RESEARCH_SECTION_ASSESSMENT: Assess ONLY section_requirement from the original task against actual evidence. Return one bounded canonical finding and exactly one requirement_item_coverage row for its ID. A COMPLETE is the decision for THIS requirement only; if more material findings remain for this item, CONTINUE with a new bounded completed_result, never repeat earlier completed_section_parts. Preserve exact version, source attribution, limitations, contradictions and uncertainty. For a directive record why it is a constraint; do not invent evidence. Cite actual admitted IDs and exact quotes; do not claim whole-task success. The machine assembles the separately assessed sections. No whole-answer regeneration.";
+        const sectionPolicy="RESEARCH_SECTION_ASSESSMENT: Assess ONLY section_requirement from the original task against actual evidence. Return one bounded canonical finding and exactly one requirement_item_coverage row for its ID. A COMPLETE is the decision for THIS requirement only; if more material findings remain for this item, CONTINUE with a new bounded completed_result, never repeat earlier completed_section_parts. Preserve exact version, source attribution, limitations, contradictions and uncertainty. For a directive record why it is a constraint; do not invent evidence. Cite actual admitted IDs and exact quotes; do not claim whole-task success. The machine assembles the separately assessed sections. To correct a prior mistaken cited/rejected source judgment, include the affected admitted source ID in the coverage row, an exact quote from that source, and reason starting SOURCE_DISPOSITION_CORRECTION: explaining the actual error. Keep version-local conclusions distinct. No whole-answer regeneration.";
         const unresolvedRecord=(message,range=null)=>makeRecord(current,{
           research_status:"INSUFFICIENT_EVIDENCE",answer:message,evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null,
           requirement_item_coverage:[{item_id:current.id,disposition:"unresolved",evidence_refs:[],reason:message}]
@@ -685,8 +692,9 @@ function makeResearcherContinuationInvoke(callModel,ids){
       const records=sections.flatMap(s=>s.parts);
       const answers=records.map(normalized);
       if(new Set(answers).size!==answers.length)throw new ContinuationError("NO_SEMANTIC_PROGRESS");
-      const versions=[...new Set([base?.bound_version,...records.map(r=>r.result.bound_version)].filter(Boolean))];
-      if(versions.length>1)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_VERSION_CONFLICT");
+      const versions=[...new Set(records.map(r=>r.result.bound_version).filter(Boolean))];
+      const expectedVersion=versions.length>1?null:versions[0]??base?.bound_version??null;
+      const correctedSourceIds=new Set(records.flatMap(r=>dispositionChanges(r.result)));
       const cited=[...new Set(records.flatMap(r=>r.result.evidence_refs))],rejected=[...new Set(records.flatMap(r=>r.result.rejected_source_refs))];
       if(cited.some(id=>rejected.includes(id)))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_DISPOSITION_CONFLICT");
       // This is a semantic consistency decision, not a new deliverable.
@@ -708,7 +716,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
         verified_primary_sources:comparisonSources,source_inventory:sourceIndex.map(({evidence_id,source_ref,version,document_kind})=>({evidence_id,source_ref,version,document_kind})),
         requirement_items:ledger.items.map(({id,text})=>({id,text})),...(fixed?{required_source_partition:dispositionMap(fixed)}:{}),
         unaccounted_primary_sources:sourceIndex.filter(s=>!cited.includes(s.evidence_id)&&!rejected.includes(s.evidence_id))};
-      const consistencyPolicy="RESEARCH_SECTION_CONSISTENCY: Decide only the cross-requirement compatibility, unresolved contradictions, remaining source dispositions and overall research_status from the separately assessed section decisions. Return COMPLETE with a brief consistency rationale (not the section prose), exact cited/rejected partition, version, and one requirement_item_coverage row per original item. Do not regenerate, quote or summarize each full section. Compare the supplied actual section findings with the admitted primary excerpts, including differences between versions and conditions. Preserve all earlier part evidence, contradictions, and unresolved or rejected judgments, not only the last part. A page_local_absence is a local range observation, never whole-item negation; if no range supports an item, the item remains unresolved. Do not change an established section disposition or omit material unknowns. If the semantic comparison needs evidence not supplied, report insufficient evidence, never manufacture support. The runtime assembles the original section text after this decision.";
+      const consistencyPolicy="RESEARCH_SECTION_CONSISTENCY: Decide only the cross-requirement compatibility, unresolved contradictions, remaining source dispositions and overall research_status from the separately assessed section decisions. Return COMPLETE with a brief consistency rationale (not the section prose), exact cited/rejected partition, version, and one requirement_item_coverage row per original item. Do not regenerate, quote or summarize each full section. Compare the supplied actual section findings with the admitted primary excerpts, including differences between versions and conditions. Preserve all earlier part evidence, contradictions, and unresolved or rejected judgments, not only the last part. A page_local_absence is a local range observation, never whole-item negation; if no range supports an item, the item remains unresolved. Do not erase established findings or omit material unknowns. Any justified source-disposition correction requires its affected source ID, exact source quote, and reason starting SOURCE_DISPOSITION_CORRECTION:. When distinct verified versions are represented, set bound_version to null and keep the version distinctions in the rationale. If the semantic comparison needs evidence not supplied, report insufficient evidence, never manufacture support. The runtime assembles the original section text after this decision.";
       const compareBinding=hash({assembly:assembly.binding,sections:records.map(r=>r.digest),comparisonData});
       const compareRecord=(raw,itemId=null)=>{
         const {result,coverage}=stripRequirementCoverage(raw),decision=canonical(result,ids);
@@ -719,6 +727,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
             typeof row.reason!=="string"||!row.reason.trim()||
             (row.quote!==undefined&&(typeof row.quote!=="string"||!row.quote.trim()||!exactQuote(row.evidence_refs,row.quote)))))
           throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
+        if(dispositionChanges(decision).some(id=>!correctedSourceIds.has(id)&&!coverage.some(row=>correctionProven(id,row))))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
         const record={decision,coverage};
         return {...record,digest:hash(record)};
       };
@@ -792,18 +801,22 @@ function makeResearcherContinuationInvoke(callModel,ids){
         const observedContradictions=unique(all.flatMap(r=>r.decision.contradictions));
         const statuses=all.map(r=>r.decision.research_status);
         const boundVersions=[...new Set(all.map(r=>r.decision.bound_version).filter(Boolean))];
-        if(boundVersions.length>1)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_VERSION_CONFLICT");
+        // Distinct authenticated version-local decisions are not a single global version.
         decision=canonical({research_status:observedContradictions.length||statuses.includes("CONTRADICTORY_EVIDENCE")?"CONTRADICTORY_EVIDENCE":statuses.includes("INSUFFICIENT_EVIDENCE")?"INSUFFICIENT_EVIDENCE":"SUPPORTED",
           answer:all.map(r=>r.decision.answer).join("\n\n"),evidence_refs:[...new Set(all.flatMap(r=>r.decision.evidence_refs))],
-          rejected_source_refs:[...new Set(all.flatMap(r=>r.decision.rejected_source_refs))],contradictions:observedContradictions,bound_version:boundVersions[0]??null},ids);
+          rejected_source_refs:[...new Set(all.flatMap(r=>r.decision.rejected_source_refs))],contradictions:observedContradictions,bound_version:boundVersions.length>1?null:boundVersions[0]??expectedVersion},ids);
       }
+      const provenChanges=new Set([...correctedSourceIds,...dispositionChanges(decision).filter(id=>coverage?.some(row=>correctionProven(id,row)))]);
+      const correctedFixed=fixed?{...fixed,bound_version:expectedVersion,
+        evidence_refs:[...fixed.evidence_refs.filter(id=>!provenChanges.has(id)||decision.evidence_refs.includes(id)),...fixed.rejected_source_refs.filter(id=>provenChanges.has(id)&&decision.evidence_refs.includes(id))],
+        rejected_source_refs:[...fixed.rejected_source_refs.filter(id=>!provenChanges.has(id)||decision.rejected_source_refs.includes(id)),...fixed.evidence_refs.filter(id=>provenChanges.has(id)&&decision.rejected_source_refs.includes(id))]}:null;
       if(!partitionValid(decision)||!decision.answer.trim()||(comparison===undefined&&decision.answer.length>answerLimit)||
         !Array.isArray(coverage)||coverage.length!==sections.length||
         new Set(coverage.map(r=>r.item_id)).size!==sections.length||
         cited.some(id=>!decision.evidence_refs.includes(id))||rejected.some(id=>!decision.rejected_source_refs.includes(id))||
-        (versions.length&&decision.bound_version!==versions[0])||
+        (expectedVersion!==null&&decision.bound_version!==expectedVersion||versions.length>1&&decision.bound_version!==null)||
         (decision.research_status==="SUPPORTED"&&(unresolved.length||decision.contradictions.length))||
-        (fixed&&!validateReconciliation(fixed,decision)))
+        (correctedFixed&&!validateReconciliation(correctedFixed,decision)))
         throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
       for(const entry of sections){
         const last=entry.parts.at(-1),row=coverage.find(r=>r.item_id===entry.item_id);
@@ -847,7 +860,8 @@ function makeResearcherContinuationInvoke(callModel,ids){
       }).join("\n\n")+"\n\nConsistency:\n"+decision.answer,
         contradictions:[...new Set([...records.flatMap(r=>r.result.contradictions),...decision.contradictions])]},ids);
       if(collectLedgerValidationIssues(assessedLedger,assembled,scope.primarySources,ids,{strict:true,unresolvedPrimaryRefs:unresolved}).length||
-         ledger.items.some(item=>item.status==="supported"&&!item.supporting_evidence_refs.some(id=>assembled.evidence_refs.includes(id))))
+         ledger.items.some(item=>item.status==="supported"&&!item.supporting_evidence_refs.some(id=>assembled.evidence_refs.includes(id))&&
+           !item.supporting_evidence_refs.every(id=>provenChanges.has(id))))
         throw new ContinuationError("RESEARCH_RECOVERY_REQUIREMENT_LEDGER_INCOMPLETE");
       return complete(assembled);
     }
