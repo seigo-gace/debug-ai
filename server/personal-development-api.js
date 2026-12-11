@@ -106,7 +106,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     // An idle durable terminal state may have no specialised result (for
     // example a failed model/Tool call before final aggregation). Expose the
     // actual processing boundary without declaring a mission complete.
-    const qualifiedReview=task.role==="local_reviewer"&&settled&&found.read_only_verification?.run_id===found.run_id&&verification?.schema==="debugai.verify-result/v1"&&verification.read_only===true&&verification.patch_applied===false&&verification.review_evidence?.coverage?.complete===true&&!verification.local_review_error&&verification.local_review?.decision==="DONE"&&["PASS","FAIL"].includes(verification.review_mode==="SOURCE_ONLY"?verification.source_review_verdict:verification.verdict);
+    const qualifiedReview=task.role==="local_reviewer"&&settled&&found.read_only_verification?.run_id===found.run_id&&verification?.schema==="debugai.verify-result/v1"&&verification.read_only===true&&verification.patch_applied===false&&verification.review_evidence?.coverage?.complete===true&&!verification.local_review_error&&verification.local_review?.decision==="DONE"&&["PASS","FAIL"].includes(verification.local_review.verdict)&&verification.local_review.verdict===(verification.review_mode==="SOURCE_ONLY"?verification.source_review_verdict:verification.verdict);
     const idle=found.durable?.active_in_process===false;
     const terminal=idle&&["DONE","FAILED"].includes(found.durable?.job_status);
     const blocked=idle&&found.durable?.job_status==="BLOCKED";

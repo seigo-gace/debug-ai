@@ -154,6 +154,36 @@ function developmentPlanningReady(graph,ancestors){
     });
   });
 }
+// A semantic replan uses the same existing graph contract. Preserve bound
+// effects, original write scope, artifact obligations, and every acceptance ID.
+function validateDevelopmentGraphRevision({previous,next,request,boundIds=[],retirableIds=[],reservedIds=[]}={}){
+  const same=(a,b)=>require("../../orchestrator/durable-contracts.js").contentHash(a)===require("../../orchestrator/durable-contracts.js").contentHash(b);
+  if(!supportsDevelopmentGraph(previous)||!supportsDevelopmentGraph(next)||!developmentAcceptanceCoverage(next.model_selection.work_graph).complete||!supportsDevelopmentPlanning(next))return false;
+  const before=previous.model_selection,after=next.model_selection,old=before.work_graph,graph=after.work_graph;
+  const byId=new Map(graph.map(t=>[t.task_id,t])),oldById=new Map(old.map(t=>[t.task_id,t])),retirable=new Set(retirableIds),reserved=new Set(reservedIds);
+  if(!same(before.role_models??[],after.role_models??[]))return false;
+  const candidate=tasks=>tasks.find(t=>t.kind==="candidate");
+  if(!same([...candidate(old).paths].sort(),[...candidate(graph).paths].sort()))return false;
+  const oldCatalog=before.acceptance_catalog,newCatalog=after.acceptance_catalog;
+  if(oldCatalog&&!newCatalog)return false;
+  if(newCatalog){
+    try{validateAcceptanceCatalog(newCatalog,graph,request,"PLAN");}catch{return false;}
+    if(oldCatalog?.some(row=>!newCatalog.some(n=>same(n,row))))return false;
+  }
+  const coverage=new Set(graph.flatMap(t=>t.acceptance_ids));
+  if(old.some(t=>t.acceptance_ids.some(id=>!coverage.has(id))))return false;
+  // A same ID cannot silently change an already admitted input or be reused
+  // after an earlier attempt was retired. A correction uses a new work ID.
+  if(boundIds.some(id=>!retirable.has(id)&&(!oldById.has(id)||!byId.has(id)||!same(oldById.get(id),byId.get(id)))))return false;
+  if(graph.some(t=>reserved.has(t.task_id)||retirable.has(t.task_id)))return false;
+  if(!retirableIds.length||retirableIds.some(id=>oldById.get(id)?.kind!=="research"))return false;
+  // Preserve each original non-research deliverable and its exact acceptance
+  // coverage. Research may change method but not abandon its requirement.
+  if(old.some(t=>t.kind!=="research"&&t.acceptance_ids.some(id=>!graph.some(n=>n.kind===t.kind&&n.acceptance_ids.includes(id)))))return false;
+  const workMeaning=t=>({kind:t.kind,role:t.role,paths:t.paths,deliverable:t.deliverable,verification:t.verification,acceptance_ids:t.acceptance_ids});
+  if(retirableIds.some(id=>{const t=oldById.get(id);return !graph.some(n=>n.kind==="research"&&!oldById.has(n.task_id)&&n.acceptance_ids.some(a=>t.acceptance_ids.includes(a))&&!same(workMeaning(n),workMeaning(t)));}))return false;
+  return true;
+}
 // Consultation is an advisory subgraph of the already admitted task. It
 // cannot introduce a write, test, reviewer approval, model override or role.
 function consultationResearchGraph(candidate,allowedRoles,availableEvidenceIds){
@@ -281,4 +311,4 @@ function buildPlanningSelectionCandidate(selection,instruction){
   validateWorkGraph(workGraph,roles,executionDisposition);
   return {disposition:executionDisposition,expected_decision:planned?"Produce the requested "+capability+" using the read-only workflow."+pendingPolicy:"Unresolved prerequisite: "+unknowns.join("; "),action_plan:workGraph.map(t=>t.deliverable),model_selection:{roles,policy:"Model-selected read-only research; existing deterministic graph; independent review.",work_graph:workGraph},tool_selection:"Existing admitted read-only tools for selected research.",correction:"No source mutation, test execution, or application of future work.",verification:"Independent evidence-based evaluation against the complete original request."+pendingPolicy,completion_criteria:task,evidence_refs:[],unknowns:planned?[]:[...unknowns]};
 }
-module.exports={validateAcceptanceCatalog,acceptanceCatalogSchema,assignedAcceptanceRequirements,developmentAcceptanceCoverage,supportsDevelopmentPlanning,developmentPlanningReviewTarget,developmentPlanningReady,consultationResearchGraph,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,extractPlanningTaskPaths,mergePlanningResearchByScope,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};
+module.exports={validateDevelopmentGraphRevision,validateAcceptanceCatalog,acceptanceCatalogSchema,assignedAcceptanceRequirements,developmentAcceptanceCoverage,supportsDevelopmentPlanning,developmentPlanningReviewTarget,developmentPlanningReady,consultationResearchGraph,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,extractPlanningTaskPaths,mergePlanningResearchByScope,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};

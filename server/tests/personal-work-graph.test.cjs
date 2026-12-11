@@ -171,3 +171,19 @@ test("the original request acceptance catalog rejects unknown or omitted work ID
  assert.deepEqual(assignedAcceptanceRequirements(plan,g[0]),catalog.slice(0,2));
  assert.ok(personalPlanResponseFormat().schema.properties.model_selection.required.includes("acceptance_catalog"));
 });
+
+test("replan replaces only unqualified research with new work while retaining the original candidate and acceptance scope",()=>{
+  const {validateDevelopmentGraphRevision}=require("../command-module/work-graph.js");
+  const make=work_graph=>({disposition:"PLAN",unknowns:[],model_selection:{roles:["code_scout","patch_engineer","local_reviewer"],work_graph}});
+  const prior=make([task("read","research","code_scout"),task("patch","candidate","patch_engineer",["read"]),task("test","verification","tool",["patch"]),task("review","review","local_reviewer",["test"])]);
+  const revisedRead={...task("read_more","research","code_scout"),deliverable:"inspect missing caller using the existing source contract"};
+  const revised=make([revisedRead,{...prior.model_selection.work_graph[1],depends_on:["read_more"]},...prior.model_selection.work_graph.slice(2)]);
+  const args={previous:prior,next:revised,request:"original",boundIds:["read"],retirableIds:["read"]};
+  assert.equal(validateDevelopmentGraphRevision(args),true);
+  assert.equal(validateDevelopmentGraphRevision({...args,boundIds:["read","patch"]}),false);
+  assert.equal(validateDevelopmentGraphRevision({...args,reservedIds:["read_more"]}),false);
+  const changed=structuredClone(revised);changed.model_selection.work_graph[1].paths=["other.cjs"];
+  assert.equal(validateDevelopmentGraphRevision({...args,next:changed}),false);
+  const repeated=structuredClone(revised);repeated.model_selection.work_graph[0].deliverable="research";
+  assert.equal(validateDevelopmentGraphRevision({...args,next:repeated}),false);
+});
