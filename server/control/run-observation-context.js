@@ -5,7 +5,6 @@ const {createRunObservationProvider}=require("./run-observation-provider.js");
 const crypto=require("node:crypto");
 const {ROLES}=require("../roles.js");
 const {validateReportedTokenBudget}=require("../adapters/chat-model-gate.js");
-const {PERSONAL_MASTER_PROMPT_VERSION,PERSONAL_MASTER_PROMPT_HASH}=require("./invocation-compiler.js");
 
 const STORAGE=new AsyncLocalStorage();
 const WRAPPED=new WeakMap();
@@ -76,7 +75,9 @@ function observeAiCalls({aiCore,runId,runtimeEvidence,onEvent=null}={}){
           const upstreamHttp=event.upstream_http_status,upstreamCode=event.upstream_reported_code,mode=event.dispatch_mode;
           const payload={schema:"debugai.ai-invocation/v1",event_sequence:++eventSequence,invocation_id:invocationId,adapter_invocation_id:event.invocation_id||null,role,model:observedModel,phase:event.phase,event_kind:event.event_kind||"PROGRESS",dispatch_attempt:event.dispatch_attempt??null,started_at:startedAt,last_progress_at:event.last_progress_at??Date.now(),last_observed_at:Date.now(),elapsed_ms:Date.now()-startedAt,phase_elapsed_ms:event.phase_elapsed_ms??null,queue_wait_ms:event.queue_wait_ms??null,prepare_ms:event.prepare_ms??null,backend_phase:null,backend_progress:"UNKNOWN",continuation_assessment:event.continuation_assessment||null,failure_code:event.failure_code||null,timeout_class:event.timeout_class||null,completion_kind:["OUTPUT_LIMIT","UNEXPECTED_TOOL_CALL","REASONING_ONLY","EMPTY_FINAL","OTHER_FINISH"].includes(event.completion_kind)?event.completion_kind:null,upstream_http_status:Number.isInteger(upstreamHttp)&&upstreamHttp>=400&&upstreamHttp<=599?upstreamHttp:null,upstream_reported_code:typeof upstreamCode==="string"&&/^[A-Z][A-Z0-9_]{1,63}$/.test(upstreamCode)?upstreamCode:null,dispatch_mode:["model_gates","legacy"].includes(mode)?mode:null,upstream_token_budget:mode==="model_gates"?validateReportedTokenBudget(event.upstream_token_budget,upstreamCode):null,telemetry};
           const observed=event.control_plane;
-          if(observed?.master_policy_version===PERSONAL_MASTER_PROMPT_VERSION&&observed?.master_policy_hash===PERSONAL_MASTER_PROMPT_HASH){
+          if(observed&&observed.master_policy_version&&observed.master_policy_hash&&
+            observed.master_policy_version===require("./invocation-compiler.js").PERSONAL_MASTER_PROMPT_VERSION&&
+            observed.master_policy_hash===require("./invocation-compiler.js").PERSONAL_MASTER_PROMPT_HASH){
             payload.master_policy_version=observed.master_policy_version;payload.master_policy_hash=observed.master_policy_hash;
             if(Array.isArray(observed.selected_skill_ids)&&observed.selected_skill_ids.every(s=>typeof s==="string"&&/^[a-z0-9_-]+$/.test(s)))payload.selected_skill_ids=observed.selected_skill_ids;
           }
