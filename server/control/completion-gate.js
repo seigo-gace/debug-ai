@@ -113,8 +113,12 @@ function developmentGraphCandidateObserved({candidate,evidenceGap,checks,reviews
 function evaluateAcceptanceReview({requirements,review,anchorIds,availableEvidenceIds}={}){
   if(requirements==null)return null;
   const available=new Set(availableEvidenceIds||[]),anchors=[...new Set(anchorIds||[])],ids=requirements.map(r=>r.acceptance_id),claims=Array.isArray(review?.claims)?review.claims:[];
-  const covered=ids.filter(id=>claims.some(c=>{
-    const prefix="ACCEPTANCE "+id+":";
+  const criterionPrefix=id=>"ACCEPTANCE "+id+":";
+  // A cited positive claim cannot erase an explicitly unresolved assessment
+  // of that same criterion. Return the affected ID to the existing repair path.
+  const unresolved=ids.filter(id=>claims.some(c=>["UNKNOWN","HYPOTHESIS","REJECTED"].includes(c?.type)&&typeof c.statement==="string"&&c.statement.startsWith(criterionPrefix(id))));
+  const covered=ids.filter(id=>!unresolved.includes(id)&&claims.some(c=>{
+    const prefix=criterionPrefix(id);
     return ["FACT","INFERENCE"].includes(c?.type)&&typeof c.statement==="string"&&c.statement.startsWith(prefix)&&c.statement.slice(prefix.length).trim().length>0&&Array.isArray(c.evidence_refs)&&anchors.length>=2&&anchors.every(ref=>available.has(ref)&&c.evidence_refs.includes(ref))&&c.evidence_refs.every(ref=>available.has(ref));
   }));
   const missing=ids.filter(id=>!covered.includes(id));

@@ -134,4 +134,17 @@ function graphReviewClaimRecoveryPin(authority,runId,manifest,pin,failure){
   if(item?.status!=="CONTINUE")return null;
   return {pin_digest:contentHash(pin),failure_ref:failure.path,item_digest:contentHash(item),item_revision:item.revision};
 }
-module.exports={graphReviewClaimRecoveryPin,pinnedGraphReviewWorkItem,assertPinnedGraphBindingRecovery,requalifyPinnedGraphReview,resolveStructuredRoleCheckpoint,workflowStagePath,normalizeStagePayload,makeDurableWorkflowStage,loadDurableWorkflowStage,LOCAL_STAGE_MAX_AGE_MS,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding};
+// Execution and observation must resolve the same admitted revision from one manifest.
+function loadEffectiveGraphRevision({authority,runId,inputRecord,manifest}){
+  const ref=manifest.workflow_input_refs?.graph_plan_revision;
+  if(!ref)return null;
+  const stage=loadDurableWorkflowStage({authority,recordPath:ref,expectedKey:"graph_plan_revision"});
+  const p=stage.payload,original=inputRecord.payload.command_plan;
+  if(stage.record.run_id!==runId||ref!==workflowStagePath(runId,stage.record.workflow_data_id)||
+     !["DEVELOPMENT_V1","READ_ONLY_V1"].includes(original?.graph_execution)||p.input_digest!==inputRecord.payload_digest||
+     p.repository_revision!==manifest.snapshot_refs?.repository_snapshot_id||
+     !Number.isSafeInteger(p.ordinal)||p.ordinal<1||!Array.isArray(p.retired)||!p.context_refs||!Array.isArray(p.candidate?.model_selection?.work_graph))
+    throw Error("GRAPH_PLAN_REVISION_BINDING_MISMATCH");
+  return {...stage,path:ref};
+}
+module.exports={loadEffectiveGraphRevision,graphReviewClaimRecoveryPin,pinnedGraphReviewWorkItem,assertPinnedGraphBindingRecovery,requalifyPinnedGraphReview,resolveStructuredRoleCheckpoint,workflowStagePath,normalizeStagePayload,makeDurableWorkflowStage,loadDurableWorkflowStage,LOCAL_STAGE_MAX_AGE_MS,localStageBinding,reusableLocalStage,graphArtifactBinding,legacyDevelopmentGraphBinding};

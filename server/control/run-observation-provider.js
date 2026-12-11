@@ -62,10 +62,12 @@ function projectGraphState({runId,manifest,authority}){
   if(!inputRef||typeof authority.readDurableRecord!=="function")return null;
   const {contentHash}=require("../../orchestrator/durable-contracts.js");
   const {workflowInputPath}=require("./durable-workflow-input.js");
-  const {loadDurableWorkflowStage,workflowStagePath}=require("./durable-workflow-stage.js");
+  const {loadDurableWorkflowStage,workflowStagePath,loadEffectiveGraphRevision}=require("./durable-workflow-stage.js");
   const input=authority.readDurableRecord(inputRef,{expectedSchema:"workflow-data/v1"});
   if(input.run_id!==runId||input.kind!=="INPUT_MANIFEST"||inputRef!==workflowInputPath(runId,input.workflow_data_id)||contentHash(input.payload)!==input.payload_digest)throw Error("RUN_OBSERVATION_GRAPH_INPUT_BINDING_MISMATCH");
-  const plan=input.payload?.command_plan,graph=plan?.candidate?.model_selection?.work_graph;
+  const originalPlan=input.payload?.command_plan;
+  const revision=loadEffectiveGraphRevision({authority,runId,inputRecord:input,manifest});
+  const plan=revision?{...originalPlan,candidate:revision.payload.candidate}:originalPlan,graph=plan?.candidate?.model_selection?.work_graph;
   if(!plan?.graph_execution||!Array.isArray(graph))return null;
   const byId=new Map(graph.map(t=>[t.task_id,t])),receipts=new Map();
   if(byId.size!==graph.length||graph.some(t=>typeof t.task_id!=="string"||!Array.isArray(t.depends_on)||t.depends_on.some(id=>!byId.has(id))))throw Error("RUN_OBSERVATION_GRAPH_INVALID");
