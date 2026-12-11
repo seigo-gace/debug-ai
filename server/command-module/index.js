@@ -291,7 +291,11 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
           const keys=[...new Set(match[1].split(/[\s/,]+/).filter(Boolean))];
           planningFields(deliverableCapability,keys);
           if(!Array.isArray(claim.evidence_refs)||!claim.evidence_refs.length||claim.evidence_refs.some(id=>!admitted.has(id)))fail("PERSONAL_PLANNING_REVISION_SCOPE_INVALID");
-          const overlapping=revisionScopes.filter(x=>x.fields.some(k=>keys.includes(k)));
+          // Sections supported by the same exact review references share one
+          // scope. Avoid sending the same evidence repeatedly merely because
+          // the reviewer emitted one claim per field.
+          const sameRefs=c=>JSON.stringify([...c.evidence_refs].sort())===JSON.stringify([...claim.evidence_refs].sort());
+          const overlapping=revisionScopes.filter(x=>x.fields.some(k=>keys.includes(k))||x.claims.some(sameRefs));
           revisionScopes=revisionScopes.filter(x=>!overlapping.includes(x));
           const combined=new Set([...keys,...overlapping.flatMap(x=>x.fields)]);
           revisionScopes.push({fields:fields.filter(k=>combined.has(k)),claims:[...overlapping.flatMap(x=>x.claims),claim]});
@@ -335,8 +339,13 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
       const phaseSystem=[...(planningDeliverable?[deliverableProtocol]:planningSelection?[PLANNING_SELECTION_PROTOCOL]:[effectiveBaseSystem,...(personalPlan&&!advisory?[PERSONAL_PLAN_PROTOCOL]:[]),...(personalArbitration?["Advisory arbitration only. Return a PLAN with exactly one diagnosis task, role diagnoser, no dependencies or model override, and registered evidence_refs, or NEEDS_EVIDENCE with concrete unknowns. No execution or approval authority."]:[]),...(workArbitration?["Advisory arbitration only. Compare the conflicting analyses against registered evidence and the original requirements. Return advice in the existing plan fields, with exactly the original assigned task and role (dependencies empty in this advisory projection), no model override, no expanded scope, no approval, and registered evidence_refs. If unresolved, return NEEDS_EVIDENCE."]:[])]),...(correction?[correction]:[])].join("\n");
       const personalPolicy=planner===PERSONAL_PLANNER&&isPersonalModel(model)&&input.data_class==="LOCAL_ONLY";
       const system=personalPolicy?personalMasterSystem(phaseSystem):phaseSystem;
-      const scopedInput=revisionScope?{...input,evidence:input.evidence.filter(e=>revisionScope.claims.some(c=>c.evidence_refs.includes(e.evidence_id)))}:input;
-      const scopedFeedback=revisionScope?{prior_deliverable:{candidate:{...priorArtifact,sections:Object.fromEntries(revisionScope.fields.map(k=>[k,priorArtifact.sections[k]])),evidence_refs:priorArtifact.evidence_refs.filter(id=>scopedInput.evidence.some(e=>e.evidence_id===id))}},independent_reviews:[{verdict:"FAIL",claims:revisionScope.claims}],original_artifact_digest:priorDeliverableDigest}:revisionData;
+      const reviewArtifactRefs=new Set([revisionData?.prior_deliverable?.deliverable_ref,revisionData?.prior_deliverable?.request_ref].filter(Boolean));
+      const indirectReview=revisionScope&&revisionScope.claims.some(c=>c.evidence_refs.every(id=>reviewArtifactRefs.has(id)));
+      // A reviewer may cite only the deliverable and request records. Those
+      // citations do not select the underlying source evidence; preserve the
+      // existing admitted source input rather than infer an unsafe projection.
+      const scopedInput=revisionScope&&!indirectReview?{...input,evidence:input.evidence.filter(e=>revisionScope.claims.some(c=>c.evidence_refs.includes(e.evidence_id)))}:input;
+      const scopedFeedback=revisionScope?{...revisionData,prior_deliverable:{...revisionData.prior_deliverable,candidate:{...priorArtifact,sections:Object.fromEntries(revisionScope.fields.map(k=>[k,priorArtifact.sections[k]])),evidence_refs:priorArtifact.evidence_refs.filter(id=>scopedInput.evidence.some(e=>e.evidence_id===id))}},independent_reviews:revisionData.independent_reviews.map(review=>({...review,claims:(review.claims||[]).filter(claim=>revisionScope.claims.some(c=>contentHash(c)===contentHash(claim)))})).filter(review=>review.claims.length),original_artifact_digest:priorDeliverableDigest}:revisionData;
       const user=JSON.stringify(peer?{task:input,student_candidate:peer}:{task:scopedInput,...(revisionData?{planning_revision_data_only:scopedFeedback}:{}),...(planningSelection&&correction&&rejectedSelection!==null?{rejected_selection_data_only:rejectedSelection}:{}),...(planningDeliverable&&correction&&rejectedDeliverable!==null?{rejected_deliverable_data_only:rejectedDeliverable}:{}),...(personalPlan&&!planningSelection&&!planningDeliverable&&correction&&rejectedGraph!==null?{rejected_candidate_data_only:rejectedGraph}:{})});
       const provenance=()=>({...(revisionScope?{revision_sections:revisionScope.fields,revision_base_digest:priorDeliverableDigest}:{}),... (personalPolicy?{master_policy_version:PERSONAL_MASTER_PROMPT_VERSION,master_policy_hash:PERSONAL_MASTER_PROMPT_HASH}:{}),...(personalPolicy&&!standalone?{model_id:typeof response?.model_id==="string"?response.model_id:null,compiled_prompt_digest:contentHash({system,user}),invocation_phase:workArbitration||personalArbitration?"ARBITRATION":planningSelection?"PLANNING_SELECTION":planningDeliverable?"PLANNING_DELIVERABLE":correction?"GRAPH_CORRECTION":"COMMAND_PLAN"}:{}),...(standalone?{model_id:typeof response?.model_id==="string"?response.model_id:null,prompt_digest:contentHash({system,user}),...(response?.teacher_receipt?{teacher_receipt:response.teacher_receipt}:{} )}:{})});
       try{
