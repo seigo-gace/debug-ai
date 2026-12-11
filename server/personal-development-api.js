@@ -5,7 +5,7 @@ const crypto=require("node:crypto");
 const {runDevelopTurn}=require("./chat/develop-lane.js");
 const {PERSONAL_MODEL_IDS,PERSONAL_PLANNER,PERSONAL_DIRECT_ROLES,ROLE_EXECUTION_PROFILES}=require("./roles.js");
 const {validateCandidate}=require("./command-module/index.js");
-const {supportsDevelopmentGraph,developmentPlanningReviewTarget,planningCapability}=require("./command-module/work-graph.js");
+const {supportsDevelopmentGraph,developmentPlanningReviewTarget,planningCapability,developmentAcceptanceCoverage}=require("./command-module/work-graph.js");
 const {parseDirectReviewRequest}=require("./control/sandbox-patch-candidate.js");
 const hash=v=>crypto.createHash("sha256").update(JSON.stringify(v)).digest("hex");
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -71,7 +71,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     const plan=admitted===undefined?task.patchPlan:{disposition:"PLAN",unknowns:[],model_selection:{roles:execution.selected_roles,work_graph:admitted}};
     if(!plan)return null;
     const incomplete={status:"CANDIDATE_UNVERIFIED",patch_applied:false,apply_authority:"NONE"};
-    if(!supportsDevelopmentGraph(plan)||!settled||graph.pending_reconciliation||graph.state!=="CANDIDATE_TESTS_AND_REVIEW_OBSERVED"||graph.patch_applied!==false||graph.mission_complete!==false)return incomplete;
+    if(!supportsDevelopmentGraph(plan)||!developmentAcceptanceCoverage(plan.model_selection.work_graph).complete||!settled||graph.pending_reconciliation||graph.state!=="CANDIDATE_TESTS_AND_REVIEW_OBSERVED"||graph.patch_applied!==false||graph.mission_complete!==false)return incomplete;
     const tasks=plan.model_selection.work_graph,candidateTask=tasks.find(t=>t.kind==="candidate"),candidate=graph.candidate,rows=graph.graph_results;
     if(!candidate||candidate.patch_applied!==false||!Array.isArray(rows)||rows.length!==tasks.length||rows.some(r=>r.status!=="RESULT"))return incomplete;
     const byId=new Map(rows.map(r=>[r.task_id,r]));

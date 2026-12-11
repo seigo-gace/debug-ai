@@ -1,6 +1,6 @@
 "use strict";
 const {contentHash}=require("../../orchestrator/durable-contracts.js");
-const GROUPS=Object.freeze(["evidence","localEvidence","scout_tool_evidence","research_tool_evidence","knownKnowledge","official","verification_evidence"]);
+const GROUPS=Object.freeze(["evidence","localEvidence","scout_tool_evidence","research_tool_evidence","knownKnowledge","official","verification_evidence","caller_evidence","upstream_evidence","failed_checks"]);
 function projectRolePrompt({task,step,previousProgress,evidence,views,structuredTask=false,criteria=null}){
   // Only known internally assembled tasks use an evidence reference projection.
   // User-authored strings remain verbatim. The original task, records and

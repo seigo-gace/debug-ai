@@ -90,6 +90,23 @@ function supportsDevelopmentPlanning(decision){
   return artifacts.every(a=>buildDeps.has(a.task_id)&&reviewFor(a).some(r=>buildDeps.has(r.task_id)))&&
     artifacts.filter(t=>t.kind==="planning").every(p=>artifacts.filter(t=>t.kind==="design").every(d=>reviewFor(d).some(r=>ancestors(p).has(r.task_id))));
 }
+// Mechanical linkage of the already declared acceptance IDs. This checks
+// coverage of planned verification/review obligations, not their semantic truth.
+function developmentAcceptanceCoverage(graph){
+  const byId=new Map(graph.map(t=>[t.task_id,t]));
+  const ancestors=t=>{const seen=new Set();function visit(id){if(seen.has(id))return;seen.add(id);for(const p of byId.get(id)?.depends_on||[])visit(p);}for(const id of t.depends_on)visit(id);return seen;};
+  const reviews=graph.filter(t=>t.kind==="review"),checks=graph.filter(t=>t.kind==="verification");
+  const missing=[];
+  for(const task of graph.filter(t=>["candidate","verification","design","planning"].includes(t.kind))){
+    for(const acceptance_id of task.acceptance_ids||[]){
+      const matching=t=>(t.acceptance_ids||[]).includes(acceptance_id)&&ancestors(t).has(task.task_id);
+      if(task.kind==="candidate"&&!checks.some(matching))missing.push({task_id:task.task_id,acceptance_id,required:"verification"});
+      const eligible=task.kind==="design"||task.kind==="planning"?reviews.filter(t=>developmentPlanningReviewTarget(graph,t)===task.task_id):reviews.filter(t=>developmentPlanningReviewTarget(graph,t)===null);
+      if(!eligible.some(matching))missing.push({task_id:task.task_id,acceptance_id,required:"review"});
+    }
+  }
+  return {complete:missing.length===0,missing};
+}
 function developmentPlanningReady(graph,ancestors){
   const artifacts=graph.filter(t=>["design","planning"].includes(t.kind)&&ancestors.has(t.task_id));
   return artifacts.every(a=>{
@@ -228,4 +245,4 @@ function buildPlanningSelectionCandidate(selection,instruction){
   validateWorkGraph(workGraph,roles,executionDisposition);
   return {disposition:executionDisposition,expected_decision:planned?"Produce the requested "+capability+" using the read-only workflow."+pendingPolicy:"Unresolved prerequisite: "+unknowns.join("; "),action_plan:workGraph.map(t=>t.deliverable),model_selection:{roles,policy:"Model-selected read-only research; existing deterministic graph; independent review.",work_graph:workGraph},tool_selection:"Existing admitted read-only tools for selected research.",correction:"No source mutation, test execution, or application of future work.",verification:"Independent evidence-based evaluation against the complete original request."+pendingPolicy,completion_criteria:task,evidence_refs:[],unknowns:planned?[]:[...unknowns]};
 }
-module.exports={supportsDevelopmentPlanning,developmentPlanningReviewTarget,developmentPlanningReady,consultationResearchGraph,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,extractPlanningTaskPaths,mergePlanningResearchByScope,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};
+module.exports={developmentAcceptanceCoverage,supportsDevelopmentPlanning,developmentPlanningReviewTarget,developmentPlanningReady,consultationResearchGraph,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,extractPlanningTaskPaths,mergePlanningResearchByScope,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};

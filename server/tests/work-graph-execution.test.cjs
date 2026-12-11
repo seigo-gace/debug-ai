@@ -371,3 +371,13 @@ test("graph uses the actual binding committed at the safe dispatch boundary",asy
  const out=await executeWorkGraph(f);assert.equal(out[0].binding,"directed");assert.equal(out[0].status,"RESULT");
  await executeWorkGraph(f);assert.equal(calls,1);
 });
+
+
+test("compound acceptance linkage requires each original declared ID on its actual downstream verification and independent review",()=>{
+ const {developmentAcceptanceCoverage}=require("../command-module/work-graph.js");
+ const n=(task_id,kind,depends_on,acceptance_ids)=>({task_id,kind,depends_on,acceptance_ids});
+ const graph=[n("design","design",[],["D"]),n("design_review","review",["design"],["D"]),n("build","candidate",["design_review"],["C1","C2"]),n("test","verification",["build"],["C1","C2","T"]),n("review","review",["test"],["C1","C2","T"])];
+ assert.deepEqual(developmentAcceptanceCoverage(graph),{complete:true,missing:[]});
+ const broken=graph.map(t=>t.task_id==="design_review"?{...t,acceptance_ids:["OTHER"]}:t.task_id==="test"?{...t,acceptance_ids:["C1","T"]}:t.task_id==="review"?{...t,acceptance_ids:["C1"]}:t);
+ const result=developmentAcceptanceCoverage(broken);assert.equal(result.complete,false);assert.deepEqual(result.missing,[{task_id:"design",acceptance_id:"D",required:"review"},{task_id:"build",acceptance_id:"C2",required:"verification"},{task_id:"build",acceptance_id:"C2",required:"review"},{task_id:"test",acceptance_id:"T",required:"review"}]);
+});

@@ -59,3 +59,10 @@ test("diagnostic observations preserve exact failed assertion values and job-bou
  assert.equal(diagnosticObservationAnchors(records,[check.evidence_id])[0].executed_source_locations.length,0);
  assert.equal(attachDiagnosticObservationAnchors(input,[],ids),input);
 });
+
+
+test("graph correction reuses exact registered caller, failure and upstream evidence without discarding conflicting views",()=>{
+ const changed={...views[1],payload:{...views[1].payload,actual:99}};
+ const task={caller_evidence:[views[0]],upstream_evidence:[views[1],views[0]],failed_checks:[changed],field_directive:{instruction:"retain original scope"}};
+ const p=make(task);assert.deepEqual(p.task.caller_evidence.registered_evidence_refs,["EVI_1"]);assert.deepEqual(p.task.upstream_evidence.registered_evidence_refs,["EVI_2","EVI_1"]);assert.deepEqual(p.task.failed_checks,[changed]);assert.deepEqual(p.task.field_directive,task.field_directive);assert.deepEqual(p.registered_evidence,views);
+});
