@@ -1301,3 +1301,37 @@ test("same-run field directive reaches a pending graph task through the existing
  await assert.rejects(restarted.resumeAnalysis({runId,field_directive:{...directive,directive_id:"after_done"}},{fieldDirectiveSource:"PERSONAL_LOOPBACK"}),{code:"FIELD_DIRECTIVE_RUN_STATE_NOT_ADMITTED"});
  assert.equal(calls.length,3);
 });
+
+for(const unchanged of [false,true])test("standalone planning follows a concrete independent rejection through a durable correction and re-review; unchanged="+unchanged,async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto"),{PLANNING_DELIVERABLE_FIELDS}=require("../command-module/index.js");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"planning-revision-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+ initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ const rawRequest=JSON.stringify({capability:"design",task:"Design an inventory for a.js with explicit verification and error handling."});
+ const calls=[],artifactRefs=[];let sourceCalls=0,generations=0;
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),
+ callCommandModel:async(model,opts)=>{
+  const p=JSON.parse(opts.user).task;assert.equal(model,"deepseek4b");assert.equal(p.instruction,rawRequest);generations++;calls.push("design");
+  if(generations===2){assert.match(p.context,/PLANNING_REVISION_DATA_ONLY/);assert.match(p.context,/Missing explicit verification/);assert.ok(p.evidence.some(e=>JSON.parse(e.observation).payload?.kind==="planning_deliverable_model_output"));}
+  return {content:JSON.stringify({disposition:"PLAN",capability:"design",sections:Object.fromEntries(PLANNING_DELIVERABLE_FIELDS.design.map(k=>[k,"Inventory a.js "+(generations===2&&!unchanged?"with explicit verification and error handling":"initial design")+" "+k])),evidence_refs:p.evidence.filter(e=>JSON.parse(e.observation).payload?.kind!=="planning_deliverable_model_output").map(e=>e.evidence_id),unknowns:[]})};
+ },
+ callRoleModel:async(role,model,opts)=>{
+  if(role==="code_scout"){sourceCalls++;if(sourceCalls===1){calls.push("source");return{content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"},reason:"Inspect original file"}]})};}return{content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};}
+  assert.equal(role,"local_reviewer");const p=JSON.parse(opts.user.split(/\n\nRUNTIME_[A-Z_]+=/)[0]),a=p.planning_deliverable;calls.push("review");artifactRefs.push(a.deliverable_ref);assert.equal(p.raw_request,rawRequest);
+  const first=artifactRefs.length===1;
+  return{content:JSON.stringify({verdict:first?"FAIL":"PASS",decision:first?"BLOCKED":"DONE",claims:PLANNING_DELIVERABLE_FIELDS.design.map(k=>({type:"INFERENCE",statement:"SECTION "+k+": "+(first?"Missing explicit verification and error handling.":"Revised section specifies verification and error handling."),evidence_refs:[a.deliverable_ref,a.request_ref]}))})};
+ }};
+ const w=createWorkflow({aiCore,authority,repoPolicy:policy,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot)});
+ const node=(task_id,kind,role,paths=[],depends_on=[])=>({task_id,kind,role,paths,depends_on,deliverable:task_id==="source"?"Inspect a.js":task_id,verification:"Inventory and verification",acceptance_ids:["inventory"]});
+ const graph=[node("source","research","code_scout",["a.js"]),node("design","design","researcher",[],["source"]),node("review","review","local_reviewer",[],["design"])];
+ const plan={disposition:"PLAN",expected_decision:"Design inventory",action_plan:["Read","Design","Review"],model_selection:{roles:["code_scout","researcher","local_reviewer"],policy:"read-only",work_graph:graph},tool_selection:"source",correction:"revise from review",verification:"independent review",completion_criteria:"complete design",evidence_refs:[],unknowns:[]};
+ const opts={chatOrigin:{chat_id:randomUUID(),turn_id:randomUUID()},commandMode:"QWEN_ONLY",researchRoles:plan.model_selection.roles,commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:null,candidate:plan,graph_execution:"READ_ONLY_V1"}};
+ const accepted=await w.startAnalysis({repo,rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},opts);
+ for(let i=0;i<500;i++){const st=w.status(accepted.run_id);if(["DONE","BLOCKED"].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
+ const st=w.status(accepted.run_id),r=st.read_only_research;
+ assert.equal(st.durable.job_status,unchanged?"BLOCKED":"DONE",JSON.stringify(st.durable));assert.equal(r?.planning_completion?.complete,!unchanged,JSON.stringify(r));
+ assert.equal(r.planning_correction_history.length,1);assert.equal(r.patch_applied,false);assert.equal(r.pending_reconciliation,false);assert.equal(generations,2);assert.equal(sourceCalls,2);
+ assert.deepEqual(calls,unchanged?["source","design","review","design"]:["source","design","review","design","review"]);
+ if(!unchanged){assert.notEqual(artifactRefs[0],artifactRefs[1]);assert.equal(r.planning_deliverable.deliverable_ref,artifactRefs[1]);}
+ assert.equal((await w.startAnalysis({repo,rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},opts)).run_id,accepted.run_id);assert.equal(generations,2);
+});
