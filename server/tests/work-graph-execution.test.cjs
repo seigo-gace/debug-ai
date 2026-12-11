@@ -362,3 +362,12 @@ test("unknown recovery response preserves the old receipt and refills independen
  const finished=await executeWorkGraph({...f,reconcile:async t=>t.task_id==="old"?{result:"original"}:null});
  assert.ok(finished.every(r=>r.status==="RESULT"));assert.deepEqual(calls,["new","next","dependent"]);
 });
+
+test("graph uses the actual binding committed at the safe dispatch boundary",async()=>{
+ const records=new Map();let directive=null,calls=0;
+ const graph=[task("first")],f=fixture(graph,async(t,deps,binding)=>{calls++;assert.equal(binding,"directed");return "actual";},records);
+ f.bindingFor=()=>directive?"directed":"old";
+ f.save=async(t,r,context)=>{if(context){assert.equal(r.status,"DISPATCHED");directive="accepted";r={...r,binding:f.bindingFor(t,context.dependencies)};}records.set(t.task_id,r);return r;};
+ const out=await executeWorkGraph(f);assert.equal(out[0].binding,"directed");assert.equal(out[0].status,"RESULT");
+ await executeWorkGraph(f);assert.equal(calls,1);
+});

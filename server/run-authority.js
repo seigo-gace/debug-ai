@@ -206,14 +206,16 @@ class RunAuthority{
     if(!actual||actual.receipt.origin_digest!==digest)throw chatOriginError("CHAT_ORIGIN_RECEIPT_MISMATCH");
     return {receipt:actual.receipt,live};
   }
-  async commitDurable({runId,manifestPatch={},runStatePatch={},immutableRecords=[],commitId=null,expectedInputRef=null}={}){
+  async commitDurable({runId,manifestPatch={},runStatePatch={},immutableRecords=[],commitId=null,expectedInputRef=null,expectedInputRefs=[],expectedGeneration=null}={}){
     const protocol=this._requireDurable(),epoch=this.loadDurable(runId).state.execution_epoch;
     const prior=this.durableCommitTails.get(runId)||Promise.resolve();
     const operation=prior.then(async()=>{
       const {state,manifest}=this.loadDurable(runId);
       if(state.execution_epoch!==epoch)throw Object.assign(new Error("EPOCH_FENCED"),{code:"EPOCH_FENCED"});
-      if(expectedInputRef&&(manifest.workflow_input_refs?.[expectedInputRef.index]??null)!==expectedInputRef.ref)
-        throw Object.assign(new Error("STALE_WORK_ITEM_REVISION"),{code:"STALE_WORK_ITEM_REVISION"});
+      if(expectedGeneration!==null&&state.generation!==expectedGeneration)throw Object.assign(Error("DURABLE_GENERATION_CONFLICT"),{code:"DURABLE_GENERATION_CONFLICT"});
+      for(const expected of [...(expectedInputRef?[expectedInputRef]:[]),...expectedInputRefs]){
+        if((manifest.workflow_input_refs?.[expected.index]??null)!==expected.ref)throw Object.assign(Error("STALE_WORK_ITEM_REVISION"),{code:"STALE_WORK_ITEM_REVISION"});
+      }
       const nextManifest=evolveManifest(manifest,manifestPatch);
       const committed=await protocol.commit({runId:state.run_id,expected:{generation:state.generation,execution_epoch:state.execution_epoch},manifest:nextManifest,runStatePatch,immutableRecords,commitId});
       return{state:committed.state,manifest:nextManifest,commit:committed};

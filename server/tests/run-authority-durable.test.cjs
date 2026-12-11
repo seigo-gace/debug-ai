@@ -132,3 +132,17 @@ test("personal request identity survives authority recreation and rejects confli
     assert.deepEqual(first.personalDevelopmentOutcome(input.requestId),outcome);
   }finally{fs.rmSync(runtimeRoot,{recursive:true,force:true});}
 });
+
+test("RunAuthority checks the generation and both task/directive refs atomically",async()=>{
+ const runtimeRoot=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-field-cas-"));
+ try{
+  const a=new RunAuthority({runtimeRoot,durableIo:new FakeDurableIo()});
+  const run=await a.initializeDurable(a.start({rawRequest:"original",repo:runtimeRoot,projectId:"P"})),runId=run.state.run_id;
+  const first=a.commitDurable({runId,expectedGeneration:0,expectedInputRefs:[{index:"field_task",ref:null},{index:"graph_task",ref:null}],manifestPatch:{workflow_input_refs:{field_task:"field_ref"}}});
+  const second=a.commitDurable({runId,expectedGeneration:0,manifestPatch:{workflow_input_refs:{graph_task:"old_dispatch"}}});
+  await first;await assert.rejects(second,/DURABLE_GENERATION_CONFLICT/);
+  await assert.rejects(a.commitDurable({runId,expectedInputRefs:[{index:"field_task",ref:null},{index:"graph_task",ref:null}],manifestPatch:{workflow_input_refs:{graph_task:"old_dispatch"}}}),/STALE_WORK_ITEM_REVISION/);
+  assert.equal(a.loadDurable(runId).manifest.workflow_input_refs.field_task,"field_ref");
+  assert.equal(a.loadDurable(runId).manifest.workflow_input_refs.graph_task,undefined);
+ }finally{fs.rmSync(runtimeRoot,{recursive:true,force:true});}
+});

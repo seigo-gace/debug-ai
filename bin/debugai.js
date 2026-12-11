@@ -139,6 +139,10 @@ async function execute(argv,{env=process.env,cwd=process.cwd()}={}){
         typeof recovery.failure_code!=="string"||!recovery.failure_code.trim())throw Error("RESUME_RECOVERY_INPUT_INVALID");
       body.recovery=recovery;
     }
+    if(Object.hasOwn(parsed.flags,"field-directive-json")){
+      if(body.recovery||typeof parsed.flags["run-id"]!=="string"||!parsed.flags["run-id"].trim()||typeof parsed.flags["field-directive-json"]!=="string")throw Error("FIELD_DIRECTIVE_INVALID");
+      try{body.field_directive=JSON.parse(parsed.flags["field-directive-json"]);}catch{throw Error("FIELD_DIRECTIVE_INVALID");}
+    }
     result=await request("/v1/runs/resume",{method:"POST",body});const repo=session?.repo||null;saveState(sessionFile,{server:base,run_id:runId,repo,updated_at:new Date().toISOString()});
   }else if(command==="patch"){
     const task=parsed.positional.join(" ").trim();if(!task)throw new Error("PATCH_PURPOSE_REQUIRED");const runId=String(parsed.flags["run-id"]||session?.run_id||"");if(!runId)throw new Error("PATCH_RUN_ID_REQUIRED");const [inspection,status]=await Promise.all([request(`/v1/inspect/${encodeURIComponent(runId)}`),request(`/v1/status/${encodeURIComponent(runId)}`)]);const analysis=inspection?.artifacts?.analysis?.payload;if(!analysis)throw new Error("PATCH_ANALYSIS_ARTIFACT_REQUIRED");result=await request("/v1/patch-candidate",{method:"POST",body:{runId,analysis,repo:status.project_dir,selectedPaths:splitList(parsed.flags.paths),context:task,task}});saveState(sessionFile,{server:base,run_id:runId,repo:status.project_dir,updated_at:new Date().toISOString()});

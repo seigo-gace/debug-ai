@@ -44,7 +44,7 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
   // All immutable result commits use the same owner. Model/tool operations
   // may overlap; record writes are serialized even when two finish together.
   let tail=Promise.resolve();
-  const persist=(task,record)=>{const p=tail.then(async()=>{const saved=await save(task,record);records.set(task.task_id,saved);return saved;});tail=p.catch(()=>{});return p;};
+  const persist=(task,record,dispatchContext)=>{const p=tail.then(async()=>{const saved=await save(task,record,dispatchContext);records.set(task.task_id,saved);return saved;});tail=p.catch(()=>{});return p;};
   const depsOf=task=>task.depends_on.map(id=>records.get(id));
   const ready=task=>task.depends_on.every(id=>records.get(id)?.status==="RESULT");
   // Restore only in dependency order; bind the exact upstream observations.
@@ -126,9 +126,11 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
     active.set(task.task_id,job);activeResources.set(task.task_id,resources.get(task.task_id));
   }
   function start(task){
-    const dependencies=depsOf(task),binding=bindingFor(task,dependencies);
+    const dependencies=depsOf(task),proposedBinding=bindingFor(task,dependencies);
     const job=(async()=>{
-      await persist(task,{status:"DISPATCHED",binding});
+      const admitted=await persist(task,{status:"DISPATCHED",binding:proposedBinding},{dependencies});
+      const binding=admitted?.binding;
+      if(admitted?.status!=="DISPATCHED"||typeof binding!=="string"||binding!==bindingFor(task,dependencies))throw Error("WORK_GRAPH_DISPATCH_BINDING_MISMATCH");
       let observation;
       try{observation=await dispatch(task,dependencies,binding);}
       catch(error){
