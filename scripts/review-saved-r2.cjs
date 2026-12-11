@@ -76,8 +76,14 @@ async function main(){
   assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"),previousReportSha);
   const prior=JSON.parse(bytes);assert.equal(prior.authority,info.authority);assert.equal(prior.status,"COMPLETE");
   for(const k of ["runId","original_input_digest","packet_digest","source_ids","source_hashes","model","original_model","independent_model_comparison"])assert.deepEqual(prior[k],info[k]);
-  assert.ok(Number.isSafeInteger(prior.calls)&&prior.calls>0);assert.ok(prior.source_proof_issues?.length);
-  assert.deepEqual(scoutSourceIssues(prior.result,observations,p.expectedContract,p.user,p.records),prior.source_proof_issues);
+  assert.ok(Number.isSafeInteger(prior.calls)&&prior.calls>0);assert.ok(Array.isArray(prior.source_proof_issues));
+  const currentIssues=scoutSourceIssues(prior.result,observations,p.expectedContract,p.user,p.records);
+  assert.ok(currentIssues.length);
+  // A hash-verified completed measurement may predate the explicit quote
+  // contract. Keep its diagnostics and accept only the known additive checks.
+  const key=x=>stableStringify(x),previous=new Set(prior.source_proof_issues.map(key)),current=new Set(currentIssues.map(key));
+  assert.ok([...previous].every(x=>current.has(x)));
+  assert.ok(currentIssues.every(x=>previous.has(key(x))||["REQUIRED_SOURCE_QUOTE_MISSING","CLAIM_SOURCE_REVISION_CONFLICT","CLAIM_SOURCE_QUOTE_MISMATCH"].includes(x.reason)));
   progress=beginScoutSourceProofRepair(prompt,ids,p.records,prior.result);
   Object.assign(info,{prior_measurement_sha256:previousReportSha,prior_measurement_head:prior.head,prior_measurement_calls:prior.calls});
  }else assert.equal(previousReportSha,undefined);

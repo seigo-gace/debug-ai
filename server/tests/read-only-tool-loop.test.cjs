@@ -546,7 +546,13 @@ test("R2 explicitly requested file:symbol trace does not accept a filename-only 
  const base={relevant_files:["a.js"],call_path:["a.js"],contract_mismatch:null,excluded_files:[],unknowns:[]};
  assert.deepEqual(scoutSourceIssues(base,obs,null,user),[{reason:"FILE_QUALIFIED_CALL_PATH_REQUIRED",node:"a.js"}]);
  assert.deepEqual(scoutSourceIssues({...base,call_path:[]},obs,null,user),[{reason:"FILE_QUALIFIED_CALL_PATH_REQUIRED"}]);
- assert.deepEqual(scoutSourceIssues({...base,call_path:["a.js:invokeDirect","a.js:bindModel"]},obs,null,user),[]);
+ const resolved={...base,call_path:["a.js:invokeDirect","a.js:bindModel"]};
+ assert.deepEqual(scoutSourceIssues(resolved,obs,null,user),[{reason:"REQUIRED_SOURCE_QUOTE_MISSING",path:"a.js",available_refs:[source.evidence_id]}]);
+ const claim={type:"INFERENCE",statement:"invokeDirect calls bindModel in a.js",evidence_refs:[source.evidence_id],comparison:{source_ref:source.evidence_id,source_quote:"return bindModel();"}};
+ assert.deepEqual(scoutSourceIssues({...resolved,claims:[claim]},obs,null,user),[]);
+ const fabricated={...claim,comparison:{...claim.comparison,source_quote:"return absent();"}};
+ assert.ok(scoutSourceIssues({...resolved,claims:[fabricated]},obs,null,user).some(i=>i.reason==="CLAIM_SOURCE_QUOTE_MISMATCH"));
+ assert.ok(scoutSourceIssues({...resolved,claims:[{...claim,comparison:{...claim.comparison,source_quote:" "}}]},obs,null,user).some(i=>i.reason==="REQUIRED_SOURCE_QUOTE_MISSING"));
  assert.deepEqual(scoutSourceIssues({...base,call_path:["a.js:invoke","a.js:Model"]},obs,null,user),[{reason:"UNSUPPORTED_SYMBOL",path:"a.js",symbol:"invoke"},{reason:"UNSUPPORTED_SYMBOL",path:"a.js",symbol:"Model"}]);
  assert.deepEqual(scoutSourceIssues({...base,call_path:[],unknowns:["Call path remains unresolved; actual source does not establish the requested edge."]},obs,null,user),[]);
  assert.deepEqual(scoutSourceIssues(base,obs,null,JSON.stringify({task:"List source files only",evidence:[{text:"file:symbol"}]})),[]);
