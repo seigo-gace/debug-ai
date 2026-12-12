@@ -351,7 +351,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
         ...(requirementItemIds?.length?{researchRequirementItemIds:requirementItemIds}:{}),
         ...(synthesis?{workItemStepKind:"synthesis"}:{}),
         system:RESEARCHER_WORK_ITEM_SYSTEM,
-        user:researcherWorkItemUser({scope,ids,requirement,data,policy:policy+boundedPolicy})},ctx);
+        user:researcherWorkItemUser({scope,ids:data.section_allowed_evidence_ids??ids,requirement,data,policy:policy+boundedPolicy})},ctx);
     };
     const roleResultSlot=response=>{
       if(response?.status==="COMPLETE")return response.result;
@@ -642,17 +642,19 @@ function makeResearcherContinuationInvoke(callModel,ids){
           requirement_item_coverage:[{item_id:current.id,disposition:"unresolved",evidence_refs:[],reason:message}]
         },range);
         let response,record;
-        try{
-          response=await invoke({section_requirement:{id:current.id,text:current.text},original_task_context:scope.requirement.task,requirement_items:[current],
+        const sectionAllowed=ids.filter(id=>!fixed||fixed.evidence_refs.includes(id)||fixed.rejected_source_refs.includes(id));
+        const sectionData={section_allowed_evidence_ids:sectionAllowed,section_requirement:{id:current.id,text:current.text},original_task_context:scope.requirement.task,requirement_items:[current],
             saved_findings:split?(window.kind==="finding"?[{...window.value,answer:windowText}]:[]):localMaterial,
             ...(base?{previous_candidate_data_only:!split&&base.answer.length<=answerLimit?base.answer:null,
               previous_candidate_digest:hash(base),previous_source_partition:dispositionMap(base)}:{}),
             verified_primary_sources:split?(window.kind==="source"?[{...window.value,excerpt:windowText,excerpt_range:{start:range.start,end:range.end,total:window.text.length}}]:[]):targeted,
             ...(split?{section_scope:{kind:window.kind,identity:window.identity,start:range.start,end:range.end,total:window.text.length}}:{}),
             source_inventory:sourceIndex.map(({evidence_id,source_ref,version,document_kind})=>({evidence_id,source_ref,version,document_kind})),
-            completed_section_ids:sections.map(s=>s.item_id),completed_section_parts:previous},
-            sectionPolicy+(split?" RESEARCH_SECTION_LOCAL_RANGE: Assess only the supplied range of the same original requirement. COMPLETE means this range only. If the range does not address the requirement, use page_local_absence, INSUFFICIENT_EVIDENCE, and no cited or rejected IDs; this is not a whole-item negation. Use only this range's evidence and exact quotes. Do not reject an entire source based on one excerpt or claim global support. Preserve materially unresolved conditions separately.":""),
-            undefined,{task:current.text},{ledgerCall:true,itemIds:[current.id],synthesis:true,splitOnOversize:true});
+            completed_section_ids:sections.map(s=>s.item_id),completed_section_parts:previous};
+        const activePolicy=sectionPolicy+" Use only section_allowed_evidence_ids from the preserved source partition. A reference to a previous candidate, metadata or source inventory is not a new source observation."+(split?" RESEARCH_SECTION_LOCAL_RANGE: Assess only the supplied range of the same original requirement. COMPLETE means this range only. If the range does not address the requirement, use page_local_absence, INSUFFICIENT_EVIDENCE, and no cited or rejected IDs; this is not a whole-item negation. Use only this range's evidence and exact quotes. Do not reject an entire source based on one excerpt or claim global support. Preserve materially unresolved conditions separately.":"");
+        const runSection=data=>invoke(data,activePolicy,undefined,{task:current.text},{ledgerCall:true,itemIds:[current.id],synthesis:true,splitOnOversize:true});
+        try{
+          response=await runSection(sectionData);
         }catch(e){
           if(!settledOversize(e))throw e;
           if(!split&&units.length){
@@ -677,7 +679,20 @@ function makeResearcherContinuationInvoke(callModel,ids){
         if(!record){
           const raw=roleResultSlot(response);if(!raw)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_INVALID");
           if(range)range={...range,complete:response.status==="COMPLETE"};
-          record=makeRecord(current,raw,range);
+          try{record=makeRecord(current,raw,range);}
+          catch(error){
+            if(error?.code!=="RESEARCH_RECOVERY_SECTION_INVALID"&&error?.message!=="RESEARCH_RECOVERY_SECTION_INVALID")throw error;
+            // A concrete local validator refusal is a settled effect, not a
+            // reason to replay earlier committed sections or relax the gate.
+            const {result,coverage}=stripRequirementCoverage(raw);
+            const invalidRefs=[...new Set([...(result.evidence_refs||[]),...(result.rejected_source_refs||[]),...(coverage||[]).flatMap(row=>row.evidence_refs||[])])].filter(id=>!sectionAllowed.includes(id));
+            const invalidQuotes=(coverage||[]).filter(row=>row.quote!==undefined&&!exactQuote(row.evidence_refs||[],row.quote)).map(row=>row.item_id);
+            response=await runSection({...sectionData,section_validation_feedback:{code:"RESEARCH_RECOVERY_SECTION_INVALID",invalid_refs:invalidRefs,invalid_quote_item_ids:invalidQuotes,rejected_output_data_only:raw,correction:"Re-evaluate only this section. Use the exact allowed source IDs and verbatim quote from the supplied excerpt. Omit a nonessential unsupported quotation; keep any unresolved requirement explicit. Do not regenerate saved sections."}});
+            if(response?.status==="BLOCKED")return response;
+            const corrected=roleResultSlot(response);if(!corrected)throw error;
+            if(range)range={...range,complete:response.status==="COMPLETE"};
+            record=makeRecord(current,corrected,range);
+          }
         }
         if(prior.some(p=>normalized(p)===normalized(record)))throw new ContinuationError("NO_SEMANTIC_PROGRESS");
         const sameRange=p=>!range?!p.range:p.range?.unit===range.unit&&p.range.start===range.start&&p.range.end===range.end;

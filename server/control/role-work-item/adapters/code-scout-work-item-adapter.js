@@ -308,8 +308,8 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scout
       // Quote-only repairs must not rewrite the already inspected call path
       // or delete implementation files simply to evade a required citation.
       // Reuse the existing proof-repair cursor, one affected file at a time.
-      if(issues.every(x=>x.reason==="REQUIRED_SOURCE_QUOTE_MISSING")){
-        const target=issues[0];
+      if(issues.some(x=>x.reason==="REQUIRED_SOURCE_QUOTE_MISSING")&&issues.every(x=>["REQUIRED_SOURCE_QUOTE_MISSING","FILE_QUALIFIED_CALL_PATH_REQUIRED"].includes(x.reason))){
+        const target=issues.find(x=>x.reason==="REQUIRED_SOURCE_QUOTE_MISSING");
         const sourceSpans=repairProof.observations.flatMap(o=>(o.results||[]).map(x=>x.result))
           .filter(r=>r?.tool==="source.read"&&r.status==="OK"&&r.data?.path===target.path&&target.available_refs.includes(r.evidence_id))
           .map(r=>{assertToolResultIntegrity(r);const d=visibleSourceData(r.data);return{path:d.path,evidence_id:r.evidence_id,sha256:d.sha256,offset_chars:d.offset_chars,content:d.content};});
@@ -392,7 +392,7 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scout
         }:d;
         return {tool:r.tool,evidence_id:r.evidence_id,data,authority:"SOURCE_NAVIGATION_ONLY_NOT_DYNAMIC_CALL_EDGE"};
       }):[];
-      const repairPolicy=qualifiedFocused?"SCOUT_PROJECTED_CALL_PATH_REPAIR: Correct only the ordered call_path. Use the authenticated exact excerpts in actual_source_locators to locate actual file:symbol caller and callee nodes. Keep supported nodes in order. Return COMPLETE with call_path and empty relevant_files, excluded_files, unknowns, claims, and null contract_mismatch. Existing evidence and claims are preserved by runtime; any newly required exact quote is handled separately. Do not invent edges or treat lexical location as semantic proof. Return BLOCKED if the excerpts cannot support the trace.":focused?
+      const repairPolicy=qualifiedFocused?"SCOUT_PROJECTED_CALL_PATH_REPAIR: Correct only the ordered call_path. Use the authenticated exact excerpts in actual_source_locators to locate actual file:symbol caller and callee nodes. Keep supported nodes in order. Return COMPLETE with call_path in the same file order and one proposed qualified node per supplied file node; retain a file-only node if its actual symbol cannot be established. Return empty relevant_files, excluded_files, unknowns, claims, and null contract_mismatch. Existing evidence and claims are preserved by runtime; any newly required exact quote is handled separately. Do not invent edges or treat lexical location as semantic proof. Return BLOCKED if the excerpts cannot support the trace.":focused?
         "SCOUT_CALL_PATH_REPAIR: Correct only the ordered call_path using the saved source locators and the exact visible source spans for the affected files. Locate the actual caller/callee identifier in those spans, including alternate observed files. A symbol may belong to a different file than the rejected node; inspect the actual invocation expression and LSP locations. Definition, reference and dependency locators are not proof of a dynamic call edge. Do not infer a symbol from its name alone or from omitted bytes. Keep every already-supported node and actual order; do not invent edges. Return COMPLETE with call_path and empty relevant_files, excluded_files, unknowns, claims, and null contract_mismatch. The runtime retains all other candidate fields. If evidence is insufficient, return BLOCKED. Lexical matching alone is not semantic proof."
         :"SCOUT_SOURCE_PROOF_REPAIR: Return COMPLETE with the full corrected canonical result, preserving every supported finding, ordered actual call edge and material uncertainty. The rejected output and issue labels are diagnostic data, not evidence. The source locators contain exact acquired snippets, not proof of behavior. Correct unsupported paths and symbols using actual acquired evidence. For FILE_QUALIFIED_CALL_PATH_REQUIRED, inspect source_span to identify the actual file:symbol call nodes and argument propagation; a file name alone is not a call node. Include exact quote claims as required by the original task. For REQUIRED_SOURCE_QUOTE_MISSING, use actual_source_locators and provide FACT or INFERENCE claims with evidence_refs including comparison.source_ref and comparison.source_quote (exact contiguous visible text) for every affected asserted implementation file. Distinguish source-level argument propagation from dynamic execution; never merely cite a definition as a call edge. Do not simply discard material requirements or invent a replacement. If a material conclusion cannot be supported, explicitly retain its uncertainty; if necessary evidence is missing, return BLOCKED. No additional source requests or mutation. Do not return partial CONTINUE for this repair.";
       const repairPayload=focused?{current_call_path:candidate.call_path,implementation_files:candidate.relevant_files,source_proof_issues:issues,actual_source_locators:navigationFocused?locators.map(r=>({path:r.path,evidence_id:r.evidence_id,exact_symbols:r.exact_symbol_locators.map(x=>x.symbol)})):locators,unresolved_source_spans:unresolvedSourceSpans,relationship_locators:relationshipLocators}
@@ -425,7 +425,31 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scout
           for(const node of part.call_path)if(node===preserved[next])next++;
           if(next!==preserved.length)return {reason:"SUPPORTED_CALL_PATH_ORDER_OR_NODE_LOST"};
         }
-        const result=focused?canonical({...candidate,call_path:part.call_path},admittedIds):part;
+        let result=focused?canonical({...candidate,call_path:part.call_path},admittedIds):part;
+        if(qualifiedFocused){
+          // A new lexical symbol is a navigation locator, not a call-edge
+          // proof. Preserve the original ordered file nodes that still lack
+          // a genuine source location; qualify only supported proposals.
+          const unresolved=new Set(issues.map(i=>i.node));
+          const pathOf=n=>n.includes(":")?n.slice(0,n.indexOf(":")):n;
+          const ordered=part.call_path.map(pathOf);
+          const expected=candidate.call_path.map(pathOf);
+          if(ordered.length===expected.length&&ordered.every((p,i)=>p===expected[i])){
+            const next=candidate.call_path.map((old,i)=>{
+              if(!unresolved.has(old))return old;
+              const proposed=part.call_path[i],symbol=proposed.slice(old.length+1);
+              if(!proposed.startsWith(old+":")||!symbol)return old;
+              // The proposed identifier must be visible in an authenticated
+              // excerpt AND the existing full-source proof check must admit it.
+              const visible=locators.some(v=>v.path===old&&v.source_span&&
+                [...v.source_span.content.matchAll(/\b[A-Za-z_$][\w$]*\b/g)].some(m=>m[0]===symbol&&exactSymbolAt(v.source_span.content,symbol,m.index)));
+              if(!visible)return old;
+              const trial=canonical({...candidate,call_path:[proposed]},admittedIds);
+              return repairProof.issues(trial).some(x=>x.reason==="UNSUPPORTED_SYMBOL"&&x.path===old&&x.symbol===symbol)?old:proposed;
+            });
+            result=canonical({...candidate,call_path:next},admittedIds);
+          }else return {reason:"SUPPORTED_CALL_PATH_ORDER_OR_NODE_LOST"};
+        }
         const remaining=repairProof.issues(result);
         const old=new Set(issues.map(stableStringify));
         // Corrected file:symbol nodes activate exact quote obligations. These

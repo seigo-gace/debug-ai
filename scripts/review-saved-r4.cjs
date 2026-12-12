@@ -107,6 +107,37 @@ async function main(){
   }else{assert.equal(previousProgressSha,undefined);progress=beginResearcherSourceCoverageRepair(prompt,ids,prior.result);}
   Object.assign(info,{prior_measurement_sha256:previousReportSha,prior_measurement_head:prior.head,prior_measurement_calls:prior.calls,source_reacquisition_count:0});
  }else {assert.equal(previousReportSha,undefined);assert.equal(previousProgress,undefined);assert.equal(previousProgressSha,undefined);}
+ const resumeDir=process.env.LORD_R4_RESUME_DIRECTORY;
+ if(resumeDir!==undefined){
+  assert.ok(scoped&&previousReport&&previousProgress);
+  const readExact=(name,envName)=>{
+   const expected=process.env[envName];assert.match(expected||"",/^[a-f0-9]{64}$/);
+   const file=path.join(resumeDir,name),stat=fs.lstatSync(file);assert.ok(stat.isFile()&&!stat.isSymbolicLink());
+   const bytes=fs.readFileSync(file);assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"),expected);return bytes.toString("utf8");
+  };
+  const previousInput=JSON.parse(readExact("measurement-input.json","LORD_R4_RESUME_INPUT_SHA256"));
+  const saved=JSON.parse(readExact("measurement-progress.json","LORD_R4_RESUME_PROGRESS_SHA256"));
+  const previousCalls=readExact("measurement-calls.jsonl","LORD_R4_RESUME_CALLS_SHA256").trim().split("\n").map(JSON.parse);
+  const failure=JSON.parse(readExact("stderr.txt","LORD_R4_RESUME_FAILURE_SHA256"));
+  assert.equal(readExact("exit","LORD_R4_RESUME_EXIT_SHA256").trim(),"1");
+  assert.equal(failure.code,"RESEARCH_RECOVERY_SECTION_INVALID");
+  const {head:previousHead,...oldBinding}=previousInput,{head:newHead,...currentBinding}=info;
+  assert.match(previousHead,/^[a-f0-9]{40}$/);assert.deepEqual(oldBinding,currentBinding);
+  assert.equal(saved.status,"CONTINUE");assert.ok(Number.isSafeInteger(saved.calls)&&saved.calls>0);
+  assert.equal(previousCalls.length,saved.calls+1);
+  assert.ok(previousCalls.every((call,i)=>call.call===i+1&&call.model===info.model));
+  assert.equal(previousCalls.at(-1).phase,"REQUIREMENT_SECTION");
+  const {section_assembly:initialAssembly,...initialState}=progress.research_recovery;
+  const {section_assembly:storedAssembly,...storedState}=saved.progress.research_recovery;
+  assert.deepEqual(storedState,initialState);
+  assert.equal(storedAssembly.binding,initialAssembly.binding);
+  assert.equal(storedAssembly.origin,initialAssembly.origin);assert.deepEqual(storedAssembly.base,initialAssembly.base);
+  assert.deepEqual(storedAssembly.unresolved,initialAssembly.unresolved);
+  assert.ok(Array.isArray(storedAssembly.sections)&&storedAssembly.sections.length>0);
+  assert.deepEqual(saved.progress.evidence_refs,progress.evidence_refs);
+  progress=structuredClone(saved.progress);
+  Object.assign(info,{resumed_measurement_head:previousHead,resumed_progress_sha256:process.env.LORD_R4_RESUME_PROGRESS_SHA256,prior_settled_calls:previousCalls.length,retained_sections:storedAssembly.sections.length});
+ }
  fs.writeFileSync(path.join(out,"measurement-input.json"),JSON.stringify(info)+"\n",{flag:"wx",mode:0o600});
  let calls=0;const started=Date.now();
  const invoke=makeResearcherContinuationInvoke(async prompt=>{
