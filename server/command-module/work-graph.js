@@ -346,4 +346,69 @@ function buildPlanningSelectionCandidate(selection,instruction){
   validateWorkGraph(workGraph,roles,executionDisposition);
   return {disposition:executionDisposition,expected_decision:planned?"Produce the requested "+capability+" using the read-only workflow."+pendingPolicy:"Unresolved prerequisite: "+unknowns.join("; "),action_plan:workGraph.map(t=>t.deliverable),model_selection:{roles,policy:"Model-selected read-only research; existing deterministic graph; independent review.",work_graph:workGraph},tool_selection:"Existing admitted read-only tools for selected research.",correction:"No source mutation, test execution, or application of future work.",verification:"Independent evidence-based evaluation against the complete original request."+pendingPolicy,completion_criteria:task,evidence_refs:[],unknowns:planned?[]:[...unknowns]};
 }
-module.exports={developmentDiagnosisReviewTarget,validateDevelopmentGraphRevision,validateAcceptanceCatalog,acceptanceCatalogSchema,assignedAcceptanceRequirements,developmentAcceptanceCoverage,supportsDevelopmentPlanning,developmentPlanningReviewTarget,developmentPlanningReady,consultationResearchGraph,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,extractPlanningTaskPaths,mergePlanningResearchByScope,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};
+// Compact semantic selection for an explicitly scoped product request.
+// Only the existing graph's unique IDs, fixed role mapping and mandatory
+// verification/review edges are composed. Scope and semantic dependencies
+// are selected by the model and checked by the original graph validators.
+const SCOPED_DEVELOPMENT_POLICY="Model-selected scoped work and requirements; deterministic existing graph composition.";
+const SCOPED_CAPABILITIES=Object.freeze({
+ source:["research","code_scout"],external:["research","researcher"],causal:["research","causal_scout"],
+ diagnosis:["diagnosis","diagnoser"],design:["design","researcher"],planning:["planning","researcher"],
+ candidate:["candidate","patch_engineer"],review:["review","local_reviewer"]
+});
+function scopedDevelopmentRequest(raw){
+  try{const r=JSON.parse(raw);return r&&Object.keys(r).sort().join("|")==="paths|task"&&nonempty(r.task)&&uniqueStrings(r.paths,safePath)&&r.paths.length?r:null;}catch{return null;}
+}
+function developmentSelectionResponseFormat(){
+  const str={type:"string"},indices={type:"array",items:{type:"integer"}};
+  return {type:"json_object",schema:{type:"object",properties:{
+    disposition:{type:"string",enum:["PLAN","NEEDS_EVIDENCE","ABSTAIN"]},
+    requirements:{type:"array",items:{type:"object",properties:{requirement:str,verification:str},required:["requirement","verification"],additionalProperties:false}},
+    tasks:{type:"array",items:{type:"object",properties:{capability:{type:"string",enum:Object.keys(SCOPED_CAPABILITIES)},task:str,depends_on:indices,paths:{type:"array",items:str},requirements:indices},required:["capability","task","depends_on","paths","requirements"],additionalProperties:false}},
+    delivery:{type:"object",properties:{mode:{type:"string",enum:["UNSPECIFIED","CANDIDATE_ONLY","APPLY_REQUIRED"]},requirement:{type:"integer"}},required:["mode","requirement"],additionalProperties:false},
+    unknowns:{type:"array",items:str}},required:["disposition","requirements","tasks","delivery","unknowns"],additionalProperties:false}};
+}
+function buildDevelopmentSelectionCandidate(selection,instruction){
+  const scope=scopedDevelopmentRequest(instruction);
+  if(!scope)throw planningSelectionError("instruction","invalid_scope");
+  selectionShape(selection,["disposition","requirements","tasks","delivery","unknowns"],"selection");
+  const {disposition,requirements,tasks,delivery,unknowns}=selection;
+  const bad=(field,type)=>{throw planningSelectionError(field,type);};
+  if(!["PLAN","NEEDS_EVIDENCE","ABSTAIN"].includes(disposition)||!Array.isArray(requirements)||!Array.isArray(tasks)||!uniqueStrings(unknowns))bad("selection","invalid_fields");
+  if(disposition==="PLAN"?(unknowns.length||!tasks.length||!requirements.length):(!unknowns.length||tasks.length))bad("disposition","inconsistent_selection");
+  const catalog=requirements.map((r,i)=>{selectionShape(r,["requirement","verification"],"requirements["+i+"]");if(!nonempty(r.requirement)||!scope.task.includes(r.requirement)||!nonempty(r.verification))bad("requirements["+i+"]","unbound_requirement");return {acceptance_id:"req_"+i,...r};});
+  if(new Set(catalog.map(r=>r.requirement)).size!==catalog.length)bad("requirements","duplicate_items");
+  selectionShape(delivery,["mode","requirement"],"delivery");
+  if(!["UNSPECIFIED","CANDIDATE_ONLY","APPLY_REQUIRED"].includes(delivery.mode)||!Number.isSafeInteger(delivery.requirement)||(delivery.mode==="UNSPECIFIED"?delivery.requirement!==-1:!catalog[delivery.requirement]))bad("delivery","invalid_requirement");
+  const graph=[],resolved=[],compound=tasks.some(t=>["design","planning"].includes(t?.capability)),ids=catalog.map(r=>r.acceptance_id);
+  const node=(task_id,kind,role,depends_on,paths,deliverable,acceptance_ids)=>({task_id,kind,role,depends_on,paths,deliverable,verification:catalog.filter(r=>acceptance_ids.includes(r.acceptance_id)).map(r=>r.verification).join("; "),acceptance_ids});
+  const addReview=(id,deps,assigned,label)=>{graph.push(node(id,"review","local_reviewer",deps,[],label,assigned));return id;};
+  const validIndices=(v,max)=>uniqueStrings(v,x=>Number.isSafeInteger(x)&&x>=0&&x<max);
+  // uniqueStrings also supports numeric values via its supplied predicate.
+  for(const [i,t] of tasks.entries()){
+    const field="tasks["+i+"]";
+    selectionShape(t,["capability","task","depends_on","paths","requirements"],field);
+    if(!Object.hasOwn(SCOPED_CAPABILITIES,t.capability)||!nonempty(t.task)||!validIndices(t.depends_on,i)||!validIndices(t.requirements,catalog.length)||!t.requirements.length||!uniqueStrings(t.paths,safePath))bad(field,"invalid_task");
+    if(t.capability==="candidate"&&(!t.paths.length||t.paths.some(p=>!scope.paths.includes(p))))bad(field,"unbound_candidate_path");
+    const [kind,role]=SCOPED_CAPABILITIES[t.capability],id="work_"+i,assigned=t.requirements.map(n=>ids[n]);
+    graph.push(node(id,kind,role,t.depends_on.map(n=>resolved[n]),[...t.paths],t.task,assigned));
+    resolved[i]=["design","planning"].includes(kind)||kind==="diagnosis"&&compound?addReview("review_"+i,[id],assigned,"Independently assess the exact "+kind+" artifact against its assigned original requirements."):id;
+  }
+  const candidates=graph.filter(t=>t.kind==="candidate");
+  if(candidates.length>1)bad("tasks","multiple_candidates");
+  if(delivery.mode!=="UNSPECIFIED"&&(disposition!=="PLAN"||candidates.length!==1||!candidates[0].acceptance_ids.includes(ids[delivery.requirement])))bad("delivery","unbound_candidate_intent");
+  if(candidates.length){
+    const candidate=candidates[0];
+    graph.push(node("candidate_verify","verification","tool",[candidate.task_id],[],"Execute existing configured checks on the isolated candidate.",candidate.acceptance_ids));
+    addReview("candidate_review",["candidate_verify"],ids,"Independently assess the complete original request, actual candidate, and executed checks. No apply authority.");
+  }else if(disposition==="PLAN"&&graph.some(t=>t.kind==="research")&&!graph.some(t=>["diagnosis","design","planning","review"].includes(t.kind))){
+    addReview("research_review",graph.map(t=>t.task_id),ids,"Independently assess original requirements against actual research results.");
+  }
+  // For legacy diagnosis-only, the existing diagnosis route owns its independent review.
+  if(disposition==="PLAN"&&graph.some(t=>t.kind==="diagnosis")&&!graph.some(t=>t.role==="local_reviewer"))addReview("diagnosis_review",graph.filter(t=>t.kind==="diagnosis").map(t=>t.task_id),ids,"Independently assess the actual diagnosis and counter-evidence.");
+  const roles=[...new Set(graph.filter(t=>t.role!=="tool").map(t=>t.role))];
+  validateWorkGraph(graph,roles,disposition);
+  validateAcceptanceCatalog(catalog,graph,scope.task,disposition);
+  return {disposition,expected_decision:scope.task,action_plan:graph.map(t=>t.deliverable),model_selection:{roles,policy:SCOPED_DEVELOPMENT_POLICY,work_graph:graph,acceptance_catalog:catalog,...(delivery.mode!=="UNSPECIFIED"?{delivery_intent:{mode:delivery.mode,acceptance_id:ids[delivery.requirement]}}:{})},tool_selection:"Existing selected specialist and isolated verification tools only.",correction:"Preserve original scope and actual evidence; application requires existing approval.",verification:"Independent comparison of every original requirement against actual outputs and checks.",completion_criteria:scope.task,evidence_refs:[],unknowns};
+}
+module.exports={SCOPED_DEVELOPMENT_POLICY,scopedDevelopmentRequest,developmentSelectionResponseFormat,buildDevelopmentSelectionCandidate,developmentDiagnosisReviewTarget,validateDevelopmentGraphRevision,validateAcceptanceCatalog,acceptanceCatalogSchema,assignedAcceptanceRequirements,developmentAcceptanceCoverage,supportsDevelopmentPlanning,developmentPlanningReviewTarget,developmentPlanningReady,consultationResearchGraph,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,extractPlanningTaskPaths,mergePlanningResearchByScope,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};

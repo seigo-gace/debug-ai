@@ -493,3 +493,20 @@ test("compose only role summary entries already selected in a validated model gr
  const rejected=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024}});
  assert.equal(rejected.state,"BLOCKED");
 });
+
+
+test("compact scoped product selection composes only mechanical graph fields from model decisions",async()=>{
+ const {localTaskPacket,PERSONAL_DEVELOPMENT_SELECTION_ENVELOPE,developmentSelectionResponseFormat}=require("../command-module/index.js");
+ const {buildDevelopmentSelectionCandidate,supportsDevelopmentGraph,developmentAcceptanceCoverage}=require("../command-module/work-graph.js");
+ const task='Create a function export; preserve existing caller; return candidate only';
+ const raw=JSON.stringify({task,paths:["src/new.cjs"]});
+ const selection={disposition:"PLAN",requirements:[{requirement:"Create a function export",verification:"Check exported function"},{requirement:"preserve existing caller",verification:"Run caller"},{requirement:"return candidate only",verification:"No application"}],tasks:[{capability:"source",task:"Read actual caller",depends_on:[],paths:["reproduce.cjs"],requirements:[0,1]},{capability:"candidate",task:"Create scoped export",depends_on:[0],paths:["src/new.cjs"],requirements:[0,1,2]}],delivery:{mode:"CANDIDATE_ONLY",requirement:2},unknowns:[]};
+ const plan=buildDevelopmentSelectionCandidate(selection,raw);assert.equal(supportsDevelopmentGraph(plan),true);assert.equal(developmentAcceptanceCoverage(plan.model_selection.work_graph).complete,true);
+ assert.deepEqual(plan.model_selection.work_graph.map(t=>[t.kind,t.role,t.depends_on]),[["research","code_scout",[]],["candidate","patch_engineer",["work_0"]],["verification","tool",["work_1"]],["review","local_reviewer",["candidate_verify"]]]);
+ assert.deepEqual(plan.model_selection.delivery_intent,{mode:"CANDIDATE_ONLY",acceptance_id:"req_2"});
+ for(const change of [s=>s.tasks[1].paths=["other.cjs"],s=>s.tasks[1].depends_on=[2],s=>s.requirements[0].requirement="invented",s=>s.tasks[1].requirements=[2,3]]){const bad=structuredClone(selection);change(bad);assert.throws(()=>buildDevelopmentSelectionCandidate(bad,raw));}
+ const packet=localTaskPacket({case_id:"scoped_product",instruction:raw,context:"Existing observed caller",evidence:[],data_class:"LOCAL_ONLY"});const calls=[];
+ const ai={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async(_,p)=>{calls.push(p);return{content:JSON.stringify(selection)}}};
+ const out=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",developmentSelection:true,deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024}});
+ assert.equal(calls.length,1);assert.equal(calls[0].outputEnvelope,PERSONAL_DEVELOPMENT_SELECTION_ENVELOPE);assert.deepEqual(out.selected_candidate,plan);assert.ok(developmentSelectionResponseFormat().schema.properties.tasks);
+});

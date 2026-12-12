@@ -5,7 +5,7 @@ const {executionModelForRole}=require("../roles.js");
 const {coderWeightBindingFromStatus}=require("../command-module/teaching-weight-registry.js");
 const {createCommandModule,localTaskPacket,MODES,resolveDiagnosisRoles,selectResearchRoles}=require("../command-module/index.js");
 
-const {supportsReadOnlyGraph,supportsDevelopmentGraph,planningCapability,supportsPlanningGraph}=require("../command-module/work-graph.js");
+const {scopedDevelopmentRequest,supportsReadOnlyGraph,supportsDevelopmentGraph,planningCapability,supportsPlanningGraph}=require("../command-module/work-graph.js");
 
 const BASELINE_COMMANDS=Object.freeze([
   {evidence_id:"host_health",command_id:"service.debug_ai_health",arguments:[]},
@@ -86,7 +86,7 @@ function formatDevelopAnswer({instruction,evidence,decision,mode,state,reason}){
   return lines.join("\n");
 }
 
-async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWEN_ONLY",deadlineAt,signal,workflow=null,targetRepo=null,onAccepted=null,chatOrigin=null,collectHostEvidence=true,expectedRepositorySnapshotId=null}){
+async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWEN_ONLY",deadlineAt,signal,workflow=null,targetRepo=null,onAccepted=null,chatOrigin=null,collectHostEvidence=true,expectedRepositorySnapshotId=null,compactScopedDevelopment=false}){
   if(collectHostEvidence&&(!serverCommand||typeof serverCommand.execute!=="function"))fail("CHAT_DEVELOP_SERVER_UNAVAILABLE");
   if(typeof instruction!=="string"||!instruction.trim())fail("CHAT_INPUT_INVALID");
   if(!MODES.includes(commandMode))fail("CHAT_COMMAND_MODE_INVALID");
@@ -109,7 +109,7 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
     data_class:"LOCAL_ONLY"
   });
   const evaluated=await commandModule.evaluate({
-    packet,mode:commandMode,...(explicitPlanning&&targetRepo?{planningSelection:true}:{}),
+    packet,mode:commandMode,...(explicitPlanning&&targetRepo?{planningSelection:true}:compactScopedDevelopment&&executionProfile==="PERSONAL_DEVELOPMENT"&&targetRepo&&scopedDevelopmentRequest(instruction)?{developmentSelection:true}:{}),
     maxTokensByModel:planner==="qwen35"?{qwen35:1024,deepseek:512}:{[planner]:executionProfile==="PERSONAL_DEVELOPMENT"&&Number.isSafeInteger(aiCore.local_thinking_max_tokens)&&aiCore.local_thinking_max_tokens>0?aiCore.local_thinking_max_tokens:1024},
     deadlineAt,signal
   });
@@ -171,7 +171,7 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
   if(executionProfile==="PERSONAL_DEVELOPMENT"&&targetRepo){
     // A free-text fallback cannot admit a durable workflow. Preserve the real
     // failure and bounded validator diagnostics instead of generating a plan-only answer.
-    const validation_diagnostics=(evaluated.calls||[]).filter(c=>c.validation_field).map(c=>({model:c.model,error_code:c.error_code,field:c.validation_field,type:c.validation_type}));
+    const validation_diagnostics=(evaluated.calls||[]).filter(c=>c.validation_field||c.completion_kind).map(c=>({model:c.model,error_code:c.error_code,...(c.validation_field?{field:c.validation_field,type:c.validation_type}:{}),...(c.completion_kind?{completion_kind:c.completion_kind,prompt_tokens:c.telemetry?.prompt_tokens??null,completion_tokens:c.telemetry?.completion_tokens??null}:{})}));
     return {content:"開発計画の構造化出力が受理されませんでした。実行未開始: "+String(evaluated.reason||evaluated.state),model_id:"debugai-develop-lane",finish_reason:"stop",develop:{planning_weight_identity:planningWeight,command_mode:commandMode,state:evaluated.state,reason:evaluated.reason||null,evidence_ids:evidence.map(e=>e.evidence_id),validation_diagnostics}};
   }
   const observation=evidence.map(item=>"["+item.evidence_id+"]\n"+item.observation).join("\n\n");
