@@ -26,7 +26,7 @@ function verificationScopes(prompt,ids,supplementalObservations=[]){
     if(!task||Object.keys(task).sort().join("|")!=="completed_tool_observations|continuation_instruction|original_system|original_user|registered_tool_evidence"||
       !Array.isArray(task.completed_tool_observations)||!Array.isArray(task.registered_tool_evidence))return null;
     const original=typeof task.original_user==="string"?JSON.parse(task.original_user):task.original_user;
-    if(!original||Object.keys(original).some(k=>!["requirement_input","verification_evidence","review_reference_index","review_target"].includes(k)))return null;
+    if(!original||Object.keys(original).some(k=>!["requirement_input","verification_evidence","review_reference_index","review_target","assigned_acceptance_requirements"].includes(k)))return null;
     const views=packet.registered_evidence;
     if(!Array.isArray(views)||!views.length)return null;
     const lookup=new Map(views.map(record=>[record.evidence_id,record]));
@@ -67,6 +67,19 @@ function verificationScopes(prompt,ids,supplementalObservations=[]){
            candidates[0].payload.value?.candidate_hash!==target.candidate_hash)return null;
       }else return null;
     }
+    // Focused saved-candidate evaluation: one admitted criterion, the exact
+    // original requirement anchor and the same authenticated source artifact.
+    // Other product wrappers retain their existing execution path.
+    let criterion=null;
+    if(Object.hasOwn(original,"assigned_acceptance_requirements")){
+      const list=original.assigned_acceptance_requirements,anchor=selected.find(r=>r.evidence_id===original.requirement_input?.evidence_id),source=selected.find(r=>r.payload?.kind==="observed_candidate_source");
+      if(!Array.isArray(list)||list.length!==1||selected.length!==2||!anchor||!source||
+         anchor.payload?.value?.source_evidence_id!==source.evidence_id||
+         typeof anchor.payload.value.candidate_id!=="string"||!/^[a-f0-9]{64}$/.test(anchor.payload.value.candidate_hash||"")||
+         !list[0]||Object.keys(list[0]).sort().join("|")!=="acceptance_id|requirement|verification"||
+         !Object.values(list[0]).every(v=>typeof v==="string"&&v.trim())||!original.requirement_input.raw_request.includes(list[0].requirement))return null;
+      criterion={value:list[0],anchor,source};
+    }
     const all=new Map(selected.map(r=>[r.evidence_id,r]));
     for(const record of selected)normalizeRegisteredEvidence(record);
     function admitTool(record){
@@ -105,7 +118,7 @@ function verificationScopes(prompt,ids,supplementalObservations=[]){
         return item; // Failure is not evidence of successful execution.
       })};
     });
-    return {requirement:original.requirement_input??null,system:task.original_system,...(target?{target}:{}),records:[...all.values()],toolContext:registered.length||observations.length?{registered_tool_evidence_refs:registered,completed_tool_observations:observations}:null};
+    return {requirement:original.requirement_input??null,system:task.original_system,...(criterion?{criterion}:{}),...(target?{target}:{}),records:[...all.values()],toolContext:registered.length||observations.length?{registered_tool_evidence_refs:registered,completed_tool_observations:observations}:null};
   }catch{return null;}
 }
 // The receipt owns execution facts. Do not ask a generative model to infer
@@ -146,16 +159,18 @@ function invalidSourceScopeFacts(output,texts){
   if(!Array.isArray(claims))return [];
   return claims.filter(c=>c?.type==="FACT"&&(!(typeof c.statement==="string"&&c.statement.startsWith("SOURCE_QUOTE: "))||!c.statement.slice(14).trim()||!texts.some(t=>t.includes(c.statement.slice(14)))));
 }
-function invalidSourceScopeComparisons(output,{texts,id,requirement}={}){
+function invalidSourceScopeComparisons(output,{texts,id,requirement,criterion=null,anchorId=null}={}){
   const claims=output?.status==="COMPLETE"?output.result?.claims:output?.status==="CONTINUE"?output.progress?.completed_claims:null;
   if(!Array.isArray(claims))return [];
   const raw=typeof requirement==="string"?requirement:requirement?.raw_request;
   return claims.filter(c=>{
+    if(criterion&&c?.type==="FACT")return true; // focused static deduction is not a test observation
     if(c?.type!=="INFERENCE")return false;
     const b=c.comparison;
     return !b||!["condition","expected","observed","requirement_quote","source_quote","source_ref"].every(k=>typeof b[k]==="string"&&b[k].trim())||
       b.source_ref!==id||!Array.isArray(c.evidence_refs)||!c.evidence_refs.includes(id)||
-      typeof raw!=="string"||!raw.includes(b.requirement_quote)||!texts.some(t=>t.includes(b.source_quote));
+      typeof raw!=="string"||!raw.includes(b.requirement_quote)||!texts.some(t=>t.includes(b.source_quote))||
+      Boolean(criterion&&(!c.statement?.startsWith("ACCEPTANCE "+criterion.acceptance_id+":")||!c.evidence_refs.includes(anchorId)||!b.requirement_quote.includes(criterion.requirement)));
   });
 }
 function refsForClaims(claims){
@@ -456,7 +471,15 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[],{su
     // the model to narrate execution receipts as if they were input traces.
     // Reuse the existing scoped path; source-only semantic review remains model-owned.
     const exactSourceAndReceipts=scope&&scope.records.some(sourceScopeTexts)&&scope.records.some(scopedCheckObservation);
-    if(restored||(exactSourceAndReceipts&&prior.length===0))output=await scopedStep();
+    if(scope?.criterion){
+      const {value,anchor,source}=scope.criterion,allowed=[anchor.evidence_id,source.evidence_id],texts=sourceScopeTexts(source);
+      if(!texts?.length)throw new ContinuationError("REVIEW_ACCEPTANCE_SOURCE_INVALID");
+      // A criterion is a semantic scope, not a receipt scope. Both genuine
+      // registered anchors are visible; no source-only single-ID grammar is
+      // misused and no new proof IDs are fabricated.
+      const packet={...original,system:original.system+"\n"+SOURCE_SCOPE_POLICY+"\nAssess only the assigned criterion. Return an INFERENCE claim beginning ACCEPTANCE "+value.acceptance_id+":, with exact requirement_quote including the assigned requirement, exact source_quote (include the actual terminating expression), source_ref and both registered anchor IDs. State the reached calls, control path and return/throw where required. Return UNKNOWN for any missing or unproved part. No execution or whole-candidate approval. Preserve earlier material findings; do not regenerate them.",user:JSON.stringify({requirement_input:scope.requirement,assigned_acceptance_requirements:[value],verification_evidence:[anchor,source],registered_evidence_ids:allowed,committed_claims:prior})};
+      output=await invoke(packet,ctx,true,false,{texts,id:source.evidence_id,requirement:scope.requirement,criterion:value,anchorId:anchor.evidence_id});
+    }else if(restored||(exactSourceAndReceipts&&prior.length===0))output=await scopedStep();
     else{
       // The recognized recovery wrapper already records a previous output
       // boundary. Start with the existing incremental response contract rather

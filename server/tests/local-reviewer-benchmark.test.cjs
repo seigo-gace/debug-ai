@@ -239,3 +239,13 @@ test("direct baseline R7 must cite the exact selected implementation, not only a
  v.review_evidence.records[0].payload.value.truncated=true;
  assert.equal(directReviewerSourceCited(v,source),false);
 });
+
+
+test("focused acceptance evidence binds the original task and same source, not a fabricated requirement",()=>{
+ const {focusedAcceptanceRecords}=require("../control/local-reviewer-benchmark.js"),crypto=require("node:crypto");
+ const source="function f(){return 7}",fixture={...benchmarkFixture(),candidate:{contract:"A returns 7; B throws",candidate_id:"patch_a",candidate_hash:"a".repeat(64),files:[{path:"a.js",source,sha256:crypto.createHash("sha256").update(source).digest("hex")}]}};
+ const criterion={acceptance_id:"A",requirement:"A returns 7",verification:"Trace first return"};
+ const [anchor,artifact]=focusedAcceptanceRecords(fixture,criterion);assert.equal(anchor.payload.value.task,fixture.candidate.contract);assert.equal(anchor.payload.value.source_evidence_id,artifact.evidence_id);assert.equal(artifact.payload.value.files[0].source,source);
+ assert.throws(()=>focusedAcceptanceRecords(fixture,{...criterion,requirement:"invented"}),/REVIEW_ACCEPTANCE_INPUT_INVALID/);
+ fixture.candidate.files[0].source="changed";assert.throws(()=>focusedAcceptanceRecords(fixture,criterion),/REVIEW_ACCEPTANCE_SOURCE_INVALID/);
+});

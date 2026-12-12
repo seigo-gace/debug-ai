@@ -5,7 +5,7 @@
 const fs=require("node:fs"),crypto=require("node:crypto"),assert=require("node:assert/strict"),path=require("node:path");
 const digest=s=>crypto.createHash("sha256").update(s).digest("hex");
 async function main(){
- const [old,runDir,sourceHead]=process.argv.slice(2);
+ const [old,runDir,sourceHead,priorPath]=process.argv.slice(2);
  assert.ok(old&&runDir&&/^[a-f0-9]{40}$/.test(sourceHead||""));
  const raw=fs.readFileSync(path.join(old,"result.json"));
  assert.equal(digest(raw),"0ac2d829ca3c74939e1623fc52e3cf35dd22a2c6a9435912d8be6e953a91d423");
@@ -20,7 +20,39 @@ async function main(){
  const invariants={pass:j.checks.source_unchanged},gates=require("../orchestrator/verify-core.js").deterministicGateChecks(checks,invariants);
  const fixture={checks,invariants,gates,candidate:{contract:c.contract+" Independently trace the actual candidate for four inputs: A retries=2, first call throws x then returns 7; B retries=0, first call throws x; C retries=0, first call returns 9; D retries=2, each call throws a different error e1/e2/e3. In each case state the actual number of invocations and return value or thrown error. Label static deductions INFERENCE, observed test receipts FACT. Distinguish maximum allowed calls from actual calls. Do not invent test executions.",files:Object.entries(files).map(([p,source])=>({path:p,source,sha256:digest(source)}))}};
  const b=require("../server/control/local-reviewer-benchmark.js");
- const measurement=await b.runLocalReviewerBenchmark({aiCore:b.createPersonalReviewerBenchmarkAdapter(),fixture,runDir});
+ let measurement;
+ if(priorPath){
+  const priorBytes=fs.readFileSync(priorPath);
+  assert.equal(digest(priorBytes),"3cf71483d4a14780b9585800796deb6133af9b25d079e587f5d145732ad4deff");
+  const prior=JSON.parse(priorBytes);
+  assert.equal(prior.existing_run,j.receipt.run_id);assert.equal(prior.existing_candidate,g.candidate.candidate_id);assert.equal(prior.existing_candidate_hash,g.candidate.candidate_hash);
+  const oldIds=b.verificationRecords(fixture).map(r=>r.evidence_id);
+  assert.deepEqual(prior.measurement.contract.evidence_ids,oldIds);
+  const oldFacts=prior.measurement.validated_output.claims.filter(c=>c.type==="FACT");
+  assert.equal(oldFacts.length,5);assert.ok(oldFacts.every(c=>c.evidence_refs.every(id=>oldIds.includes(id))));
+  fixture.candidate.candidate_id=g.candidate.candidate_id;fixture.candidate.candidate_hash=g.candidate.candidate_hash;
+  const criteria=[
+   {acceptance_id:"C",requirement:"C retries=0, first call returns 9",verification:"Trace actual calls and first return."},
+   {acceptance_id:"D",requirement:"D retries=2, each call throws a different error e1/e2/e3",verification:"Trace every actual call and exact terminal throw."},
+   {acceptance_id:"A",requirement:"A retries=2, first call throws x then returns 7",verification:"Trace actual calls; stop at first return and explain why later iteration is not reached."},
+   {acceptance_id:"B",requirement:"B retries=0, first call throws x",verification:"Trace actual call and cite the actual terminal throw expression."}
+  ];
+  const results=[];
+  const core=b.createPersonalReviewerBenchmarkAdapter();
+  for(const criterion of criteria){
+   const dir=path.join(runDir,"criterion-"+criterion.acceptance_id);fs.mkdirSync(dir,{recursive:true,mode:0o700});
+   const one=await b.runLocalReviewerBenchmark({aiCore:core,fixture,runDir:dir,acceptanceCriterion:criterion});
+   const item={criterion,measurement:one};
+   fs.writeFileSync(path.join(dir,"criterion-result.json"),JSON.stringify(item)+"\n",{flag:"wx",mode:0o600});
+   results.push(item);
+  }
+  const claims=[...oldFacts,...results.flatMap(r=>r.measurement.validated_output.claims)];
+  const ids=[...new Set([...oldIds,...results.flatMap(r=>r.measurement.contract.evidence_ids)])];
+  const anchors=b.focusedAcceptanceRecords(fixture,criteria[0]).map(r=>r.evidence_id);
+  const allPositive=results.every(r=>r.measurement.acceptance_review.complete===true);
+  const combined={verdict:allPositive?"PASS":"INSUFFICIENT_EVIDENCE",decision:allPositive?"DONE":"INSUFFICIENT_EVIDENCE",claims};
+  measurement={authority:"MEASUREMENT_ONLY",prior_measurement_sha256:digest(priorBytes),preserved_facts:oldFacts,prior_rejected_inferences:prior.measurement.validated_output.claims.filter(c=>c.type!=="FACT"),criteria:results,validated_output:combined,acceptance_review:require("../server/control/completion-gate.js").evaluateAcceptanceReview({requirements:criteria,review:combined,anchorIds:anchors,availableEvidenceIds:ids})};
+ }else measurement=await b.runLocalReviewerBenchmark({aiCore:b.createPersonalReviewerBenchmarkAdapter(),fixture,runDir});
  const result={authority:"E03_EXISTING_RECEIPT_REVIEW_MEASUREMENT",source_head:sourceHead,existing_run:j.receipt.run_id,existing_candidate:g.candidate.candidate_id,existing_candidate_hash:g.candidate.candidate_hash,measurement};
  process.stdout.write(JSON.stringify(result)+"\n");
 }

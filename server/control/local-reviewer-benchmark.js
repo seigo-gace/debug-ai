@@ -52,7 +52,7 @@ function summarizeReview(validated){
 
 // The personal benchmark uses the same durable role work-item port as the
 // product. Its result is a measurement, not a product acceptance receipt.
-async function runPersonalReviewerMeasurement({aiCore,fixture,records,runDir,clock=performance,repoPolicy=null}){
+async function runPersonalReviewerMeasurement({aiCore,fixture,records,runDir,clock=performance,repoPolicy=null,acceptanceCriterion=null}){
   const fs=require("node:fs"),path=require("node:path");
   const {RepoPolicy}=require("../repo-policy.js"),{RunAuthority}=require("../run-authority.js");
   const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js");
@@ -65,7 +65,8 @@ async function runPersonalReviewerMeasurement({aiCore,fixture,records,runDir,clo
   fs.mkdirSync(runtimeRoot,{recursive:true,mode:0o700});
   if(fs.realpathSync(runtimeRoot)!==runtimeRoot)throw Error("REVIEW_MEASUREMENT_RUNTIME_PATH_INVALID");
   const ids=evidenceIds(records),budget=getRoleRuntimeBudget("local_reviewer");
-  const originalUser={...(fixture.candidate?{requirement_input:{raw_request:fixture.candidate.contract}}:{}),verification_evidence:{registered_evidence_refs:ids}};
+  const anchor=acceptanceCriterion?records.find(r=>r.payload?.kind==="file_change_scope"):null;
+  const originalUser={...(fixture.candidate?{requirement_input:{raw_request:fixture.candidate.contract,...(anchor?{evidence_id:anchor.evidence_id}:{})}}:{}),verification_evidence:{registered_evidence_refs:ids},...(acceptanceCriterion?{assigned_acceptance_requirements:[acceptanceCriterion]}:{})};
   const task={original_system:SYSTEM_PROMPT,original_user:originalUser,completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"Review the same immutable evidence and original requirement in bounded semantic steps. Preserve every material finding. Return CONTINUE for unfinished work and COMPLETE only for the canonical final review."};
   const binding=contentHash({task,records:evidencePromptView(records),route:aiCore.runtime_route_binding??null});
   const rawRequest="Local Reviewer measurement "+binding;
@@ -95,13 +96,25 @@ async function runPersonalReviewerMeasurement({aiCore,fixture,records,runDir,clo
       runtime_budget:{max_tokens:budget.max_tokens,effective_max_tokens:last?.control_plane?.max_tokens??null,runtime_context_tokens:last?.control_plane?.runtime_context_tokens??null,configured_timeout_ms:budget.turn_timeout_ms,effective_timeout_ms:last?.control_plane?.effective_timeout_ms??null,qualification:budget.qualification},
       contract:{validated:true,strict_evidence_refs:true,evidence_count:ids.length,evidence_ids:ids,selected_skill_ids:last?.control_plane?.selected_skill_ids??[],tool_calls:0},
       role_work_item:{run_id:run.run_id,revision:stage.revision,steps:stage.steps,status:stage.status},
+      ...(acceptanceCriterion?{acceptance_review:require("./completion-gate.js").evaluateAcceptanceReview({requirements:[acceptanceCriterion],review:validated,anchorIds:ids,availableEvidenceIds:ids})}:{}),
       review:summarizeReview(validated),telemetry:calls.length?summarizeAiTelemetry(calls.map(c=>c.telemetry)):null,validated_output:validated};
   }finally{lock.close();}
 }
 
-async function runLocalReviewerBenchmark({aiCore=createAiCoreAdapter(),fixture=benchmarkFixture(),clock=performance,runDir=process.env.DEBUG_AI_BENCHMARK_RUN_DIR,repoPolicy=null}={}){
-  const records=verificationRecords(fixture);
-  if(aiCore.active_role_profile==="PERSONAL_DEVELOPMENT")return runPersonalReviewerMeasurement({aiCore,fixture,records,runDir,clock,repoPolicy});
+function focusedAcceptanceRecords(fixture,criterion){
+  const candidate=fixture.candidate;
+  if(!candidate||typeof candidate.contract!=="string"||typeof candidate.candidate_id!=="string"||
+    !/^[a-f0-9]{64}$/.test(candidate.candidate_hash||"")||!criterion||Object.keys(criterion).sort().join("|")!=="acceptance_id|requirement|verification"||
+    !Object.values(criterion).every(x=>typeof x==="string"&&x.trim())||!candidate.contract.includes(criterion.requirement))throw Error("REVIEW_ACCEPTANCE_INPUT_INVALID");
+  const original=verificationRecords(fixture).find(r=>r.payload?.kind==="observed_candidate_source");
+  if(!original||!candidate.files.length||candidate.files.some(f=>typeof f.source!=="string"||require("node:crypto").createHash("sha256").update(f.source).digest("hex")!==f.sha256))throw Error("REVIEW_ACCEPTANCE_SOURCE_INVALID");
+  const [anchor]=registerEvidenceList("LOCAL_RUNTIME",[{kind:"file_change_scope",value:{task:candidate.contract,candidate_id:candidate.candidate_id,candidate_hash:candidate.candidate_hash,paths:candidate.files.map(f=>f.path),source_evidence_id:original.evidence_id}}]);
+  return [anchor,original];
+}
+async function runLocalReviewerBenchmark({aiCore=createAiCoreAdapter(),fixture=benchmarkFixture(),clock=performance,runDir=process.env.DEBUG_AI_BENCHMARK_RUN_DIR,repoPolicy=null,acceptanceCriterion=null}={}){
+  if(acceptanceCriterion&&aiCore.active_role_profile!=="PERSONAL_DEVELOPMENT")throw Error("REVIEW_PERSONAL_PROFILE_REQUIRED");
+  const records=acceptanceCriterion?focusedAcceptanceRecords(fixture,acceptanceCriterion):verificationRecords(fixture);
+  if(aiCore.active_role_profile==="PERSONAL_DEVELOPMENT")return runPersonalReviewerMeasurement({aiCore,fixture,records,runDir,clock,repoPolicy,acceptanceCriterion});
   const ids=evidenceIds(records);
   const budget=getRoleRuntimeBudget("local_reviewer");
   const role=ROLES.local_reviewer;
@@ -353,4 +366,4 @@ async function cli(){
 }
 
 if(require.main===module)void cli();
-module.exports={SCHEMA,SYSTEM_PROMPT,benchmarkFixture,verificationRecords,summarizeReview,runLocalReviewerBenchmark,assessReviewerQualification,executeCorpusReviewCases,loadOrExecuteCorpusReviewCase,createPersonalReviewerBenchmarkAdapter,directQualificationSettled,runDirectReviewerBenchmark,directReviewerRequest,directReviewerTargetMatches,directReviewerSourceCited};
+module.exports={focusedAcceptanceRecords,SCHEMA,SYSTEM_PROMPT,benchmarkFixture,verificationRecords,summarizeReview,runLocalReviewerBenchmark,assessReviewerQualification,executeCorpusReviewCases,loadOrExecuteCorpusReviewCase,createPersonalReviewerBenchmarkAdapter,directQualificationSettled,runDirectReviewerBenchmark,directReviewerRequest,directReviewerTargetMatches,directReviewerSourceCited};
