@@ -902,7 +902,8 @@ function makeResearcherContinuationInvoke(callModel,ids,{scopedSavedConsistency=
             consistency_scope:{item_id:id,group,group_count:groups.length,part,part_count:part===null?null:pairs.length,window,window_count:windowCount},
             completed_consistency_ids:completed.map(r=>r.item_id),
             // Receipts carry earlier decisions without re-sending their prose.
-            pending_consistency:pending.map(r=>({coverage:r.coverage,digest:r.digest,status:r.decision.research_status})),
+            pending_consistency:pending.filter(r=>r.comparison_range?.group===group||!r.comparison_range).map(r=>({coverage:r.coverage,digest:r.digest,status:r.decision.research_status})),
+            completed_pair_comparisons:pending.filter(r=>r.comparison_range&&r.comparison_range.group<group).map(r=>({digest:r.digest,range:r.comparison_range,receipt:r.comparison_receipt,status:r.decision.research_status,coverage:r.coverage.map(({item_id,disposition,evidence_refs})=>({item_id,disposition,evidence_refs}))})),
             prior_partial_consistency:initial?.coverage.filter(r=>r.item_id===id)??[]};
           const keepScope=(g,p,receipts,w=null)=>({binding:groupBinding,group:g,part:p,window:w,receipts});
           // Only the authenticated saved measurement caller selects this
@@ -921,7 +922,7 @@ function makeResearcherContinuationInvoke(callModel,ids,{scopedSavedConsistency=
           };
           if(knownFailedFirst)unresolved("Unresolved consistency comparison "+id+" group "+group+": authenticated prior incomplete response; no narrower comparison scope");
           else try{
-            response=await invoke(pairData,consistencyPolicy+" SCOPED_CONSISTENCY: Compare only the supplied active item and comparison item/findings with their actual sources. Return one brief rationale and exactly one coverage row for the active ID. COMPLETE refers only to this comparison, not the whole item. Preserve uncertainty and version distinctions. A source rejected for one condition can be useful for another; do not treat this as global rejection. Do not regenerate sections."+resolutionPolicy,
+            response=await invoke(pairData,consistencyPolicy+" SCOPED_CONSISTENCY: Compare only the supplied active item and comparison item/findings with their actual sources. Return one brief rationale and exactly one coverage row for the active ID. COMPLETE refers only to this comparison, not the whole item. Preserve uncertainty and version distinctions. A source rejected for one condition can be useful for another; do not treat this as global rejection. Do not regenerate sections or completed pair rationales; completed_pair_comparisons are authenticated prior comparison receipts retained in full by the runtime. Compare the current supplied pair; do not infer missing evidence or erase any earlier contradiction, rejection or unknown."+resolutionPolicy,
               undefined,{task:item.text},{ledgerCall:true,synthesis:true,itemIds:[id],splitOnOversize:true});
           }catch(e){
             if(!settledComparisonRefusal(e))throw e;

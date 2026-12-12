@@ -826,6 +826,10 @@ test("a settled comparison limit narrows to authenticated paired ranges and resu
   if(x.section_requirement){const n=sections++;return{status:"COMPLETE",result:{...(n===2?result(findings[n]):supported(findings[n],rows[n].evidence_refs)),requirement_item_coverage:[rows[n]]}};}
   if(!x.consistency_scope){whole++;throw oversized();}
   const q=x.consistency_scope,n=Number(q.item_id.slice(4));
+  if(q.group>0){
+   assert.ok(x.completed_pair_comparisons.length>0);
+   assert.ok(x.completed_pair_comparisons.every(r=>r.range.group<q.group&&typeof r.receipt==="string"&&r.coverage.every(c=>!Object.hasOwn(c,"reason"))));
+  }
   if(n===0&&q.group===0&&q.window===null){groupOver++;throw oversized();}
   if(q.window!==null){
    assert.equal(x.section_comparison_material.length,2);
@@ -982,6 +986,10 @@ test("settled incomplete model response narrows existing consistency scopes with
   if(x.section_requirement){const n=sections++;return{status:"COMPLETE",result:{...(n===2?result(findings[n]):supported(findings[n],rows[n].evidence_refs)),requirement_item_coverage:[rows[n]]}};}
   if(!x.consistency_scope){whole++;throw oversized();}
   const q=x.consistency_scope,n=Number(q.item_id.slice(4));
+  if(q.group>0){
+   assert.ok(x.completed_pair_comparisons.length>0);
+   assert.ok(x.completed_pair_comparisons.every(r=>r.range.group<q.group&&typeof r.receipt==="string"&&r.coverage.every(c=>!Object.hasOwn(c,"reason"))));
+  }
   if(n===0&&q.group===0&&q.window===null){groupOver++;throw oversized();}
   if(q.window!==null){
    assert.equal(x.section_comparison_material.length,2);

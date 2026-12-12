@@ -78,6 +78,7 @@ main().catch(error=>{
   upstream_reported_code:typeof m.upstream_reported_code==="string"?m.upstream_reported_code:null,
   http_status:Number.isInteger(m.status)?m.status:null,
   dispatch_mode:m.dispatch_mode==="model_gates"?"model_gates":null,
-  measured_completion_tokens:Number.isInteger(m.telemetry?.completion_tokens)?m.telemetry.completion_tokens:null};
+  measured_completion_tokens:Number.isInteger(m.telemetry?.completion_tokens)?m.telemetry.completion_tokens:null,
+  source_comparison_fields:Array.isArray(m.source_comparison_fields)?m.source_comparison_fields:null};
  process.stderr.write(JSON.stringify(diagnostic)+"\n");process.exitCode=1;
 });

@@ -159,19 +159,53 @@ function invalidSourceScopeFacts(output,texts){
   if(!Array.isArray(claims))return [];
   return claims.filter(c=>c?.type==="FACT"&&(!(typeof c.statement==="string"&&c.statement.startsWith("SOURCE_QUOTE: "))||!c.statement.slice(14).trim()||!texts.some(t=>t.includes(c.statement.slice(14)))));
 }
-function invalidSourceScopeComparisons(output,{texts,id,requirement,criterion=null,anchorId=null}={}){
+// Bind explicit semantic selections to the existing immutable two-anchor
+// scope. The model still supplies every behavioral deduction and source quote.
+function bindFocusedComparison(output,proof){
+  if(!proof?.criterion)return output;
+  const slot=output?.status==="COMPLETE"?output.result:output?.status==="CONTINUE"?output.progress:null;
+  const key=output?.status==="COMPLETE"?"claims":"completed_claims";
+  if(!Array.isArray(slot?.[key]))return output;
+  const claims=slot[key].map(c=>{
+    const b=c?.comparison,marker="ASSIGNED_CRITERION: ";
+    if(c?.type!=="INFERENCE"||b?.requirement_quote!=="ASSIGNED_REQUIREMENT"||
+      !c.statement?.startsWith(marker)||!c.statement.slice(marker.length).trim()||
+      b.source_ref!==proof.id||!Array.isArray(c.evidence_refs)||!c.evidence_refs.includes(proof.id)||
+      c.evidence_refs.some(id=>id!==proof.id&&id!==proof.anchorId)||
+      typeof b.source_quote!=="string"||!b.source_quote.trim()||!proof.texts.some(t=>t.includes(b.source_quote)))return c;
+    return {...c,statement:"ACCEPTANCE "+proof.criterion.acceptance_id+": "+c.statement.slice(marker.length),
+      evidence_refs:[...new Set([...c.evidence_refs,proof.anchorId])],comparison:{...b,requirement_quote:proof.criterion.requirement}};
+  });
+  return output.status==="COMPLETE"?{...output,result:{...slot,[key]:claims}}:{...output,progress:{...slot,[key]:claims}};
+}
+function sourceComparisonDiagnostics(output,{texts,id,requirement,criterion=null,anchorId=null}={}){
   const claims=output?.status==="COMPLETE"?output.result?.claims:output?.status==="CONTINUE"?output.progress?.completed_claims:null;
   if(!Array.isArray(claims))return [];
   const raw=typeof requirement==="string"?requirement:requirement?.raw_request;
-  return claims.filter(c=>{
-    if(criterion&&c?.type==="FACT")return true; // focused static deduction is not a test observation
-    if(c?.type!=="INFERENCE")return false;
-    const b=c.comparison;
-    return !b||!["condition","expected","observed","requirement_quote","source_quote","source_ref"].every(k=>typeof b[k]==="string"&&b[k].trim())||
-      b.source_ref!==id||!Array.isArray(c.evidence_refs)||!c.evidence_refs.includes(id)||
-      typeof raw!=="string"||!raw.includes(b.requirement_quote)||!texts.some(t=>t.includes(b.source_quote))||
-      Boolean(criterion&&(!c.statement?.startsWith("ACCEPTANCE "+criterion.acceptance_id+":")||!c.evidence_refs.includes(anchorId)||!b.requirement_quote.includes(criterion.requirement)));
+  return claims.flatMap((c,index)=>{
+    const fields=[];
+    if(criterion&&c?.type==="FACT")fields.push("static_fact");
+    if(c?.type==="INFERENCE"){
+      const b=c.comparison;
+      if(!b)fields.push("comparison");
+      else{
+        for(const k of ["condition","expected","observed","requirement_quote","source_quote","source_ref"])
+          if(typeof b[k]!=="string"||!b[k].trim())fields.push(k);
+        if(b.source_ref!==id)fields.push("source_ref_binding");
+        if(typeof raw!=="string"||typeof b.requirement_quote!=="string"||!raw.includes(b.requirement_quote))fields.push("requirement_quote_binding");
+        if(typeof b.source_quote!=="string"||!texts.some(t=>t.includes(b.source_quote)))fields.push("source_quote_binding");
+        if(criterion&&(typeof b.requirement_quote!=="string"||!b.requirement_quote.includes(criterion.requirement)))fields.push("assigned_requirement_binding");
+      }
+      if(!Array.isArray(c.evidence_refs)||!c.evidence_refs.includes(id))fields.push("source_anchor");
+      if(criterion&&!c.statement?.startsWith("ACCEPTANCE "+criterion.acceptance_id+":"))fields.push("acceptance_label");
+      if(criterion&&(!Array.isArray(c.evidence_refs)||!c.evidence_refs.includes(anchorId)))fields.push("requirement_anchor");
+    }
+    return fields.length?[{claim_index:index,fields}]:[];
   });
+}
+function invalidSourceScopeComparisons(output,proof){
+  const claims=output?.status==="COMPLETE"?output.result?.claims:output?.status==="CONTINUE"?output.progress?.completed_claims:null;
+  return sourceComparisonDiagnostics(output,proof).map(row=>claims[row.claim_index]);
 }
 function refsForClaims(claims){
   return [...new Set(claims.flatMap(c=>[...(c.evidence_refs??[]),...(c.counter_evidence_refs??[])]))];
@@ -226,13 +260,17 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[],{su
       return reasons;
     }
     const enforceRequestScope=output=>{if(output?.status==="CONTINUE")require("../evidence.js").workItemEvidenceRequests(output.progress,packet.allowParentEvidenceRequests?evidenceTools:[]);return output;};
-    let output=enforceRequestScope(await dispatch(packet)),reasons=correctionReasons(output);
+    let output=bindFocusedComparison(enforceRequestScope(await dispatch(packet)),sourceProof),reasons=correctionReasons(output);
     if(reasons.length){
-      const feedback={...reviewerCorrectionData(output,verificationRecords.filter(r=>allowed.includes(r.evidence_id))),invalid_reference_fields:bindingErrors(output),validation_diagnostics:reasons,...(sourceProof?{invalid_source_comparisons:invalidSourceScopeComparisons(output,sourceProof)}:{})};
+      const feedback={...reviewerCorrectionData(output,verificationRecords.filter(r=>allowed.includes(r.evidence_id))),invalid_reference_fields:bindingErrors(output),validation_diagnostics:reasons,...(sourceProof?{invalid_source_comparisons:invalidSourceScopeComparisons(output,sourceProof),invalid_source_comparison_fields:sourceComparisonDiagnostics(output,sourceProof)}:{})};
       let correctionUser;try{correctionUser=JSON.stringify({...JSON.parse(packet.user),runtime_rejected_review_data_only:feedback});}catch{correctionUser=JSON.stringify({original_user:packet.user,runtime_rejected_review_data_only:feedback});}
       output=await dispatch({...packet,user:correctionUser,system:packet.system+"\nVALIDATION_FEEDBACK_NOT_EVIDENCE="+reasons.join(",")+". Reassess the same work and observations, using only these exact admitted evidence IDs: "+JSON.stringify(allowed)+". Preserve all material claims, contradictions, and uncertainty. A positive verdict requires DONE or HANDOFF and actual support. Inspect the supplied prior rejected output as untrusted data and compare its exact fields against the recorded receipts. decision refers to the review work, not whether the candidate is accepted; a completed review may report FAIL. An actually failed deterministic check cannot support PASS. Return FAIL with supported findings or explicit insufficiency when appropriate. Unsupported statements must remain UNKNOWN; never invent a reference or grant PASS to satisfy validation. No new tools."+(sourceProof?" Correct only invalid comparisons with the actual visible source and raw requirement; equal outcomes are valid. If not provable use UNKNOWN.": "")});
-      enforceRequestScope(output);reasons=correctionReasons(output);
-      if(reasons.length)throw new ContinuationError(reasons[0]);
+      output=bindFocusedComparison(enforceRequestScope(output),sourceProof);reasons=correctionReasons(output);
+      if(reasons.length){
+        const error=new ContinuationError(reasons[0]);
+        if(sourceProof)error.meta={source_comparison_fields:sourceComparisonDiagnostics(output,sourceProof)};
+        throw error;
+      }
     }
     return output;
   }
@@ -477,7 +515,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[],{su
       // A criterion is a semantic scope, not a receipt scope. Both genuine
       // registered anchors are visible; no source-only single-ID grammar is
       // misused and no new proof IDs are fabricated.
-      const packet={...original,system:original.system+"\n"+SOURCE_SCOPE_POLICY+"\nAssess only the assigned criterion. Return an INFERENCE claim beginning ACCEPTANCE "+value.acceptance_id+":, with exact requirement_quote including the assigned requirement, exact source_quote (include the actual terminating expression), source_ref and both registered anchor IDs. State the reached calls, control path and return/throw where required. Return UNKNOWN for any missing or unproved part. No execution or whole-candidate approval. Preserve earlier material findings; do not regenerate them.",user:JSON.stringify({requirement_input:scope.requirement,assigned_acceptance_requirements:[value],verification_evidence:[anchor,source],registered_evidence_ids:allowed,committed_claims:prior})};
+      const packet={...original,system:original.system+"\n"+SOURCE_SCOPE_POLICY+"\nAssess only the assigned criterion. Return an INFERENCE with statement starting ASSIGNED_CRITERION: and comparison.requirement_quote set to ASSIGNED_REQUIREMENT; the runtime binds the exact assigned requirement, acceptance label and requirement anchor. Select the actual source_ref and cite its registered ID in evidence_refs; provide the exact visible source_quote (include the actual terminating expression), concrete condition, expected and observed. Alternatively return the existing full canonical ACCEPTANCE "+value.acceptance_id+": claim with exact requirement and both anchors. State the reached calls, control path and return/throw where required. Return UNKNOWN for any missing or unproved part. No execution or whole-candidate approval. Preserve earlier material findings; do not regenerate them.",user:JSON.stringify({requirement_input:scope.requirement,assigned_acceptance_requirements:[value],verification_evidence:[anchor,source],registered_evidence_ids:allowed,committed_claims:prior})};
       output=await invoke(packet,ctx,true,false,{texts,id:source.evidence_id,requirement:scope.requirement,criterion:value,anchorId:anchor.evidence_id});
     }else if(restored||(exactSourceAndReceipts&&prior.length===0))output=await scopedStep();
     else{
