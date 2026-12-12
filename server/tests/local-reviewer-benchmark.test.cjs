@@ -268,3 +268,26 @@ test("focused saved-candidate measurement invokes the existing reviewer with two
   const restored=await runLocalReviewerBenchmark({aiCore,fixture,runDir,repoPolicy,acceptanceCriterion:criterion});assert.equal(calls,2);assert.deepEqual(restored.validated_output,out.validated_output);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test("single-criterion reviewer binds a verbatim requirement without a redundant label or anchor, but never relabels another criterion",async()=>{
+ const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),crypto=require("node:crypto");
+ const {RepoPolicy}=require("../repo-policy.js"),{focusedAcceptanceRecords}=require("../control/local-reviewer-benchmark.js");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"review-exact-criterion-"));
+ try{
+  for(const invalid of [null,"wrong_label","wrong_requirement","wrong_source_quote","missing_observed"]){
+   const runDir=path.join(root,invalid||"valid");fs.mkdirSync(runDir);
+   const repoPolicy=new RepoPolicy({workspaceRoot:root,allowlist:invalid||"valid"}),source="function f(){return 7}",criterion={acceptance_id:"A",requirement:"A returns 7",verification:"Trace the first return"};
+   const fixture={...benchmarkFixture(),candidate:{contract:"A returns 7; B throws",candidate_id:"patch_a",candidate_hash:"a".repeat(64),files:[{path:"a.js",source,sha256:crypto.createHash("sha256").update(source).digest("hex")}]}};
+   const [req,artifact]=focusedAcceptanceRecords(fixture,criterion);let calls=0;
+   const claim={type:"INFERENCE",statement:invalid==="wrong_label"?"ACCEPTANCE B: the first return produces 7":"the first return produces 7",evidence_refs:[artifact.evidence_id],comparison:{condition:"A",expected:"7",observed:invalid==="missing_observed"?"":"7",requirement_quote:invalid==="wrong_requirement"?"B throws":criterion.requirement,source_quote:invalid==="wrong_source_quote"?"return 999":"return 7",source_ref:artifact.evidence_id}};
+   const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",runtime_route_binding:"test-local-only",call:async()=>{calls++;return {model:"fixture-model",content:JSON.stringify({status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[claim]}})};}};
+   const run=()=>runLocalReviewerBenchmark({aiCore,fixture,runDir,repoPolicy,acceptanceCriterion:criterion});
+   if(invalid){await assert.rejects(run(),/REVIEW_SOURCE_COMPARISON_UNSUPPORTED/);assert.equal(calls,2);}
+   else{
+    const out=await run();assert.equal(calls,1);assert.equal(out.acceptance_review.complete,true);
+    const c=out.validated_output.claims[0];assert.equal(c.statement,"ACCEPTANCE A: "+claim.statement);
+    assert.deepEqual(c.comparison,claim.comparison);assert.deepEqual(new Set(c.evidence_refs),new Set([req.evidence_id,artifact.evidence_id]));
+   }
+  }
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
