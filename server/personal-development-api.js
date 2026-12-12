@@ -15,12 +15,32 @@ function fail(code){throw Object.assign(Error(code),{code});}
 // specifies the exact task and repository-relative edit scope within the
 // original request string, so the current immutable UUID binding is sufficient.
 // Historical A1 plans remain readable, but no new admission may use one.
-function directCatalog(plan,raw,catalog){
+function directCatalog(plan,raw,catalog,assignmentGraph=null){
   if(!Array.isArray(catalog)||!catalog.length)fail("PERSONAL_DIRECT_ACCEPTANCE_CATALOG_REQUIRED");
   const acceptance_ids=catalog.map(row=>row?.acceptance_id);
+  if(!acceptance_ids.every(id=>typeof id==="string"&&id.length>0)||new Set(acceptance_ids).size!==acceptance_ids.length)
+    fail("PERSONAL_WORK_GRAPH_ACCEPTANCE_CATALOG_INVALID");
   const selected=plan.model_selection;
+  const allIds=[...acceptance_ids];
+  const semanticAssignments=new Map();
+  if(Array.isArray(assignmentGraph)){
+    for(const task of assignmentGraph){
+      if(!task||typeof task.kind!=="string"||!Array.isArray(task.acceptance_ids))continue;
+      const current=semanticAssignments.get(task.kind)??[];
+      for(const id of task.acceptance_ids)if(acceptance_ids.includes(id)&&!current.includes(id))current.push(id);
+      semanticAssignments.set(task.kind,current);
+    }
+  }
+  const assignedFor=t=>{
+    // Candidate, deterministic verification and final review are whole-result
+    // obligations. Intermediate research/diagnosis consumes only the semantic
+    // assignment selected by the existing planner when one is available.
+    if(["candidate","verification","review"].includes(t.kind))return allIds;
+    const assigned=semanticAssignments.get(t.kind);
+    return assigned?.length?assigned:allIds;
+  };
   const candidate={...plan,model_selection:{...selected,acceptance_catalog:catalog,
-    work_graph:selected.work_graph.map(t=>({...t,acceptance_ids:[...acceptance_ids]}))}};
+    work_graph:selected.work_graph.map(t=>({...t,acceptance_ids:assignedFor(t)}))}};
   validateCandidate(JSON.stringify(candidate),{evidence:[],instruction:raw},{personal:true});
   return candidate;
 }
@@ -86,7 +106,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     const chosen=result?.selected_candidate;
     if(chosen?.disposition!=="PLAN"||chosen.unknowns?.length!==0||!Array.isArray(chosen.model_selection?.acceptance_catalog))fail("PERSONAL_DIRECT_ACCEPTANCE_CATALOG_REQUIRED");
     validateCandidate(JSON.stringify(chosen),packet,{personal:true});
-    return directCatalog(plan,task.rawRequest,chosen.model_selection.acceptance_catalog);
+    return directCatalog(plan,task.rawRequest,chosen.model_selection.acceptance_catalog,chosen.model_selection.work_graph);
   }
   function bind(task,claim=false){return authority.bindPersonalDevelopmentRequest({requestId:task.id,repo:task.repo,rawRequest:task.rawRequest,role:task.role,claim});}
   // The admitted immutable graph, not a task-count heuristic or a model's

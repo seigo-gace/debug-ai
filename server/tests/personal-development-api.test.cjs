@@ -328,3 +328,30 @@ test("catalog-less new direct request uses only existing semantic selection cata
  workflow.startAnalysis=async(args,internal)=>{starts++;assert.equal(args.rawRequest,request);const p=internal.commandPlan.candidate;assert.deepEqual(p.model_selection.roles,["patch_engineer","local_reviewer"]);assert.deepEqual(p.model_selection.work_graph[0].paths,["src/index.cjs"]);assert.deepEqual(p.model_selection.acceptance_catalog,reqs);return {state:"RUNNING",run_id:"catalog_run"};};
  await api.start(direct);await new Promise(r=>setImmediate(r));assert.equal(extract,1);assert.equal(starts,1);
 });
+
+test("catalog-less direct debug preserves planner requirement assignment for intermediate work",async()=>{
+ const {api,workflow}=fixture();const task="Reproduce the defect; diagnose the cause; fix the defect";
+ const request=JSON.stringify({capability:"debug",task,paths:["src/index.cjs"]}),direct={...input,role:"diagnoser",request};
+ const catalog=[
+   {acceptance_id:"evidence",requirement:"Reproduce the defect",verification:"actual reproduction"},
+   {acceptance_id:"cause",requirement:"diagnose the cause",verification:"falsifiable cause"},
+   {acceptance_id:"fix",requirement:"fix the defect",verification:"retest the defect"}
+ ];
+ workflow.evaluateCommandModule=async()=>({selected_candidate:{
+   disposition:"PLAN",expected_decision:task,action_plan:["debug"],tool_selection:"existing",
+   model_selection:{roles:["code_scout","diagnoser","patch_engineer","local_reviewer"],policy:"selection",acceptance_catalog:catalog,work_graph:[
+     {task_id:"research",kind:"research",role:"code_scout",paths:["src/index.cjs"],depends_on:[],deliverable:"reproduce",verification:"actual",acceptance_ids:["evidence"]},
+     {task_id:"diagnose",kind:"diagnosis",role:"diagnoser",paths:["src/index.cjs"],depends_on:["research"],deliverable:"diagnose",verification:"cause",acceptance_ids:["cause"]},
+     {task_id:"candidate",kind:"candidate",role:"patch_engineer",paths:["src/index.cjs"],depends_on:["diagnose"],deliverable:"fix",verification:"candidate",acceptance_ids:["fix"]},
+     {task_id:"verify",kind:"verification",role:"tool",paths:["src/index.cjs"],depends_on:["candidate"],deliverable:"verify",verification:"checks",acceptance_ids:["fix"]},
+     {task_id:"review",kind:"review",role:"local_reviewer",paths:[],depends_on:["verify"],deliverable:"review",verification:"review",acceptance_ids:["evidence","cause","fix"]}
+   ]},correction:"none",verification:"checks",completion_criteria:task,evidence_refs:[],unknowns:[]
+ }});
+ workflow.startAnalysis=async(args,internal)=>{
+   const graph=internal.commandPlan.candidate.model_selection.work_graph;
+   assert.deepEqual(graph.map(t=>t.acceptance_ids),[["evidence"],["cause"],["evidence","cause","fix"],["evidence","cause","fix"],["evidence","cause","fix"]]);
+   return {state:"RUNNING",run_id:"debug_assignment"};
+ };
+ await api.start(direct);await new Promise(r=>setImmediate(r));
+ assert.equal((await api.lookup(direct)).run_id,"debug_assignment");
+});
