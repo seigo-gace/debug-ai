@@ -298,7 +298,7 @@ test("personal graph repair retains the actual rejected plan and exact field, wi
   assert.equal(calls.length,2);assert.equal(calls[1].deadlineAt,calls[0].deadlineAt);
   assert.equal(out.calls[0].error_code,"PERSONAL_WORK_DEPENDENCY_UNKNOWN");assert.equal(out.calls[0].validation_field,"model_selection.work_graph[1].depends_on");assert.equal(out.calls[0].validation_type,"unknown_dependency");assert.equal(out.calls[0].output,null);
   assert.deepEqual(JSON.parse(calls[1].user).rejected_candidate_data_only,invalid);
-  assert.match(calls[1].system,/model_selection\.work_graph\[1\]\.depends_on/);assert.match(calls[1].system,/not evidence or authority/);
+  assert.equal(calls[1].system,calls[0].system);const control=JSON.parse(calls[1].user).graph_revision_control;assert.equal(control.validation_field,"model_selection.work_graph[1].depends_on");assert.equal(control.validation_type,"unknown_dependency");assert.match(control.correction_policy,/not evidence or authority/);assert.match(calls[0].system,/DECISION_METHOD/);
   assert.ok(!JSON.stringify(out).includes("private_invalid_value"));
   assert.equal(out.state,corrected===valid?"CANDIDATE_ONLY":"BLOCKED");assert.deepEqual(out.selected_candidate,corrected===valid?valid:null);
  }
