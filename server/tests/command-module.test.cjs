@@ -230,6 +230,9 @@ for(const capability of ["design","planning"]){
   assert.match(calls[0].system,/not a selection or execution graph/);assert.ok(calls[0].system.startsWith(require("../control/invocation-compiler.js").PERSONAL_MASTER_PREFIX+"\n"));
   assert.match(calls[0].system,/absence of a not-yet-implemented interface in existing source is not itself missing evidence/);
   assert.match(calls[0].system,/Do not convert an actual missing source fact, requirement or permission into a proposal/);
+  assert.match(calls[0].system,/Do not merely repeat section names/);
+  assert.match(calls[0].system,capability==="design"?/DESIGN_METHOD:/:/PLANNING_METHOD:/);
+  for(const field of PLANNING_DELIVERABLE_FIELDS[capability])assert.ok(calls[0].system.includes(field+":"));
   assert.equal(calls.length,1);
   delete output.sections[PLANNING_DELIVERABLE_FIELDS[capability][0]];
   const rejected=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024},planningDeliverable:true});
@@ -392,6 +395,8 @@ test("section-scoped revision preserves unassigned sections, authentic refs and 
   const cmd=createCommandModule({aiCore:ai}),args={packet,mode:"QWEN_ONLY",planningDeliverable:true,planningRevision:feedback,deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024}};
   const out=await cmd.evaluate(args);
   assert.equal(calls.length,2);assert.equal(calls[0].system,calls[1].system);assert.equal(out.state,"CANDIDATE_ONLY");assert.equal(out.quality_status,"NOT_VERIFIED");
+  assert.match(calls[0].system,capability==="design"?/DESIGN_METHOD:/:/PLANNING_METHOD:/);
+  assert.match(calls[0].system,/only to the fields requested by the active runtime scope/);
   assert.deepEqual(out.selected_candidate.sections,Object.fromEntries(fields.map((k,i)=>[k,(i<3?"Corrected ":"Prior ")+k])));
   assert.deepEqual(out.selected_candidate.evidence_refs,["other","source_a","source_b"]);
   assert.deepEqual(out.calls.map(c=>c.revision_sections),[[a,b],[c]]);
