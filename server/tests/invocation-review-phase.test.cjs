@@ -131,3 +131,15 @@ test("trusted compiler tool scope is the admitted role/skill/runtime intersectio
  }
  assert.throws(()=>compileInvocation("code_scout",{schemaBoundWorkItem:true}),/INVOCATION_SCHEMA_BOUND_WORK_ITEM_INVALID/);
 });
+
+
+test("JIT phase skills survive constrained budgets and fixed checkpoint selection is not changed",()=>{
+ const {compileInvocation}=require("../control/invocation-compiler.js");
+ const extraSystem="REVIEW_PHASE=HYPOTHESIS\nEvaluate the causal hypothesis";
+ const x=compileInvocation("local_reviewer",{task:"review",extraSystem,maxSkills:2});
+ assert.deepEqual(x.selected_skill_ids,["cross-refutation","evidence-sufficiency-assessment"]);
+ assert.match(x.system,/SKILL_BUDGET_GAP=fresh-context-review,claim-evidence-review/);
+ const y=compileInvocation("local_reviewer",{task:"review",extraSystem,maxSkills:2,selectedSkillIds:["fresh-context-review","claim-evidence-review"]});
+ assert.deepEqual(y.selected_skill_ids,["fresh-context-review","claim-evidence-review"]);
+ assert.doesNotMatch(y.system,/SKILL_BUDGET_GAP/);
+});

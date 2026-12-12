@@ -156,7 +156,7 @@ test("R7 resumed overall review independently repairs missing requirement eviden
     calls++;
     assert.equal(p.reviewPositiveAllowed,configured?undefined:false);
     if(calls===1)return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[]}};
-    assert.match(p.system,configured?/REVIEW_EVIDENCE_COVERAGE_INCOMPLETE/:/REVIEW_DETERMINISTIC_CONTRADICTION/);
+    assert.match(JSON.parse(p.user).review_step_control.policy,configured?/REVIEW_EVIDENCE_COVERAGE_INCOMPLETE/:/REVIEW_DETERMINISTIC_CONTRADICTION/);
     return {status:"COMPLETE",result:{verdict:configured?"PASS":"INSUFFICIENT_EVIDENCE",decision:configured?"DONE":"INSUFFICIENT_EVIDENCE",claims:[{type:"FACT",statement:configured?"Requested check passed.":"Required execution did not occur.",evidence_refs:ids}]}};
   },ids,records)({system:"Review supplied evidence",user:JSON.stringify({registered_evidence_ids:ids})},{previousProgress:{completed_claims:[prior]}});
   assert.equal(calls,2);assert.equal(result.result.verdict,configured?"PASS":"INSUFFICIENT_EVIDENCE");
@@ -174,7 +174,7 @@ test("R7 continued verdict conflict correction receives the exact rejected respo
  let calls=0;
  const result=await makeReviewerContinuationInvoke(async p=>{
   if(++calls===1)return invalid;
-  assert.match(p.system,/ROLE_REVIEW_VERDICT_DECISION_CONFLICT/);
+  assert.match(JSON.parse(p.user).review_step_control.policy,/ROLE_REVIEW_VERDICT_DECISION_CONFLICT/);
   const feedback=JSON.parse(p.user).runtime_rejected_review_data_only;
   assert.deepEqual(feedback.prior_rejected_output,invalid);
   assert.deepEqual(feedback.recorded_checks,[{evidence_id:ids[2],status:"FAIL",name:"test"}]);
@@ -191,7 +191,7 @@ test("R7 continued citation repair retains the original model findings and does 
  const prior={verdict:"PASS",decision:"DONE",claims:[finding]};let calls=0;
  const result=await makeReviewerContinuationInvoke(async p=>{
   if(++calls===1)return {status:"COMPLETE",result:prior};
-  assert.match(p.system,/REVIEW_EVIDENCE_COVERAGE_INCOMPLETE/);assert.deepEqual(JSON.parse(p.user).runtime_rejected_review_data_only.prior_rejected_output,prior);
+  assert.match(JSON.parse(p.user).review_step_control.policy,/REVIEW_EVIDENCE_COVERAGE_INCOMPLETE/);assert.deepEqual(JSON.parse(p.user).runtime_rejected_review_data_only.prior_rejected_output,prior);
   return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[supplement]}};
  },ids,records)({system:"Review",user:JSON.stringify({registered_evidence_ids:ids})},{previousProgress:{}});
  assert.equal(calls,2);assert.deepEqual(result.result.claims,[finding,supplement]);
@@ -205,7 +205,7 @@ test("R7 continued insufficient review receives the same citation correction as 
  let calls=0;
  const result=await makeReviewerContinuationInvoke(async p=>{
   if(++calls===1)return {status:"COMPLETE",result:{verdict:"INSUFFICIENT_EVIDENCE",decision:"DONE",claims:[finding]}};
-  assert.match(p.system,/REVIEW_EVIDENCE_COVERAGE_INCOMPLETE/);
+  assert.match(JSON.parse(p.user).review_step_control.policy,/REVIEW_EVIDENCE_COVERAGE_INCOMPLETE/);
   return {status:"COMPLETE",result:{verdict:"INSUFFICIENT_EVIDENCE",decision:"DONE",claims:[supplement]}};
  },ids,records)({system:"Review",user:JSON.stringify({registered_evidence_ids:ids})},{previousProgress:{}});
  assert.equal(calls,2);assert.deepEqual(result.result.claims,[finding,supplement]);assert.equal(result.result.verdict,"INSUFFICIENT_EVIDENCE");assert.equal(assessReviewerEvidenceCoverage(result.result,records).complete,false);
@@ -229,7 +229,7 @@ test("recognized reviewer output recovery begins with incremental work instead o
  const views=records.map(({integrity,...rest})=>rest);
  const task={original_system:"Review actual source and checks.",original_user:{verification_evidence:{registered_evidence_refs:ids}},completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"Continue the same work after output limit."};
  let calls=0;const finding={type:"FACT",statement:"The actual test inventory has no configured checks.",evidence_refs:[ids[1]]};
- const result=await makeReviewerContinuationInvoke(async packet=>{calls++;assert.match(packet.system,/OUTPUT_LIMIT_RECOVERY/);return {status:"CONTINUE",progress:{completed_claims:[finding],evidence_refs:[ids[1]],remaining_work:"Review the requested implementation"}};},ids,records)({system:"Review",user:JSON.stringify({task,registered_evidence:views,registered_evidence_ids:ids})},{previousProgress:{}});
+ const result=await makeReviewerContinuationInvoke(async packet=>{calls++;assert.match(JSON.parse(packet.user).review_step_control.policy,/OUTPUT_LIMIT_RECOVERY/);return {status:"CONTINUE",progress:{completed_claims:[finding],evidence_refs:[ids[1]],remaining_work:"Review the requested implementation"}};},ids,records)({system:"Review",user:JSON.stringify({task,registered_evidence:views,registered_evidence_ids:ids})},{previousProgress:{}});
  assert.equal(calls,1);assert.equal(result.status,"CONTINUE");assert.deepEqual(result.progress.completed_claims,[finding]);
 });
 
@@ -468,10 +468,10 @@ test("R7 scoped receipts retain observed facts without inventing case outcomes a
   calls++;
   const data=JSON.parse(packet.user);
   assert.deepEqual(data.registered_evidence_ids,[ids[1]]);
-  assert.match(packet.system,/SOURCE_SCOPE_OBSERVATION_BOUNDARY/);assert.equal(packet.reviewSourceScope,true);
+  assert.match(JSON.parse(packet.user).review_step_control.policy,/SOURCE_SCOPE_OBSERVATION_BOUNDARY/);assert.equal(packet.reviewSourceScope,true);
   const incorrect={type:"FACT",statement:"The function ran twice and returned 7.",evidence_refs:[ids[1]]};
   if(calls===1)return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[incorrect]}};
-  assert.match(packet.system,/SOURCE_SCOPE_FACT_UNSUPPORTED/);
+  assert.match(JSON.parse(packet.user).review_step_control.policy,/SOURCE_SCOPE_FACT_UNSUPPORTED/);
   assert.deepEqual(data.runtime_rejected_review_data_only.invalid_source_facts,[incorrect]);
   return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"One invocation occurs before return.",evidence_refs:[ids[1]],comparison:{condition:"successful callback",expected:"first result",observed:"first result",requirement_quote:"Return the first successful result.",source_quote:"return fn();",source_ref:ids[1]}}]}};
  },ids,records);
@@ -540,7 +540,7 @@ test("graph candidate operations are admitted as source scope without treating p
  const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"isolated_candidate_change",value:{operations:[{type:"create",path:"a.js",content:"module.exports=()=>1;"}]}},{kind:"deterministic_sandbox_check",name:"sandbox:test",check_type:"UNIT",configured:true,executed:true,timed_out:false,exit_code:0,status:"PASS"}]);
  const ids=records.map(r=>r.evidence_id),views=records.map(({integrity,...r})=>r);
  const user=JSON.stringify({task:{original_system:"Review",original_user:JSON.stringify({requirement_input:{raw_request:"Return 1"},verification_evidence:views}),continuation_instruction:"Continue",completed_tool_observations:[],registered_tool_evidence:[]},registered_evidence:views,registered_evidence_ids:ids});
- let calls=0;const invoke=makeReviewerContinuationInvoke(async p=>{calls++;assert.equal(p.reviewSourceScope,true);assert.match(p.system,/SOURCE_SCOPE_OBSERVATION_BOUNDARY/);return {status:"COMPLETE",result:{verdict:"UNKNOWN",decision:"DONE",claims:[{type:"INFERENCE",statement:"The declared function returns 1",evidence_refs:[ids[0]],comparison:{condition:"invoke function",expected:"1",observed:"1",requirement_quote:"Return 1",source_quote:"module.exports=()=>1;",source_ref:ids[0]}}]}};},ids,records);
+ let calls=0;const invoke=makeReviewerContinuationInvoke(async p=>{calls++;assert.equal(p.reviewSourceScope,true);assert.match(JSON.parse(p.user).review_step_control.policy,/SOURCE_SCOPE_OBSERVATION_BOUNDARY/);return {status:"COMPLETE",result:{verdict:"UNKNOWN",decision:"DONE",claims:[{type:"INFERENCE",statement:"The declared function returns 1",evidence_refs:[ids[0]],comparison:{condition:"invoke function",expected:"1",observed:"1",requirement_quote:"Return 1",source_quote:"module.exports=()=>1;",source_ref:ids[0]}}]}};},ids,records);
  const first=await invoke({system:"Review",user},{previousProgress:{}});assert.equal(first.status,"CONTINUE");assert.equal(first.progress.completed_claims[0].type,"INFERENCE");
  const out=await invoke({system:"Review",user},{previousProgress:first.progress});assert.equal(out.status,"CONTINUE");assert.ok(out.progress.completed_claims.some(c=>c.type==="FACT"&&c.evidence_refs.includes(ids[1])));assert.equal(calls,1);
 });
@@ -602,7 +602,7 @@ test("R2 repairs only unsupported call nodes while retaining all existing candid
  const run=makeReviewerContinuationInvoke(async packet=>{
    calls++;
    if(calls===1)return {status:"CONTINUE",progress:{completed_claims:[claim],evidence_refs:[],remaining_work:"Review other paths"}};
-   assert.match(packet.system,/INFERENCE_EVIDENCE_REQUIRED:0/);
+   assert.match(JSON.parse(packet.user).review_step_control.policy,/INFERENCE_EVIDENCE_REQUIRED:0/);
    assert.deepEqual(JSON.parse(packet.user).runtime_rejected_review_data_only.validation_diagnostics,["ROLE_CLAIM_EVIDENCE_INVALID:local_reviewer:INFERENCE_EVIDENCE_REQUIRED:0"]);
    return {status:"CONTINUE",progress:{completed_claims:[{...claim,evidence_refs:ids}],evidence_refs:ids,remaining_work:"Review other paths"}};
  },ids,[]);
@@ -685,7 +685,7 @@ test("source scope repairs missing and forged comparisons without imposing compa
   const invoke=makeReviewerContinuationInvoke(async p=>{
     calls++;
     if(p.reviewSynthesis)return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[]}};
-    if(calls===2)assert.match(p.system,/REVIEW_SOURCE_COMPARISON_UNSUPPORTED/);
+    if(calls===2)assert.match(JSON.parse(p.user).review_step_control.policy,/REVIEW_SOURCE_COMPARISON_UNSUPPORTED/);
     return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"Return 1",evidence_refs:[ids[0]],comparison:calls===1?invalid:comparison}]}};
   },ids,records);
   let out=await invoke(prompt,{previousProgress:{}});
