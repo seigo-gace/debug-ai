@@ -783,14 +783,17 @@ test("oversized consistency is resumed per original item without redoing complet
   if(x.section_requirement){const n=sectionCalls++;return {status:"COMPLETE",result:{...(n===2?result("Citation rule"):supported("Actual finding "+n,rows[n].evidence_refs)),requirement_item_coverage:[rows[n]]}};}
   if(!x.consistency_scope){whole++;throw Object.assign(Error("oversize"),{code:"COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE",meta:{field:"researcher.answer",actual:2600,maxLength:2400}});}
   const n=Number(x.consistency_scope.item_id.slice(4));assert.deepEqual(p.researchRequirementItemIds,[rows[n].item_id]);
-  assert.equal(x.section_comparison_material.length,2);assert.ok(x.section_comparison_material.some(r=>r.finding==="Actual finding 0"));
+  assert.ok(x.section_comparison_material.length<=2);
+  assert.equal(x.consistency_scope.group_count,2);
+  assert.ok(x.section_decisions.length<=2);
+  assert.ok(x.section_decisions.some(s=>s.item_id===rows[n].item_id));
   scoped.push(n);
   return {status:"COMPLETE",result:{...supported("Comparison "+n,n===2?[]:rows[n].evidence_refs,n===0?[c.evidence_id]:[]),requirement_item_coverage:[rows[n]]}};
  };
  const invoke=baseResearcherContinuationInvoke(fn,ids);
  let next={status:"CONTINUE",progress:initial},steps=0;
- while(next.status==="CONTINUE"){assert.ok(steps++<10);next=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(next.progress))});}
- assert.equal(next.status,"COMPLETE");assert.equal(next.result.research_status,"SUPPORTED");assert.equal(whole,1);assert.equal(sectionCalls,3);assert.deepEqual(scoped,[0,1,2]);
+ while(next.status==="CONTINUE"){assert.ok(steps++<16);next=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(next.progress))});}
+ assert.equal(next.status,"COMPLETE");assert.equal(next.result.research_status,"SUPPORTED");assert.equal(whole,1);assert.equal(sectionCalls,3);assert.deepEqual(scoped,[0,0,1,1,2,2]);
  assert.ok(next.result.answer.includes("Actual finding 0"));assert.ok(next.result.answer.includes("Comparison 2"));
 });
 
@@ -807,4 +810,37 @@ test("saved source disposition is correctable only with the exact admitted sourc
  assert.equal(result.progress.research_recovery.section_assembly.sections[0].parts[0].result.evidence_refs[0],c.evidence_id);
  await assert.rejects(mock({...row,quote:a.data.excerpt})(prompt,{previousProgress:initial}),/RESEARCH_RECOVERY_SECTION_INVALID/);
  await assert.rejects(mock({...row,reason:"Changed without proof"})(prompt,{previousProgress:initial}),/RESEARCH_RECOVERY_SECTION_INVALID/);
+});
+
+test("a settled comparison limit narrows to authenticated paired ranges and resumes without replaying completed groups",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture();
+ const {beginResearcherSourceCoverageRepair,beginResearcherSectionAssessment}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const saved=beginResearcherSourceCoverageRepair(prompt,ids,supported("guide",[a.evidence_id],[c.evidence_id]));
+ const initial=beginResearcherSectionAssessment(prompt,ids,supported("prior",[a.evidence_id,b.evidence_id],[c.evidence_id]),saved);
+ const rows=[{item_id:"req-0",disposition:"supported",evidence_refs:[a.evidence_id],reason:"Use supported"},{item_id:"req-1",disposition:"supported",evidence_refs:[b.evidence_id],reason:"License supported"},{item_id:"req-2",disposition:"directive",evidence_refs:[],reason:"Citation directive"}];
+ const findings=["A".repeat(1100),"B".repeat(1100),"Citation rule"];
+ const seen=[];let sections=0,whole=0,groupOver=0;
+ const oversized=()=>Object.assign(Error("oversize"),{code:"COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE",meta:{field:"researcher.answer",actual:2800,maxLength:2400}});
+ const invoke=baseResearcherContinuationInvoke(async p=>{
+  const x=JSON.parse(p.user);
+  if(x.section_requirement){const n=sections++;return{status:"COMPLETE",result:{...(n===2?result(findings[n]):supported(findings[n],rows[n].evidence_refs)),requirement_item_coverage:[rows[n]]}};}
+  if(!x.consistency_scope){whole++;throw oversized();}
+  const q=x.consistency_scope,n=Number(q.item_id.slice(4));
+  if(n===0&&q.group===0&&q.window===null){groupOver++;throw oversized();}
+  if(q.window!==null){
+   assert.equal(x.section_comparison_material.length,2);
+   for(const f of x.section_comparison_material){const k=Number(f.item_id.slice(4));assert.equal(f.finding,findings[k].slice(f.finding_range.start,f.finding_range.end));}
+   assert.ok(x.section_comparison_material.every(f=>f.finding.length<=512));
+   seen.push(q.window);
+  }
+  return{status:"COMPLETE",result:{...supported("Consistency "+n+" group "+q.group+" window "+q.window,rows[n].evidence_refs,n===0?[c.evidence_id]:[]),requirement_item_coverage:[rows[n]]}};
+ },ids);
+ let state={status:"CONTINUE",progress:initial};let steps=0;
+ while(state.status==="CONTINUE"){
+  assert.ok(++steps<40);
+  state=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(state.progress))});
+ }
+ assert.equal(state.status,"COMPLETE");assert.equal(sections,3);assert.equal(whole,1);assert.equal(groupOver,1);
+ assert.deepEqual(seen,[0,1,2,3,4,5,6,7,8]);
+ assert.equal(state.result.research_status,"SUPPORTED");
 });

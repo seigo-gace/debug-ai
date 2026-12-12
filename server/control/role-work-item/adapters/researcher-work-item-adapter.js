@@ -734,6 +734,14 @@ function makeResearcherContinuationInvoke(callModel,ids){
       const restoreComparison=(record,id=null)=>{
         const value=compareRecord({...record.decision,requirement_item_coverage:record.coverage},id);
         if(value.digest!==record.digest)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
+        if(record.comparison_range){
+          const range=record.comparison_range;
+          if(record.comparison_key!==hash({compareBinding,item_id:id,...range})||
+            record.comparison_receipt!==hash({digest:value.digest,range,unresolved:record.comparison_unresolved===true}))
+            throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
+          return {...value,comparison_range:range,comparison_key:record.comparison_key,comparison_receipt:record.comparison_receipt,comparison_unresolved:record.comparison_unresolved===true};
+        }
+        if(record.comparison_key)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
         return value;
       };
       let decision,coverage;
@@ -760,35 +768,124 @@ function makeResearcherContinuationInvoke(callModel,ids){
           const id=sections[index].item_id;
           if(entry.item_id!==id||!Array.isArray(entry.parts)||!entry.parts.length)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
           const parts=entry.parts.map(r=>restoreComparison(r,id));
-          if(new Set(parts.map(r=>r.digest)).size!==parts.length)throw new ContinuationError("NO_SEMANTIC_PROGRESS");
-          return {item_id:id,parts};
+          if(new Set(parts.map(r=>r.comparison_key+":"+r.digest)).size!==parts.length)throw new ContinuationError("NO_SEMANTIC_PROGRESS");
+          if(entry.comparison_receipts){
+            const own=sections[index],others=sections.filter(e=>e.item_id!==id);
+            const groups=(others.length?others:[null]).map(other=>[own,...(other?[other]:[])]);
+            const shape=groups.map(g=>g.map(e=>[e.item_id,...e.parts.map(p=>p.digest)]));
+            if(entry.comparison_binding!==hash({compareBinding,item_id:id,groups:shape})||
+              hash(entry.comparison_receipts)!==hash(shape.map(g=>hash(g)))||
+              shape.some((_,g)=>!parts.some(r=>r.comparison_range?.group===g&&r.comparison_range.complete))||
+              parts.some(r=>!r.comparison_range||r.comparison_range.group<0||r.comparison_range.group>=shape.length))
+              throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
+          }
+          return {item_id:id,parts,...(entry.comparison_receipts?{comparison_receipts:entry.comparison_receipts,comparison_binding:entry.comparison_binding}:{})};
         });
         const activeSection=sections[completed.length];
         if(activeSection){
           const id=activeSection.item_id,item=ledger.items.find(x=>x.id===id);
           const pending=comparison.pending.map(r=>restoreComparison(r,id));
-          if(new Set(pending.map(r=>r.digest)).size!==pending.length)throw new ContinuationError("NO_SEMANTIC_PROGRESS");
-          const ownRefs=new Set(activeSection.parts.flatMap(r=>[...r.result.evidence_refs,...r.result.rejected_source_refs,...r.coverage.evidence_refs]));
-          // Actual cross-section findings remain visible. Only the original
-          // source excerpts relevant to the active requirement are sent.
-          // The model may not resolve a claim using unseen source bytes.
-          const focusedSources=comparisonSources.filter(r=>ownRefs.has(r.evidence_id));
-          const response=await invoke({...comparisonData,requirement_items:[{id,text:item.text}],
-            verified_primary_sources:focusedSources,consistency_scope:{item_id:id},
+          if(new Set(pending.map(r=>r.comparison_key+":"+r.digest)).size!==pending.length)throw new ContinuationError("NO_SEMANTIC_PROGRESS");
+          // Compare this item with each other item in turn. A missing shared
+          // source is not evidence that two requirements are independent.
+          // Persist exact pair identity; completed pairs never re-enter inference.
+          const others=sections.filter(entry=>entry.item_id!==id);
+          const groups=(others.length?others:[null]).map(other=>[activeSection,...(other?[other]:[])]);
+          const savedScope=comparison.scope;
+          const groupBinding=hash({compareBinding,item_id:id,groups:groups.map(g=>g.map(e=>[e.item_id,...e.parts.map(p=>p.digest)]))});
+          let group=savedScope?.group??0,part=savedScope?.part??null,window=savedScope?.window??null;
+          const groupReceipts=savedScope?.receipts??[];
+          if(savedScope&&(savedScope.binding!==groupBinding||!Number.isSafeInteger(group)||group<0||group>=groups.length||
+            !Array.isArray(groupReceipts)||groupReceipts.length!==group||groupReceipts.some((receipt,i)=>receipt!==hash(groups[i].map(e=>[e.item_id,...e.parts.map(p=>p.digest)])))||
+            (part!==null&&(!Number.isSafeInteger(part)||part<0))||
+            (window!==null&&(!Number.isSafeInteger(window)||window<0||part===null))))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
+          if(groupReceipts.some((_,g)=>!pending.some(r=>r.comparison_range?.group===g&&r.comparison_range.complete)))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
+          const pair=groups[group];
+          const wholeParts=pair.flatMap(e=>e.parts);
+          const pairs=pair.length===2?pair[0].parts.flatMap(a=>pair[1].parts.map(b=>[a,b])):pair[0].parts.map(a=>[a]);
+          if(part!==null&&part>=pairs.length)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
+          const selected=part===null?wholeParts:pairs[part],selectedDigests=new Set(selected.map(r=>r.digest));
+          const selectedRefs=new Set(selected.flatMap(r=>[...r.result.evidence_refs,...r.result.rejected_source_refs,...r.coverage.evidence_refs]));
+          let selectedSources=scope.primarySources.filter(r=>selectedRefs.has(r.evidence_id)).map(r=>({...sourceIdentity(r),excerpt:r.excerpt}));
+          let selectedMaterial=comparisonMaterial.filter(r=>selectedDigests.has(r.digest));
+          // If a single finding pair exceeds the settled response envelope,
+          // use the same exact UTF-16 range helper as section recovery. Each
+          // side remains present; all original ranges have a deterministic
+          // cursor, not a lossy summary or an unbounded retry.
+          const pages=(text,size=512)=>{
+            const out=[];for(let start=0;start<text.length;){const end=recoveryRangeEnd(text,start,size);out.push({start,end,total:text.length,text:text.slice(start,end)});start=end;}
+            return out;
+          };
+          const sideWindows=record=>{
+            const own=selectedMaterial.find(r=>r.digest===record.digest);
+            const refs=new Set([...record.result.evidence_refs,...record.result.rejected_source_refs,...record.coverage.evidence_refs]);
+            const sources=selectedSources.filter(r=>refs.has(r.evidence_id)).flatMap(source=>pages(source.excerpt).map(page=>{const {text,...range}=page;return {...source,excerpt:text,excerpt_range:range};}));
+            const findings=own?pages(own.finding).map(page=>{const {text,...range}=page;return {...own,finding:text,finding_range:range};}):[null];
+            return findings.flatMap(finding=>(sources.length?sources:[null]).map(source=>({finding,source})));
+          };
+          let windowCount=null;
+          if(window!==null){
+            const left=sideWindows(selected[0]),right=selected.length===2?sideWindows(selected[1]):[{finding:null,source:null}];
+            windowCount=left.length*right.length;
+            if(!Number.isSafeInteger(windowCount)||window<0||window>=windowCount)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
+            const sides=[left[Math.floor(window/right.length)],right[window%right.length]];
+            selectedMaterial=unique(sides.map(x=>x.finding).filter(Boolean));
+            selectedSources=unique(sides.map(x=>x.source).filter(Boolean));
+          }
+          const pairData={section_decisions:summaries.filter(e=>pair.some(p=>p.item_id===e.item_id)).map(e=>({...e,findings:e.findings.filter(f=>selectedDigests.has(f.digest))})),
+            section_comparison_material:selectedMaterial,
+            verified_primary_sources:selectedSources,source_inventory:comparisonData.source_inventory,
+            requirement_items:[{id,text:item.text}],comparison_requirements:pair.map(e=>({id:e.item_id,text:ledger.items.find(x=>x.id===e.item_id).text})),
+            ...(fixed?{required_source_partition:dispositionMap(fixed)}:{}),
+            unaccounted_primary_sources:comparisonData.unaccounted_primary_sources,
+            consistency_scope:{item_id:id,group,group_count:groups.length,part,part_count:part===null?null:pairs.length,window,window_count:windowCount},
             completed_consistency_ids:completed.map(r=>r.item_id),
-            prior_partial_consistency:initial?.coverage.some(r=>r.item_id===id)?initial:null,
-            pending_consistency:pending.map(r=>({decision:r.decision,coverage:r.coverage,digest:r.digest}))},
-            consistencyPolicy+" SCOPED_CONSISTENCY: Decide only the specified item against the actual cross-section findings. Return a brief new rationale and exactly one coverage row for the selected ID. Cite only evidence whose relevance is established; preserve any material uncertainty in earlier comparisons. COMPLETE means this item has been assessed, not whole-task success. CONTINUE must add distinct findings. Do not re-emit the section prose.",
-            undefined,scope.requirement,{ledgerCall:true,synthesis:true,itemIds:[id],splitOnOversize:true});
+            // Receipts carry earlier decisions without re-sending their prose.
+            pending_consistency:pending.map(r=>({coverage:r.coverage,digest:r.digest,status:r.decision.research_status})),
+            prior_partial_consistency:initial?.coverage.filter(r=>r.item_id===id)??[]};
+          const keepScope=(g,p,receipts,w=null)=>({binding:groupBinding,group:g,part:p,window:w,receipts});
+          let response,record,unresolvedPair=false;
+          try{
+            response=await invoke(pairData,consistencyPolicy+" SCOPED_CONSISTENCY: Compare only the supplied active item and comparison item/findings with their actual sources. Return one brief rationale and exactly one coverage row for the active ID. COMPLETE refers only to this comparison, not the whole item. Preserve uncertainty and version distinctions. A source rejected for one condition can be useful for another; do not treat this as global rejection. Do not regenerate sections.",
+              undefined,{task:item.text},{ledgerCall:true,synthesis:true,itemIds:[id],splitOnOversize:true});
+          }catch(e){
+            if(!settledOversize(e))throw e;
+            if(part===null&&pairs.length>1)return progress({...state,section_assembly:{...assembly,consistency:{...comparison,completed,pending,scope:keepScope(group,0,groupReceipts)}}},"Compare individual preserved finding pairs");
+            if(window===null&&(selectedMaterial.some(r=>r.finding.length>512)||selectedSources.length>2||selectedSources.some(r=>r.excerpt.length>512)))
+              return progress({...state,section_assembly:{...assembly,consistency:{...comparison,completed,pending,scope:keepScope(group,part??0,groupReceipts,0)}}},"Compare authenticated bounded ranges of both findings");
+            // An indivisible comparison could not be assessed within the
+            // existing bound. Keep its exact pair identity and fail closed;
+            // do not replay it or discard the rest of the original task.
+            unresolvedPair=true;
+            const reason="Unresolved consistency comparison "+id+" group "+group+" part "+(part??"all")+" window "+(window??"all")+": settled response bound exceeded";
+            record=compareRecord({research_status:"INSUFFICIENT_EVIDENCE",answer:reason,evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null,
+              requirement_item_coverage:[{item_id:id,disposition:"unresolved",evidence_refs:[],reason}]},id);
+            response={status:"COMPLETE"};
+          }
           if(response?.status==="BLOCKED")return response;
           if(!["COMPLETE","CONTINUE"].includes(response?.status))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
-          const record=compareRecord(roleResultSlot(response),id);
-          if(pending.some(r=>r.digest===record.digest||r.decision.answer.trim()===record.decision.answer.trim()))throw new ContinuationError("NO_SEMANTIC_PROGRESS");
-          const next=[...pending,record];
-          if(response.status==="CONTINUE")return progress({...state,section_assembly:{...assembly,consistency:{...comparison,completed,pending:next}}},"Continue the current original requirement comparison");
-          return progress({...state,section_assembly:{...assembly,consistency:{...comparison,completed:[...completed,{item_id:id,parts:next}],pending:[]}}},"Compare remaining original requirements");
+          if(!record)record=compareRecord(roleResultSlot(response),id);
+          // Identical decisions about different pairs are legal, but a
+          // repeated CONTINUE for the same pair is not progress.
+          const comparisonRange={group,part,window,complete:response.status==="COMPLETE"};
+          const currentKey=hash({compareBinding,item_id:id,...comparisonRange});
+          const tagged={...record,comparison_range:comparisonRange,comparison_key:currentKey,comparison_unresolved:unresolvedPair,
+            comparison_receipt:hash({digest:record.digest,range:comparisonRange,unresolved:unresolvedPair})};
+          if(pending.some(r=>r.comparison_range?.group===group&&r.comparison_range?.part===part&&r.comparison_range?.window===window&&(r.digest===record.digest||r.decision.answer.trim()===record.decision.answer.trim())))throw new ContinuationError("NO_SEMANTIC_PROGRESS");
+          const next=[...pending,tagged];
+          if(response.status==="CONTINUE"){
+            if(next.filter(r=>r.comparison_range?.group===group&&r.comparison_range?.part===part&&r.comparison_range?.window===window).length>=Math.max(1,ids.length+ledger.items.length))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_PROGRESS_EXHAUSTED");
+            return progress({...state,section_assembly:{...assembly,consistency:{...comparison,completed,pending:next,scope:keepScope(group,part,groupReceipts,window)}}},"Continue the current bounded comparison");
+          }
+          if(window!==null&&window+1<windowCount)return progress({...state,section_assembly:{...assembly,consistency:{...comparison,completed,pending:next,scope:keepScope(group,part,groupReceipts,window+1)}}},"Compare remaining authenticated ranges");
+          if(part!==null&&part+1<pairs.length)return progress({...state,section_assembly:{...assembly,consistency:{...comparison,completed,pending:next,scope:keepScope(group,part+1,groupReceipts)}}},"Compare remaining finding pairs");
+          const receipt=hash(pair.map(e=>[e.item_id,...e.parts.map(p=>p.digest)]));
+          const receipts=[...groupReceipts,receipt];
+          if(group+1<groups.length)return progress({...state,section_assembly:{...assembly,consistency:{...comparison,completed,pending:next,scope:keepScope(group+1,null,receipts)}}},"Compare the next original requirement pair");
+          const {scope:unused,...rest}=comparison;
+          return progress({...state,section_assembly:{...assembly,consistency:{...rest,completed:[...completed,{item_id:id,parts:next,comparison_receipts:receipts,comparison_binding:groupBinding}],pending:[]}}},"Compare remaining original requirements");
         }
-        if(comparison.pending.length)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
+        if(comparison.pending.length||comparison.scope!==undefined)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
         const compared=completed.flatMap(r=>r.parts),all=initial?[initial,...compared]:compared;
         // A partial comparison cannot be silently overwritten. Reconcile
         // every actually returned row and retain its evidence and uncertainty.
@@ -796,15 +893,16 @@ function makeResearcherContinuationInvoke(callModel,ids){
           const rows=[...(initial?.coverage.filter(r=>r.item_id===entry.item_id)??[]),...entry.parts.flatMap(r=>r.coverage)];
           const last=rows.at(-1),dispositions=new Set(rows.map(r=>r.disposition));
           const disposition=dispositions.has("contradiction")?"contradiction":dispositions.has("unresolved")?"unresolved":dispositions.has("rejected")?"rejected":dispositions.has("supported")?"supported":last.disposition;
-          return {...last,disposition,evidence_refs:[...new Set(rows.flatMap(r=>r.evidence_refs))],reason:rows.map(r=>r.reason).join("; ")};
+          const own=sections.find(e=>e.item_id===entry.item_id);
+          return {...last,disposition,evidence_refs:[...new Set([...rows.flatMap(r=>r.evidence_refs),...own.parts.flatMap(r=>r.coverage.evidence_refs)])],reason:rows.map(r=>r.reason).join("; ")};
         });
         const observedContradictions=unique(all.flatMap(r=>r.decision.contradictions));
         const statuses=all.map(r=>r.decision.research_status);
         const boundVersions=[...new Set(all.map(r=>r.decision.bound_version).filter(Boolean))];
         // Distinct authenticated version-local decisions are not a single global version.
         decision=canonical({research_status:observedContradictions.length||statuses.includes("CONTRADICTORY_EVIDENCE")?"CONTRADICTORY_EVIDENCE":statuses.includes("INSUFFICIENT_EVIDENCE")?"INSUFFICIENT_EVIDENCE":"SUPPORTED",
-          answer:all.map(r=>r.decision.answer).join("\n\n"),evidence_refs:[...new Set(all.flatMap(r=>r.decision.evidence_refs))],
-          rejected_source_refs:[...new Set(all.flatMap(r=>r.decision.rejected_source_refs))],contradictions:observedContradictions,bound_version:boundVersions.length>1?null:boundVersions[0]??expectedVersion},ids);
+          answer:all.map(r=>r.decision.answer).join("\n\n"),evidence_refs:[...new Set([...cited,...all.flatMap(r=>r.decision.evidence_refs)])],
+          rejected_source_refs:[...new Set([...rejected,...all.flatMap(r=>r.decision.rejected_source_refs)])],contradictions:observedContradictions,bound_version:boundVersions.length>1?null:boundVersions[0]??expectedVersion},ids);
       }
       const provenChanges=new Set([...correctedSourceIds,...dispositionChanges(decision).filter(id=>coverage?.some(row=>correctionProven(id,row)))]);
       const correctedFixed=fixed?{...fixed,bound_version:expectedVersion,
@@ -830,7 +928,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
           earlierDispositions.has("rejected")?"rejected":
           earlierDispositions.has("supported")?"supported":
           earlierDispositions.has("directive")?"directive":"unresolved";
-        if(!row||row.disposition!==expectedDisposition||!Array.isArray(row.evidence_refs)||
+        if(!row||(row.disposition!==expectedDisposition&&!(row.disposition==="unresolved"&&decision.research_status!=="SUPPORTED"&&["supported","directive"].includes(expectedDisposition)))||!Array.isArray(row.evidence_refs)||
           row.evidence_refs.some(id=>!decision.evidence_refs.includes(id)&&!decision.rejected_source_refs.includes(id))||
           [...allPartRefs].some(id=>!row.evidence_refs.includes(id))||
           (row.quote!==undefined&&(typeof row.quote!=="string"||!row.quote.trim()||!exactQuote(row.evidence_refs,row.quote)))||
