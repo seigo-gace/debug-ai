@@ -2,6 +2,9 @@
 // A plan contract only: the existing Workflow remains the execution owner.
 const KINDS=Object.freeze(["research","design","planning","diagnosis","candidate","verification","review","tool"]);
 const FIELDS=["task_id","kind","role","depends_on","paths","deliverable","verification","acceptance_ids"];
+// Shared syntactic contract: preserve the existing semantic choice of kind,
+// but do not emit role combinations that the admitted graph rejects.
+const FIXED_KIND_ROLES=Object.freeze({planning:"researcher",candidate:"patch_engineer",diagnosis:"diagnoser",review:"local_reviewer"});
 const id=v=>typeof v==="string"&&/^[A-Za-z0-9_-]+$/.test(v);
 const nonempty=v=>typeof v==="string"&&Boolean(v.trim());
 const uniqueStrings=(v,check=nonempty)=>Array.isArray(v)&&v.every(check)&&new Set(v).size===v.length;
@@ -23,7 +26,7 @@ function validateWorkGraph(graph,roles,disposition){
     if(!nonempty(t.deliverable))bad("deliverable","nonempty_string_required");
     if(!nonempty(t.verification))bad("verification","nonempty_string_required");
     if(!uniqueStrings(t.acceptance_ids,id)||!t.acceptance_ids.length)bad("acceptance_ids","nonempty_unique_ids_required");
-    if((t.kind==="planning"&&t.role!=="researcher")||(t.kind==="candidate"&&t.role!=="patch_engineer")||(t.kind==="diagnosis"&&t.role!=="diagnoser")||(t.kind==="review"&&t.role!=="local_reviewer"))bad("role","kind_role_mismatch","PERSONAL_WORK_TASK_ROLE_MISMATCH");
+    if(Object.hasOwn(FIXED_KIND_ROLES,t.kind)&&t.role!==FIXED_KIND_ROLES[t.kind])bad("role","kind_role_mismatch","PERSONAL_WORK_TASK_ROLE_MISMATCH");
     byId.set(t.task_id,t);
   }
   const ready=[];const counts=new Map();const dependents=new Map();
@@ -32,9 +35,12 @@ function validateWorkGraph(graph,roles,disposition){
   if(visited!==graph.length)fail("PERSONAL_WORK_DEPENDENCY_CYCLE",field,"dependency_cycle");
   return graph;
 }
-function workGraphSchema(roleIds){
-  const str={type:"string"},strings={type:"array",items:str};
-  return {type:"array",items:{type:"object",properties:{task_id:str,kind:{type:"string",enum:[...KINDS]},role:{type:"string",enum:[...roleIds,"tool"]},depends_on:strings,paths:strings,deliverable:str,verification:str,acceptance_ids:strings},required:[...FIELDS],additionalProperties:false}};
+function workGraphSchema(roleIds,{maxItems,maxDependencies}={}){
+  const str={type:"string"},strings={type:"array",items:str},allowed=[...roleIds,"tool"];
+  const task=(kinds,roles)=>({type:"object",properties:{task_id:str,kind:{type:"string",enum:kinds},role:{type:"string",enum:roles},depends_on:{...strings,...(maxDependencies===undefined?{}:{maxItems:maxDependencies})},paths:strings,deliverable:str,verification:str,acceptance_ids:strings},required:[...FIELDS],additionalProperties:false});
+  const choices=[task(KINDS.filter(kind=>!Object.hasOwn(FIXED_KIND_ROLES,kind)),allowed),
+    ...Object.entries(FIXED_KIND_ROLES).filter(([,role])=>allowed.includes(role)).map(([kind,role])=>task([kind],[role]))];
+  return {type:"array",items:{anyOf:choices},...(maxItems===undefined?{}:{maxItems})};
 }
 // Model-selected requirement IDs refer to exact original request excerpts.
 // Structural coverage is not proof that the semantic decomposition is complete.

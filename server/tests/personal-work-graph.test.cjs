@@ -8,7 +8,31 @@ test("candidate and isolated test remain distinct from application permission",(
 test("read-only and historical plans retain routing",()=>{assert.equal(permitsReadOnlyResearch({model_selection:{work_graph:[graph[0]]}}),true);assert.equal(permitsReadOnlyResearch({model_selection:{roles:["code_scout"]}}),true);});
 test("reject missing role, unknown dependency, cycle and escaped path",()=>{assert.throws(()=>validateWorkGraph(graph,["code_scout"],"PLAN"),{code:"PERSONAL_WORK_TASK_INVALID"});assert.throws(()=>validateWorkGraph([{...graph[0],depends_on:["missing"]}],roles,"PLAN"),{code:"PERSONAL_WORK_DEPENDENCY_UNKNOWN"});assert.throws(()=>validateWorkGraph([{...graph[0],depends_on:["cause"]},graph[1]],roles,"PLAN"),{code:"PERSONAL_WORK_DEPENDENCY_CYCLE"});assert.throws(()=>validateWorkGraph([{...graph[0],paths:["../outside"]}],roles,"PLAN"),{code:"PERSONAL_WORK_TASK_INVALID"});});
 test("candidate requires patch engineer; real tool verification is not read-only research",()=>{assert.throws(()=>validateWorkGraph([task("bad","candidate","code_scout")],roles,"PLAN"),{code:"PERSONAL_WORK_TASK_ROLE_MISMATCH"});assert.equal(permitsReadOnlyResearch({model_selection:{work_graph:[task("test","verification","tool")]}}),false);});
-test("schema exposes every graph field and deterministic tool role",()=>{const schema=workGraphSchema(roles);assert.deepEqual(schema.items.required,Object.keys(graph[0]));assert.ok(schema.items.properties.role.enum.includes("tool"));});
+test("graph response grammar preserves task fields and restricts only existing fixed kind/role pairs",()=>{
+ const all=[...roles,"researcher"],schema=workGraphSchema(all),choices=schema.items.anyOf;
+ for(const variant of choices)assert.deepEqual(variant.required,Object.keys(graph[0]));
+ const permits=(kind,role)=>choices.some(v=>v.properties.kind.enum.includes(kind)&&v.properties.role.enum.includes(role));
+ for(const kind of ["research","design","planning","diagnosis","candidate","verification","review","tool"]){
+  for(const role of [...all,"tool"]){
+   let valid=true;
+   try{validateWorkGraph([task("single",kind,role)],all,"PLAN");}catch(e){assert.equal(e.code,"PERSONAL_WORK_TASK_ROLE_MISMATCH");valid=false;}
+   assert.equal(permits(kind,role),valid,kind+":"+role);
+  }
+ }
+ assert.ok(permits("verification","tool"));
+});
+test("personal planner grammar rejects an empty PLAN without forcing a semantic role or weakening advisory bounds",()=>{
+ const {personalPlanResponseFormat,personalAdvisoryResponseFormat}=require("../command-module/index.js");
+ const variants=personalPlanResponseFormat().schema.anyOf;
+ const plan=variants.find(v=>v.properties.disposition.enum.includes("PLAN"));
+ const blocked=variants.find(v=>v.properties.disposition.enum.includes("NEEDS_EVIDENCE"));
+ assert.equal(plan.properties.model_selection.properties.work_graph.minItems,1);
+ assert.equal(blocked.properties.model_selection.properties.work_graph.minItems,undefined);
+ assert.throws(()=>validateWorkGraph([],roles,"PLAN"),{code:"PERSONAL_WORK_GRAPH_INVALID"});
+ const advisory=personalAdvisoryResponseFormat().schema.properties.model_selection.properties.work_graph;
+ assert.equal(advisory.maxItems,1);
+ assert.ok(advisory.items.anyOf.every(v=>v.properties.depends_on.maxItems===0));
+});
 test("existing durable candidate validation and routing keep graph and candidate role",()=>{
   const {validateCandidate,resolveDiagnosisRoles,selectResearchRoles}=require("../command-module/index.js");
   const p={disposition:"PLAN",expected_decision:"diagnose and verify correction, do not apply",action_plan:["inspect","reproduce","candidate","test"],model_selection:{roles,policy:"local",work_graph:graph},tool_selection:"isolated test",correction:"candidate only",verification:"actual tests",completion_criteria:"A1",evidence_refs:[],unknowns:[]};
@@ -169,7 +193,7 @@ test("the original request acceptance catalog rejects unknown or omitted work ID
  const plan={disposition:"PLAN",expected_decision:"inspect",action_plan:["inspect","review"],model_selection:{roles:["code_scout","local_reviewer"],policy:"read only",work_graph:g,acceptance_catalog:catalog},tool_selection:"read",correction:"none",verification:"review",completion_criteria:instruction,evidence_refs:[],unknowns:[]};
  assert.deepEqual(validateCandidate(JSON.stringify(plan),{evidence:[],instruction},{personal:true}),plan);
  assert.deepEqual(assignedAcceptanceRequirements(plan,g[0]),catalog.slice(0,2));
- assert.ok(personalPlanResponseFormat().schema.properties.model_selection.required.includes("acceptance_catalog"));
+ assert.ok(personalPlanResponseFormat().schema.anyOf.every(v=>v.properties.model_selection.required.includes("acceptance_catalog")));
 });
 
 test("replan replaces only unqualified research with new work while retaining the original candidate and acceptance scope",()=>{
