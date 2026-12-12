@@ -725,7 +725,25 @@ function makeResearcherContinuationInvoke(callModel,ids){
         unaccounted_primary_sources:sourceIndex.filter(s=>!cited.includes(s.evidence_id)&&!rejected.includes(s.evidence_id))};
       const consistencyPolicy="RESEARCH_SECTION_CONSISTENCY: Decide only the cross-requirement compatibility, unresolved contradictions, remaining source dispositions and overall research_status from the separately assessed section decisions. Return COMPLETE with a brief consistency rationale (not the section prose), exact cited/rejected partition, version, and one requirement_item_coverage row per original item. Do not regenerate, quote or summarize each full section. Compare the supplied actual section findings with the admitted primary excerpts, including differences between versions and conditions. Preserve all earlier part evidence, contradictions, and unresolved or rejected judgments, not only the last part. A page_local_absence is a local range observation, never whole-item negation; if no range supports an item, the item remains unresolved. Do not erase established findings or omit material unknowns. SOURCE_LOCAL_RELEVANCE rows concern only their own requirement; retain their original reasoning without treating them as whole-task source rejection. Classify global relevance separately using the actual comparison. Any justified source-disposition correction requires its affected source ID, exact source quote, and reason starting SOURCE_DISPOSITION_CORRECTION:. When distinct verified versions are represented, set bound_version to null and keep the version distinctions in the rationale. If the semantic comparison needs evidence not supplied, report insufficient evidence, never manufacture support. The runtime assembles the original section text after this decision.";
       const compareBinding=hash({assembly:assembly.binding,sections:records.map(r=>r.digest),comparisonData});
-      const compareRecord=(raw,itemId=null)=>{
+      // Resolution is a semantic proposal from the comparison model, not a
+      // machine inference from a quote. Bind it to the exact earlier finding,
+      // its original requirement and the admitted source/version; keep the
+      // earlier record intact for the independent reviewer.
+      const resolutionPolicy=" To explicitly resolve one earlier unresolved/rejected/contradictory finding, return a supported coverage row with reason starting REQUIREMENT_RESOLUTION:<exact 64-hex earlier section digest>: followed by the specific condition, version and explanation of why the earlier judgment is resolved. Include an exact quote from the cited primary source that establishes the resolution. Only resolve a finding actually supplied in full. All other unresolved findings remain active. Do not assert resolution if the version or condition is uncertain.";
+      const resolutionOf=(row,decision,visibleRecords=records,visibleSources=comparisonSources)=>{
+        if(typeof row?.reason!=="string"||!row.reason.startsWith("REQUIREMENT_RESOLUTION:"))return null;
+        const m=/^REQUIREMENT_RESOLUTION:([a-f0-9]{64}):\s*(\S[\s\S]*)$/.exec(row.reason);
+        const old=m&&visibleRecords.find(r=>r.digest===m[1]&&r.item_id===row.item_id);
+        const source=typeof row.quote==="string"&&row.quote.trim()&&visibleSources.find(source=>
+          row.evidence_refs.includes(source.evidence_id)&&decision.evidence_refs.includes(source.evidence_id)&&
+          typeof source.excerpt==="string"&&source.excerpt.includes(row.quote)&&
+          (!old?.result.bound_version||source.version===old.result.bound_version)&&
+          (!decision.bound_version||source.version===decision.bound_version));
+        if(!old||!["unresolved","rejected","contradiction"].includes(old.coverage.disposition)||
+          row.disposition!=="supported"||!source||!m[2].trim())throw new ContinuationError("RESEARCH_RECOVERY_SECTION_RESOLUTION_INVALID");
+        return {digest:old.digest,item_id:old.item_id,source_ref:source.evidence_id,version:source.version,reason:row.reason,quote:row.quote};
+      };
+      const compareRecord=(raw,itemId=null,visibleRecords=records,visibleSources=comparisonSources)=>{
         const {result,coverage}=stripRequirementCoverage(raw),decision=canonical(result,ids);
         if(!partitionValid(decision)||!decision.answer.trim()||decision.answer.length>answerLimit||
           !Array.isArray(coverage)||!coverage.length||new Set(coverage.map(r=>r.item_id)).size!==coverage.length||
@@ -735,6 +753,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
             (row.quote!==undefined&&(typeof row.quote!=="string"||!row.quote.trim()||!exactQuote(row.evidence_refs,row.quote)))))
           throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
         if(dispositionChanges(decision).some(id=>!correctedSourceIds.has(id)&&!coverage.some(row=>correctionProven(id,row))&&!(itemId!==null&&coverage.some(row=>localRejection(decision,row,id)))))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
+        for(const row of coverage)resolutionOf(row,decision,visibleRecords,visibleSources);
         const record={decision,coverage};
         return {...record,digest:hash(record)};
       };
@@ -751,11 +770,11 @@ function makeResearcherContinuationInvoke(callModel,ids){
         if(record.comparison_key)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
         return value;
       };
-      let decision,coverage;
+      let decision,coverage,resolutions=[];
       const comparison=assembly.consistency;
       if(comparison===undefined){
         let response;
-        try{response=await invoke(comparisonData,consistencyPolicy,undefined,scope.requirement,{ledgerCall:true,synthesis:true,splitOnOversize:true});}
+        try{response=await invoke(comparisonData,consistencyPolicy+resolutionPolicy,undefined,scope.requirement,{ledgerCall:true,synthesis:true,splitOnOversize:true});}
         catch(e){
           if(!settledOversize(e))throw e;
           return progress({...state,section_assembly:{...assembly,consistency:{binding:compareBinding,completed:[],pending:[],initial:null}}},"Compare one original requirement at a time");
@@ -767,6 +786,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
         }
         if(response?.status!=="COMPLETE")throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
         ({decision,coverage}=compareRecord(response.result));
+        resolutions=coverage.map(row=>resolutionOf(row,decision)).filter(Boolean);
       }else{
         if(comparison.binding!==compareBinding||!Array.isArray(comparison.completed)||!Array.isArray(comparison.pending)||
           comparison.completed.length>sections.length)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
@@ -854,7 +874,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
           const keepScope=(g,p,receipts,w=null)=>({binding:groupBinding,group:g,part:p,window:w,receipts});
           let response,record,unresolvedPair=false;
           try{
-            response=await invoke(pairData,consistencyPolicy+" SCOPED_CONSISTENCY: Compare only the supplied active item and comparison item/findings with their actual sources. Return one brief rationale and exactly one coverage row for the active ID. COMPLETE refers only to this comparison, not the whole item. Preserve uncertainty and version distinctions. A source rejected for one condition can be useful for another; do not treat this as global rejection. Do not regenerate sections.",
+            response=await invoke(pairData,consistencyPolicy+" SCOPED_CONSISTENCY: Compare only the supplied active item and comparison item/findings with their actual sources. Return one brief rationale and exactly one coverage row for the active ID. COMPLETE refers only to this comparison, not the whole item. Preserve uncertainty and version distinctions. A source rejected for one condition can be useful for another; do not treat this as global rejection. Do not regenerate sections."+resolutionPolicy,
               undefined,{task:item.text},{ledgerCall:true,synthesis:true,itemIds:[id],splitOnOversize:true});
           }catch(e){
             if(!settledOversize(e))throw e;
@@ -872,7 +892,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
           }
           if(response?.status==="BLOCKED")return response;
           if(!["COMPLETE","CONTINUE"].includes(response?.status))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
-          if(!record)record=compareRecord(roleResultSlot(response),id);
+          if(!record)record=compareRecord(roleResultSlot(response),id,window===null?selected:[],selectedSources);
           // Identical decisions about different pairs are legal, but a
           // repeated CONTINUE for the same pair is not progress.
           const comparisonRange={group,part,window,complete:response.status==="COMPLETE"};
@@ -895,6 +915,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
         }
         if(comparison.pending.length||comparison.scope!==undefined)throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
         const compared=completed.flatMap(r=>r.parts),all=initial?[initial,...compared]:compared;
+        resolutions=all.flatMap(r=>r.coverage.map(row=>resolutionOf(row,r.decision)).filter(Boolean));
         // A partial comparison cannot be silently overwritten. Reconcile
         // every actually returned row and retain its evidence and uncertainty.
         coverage=completed.map(entry=>{
@@ -912,6 +933,8 @@ function makeResearcherContinuationInvoke(callModel,ids){
           answer:all.map(r=>r.decision.answer).join("\n\n"),evidence_refs:[...new Set([...cited,...all.flatMap(r=>r.decision.evidence_refs)])],
           rejected_source_refs:[...new Set([...rejected,...all.flatMap(r=>r.decision.rejected_source_refs.filter(id=>!r.comparison_range||!r.coverage.some(row=>localRejection(r.decision,row,id))))])],contradictions:observedContradictions,bound_version:boundVersions.length>1?null:boundVersions[0]??expectedVersion},ids);
       }
+      const resolvedDigests=new Set(resolutions.map(r=>r.digest));
+      const activeRecords=records.filter(r=>!resolvedDigests.has(r.digest));
       const provenChanges=new Set([...correctedSourceIds,...dispositionChanges(decision).filter(id=>coverage?.some(row=>correctionProven(id,row)))]);
       const correctedFixed=fixed?{...fixed,bound_version:expectedVersion,
         evidence_refs:[...fixed.evidence_refs.filter(id=>!provenChanges.has(id)||decision.evidence_refs.includes(id)),...fixed.rejected_source_refs.filter(id=>provenChanges.has(id)&&decision.evidence_refs.includes(id))],
@@ -926,7 +949,9 @@ function makeResearcherContinuationInvoke(callModel,ids){
         throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
       for(const entry of sections){
         const last=entry.parts.at(-1),row=coverage.find(r=>r.item_id===entry.item_id);
-        const earlierDispositions=new Set(entry.parts.map(r=>r.coverage.disposition));
+        const activeParts=entry.parts.filter(r=>!resolvedDigests.has(r.digest));
+        const earlierDispositions=new Set(activeParts.map(r=>r.coverage.disposition));
+        if(resolutions.some(r=>r.item_id===entry.item_id))earlierDispositions.add("supported");
         const allPartRefs=new Set(entry.parts.flatMap(r=>r.coverage.evidence_refs));
         // A later positive finding cannot silently erase an earlier unresolved
         // or contradictory material finding. A later stage may explicitly
@@ -941,7 +966,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
           [...allPartRefs].some(id=>!row.evidence_refs.includes(id))||
           (row.quote!==undefined&&(typeof row.quote!=="string"||!row.quote.trim()||!exactQuote(row.evidence_refs,row.quote)))||
           (decision.research_status==="SUPPORTED"&&(!["supported","directive"].includes(row.disposition)||
-           entry.parts.some(r=>r.result.research_status==="CONTRADICTORY_EVIDENCE"||r.result.contradictions.length))))
+           activeParts.some(r=>r.result.research_status==="CONTRADICTORY_EVIDENCE"||r.result.contradictions.length))))
           throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
       }
       // Reassessment can explicitly classify an old falsely cited constraint
@@ -963,8 +988,9 @@ function makeResearcherContinuationInvoke(callModel,ids){
           const quote=r.coverage.quote;
           return r.result.answer+(quote&&!r.result.answer.includes(quote)?"\nSource quote: "+JSON.stringify(quote):"");
         }).join("\n\n");
-      }).join("\n\n")+"\n\nConsistency:\n"+decision.answer,
-        contradictions:[...new Set([...records.flatMap(r=>r.result.contradictions),...decision.contradictions])]},ids);
+      }).join("\n\n")+"\n\nConsistency:\n"+decision.answer+
+        (resolutions.length?"\n\nExplicit prior-finding resolutions:\n"+unique(resolutions).map(r=>JSON.stringify(r)).join("\n"):""),
+        contradictions:[...new Set([...activeRecords.flatMap(r=>r.result.contradictions),...decision.contradictions])]},ids);
       if(collectLedgerValidationIssues(assessedLedger,assembled,scope.primarySources,ids,{strict:true,unresolvedPrimaryRefs:unresolved}).length||
          ledger.items.some(item=>item.status==="supported"&&!item.supporting_evidence_refs.some(id=>assembled.evidence_refs.includes(id))&&
            !item.supporting_evidence_refs.every(id=>provenChanges.has(id))))

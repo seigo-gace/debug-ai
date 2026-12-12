@@ -866,3 +866,35 @@ test("local source relevance does not reverse a saved global citation or discard
  while(next.status==="CONTINUE"){assert.ok(++steps<8);next=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(next.progress))});}
  assert.ok(compared);assert.equal(next.result.research_status,"INSUFFICIENT_EVIDENCE");assert.ok(next.result.evidence_refs.includes(a.evidence_id));assert.ok(!next.result.rejected_source_refs.includes(a.evidence_id));
 });
+
+test("explicit requirement resolution retains original finding and rejects unrelated or fabricated proof",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture();
+ const {beginResearcherSourceCoverageRepair,beginResearcherSectionAssessment}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const saved=beginResearcherSourceCoverageRepair(prompt,ids,supported("guide",[a.evidence_id],[c.evidence_id]));
+ const initial=beginResearcherSectionAssessment(prompt,ids,supported("prior",[a.evidence_id,b.evidence_id],[c.evidence_id]),saved);
+ const row=(item_id,disposition,evidence_refs=[],reason="Scoped judgment",quote)=>({item_id,disposition,evidence_refs,reason,...(quote===undefined?{}:{quote})});
+ for(const mode of ["proved","other-open","forged","wrong-item"]){
+  let first=true,oldDigest;
+  const invoke=baseResearcherContinuationInvoke(async p=>{
+   const x=JSON.parse(p.user);
+   if(x.section_requirement?.id==="req-0"){
+    if(first){first=false;return{status:"CONTINUE",progress:{completed_result:{...result("Earlier use condition unresolved",[a.evidence_id]),requirement_item_coverage:[row("req-0","unresolved",[a.evidence_id])]}}};}
+    return{status:"COMPLETE",result:{...supported("Use established by guide",[a.evidence_id]),requirement_item_coverage:[row("req-0","supported",[a.evidence_id])]}};
+   }
+   if(x.section_requirement?.id==="req-1")return{status:"COMPLETE",result:{...(mode==="other-open"?result("Independent license remains unresolved",[b.evidence_id]):supported("License established",[b.evidence_id])),requirement_item_coverage:[row("req-1",mode==="other-open"?"unresolved":"supported",[b.evidence_id])]}};
+   if(x.section_requirement?.id==="req-2")return{status:"COMPLETE",result:{...result("Citation directive"),requirement_item_coverage:[row("req-2","directive")]}};
+   oldDigest=x.section_decisions[0].findings[0].digest;
+   const resolved=row("req-0","supported",[a.evidence_id],"REQUIREMENT_RESOLUTION:"+(mode==="wrong-item"?x.section_decisions[1].findings[0].digest:oldDigest)+": v1 use condition is established by the admitted guide",mode==="forged"?"invented quote":a.data.excerpt);
+   return{status:"COMPLETE",result:{...(mode==="other-open"?{...result("Use resolved; license still open",[a.evidence_id,b.evidence_id]),bound_version:"v1",rejected_source_refs:[c.evidence_id]}:supported("Both requirements resolved",[a.evidence_id,b.evidence_id],[c.evidence_id])),requirement_item_coverage:[resolved,row("req-1",mode==="other-open"?"unresolved":"supported",[b.evidence_id]),row("req-2","directive")]}};
+  },ids);
+  let next={status:"CONTINUE",progress:structuredClone(initial)};
+  for(let i=0;i<4;i++)next=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(next.progress))});
+  const restored=JSON.parse(JSON.stringify(next.progress));
+  if(["forged","wrong-item"].includes(mode)){await assert.rejects(invoke(prompt,{previousProgress:restored}),/RESEARCH_RECOVERY_SECTION_(RESOLUTION|CONSISTENCY)_INVALID/);continue;}
+  const out=await invoke(prompt,{previousProgress:structuredClone(restored)});
+  const replay=await invoke(prompt,{previousProgress:structuredClone(restored)});
+  assert.deepEqual(out,replay);assert.equal(out.status,"COMPLETE");
+  assert.equal(out.result.research_status,mode==="other-open"?"INSUFFICIENT_EVIDENCE":"SUPPORTED");
+  assert.ok(out.result.answer.includes("Earlier use condition unresolved"));assert.ok(out.result.answer.includes(oldDigest));
+ }
+});
