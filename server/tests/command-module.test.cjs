@@ -447,3 +447,22 @@ test("only an admitted resolution of every old unknown permits a new PLAN candid
   else {assert.equal(out.state,"CANDIDATE_ONLY");assert.equal(out.selected_candidate.disposition,mode==="proved"?"PLAN":"NEEDS_EVIDENCE");assert.deepEqual(out.selected_candidate.unknowns,mode==="proved"?[]:[unknown]);}
  }
 });
+
+test("scoped revision generation grammar does not ask the model to invent old unknowns or contradictory disposition",()=>{
+ const {planningDeliverableResponseFormat}=require("../command-module/index.js");
+ const scope=["architecture","responsibilities"];
+ for(const unknowns of [[],["Existing boundary unknown"]]){
+  const context={unknowns,claims:["a".repeat(64)],evidence:["source_a"]};
+  const variants=planningDeliverableResponseFormat("design",scope,context).schema.anyOf;
+  assert.equal(variants.length,2);
+  assert.equal(variants[0].properties.unknowns.maxItems,0);
+  assert.equal(variants[1].properties.unknowns.minItems,1);
+  for(const variant of variants){
+   assert.deepEqual(variant.properties.sections.required,scope);
+   assert.deepEqual(variant.properties.evidence_refs.items.enum,["source_a"]);
+   const resolved=variant.properties.resolved_unknowns;
+   assert.equal(resolved.maxItems,unknowns.length);
+   if(unknowns.length){assert.deepEqual(resolved.items.properties.unknown.enum,unknowns);assert.deepEqual(resolved.items.properties.claim_digest.enum,context.claims);}
+  }
+ }
+});

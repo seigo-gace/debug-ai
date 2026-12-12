@@ -34,12 +34,32 @@ function planningFields(capability,scope){
   if(!Array.isArray(scope)||!scope.length||new Set(scope).size!==scope.length||scope.some(k=>!all.includes(k)))fail("PERSONAL_PLANNING_REVISION_SCOPE_INVALID");
   return scope;
 }
-function planningDeliverableResponseFormat(capability,scope){
+function planningDeliverableResponseFormat(capability,scope,revisionContext=undefined){
   const fields=planningFields(capability,scope);
   const str={type:"string"},strings={type:"array",items:str};
   const properties={disposition:{type:"string",enum:["PLAN","NEEDS_EVIDENCE","ABSTAIN"]},capability:{type:"string",enum:[capability]},sections:{type:"object",properties:Object.fromEntries(fields.map(k=>[k,str])),required:[...fields],additionalProperties:false},evidence_refs:strings,unknowns:strings};
   if(scope!==undefined)properties.resolved_unknowns={type:"array",items:{type:"object",properties:{unknown:str,section:{type:"string",enum:fields},claim_digest:str,evidence_ref:str,quote:str,reason:str},required:["unknown","section","claim_digest","evidence_ref","quote","reason"],additionalProperties:false}};
-  return {type:"json_object",schema:{type:"object",properties,required:["disposition","capability","sections","evidence_refs","unknowns"],additionalProperties:false}};
+  const schema={type:"object",properties,required:["disposition","capability","sections","evidence_refs","unknowns"],additionalProperties:false};
+  // Derive only syntactic choices from the already admitted scoped packet.
+  // The model still makes the semantic judgment and the existing validator
+  // independently checks the exact observation, quote, claim and correction.
+  if(revisionContext===undefined)return {type:"json_object",schema};
+  if(scope===undefined||!revisionContext||!Array.isArray(revisionContext.unknowns)||!Array.isArray(revisionContext.claims)||!Array.isArray(revisionContext.evidence)||
+    revisionContext.unknowns.some(x=>typeof x!=="string"||!x.trim())||
+    revisionContext.claims.some(x=>typeof x!=="string"||! /^[a-f0-9]{64}$/.test(x))||
+    revisionContext.evidence.some(x=>typeof x!=="string"||!x.trim()))fail("PERSONAL_PLANNING_REVISION_SCOPE_INVALID");
+  const refs=[...new Set(revisionContext.evidence)],unknowns=[...new Set(revisionContext.unknowns)],claims=[...new Set(revisionContext.claims)];
+  properties.evidence_refs={type:"array",items:refs.length?{type:"string",enum:refs}:str,...(!refs.length?{maxItems:0}:{})};
+  if(!unknowns.length||!claims.length||!refs.length)properties.resolved_unknowns={type:"array",items:properties.resolved_unknowns.items,maxItems:0};
+  else{
+    const resolved=properties.resolved_unknowns.items.properties;
+    resolved.unknown={type:"string",enum:unknowns};resolved.claim_digest={type:"string",enum:claims};resolved.evidence_ref={type:"string",enum:refs};
+    properties.resolved_unknowns.maxItems=unknowns.length;
+  }
+  return {type:"json_object",schema:{anyOf:[
+    {...schema,properties:{...properties,disposition:{type:"string",enum:["PLAN"]},unknowns:{...strings,maxItems:0}}},
+    {...schema,properties:{...properties,disposition:{type:"string",enum:["NEEDS_EVIDENCE","ABSTAIN"]},unknowns:{...strings,minItems:1}}}
+  ]}};
 }
 function validatePlanningDeliverable(content,packet,capability,scope){
   const fields=planningFields(capability,scope);
@@ -453,7 +473,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
       // response/transport failure is not permission to replay a model call.
       const retryable=call=>call.status==="NOT_RUN"&&call.error_code==="COMMAND_DEADLINE_EXPIRED"||
         call.status==="FAILED"&&["PERSONAL_PLANNING_DELIVERABLE_NO_PROGRESS","PERSONAL_PLANNING_DELIVERABLE_JSON_INVALID","PERSONAL_PLANNING_DELIVERABLE_SCHEMA_INVALID","PERSONAL_PLANNING_DELIVERABLE_SECTIONS_INVALID","PERSONAL_PLANNING_DELIVERABLE_SECTION_INVALID","PERSONAL_PLANNING_DELIVERABLE_UNRESOLVED","PERSONAL_PLANNING_REVISION_RESOLUTION_INVALID"].includes(call.error_code);
-      const policy="PLANNING_REVISION: Correct only the named sections against the original task and cited admitted observations. Return exactly the assigned sections, not other sections or an unchanged draft. Keep all valid material. Preserve real unknowns. To propose resolving an exact prior unknown, include resolved_unknowns with the exact old unknown string, affected assigned section, supplied failing review claim_digest, admitted evidence_ref, exact nonempty quote from that observation and reason linking the evidence to the correction. Cite that evidence_ref in evidence_refs and actually correct the section. Omission alone never resolves an unknown. Report only new or still material unknowns within these assigned sections; the runtime preserves every unrelated old unknown. If the evidence is inadequate leave the relevant unknown unresolved. No execution or acceptance authority.";
+      const policy="PLANNING_REVISION: Correct only the named sections against the original task and cited admitted observations. Return exactly the assigned sections, not other sections or an unchanged draft. Keep all valid material. Preserve real unknowns. "+(priorArtifact.unknowns.length?"To propose resolving an exact prior unknown, include resolved_unknowns with the exact old unknown string, affected assigned section, supplied failing review claim_digest, admitted evidence_ref, exact nonempty quote from that observation and reason linking the evidence to the correction. Cite that evidence_ref in evidence_refs and actually correct the section. Omission alone never resolves an unknown. ":"There are no prior unknowns eligible for resolution. Omit resolved_unknowns or return an empty array; do not invent a prior unknown. ")+"Report only new or still material unknowns within these assigned sections; the runtime preserves every unrelated old unknown. If the evidence is inadequate leave the relevant unknown unresolved. PLAN requires unknowns=[]; NEEDS_EVIDENCE or ABSTAIN requires a concrete unresolved prerequisite. No execution or acceptance authority.";
       async function observedScope(scope,attempt,previousCode=null){
         const binding=contentHash({input_digest:contentHash(input),revision_digest:contentHash(revisionData),base_digest:priorDeliverableDigest,model:localPlanner,scope,attempt,previousCode});
         const execute=async()=>{
