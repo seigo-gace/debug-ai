@@ -42,9 +42,23 @@ async function main(){
   for(const criterion of criteria){
    const dir=path.join(runDir,"criterion-"+criterion.acceptance_id);fs.mkdirSync(dir,{recursive:true,mode:0o700});
    const one=await b.runLocalReviewerBenchmark({aiCore:core,fixture,runDir:dir,acceptanceCriterion:criterion});
-   const item={criterion,measurement:one};
-   fs.writeFileSync(path.join(dir,"criterion-result.json"),JSON.stringify(item)+"\n",{flag:"wx",mode:0o600});
-   results.push(item);
+   const item={criterion,measurement:one},saved=path.join(dir,"criterion-result.json");
+   // Durable work-item recovery authenticates the exact same input and
+   // returns a completed review without dispatch. Retain the original
+   // measurement metadata and facts rather than regenerating or overwriting.
+   if(fs.existsSync(saved)){
+    const stat=fs.lstatSync(saved);assert.ok(stat.isFile()&&!stat.isSymbolicLink());
+    const priorItem=JSON.parse(fs.readFileSync(saved,"utf8"));
+    assert.deepEqual(priorItem.criterion,criterion);
+    assert.equal(priorItem.measurement.role_work_item.run_id,one.role_work_item.run_id);
+    assert.deepEqual(priorItem.measurement.contract.evidence_ids,one.contract.evidence_ids);
+    assert.deepEqual(priorItem.measurement.validated_output,one.validated_output);
+    assert.deepEqual(priorItem.measurement.acceptance_review,one.acceptance_review);
+    results.push(priorItem);
+   }else{
+    fs.writeFileSync(saved,JSON.stringify(item)+"\n",{flag:"wx",mode:0o600});
+    results.push(item);
+   }
   }
   const claims=[...oldFacts,...results.flatMap(r=>r.measurement.validated_output.claims)];
   const ids=[...new Set([...oldIds,...results.flatMap(r=>r.measurement.contract.evidence_ids)])];
