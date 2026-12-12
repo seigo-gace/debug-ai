@@ -359,11 +359,26 @@ const SCOPED_CAPABILITIES=Object.freeze({
 function scopedDevelopmentRequest(raw){
   try{const r=JSON.parse(raw);return r&&Object.keys(r).sort().join("|")==="paths|task"&&nonempty(r.task)&&uniqueStrings(r.paths,safePath)&&r.paths.length?r:null;}catch{return null;}
 }
+// Reuse the existing verbatim requirement decomposition; indexes, not
+// model-written quotations, identify immutable source spans. No semantic
+// decision or acceptance is inferred from punctuation.
+function scopedDevelopmentRequirementInventory(instruction){
+  const scope=scopedDevelopmentRequest(instruction);
+  if(!scope)return null;
+  const items=require("../control/role-work-item/adapters/researcher-work-item-adapter.js").decomposeRequirementItems({task:scope.task});
+  let cursor=0;
+  return items.map((item,index)=>{
+    const start=scope.task.indexOf(item.text,cursor);
+    if(start<0)throw planningSelectionError("instruction","unbound_requirement_inventory");
+    const end=start+item.text.length;cursor=end;
+    return {index,text:item.text,start,end};
+  });
+}
 function developmentSelectionResponseFormat(){
   const str={type:"string"},indices={type:"array",items:{type:"integer"}};
   return {type:"json_object",schema:{type:"object",properties:{
     disposition:{type:"string",enum:["PLAN","NEEDS_EVIDENCE","ABSTAIN"]},
-    requirements:{type:"array",items:{type:"object",properties:{requirement:str,verification:str},required:["requirement","verification"],additionalProperties:false}},
+    requirements:{type:"array",items:{type:"object",properties:{requirement_indices:indices,verification:str},required:["requirement_indices","verification"],additionalProperties:false}},
     tasks:{type:"array",items:{type:"object",properties:{capability:{type:"string",enum:Object.keys(SCOPED_CAPABILITIES)},task:str,depends_on:indices,paths:{type:"array",items:str},requirements:indices},required:["capability","task","depends_on","paths","requirements"],additionalProperties:false}},
     delivery:{type:"object",properties:{mode:{type:"string",enum:["UNSPECIFIED","CANDIDATE_ONLY","APPLY_REQUIRED"]},requirement:{type:"integer"}},required:["mode","requirement"],additionalProperties:false},
     unknowns:{type:"array",items:str}},required:["disposition","requirements","tasks","delivery","unknowns"],additionalProperties:false}};
@@ -376,7 +391,17 @@ function buildDevelopmentSelectionCandidate(selection,instruction){
   const bad=(field,type)=>{throw planningSelectionError(field,type);};
   if(!["PLAN","NEEDS_EVIDENCE","ABSTAIN"].includes(disposition)||!Array.isArray(requirements)||!Array.isArray(tasks)||!uniqueStrings(unknowns))bad("selection","invalid_fields");
   if(disposition==="PLAN"?(unknowns.length||!tasks.length||!requirements.length):(!unknowns.length||tasks.length))bad("disposition","inconsistent_selection");
-  const catalog=requirements.map((r,i)=>{selectionShape(r,["requirement","verification"],"requirements["+i+"]");if(!nonempty(r.requirement)||!scope.task.includes(r.requirement)||!nonempty(r.verification))bad("requirements["+i+"]","unbound_requirement");return {acceptance_id:"req_"+i,...r};});
+  const inventory=scopedDevelopmentRequirementInventory(instruction),represented=new Set();
+  const catalog=requirements.map((r,i)=>{
+    const field="requirements["+i+"]";
+    selectionShape(r,["requirement_indices","verification"],field);
+    const indexes=r.requirement_indices;
+    if(!Array.isArray(indexes)||!indexes.length||!indexes.every((n,j)=>Number.isSafeInteger(n)&&n>=0&&n<inventory.length&&(j===0||n===indexes[j-1]+1))||!nonempty(r.verification))bad(field,"unbound_requirement");
+    for(const n of indexes)represented.add(n);
+    const requirement=scope.task.slice(inventory[indexes[0]].start,inventory[indexes.at(-1)].end);
+    return {acceptance_id:"req_"+i,requirement,verification:r.verification};
+  });
+  if(disposition==="PLAN"&&inventory.some(row=>!represented.has(row.index)))bad("requirements","unmapped_original_segment");
   if(new Set(catalog.map(r=>r.requirement)).size!==catalog.length)bad("requirements","duplicate_items");
   selectionShape(delivery,["mode","requirement"],"delivery");
   if(!["UNSPECIFIED","CANDIDATE_ONLY","APPLY_REQUIRED"].includes(delivery.mode)||!Number.isSafeInteger(delivery.requirement)||(delivery.mode==="UNSPECIFIED"?delivery.requirement!==-1:!catalog[delivery.requirement]))bad("delivery","invalid_requirement");
@@ -411,4 +436,4 @@ function buildDevelopmentSelectionCandidate(selection,instruction){
   validateAcceptanceCatalog(catalog,graph,scope.task,disposition);
   return {disposition,expected_decision:scope.task,action_plan:graph.map(t=>t.deliverable),model_selection:{roles,policy:SCOPED_DEVELOPMENT_POLICY,work_graph:graph,acceptance_catalog:catalog,...(delivery.mode!=="UNSPECIFIED"?{delivery_intent:{mode:delivery.mode,acceptance_id:ids[delivery.requirement]}}:{})},tool_selection:"Existing selected specialist and isolated verification tools only.",correction:"Preserve original scope and actual evidence; application requires existing approval.",verification:"Independent comparison of every original requirement against actual outputs and checks.",completion_criteria:scope.task,evidence_refs:[],unknowns};
 }
-module.exports={SCOPED_DEVELOPMENT_POLICY,scopedDevelopmentRequest,developmentSelectionResponseFormat,buildDevelopmentSelectionCandidate,developmentDiagnosisReviewTarget,validateDevelopmentGraphRevision,validateAcceptanceCatalog,acceptanceCatalogSchema,assignedAcceptanceRequirements,developmentAcceptanceCoverage,supportsDevelopmentPlanning,developmentPlanningReviewTarget,developmentPlanningReady,consultationResearchGraph,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,extractPlanningTaskPaths,mergePlanningResearchByScope,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};
+module.exports={SCOPED_DEVELOPMENT_POLICY,scopedDevelopmentRequirementInventory,scopedDevelopmentRequest,developmentSelectionResponseFormat,buildDevelopmentSelectionCandidate,developmentDiagnosisReviewTarget,validateDevelopmentGraphRevision,validateAcceptanceCatalog,acceptanceCatalogSchema,assignedAcceptanceRequirements,developmentAcceptanceCoverage,supportsDevelopmentPlanning,developmentPlanningReviewTarget,developmentPlanningReady,consultationResearchGraph,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,extractPlanningTaskPaths,mergePlanningResearchByScope,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};
