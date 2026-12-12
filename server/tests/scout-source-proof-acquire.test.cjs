@@ -195,9 +195,9 @@ test('quote-only Scout repair preserves ordered call path and supplements one ac
   const candidate={relevant_files:['a.js','b.js'],call_path:['a.js:invokeDirect','b.js:bindModel'],excluded_files:[],unknowns:[],contract_mismatch:null,claims:[]};
   const initial=beginScoutSourceProofRepair(prompt,ids,[],candidate);
   const part=(r,statement,quote)=>({relevant_files:[],call_path:[],excluded_files:[],unknowns:[],contract_mismatch:null,claims:[{type:'INFERENCE',statement,evidence_refs:[r.evidence_id],comparison:{condition:'read-only source trace',expected:'trace exact invocation',observed:quote,requirement_quote:'exact source quotes',source_ref:r.evidence_id,source_quote:quote}}]});
-  let calls=0;
+  let calls=0,fixedSystem=null;
   const invoke=makeScoutContinuationInvoke(async p=>{
-    const x=JSON.parse(p.user);calls++;assert.equal(p.scoutPageFinal,true);assert.deepEqual(x.ordered_call_path,candidate.call_path);
+    const x=JSON.parse(p.user);calls++;assert.equal(p.scoutPageFinal,true);assert.deepEqual(x.ordered_call_path,candidate.call_path);assert.equal(typeof x.step_policy,"string");assert.ok(x.step_policy.length>0);if(fixedSystem!==null)assert.equal(p.system,fixedSystem);fixedSystem=p.system;
     if(calls===1){assert.equal(x.implementation_file,'a.js');assert.equal(x.source_spans[0].content,a.data.content);return{status:'COMPLETE',result:part(a,'a.js contains the invocation','return bindModel();')};}
     assert.equal(x.implementation_file,'b.js');return{status:'COMPLETE',result:part(b,'b.js contains the definition','function bindModel(){ return 1; }')};
   },ids,[]);

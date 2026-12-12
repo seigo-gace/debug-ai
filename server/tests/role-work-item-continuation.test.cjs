@@ -257,11 +257,11 @@ test("R2 recovery partitions the complete original evidence and synthesizes mode
  const schema=scoutWorkItemResponseFormat().schema.oneOf;
  assert.ok(schema[0].properties.progress.properties.completed_result.properties.call_path);
  assert.ok(schema[1].properties.result.properties.contract_mismatch);
- let pages=[],calls=0;
+ let pages=[],calls=0,pageSystem=null;
  const invoke=makeScoutContinuationInvoke(async p=>{
   calls++;const input=JSON.parse(p.user);
   assert.equal(input.original_requirement.task,"Trace source");
-  if(input.evidence_pages){assert.equal(p.scoutPageFinal,true);assert.match(p.system,/one exact, read-only evidence page/);pages.push(...input.evidence_pages);return {status:"COMPLETE",result:canonical};}
+  if(input.evidence_pages){assert.equal(p.scoutPageFinal,true);assert.match(p.system,/one exact, read-only evidence page/);assert.match(p.system,/distinguish declarations from actual callsites/);assert.match(input.step_policy,/SCOUT_RECOVERY_PAGE/);if(pageSystem!==null)assert.equal(p.system,pageSystem);pageSystem=p.system;pages.push(...input.evidence_pages);return {status:"COMPLETE",result:canonical};}
   assert.equal(p.scoutPageFinal,undefined);assert.ok(input.findings.length);return {status:"COMPLETE",result:canonical};
  },[]);
  let previousProgress={},result;
