@@ -553,13 +553,19 @@ function makeResearcherContinuationInvoke(callModel,ids){
       const correctionProven=(id,row)=>row?.evidence_refs?.includes(id)&&typeof row.reason==="string"&&
         /^SOURCE_DISPOSITION_CORRECTION:\s*\S/.test(row.reason)&&typeof row.quote==="string"&&row.quote.trim()&&
         scope.primarySources.some(source=>source.evidence_id===id&&source.excerpt.includes(row.quote));
+      // A verified source may be irrelevant to one requirement yet support another.
+      // This local judgment is not authority to reverse the global source partition.
+      const localRejectionProven=(id,row)=>row?.evidence_refs?.includes(id)&&typeof row.reason==="string"&&
+        /^SOURCE_LOCAL_RELEVANCE:\s*\S/.test(row.reason)&&typeof row.quote==="string"&&row.quote.trim()&&
+        scope.primarySources.some(source=>source.evidence_id===id&&source.excerpt.includes(row.quote));
+      const localRejection=(p,row,id)=>p.rejected_source_refs.includes(id)&&localRejectionProven(id,row);
       const checkPart=(item,record)=>{
         if(!record||record.item_id!==item.id||record.digest!==hash({item_id:record.item_id,result:record.result,coverage:record.coverage,
           ...(record.range?{range:record.range}:{})}))
           throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
         const p=canonical(record.result,ids),row=record.coverage;
         if(!partitionValid(p)||!p.answer.trim()||p.answer.length>answerLimit||!row||row.item_id!==item.id||
-          dispositionChanges(p).some(id=>!correctionProven(id,row))||
+          dispositionChanges(p).some(id=>!correctionProven(id,row)&&!localRejection(p,row,id))||
           !["supported","contradiction","unresolved","rejected","directive",...(record.range?["page_local_absence"]:[])].includes(row.disposition)||
           typeof row.reason!=="string"||!row.reason.trim()||!Array.isArray(row.evidence_refs)||
           new Set(row.evidence_refs).size!==row.evidence_refs.length||
@@ -630,7 +636,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
           range={binding:input.binding,unit:split.cursor,start:split.offset,end,complete:false};
           windowText=window.text.slice(range.start,range.end);
         }else if(prior.some(p=>p.range))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CHECKPOINT_INVALID");
-        const sectionPolicy="RESEARCH_SECTION_ASSESSMENT: Assess ONLY section_requirement from the original task against actual evidence. Return one bounded canonical finding and exactly one requirement_item_coverage row for its ID. A COMPLETE is the decision for THIS requirement only; if more material findings remain for this item, CONTINUE with a new bounded completed_result, never repeat earlier completed_section_parts. Preserve exact version, source attribution, limitations, contradictions and uncertainty. For a directive record why it is a constraint; do not invent evidence. Cite actual admitted IDs and exact quotes; do not claim whole-task success. The machine assembles the separately assessed sections. To correct a prior mistaken cited/rejected source judgment, include the affected admitted source ID in the coverage row, an exact quote from that source, and reason starting SOURCE_DISPOSITION_CORRECTION: explaining the actual error. Keep version-local conclusions distinct. No whole-answer regeneration.";
+        const sectionPolicy="RESEARCH_SECTION_ASSESSMENT: Assess ONLY section_requirement from the original task against actual evidence. Return one bounded canonical finding and exactly one requirement_item_coverage row for its ID. A COMPLETE is the decision for THIS requirement only; if more material findings remain for this item, CONTINUE with a new bounded completed_result, never repeat earlier completed_section_parts. Preserve exact version, source attribution, limitations, contradictions and uncertainty. For a directive record why it is a constraint; do not invent evidence. Cite actual admitted IDs and exact quotes; do not claim whole-task success. The machine assembles the separately assessed sections. To correct a prior mistaken cited/rejected source judgment, include the affected admitted source ID in the coverage row, an exact quote from that source, and reason starting SOURCE_DISPOSITION_CORRECTION: explaining the actual error. A source may be irrelevant only to this requirement: if reporting that local rejection, cite its exact ID and quote in the row and prefix the reason SOURCE_LOCAL_RELEVANCE: explaining the local distinction. This does not reverse a whole-task source judgment. Keep version-local conclusions distinct. No whole-answer regeneration.";
         const unresolvedRecord=(message,range=null)=>makeRecord(current,{
           research_status:"INSUFFICIENT_EVIDENCE",answer:message,evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null,
           requirement_item_coverage:[{item_id:current.id,disposition:"unresolved",evidence_refs:[],reason:message}]
@@ -694,8 +700,9 @@ function makeResearcherContinuationInvoke(callModel,ids){
       if(new Set(answers).size!==answers.length)throw new ContinuationError("NO_SEMANTIC_PROGRESS");
       const versions=[...new Set(records.map(r=>r.result.bound_version).filter(Boolean))];
       const expectedVersion=versions.length>1?null:versions[0]??base?.bound_version??null;
-      const correctedSourceIds=new Set(records.flatMap(r=>dispositionChanges(r.result)));
-      const cited=[...new Set(records.flatMap(r=>r.result.evidence_refs))],rejected=[...new Set(records.flatMap(r=>r.result.rejected_source_refs))];
+      const correctedSourceIds=new Set(records.flatMap(r=>dispositionChanges(r.result).filter(id=>correctionProven(id,r.coverage))));
+      const localRejections=records.flatMap(r=>r.result.rejected_source_refs.filter(id=>localRejection(r.result,r.coverage,id)).map(id=>({item_id:r.item_id,digest:r.digest,evidence_id:id,reason:r.coverage.reason,quote:r.coverage.quote})));
+      const cited=[...new Set(records.flatMap(r=>r.result.evidence_refs))],rejected=[...new Set(records.flatMap(r=>r.result.rejected_source_refs.filter(id=>!localRejection(r.result,r.coverage,id))))];
       if(cited.some(id=>rejected.includes(id)))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_DISPOSITION_CONFLICT");
       // This is a semantic consistency decision, not a new deliverable.
       // Its compact rationale and status are model-authored. The final
@@ -707,16 +714,16 @@ function makeResearcherContinuationInvoke(callModel,ids){
       // existing verified excerpts remain the quotation authority. Project
       // only evidence cited by the factual sections being compared.
       const factualRecords=records.filter(r=>r.coverage.disposition!=="directive");
-      const comparisonRefs=new Set(factualRecords.flatMap(r=>[...r.result.evidence_refs,...r.coverage.evidence_refs]));
+      const comparisonRefs=new Set(factualRecords.flatMap(r=>[...r.result.evidence_refs,...r.result.rejected_source_refs,...r.coverage.evidence_refs]));
       const comparisonMaterial=factualRecords.map(r=>({item_id:r.item_id,digest:r.digest,
         finding:r.result.answer,evidence_refs:r.result.evidence_refs}));
       const comparisonSources=scope.primarySources.filter(s=>comparisonRefs.has(s.evidence_id))
         .map(s=>({...sourceIdentity(s),excerpt:s.excerpt}));
       const comparisonData={section_decisions:summaries,section_comparison_material:comparisonMaterial,
-        verified_primary_sources:comparisonSources,source_inventory:sourceIndex.map(({evidence_id,source_ref,version,document_kind})=>({evidence_id,source_ref,version,document_kind})),
+        verified_primary_sources:comparisonSources,...(localRejections.length?{local_source_rejections:localRejections}:{}),source_inventory:sourceIndex.map(({evidence_id,source_ref,version,document_kind})=>({evidence_id,source_ref,version,document_kind})),
         requirement_items:ledger.items.map(({id,text})=>({id,text})),...(fixed?{required_source_partition:dispositionMap(fixed)}:{}),
         unaccounted_primary_sources:sourceIndex.filter(s=>!cited.includes(s.evidence_id)&&!rejected.includes(s.evidence_id))};
-      const consistencyPolicy="RESEARCH_SECTION_CONSISTENCY: Decide only the cross-requirement compatibility, unresolved contradictions, remaining source dispositions and overall research_status from the separately assessed section decisions. Return COMPLETE with a brief consistency rationale (not the section prose), exact cited/rejected partition, version, and one requirement_item_coverage row per original item. Do not regenerate, quote or summarize each full section. Compare the supplied actual section findings with the admitted primary excerpts, including differences between versions and conditions. Preserve all earlier part evidence, contradictions, and unresolved or rejected judgments, not only the last part. A page_local_absence is a local range observation, never whole-item negation; if no range supports an item, the item remains unresolved. Do not erase established findings or omit material unknowns. Any justified source-disposition correction requires its affected source ID, exact source quote, and reason starting SOURCE_DISPOSITION_CORRECTION:. When distinct verified versions are represented, set bound_version to null and keep the version distinctions in the rationale. If the semantic comparison needs evidence not supplied, report insufficient evidence, never manufacture support. The runtime assembles the original section text after this decision.";
+      const consistencyPolicy="RESEARCH_SECTION_CONSISTENCY: Decide only the cross-requirement compatibility, unresolved contradictions, remaining source dispositions and overall research_status from the separately assessed section decisions. Return COMPLETE with a brief consistency rationale (not the section prose), exact cited/rejected partition, version, and one requirement_item_coverage row per original item. Do not regenerate, quote or summarize each full section. Compare the supplied actual section findings with the admitted primary excerpts, including differences between versions and conditions. Preserve all earlier part evidence, contradictions, and unresolved or rejected judgments, not only the last part. A page_local_absence is a local range observation, never whole-item negation; if no range supports an item, the item remains unresolved. Do not erase established findings or omit material unknowns. SOURCE_LOCAL_RELEVANCE rows concern only their own requirement; retain their original reasoning without treating them as whole-task source rejection. Classify global relevance separately using the actual comparison. Any justified source-disposition correction requires its affected source ID, exact source quote, and reason starting SOURCE_DISPOSITION_CORRECTION:. When distinct verified versions are represented, set bound_version to null and keep the version distinctions in the rationale. If the semantic comparison needs evidence not supplied, report insufficient evidence, never manufacture support. The runtime assembles the original section text after this decision.";
       const compareBinding=hash({assembly:assembly.binding,sections:records.map(r=>r.digest),comparisonData});
       const compareRecord=(raw,itemId=null)=>{
         const {result,coverage}=stripRequirementCoverage(raw),decision=canonical(result,ids);
@@ -727,7 +734,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
             typeof row.reason!=="string"||!row.reason.trim()||
             (row.quote!==undefined&&(typeof row.quote!=="string"||!row.quote.trim()||!exactQuote(row.evidence_refs,row.quote)))))
           throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
-        if(dispositionChanges(decision).some(id=>!correctedSourceIds.has(id)&&!coverage.some(row=>correctionProven(id,row))))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
+        if(dispositionChanges(decision).some(id=>!correctedSourceIds.has(id)&&!coverage.some(row=>correctionProven(id,row))&&!(itemId!==null&&coverage.some(row=>localRejection(decision,row,id)))))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
         const record={decision,coverage};
         return {...record,digest:hash(record)};
       };
@@ -835,6 +842,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
           const pairData={section_decisions:summaries.filter(e=>pair.some(p=>p.item_id===e.item_id)).map(e=>({...e,findings:e.findings.filter(f=>selectedDigests.has(f.digest))})),
             section_comparison_material:selectedMaterial,
             verified_primary_sources:selectedSources,source_inventory:comparisonData.source_inventory,
+            ...(localRejections.some(r=>selectedDigests.has(r.digest))?{local_source_rejections:localRejections.filter(r=>selectedDigests.has(r.digest))}:{}),
             requirement_items:[{id,text:item.text}],comparison_requirements:pair.map(e=>({id:e.item_id,text:ledger.items.find(x=>x.id===e.item_id).text})),
             ...(fixed?{required_source_partition:dispositionMap(fixed)}:{}),
             unaccounted_primary_sources:comparisonData.unaccounted_primary_sources,
@@ -902,7 +910,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
         // Distinct authenticated version-local decisions are not a single global version.
         decision=canonical({research_status:observedContradictions.length||statuses.includes("CONTRADICTORY_EVIDENCE")?"CONTRADICTORY_EVIDENCE":statuses.includes("INSUFFICIENT_EVIDENCE")?"INSUFFICIENT_EVIDENCE":"SUPPORTED",
           answer:all.map(r=>r.decision.answer).join("\n\n"),evidence_refs:[...new Set([...cited,...all.flatMap(r=>r.decision.evidence_refs)])],
-          rejected_source_refs:[...new Set([...rejected,...all.flatMap(r=>r.decision.rejected_source_refs)])],contradictions:observedContradictions,bound_version:boundVersions.length>1?null:boundVersions[0]??expectedVersion},ids);
+          rejected_source_refs:[...new Set([...rejected,...all.flatMap(r=>r.decision.rejected_source_refs.filter(id=>!r.comparison_range||!r.coverage.some(row=>localRejection(r.decision,row,id))))])],contradictions:observedContradictions,bound_version:boundVersions.length>1?null:boundVersions[0]??expectedVersion},ids);
       }
       const provenChanges=new Set([...correctedSourceIds,...dispositionChanges(decision).filter(id=>coverage?.some(row=>correctionProven(id,row)))]);
       const correctedFixed=fixed?{...fixed,bound_version:expectedVersion,

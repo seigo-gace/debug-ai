@@ -844,3 +844,25 @@ test("a settled comparison limit narrows to authenticated paired ranges and resu
  assert.deepEqual(seen,[0,1,2,3,4,5,6,7,8]);
  assert.equal(state.result.research_status,"SUPPORTED");
 });
+
+
+test("local source relevance does not reverse a saved global citation or discard its exact reason",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture();
+ const {beginResearcherSourceCoverageRepair,beginResearcherSectionAssessment}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const saved=beginResearcherSourceCoverageRepair(prompt,ids,supported("guide",[a.evidence_id],[c.evidence_id]));
+ const initial=beginResearcherSectionAssessment(prompt,ids,supported("prior",[a.evidence_id,b.evidence_id],[c.evidence_id]),saved);
+ const rows=[{item_id:"req-0",disposition:"supported",evidence_refs:[a.evidence_id],reason:"Use supported"},
+ {item_id:"req-1",disposition:"unresolved",evidence_refs:[a.evidence_id,b.evidence_id],quote:a.data.excerpt,reason:"SOURCE_LOCAL_RELEVANCE: Guide does not establish the license requirement"},
+ {item_id:"req-2",disposition:"directive",evidence_refs:[],reason:"Citation directive"}];
+ let compared=false;
+ const fn=async p=>{
+  const x=JSON.parse(p.user);
+  if(x.section_requirement){const n=Number(x.section_requirement.id.slice(4));const r=n===0?supported("Use finding",[a.evidence_id]):n===1?{...result("License remains unresolved",[b.evidence_id]),rejected_source_refs:[a.evidence_id]}:result("Citation directive");return{status:"COMPLETE",result:{...r,requirement_item_coverage:[rows[n]]}};}
+  compared=true;assert.equal(x.local_source_rejections.length,1);assert.equal(x.local_source_rejections[0].evidence_id,a.evidence_id);assert.equal(x.local_source_rejections[0].item_id,"req-1");
+  assert.equal(x.local_source_rejections[0].quote,a.data.excerpt);assert.ok(x.verified_primary_sources.some(r=>r.evidence_id===a.evidence_id));
+  return{status:"COMPLETE",result:{...result("Use supported; license remains unresolved",[a.evidence_id,b.evidence_id]),rejected_source_refs:[c.evidence_id],bound_version:"v1",requirement_item_coverage:rows}};
+ };
+ const invoke=baseResearcherContinuationInvoke(fn,ids);let next={status:"CONTINUE",progress:initial};let steps=0;
+ while(next.status==="CONTINUE"){assert.ok(++steps<8);next=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(next.progress))});}
+ assert.ok(compared);assert.equal(next.result.research_status,"INSUFFICIENT_EVIDENCE");assert.ok(next.result.evidence_refs.includes(a.evidence_id));assert.ok(!next.result.rejected_source_refs.includes(a.evidence_id));
+});
