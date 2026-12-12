@@ -223,7 +223,18 @@ function validateCandidate(content,packet,{peer=false,personal=false}={}){
   if(roles.some(role=>!ROLE_IDS.has(role)))fail("COMMAND_ROLE_SELECTION_INVALID");
   str(obj.model_selection.policy,"COMMAND_MODEL_SELECTION_INVALID");
   if(explicitGraph)validateWorkGraph(obj.model_selection.work_graph,roles,obj.disposition);
-  if(explicitCatalog){if(!explicitGraph)fail("PERSONAL_WORK_GRAPH_ACCEPTANCE_CATALOG_INVALID");validateAcceptanceCatalog(obj.model_selection.acceptance_catalog,obj.model_selection.work_graph,packet.instruction,obj.disposition);}
+  if(explicitCatalog){
+    if(!explicitGraph)fail("PERSONAL_WORK_GRAPH_ACCEPTANCE_CATALOG_INVALID");
+    let instruction=packet.instruction;
+    // The immutable raw JSON envelope binds the request UUID; its decoded
+    // task, not the catalogue embedded in that envelope, binds requirements.
+    if(["Explicit caller selection; existing verification and independent reviewer; no planner inference","Existing diagnosis and patch continuation; no planner inference"].includes(obj.model_selection.policy)){
+      let raw;try{raw=JSON.parse(instruction);}catch{fail("PERSONAL_WORK_GRAPH_ACCEPTANCE_CATALOG_INVALID");}
+      if(typeof raw?.task!=="string"||!raw.task.trim()||!Array.isArray(raw.paths))fail("PERSONAL_WORK_GRAPH_ACCEPTANCE_CATALOG_INVALID");
+      instruction=raw.task;
+    }
+    validateAcceptanceCatalog(obj.model_selection.acceptance_catalog,obj.model_selection.work_graph,instruction,obj.disposition);
+  }
   if(explicitDelivery){const v=obj.model_selection.delivery_intent;exact(v,["mode","acceptance_id"],"COMMAND_MODEL_SELECTION_INVALID");if(!["CANDIDATE_ONLY","APPLY_REQUIRED"].includes(v.mode)||typeof v.acceptance_id!=="string"||!explicitCatalog||obj.disposition!=="PLAN"||!obj.model_selection.acceptance_catalog.some(c=>c.acceptance_id===v.acceptance_id)||!obj.model_selection.work_graph.some(t=>t.kind==="candidate"&&t.acceptance_ids.includes(v.acceptance_id)))fail("COMMAND_MODEL_SELECTION_INVALID");}
   if(explicitModels){const selections=obj.model_selection.role_models;if(!personal||!Array.isArray(selections))fail("PERSONAL_ROLE_MODEL_SELECTION_INVALID");const seen=new Set();for(const entry of selections){exact(entry,["role","model"],"PERSONAL_ROLE_MODEL_SELECTION_INVALID");if(!roles.includes(entry.role)||seen.has(entry.role)||!PERSONAL_SPECIALIST_MODELS.includes(entry.model))fail("PERSONAL_ROLE_MODEL_SELECTION_INVALID");seen.add(entry.role);}}
   const allowed=new Set(packet.evidence.map(item=>item.evidence_id));

@@ -132,7 +132,7 @@ test("explicit Code Scout delegation reuses the read-only analysis route without
 
 test("explicit Patch Engineer uses the existing candidate, Sandbox and R7 graph without planner or apply",async()=>{
  const {api,workflow,calls,makeApi,authority}=fixture();
- const direct={...input,role:"patch_engineer",request:JSON.stringify({task:"Correct the exported value",paths:["src/index.cjs"]})};
+ const direct={...input,role:"patch_engineer",request:JSON.stringify({task:"Correct the exported value; preserve the caller",paths:["src/index.cjs"],acceptance_catalog:[{acceptance_id:"export",requirement:"Correct the exported value",verification:"Check exported value"},{acceptance_id:"caller",requirement:"preserve the caller",verification:"Run existing caller"}]})};
  let accepted=null,n=0;
  workflow.startAnalysis=async(args,internal)=>{
    n++;assert.equal(args.rawRequest,direct.request);assert.equal(internal.researchRoles,undefined);
@@ -141,7 +141,7 @@ test("explicit Patch Engineer uses the existing candidate, Sandbox and R7 graph 
    const plan=internal.commandPlan.candidate;
    assert.deepEqual(plan.model_selection.roles,["patch_engineer","local_reviewer"]);
    assert.deepEqual(plan.model_selection.work_graph.map(t=>[t.kind,t.role,t.depends_on]),[["candidate","patch_engineer",[]],["verification","tool",["candidate"]],["review","local_reviewer",["verify"]]]);
-   assert.deepEqual(plan.model_selection.work_graph[0].paths,["src/index.cjs"]);
+   assert.deepEqual(plan.model_selection.work_graph[0].paths,["src/index.cjs"]);assert.deepEqual(plan.model_selection.work_graph.map(x=>x.acceptance_ids),[["export","caller"],["export","caller"],["export","caller"]]);assert.equal(plan.model_selection.acceptance_catalog.length,2);
    assert.equal(require("../command-module/work-graph.js").supportsDevelopmentGraph(plan),true);
    assert.match(plan.correction,/never apply/);
    accepted={origin:internal.chatOrigin,run_id:"patch_a",state:"RUNNING"};return accepted;
@@ -236,7 +236,7 @@ for(const capability of ["design","planning"]){
 }
 
  test("explicit Debug repair binds scope and uses diagnosis-to-patch continuation, not diagnosis-only or auto-apply",async()=>{
- const {api,workflow,calls,makeApi}=fixture();const direct={...input,role:"diagnoser",request:JSON.stringify({capability:"debug",task:"Fix the reproduced defect",paths:["src/index.cjs"]})};let accepted=null,n=0;
+ const {api,workflow,calls,makeApi}=fixture();const direct={...input,role:"diagnoser",request:JSON.stringify({capability:"debug",task:"Fix the reproduced defect",paths:["src/index.cjs"],acceptance_catalog:[{acceptance_id:"fix",requirement:"Fix the reproduced defect",verification:"Reproduce and retest"}]})};let accepted=null,n=0;
  workflow.startAnalysis=async(args,internal)=>{n++;assert.equal(args.rawRequest,direct.request);assert.equal(args.failure.message,direct.request);assert.equal(internal.researchRoles,undefined);const plan=internal.commandPlan.candidate;assert.equal(require("../command-module/index.js").admitsDiagnosis(plan),true);assert.deepEqual(require("../command-module/work-graph.js").declaredCandidatePaths(plan),["src/index.cjs"]);assert.equal(internal.commandPlan.graph_execution,undefined);accepted={origin:internal.chatOrigin,run_id:"debug_a",state:"WAITING_APPROVAL",durable:{job_status:"DONE",active_in_process:false},diagnosis_result:{run_id:"debug_a"},chat_execution:{patch_continuation:{mission_complete:false}}};return accepted;};
  workflow.findChatAnalysis=origin=>JSON.stringify(accepted?.origin)===JSON.stringify(origin)?accepted:null;
  await api.start(direct);await new Promise(r=>setImmediate(r));const receipt=await api.lookup(direct);assert.equal(receipt.state,"WAITING_APPROVAL");assert.equal(receipt.complete,false);await makeApi().recoverPending();assert.equal(n,1);assert.equal(calls.length,0);
@@ -280,8 +280,13 @@ test("same UUID exposes idle failed and blocked runs without fabricating a resul
 });
 
 test("candidate-only API delivers exact graph evidence without granting mission completion or apply authority",async()=>{
- const {api,workflow}=fixture(),direct={...input,role:"patch_engineer",request:JSON.stringify({task:"Correct the exported value",paths:["src/index.cjs"]})};let accepted=null;
- workflow.startAnalysis=async(args,internal)=>{accepted={origin:internal.chatOrigin,run_id:"patch_delivery",state:"RESOLVING"};return accepted;};
+ const {api,workflow,authority}=fixture(),direct={...input,role:"patch_engineer",request:JSON.stringify({task:"Correct the exported value",paths:["src/index.cjs"]})};
+ // Historical accepted Run with its original immutable A1 graph, not a new admission.
+ const origin={chat_id:direct.request_id,turn_id:require("node:crypto").createHash("sha256").update(JSON.stringify([direct.repo,direct.request,direct.role])).digest("hex").slice(0,36)};
+ const task=(task_id,kind,role,depends_on)=>({task_id,kind,role,depends_on,paths:["src/index.cjs"],deliverable:task_id,verification:"verify",acceptance_ids:["A1"]});
+ const accepted={origin,run_id:"patch_delivery",state:"RESOLVING",chat_execution:{selected_roles:["patch_engineer","local_reviewer"],admitted_work_graph:[task("candidate","candidate","patch_engineer",[]),task("verify","verification","tool",["candidate"]),task("review","review","local_reviewer",["verify"])]}};
+ authority.bindPersonalDevelopmentRequest({requestId:direct.request_id,repo:direct.repo,rawRequest:direct.request,role:direct.role,claim:true});
+ workflow.startAnalysis=async()=>assert.fail("accepted historical Run must not be readmitted");
  const id="patch_"+"a".repeat(24),hash="a".repeat(64),candidate={candidate_id:id,candidate_hash:hash,files:["src/index.cjs"],patch_applied:false};
  const {registerEvidenceList}=require("../control/evidence-registry.js");
  const [evidence]=registerEvidenceList("LOCAL_RUNTIME",[{kind:"isolated_candidate_change",value:{candidate_id:id,candidate_hash:hash,files:candidate.files,operations:[{type:"create",path:"src/index.cjs",content:"module.exports=1;"}]}}]);
@@ -301,4 +306,16 @@ test("candidate-only API delivers exact graph evidence without granting mission 
    {...graph,graph_results:graph.graph_results.map(x=>x.task_id==="verify"?{...x,result:{...receipt,candidate_hash:"b".repeat(64)}}:x)},
  ]){current=bad;const got=await api.lookup(direct);assert.equal(got.candidate_delivery.status,"CANDIDATE_UNVERIFIED");assert.equal(got.complete,false);assert.equal(got.candidate_delivery.apply_authority,"NONE");assert.equal(got.requested_result_complete,false);assert.equal(got.followup_required,true);}
  current=graph;job="BLOCKED";assert.equal((await api.lookup(direct)).candidate_delivery.status,"CANDIDATE_UNVERIFIED");
+});
+
+
+test("new direct catalog binds decoded original requirements, rejects self-referential catalog and admits no catalog-less Run",async()=>{
+ const {api,workflow}=fixture();let starts=0;
+ const direct={...input,role:"patch_engineer",request:JSON.stringify({task:'日本語で "値" を返す; preserve caller',paths:["src/index.cjs"],acceptance_catalog:[{acceptance_id:"value",requirement:'日本語で "値" を返す',verification:"actual value"},{acceptance_id:"caller",requirement:"preserve caller",verification:"existing caller"}]})};
+ const bad=JSON.parse(direct.request);bad.acceptance_catalog[0].requirement="invented requirement";
+ await assert.rejects(api.start({...direct,request:JSON.stringify(bad)}),{code:"PERSONAL_WORK_GRAPH_ACCEPTANCE_CATALOG_INVALID"});
+ workflow.startAnalysis=async(args,internal)=>{starts++;const p=internal.commandPlan.candidate;assert.equal(args.rawRequest,direct.request);assert.equal(p.model_selection.acceptance_catalog[0].requirement,'日本語で "値" を返す');assert.equal(p.model_selection.work_graph[2].acceptance_ids.length,2);return {run_id:"new",state:"RUNNING"};};
+ await api.start(direct);await new Promise(r=>setImmediate(r));assert.equal(starts,1);
+ const missing={...direct,request_id:"22222222-2222-4222-8222-222222222222",request:JSON.stringify({task:"Multiple independent requirements",paths:["src/index.cjs"]})};
+ await api.start(missing);await new Promise(r=>setImmediate(r));assert.equal((await api.lookup(missing)).error_code,"PERSONAL_DIRECT_ACCEPTANCE_CATALOG_REQUIRED");assert.equal(starts,1);
 });

@@ -4,7 +4,7 @@
 const crypto=require("node:crypto");
 const {runDevelopTurn}=require("./chat/develop-lane.js");
 const {PERSONAL_MODEL_IDS,PERSONAL_PLANNER,PERSONAL_DIRECT_ROLES,ROLE_EXECUTION_PROFILES}=require("./roles.js");
-const {validateCandidate}=require("./command-module/index.js");
+const {validateCandidate,localTaskPacket}=require("./command-module/index.js");
 const {supportsDevelopmentGraph,planningCapability}=require("./command-module/work-graph.js");
 const {qualifyDevelopmentGraphDelivery}=require("./control/completion-gate.js");
 const {parseDirectReviewRequest}=require("./control/sandbox-patch-candidate.js");
@@ -14,25 +14,35 @@ function fail(code){throw Object.assign(Error(code),{code});}
 // Direct candidate generation uses the existing isolated graph. The caller
 // specifies the exact task and repository-relative edit scope within the
 // original request string, so the current immutable UUID binding is sufficient.
+// Historical A1 plans remain readable, but no new admission may use one.
+function directCatalog(plan,raw,catalog){
+  if(!Array.isArray(catalog)||!catalog.length)fail("PERSONAL_DIRECT_ACCEPTANCE_CATALOG_REQUIRED");
+  const acceptance_ids=catalog.map(row=>row?.acceptance_id);
+  const selected=plan.model_selection;
+  const candidate={...plan,model_selection:{...selected,acceptance_catalog:catalog,
+    work_graph:selected.work_graph.map(t=>({...t,acceptance_ids:[...acceptance_ids]}))}};
+  validateCandidate(JSON.stringify(candidate),{evidence:[],instruction:raw},{personal:true});
+  return candidate;
+}
 function directPatchPlan(raw){
   let input;try{input=JSON.parse(raw);}catch{fail("PERSONAL_PATCH_SCOPE_REQUIRED");}
-  if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).sort().join("|")!=="paths|task"||typeof input.task!=="string"||!input.task.trim()||!Array.isArray(input.paths)||!input.paths.length)fail("PERSONAL_PATCH_SCOPE_REQUIRED");
+  if(!input||typeof input!=="object"||Array.isArray(input)||!["paths|task","acceptance_catalog|paths|task"].includes(Object.keys(input).sort().join("|"))||typeof input.task!=="string"||!input.task.trim()||!Array.isArray(input.paths)||!input.paths.length)fail("PERSONAL_PATCH_SCOPE_REQUIRED");
   const task=(task_id,kind,role,depends_on,deliverable,verification)=>({task_id,kind,role,depends_on,paths:input.paths,deliverable,verification,acceptance_ids:["A1"]});
   const candidate={disposition:"PLAN",expected_decision:"Explicit caller-selected isolated candidate, deterministic tests and independent review",action_plan:["Generate scoped candidate","Run existing isolated checks","Review actual candidate and test evidence independently"],model_selection:{roles:["patch_engineer","local_reviewer"],policy:"Explicit caller selection; existing verification and independent reviewer; no planner inference",work_graph:[
     task("candidate","candidate","patch_engineer",[],input.task,"Original requirement and selected paths"),
     task("verify","verification","tool",["candidate"],"Execute existing configured checks on the candidate in Sandbox","Actual exit status and test receipts"),
     task("review","review","local_reviewer",["verify"],"Independently review candidate and executed checks against original requirement","Evidence-backed verdict")
   ]},tool_selection:"Existing candidate service and isolated Sandbox",correction:"Candidate only; never apply",verification:"Actual configured checks and independent Local Reviewer",completion_criteria:input.task,evidence_refs:[],unknowns:[]};
-  validateCandidate(JSON.stringify(candidate),{evidence:[]},{personal:true});
+  validateCandidate(JSON.stringify(candidate),{evidence:[],instruction:raw},{personal:true});
   if(!supportsDevelopmentGraph(candidate))fail("PERSONAL_PATCH_SCOPE_REQUIRED");
-  return candidate;
+  return Object.hasOwn(input,"acceptance_catalog")?directCatalog(candidate,raw,input.acceptance_catalog):candidate;
 }
 // Explicit repair is distinct from diagnosis-only. Reuse the admitted diagnosis
 // workflow and its existing candidate continuation; paths grant no apply authority.
 function directDebugPlan(raw){
   let input;try{input=JSON.parse(raw);}catch{return null;}
   if(input?.capability!=="debug")return null;
-  if(Object.keys(input).sort().join("|")!=="capability|paths|task"||typeof input.task!=="string"||!input.task.trim()||!Array.isArray(input.paths)||!input.paths.length)fail("PERSONAL_PATCH_SCOPE_REQUIRED");
+  if(!["capability|paths|task","acceptance_catalog|capability|paths|task"].includes(Object.keys(input).sort().join("|"))||typeof input.task!=="string"||!input.task.trim()||!Array.isArray(input.paths)||!input.paths.length)fail("PERSONAL_PATCH_SCOPE_REQUIRED");
   const task=(task_id,kind,role,depends_on,deliverable,verification)=>({task_id,kind,role,depends_on,paths:input.paths,deliverable,verification,acceptance_ids:["A1"]});
   const candidate={disposition:"PLAN",expected_decision:"Reproduce, diagnose and repair the reported defect",action_plan:["Reproduce and inspect source","Evaluate cause and counter-evidence","Generate scoped correction","Run existing candidate checks","Independently review candidate and evidence; await existing apply approval"],model_selection:{roles:["code_scout","diagnoser","local_reviewer","patch_engineer"],policy:"Existing diagnosis and patch continuation; no planner inference",work_graph:[
     task("research","research","code_scout",[],"Reproduction and exact source evidence","Actual observations"),
@@ -41,8 +51,8 @@ function directDebugPlan(raw){
     task("verify","verification","tool",["candidate"],"Existing Sandbox checks","Actual check receipts"),
     task("review","review","local_reviewer",["verify"],"Independent review of correction","Evidence-backed verdict")
   ]},tool_selection:"Existing reproduction, source, Sandbox and patch continuation",correction:"Isolated candidate only until existing approval",verification:"Reproduction, cause, executed checks and independent review",completion_criteria:input.task,evidence_refs:[],unknowns:[]};
-  validateCandidate(JSON.stringify(candidate),{evidence:[]},{personal:true});
-  return candidate;
+  validateCandidate(JSON.stringify(candidate),{evidence:[],instruction:raw},{personal:true});
+  return Object.hasOwn(input,"acceptance_catalog")?directCatalog(candidate,raw,input.acceptance_catalog):candidate;
 }
 function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,develop=runDevelopTurn}={}){
   if(aiCore?.active_role_profile!=="PERSONAL_DEVELOPMENT")return null;
@@ -63,13 +73,28 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     const origin={chat_id:input.request_id,turn_id:hash(role?[repo,request,role]:[repo,request]).slice(0,36)};
     return {repo,request,rawRequest:input.request,role,patchPlan,debugPlan,reviewRequest,origin,id:input.request_id,key:hash(origin)};
   }
+  // Extract only when no explicit catalogue was supplied. Reuse the current
+  // command module; its proposed role/graph/path choices do not replace the
+  // caller-selected direct lane. Failure is a concrete admission insufficiency.
+  async function admitDirectPlan(task,plan){
+    if(Array.isArray(plan.model_selection.acceptance_catalog))return plan;
+    if(typeof workflow.evaluateCommandModule!=="function")fail("PERSONAL_DIRECT_ACCEPTANCE_CATALOG_REQUIRED");
+    const original=JSON.parse(task.rawRequest).task;
+    const packet=localTaskPacket({case_id:"chat_dev_"+hash(task.origin).slice(0,16),instruction:original,
+      context:"Extract all distinct mandatory requirements verbatim with concrete verification conditions into the existing acceptance_catalog. The caller already selected the direct "+task.role+" lane and exact paths; do not expand scope. Only the catalog is consumed from the proposed plan. Do not omit constraints or claim evidence or execution.",evidence:[],data_class:"LOCAL_ONLY"});
+    const result=await workflow.evaluateCommandModule({packet,mode:"QWEN_ONLY",maxTokensByModel:{[PERSONAL_PLANNER]:Number.isSafeInteger(aiCore.local_thinking_max_tokens)&&aiCore.local_thinking_max_tokens>0?aiCore.local_thinking_max_tokens:1024},deadlineAt:Date.now()+600000});
+    const chosen=result?.selected_candidate;
+    if(chosen?.disposition!=="PLAN"||chosen.unknowns?.length!==0||!Array.isArray(chosen.model_selection?.acceptance_catalog))fail("PERSONAL_DIRECT_ACCEPTANCE_CATALOG_REQUIRED");
+    validateCandidate(JSON.stringify(chosen),packet,{personal:true});
+    return directCatalog(plan,task.rawRequest,chosen.model_selection.acceptance_catalog);
+  }
   function bind(task,claim=false){return authority.bindPersonalDevelopmentRequest({requestId:task.id,repo:task.repo,rawRequest:task.rawRequest,role:task.role,claim});}
   // The admitted immutable graph, not a task-count heuristic or a model's
   // self-report, determines which candidate, checks and reviews belong together.
   // A delivered candidate never grants apply authority or mission completion.
   function candidateDelivery(task,graph,settled,execution){
     const admitted=execution?.admitted_work_graph;
-    const plan=admitted===undefined?task.patchPlan:{disposition:"PLAN",unknowns:[],model_selection:{roles:execution.selected_roles,work_graph:admitted,...(Array.isArray(execution.admitted_acceptance_catalog)?{acceptance_catalog:execution.admitted_acceptance_catalog}:{})}};
+    const plan=admitted===undefined?null:{disposition:"PLAN",unknowns:[],model_selection:{roles:execution.selected_roles,work_graph:admitted,...(Array.isArray(execution.admitted_acceptance_catalog)?{acceptance_catalog:execution.admitted_acceptance_catalog}:{})}};
     return qualifyDevelopmentGraphDelivery({plan,graph,settled,directPaths:task.patchPlan?.model_selection.work_graph[0].paths??null,strictPlanning:true});
   }
   function receipt(task,found){
@@ -118,8 +143,8 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     planning:{responsibility:"planning",route:"planner",request:{capability:"planning",task:"string"},deliverable:"work, dependencies, acceptance and verification plan"},
     internal_research:{responsibility:"research",role:"code_scout"},
     external_research:{responsibility:"research",role:"researcher"},
-    code_generation:{responsibility:"development",role:"patch_engineer"},
-    debug:{responsibility:"development",role:"diagnoser",supporting_roles:["causal_scout","code_scout","patch_engineer"],diagnosis_only:"plain task",repair_request:{capability:"debug",task:"string",paths:"repository-relative edit scope"},apply:"existing_approval_required"},
+    code_generation:{responsibility:"development",role:"patch_engineer",request:{task:"string",paths:"repository-relative edit scope",acceptance_catalog:"optional existing acceptance catalog; required before admission"}},
+    debug:{responsibility:"development",role:"diagnoser",supporting_roles:["causal_scout","code_scout","patch_engineer"],diagnosis_only:"plain task",repair_request:{capability:"debug",task:"string",paths:"repository-relative edit scope",acceptance_catalog:"optional existing acceptance catalog; required before admission"},apply:"existing_approval_required"},
     independent_review:{responsibility:"review",role:"local_reviewer"}
   },combined_route:"existing planner and work graph; necessary dependencies only",direct_review_request:{plain_text:true,structured:{task:"string",paths:"optional repository-relative paths",candidate_id:"optional existing candidate ID",candidate_hash:"required with candidate_id",review_mode:"optional TEST_REQUIRED (default) or SOURCE_ONLY"},candidate_effect:"isolated verification only"},external_teacher:false,continuation:"existing_run_authority",patch_apply:"existing_approval_required"};}
   async function lookup(input){
@@ -144,14 +169,17 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
         if(found){remember(task.key,receipt(task,found));return;}
         const expectedRepositorySnapshotId=authority.assertPersonalDevelopmentRevision(binding);
         if(task.patchPlan){
-          const accepted=await workflow.startAnalysis({repo:task.repo,rawRequest:task.rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},{chatOrigin:task.origin,commandMode:"QWEN_ONLY",commandPlan:{case_id:"chat_dev_"+hash(task.origin).slice(0,16),planning_deadline_at:null,candidate:task.patchPlan,graph_execution:"DEVELOPMENT_V1"},expectedRepositorySnapshotId});
+          const candidate=await admitDirectPlan(task,task.patchPlan);
+          authority.assertPersonalDevelopmentRevision(binding);
+          const accepted=await workflow.startAnalysis({repo:task.repo,rawRequest:task.rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},{chatOrigin:task.origin,commandMode:"QWEN_ONLY",commandPlan:{case_id:"chat_dev_"+hash(task.origin).slice(0,16),planning_deadline_at:null,candidate,graph_execution:"DEVELOPMENT_V1"},expectedRepositorySnapshotId});
           remember(task.key,{schema:"debugai.personal-development/v1",request_id:task.id,state:accepted.state,run_id:accepted.run_id,execution_profile:"PERSONAL_DEVELOPMENT",complete:false});
           return;
         }
         if(task.role==="diagnoser"){
           // The existing diagnosis lane owns real reproduction, source
           // investigation and independent R7 review. No patch role or apply.
-          const candidate=task.debugPlan??{disposition:"PLAN",expected_decision:"Reproduce the reported failure and identify the supported cause",action_plan:["Run existing configured reproduction checks","Inspect source facts","Evaluate causal hypotheses and counter-evidence","Independently review the diagnosis"],model_selection:{roles:["code_scout","diagnoser","local_reviewer"],policy:"Explicit caller-selected diagnosis with existing dependencies; no planner inference"},tool_selection:"Existing Sandbox, source tools and diagnosis evidence tools",correction:"Explain a supported correction direction without generating or applying a patch",verification:"Actual reproduction evidence, falsification and independent review",completion_criteria:"Evidence-backed diagnosis or explicit insufficiency; original source unchanged",evidence_refs:[],unknowns:[]};
+          const candidate=task.debugPlan?await admitDirectPlan(task,task.debugPlan):{disposition:"PLAN",expected_decision:"Reproduce the reported failure and identify the supported cause",action_plan:["Run existing configured reproduction checks","Inspect source facts","Evaluate causal hypotheses and counter-evidence","Independently review the diagnosis"],model_selection:{roles:["code_scout","diagnoser","local_reviewer"],policy:"Explicit caller-selected diagnosis with existing dependencies; no planner inference"},tool_selection:"Existing Sandbox, source tools and diagnosis evidence tools",correction:"Explain a supported correction direction without generating or applying a patch",verification:"Actual reproduction evidence, falsification and independent review",completion_criteria:"Evidence-backed diagnosis or explicit insufficiency; original source unchanged",evidence_refs:[],unknowns:[]};
+          authority.assertPersonalDevelopmentRevision(binding);
           const accepted=await workflow.startAnalysis({repo:task.repo,rawRequest:task.rawRequest,failure:{message:task.rawRequest},executionProfile:"PERSONAL_DEVELOPMENT"},{chatOrigin:task.origin,commandMode:"QWEN_ONLY",commandPlan:{case_id:"chat_dev_"+hash(task.origin).slice(0,16),planning_deadline_at:null,candidate},expectedRepositorySnapshotId});
           remember(task.key,{schema:"debugai.personal-development/v1",request_id:task.id,state:accepted.state,run_id:accepted.run_id,execution_profile:"PERSONAL_DEVELOPMENT",complete:false});
           return;
