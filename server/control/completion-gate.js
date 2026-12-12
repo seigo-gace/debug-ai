@@ -44,7 +44,9 @@ function buildCompletionGateInput({
   analysisEvidenceRecord=null,
   graphEvidenceRecord=null,
   graphFinalReviewRequired=false,
-  graphFinalReviewEvidenceIds=null
+  graphFinalReviewEvidenceIds=null,
+  directAcceptanceReviewRequired=false,
+  directAcceptanceReview=null
 }={}){
   const candidate=patchResult?.candidate||null,receipt=patchResult?.applied?.receipt||null;
   const candidateIdentityValid=Boolean(candidate&&nonEmptyString(candidateId)&&nonEmptyString(candidateHash)&&candidate.id===candidateId&&candidate.candidate_hash===candidateHash);
@@ -61,6 +63,7 @@ function buildCompletionGateInput({
   const graphFinalReviewBound=!graphFinalReviewRequired||Boolean(graphEvidenceBound&&Array.isArray(graphFinalReviewEvidenceIds)&&graphFinalReviewEvidenceIds.length>0&&localReview?.decision==="DONE"&&Array.isArray(localReview.claims)&&localReview.claims.every(c=>c.type!=="UNKNOWN")&&graphFinalReviewEvidenceIds.every(id=>reviewedIds.has(id)));
   const mandatoryUnknowns=[];
   if(graphFinalReviewRequired&&!graphFinalReviewBound)mandatoryUnknowns.push("graph_final_review_coverage");
+  if(directAcceptanceReviewRequired&&directAcceptanceReview?.complete!==true)mandatoryUnknowns.push("direct_acceptance_review_coverage");
   if(!revisionKnown)mandatoryUnknowns.push("repository_revision");
   if(!evidenceGapKnown)mandatoryUnknowns.push("analysis_evidence_gap");
   return Object.freeze({

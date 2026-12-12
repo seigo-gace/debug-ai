@@ -3810,10 +3810,20 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const graphFinal=Boolean(graphIntent?.graph_result_digest);
     const graphFinalBound=graphFinal&&graphEvidenceRecord&&typeof contract?.input?.verbatim_request==="string"&&out.candidate.id===candidateId&&out.candidate.candidate_hash===candidateHash&&receipt?.candidate_id===candidateId&&receipt?.candidate_hash===candidateHash;
     const graphFinalRecords=graphFinalBound?[{kind:"applied_original_requirement",value:{raw_request:contract.input.verbatim_request,contract,graph_result_digest:graphIntent.graph_result_digest}},{kind:"applied_candidate_identity",value:{candidate_id:candidateId,candidate_hash:candidateHash,operations:out.candidate.operations,transaction_id:receipt.transaction_id,repository_revision:postApplyRepositoryRevision}}]:[];
-    const verificationRecords=registerEvidenceList("LOCAL_RUNTIME",[...(out.checks||[]),{kind:"invariants",value:out.invariants},{kind:"gates",value:out.gates},...graphFinalRecords]),verificationIds=evidenceIds(verificationRecords),executedTests=(out.checks||[]).filter(check=>check?.executed===true);
+    // The legacy explicit repair lane is not a development graph. Bind its
+    // newly admitted catalog to the same immutable request, applied candidate
+    // and receipt; historical A1 and diagnosis-only runs keep their contract.
+    const directInputRef=!graphFinal&&graphIntent?authority.loadDurable(runId).manifest.workflow_input_refs?.analysis_input:null;
+    const directInput=directInputRef?loadDurableAnalysisInput({authority,recordPath:directInputRef}):null;
+    const directSelection=directInput?.payload.command_plan?.candidate?.model_selection;
+    const directRequirements=directInput?.payload.execution_profile==="PERSONAL_DEVELOPMENT"&&directSelection?.policy==="Existing diagnosis and patch continuation; no planner inference"&&Array.isArray(directSelection.acceptance_catalog)?directSelection.acceptance_catalog:null;
+    const directBound=directRequirements!==null&&directInput.record.run_id===runId&&contract?.input?.verbatim_request===directInput.payload.raw_request&&out.candidate.id===candidateId&&out.candidate.candidate_hash===candidateHash&&receipt?.candidate_id===candidateId&&receipt?.candidate_hash===candidateHash;
+    const directRecords=directBound?[{kind:"applied_original_requirement",value:{raw_request:directInput.payload.raw_request,acceptance_catalog:directRequirements,input_digest:directInput.record.payload_digest}},{kind:"applied_candidate_identity",value:{candidate_id:candidateId,candidate_hash:candidateHash,operations:out.candidate.operations,transaction_id:receipt.transaction_id,repository_revision:postApplyRepositoryRevision}}]:[];
+    const verificationRecords=registerEvidenceList("LOCAL_RUNTIME",[...(out.checks||[]),{kind:"invariants",value:out.invariants},{kind:"gates",value:out.gates},...graphFinalRecords,...directRecords]),verificationIds=evidenceIds(verificationRecords),executedTests=(out.checks||[]).filter(check=>check?.executed===true);
+    const directAnchors=directBound?verificationRecords.filter(r=>["applied_original_requirement","applied_candidate_identity"].includes(r.payload.kind)).map(r=>r.evidence_id):[];
     const reviewPacket=makeReviewPacket({candidateRef:candidateId,applyReceiptRef:String(receipt?.transaction_id||receipt?.candidate_id||""),repositoryRevision:postApplyRepositoryRevision,changedPaths:out?.candidate?.files||[],diff:out?.candidate?.diff||"",prePostHashes:reviewPacketHashes(out?.candidate,receipt),executedTests,testResults:out.checks||[],invariants:reviewPacketInvariants(out),evidenceRefs:verificationIds});
     runtimeEvidence?.write(runId,"review_packet",reviewPacket);
-    const reviewInput={review_packet:reviewPacket,verification_evidence:evidencePromptView(verificationRecords),...(graphFinal?{review_instruction:"Independently compare the original request to the exact applied candidate and the post-apply repository/test receipts. Cite every registered requirement, application, check, invariant and gate record in concrete FACT or INFERENCE findings. Do not infer untested behavior from passing tests. Return PASS and DONE only if the original request is satisfied with no mandatory unknown; otherwise report the unmet requirement or missing evidence."}:{})};
+    const reviewInput={review_packet:reviewPacket,verification_evidence:evidencePromptView(verificationRecords),...(directRequirements!==null?{assigned_acceptance_requirements:directRequirements,acceptance_anchor_ids:directAnchors}:{}),...(graphFinal||directRequirements!==null?{review_instruction:"Independently compare the original request to the exact applied candidate and the post-apply repository/test receipts. Cite every registered requirement, application, check, invariant and gate record in concrete FACT or INFERENCE findings. Do not infer untested behavior from passing tests. Return PASS and DONE only if the original request is satisfied with no mandatory unknown; otherwise report the unmet requirement or missing evidence."+(directRequirements!==null?" For each assigned acceptance_id return a concrete ACCEPTANCE <exact acceptance_id>: FACT or INFERENCE claim citing both registered acceptance_anchor_ids and the relevant actual check or source. Do not claim a requirement is fulfilled if evidence is unavailable.": "")}:{})};
     let local_review;
     if(horizontalFinal){
       const stage=await continueRoleTask({runId,role:"local_reviewer",workItemId:`final.review.${candidateId}`,
@@ -3821,16 +3831,17 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         task:JSON.stringify(reviewInput),structuredTask:true,baseEvidenceIds:verificationIds,evidenceRecords:verificationRecords,maxStepsPerCall:1,maxTotalSteps:12});
       local_review=assertHorizontalStageComplete("local_reviewer",stage);
     }else{
-      const lr=await callReadOnlyRole("local_reviewer",{system:"Local Reviewer. Review the local Review Packet from fresh context. JSON only."+(graphFinal?" "+reviewInput.review_instruction:""),user:JSON.stringify(reviewInput)},makeReadOnlyToolRuntime(targetRepo,runId),{baseEvidenceIds:verificationIds,strictEvidenceRefs:true,runId});
+      const lr=await callReadOnlyRole("local_reviewer",{system:"Local Reviewer. Review the local Review Packet from fresh context. JSON only."+(graphFinal||directRequirements!==null?" "+reviewInput.review_instruction:""),user:JSON.stringify(reviewInput)},makeReadOnlyToolRuntime(targetRepo,runId),{baseEvidenceIds:verificationIds,strictEvidenceRefs:true,runId});
       local_review=roleOutput(lr,"local_reviewer");
     }
     const publicReviewSummary=publicReviewPacketSummary(reviewPacket,{localVerdict:local_review.verdict||"UNKNOWN"});
-    const finalReview=await reviewWithLocalFallback("final",{privacy:{privacy_class:"PUBLIC",sanitized:true,opaque_evidence:true},summary:publicReviewSummary},async()=>local_review,{localOnly:graphFinal});
+    const finalReview=await reviewWithLocalFallback("final",{privacy:{privacy_class:"PUBLIC",sanitized:true,opaque_evidence:true},summary:publicReviewSummary},async()=>local_review,{localOnly:graphFinal||directRequirements!==null});
     const final=finalReview.external,localFinal=finalReview.local;
     runtimeEvidence?.write(runId,"final_review_route",finalReview);
     const currentRepositoryRevision=targetRepo?snapshotRepo(targetRepo):null;
     const analysisEvidenceRecord=runtimeEvidence?.list?.(runId,{types:["analysis"],limit:1})?.[0]||null;
-    const completion_gate=evaluateCompletionGate(buildCompletionGateInput({runId,runState:run?.state||"RETESTING",candidateId,candidateHash,decision,patchResult:out,postApplyRepositoryRevision,currentRepositoryRevision,localReview:local_review,externalFinal:final,localFinalFallback:localFinal,analysisEvidenceRecord,graphEvidenceRecord,graphFinalReviewRequired:graphFinal,graphFinalReviewEvidenceIds:graphFinalBound?verificationIds:null}));
+    const directAcceptance=directRequirements!==null?evaluateAcceptanceReview({requirements:directRequirements,review:local_review,anchorIds:directAnchors,availableEvidenceIds:verificationIds}):null;
+    const completion_gate=evaluateCompletionGate(buildCompletionGateInput({runId,runState:run?.state||"RETESTING",candidateId,candidateHash,decision,patchResult:out,postApplyRepositoryRevision,currentRepositoryRevision,localReview:local_review,externalFinal:final,localFinalFallback:localFinal,analysisEvidenceRecord,graphEvidenceRecord,graphFinalReviewRequired:graphFinal,graphFinalReviewEvidenceIds:graphFinalBound?verificationIds:null,directAcceptanceReviewRequired:directRequirements!==null,directAcceptanceReview:directAcceptance}));
     runtimeEvidence?.write(runId,"completion_gate",completion_gate);
     const finalPass=String((final||localFinal)?.json?.verdict||"").toUpperCase()==="PASS",complete=completion_gate.complete;
     if(!durableFinal){
@@ -3839,7 +3850,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     }
     const state=complete?"COMPLETE":finalPass?"BLOCKED_COMPLETION_GATE":"AWAITING_EXTERNAL_FINAL_REVIEW";
     await logRuntime({run_id:runId,severity:complete?"info":"warn",kind:"final_review",state,local_verdict:local_review.verdict||"UNKNOWN",external_verdict:final?.json?.verdict||"UNAVAILABLE",review_provider:localFinal?.provider||final?.provider||null,unavailable_code:localFinal?.unavailable_code||null,completion_gate});
-    const result={run_id:runId,state,...out,local_review,review_packet:{schema:reviewPacket.schema,packet_digest:reviewPacket.packet_digest},external_final_review:final,local_final_review:localFinal,completion_gate,post_apply_repository_revision:postApplyRepositoryRevision,current_repository_revision:currentRepositoryRevision};
+    const result={run_id:runId,state,...out,local_review,review_packet:{schema:reviewPacket.schema,packet_digest:reviewPacket.packet_digest},external_final_review:final,local_final_review:localFinal,completion_gate,...(directAcceptance?{acceptance_review:directAcceptance}:{}),post_apply_repository_revision:postApplyRepositoryRevision,current_repository_revision:currentRepositoryRevision};
     if(durableFinal){
       const saved=await saveStage(runId,"approved_review_result",result,WorkflowStepId.FINAL_ANALYSIS,{stepPhase:StepPhase.DONE});
       return settleDurableFinal({runId,candidateId,candidateHash,result:saved.payload});
