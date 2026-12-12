@@ -134,6 +134,9 @@ async function executeWorkGraph({graph,load,save,dispatch,bindingFor,concurrency
         // effect. Keep the exact old receipt pending, but do not stop
         // independent work. Unclassified integrity/write failures stay fatal.
         if(error?.outcome_unknown===true)return;
+        if(error?.settled_recovery_failure===true&&error?.code==="GRAPH_PLANNING_DELIVERABLE_UNAVAILABLE"){
+          await persist(task,{status:"FAILED",binding:old.binding,code:taskFailureCode(error)});return;
+        }
         throw error;
       }
       if(observation!==null&&observation!==undefined)

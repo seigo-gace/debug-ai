@@ -397,3 +397,33 @@ test("section-scoped revision preserves unassigned sections, authentic refs and 
   await assert.rejects(cmd.evaluate({...args,planningRevision:bad}),/PERSONAL_PLANNING_REVISION_SCOPE_INVALID/);
  }
 });
+
+
+test("scoped planning repair resolves only evidence-bound unknowns and resumes successful receipts",async()=>{
+ const {localTaskPacket,PLANNING_DELIVERABLE_FIELDS}=require("../command-module/index.js");
+ const {contentHash}=require("../../orchestrator/durable-contracts.js");
+ const fields=PLANNING_DELIVERABLE_FIELDS.design,[a,b]=fields;
+ const evidence=[{evidence_id:"source_a",observation:"Actual interface accepts a bounded integer."},{evidence_id:"source_b",observation:"Verification requires boundary checks."}];
+ const packet=localTaskPacket({case_id:"scoped_resume",instruction:JSON.stringify({capability:"design",task:"Design the requested interface, do not implement"}),context:"Original context",evidence,data_class:"LOCAL_ONLY"});
+ const prior={disposition:"NEEDS_EVIDENCE",capability:"design",sections:Object.fromEntries(fields.map(k=>[k,"Prior "+k])),evidence_refs:["source_a"],unknowns:["Input bounds unknown","Deployment permission unknown"]};
+ const ca={statement:"SECTION "+a+": Input bounds unknown",evidence_refs:["source_a"]},cb={statement:"SECTION "+b+": Missing verification",evidence_refs:["source_b"]};
+ const feedback={prior_deliverable:{candidate:prior},independent_reviews:[{verdict:"FAIL",claims:[ca,cb]}]};
+ const calls=[],stored=new Map();let second=0;
+ const observe=async(binding,execute)=>{if(stored.has(binding))return structuredClone(stored.get(binding));const receipt=await execute();stored.set(binding,structuredClone(receipt));return receipt;};
+ const ai={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async(_,p)=>{
+   const key=p.planningRevisionSections[0];calls.push(key);
+   const output={disposition:"PLAN",capability:"design",sections:{[key]:"Corrected "+key},evidence_refs:[key===a?"source_a":"source_b"],unknowns:[]};
+   if(key===a)output.resolved_unknowns=[{unknown:prior.unknowns[0],section:a,claim_digest:contentHash(ca),evidence_ref:"source_a",quote:"accepts a bounded integer",reason:"Actual contract establishes the input bound"}];
+   if(key===b&&second++===0)output.sections[b]=prior.sections[b];
+   return {content:JSON.stringify(output)};
+ }};
+ const cmd=createCommandModule({aiCore:ai}),args={packet,mode:"QWEN_ONLY",planningDeliverable:true,planningRevision:feedback,observeRevisionScope:observe,deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024}};
+ const first=await cmd.evaluate(args);assert.equal(first.state,"BLOCKED");assert.equal(first.revision_retry_pending,true);assert.deepEqual(first.unresolved_revision_sections,[b]);assert.deepEqual(calls,[a,b]);assert.equal(stored.size,2);
+ const resumed=await cmd.evaluate({...args,resumeRevision:true});assert.equal(resumed.state,"CANDIDATE_ONLY");assert.deepEqual(calls,[a,b,b]);assert.equal(stored.size,3);
+ assert.deepEqual(resumed.selected_candidate.unknowns,[prior.unknowns[1]]);
+ assert.equal(resumed.selected_candidate.disposition,"NEEDS_EVIDENCE");
+ assert.equal(resumed.selected_candidate.sections[a],"Corrected "+a);assert.equal(resumed.selected_candidate.sections[b],"Corrected "+b);
+ assert.equal(resumed.revision_resolutions[0].unknown,prior.unknowns[0]);assert.equal(resumed.quality_status,"NOT_VERIFIED");
+ const forged=[...stored.values()].find(r=>r.output?.sections[a]);forged.calls[0].revision_resolutions[0].quote="Not admitted";
+ await assert.rejects(cmd.evaluate({...args,resumeRevision:true}),/PERSONAL_PLANNING_REVISION_RECEIPT_MISMATCH/);
+});
