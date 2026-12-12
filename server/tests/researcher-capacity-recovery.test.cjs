@@ -1056,3 +1056,25 @@ test("scoped consistency repairs one settled local validation failure without re
   assert.equal(sections,3);assert.equal(repairs,1);
  }
 });
+
+test("settled scoped comparison recovery authenticates the saved observation and exact historical prompt without model replay",()=>{
+ const {assertSettledComparisonResume,bindSettledComparisonObservation}=require("../../scripts/review-saved-r4.cjs");
+ const crypto=require("node:crypto");
+ const info={head:"b".repeat(40),model:"qwen38",original_input_digest:"a".repeat(64)};
+ const base={binding:"binding",completed:[],pending:[],initial:null};
+ const originalProgress={remaining_work:"Compare",research_recovery:{section_assembly:{sections:[{item_id:"req-0"}],consistency:base}}};
+ const saved={status:"CONTINUE",calls:0,progress:structuredClone(originalProgress)};
+ saved.progress.remaining_work="Narrow";
+ saved.progress.research_recovery.section_assembly.consistency.scope={binding:"c".repeat(64),group:0,part:0,window:0,receipts:[]};
+ const scope={item_id:"req-0",group:0,part:0,window:0};
+ const old={consistency_scope:scope,step_policy:"Before Do not regenerate sections. After"};
+ const user_sha256=crypto.createHash("sha256").update(JSON.stringify(old)).digest("hex");
+ const row={call:1,phase:"SECTION_CONSISTENCY",attempt_kind:"NORMAL",model:"qwen38",duration_ms:10,user_sha256,content:JSON.stringify({status:"COMPLETE",result:{requirement_item_coverage:[{item_id:"req-0"},{item_id:"req-0"}]}})};
+ const input={info,originalProgress,failedInput:{...info,head:"d".repeat(40)},saved,failure:{code:"RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID"},previousCalls:[row]};
+ const recovered=assertSettledComparisonResume(input);
+ assert.deepEqual(recovered.progress,saved.progress);
+ const current={consistency_scope:scope,completed_pair_comparisons:[],step_policy:"Before Do not regenerate sections or completed pair rationales; completed_pair_comparisons are authenticated prior comparison receipts retained in full by the runtime. Compare the current supplied pair; do not infer missing evidence or erase any earlier contradiction, rejection or unknown. After"};
+ assert.deepEqual(bindSettledComparisonObservation(JSON.stringify(current),recovered.observation),JSON.parse(row.content));
+ assert.throws(()=>bindSettledComparisonObservation(JSON.stringify({...current,step_policy:current.step_policy+" Different"}),row));
+ for(const change of [x=>x.failure.code="TRANSPORT_FAILED",x=>x.saved.calls=1,x=>x.previousCalls.push(row),x=>x.saved.progress.research_recovery.section_assembly.sections.push({item_id:"req-1"}),x=>x.failedInput.original_input_digest="wrong"]){const bad=structuredClone(input);change(bad);assert.throws(()=>assertSettledComparisonResume(bad));}
+});

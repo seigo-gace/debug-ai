@@ -108,6 +108,45 @@ function assertFirstComparisonResume({info,originalProgress,failedInput,failedSa
  assert.deepEqual(copy,originalProgress);
  return structuredClone(failedSaved.progress);
 }
+// Recover the single settled local comparison rejection. No provider
+// request is replayed: the original response is revalidated by current code.
+function assertSettledComparisonResume({info,originalProgress,failedInput,saved,failure,previousCalls}){
+ const {head:oldHead,...oldBinding}=failedInput,{head:newHead,...newBinding}=info;
+ assert.match(oldHead,/^[a-f0-9]{40}$/);assert.deepEqual(oldBinding,newBinding);
+ assert.equal(failure.code,"RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
+ assert.equal(saved.status,"CONTINUE");assert.equal(saved.calls,0);
+ assert.equal(previousCalls.length,1);
+ const row=previousCalls[0];
+ assert.equal(row.call,1);assert.equal(row.model,info.model);assert.equal(row.phase,"SECTION_CONSISTENCY");assert.equal(row.attempt_kind,"NORMAL");
+ assert.match(row.user_sha256,/^[a-f0-9]{64}$/);assert.ok(Number.isSafeInteger(row.duration_ms)&&row.duration_ms>=0);
+ const response=JSON.parse(row.content);
+ assert.equal(response.status,"COMPLETE");
+ const copy=structuredClone(saved.progress),consistency=copy.research_recovery.section_assembly.consistency;
+ assert.ok(consistency?.scope);assert.equal(consistency.scope.group,0);assert.equal(consistency.scope.part,0);assert.equal(consistency.scope.window,0);
+ assert.deepEqual(consistency.scope.receipts,[]);assert.deepEqual(consistency.completed,[]);assert.deepEqual(consistency.pending,[]);
+ assert.match(consistency.scope.binding,/^[a-f0-9]{64}$/);
+ delete consistency.scope;copy.remaining_work=originalProgress.remaining_work;
+ assert.deepEqual(copy,originalProgress);
+ return {progress:structuredClone(saved.progress),observation:row};
+}
+function bindSettledComparisonObservation(user,row){
+ const data=JSON.parse(user),scope=data.consistency_scope;
+ assert.ok(scope&&scope.group===0&&scope.part===0&&scope.window===0);
+ assert.ok(!data.section_consistency_validation_feedback);
+ const digest=v=>crypto.createHash("sha256").update(v).digest("hex");
+ if(digest(user)!==row.user_sha256){
+  // The intervening revision added prior-pair receipts and clarified the
+  // same comparison policy. Only an empty receipt set is compatible. The
+  // exact historical packet digest must be reconstructed, not guessed.
+  assert.deepEqual(data.completed_pair_comparisons,[]);
+  delete data.completed_pair_comparisons;
+  const added="Do not regenerate sections or completed pair rationales; completed_pair_comparisons are authenticated prior comparison receipts retained in full by the runtime. Compare the current supplied pair; do not infer missing evidence or erase any earlier contradiction, rejection or unknown.";
+  assert.ok(typeof data.step_policy==="string"&&data.step_policy.includes(added));
+  data.step_policy=data.step_policy.replace(added,"Do not regenerate sections.");
+  assert.equal(digest(JSON.stringify(data)),row.user_sha256,"SETTLED_COMPARISON_PROMPT_BINDING_MISMATCH");
+ }
+ return JSON.parse(row.content);
+}
 async function main(){
  const [old,out,head,previousReport,previousReportSha,previousProgress,previousProgressSha]=process.argv.slice(2),runId="run_mxgfbuxu_f543e5d844";
  assert.ok(/^[a-f0-9]{40}$/.test(head));
@@ -210,12 +249,37 @@ async function main(){
   progress=assertFirstComparisonResume({info,originalProgress:progress,failedInput,failedSaved,failure,failures});
   Object.assign(info,{prior_first_comparison_head:failedInput.head,prior_first_comparison_progress_sha256:process.env.LORD_R4_FIRST_COMPARISON_PROGRESS_SHA256,prior_first_comparison_failure_sha256:process.env.LORD_R4_FIRST_COMPARISON_FAILURE_SHA256});
  }
+ let settledObservation=null,reusedSettledCalls=0;
+ const settledDir=process.env.LORD_R4_SETTLED_COMPARISON_DIRECTORY;
+ if(settledDir!==undefined){
+  assert.ok(firstComparisonDir!==undefined);
+  const readExact=(name,key)=>{
+   const expected=process.env[key];assert.match(expected||"",/^[a-f0-9]{64}$/);
+   const file=path.join(settledDir,name),stat=fs.lstatSync(file);assert.ok(stat.isFile()&&!stat.isSymbolicLink());
+   const bytes=fs.readFileSync(file);assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"),expected);return bytes.toString("utf8");
+  };
+  const failedInput=JSON.parse(readExact("measurement-input.json","LORD_R4_SETTLED_COMPARISON_INPUT_SHA256"));
+  const saved=JSON.parse(readExact("measurement-progress.json","LORD_R4_SETTLED_COMPARISON_PROGRESS_SHA256"));
+  const failure=JSON.parse(readExact("stderr.txt","LORD_R4_SETTLED_COMPARISON_FAILURE_SHA256"));
+  const previousCalls=readExact("measurement-calls.jsonl","LORD_R4_SETTLED_COMPARISON_CALLS_SHA256").trim().split("\n").map(JSON.parse);
+  assert.equal(readExact("exit","LORD_R4_SETTLED_COMPARISON_EXIT_SHA256").trim(),"1");
+  assert.equal(fs.existsSync(path.join(settledDir,"measurement-failures.jsonl")),false);
+  const resumed=assertSettledComparisonResume({info,originalProgress:progress,failedInput,saved,failure,previousCalls});
+  progress=resumed.progress;settledObservation=resumed.observation;
+  Object.assign(info,{prior_settled_comparison_head:failedInput.head,prior_settled_comparison_progress_sha256:process.env.LORD_R4_SETTLED_COMPARISON_PROGRESS_SHA256,prior_settled_comparison_calls_sha256:process.env.LORD_R4_SETTLED_COMPARISON_CALLS_SHA256,prior_settled_comparison_user_sha256:settledObservation.user_sha256});
+ }
  fs.writeFileSync(path.join(out,"measurement-input.json"),JSON.stringify(info)+"\n",{flag:"wx",mode:0o600});
  let calls=0;const started=Date.now();
  const invoke=makeResearcherContinuationInvoke(async prompt=>{
+  if(settledObservation){
+   const response=bindSettledComparisonObservation(prompt.user,settledObservation);
+   fs.writeFileSync(path.join(out,"measurement-reused-calls.jsonl"),JSON.stringify({...settledObservation,reused:true})+"\n",{flag:"wx",mode:0o600});
+   settledObservation=null;reusedSettledCalls++;
+   return response;
+  }
   calls++;const t=Date.now(),data=JSON.parse(prompt.user),binding={call:calls,user_sha256:crypto.createHash("sha256").update(String(prompt.user)).digest("hex"),model:executionModel,
    phase:data.section_requirement?"REQUIREMENT_SECTION":data.section_decisions?"SECTION_CONSISTENCY":prompt.researchSourceTarget!==undefined?"SOURCE_LOCAL":prompt.workItemStepKind==="synthesis"?"SYNTHESIS":"RECONCILIATION_OR_PAGE",
-   attempt_kind:data.runtime_response_bound_repair?"BOUND_CORRECTION":data.source_proof_diagnostic?"SOURCE_PROOF_CORRECTION":data.runtime_requirement_coverage_repair?"COVERAGE_CORRECTION":"NORMAL"};
+   attempt_kind:data.section_consistency_validation_feedback?"CONSISTENCY_CORRECTION":data.runtime_response_bound_repair?"BOUND_CORRECTION":data.source_proof_diagnostic?"SOURCE_PROOF_CORRECTION":data.runtime_requirement_coverage_repair?"COVERAGE_CORRECTION":"NORMAL"};
   try{
    const result=await getRoleModule("researcher").execution.invokeDirect({aiCore,...route,...prompt});
    fs.appendFileSync(path.join(out,"measurement-calls.jsonl"),JSON.stringify({...binding,duration_ms:Date.now()-t,content:result.content})+"\n",{mode:0o600});
@@ -230,9 +294,10 @@ async function main(){
   const dest=path.join(out,"measurement-progress.json"),temp=dest+".tmp";
   fs.writeFileSync(temp,JSON.stringify({calls,status:result.status,progress})+"\n",{mode:0o600});fs.renameSync(temp,dest);
  }while(result.status==="CONTINUE");
- const report={...info,calls,duration_ms:Date.now()-started,status:result.status,result:result.result||null,reason:result.reason||null};
+ assert.equal(settledObservation,null);
+ const report={...info,calls,reused_settled_calls:reusedSettledCalls,duration_ms:Date.now()-started,status:result.status,result:result.result||null,reason:result.reason||null};
  fs.writeFileSync(path.join(out,"measurement-result.json"),JSON.stringify(report)+"\n",{flag:"wx",mode:0o600});
- process.stdout.write(JSON.stringify({status:result.status,calls,duration_ms:report.duration_ms,research_status:result.result?.research_status||null,evidence_refs:result.result?.evidence_refs||[],source_reacquisition_count:0})+"\n");
+ process.stdout.write(JSON.stringify({status:result.status,calls,reused_settled_calls:reusedSettledCalls,duration_ms:report.duration_ms,research_status:result.result?.research_status||null,evidence_refs:result.result?.evidence_refs||[],source_reacquisition_count:0})+"\n");
 }
 function safeMeasurementError(e){
  const code=String(e?.code||e?.message||"FAILED").split(":")[0],m=e?.meta||{};
@@ -249,8 +314,10 @@ function safeMeasurementError(e){
   if(typeof m.field==="string"&&/^(?:researcher|requirement_item_coverage|progress|blocked|envelope)(?:\.[a-z_]+(?:\[\])?)*$/.test(m.field))result.field=m.field;
   for(const k of ["actual","maxLength","maxItems"])if(count(m[k])!==null)result[k]=m[k];
  }
+ if(code==="RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID"&&Array.isArray(m.consistency_fields))
+  result.consistency_fields=m.consistency_fields.filter(x=>["source_partition","answer","coverage","duplicate_item_id","item_id","evidence_refs","reason","quote","source_disposition"].includes(x));
  return result;
 }
 if(require.main===module)main().catch(e=>{process.stderr.write(JSON.stringify(safeMeasurementError(e))+"\n");process.exitCode=1;});
 
-module.exports={assertSavedPrefixRecovery,assertSectionResume,assertFirstComparisonResume,safeMeasurementError};
+module.exports={assertSavedPrefixRecovery,assertSectionResume,assertFirstComparisonResume,assertSettledComparisonResume,bindSettledComparisonObservation,safeMeasurementError};
