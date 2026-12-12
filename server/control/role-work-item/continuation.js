@@ -12,7 +12,7 @@
  * stale revision and durably commit before returning (including first revision).
  * The storage port is intentionally supplied by the existing Run Authority.
  */
-const {createHash}=require("node:crypto");
+const {contentHash}=require("../../../orchestrator/durable-contracts.js");
 
 const STATUS=Object.freeze({CONTINUE:"CONTINUE",COMPLETE:"COMPLETE",BLOCKED:"BLOCKED"});
 class ContinuationError extends Error{
@@ -22,7 +22,8 @@ function requireString(value,name){
   if(typeof value!=="string"||!value.trim())throw new ContinuationError(name+"_REQUIRED");
   return value;
 }
-function digest(value){return createHash("sha256").update(JSON.stringify(value)).digest("hex");}
+// Canonical object-key order is not a new observation or semantic progress.
+function digest(value){return contentHash(value);}
 function assertResult(value){
   if(!value||typeof value!=="object"||Array.isArray(value)||!Object.values(STATUS).includes(value.status))
     throw new ContinuationError("INVALID_STEP_STATUS");
@@ -32,7 +33,7 @@ function assertResult(value){
 }
 function boundedJSON(value,limit,code){
   const encoded=JSON.stringify(value);
-  if(typeof encoded!=="string"||Buffer.byteLength(encoded,"utf8")>limit)
+  if(typeof encoded!=="string"||(limit!==null&&Buffer.byteLength(encoded,"utf8")>limit))
     throw new ContinuationError(code);
   return JSON.parse(encoded);
 }
@@ -51,7 +52,7 @@ function stateKey({runId,role,workItemId}){
 async function continueWorkItem({
   runId,role,workItemId,inputBinding,store,executeStep,
   validateProgress,validateCompletion,
-  maxStepsPerCall=1,maxTotalSteps=16,maxProgressBytes=8192,signal=null
+  maxStepsPerCall=1,maxTotalSteps=16,maxProgressBytes=8192,signal=null,guardStepDispatch=false
 }={}){
   if(signal!=null&&(typeof signal.aborted!=="boolean"||typeof signal.addEventListener!=="function"||typeof signal.removeEventListener!=="function"))
     throw new ContinuationError("ROLE_WORK_ITEM_SIGNAL_INVALID");
@@ -63,7 +64,9 @@ async function continueWorkItem({
     throw new ContinuationError("DURABLE_STORE_REQUIRED");
   if(typeof executeStep!=="function"||typeof validateProgress!=="function"||typeof validateCompletion!=="function")
     throw new ContinuationError("ROLE_CALLBACKS_REQUIRED");
-  for(const [name,value] of Object.entries({maxStepsPerCall,maxTotalSteps,maxProgressBytes}))
+  // A caller may explicitly use semantic completion rather than a total-step cap.
+  // Individual calls, cancellation, durable revisions and no-progress validation remain bounded.
+  for(const [name,value] of Object.entries({maxStepsPerCall,...(maxProgressBytes===null?{}:{maxProgressBytes}),...(maxTotalSteps===null?{}:{maxTotalSteps})}))
     if(!Number.isSafeInteger(value)||value<1)throw new ContinuationError("INVALID_LIMIT_"+name);
   let state=await store.load(key);
   assertNotCancelled();
@@ -82,7 +85,7 @@ async function continueWorkItem({
   if(state.status!==STATUS.CONTINUE)return state;
   for(let i=0;i<maxStepsPerCall;i++){
     assertNotCancelled();
-    if(state.steps>=maxTotalSteps){
+    if(maxTotalSteps!==null&&state.steps>=maxTotalSteps){
       const blocked={...state,revision:state.revision+1,status:STATUS.BLOCKED,reason:"TOTAL_STEP_BUDGET_EXHAUSTED"};
       assertNotCancelled();
       await store.commit(key,state.revision,blocked);
@@ -90,6 +93,10 @@ async function continueWorkItem({
     }
     // Execute is never speculatively replayed after an uncertain commit failure.
     // Caller's effect ledger/idempotency policy owns external side effects.
+    if(guardStepDispatch){
+      if(typeof store.beginStep!=="function")throw new ContinuationError("ROLE_STEP_GUARD_REQUIRED");
+      await store.beginStep(key,state);assertNotCancelled();
+    }
     const output=assertResult(await executeStep({
       runId,role,workItemId,inputBinding,step:state.steps+1,
       previousProgress:boundedJSON(state.progress,maxProgressBytes,"STORED_PROGRESS_TOO_LARGE")

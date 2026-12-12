@@ -10,9 +10,10 @@ const VERSION="debugai-cli/v1";
 
 function usage(){return [
   "debugai health",
+  'debugai develop <start|lookup> --input-json <request-id/repo/request JSON>',
   'debugai analyze "<request>" [--repo <server-visible-path>] [--run-id <id>]',
   'debugai start "<request>" [--repo <server-visible-path>]',
-  'debugai resume [--run-id <id>]',
+  'debugai resume [--run-id <id>] [--recovery-json <exact server recovery contract> | --field-directive-json <scoped clarification; requires exact run ID>]',
   'debugai wait [<run-id>] [--interval-ms <n>] [--timeout-ms <n>]',
   'debugai patch "<purpose>" [--run-id <id>] [--paths <a,b>]',
   "debugai verify [--repo <server-visible-path>] [--paths <a,b>]",
@@ -53,8 +54,12 @@ function httpTimeoutMs(env=process.env){
   return Math.trunc(value);
 }
 
-async function requestJson(base,route,{method="GET",body}={}){
-  const timeoutMs=httpTimeoutMs();
+async function requestJson(base,route,{method="GET",body,env=process.env,deadline=null}={}){
+  const configuredTimeout=httpTimeoutMs(env);
+  const remaining=deadline===null?configuredTimeout:Math.ceil(deadline-performance.now());
+  if(remaining<=0)throw Error("WAIT_TIMEOUT");
+  const timeoutMs=Math.min(configuredTimeout,remaining);
+  const signal=AbortSignal.timeout(timeoutMs);
   const dispatcher=new Agent({
     headersTimeout:timeoutMs,
     bodyTimeout:timeoutMs,
@@ -66,7 +71,7 @@ async function requestJson(base,route,{method="GET",body}={}){
       headers:body?{"content-type":"application/json"}:undefined,
       body:body?JSON.stringify(body):undefined,
       dispatcher,
-      signal:AbortSignal.timeout(timeoutMs)
+      signal
     });
     const text=await response.text();
     let value;
@@ -79,8 +84,11 @@ async function requestJson(base,route,{method="GET",body}={}){
       throw error;
     }
     return value;
+  }catch(error){
+    if(deadline!==null&&(performance.now()>=deadline||(remaining<=configuredTimeout&&signal.aborted)))throw Error("WAIT_TIMEOUT",{cause:error});
+    throw error;
   }finally{
-    await dispatcher.close();
+    if(signal.aborted)await dispatcher.destroy();else await dispatcher.close();
   }
 }
 
@@ -96,32 +104,54 @@ function summary(command,result){
 }
 
 async function execute(argv,{env=process.env,cwd=process.cwd()}={}){
-  const parsed=parseArgs(argv),command=parsed.positional.shift();if(!command||command==="help"||parsed.flags.help)return{help:usage(),exitCode:command?0:2};const base=serverUrl(parsed.flags,env),sessionFile=stateFile(env),session=["server-command","gitops"].includes(command)?null:loadState(sessionFile);let result;
-  if(command==="server-command"||command==="gitops"){
+  const parsed=parseArgs(argv),command=parsed.positional.shift();if(!command||command==="help"||parsed.flags.help)return{help:usage(),exitCode:command?0:2};const base=serverUrl(parsed.flags,env),sessionFile=stateFile(env),session=["server-command","gitops","develop"].includes(command)?null:loadState(sessionFile);let result;
+  const request=(route,options={})=>requestJson(base,route,{...options,env});
+  if(command==="develop"){
+    const operation=parsed.positional[0];if(!["start","lookup"].includes(operation))throw Error("DEVELOP_OPERATION_INVALID");
+    if(typeof parsed.flags["input-json"]!=="string")throw Error("DEVELOP_INPUT_JSON_REQUIRED");
+    const body=JSON.parse(parsed.flags["input-json"]);body.repo=serverRepo(body.repo,env);
+    result=await request("/v1/develop/"+operation,{method:"POST",body});
+  }else if(command==="server-command"||command==="gitops"){
     const operation=parsed.positional[0];
     if(!["request","status"].includes(operation))throw new Error("CONTROL_OPERATION_INVALID");
     if(typeof parsed.flags["input-json"]!=="string")throw new Error("CONTROL_INPUT_JSON_REQUIRED");
     const body=JSON.parse(parsed.flags["input-json"]);
-    result=await requestJson(base,`/v1/${command}/${operation}`,{method:"POST",body});
-  }else if(command==="health")result=await requestJson(base,"/health");
+    result=await request(`/v1/${command}/${operation}`,{method:"POST",body});
+  }else if(command==="health")result=await request("/health");
   else if(command==="analyze"||command==="start"){
-    const request=parsed.positional.join(" ").trim();if(!request)throw new Error("ANALYZE_REQUEST_REQUIRED");
+    const instruction=parsed.positional.join(" ").trim();if(!instruction)throw new Error("ANALYZE_REQUEST_REQUIRED");
     const requestedRunId=String(parsed.flags["run-id"]||"");
     const repo=serverRepo(parsed.flags.repo||session?.repo||cwd,env);
-    const body={repo,projectId:path.basename(repo),failure:{message:request},localEvidence:[]};if(requestedRunId)body.runId=requestedRunId;
-    result=await requestJson(base,command==="start"?"/v1/runs/start":"/v1/analyze",{method:"POST",body});
+    const body={repo,projectId:path.basename(repo),failure:{message:instruction},localEvidence:[]};if(requestedRunId)body.runId=requestedRunId;
+    result=await request(command==="start"?"/v1/runs/start":"/v1/analyze",{method:"POST",body});
     saveState(sessionFile,{server:base,run_id:result.run_id,repo,updated_at:new Date().toISOString()});
   }else if(command==="resume"){
     const runId=String(parsed.flags["run-id"]||parsed.positional[0]||session?.run_id||"");if(!runId)throw new Error("RESUME_RUN_ID_REQUIRED");
-    result=await requestJson(base,"/v1/runs/resume",{method:"POST",body:{runId}});const repo=session?.repo||null;saveState(sessionFile,{server:base,run_id:runId,repo,updated_at:new Date().toISOString()});
+    const body={runId};
+    if(Object.hasOwn(parsed.flags,"recovery-json")){
+      // An explicit blocked recovery is bound to the exact run and server
+      // generation; do not resolve it through implicit CLI session state.
+      if(typeof parsed.flags["run-id"]!=="string"||!parsed.flags["run-id"].trim()||typeof parsed.flags["recovery-json"]!=="string")throw Error("RESUME_RECOVERY_INPUT_INVALID");
+      let recovery;try{recovery=JSON.parse(parsed.flags["recovery-json"]);}catch{throw Error("RESUME_RECOVERY_INPUT_INVALID");}
+      if(!recovery||typeof recovery!=="object"||Array.isArray(recovery)||Object.keys(recovery).sort().join("|")!=="expected_generation|expected_step|failure_code"||
+        !Number.isSafeInteger(recovery.expected_generation)||recovery.expected_generation<0||
+        typeof recovery.expected_step!=="string"||!recovery.expected_step.trim()||
+        typeof recovery.failure_code!=="string"||!recovery.failure_code.trim())throw Error("RESUME_RECOVERY_INPUT_INVALID");
+      body.recovery=recovery;
+    }
+    if(Object.hasOwn(parsed.flags,"field-directive-json")){
+      if(body.recovery||typeof parsed.flags["run-id"]!=="string"||!parsed.flags["run-id"].trim()||typeof parsed.flags["field-directive-json"]!=="string")throw Error("FIELD_DIRECTIVE_INVALID");
+      try{body.field_directive=JSON.parse(parsed.flags["field-directive-json"]);}catch{throw Error("FIELD_DIRECTIVE_INVALID");}
+    }
+    result=await request("/v1/runs/resume",{method:"POST",body});const repo=session?.repo||null;saveState(sessionFile,{server:base,run_id:runId,repo,updated_at:new Date().toISOString()});
   }else if(command==="patch"){
-    const task=parsed.positional.join(" ").trim();if(!task)throw new Error("PATCH_PURPOSE_REQUIRED");const runId=String(parsed.flags["run-id"]||session?.run_id||"");if(!runId)throw new Error("PATCH_RUN_ID_REQUIRED");const [inspection,status]=await Promise.all([requestJson(base,`/v1/inspect/${encodeURIComponent(runId)}`),requestJson(base,`/v1/status/${encodeURIComponent(runId)}`)]);const analysis=inspection?.artifacts?.analysis?.payload;if(!analysis)throw new Error("PATCH_ANALYSIS_ARTIFACT_REQUIRED");result=await requestJson(base,"/v1/patch-candidate",{method:"POST",body:{runId,analysis,repo:status.project_dir,selectedPaths:splitList(parsed.flags.paths),context:task,task}});saveState(sessionFile,{server:base,run_id:runId,repo:status.project_dir,updated_at:new Date().toISOString()});
+    const task=parsed.positional.join(" ").trim();if(!task)throw new Error("PATCH_PURPOSE_REQUIRED");const runId=String(parsed.flags["run-id"]||session?.run_id||"");if(!runId)throw new Error("PATCH_RUN_ID_REQUIRED");const [inspection,status]=await Promise.all([request(`/v1/inspect/${encodeURIComponent(runId)}`),request(`/v1/status/${encodeURIComponent(runId)}`)]);const analysis=inspection?.artifacts?.analysis?.payload;if(!analysis)throw new Error("PATCH_ANALYSIS_ARTIFACT_REQUIRED");result=await request("/v1/patch-candidate",{method:"POST",body:{runId,analysis,repo:status.project_dir,selectedPaths:splitList(parsed.flags.paths),context:task,task}});saveState(sessionFile,{server:base,run_id:runId,repo:status.project_dir,updated_at:new Date().toISOString()});
   }else if(command==="verify"){
-    const repo=serverRepo(parsed.flags.repo||cwd,env);result=await requestJson(base,"/v1/verify",{method:"POST",body:{repo,selectedPaths:splitList(parsed.flags.paths),changeScope:splitList(parsed.flags["change-scope"]),task:parsed.positional.join(" ").trim()}});
+    const repo=serverRepo(parsed.flags.repo||cwd,env);result=await request("/v1/verify",{method:"POST",body:{repo,selectedPaths:splitList(parsed.flags.paths),changeScope:splitList(parsed.flags["change-scope"]),task:parsed.positional.join(" ").trim()}});
   }else if(command==="status"||command==="inspect"){
-    const runId=String(parsed.positional[0]||parsed.flags["run-id"]||session?.run_id||"");if(!runId)throw new Error("RUN_ID_REQUIRED");result=await requestJson(base,`/v1/${command}/${encodeURIComponent(runId)}`);
+    const runId=String(parsed.positional[0]||parsed.flags["run-id"]||session?.run_id||"");if(!runId)throw new Error("RUN_ID_REQUIRED");result=await request(`/v1/${command}/${encodeURIComponent(runId)}`);
   }else if(command==="wait"){
-    const runId=String(parsed.positional[0]||parsed.flags["run-id"]||session?.run_id||"");if(!runId)throw new Error("RUN_ID_REQUIRED");const interval=Number(parsed.flags["interval-ms"]||1000),timeout=Number(parsed.flags["timeout-ms"]||httpTimeoutMs(env));if(!Number.isFinite(interval)||interval<10||interval>60000)throw new Error("WAIT_INTERVAL_INVALID");if(!Number.isFinite(timeout)||timeout<1000||timeout>3600000)throw new Error("WAIT_TIMEOUT_INVALID");const deadline=Date.now()+timeout,terminal=new Set(["DONE","CANCELLED","BLOCKED","FAILED"]);for(;;){result=await requestJson(base,`/v1/status/${encodeURIComponent(runId)}`);if(terminal.has(result?.durable?.job_status)||["COMPLETE","BLOCKED"].includes(result?.state))break;if(Date.now()>=deadline)throw new Error("WAIT_TIMEOUT");await new Promise(resolve=>setTimeout(resolve,Math.min(interval,Math.max(0,deadline-Date.now()))));}
+    const runId=String(parsed.positional[0]||parsed.flags["run-id"]||session?.run_id||"");if(!runId)throw new Error("RUN_ID_REQUIRED");const interval=Number(parsed.flags["interval-ms"]||1000),timeout=Number(parsed.flags["timeout-ms"]||httpTimeoutMs(env));if(!Number.isFinite(interval)||interval<10||interval>60000)throw new Error("WAIT_INTERVAL_INVALID");if(!Number.isFinite(timeout)||timeout<1000||timeout>3600000)throw new Error("WAIT_TIMEOUT_INVALID");const deadline=performance.now()+timeout,terminal=new Set(["DONE","CANCELLED","BLOCKED","FAILED"]);for(;;){if(performance.now()>=deadline)throw Error("WAIT_TIMEOUT");result=await request(`/v1/status/${encodeURIComponent(runId)}`,{deadline});if(performance.now()>=deadline)throw Error("WAIT_TIMEOUT");if(terminal.has(result?.durable?.job_status)||["COMPLETE","BLOCKED"].includes(result?.state))break;const remaining=deadline-performance.now();if(interval>=remaining){if(remaining>0)await new Promise(resolve=>setTimeout(resolve,Math.ceil(remaining)));throw Error("WAIT_TIMEOUT");}await new Promise(resolve=>setTimeout(resolve,interval));}
   }else throw new Error(`COMMAND_INVALID:${command}`);
   return{command,result,exitCode:command==="verify"&&result.verdict!=="PASS"?2:0};
 }

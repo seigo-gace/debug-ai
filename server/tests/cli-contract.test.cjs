@@ -49,3 +49,61 @@ test("debugai verify preserves JSON output and exits non-zero for non-PASS verdi
 test("debugai CLI errors are formal JSON and patch requires an analysis run",async()=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-cli-error-"));try{const out=await runCli(["patch","fix it"],{DEBUGAI_URL:"http://127.0.0.1:1",DEBUGAI_STATE_FILE:path.join(root,"missing.json"),TEST_CWD:root});assert.equal(out.code,1);assert.equal(out.json.schema,"debugai.cli-error/v1");assert.equal(out.json.error,"PATCH_RUN_ID_REQUIRED");}finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test("CLI forwards exact guarded recovery to the same run and rejects implicit or malformed recovery before HTTP",async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-cli-recovery-")),state=path.join(root,"state.json");t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const calls=[];let allowed=true;
+ const server=http.createServer(async(req,res)=>{let raw="";for await(const chunk of req)raw+=chunk;calls.push({url:req.url,body:JSON.parse(raw)});
+  res.writeHead(allowed?202:409,{"content-type":"application/json"});res.end(JSON.stringify(allowed?{run_id:"run_original",state:"RUNNING"}:{error:"GRAPH_REVIEW_RECOVERY_STATE_MISMATCH"}));
+ });await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const env={DEBUGAI_URL:"http://127.0.0.1:"+server.address().port,DEBUGAI_STATE_FILE:state,TEST_CWD:root};
+ const recovery={expected_generation:20,expected_step:"CODE_SCOUT",failure_code:"PERSONAL_GRAPH_REVIEW_CONTEXT_RECOVERY"},args=["resume","--run-id","run_original","--recovery-json",JSON.stringify(recovery)];
+ const ok=await runCli(args,env);assert.equal(ok.code,0);assert.equal(ok.json.run_id,"run_original");assert.deepEqual(calls,[{url:"/v1/runs/resume",body:{runId:"run_original",recovery}}]);
+ const before=fs.readFileSync(state,"utf8");
+ for(const bad of [["resume","--recovery-json",JSON.stringify(recovery)],["resume","--run-id","run_original","--recovery-json",JSON.stringify({...recovery,extra:true})],["resume","--run-id","run_original","--recovery-json","null"]]){
+  const out=await runCli(bad,env);assert.equal(out.code,1);assert.equal(out.json.error,"RESUME_RECOVERY_INPUT_INVALID");
+ }
+ assert.equal(calls.length,1);allowed=false;
+ const blocked=await runCli(args,env);assert.equal(blocked.code,1);assert.equal(blocked.json.error,"GRAPH_REVIEW_RECOVERY_STATE_MISMATCH");assert.deepEqual(calls[1],calls[0]);assert.equal(fs.readFileSync(state,"utf8"),before);
+});
+
+test("wait bounds a stalled HTTP status read by its own deadline and preserves the same run",async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-wait-deadline-"));
+  const calls=[];let stalled=true;
+  const server=http.createServer((req,res)=>{
+    calls.push([req.method,req.url]);
+    if(stalled)return;
+    res.writeHead(200,{"content-type":"application/json"});
+    res.end(JSON.stringify({run_id:"run_original",durable:{job_status:"DONE"}}));
+  });
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  t.after(()=>{server.closeAllConnections();server.close();fs.rmSync(root,{recursive:true,force:true});});
+  const {execute}=require("../../bin/debugai.js");
+  const env={DEBUGAI_URL:"http://127.0.0.1:"+server.address().port,DEBUGAI_STATE_FILE:path.join(root,"state.json"),DEBUGAI_HTTP_TIMEOUT_MS:"30000"};
+  const started=performance.now();
+  await assert.rejects(execute(["wait","run_original","--timeout-ms","1000"],{env}),/WAIT_TIMEOUT/);
+  assert.ok(performance.now()-started<5000,"wait must not inherit the long transport timeout");
+  assert.deepEqual(calls,[["GET","/v1/status/run_original"]]);
+  stalled=false;
+  const observed=await execute(["status","run_original"],{env});
+  assert.equal(observed.result.run_id,"run_original");
+  assert.equal(observed.result.durable.job_status,"DONE");
+  assert.deepEqual(calls,[["GET","/v1/status/run_original"],["GET","/v1/status/run_original"]]);
+});
+
+test("wait does not issue another status call after the polling deadline",async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-wait-poll-"));
+  let calls=0;
+  const server=http.createServer((_req,res)=>{calls++;res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({run_id:"run_original",durable:{job_status:"RUNNING"}}));});
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  t.after(()=>{server.closeAllConnections();server.close();fs.rmSync(root,{recursive:true,force:true});});
+  const {execute}=require("../../bin/debugai.js");
+  const env={DEBUGAI_URL:"http://127.0.0.1:"+server.address().port,DEBUGAI_STATE_FILE:path.join(root,"state.json"),DEBUGAI_HTTP_TIMEOUT_MS:"30000"};
+  await assert.rejects(execute(["wait","run_original","--timeout-ms","1000","--interval-ms","5000"],{env}),/WAIT_TIMEOUT/);
+  assert.equal(calls,1);
+});
+
+test("embedded CLI transport honors the supplied environment rather than process-global timeout configuration",async()=>{
+  const {execute}=require("../../bin/debugai.js");
+  await assert.rejects(execute(["health"],{env:{DEBUGAI_URL:"http://127.0.0.1:1",DEBUGAI_HTTP_TIMEOUT_MS:"0"}}),/DEBUGAI_HTTP_TIMEOUT_INVALID/);
+});

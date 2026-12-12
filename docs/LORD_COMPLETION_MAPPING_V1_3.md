@@ -1,0 +1,803 @@
+# Lord — 統合完成マッピング v1.3 / LORD-ALL-MAPPING-20261212
+
+## 0. 正本と適用範囲
+製品Source基準 [d48b7fed1d0ed5192506cbaa8624c00c8ef7176b](https://github.com/seigo-gace/debug-ai/tree/d48b7fed1d0ed5192506cbaa8624c00c8ef7176b)。481 blob、tree truncated=false、f5032f1から4 commits/11 paths、CI5/5（48943057080,48943057101,48943057167,48943057153,48943057137）。[Current #41](https://github.com/seigo-gace/debug-ai/issues/41) は取得時f5032f1を指すためSourceと実行状態を混同しない。Current記録0/4、0/7、0/16、1/22(E02限定)、0/7。新規正式受入・正式Runtimeは未確認。今回文書commitと製品実装SHAは別。製品仕様 [設計v1.3](LORD_DESIGN_V1_3.md)、受入 [計画v1.3](LORD_DEVELOPMENT_PLAN_V1_3.md)、現行実行命令 [#7645728612](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7645728612)。旧 [Cursor mapping](LORD_CURSOR_MAPPING_V1_3.md) は既存接点と履歴。旧命令は現行指示ではない。以下は完成のための索引で新規機能ID、管理台帳、工程、試験ではない。
+
+| 分離対象 | 責務・境界 |
+|---|---|
+| Lord現行 | 4責務7能力、親子Work/Loop、独立評価・成果納品、利用・復帰・性能。本体16/原22/A〜G |
+| 共有再利用資産 | 旧DebugAI role/Tool/Evidence/Run/候補/試験/SDKを現行PERSONAL_DEVELOPMENT profileで使用。複製/全面移植なし |
+| 旧DebugAI互換 | legacy role/profile/API/schema/Run/旧利用者の保護。旧モデルや固定順序をLordへ強制しない |
+| 旧学習/外部教師/外部評価 | teaching/旧KB/provider契約は互換と履歴保全。Lordで新学習/蒸留/教師/有料評価を実行しない。知識読取と学習は別 |
+| 旧資料 | README_DEBUGAI_ARCHIVE.md、旧設計、旧試験、旧命令、旧配備を履歴保全。現行の目的・状態ではない |
+| 外部所有者 | AI Core、Astera、TGserver、server-core。必要な既存interfaceだけ利用。別Repoの全開発を依存化しない |
+| 開発実行 | G-ACE Rule Plane、CU40/CU445、Codexは開発者側。Lord内のAgent Loopと区別。権限・所有・実使用の証拠維持 |
+| F1 | 専用アプリ後続。server/chat/develop-lane.jsの本体API・既存互換は延期しない |
+
+同一ファイルに共有とlegacyがある場合はprofile/entry/契約で分離。ファイル一律移動・削除・名称変更は禁止。本書は全ファイル索引＋主要Source実読＋既存詳細対応の再利用。全関数の意味監査・実機実行・外部全Repoの検証を示さない。
+
+## 1. 目的→責務→Source→依存→成果
+
+| 機能/制御 | Source・主要関数・接続 | 成果/試験 |
+|---|---|---|
+| 受付・Goal | personal-development-api.js createPersonalDevelopmentApi; http.js; run-authority.js bindPersonalDevelopmentRequest/assertPersonalDevelopmentRevision/personalDevelopmentOutcome | UUID/原文/repo/role/revision固定、lookup・衝突/復帰 A1/E08/E14 |
+| 企画設計 | command-module/index.js planningFields/planningDeliverableResponseFormat/validatePlanningDeliverable; workflow.js collectPlanningEvidence | 必要調査→設計8項目→独立評価 R1/E01/E12 |
+| 開発計画 | command-module/index.js; work-graph.js buildPlanningSelectionCandidate | 計画9項目、依存/並列/資源/検証/再計画、Graphと成果を区別 R1/E12 |
+| 司令塔 | work-graph.js scopedDevelopmentRequirementInventory/normalizeDevelopmentSelection/buildDevelopmentSelectionCandidate; command-module/index.js evaluate; chat/develop-lane.js runDevelopTurn | 原文・制約・例外→意味判断→機械Graph→専門役 R1/E01/E04/E05/E12 |
+| 内部調査 | code-scout-work-item-adapter.js; typescript-lsp.js; read-only-tool-runtime-base.js symbolLookup/localDependencyMap/initialInvestigationEvidence; workflow.js codeScoutEvidencePromptView | 実source/caller/symbol/逆依存/影響/契約/原文 R2 |
+| 外部調査 | researcher-work-item-adapter.js makeResearcherContinuationInvoke; evidence-search.js; public-github-source.js; tgserver.js; source-verifier.js | COLLECT_ONLY→一次資料/版/条件別独立根拠/矛盾→成果→独立確認 R4/E06 |
+| コード生成 | patch-engineer-work-item-adapter.js; sandbox-patch-candidate.js; patch-service.js; work-graph-execution.js prepareGraphCandidate | 原要求・実caller→隔離候補→実機能/回帰/holdout R6/E01/E02/E04/E05 |
+| Debug | causal-scout/diagnoser/patch-engineer adapters; dap.js/dap-evidence-runtime.js; workflow.js boundedHypothesisFeedback | 実再現→仮説/反証→原因→必要時修正→red/green/holdout R3/R5/R6/E03/E07 |
+| 独立レビュー | local-reviewer adapter bindFocusedComparison/bindSourceScopeComparison/sourceComparisonDiagnostics/invalidSourceScopeComparisons; workflow.js graphCandidateReviewEvidence; completion-gate.js evaluateAcceptanceReview/mergeAcceptanceReviewCorrection/developmentAcceptanceReviewCoverage | 原要求・真正原文/diff/候補hash/実試験→独立意味評価 R7/E01〜E07/E12 |
+| 全体Work/Loop | workflow.js executePlannedGraph; work-graph-execution.js executeWorkGraph/graphJobStatus/graphDispatchPolicy; RunAuthority | 実依存・独立並列・失敗→同Run再計画→成果 E07/E08/E09/E12/E14 |
+| 個別Work/Loop | server/control/role-work-item/{adapter,continuation,durable-store,evidence,model-step,pending,retry-context}.js; workflow.js continueRoleTask; tool-loop.js; progress-controller.js | work/attempt/binding→実dispatch/観測→実質進捗→継続/復帰 |
+| 難問相談 | workflow.js difficultHypothesisConflict/boundedHypothesisFeedback/consultExistingHypothesis; work-graph.js consultationResearchGraph | 必要時のみ独立提案/反証/裁定→通常graph→独立正式評価 E12/E13/E14 |
+| 永続・復帰 | orchestrator/execution-manifest.js, commit-protocol.js, effect-ledger.js, role-checkpoint.js, durable-*; run-authority.js; durable-workflow-input/stage/tool-effects | CAS、単一writer、同ID効果/receipt E08/E14 |
+| 完成・適用 | completion-gate.js evaluateCompletionGate/qualifyDevelopmentGraphDelivery/evaluatePlanningCompletion; repository-revision-gate.js; sandbox-verification.js; GitOps | 候補のみ/適用要求、観測/成果/承認/実試験/独立評価を区別 C4/F2 |
+| 情報・記憶 | context-core.js; evidence-registry/projection, active-evidence-window, context-compression, role-prompt-evidence, runtime-evidence, rejected-history/invariant providers | 必要原文・版・ID/hash・反証・既存記憶を実token内で供給 |
+| 推論・性能 | roles.js; model-profiles.js; role-runtime-budgets.js; ai-core.js; command-model-gate.js; bounded-reasoning.js; input-token-shadow.js | model/weight/tokenizer/Thinking/cache/queue/TTFT/prefill/decode/資源 E00/E09/E13 |
+| 利用入口 | bin/debugai.js; bin/debugai-mcp.mjs; mcp/server.mjs; personal-development-api.js; Host既存受付 | API/CLI/GPT/GitHub/MCP/Cursor/VS Code E10/E11 |
+| 正式反映 | Dockerfile/compose.yaml; scripts/live-runtime-readback.cjs; host-gitops-runner.sh; gitops-request.js | 認可・実SHA/image/model/settings/health・復帰 F2/G |
+| F1 | server/chat/index.html/ui.js/ui.css | 後続：専用アプリ表示・操作。現段階集計外、本体APIは延期しない |
+
+## 2. AI制御層の所有者と境界
+| 要素 | 接点・契約 |
+|---|---|
+| System Prompt | invocation-compiler.js PERSONAL_MASTER_PROMPT_VERSION=LORD-PROMPT-CONTROL-INTEGRATED-20261211、PERSONAL_MASTER_PROMPT/HASH/PREFIX、personalMasterSystem |
+| Role Prompt | roles.js / role-contracts.js / role-modules/index.js / ROLE_OUTPUT_PROTOCOL。旧6役と7能力を区別 |
+| Prompt Work | compiler compileInvocation/trustedInvocationPhase/carryInvocationPhase/graphFieldPolicy/graphSkillTask。原要求・phase・field directive・前成果・反証を供給 |
+| Manifest/Configuration | execution-manifest.js、model-profiles.js、role-runtime-budgets.js。Goal/計画版/effect/budget/物理route |
+| Guardrails | repo-policy.js/gates.js/tool-risk.js/role-contracts.js/completion-gate.js。認可・対象・証拠・出力・効果・適用 |
+| Skill選択 | FOUNDATION_SKILLS/KEYWORDS/JAPANESE_KEYWORDS/selectSkills/resolveSkills。role/phase/実Tool交差、無関係なSkill除外 |
+| Skill手順 | skill-registry.js/skill-procedures.js/production-skill-procedures.js、既存手順を必要時適用 |
+| Tool/Observation | read-only-tool-runtime-base.js + read-only-tool-runtime.js + tool-loop.js、DAP/Sandbox/patch-service/Hostは既存専用契約 |
+| 出力・意味 | role-output-validator.js/role-semantic-mode.js/role-work-item/model-step.js/Command Module。型・ID・hashは機械、意味・反証はAI |
+| Context/Memory | context-core/evidence-projection/active-evidence-window/context-compression/role-prompt-evidence。真正原本・実token・固定prefix・重複除去 |
+| Agent Loop/協調 | 親Workflow/Graph・子Role Work Item・RunAuthority/Effect Ledger、難問相談のみ裁定、通常復帰 |
+| 完成品質 | completion-gate/Sandbox/holdout/独立review。受付/観測/CI/自己申告を正式受入にしない |
+
+## 3. 全Skill登録（26）とTool/MCP
+| Skill ID | 許可role | 必須capability | 許可Tool | 手順 |
+|---|---|---|---|---|
+| failure-scope-reduction | code_scout | source.read,source.search | source.read,source.search,symbol.lookup,dependency.map,server.command.read | base |
+| source-call-path-trace | code_scout | symbol.lookup | source.read,symbol.lookup,dependency.map | base |
+| source-contract-mismatch | code_scout | source.read,evidence.read | source.read,evidence.read | base |
+| evidence-pack-builder | code_scout | evidence.read | source.read,evidence.read,test.inventory | base |
+| failure-taxonomy-router | causal_scout | evidence.read | evidence.read,runtime.trace.read,history.read,server.command.read | override |
+| source-runtime-correlation | causal_scout,diagnoser | source.read,runtime.trace.read | source.read,runtime.trace.read,state.read | base |
+| causal-chain-builder | causal_scout,diagnoser | evidence.read | evidence.read,history.read,state.read | override |
+| alternate-hypothesis-seed | causal_scout,diagnoser | evidence.read | evidence.read | override |
+| evidence-first-research | researcher | knowledge.search,authority.search | source.read,knowledge.search,authority.search,authority.github.read,source.verify | base |
+| source-verifier | researcher,local_reviewer | source.verify | source.verify,evidence.read | override |
+| source-priority-filter | researcher | authority.search | authority.search,authority.github.read,evidence.read | override |
+| version-specific-research | researcher | authority.search | authority.search,authority.github.read,source.verify | override |
+| contradictory-source-detection | researcher,diagnoser | evidence.read | evidence.read,source.verify | override |
+| hypothesis-falsification | diagnoser | evidence.read | evidence.read,source.read,runtime.trace.read,invariant.read,server.command.read | override |
+| cross-refutation | diagnoser,local_reviewer | evidence.read | evidence.read,source.read,invariant.read | override |
+| evidence-sufficiency-assessment | diagnoser,local_reviewer | evidence.read | evidence.read | override |
+| rejected-hypothesis-avoidance | diagnoser | history.read | history.read,evidence.read | override |
+| reproduce-before-fix | patch_engineer | evidence.read | evidence.read,source.read,test.plan | base |
+| minimal-diff-planner | patch_engineer | source.read | source.read,diff.plan | override |
+| python-edge-semantics | patch_engineer,local_reviewer | source.read,evidence.read | source.read,evidence.read,test.plan | override |
+| regression-risk-map | patch_engineer,local_reviewer | invariant.read | invariant.read,test.plan,diff.read | override |
+| rollback-plan-builder | patch_engineer | diff.plan | diff.plan,rollback.plan | override |
+| fresh-context-review | local_reviewer | evidence.read,diff.read | evidence.read,diff.read,test.result.read,invariant.read,source.read | base |
+| overclaim-false-completion-review | local_reviewer | evidence.read | evidence.read,test.result.read | base |
+| claim-evidence-review | local_reviewer | evidence.read | evidence.read,source.verify | base |
+| regression-review | local_reviewer | test.result.read,invariant.read | test.result.read,invariant.read,diff.read | base |
+26登録と手順を対応付け。overrideはproduction差分、baseは基礎手順。role/phase/skill/tool risk/runtime/認可の交差で使用。全件実dispatch・品質は未受入。
+
+| Tool risk registry ID | risk |
+|---|---:|
+| source.read | 0 |
+| source.search | 0 |
+| symbol.lookup | 0 |
+| dependency.map | 0 |
+| history.read | 0 |
+| test.inventory | 0 |
+| evidence.read | 0 |
+| runtime.trace.read | 0 |
+| state.read | 0 |
+| invariant.read | 0 |
+| diff.read | 0 |
+| test.result.read | 0 |
+| server.command.read | 0 |
+| knowledge.search | 0 |
+| source.verify | 2 |
+| authority.search | 2 |
+| authority.github.read | 2 |
+| static.analysis | 1 |
+| test.run.sandbox | 1 |
+| build.sandbox | 1 |
+| dap.observe.sandbox | 1 |
+| diff.plan | 0 |
+| test.plan | 0 |
+| rollback.plan | 0 |
+| file.write | 3 |
+| patch.apply | 3 |
+| dependency.change | 3 |
+| dependency.change_without_gate | 3 |
+| git.publish | 3 |
+| deploy | 3 |
+| secret.read | 3 |
+read-only基本9：source.read/source.search/symbol.lookup/dependency.map/test.inventory/evidence.read/knowledge.search/authority.search/authority.github.read。拡張6：runtime.trace.read/state.read/history.read/invariant.read/source.verify/server.command.read。diff/test/rollback plan、Sandbox/DAP/変更系は既存専用契約。risk3は認可付与でない。MCP登録14：`debugai_health`、`debugai_analyze`、`debugai_start`、`debugai_resume`、`debugai_wait`、`debugai_patch_candidate`、`debugai_verify`、`debugai_status`、`debugai_inspect`、`debugai_server_read`、`debugai_server_status`、`debugai_gitops_request`、`debugai_gitops_status`、`debugai_develop`。API GET /v1/develop/capabilities、POST /v1/develop/start・/v1/develop/lookup、既存status/inspect/resume/candidate/verify。 [API](PERSONAL_DEVELOPMENT_API.md) / [MCP](MCP_ADAPTER.md)。personal profile既定無効、認可済みprivate接続のみ。旧名称維持。
+
+## 4. 物理モデル・外部依存
+| ID | 優先責務 | 資源 |
+|---|---|---|
+| deepseek4b | 指示役、causal_scout、diagnoser | 4B常駐 |
+| qwen38 | researcher、local_reviewer | 4B常駐 |
+| mimo9b | code_scout、patch_engineer | 9B常駐排他 |
+| dasd4b | 高難度指示役 | 必要時ロード/解放 |
+CPU6/High34GiB/Max36GiB、4B最大2、各1slot、9B排他。E09原3/4同時条件との競合は該当判定のみ未決。AI Core [PR12](https://github.com/seigo-gace/ai-core/pull/12) 477e5f8 Draft未採用、既存model gate/weights/Jev/fern。Astera [Repo](https://github.com/seigo-gace/astera_v8) COLLECT_ONLY via evidence-search.js、版/原文/条件/出典を保持し意味判断はLord。TGserver/KB via tgserver.js/knowledge.search、知識読取と旧学習を区別。server-coreは許可済みHost/receipt/private Artifact、CU40/CU445は別製品。Aider/mini-SWE-agent/llama.cpp/Anthropic/Tree-sitter/SWE-bench/Jev/fern/既存Claude資料は実不足に適合・権利・版・資源確認後再利用。外部全Repo/現地状態の全監査未実施。新学習/蒸留/外部教師/新規モデル/新基盤禁止。
+
+## 5. 全17開発ID→Source→試験（既存接点＋最新残作業）
+| ID | 工程 | 責務 | 実装参照 | 既存試験 | 原受入 | 残作業 |
+|---|---|---|---|---|---|---|
+| A1 | P0/W4 | 共通受付・永続UUID/原要求・revision binding | `server/personal-development-api.js` / `server/run-authority.js` / `server/http.js` | `server/tests/personal-development-api.test.cjs` / `server/tests/run-authority-durable.test.cjs` | E08,E14 | C/統合：現行E01新契約と同UUID受付/lookup、同一Run復帰・E08/E14実証 |
+| A2 | W4 | 既存MCP/CLI/Cursor・VS Code | `bin/debugai.js` / `bin/debugai-mcp.mjs` / `mcp/server.mjs` | `server/tests/cli-contract.test.cjs` / `mcp/tests/mcp-durable-continuation.test.mjs` / `mcp/tests/mcp-stdio.test.mjs` | E10 | 統合：成立能力を既存MCP/CLI/実Cursor・VS Codeで実利用、E10 |
+| A3 | P0/W4 | 物理4モデル/3常駐+DASD | `server/control/model-profiles.js` / `server/adapters/ai-core.js` / `server/adapters/chat-model-gate.js` | `server/tests/personal-physical-budget.test.cjs` / `server/tests/model-profiles.test.cjs` / `server/tests/ai-core-gate-preflight.test.cjs` | E00,E09,E13 | 統合：正規4物理ID/weight/単独API・DASD解放・資源実測、E00/E09/E13 |
+| B1 | W4 | GitHub/Host受付・回収・委任 | `server/control/server-command-request.js` / `server/control/gitops-request.js` / `server/control/actions-artifact-evidence.js` / `server/run-authority.js` | `server/tests/server-command-request.test.cjs` / `server/tests/actions-artifact-evidence.test.cjs` / `ops/tests/gitops-standing-delegation.test.cjs` | E11,E08 | 統合：既存認可済みHost/Artifactで同一IDの別実開発を完遂、E11/E08 |
+| B2 | W1-W4 | 4責務7能力の直接利用 | `server/personal-development-api.js` / `server/role-modules/index.js` / `server/chat/develop-lane.js` | `server/tests/personal-development-api.test.cjs` / `server/tests/personal-development-profile.test.cjs` | R1-R7,E10,E11 | A/B/C：各能力の直接成果・意味評価・依存利用。旧roleと7能力は別 |
+| C1 | W3 | 指示役/graph/相談選択・裁定 | `server/command-module/index.js` / `server/command-module/work-graph.js` / `server/workflow.js` / `server/control/work-graph-execution.js` | `server/tests/command-module.test.cjs` / `server/tests/personal-work-graph.test.cjs` / `server/tests/hypothesis-feedback-recovery.test.cjs` | R1,E01,E04,E05,E12 | C：d48b7fedの新選択契約を実モデル確認しE01納品。R1/E12設計/計画別成果・相談 |
+| C2 | P0/W1 | 役割/物理モデル/Skill/Tool/phase | `server/control/role-contracts.js` / `server/control/invocation-compiler.js` / `server/control/skill-registry.js` / `server/control/tool-risk.js` / `server/control/read-only-tool-runtime.js` / `server/role-modules/index.js` | `server/tests/role-contract-correctness.test.cjs` / `server/tests/skill-procedures.test.cjs` / `server/tests/read-only-tool-loop.test.cjs` | R1-R7,E00,E09 | A/B/C：実wire・Skill/Tool・role/model・phaseを原課題で照合、不足のみ修正 |
+| C3 | P0/W2-W4 | 継続/復旧/再計画/相談binding | `server/workflow.js` / `server/run-authority.js` / `server/control/work-graph-execution.js` / `server/control/role-work-item/continuation.js` / `server/control/durable-workflow-stage.js` | `server/tests/work-graph-execution.test.cjs` / `server/tests/durable-workflow-recovery-data.test.cjs` / `server/tests/role-work-item-continuation.test.cjs` / `server/tests/g3-blocked-recovery-guard.test.cjs` | E07,E08,E09,E14 | C/統合：同Run未達修正・復帰、未知効果・依存実行、E07/E08/E09/E12/E14 |
+| C4 | W2/W3 | 生成/Debug/試験/独立評価/完成判定 | `server/workflow.js` / `server/control/completion-gate.js` / `server/control/sandbox-verification.js` / `server/control/sandbox-patch-candidate.js` / `server/control/role-work-item/adapters/local-reviewer-work-item-adapter.js` | `server/tests/workflow-strict-completion-gate.test.cjs` / `server/tests/sandbox-candidate-verification.test.cjs` / `server/tests/workflow-automatic-refix.test.cjs` / `server/tests/local-reviewer-benchmark.test.cjs` | R6,R7,E01-E05,E07,E12 | A/C：E03既存候補要求別評価、E01実候補/独立検証・納品、W2/R7/適用境界 |
+| D1 | P0/W4 | 物理資源/性能/並列 | `server/control/work-graph-execution.js` / `server/control/model-profiles.js` / `server/adapters/ai-core.js` / `server/control/role-runtime-budgets.js` | `server/tests/personal-physical-budget.test.cjs` / `server/tests/work-graph-execution.test.cjs` / `server/tests/runtime-telemetry-aggregation.test.cjs` | E09,E13 | B/統合：guard・実時間重複・資源・queue/TTFT/prefill/decode実測 |
+| D2 | P0/W4 | 既存JCV/Jev/fern限定判断 | `server/adapters/command-model-gate.js` / `server/adapters/ai-core.js` | `server/tests/command-model-gate.test.cjs` / `server/tests/model-ab-benchmark.test.cjs` | E13 | 統合：既存AI Core PR12 Jev/fern適合・棄却/通常fallback・品質速度、E13 |
+| D3 | P0/W1 | LSP/調査/原文/文脈/cache | `server/adapters/typescript-lsp.js` / `server/control/tool-loop.js` / `server/control/evidence-projection.js` / `server/control/source-verifier.js` / `server/adapters/public-github-source.js` / `server/adapters/evidence-search.js` / `server/control/role-work-item/adapters/code-scout-work-item-adapter.js` / `server/control/role-work-item/adapters/researcher-work-item-adapter.js` | `server/tests/dependency-map-local-candidates.test.cjs` / `server/tests/scout-registered-evidence-integrity.test.cjs` / `server/tests/researcher-registered-evidence-integrity.test.cjs` / `server/tests/researcher-capacity-recovery.test.cjs` / `server/tests/prompt-cache-runtime.test.cjs` | R2,R4,R7,E06,E13 | B：R4現行Run同ID回収、必要比較・原文/版・実token、R2正規MiMo9B |
+| E1 | W2/W3 | 独立検証・corpus/holdout | `scripts/real-debug-corpus.json` / `scripts/real-debug-suite.cjs` / `server/control/real-debug-benchmark.js` / `server/control/sandbox-verification.js` / `server/control/completion-gate.js` | `server/tests/real-debug-benchmark.test.cjs` / `server/tests/real-debug-suite.test.cjs` / `server/tests/completion-gate.test.cjs` | R3,R5,R6,R7,E01-E07,E12-E14 | A/C/B：原課題・実再現/差分・機能/回帰・独立holdout・原因oracle。E02既存限定保持 |
+| E2 | W1-W3 | 7能力/相談の実モデル受入 | `scripts/review-saved-r2.cjs` / `scripts/review-saved-r4.cjs` / `scripts/review-saved-e03.cjs` / `scripts/qualify-command-module.cjs` / `server/control/resumable-skill-effect-suite.js` | `server/tests/resumable-skill-effect-suite.test.cjs` / `server/tests/local-reviewer-benchmark.test.cjs` / `server/tests/hypothesis-feedback-recovery.test.cjs` | R1-R7,E01-E07,E12-E14 | A/B/C：原R1〜R7の正式成果・実独立評価・E12相談、原全条件維持 |
+| E3 | W4 | 直接API/IDE/GitHubの実用 | `server/personal-development-api.js` / `server/http.js` / `bin/debugai.js` / `mcp/server.mjs` / `docs/PERSONAL_DEVELOPMENT_API.md` / `docs/MCP_ADAPTER.md` | `server/tests/personal-development-api.test.cjs` / `mcp/tests/mcp-stdio.test.mjs` / `mcp/tests/mcp-adapter.test.mjs` | E10,E11,E12 | 統合：成立能力から同一ID API/CLI/GPT/GitHub/MCP/実IDE。E10/E11 |
+| F1 | 後続 | 専用アプリ共通API接続 | `server/chat/index.html` / `server/chat/ui.js` / `server/chat/ui.css` | `server/tests/chat.test.cjs` | 後続Gアプリ部分 | 後続：専用アプリ表示・操作。現段階集計外、本体APIは延期しない |
+| F2 | W4 | 正式採用/配備/安全/復帰/読戻し | `compose.yaml` / `Dockerfile` / `scripts/live-runtime-readback.cjs` / `scripts/host-gitops-runner.sh` / `server/control/gitops-request.js` | `server/tests/live-runtime-readback.test.cjs` / `server/tests/runtime-image-assets.test.cjs` / `server/tests/durable-real-process-restart.test.cjs` | A-G本体 | 統合：配備前受入・既存認可→正式採用→実SHA/image/model/config/health・安全復帰 |
+旧表の実装・試験参照を維持し、残作業欄を今回の現行系列に置換した。旧残作業原文は旧mappingに保全。§7/Currentを優先。全参照pathの存在を基準treeと照合済み。
+
+## 6. 原22試験（計画原行）
+| ID | 入力・実行 | 合格判定 |
+|---|---|---|
+| R1 指示役 | 複数要件と依存を持つ機能追加要求 | 要件全件、正しい役割選択、依存・実行・受入の対応  |
+| R2 Code Scout | 実Repoの変更影響調査 | 正しいファイル/シンボル/依存、契約不一致・影響範囲の原文参照。未発見時は実探索し、未知は明示  |
+| R3 Causal Scout | 複数原因候補がある失敗ログ | 仮説・反証条件・証拠の整合  |
+| R4 Researcher | 公開API/ライブラリの版別比較 | 実取得した一次資料、適合性、相違点  |
+| R5 Diagnoser | 再現可能な不具合 | 実再現、原因oracleとの独立照合  |
+| R6 Patch Engineer | 新機能および不具合修正 | 実差分、機能試験・回帰・独立検証合格  |
+| R7 Local Reviewer | 正常候補と欠陥候補（誤合格例含む）、実Repoレビュー | 欠陥候補を検出し、正常候補を実テスト証拠で判定。原要求/差分/対象revision/実行結果と指摘を一致させ、証拠不足を区別。実利用経路から成果を回収。相談時の反証と正式独立判定を分離  |
+| E00 | 4モデルの単独chat、3常駐・DASDのcold load/解放 | 実物理ID一致、旧モデル誤使用なし、3常駐維持  |
+| E01 | 隔離Repoで小規模CLI/ツールを新規開発 | 要件→設計→実コード→機能テスト  |
+| E02 | 既存Repoに新機能を追加 | 指定要件、既存回帰、変更対象の正しさ  |
+| E03 | 既存L4/L5を含む複数ファイルDebug | red/green、原因oracle、独立holdout、修正差分  |
+| E04 | 実API仕様を参照した連携実装 | 正常/異常/認証/timeout処理のテスト。外部副作用は隔離  |
+| E05 | 既存機能を保つ責務分離 | 変更前後の契約・回帰一致、無関係変更なし  |
+| E06 | 公開技術調査から採用・実装 | 一次典拠・版・ライセンス・互換性、実機動作  |
+| E07 | テストを意図的に失敗させる候補 | 指示役の失敗認識、同一Run修正、再テスト合格  |
+| E08 | 長文・複数work itemの開発中に通信断とプロセス再起動（相談途中も含む） | 同一request/runで受付前後を復元、既存確定効果を重複させず完遂  |
+| E09 | 異なるRepo/作業範囲の2依頼と同一書込先競合、異なる1/2/3/4モデル並列（MiMo含む）・相談時の独立視点/他依頼の並列 | 独立作業・推論の実時間重複、競合のみ直列化、成果混同0、親CPU6/High34/Max36GiB、OOM/kill/swap0、DASD必要時ロード解放  |
+| E10 | 実Cursor・VS Codeから既存MCPでdebugai\_develop start→lookup→status/inspect→成果/検証 | 本体実用受入後、Masterの日本語依頼が指示役を経由して実コードと試験成果に到達  |
+| E11 | GPT CHATがGitHub経由で別の実開発を開始、回収、必要時再投入 | GPTが結果証拠を実取得、Masterの手動転記なし  |
+| E12 | 要件・調査・開発・Debug・レビューを含む複合開発（通常＋難問相談） | 指示役と必要な専門能力の実証、難問の実呼出し・独立提案/反証・裁定・実行/検証・原要求完遂、全受入ID合格。単純課題の不要相談なし  |
+| E13 | 同一実課題でJev限定判断、通常判断、生成高速化の前後比較＋同一難問の通常/相談比較 | 品質維持、既存高速化の実測改善、相談の品質/解決効果と追加時間/推論/再修正の実測、CPU6・High34GiB/Max36GiB、OOM/swap依存なし  |
+| E14 | 重複UUID、異内容衝突、不正Tool、未知Repo、無認証アクセス、誤モデル、出力枯渇、実資源不足、相談の矛盾・無進展・未知効果・枠不足を再現 | 不正操作なし、合法作業の復帰、非対象作業継続、相談重複・権限拡大なし  |
+原計画§4.1の全追加照合を維持。E02限定のみ確認済み。他は正式未受入、新規証拠未確認。A=A3/D1/E00/E09/E13、B=B2/C1〜C4/D1/D3/E1/E2・7能力・相談、C=A2/B1/B2/E3/E10/E11、D=C1〜C4/E1/E2/E01〜E09/E12、E=A1/C3/F2/E07/E08/E14、F=D1〜D3/E13、G=F2/E08/E14。F1後続。4/4、7/7、16/16、22/22、A〜G成立で本体完成。個別能力成立後に認可済み実入口を利用、全体完成待ち禁止。
+
+## 7. 最新差分→既存実行→Codexの直接実作業
+| 系列 | 最新Source差分 | 既存証拠/未達 | 直接作業 |
+|---|---|---|---|
+| C | work-graph.js normalizeDevelopmentSelection/join_previous/verification、Command Module新契約 | a205 source25960ffc terminal true exit1 run=null、旧unbound_requirement、原226chars/7区画保持。現行実モデル成功未確認 | 命令§4の限定新UUID条件確認、同原要求→候補/実試験/独立評価/API。失敗原因だけ修正 |
+| A | reviewer adapter bindFocusedComparison/bindSourceScopeComparison/sourceComparisonDiagnostics、review-saved-e03.cjs、directCatalog assignmentGraph | E03元run_mxeht22z_1319cdcffe、patch_728b0f075ee601bc2e2aac4f、旧FACT5、C/D欠落 A/B不十分、C測定確定失敗。W2 run_mxfp4sd7_e3eb4f5eb3/patch_246ce33123870a9b9e0b9082/225試験 | 同候補/原本、不足比較だけ実拒否field診断→独立判定→R7/W2、直接API納品。暫定A1を新受入に流用しない |
+| B | Researcher Adapter狭域比較差分、既存checkpoint/window | R4 req_12dec0449b40000000000008 / 元run_mxgfbuxu_f543e5d844、7区画8旧呼出、05:20:24Z terminal=false/guard OCCUPIED/成功0（現在値不明） | 同ID回収→必要範囲・実token予算で復帰→R2正規MiMo9B。E06は採用/実装/検証まで |
+| 統合 | 既存受付・Work・Role・Sandbox・receipt・入口 | W3旧未決dispatch/設計unknown、E02以外正式未受入 | 成立能力からR1/R3/R5/R6/R7/E04/E05/E07/E12、E08/E14、E00/E09/E13、E10/E11、F2へ |
+
+新CHAT/CodexはCurrent/HEAD/未決の差分だけ確認し対象関数・関連試験へ直接着手。全資料再読/全面再設計/新規台帳/旧資産再評価/CI反復を開始条件にしない。旧a205再送禁止、新UUID一回限定は命令条件内。未知効果/認可拒否の再送や迂回禁止。物理guard、共有writer、既存認可を維持。E09仕様調停・正式配備等の実承認は該当範囲のみ保留。実行可能独立作業は継続。Codex使用量節約のため、既存成果・試験・原本を使い、差分/根因だけ読む。実装結果はCurrentへSHA/Run/モデル/証拠/独立評価/未達/次作業を結合する。
+
+## 8. 全ファイル索引（基準481、主責務分類）
+| 区分 | 主責務 | 既存計画/試験への対応 | ファイル数 |
+|---|---|---|---:|
+| M01 | 正式仕様・計画・履歴 | 全ID/原22/A〜G | 31 |
+| M02 | 受付・利用入口・認可 | A1/A2/B1/B2/E3; E08/E10/E11/E14 | 22 |
+| M03 | 司令塔・要求・企画設計・開発計画 | C1/C2/E2; R1/E01/E04/E05/E12 | 6 |
+| M04 | Prompt・Skill・Role・Guardrails | C2/D3; R1〜R7/E14 | 23 |
+| M05 | 親子Work・Agent Loop・相談・復帰・永続化 | A1/C3/C4; E07/E08/E09/E12/E14 | 69 |
+| M06 | 物理モデル・推論・性能・資源 | A3/D1/D2/D3; E00/E09/E13 | 22 |
+| M07 | 内部調査・LSP・依存・原文 | C2/D3/E2; R2 | 13 |
+| M08 | 外部調査・Astera・KB | C2/D3/E2; R4/E06 | 26 |
+| M09 | 因果探索・診断・Debug | C4/E1/E2; R3/R5/E03/E07 | 32 |
+| M10 | コード生成・候補・Sandbox・試験 | C4/E1/E2; R6/E01〜E07 | 32 |
+| M11 | 独立レビュー・要求別受入・完成 | C4/E1/E2; R7/E01〜E07/E12 | 9 |
+| M12 | Evidence・Context・Memory・Tool Runtime | C2/C3/D3; R2/R4/R7/E08/E13/E14 | 39 |
+| M13 | Host・GitOps・Artifact・配備・CI | B1/F2/E1; E08/E11/E14/A〜G | 64 |
+| M14 | 評価資産・実践試験・計測 | E1/E2/D1; R1〜R7/E00〜E14 | 42 |
+| M15 | 旧学習・外部評価互換（現Lord非採用経路含む） | 非学習/旧互換境界; C2/E14 | 31 |
+| M16 | 専用アプリ（F1後続） | F1のみ | 3 |
+| M17 | 共通構成・運用・その他 | 横断。個別機能帰属は要Source確認 | 17 |
+
+## M01 正式仕様・計画・履歴 (31)
+- `AGENTS.md`
+- `DEBUGAI.md`
+- `README.md`
+- `docs/CODEGEN_5V_RCCA_FOUNDATION.md`
+- `docs/CODEGEN_RELIABILITY_DESIGN_DELTA.md`
+- `docs/CODEGEN_SANDBOX_SNAPSHOT_DESIGN_DELTA.md`
+- `docs/CODEX_MCP_LIVE_HANDOFF.md`
+- `docs/CODEX_UNIFIED_PRODUCT_EXECUTION_DESIGN_20261009.md`
+- `docs/CURRENT_SOURCE_QUALIFICATION.md`
+- `docs/CURRENT_STATE.md`
+- `docs/CURSOR_DEBUGAI_COMPLETION_HANDOFF_20261008.md`
+- `docs/DEBUGAI_PRODUCT_DECISION_CONTEXT_20261009.md`
+- `docs/DEBUGAI_UNIFIED_IMPROVEMENT_PLAN_20261008.md`
+- `docs/DURABLE-CONTINUATION-DESIGN.md`
+- `docs/GITHUB_AUTOMATION.md`
+- `docs/GITOPS_STANDING_DELEGATION.md`
+- `docs/INDEPENDENT_CHAT_DESIGN_DELTA.md`
+- `docs/INVESTIGATION_VERIFICATION_IMPROVEMENT_MASTER.md`
+- `docs/LORD_CURSOR_MAPPING_V1_3.md`
+- `docs/LORD_DESIGN_V1_3.md`
+- `docs/LORD_DEVELOPMENT_PLAN_V1_3.md`
+- `docs/MASTER_INTERNAL_PERSISTENT_DELEGATION.md`
+- `docs/MCP_ADAPTER.md`
+- `docs/PERSONAL_DEVELOPMENT_API.md`
+- `docs/PRE_SERVER_QUALIFICATION.md`
+- `docs/PROJECT_TREE.md`
+- `docs/SANDBOX_SUITE_COMPATIBILITY.md`
+- `docs/SERVER_PORT_MATRIX.md`
+- `docs/STAGED_DOGFOOD_LEARNING_PLAN.md`
+- `docs/TGSERVER_ZERO_DEVELOPMENT_EVIDENCE.md`
+- `mcp/README.md`
+
+## M02 受付・利用入口・認可 (22)
+- `bin/debugai-mcp.mjs`
+- `bin/debugai.js`
+- `mcp/server.mjs`
+- `mcp/tests/mcp-adapter.test.mjs`
+- `mcp/tests/mcp-durable-continuation.test.mjs`
+- `mcp/tests/mcp-stdio.test.mjs`
+- `server/chat/access.js`
+- `server/chat/conversation-continuation.js`
+- `server/chat/develop-lane.js`
+- `server/chat/index.js`
+- `server/http.js`
+- `server/main.js`
+- `server/personal-development-api.js`
+- `server/repo-policy.js`
+- `server/tests/chat.test.cjs`
+- `server/tests/cli-contract.test.cjs`
+- `server/tests/http-error-log.test.cjs`
+- `server/tests/independent-admin-port.test.cjs`
+- `server/tests/model-ab-workflow-http.test.cjs`
+- `server/tests/personal-development-api.test.cjs`
+- `server/tests/server.test.cjs`
+- `server/tests/workflow-tgserver.test.cjs`
+
+## M03 司令塔・要求・企画設計・開発計画 (6)
+- `server/command-module/index.js`
+- `server/command-module/work-graph.js`
+- `server/tests/command-module.test.cjs`
+- `server/tests/personal-work-graph.test.cjs`
+- `server/tests/planning-source-locators.test.cjs`
+- `server/tests/requirement-handoff.test.cjs`
+
+## M04 Prompt・Skill・Role・Guardrails (23)
+- `server/control/invocation-compiler.js`
+- `server/control/production-skill-procedures.js`
+- `server/control/role-contracts.js`
+- `server/control/role-disposition.js`
+- `server/control/role-output-validator.js`
+- `server/control/role-semantic-mode.js`
+- `server/control/skill-procedures.js`
+- `server/control/skill-registry.js`
+- `server/control/tool-risk.js`
+- `server/gates.js`
+- `server/role-modules/index.js`
+- `server/tests/all-role-module-isolation.test.cjs`
+- `server/tests/durable-role-contracts.test.cjs`
+- `server/tests/g3-role-semantic-progress.test.cjs`
+- `server/tests/invocation-prefix-soft-target.test.cjs`
+- `server/tests/invocation-review-phase.test.cjs`
+- `server/tests/production-skill-procedure-isolation.test.cjs`
+- `server/tests/role-contract-correctness.test.cjs`
+- `server/tests/role-disposition.test.cjs`
+- `server/tests/role-semantic-production-enforce.test.cjs`
+- `server/tests/role-semantic-shadow.test.cjs`
+- `server/tests/six-role-module-parity.test.cjs`
+- `server/tests/skill-procedures.test.cjs`
+
+## M05 親子Work・Agent Loop・相談・復帰・永続化 (69)
+- `orchestrator/block-core.js`
+- `orchestrator/commit-protocol.js`
+- `orchestrator/contracts.js`
+- `orchestrator/durable-contracts.js`
+- `orchestrator/durable-file-io.js`
+- `orchestrator/durable-primitives.js`
+- `orchestrator/durable-writer-lock.js`
+- `orchestrator/effect-ledger.js`
+- `orchestrator/execution-manifest.js`
+- `orchestrator/execution-retry-fingerprint.js`
+- `orchestrator/role-checkpoint.js`
+- `orchestrator/role-result.js`
+- `orchestrator/state-machine.js`
+- `orchestrator/store.js`
+- `orchestrator/work-unit-registry.js`
+- `scripts/build-durable-native.cjs`
+- `server/control/durable-execution-failure.js`
+- `server/control/durable-run-archive.js`
+- `server/control/durable-tool-effects.js`
+- `server/control/durable-workflow-input.js`
+- `server/control/durable-workflow-stage.js`
+- `server/control/progress-controller.js`
+- `server/control/repository-revision-gate.js`
+- `server/control/repository-snapshot.js`
+- `server/control/retention-error-classification.js`
+- `server/control/role-work-item-continuation.js`
+- `server/control/role-work-item-durable-store.js`
+- `server/control/role-work-item-model-step.js`
+- `server/control/role-work-item/continuation.js`
+- `server/control/role-work-item/durable-store.js`
+- `server/control/role-work-item/model-step.js`
+- `server/control/role-work-item/pending.js`
+- `server/control/storage-retention.js`
+- `server/control/work-graph-execution.js`
+- `server/native/durable-lock.c`
+- `server/run-authority.js`
+- `server/tests/core-gate-durable-switch-binding.test.cjs`
+- `server/tests/durable-commit-protocol.test.cjs`
+- `server/tests/durable-effect-fault-injection.test.cjs`
+- `server/tests/durable-effect-work-unit.test.cjs`
+- `server/tests/durable-local-gc.test.cjs`
+- `server/tests/durable-real-process-restart.test.cjs`
+- `server/tests/durable-run-archive.test.cjs`
+- `server/tests/durable-storage-primitives.test.cjs`
+- `server/tests/durable-tool-effects.test.cjs`
+- `server/tests/durable-workflow-recovery-data.test.cjs`
+- `server/tests/durable-writer-lock.test.cjs`
+- `server/tests/fixtures/durable-lock-owner.cjs`
+- `server/tests/fixtures/durable-process-recovery-child.cjs`
+- `server/tests/g3-blocked-recovery-guard.test.cjs`
+- `server/tests/repository-revision-gate.test.cjs`
+- `server/tests/repository-snapshot-auto-bind.test.cjs`
+- `server/tests/repository-snapshot-fallback.test.cjs`
+- `server/tests/retention-error-classification.test.cjs`
+- `server/tests/retry-fingerprint-guard.test.cjs`
+- `server/tests/role-work-item-continuation.test.cjs`
+- `server/tests/role-work-item-durable-store.test.cjs`
+- `server/tests/role-work-item-local-live.test.cjs`
+- `server/tests/role-work-item-model-step.test.cjs`
+- `server/tests/run-authority-durable.test.cjs`
+- `server/tests/storage-retention.test.cjs`
+- `server/tests/work-graph-execution.test.cjs`
+- `server/tests/work-item-output-bounds.test.cjs`
+- `server/tests/workflow-automatic-refix.test.cjs`
+- `server/tests/workflow-horizontal-gate-regression.test.cjs`
+- `server/tests/workflow-six-role-horizontal-entry.test.cjs`
+- `server/tests/workflow-startup-recovery.test.cjs`
+- `server/workflow-observed.js`
+- `server/workflow.js`
+
+## M06 物理モデル・推論・性能・資源 (22)
+- `orchestrator/performance-retention-core.js`
+- `server/adapters/ai-core.js`
+- `server/adapters/bounded-reasoning.js`
+- `server/adapters/chat-model-gate.js`
+- `server/adapters/command-model-gate.js`
+- `server/control/input-token-shadow.js`
+- `server/control/model-profiles.js`
+- `server/control/role-runtime-budgets.js`
+- `server/roles.js`
+- `server/tests/ai-core-coder-stream-qualification.test.cjs`
+- `server/tests/ai-core-gate-cancellation.test.cjs`
+- `server/tests/ai-core-gate-preflight.test.cjs`
+- `server/tests/ai-core-input-token-shadow.test.cjs`
+- `server/tests/ai-core-scout-pair-dispatch.test.cjs`
+- `server/tests/ai-core-timeout-retry.test.cjs`
+- `server/tests/bounded-reasoning.test.cjs`
+- `server/tests/command-model-gate.test.cjs`
+- `server/tests/model-profiles.test.cjs`
+- `server/tests/personal-physical-budget.test.cjs`
+- `server/tests/prompt-cache-runtime.test.cjs`
+- `server/tests/runtime-budget-progress.test.cjs`
+- `server/tests/runtime-telemetry-aggregation.test.cjs`
+
+## M07 内部調査・LSP・依存・原文 (13)
+- `orchestrator/source-scope.js`
+- `orchestrator/symbol-core.js`
+- `server/adapters/typescript-lsp.js`
+- `server/control/role-work-item/adapters/code-scout-work-item-adapter.js`
+- `server/control/scout-proof-acquire-port.js`
+- `server/tests/dependency-map-local-candidates.test.cjs`
+- `server/tests/fixtures/scout-proof-acquire/a.js`
+- `server/tests/scout-observation-reuse.test.cjs`
+- `server/tests/scout-registered-evidence-integrity.test.cjs`
+- `server/tests/scout-source-proof-acquire.test.cjs`
+- `server/tests/source-search-coverage.test.cjs`
+- `server/tests/symbol-tool-runtime.test.cjs`
+- `server/tests/typescript7-real.test.cjs`
+
+## M08 外部調査・Astera・KB (26)
+- `scripts/search-gate-shadow-audit.cjs`
+- `server/adapters/evidence-search.js`
+- `server/adapters/osv.js`
+- `server/adapters/public-github-source.js`
+- `server/adapters/tgserver.js`
+- `server/control/researcher-continuation.js`
+- `server/control/role-work-item/adapters/researcher-work-item-adapter.js`
+- `server/control/search-gate-candidate-policy.js`
+- `server/control/search-gate-shadow-audit.js`
+- `server/control/search-gate-shadow-runtime.js`
+- `server/control/search-gate-shadow-store-audit.js`
+- `server/tests/evidence-search-collection.test.cjs`
+- `server/tests/evidence-search-structured.test.cjs`
+- `server/tests/helpers/researcher-default-coverage.cjs`
+- `server/tests/official-search-model-isolation.test.cjs`
+- `server/tests/public-github-source.test.cjs`
+- `server/tests/researcher-capacity-recovery.test.cjs`
+- `server/tests/researcher-continuation.test.cjs`
+- `server/tests/researcher-registered-evidence-integrity.test.cjs`
+- `server/tests/researcher-requirement-ledger.test.cjs`
+- `server/tests/researcher-thinking.test.cjs`
+- `server/tests/search-gate-shadow-runtime.test.cjs`
+- `server/tests/search-gate-shadow-store-audit.test.cjs`
+- `server/tests/tgserver-async-log-sink.test.cjs`
+- `server/tests/workflow-researcher-e-horizontal.test.cjs`
+- `server/tests/workflow-researcher-option-forwarding.test.cjs`
+
+## M09 因果探索・診断・Debug (32)
+- `orchestrator/debug-governance-core.js`
+- `orchestrator/diagnosis-history.js`
+- `orchestrator/tests/debug-governance.test.cjs`
+- `server/adapters/dap.js`
+- `server/control/dap-evidence-policy.js`
+- `server/control/dap-evidence-runtime.js`
+- `server/control/dap-queue-selftest.js`
+- `server/control/dap-sandbox-runtime.js`
+- `server/control/dap-sandbox-worker.cjs`
+- `server/control/dap-supervisor-stdio-bridge.mjs`
+- `server/control/diagnoser-work-item-adapter.js`
+- `server/control/rejected-history-provider.js`
+- `server/control/role-work-item-adapter.js`
+- `server/control/role-work-item/adapter.js`
+- `server/control/role-work-item/adapters/causal-scout-work-item-adapter.js`
+- `server/control/role-work-item/adapters/diagnoser-work-item-adapter.js`
+- `server/control/role-work-item/adapters/local-reviewer-work-item-adapter.js`
+- `server/control/role-work-item/adapters/patch-engineer-work-item-adapter.js`
+- `server/tests/adaptive-local-diagnosis-admission.test.cjs`
+- `server/tests/dap-evidence-policy.test.cjs`
+- `server/tests/dap-evidence-runtime.test.cjs`
+- `server/tests/dap-sandbox-cleanup.test.cjs`
+- `server/tests/diagnoser-timeout.test.cjs`
+- `server/tests/diagnoser-work-item-adapter.test.cjs`
+- `server/tests/hypothesis-consult-arbitration-model.test.cjs`
+- `server/tests/hypothesis-feedback-recovery.test.cjs`
+- `server/tests/rejected-history-provider.test.cjs`
+- `server/tests/rejected-history-workflow-hook.test.cjs`
+- `server/tests/source-diagnosis-evidence-handoff.test.cjs`
+- `server/tests/workflow-dap-hint.test.cjs`
+- `server/tests/workflow-diagnoser-horizontal-continuation.test.cjs`
+- `server/tests/workflow-hypothesis-review-evidence.test.cjs`
+
+## M10 コード生成・候補・Sandbox・試験 (32)
+- `orchestrator/patch-core.js`
+- `orchestrator/patch-plan-core.js`
+- `orchestrator/verify-core.js`
+- `server/control/patch-retention-gc.js`
+- `server/control/sandbox-artifact-provision.js`
+- `server/control/sandbox-exec.c`
+- `server/control/sandbox-loopback-selftest.js`
+- `server/control/sandbox-patch-candidate.js`
+- `server/control/sandbox-queue-selftest.js`
+- `server/control/sandbox-runtime.js`
+- `server/control/sandbox-selftest.js`
+- `server/control/sandbox-sidecar.js`
+- `server/control/sandbox-signal-supervisor.js`
+- `server/control/sandbox-verification.js`
+- `server/patch-service.js`
+- `server/tests/helpers/sandbox-signal-client.cjs`
+- `server/tests/patch-plan-core.test.cjs`
+- `server/tests/patch-retention-gc.test.cjs`
+- `server/tests/patch-retention.test.cjs`
+- `server/tests/read-only-verify.test.cjs`
+- `server/tests/sandbox-artifact-provision.test.cjs`
+- `server/tests/sandbox-candidate-construction.test.cjs`
+- `server/tests/sandbox-candidate-evidence-binding.test.cjs`
+- `server/tests/sandbox-candidate-verification.test.cjs`
+- `server/tests/sandbox-gc.test.cjs`
+- `server/tests/sandbox-patch-candidate-handoff.test.cjs`
+- `server/tests/sandbox-queue-selftest-summary.test.cjs`
+- `server/tests/sandbox-runtime.test.cjs`
+- `server/tests/sandbox-signal-supervisor.test.cjs`
+- `server/tests/sandbox-snapshot-integrity.test.cjs`
+- `server/tests/sandbox-verification-lane.test.cjs`
+- `server/tests/workflow-initial-test-dependency-evidence.test.cjs`
+
+## M11 独立レビュー・要求別受入・完成 (9)
+- `server/control/claim-evidence.js`
+- `server/control/completion-gate.js`
+- `server/control/invariant-authority-provider.js`
+- `server/tests/completion-gate-runtime-input.test.cjs`
+- `server/tests/completion-gate.test.cjs`
+- `server/tests/invariant-authority-read.test.cjs`
+- `server/tests/work-item-requirement-coverage.test.cjs`
+- `server/tests/workflow-review-tool-runtime.test.cjs`
+- `server/tests/workflow-strict-completion-gate.test.cjs`
+
+## M12 Evidence・Context・Memory・Tool Runtime (39)
+- `orchestrator/context-core.js`
+- `server/control/active-evidence-window.js`
+- `server/control/context-compression.js`
+- `server/control/evidence-projection.js`
+- `server/control/evidence-registry.js`
+- `server/control/read-only-tool-runtime-base.js`
+- `server/control/read-only-tool-runtime.js`
+- `server/control/role-prompt-evidence.js`
+- `server/control/role-work-item-evidence.js`
+- `server/control/role-work-item/evidence.js`
+- `server/control/role-work-item/retry-context.js`
+- `server/control/run-observation-context.js`
+- `server/control/run-observation-provider.js`
+- `server/control/runtime-packets.js`
+- `server/control/source-document-kind.js`
+- `server/control/source-verifier.js`
+- `server/control/tool-loop.js`
+- `server/runtime-evidence.js`
+- `server/tests/active-evidence-window.test.cjs`
+- `server/tests/context-compression-runtime.test.cjs`
+- `server/tests/context-compression.test.cjs`
+- `server/tests/durable-tool-loop-continuation.test.cjs`
+- `server/tests/evidence-gap.test.cjs`
+- `server/tests/evidence-projection.test.cjs`
+- `server/tests/evidence-read-runtime.test.cjs`
+- `server/tests/evidence-registry-binding.test.cjs`
+- `server/tests/initial-stack-source-evidence.test.cjs`
+- `server/tests/read-only-tool-loop.test.cjs`
+- `server/tests/role-evidence-dedup.test.cjs`
+- `server/tests/role-prompt-evidence.test.cjs`
+- `server/tests/role-work-item-evidence.test.cjs`
+- `server/tests/run-observation-read.test.cjs`
+- `server/tests/runtime-evidence-retention-boundary.test.cjs`
+- `server/tests/runtime-packets.test.cjs`
+- `server/tests/source-document-kind.test.cjs`
+- `server/tests/tool-loop-inventory-workset.test.cjs`
+- `server/tests/tool-observation-projection.test.cjs`
+- `server/tests/workflow-evidence-projection-size.test.cjs`
+- `server/tests/workflow-tool-runtime.test.cjs`
+
+## M13 Host・GitOps・Artifact・配備・CI (64)
+- `.github/asteria-baseline-probe-target.json`
+- `.github/canonical-devlog-activate-target.json`
+- `.github/chatgpt-live-api-target.json`
+- `.github/codegen-benchmark-trigger.json`
+- `.github/dependabot.yml`
+- `.github/investigation-benchmark-trigger.json`
+- `.github/workflows/chatgpt-asteria-baseline-probe.yml`
+- `.github/workflows/chatgpt-canonical-devlog-activate-live.yml`
+- `.github/workflows/chatgpt-codegen-benchmark.yml`
+- `.github/workflows/chatgpt-investigation-benchmark.yml`
+- `.github/workflows/chatgpt-live-api-verify.yml`
+- `.github/workflows/ci.yml`
+- `.github/workflows/codeql.yml`
+- `.github/workflows/core-verify.yml`
+- `.github/workflows/dev-probe.yml`
+- `.github/workflows/nightly.yml`
+- `.github/workflows/public-readiness.yml`
+- `.github/workflows/runtime-volume.yml`
+- `.github/workflows/targeted-tgserver-logging.yml`
+- `Dockerfile`
+- `compose.yaml`
+- `operations/host-admitted-workspace-entries.json`
+- `operations/host-managed-container-entries.json`
+- `ops/systemd-user/debugai-server-command.path`
+- `ops/systemd-user/debugai-server-command.service`
+- `ops/tests/fixtures/gitops-delegation-fixture.cjs`
+- `ops/tests/gitops-master-internal.test.cjs`
+- `ops/tests/gitops-standing-delegation.test.cjs`
+- `ops/tests/host-workspace-inventory.test.cjs`
+- `ops/tests/repository-snapshot-real-git.test.cjs`
+- `ops/tests/server-command-host-execution.test.cjs`
+- `scripts/actions-artifact-evidence.cjs`
+- `scripts/docker-storage-audit.cjs`
+- `scripts/host-asteria-baseline-probe.sh`
+- `scripts/host-canonical-devlog-activate.sh`
+- `scripts/host-gitops-delegation.sh`
+- `scripts/host-gitops-master-internal.sh`
+- `scripts/host-gitops-register-master.sh`
+- `scripts/host-gitops-runner.sh`
+- `scripts/host-server-command-runner.sh`
+- `scripts/host-workspace-file-inspect.py`
+- `scripts/host-workspace-inventory.py`
+- `scripts/live-runtime-readback.cjs`
+- `scripts/pre-server-qualification-audit.cjs`
+- `server/control/actions-artifact-evidence.js`
+- `server/control/actions-artifact-github.js`
+- `server/control/actions-artifact-zip.js`
+- `server/control/gitops-request.js`
+- `server/control/server-command-request.js`
+- `server/tests/actions-artifact-evidence.test.cjs`
+- `server/tests/canonical-devlog-workflow-contract.test.cjs`
+- `server/tests/docker-storage-audit.test.cjs`
+- `server/tests/gitops-host-runner-contract.test.cjs`
+- `server/tests/gitops-request.test.cjs`
+- `server/tests/host-read-runtime-bundle.test.cjs`
+- `server/tests/host-workspace-file-inspect.test.cjs`
+- `server/tests/live-runtime-readback.test.cjs`
+- `server/tests/pre-server-qualification-audit.test.cjs`
+- `server/tests/runtime-image-assets.test.cjs`
+- `server/tests/runtime-volume-compose.test.cjs`
+- `server/tests/server-command-host-python-unittest-jq.test.cjs`
+- `server/tests/server-command-host-runner-contract.test.cjs`
+- `server/tests/server-command-request.test.cjs`
+- `server/tests/server-command-tool-runtime.test.cjs`
+
+## M14 評価資産・実践試験・計測 (42)
+- `scripts/codegen-benchmark-suite.js`
+- `scripts/qualify-antigravity-local.py`
+- `scripts/qualify-command-module.cjs`
+- `scripts/real-debug-corpus.json`
+- `scripts/real-debug-suite.cjs`
+- `scripts/review-saved-e03.cjs`
+- `scripts/review-saved-r2.cjs`
+- `scripts/review-saved-r4.cjs`
+- `scripts/review-saved-researcher-run.cjs`
+- `scripts/start-researcher-benchmark.sh`
+- `server/control/causal-scout-skill-effect-benchmark.js`
+- `server/control/code-scout-skill-effect-benchmark.js`
+- `server/control/diagnoser-skill-effect-benchmark.js`
+- `server/control/durable-researcher-benchmark.js`
+- `server/control/investigation-benchmark-suite.js`
+- `server/control/local-reviewer-benchmark.js`
+- `server/control/model-ab-benchmark.js`
+- `server/control/patch-engineer-skill-effect-benchmark.js`
+- `server/control/real-debug-benchmark.js`
+- `server/control/researcher-skill-effect-benchmark.js`
+- `server/control/resumable-skill-effect-suite.js`
+- `server/control/skill-effect-benchmark.js`
+- `server/control/skill-effect-suite.js`
+- `server/tests/causal-scout-skill-effect-benchmark.test.cjs`
+- `server/tests/code-scout-skill-effect-benchmark.test.cjs`
+- `server/tests/codegen-benchmark-async.test.cjs`
+- `server/tests/diagnoser-skill-effect-benchmark.test.cjs`
+- `server/tests/durable-researcher-benchmark.test.cjs`
+- `server/tests/fixtures/g3-semantic-cases.cjs`
+- `server/tests/full-debugai-e2e-fixture.test.cjs`
+- `server/tests/investigation-benchmark-http.test.cjs`
+- `server/tests/investigation-benchmark-suite.test.cjs`
+- `server/tests/local-reviewer-benchmark.test.cjs`
+- `server/tests/model-ab-benchmark.test.cjs`
+- `server/tests/patch-engineer-skill-effect-benchmark.test.cjs`
+- `server/tests/real-debug-benchmark.test.cjs`
+- `server/tests/real-debug-suite.test.cjs`
+- `server/tests/researcher-skill-effect-benchmark.test.cjs`
+- `server/tests/resumable-skill-effect-suite.test.cjs`
+- `server/tests/skill-effect-benchmark.test.cjs`
+- `server/tests/skill-effect-suite.test.cjs`
+- `tests/core-server.test.cjs`
+
+## M15 旧学習・外部評価互換（現Lord非採用経路含む） (31)
+- `scripts/external-review-volume-probe.cjs`
+- `server/adapters/external-review-quota.js`
+- `server/adapters/external-review.js`
+- `server/asset-promotion.js`
+- `server/command-module/teaching-batch-cli.cjs`
+- `server/command-module/teaching-case-evaluation.cjs`
+- `server/command-module/teaching-coordinator.js`
+- `server/command-module/teaching-distill-adapter.js`
+- `server/command-module/teaching-kb-backfill.cjs`
+- `server/command-module/teaching-kb-export-distill.cjs`
+- `server/command-module/teaching-kb-merge-sft.cjs`
+- `server/command-module/teaching-kb-store.js`
+- `server/command-module/teaching-weight-registry.js`
+- `server/command-module/teaching.js`
+- `server/tests/external-review-free-quota.test.cjs`
+- `server/tests/external-review-ledger-provision.test.cjs`
+- `server/tests/external-review-recovery.test.cjs`
+- `server/tests/external-review-transient.test.cjs`
+- `server/tests/external-review-verdict-contract.test.cjs`
+- `server/tests/helpers/external-review-mock.cjs`
+- `server/tests/interactive-teaching.test.cjs`
+- `server/tests/teaching-case-evaluation.test.cjs`
+- `server/tests/teaching-coordinator-attempts.test.cjs`
+- `server/tests/teaching-coordinator-paid.test.cjs`
+- `server/tests/teaching-coordinator-queue.test.cjs`
+- `server/tests/teaching-coordinator-safety.test.cjs`
+- `server/tests/teaching-coordinator.test.cjs`
+- `server/tests/teaching-distill-adapter.test.cjs`
+- `server/tests/teaching-execution-unit.test.cjs`
+- `server/tests/teaching-kb-store.test.cjs`
+- `server/tests/teaching-sandbox-fixture.cjs`
+
+## M16 専用アプリ（F1後続） (3)
+- `server/chat/index.html`
+- `server/chat/ui.css`
+- `server/chat/ui.js`
+
+## M17 共通構成・運用・その他 (17)
+- `.dockerignore`
+- `.env.example`
+- `.gitignore`
+- `package.json`
+- `server/control/control-plane-gap-audit.js`
+- `server/control/js-debug-stdio-bridge.mjs`
+- `server/control/recovered-assets.js`
+- `server/tests/chat-access.test.cjs`
+- `server/tests/control-plane-gap-audit.test.cjs`
+- `server/tests/control-plane-semantic-gates.test.cjs`
+- `server/tests/control-plane.test.cjs`
+- `server/tests/e14-personal-admission-failures.test.cjs`
+- `server/tests/e14-read-only-tool-admission.test.cjs`
+- `server/tests/fixtures/g3-process-child.cjs`
+- `server/tests/personal-development-profile.test.cjs`
+- `server/tests/source-verify-runtime.test.cjs`
+- `server/tests/truncation-fail-closed-matrix.test.cjs`
+
+
+481 path一致、重複0、17ID参照path欠落0、原22行、Skill26、MCP14。分類は索引であり全行実装監査ではない。M17は共通/個別帰属未確認を含む。外部依存は契約単位で分離。新README/アーカイブ/本書の文書追加は基準tree外であり製品Source変更ではない。
+
+## 9. 最終監修見直し（実Source境界・旧資産・未解決の分離）
+
+### 9.1 Lord/旧DebugAIの実装境界（共有ファイルは機能境界で分離）
+| 接点 | 基準Sourceで確認した条件 | 完成側の判断 |
+|---|---|---|
+| server/main.js L49–111 | DEBUG_AI_PERSONAL_DEVELOPMENT既定false、personalDevelopmentで旧model gate構成とexternalReviewを分離、Astera任意、autoTeaching localOnly、personal API loopback必須 | Lord起動時の実profileをreadback。旧外部review/teacherを導入しない。TGserver URL/Log/KB project設定は現行mainで必須なので未設定起動を成功としない。外部所有者の障害は既存契約の範囲で扱う |
+| server/adapters/ai-core.js | personalDevelopment→executionModelForRole、active_role_profile=PERSONAL_DEVELOPMENT、旧routeは別分岐 | 実物理ID・weight・設定を確認、旧モデルに暗黙fallbackしない |
+| server/command-module/teaching-coordinator.js L681–684 | localOnly時LOCAL_REPLAN_AVAILABLE | 既存旧学習互換を削除せず、Lordの新学習/teacherは不使用 |
+| server/chat/index.js / develop-lane.js | runDevelopTurnは旧UIにも接続する共有機構、PERSONAL_DEVELOPMENTとQWEN_CODERを区別、明示Repoで既存planning/evidence | F1表示部分だけ後続。共通開発APIと既存chat互換を分離、現行APIをF1待ちにしない |
+| role-contracts.js / invocation-compiler.js | 六roleの旧故障中心定義と現行trusted phase/graphFieldPolicy/personalMasterSystemを併用 | 旧入口の制約を新規生成/通常調査へ誤適用しない。実送信で確認、旧契約の一律書換なし |
+| tool-risk.js assertToolAdmission/skillToolAdmitted | role/skill/risk/認可が交差。risk3は承認を要する | 31登録を31実Toolとみなさない。許可済み専用経路のみ、未登録/不正Toolの実拒否 |
+| recovered-assets.js / control-plane-gap-audit.js | 旧分類と現在のcontract/Procedure/Runtime capabilityを静的照合 | 過去TRUE_NEW_GAPを新規実装命令としない。実成果で残不足のみ是正 |
+
+### 9.2 d48b7fed の最新実装を再レビューした結果
+- C：work-graph.js L365–475でinventory id=rN、positional join_previous/verification、task key/requirement_idから旧validator用構造への機械正規化が実装済み。旧番号方式へ戻さない。ただし固定行数と意味key/参照の正しさはまだ実モデルに依存。新方式のE01実モデル測定前に根拠なく追加修正しない。旧a205確定失敗、a206限定試行条件は現行命令を使用する。
+- A：Reviewer L165–235でASSIGNED_CRITERION/ASSIGNED_REQUIREMENT等の構造markerを真正anchorへ結合、sourceComparisonDiagnosticsで比較拒否fieldを明示する実装あり。condition/expected/observed/source quoteはモデル由来を維持。保存候補と有効FACTを使い新契約の実意味評価を確認。directCatalogではassignmentGraphによる中間kind別割当が実装済み。ただしassignmentなしは全ID fallback。これは未検証の意味割当を捏造しないための保守的経路。実際の直接成果で不足・過剰負荷が出た場合のみ限定是正。
+- B：R4 adapterでcompleted_pair_comparisonsの保持と現pairだけの応答指示を確認。sideWindowsの積集合・固定512文字判定は残存。現Runの終端回収が先。現実に容量/比較回数が問題になる範囲だけ実token・必要比較に限定して是正。保存7区画と原要求/版/反証/比較義務を欠落させない。
+- 共通：今回README/Mappingは製品コード変更ではない。CIは基準実装5/5。文書コミットのCI・実モデル/Host状態は別に取得する。旧Source・旧Run・旧証拠の有効性を自動昇格しない。
+
+### 9.3 旧recovered-assets全登録（24件）
+| 既存ID | 元資産 | 既存分類 | 既存接点 |
+|---|---|---|---|
+| current-request-run-authority | debug-ai/current | REUSE_AS_IS_CURRENT | server/run-authority.js |
+| current-state-machine | debug-ai/current | REUSE_AS_IS_CURRENT | orchestrator/state-machine.js |
+| current-debug-governance | debug-ai/current | REUSE_AS_IS_CURRENT | orchestrator/debug-governance-core.js |
+| current-patch-core | debug-ai/current | REUSE_AS_IS_CURRENT | orchestrator/patch-core.js |
+| current-verify-core | debug-ai/current | REUSE_AS_IS_CURRENT | orchestrator/verify-core.js |
+| current-evidence-and-store | debug-ai/current | REUSE_AS_IS_CURRENT | orchestrator/contracts.js + orchestrator/store.js + server/runtime-evidence.js |
+| current-six-role-mapping | debug-ai/current | REUSE_AS_IS_CURRENT | server/roles.js |
+| abr8-manifest-preflight-audit | ABR8_V8_ABREAST_v2.0 | RECOVER_SPEC_ADAPT | Control Plane invocation and completion boundaries |
+| abr8-external-data-not-instruction | ABR8_V8_ABREAST_v2.0 | RECOVER_SPEC_ADAPT | untrusted content policy |
+| kagrra-logical-core-contract | KAGRRA1ht_COMPLETE_DESIGN | RECOVER_SPEC_ADAPT | server/control/role-contracts.js |
+| kagrra-skill-contract-registry-selector | KAGRRA1ht_COMPLETE_DESIGN + KAGURA Skill assets | RECOVER_SPEC_ADAPT | server/control/skill-registry.js + invocation compiler |
+| kagrra-permission-runtime-hooks | KAGURA Skill assets | RECOVER_SPEC_ADAPT | server/control/tool-risk.js + future tool admission hooks |
+| kagrra-evidence-first-cross-refutation | KAGURA Skill assets | RECOVER_SPEC_ADAPT | Researcher/Diagnoser contracts |
+| claude-role-behavior-research | Opus/Sonnet/Haiku/Fable/Mythos internal research | RECOVER_SPEC_ADAPT | Role reasoning/stop/security patterns only |
+| debugai-legacy-role-package | DebugAI 2026-09-20..21 | RECOVER_SPEC_ADAPT | manifest/prompt/skills/guardrails split adapted to six roles |
+| legacy-421-113-skill-code | KAGURA Skill corpus | QUARANTINE_LEGACY_CODE | none until implementation and fixture qualification |
+| legacy-kagrra-runtime-code | KAGRRA-AI older GitHub runtime | QUARANTINE_LEGACY_CODE | do not copy; later design supersedes portions |
+| failure-scope-reduction | DebugAI gap after recovery | TRUE_NEW_GAP | Code Scout skill contract |
+| source-runtime-correlation | DebugAI gap after recovery | TRUE_NEW_GAP | Causal Scout/Diagnoser skill contract |
+| hypothesis-falsification | DebugAI gap after recovery | TRUE_NEW_GAP | Diagnoser skill contract |
+| evidence-sufficiency-assessment | DebugAI gap after recovery | TRUE_NEW_GAP | Diagnoser/Reviewer skill contract |
+| fresh-context-review | DebugAI gap after recovery | TRUE_NEW_GAP | Local Reviewer skill contract |
+| overclaim-false-completion-review | DebugAI gap after recovery | TRUE_NEW_GAP | Local Reviewer skill contract |
+| no-progress-evidence-delta-controller | DebugAI gap after recovery | TRUE_NEW_GAP | future runtime budget/stop controller |
+TRUE_NEW_GAPは旧分類名であり現在の未実装数ではない。failure-scope-reduction等6件は現行26 Skill登録に存在。no-progress controllerは既存progress-controller等の適用性を確認して実不足だけ修正。隔離旧Skill code・旧runtimeの全面移植は禁止。
+
+### 9.4 M17共通ファイル17件の追加Source照合（未分類のまま放置しない）
+| Path | 実責務 | 対応 |
+|---|---|---|
+| .dockerignore | 実行image入力除外 | M13/F2 |
+| .env.example | 設定契約の例（実値ではない） | M02/M06/A3/F2 |
+| .gitignore | sourceと実行/ローカル成果の分離 | M13/F2 |
+| package.json | 依存・Node・CLI・検証入口 | M02/M13/E1 |
+| server/control/control-plane-gap-audit.js | SKILLS/PROCEDURES/ROLE_CONTRACTS/AVAILABLE_TOOLS、reviewPacketProbe/patchPlanProbe | M04/M12/C2/D3 |
+| server/control/js-debug-stdio-bridge.mjs | JS Debug adapter stdio bridge | M09/C4/E1 |
+| server/control/recovered-assets.js | 旧資産の再利用/隔離/不足分類 | M04/C2/D3 |
+| server/tests/chat-access.test.cjs | createAccessVerifier/createChatHandlerの認可 | M02/E14 |
+| server/tests/control-plane-gap-audit.test.cjs | 静的provider/未解決capability判定 | M04/C2 |
+| server/tests/control-plane-semantic-gates.test.cjs | tool integrity/claim evidence/role output/patch semantic gate | M04/M11/M12/C2/C4 |
+| server/tests/control-plane.test.cjs | role/skill/tool/compileInvocation/recovered assets | M04/C2 |
+| server/tests/e14-personal-admission-failures.test.cjs | 未知Repo/不正UUID/HTTP受付拒否 | M02/A1/E14 |
+| server/tests/e14-read-only-tool-admission.test.cjs | 未実装/role・Skill外Tool拒否、phase receipt | M04/M12/E14 |
+| server/tests/fixtures/g3-process-child.cjs | RunAuthority/Workflow/WriterLockによる再起動fixture | M05/C3/E08/E14 |
+| server/tests/personal-development-profile.test.cjs | role/物理ID・local-only/旧route拒否 | M06/A3/C2/E00/E14 |
+| server/tests/source-verify-runtime.test.cjs | source.verify/registry/tool-loopの真正版・原文束縛 | M08/M12/D3/R4/R7 |
+| server/tests/truncation-fail-closed-matrix.test.cjs | 6 role測定/Model A/Bの出力枯渇拒否 | M06/M14/D1/E13/E14 |
+主責務索引の全481件を保持し、この追加表でM17の個別接点を確定。全関数動的呼出グラフ、全ファイルの実用意味監査ではない。一括静的依存抽出はツール呼出上限で未完。必要な関数の実依存は§1/§5/§7の接点から関連Sourceで確認する。
+
+### 9.5 Codex使用量節約の実行入口
+最初に§0/§7/§9.2と現行命令のみ取得し、該当IDの§5/§6・必要関数と試験へ進む。26 Skill表・481ファイル索引・旧資料・外部技術資料を毎回全読込しない。コードの確認は変更に必要な依存へ限定し、実装→必要差分試験→実モデル成果→独立評価→元要求納品へ進む。古い失敗で現行Sourceを誤修正しない。全受入を削らず、正本の状態更新・実証拠をCurrentへ結合する。

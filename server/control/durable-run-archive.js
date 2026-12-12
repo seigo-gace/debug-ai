@@ -3,6 +3,27 @@ const {contentHash}=require("../../orchestrator/durable-contracts.js");
 const {runStatePath,manifestPath}=require("../../orchestrator/commit-protocol.js");
 const {effectRecordPath,toolResultPath}=require("./durable-tool-effects.js");
 
+const {loadDurableAnalysisInput}=require("./durable-workflow-input.js");
+const {loadDurableWorkflowStage}=require("./durable-workflow-stage.js");
+// A terminal analysis is not necessarily a terminal development operation.
+function personalContinuationArchiveHold(authority,{state,manifest}){
+  if(state.job_status!=="DONE"||manifest.policy_refs?.archive_receipt_ref)return null;
+  const refs=manifest.workflow_input_refs||{};
+  if(!refs.analysis_input)return null;
+  const raw=authority.readDurableRecord(refs.analysis_input);
+  if(raw?.payload?.execution_profile!=="PERSONAL_DEVELOPMENT")return null;
+  const input=loadDurableAnalysisInput({authority,recordPath:refs.analysis_input});
+  if(input.record.run_id!==state.run_id)throw new Error("ARCHIVE_PERSONAL_INPUT_RUN_MISMATCH");
+  if(!input.payload.chat_origin||input.payload.research_roles)return null;
+  if(!refs.chat_final_analysis)return "PERSONAL_FINAL_ANALYSIS_PENDING";
+  const final=loadDurableWorkflowStage({authority,recordPath:refs.chat_final_analysis,expectedKey:"chat_final_analysis"});
+  if(final.record.run_id!==state.run_id||final.payload.input_digest!==input.record.payload_digest)throw new Error("ARCHIVE_PERSONAL_FINAL_BINDING_MISMATCH");
+  const analysis=final.payload.analysis;
+  if(analysis?.state==="AWAITING_EXTERNAL_HYPOTHESIS_REVIEW"&&analysis.external_hypothesis_review==null&&analysis.local_hypothesis_review==null)return "PERSONAL_LOCAL_REVIEW_PENDING";
+  if(analysis?.state==="HYPOTHESIS_APPROVED"&&input.payload.command_plan?.candidate?.model_selection?.roles?.includes("patch_engineer")&&!refs.chat_patch_result)return "PERSONAL_PATCH_CONTINUATION_PENDING";
+  return null;
+}
+
 const ARCHIVABLE_TERMINAL_STATUSES=new Set(["DONE","BLOCKED","FAILED"]);
 const ARCHIVE_RECEIPT_SCHEMA="debugai.durable-archive-receipt/v1";
 function safeId(value,label){const v=String(value||"");if(!/^[A-Za-z0-9._-]{1,200}$/.test(v))throw new Error(`${label}_INVALID`);return v;}
@@ -12,6 +33,7 @@ function collectEffectIds(record,set){if(!record||typeof record!=="object")retur
 function collectTerminalArchiveRecords({authority,runId}={}){
   if(!authority?.durableEnabled?.())throw new Error("DURABLE_RUN_AUTHORITY_REQUIRED");
   const {state,manifest}=authority.loadDurable(runId);if(!ARCHIVABLE_TERMINAL_STATUSES.has(state.job_status))throw new Error(`RUN_NOT_ARCHIVABLE:${state.job_status}`);
+  const hold=personalContinuationArchiveHold(authority,{state,manifest});if(hold)throw new Error(`RUN_NOT_ARCHIVABLE:${hold}`);
   const records=[],seenPaths=new Set(),effectIds=new Set();
   function add(path,record){if(typeof path!=="string"||!path||seenPaths.has(path))return;seenPaths.add(path);records.push({path,record});collectEffectIds(record,effectIds);}
   if(typeof authority.listDurableRunRecords==="function")for(const item of authority.listDurableRunRecords(runId))add(item.path,item.record);
@@ -38,4 +60,4 @@ async function archiveTerminalRun({authority,tgserver,runId,now=Date.now()}={}){
   const committed=await authority.commitDurable({runId,manifestPatch:{policy_refs:{archive_receipt_ref:path,archive_digest:bundle.digest,archive_completed_at:now,archive_source_generation:bundle.state.generation}},immutableRecords:[{path,record:receipt}]});if(committed?.state?.generation!==receipt.expected_post_archive_generation)throw new Error("ARCHIVE_RECEIPT_GENERATION_MISMATCH");
   return{receipt,path,committed};
 }
-module.exports={ARCHIVABLE_TERMINAL_STATUSES,ARCHIVE_RECEIPT_SCHEMA,archiveReceiptPath,collectTerminalArchiveRecords,archiveTerminalRun,recordKey};
+module.exports={ARCHIVABLE_TERMINAL_STATUSES,ARCHIVE_RECEIPT_SCHEMA,archiveReceiptPath,collectTerminalArchiveRecords,archiveTerminalRun,recordKey,personalContinuationArchiveHold};

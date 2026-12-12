@@ -1,7 +1,7 @@
 "use strict";
 const fs=require("node:fs");
 const path=require("node:path");
-const {prepareSandboxJob,waitSandboxResult,snapshotInventory}=require("./sandbox-runtime.js");
+const {prepareSandboxJob,waitSandboxResult,snapshotInventory,assertSnapshotManifest}=require("./sandbox-runtime.js");
 
 const {isolatedOperations,preparePatchCandidateSandboxJob}=require("./sandbox-patch-candidate.js");
 
@@ -72,10 +72,22 @@ function createSandboxVerificationLane({jobRoot=process.env.DEBUG_AI_SANDBOX_JOB
   async function collect(repo){
     if(!repo)return {status:"NOT_CONFIGURED",checks:[]};
     const checks=configuredChecks(repo);if(!checks.length)return {status:"NOT_CONFIGURED",checks:[]};
-    const out=[];
+    const out=[];let sourceDigest=null;
     for(const check of checks){
-      const job=prepare({sourceRepo:repo,jobRoot,action:check.action,args:{},timeoutMs:check.timeout_ms});
+      const job=prepare({sourceRepo:repo,jobRoot,action:check.action,args:{},timeoutMs:check.timeout_ms,requiredPaths:["package.json"]});
+      const expected=assertSnapshotManifest(job.request?.source_snapshot?.manifest);
+      // Every receipt must belong to the exact source snapshot and command.
+      // A different job's green result is not proof of this repository.
       const result=await wait({jobRoot,jobId:job.job_id,timeoutMs:check.timeout_ms+15000});
+      if(result?.schema!=="debugai.sandbox-result/v1"||result.job_id!==job.job_id||result.action!==check.action||
+        result.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||
+        result.isolation?.backend!=="sidecar+landlock+seccomp"||result.candidate_snapshot||
+        !Number.isInteger(result.code)||typeof result.timed_out!=="boolean"||result.pass!==(result.code===0&&!result.timed_out)||
+        assertSnapshotManifest(result.snapshot?.manifest).digest!==expected.digest)
+        throw new Error("SANDBOX_READ_ONLY_RESULT_BINDING_INVALID");
+      if(sourceDigest!==null&&sourceDigest!==expected.digest)
+        return {status:"NOT_CONFIGURED",reason:"SANDBOX_READ_ONLY_SOURCE_CHANGED_BETWEEN_CHECKS",checks:out};
+      sourceDigest=expected.digest;
       out.push(toEvidence(result,check));
     }
     return {status:out.some(check=>check.status!=="PASS")?"FINAL_INVALID":"FINAL_VALID",checks:out};
@@ -100,11 +112,16 @@ function createSandboxVerificationLane({jobRoot=process.env.DEBUG_AI_SANDBOX_JOB
       if(baselineDigest&& (baselineDigest!==expected.source_snapshot.manifest.digest||candidateDigest!==expected.candidate_snapshot.manifest.digest))throw new Error("SANDBOX_CANDIDATE_SOURCE_CHANGED_BETWEEN_CHECKS");
       baselineDigest=expected.source_snapshot.manifest.digest;candidateDigest=expected.candidate_snapshot.manifest.digest;
       const result=await wait({jobRoot,jobId:job.job_id,timeoutMs:check.timeout_ms+15000});
-      if(result?.schema!=="debugai.sandbox-result/v1"||result.job_id!==job.job_id||result.action!==check.action||result.candidate_construction!=="MATERIALIZED_VERIFIED"||result.snapshot?.manifest?.digest!==baselineDigest||result.candidate_snapshot?.manifest?.digest!==candidateDigest||result.candidate_snapshot?.digest!==expected.candidate_snapshot.digest||result.candidate_snapshot?.patch_candidate_ref?.id!==patchCandidate.id||result.candidate_snapshot?.patch_candidate_ref?.candidate_hash!==patchCandidate.candidate_hash)throw new Error("SANDBOX_CANDIDATE_RESULT_BINDING_INVALID");
+      if(result?.schema!=="debugai.sandbox-result/v1"||result.job_id!==job.job_id||result.action!==check.action||result.candidate_construction!=="MATERIALIZED_VERIFIED"||result.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||result.isolation?.backend!=="sidecar+landlock+seccomp"||!Number.isInteger(result.code)||typeof result.timed_out!=="boolean"||result.pass!==(result.code===0&&!result.timed_out)||assertSnapshotManifest(result.snapshot?.manifest).digest!==baselineDigest||assertSnapshotManifest(result.candidate_snapshot?.manifest).digest!==candidateDigest||result.candidate_snapshot?.digest!==expected.candidate_snapshot.digest||JSON.stringify(result.candidate_snapshot?.changed_paths)!==JSON.stringify(expected.candidate_snapshot.changed_paths)||result.candidate_snapshot?.patch_candidate_ref?.id!==patchCandidate.id||result.candidate_snapshot?.patch_candidate_ref?.candidate_hash!==patchCandidate.candidate_hash)throw new Error("SANDBOX_CANDIDATE_RESULT_BINDING_INVALID");
       // Revalidate the owning source after the check; a stale result cannot qualify it.
       isolatedOperations(patchCandidate);
       if(snapshotInventory(patchCandidate.repo,{requiredPaths:["package.json"]}).digest!==baselineDigest)throw new Error("SANDBOX_CANDIDATE_SOURCE_CHANGED_DURING_CHECK");
-      out.push(toEvidence(result,check));
+      const evidence=toEvidence(result,check);out.push(evidence);
+      if(check.check_type==="SYNTAX"&&evidence.status==="FAIL"){
+        // A failed syntax prerequisite cannot produce a qualified candidate.
+        // Save the remaining inventory as NOT_RUN rather than claiming success.
+        return {status:"FINAL_INVALID",checks:out,pending_checks:checks.slice(out.length).map(c=>({name:"sandbox:"+c.script,check_type:c.check_type,status:"NOT_RUN",reason:"SYNTAX_PREREQUISITE_FAILED"})),patch_candidate_id:patchCandidate.id,patch_candidate_hash:patchCandidate.candidate_hash,semantic_verification:"UNKNOWN"};
+      }
     }
     return {status:out.some(x=>x.status!=="PASS")?"FINAL_INVALID":"FINAL_VALID",checks:out,patch_candidate_id:patchCandidate.id,patch_candidate_hash:patchCandidate.candidate_hash,semantic_verification:"UNKNOWN"};
   }

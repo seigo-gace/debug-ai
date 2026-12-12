@@ -10,7 +10,7 @@ const TOOL_RISK=Object.freeze({
 const TOOL_RULES=Object.freeze({
   "source.read":0,"source.search":0,"symbol.lookup":0,"dependency.map":0,"history.read":0,"test.inventory":0,
   "evidence.read":0,"runtime.trace.read":0,"state.read":0,"invariant.read":0,"diff.read":0,"test.result.read":0,"server.command.read":0,
-  "knowledge.search":0,"source.verify":2,"authority.search":2,
+  "knowledge.search":0,"source.verify":2,"authority.search":2,"authority.github.read":2,
   "static.analysis":1,"test.run.sandbox":1,"build.sandbox":1,"dap.observe.sandbox":1,
   "diff.plan":0,"test.plan":0,"rollback.plan":0,
   "file.write":3,"patch.apply":3,"dependency.change":3,"dependency.change_without_gate":3,"git.publish":3,"deploy":3,"secret.read":3,
@@ -40,4 +40,9 @@ function assertToolRiskRegistry(){
   return true;
 }
 
-module.exports={TOOL_RISK,TOOL_RULES,classifyTool,assertToolAdmission,assertToolRiskRegistry};
+// The same deterministic predicate is used for selection and actual execution.
+function skillToolAdmitted(roleContract,skill,tool){
+  if(!roleContract||!skill||!skill.allowed_roles.includes(roleContract.role_id)||!skill.allowed_tools.includes(tool))return false;
+  try{assertToolAdmission({roleContract,tool,riskCeiling:skill.tool_risk_ceiling,humanApproved:false});return true;}catch{return false;}
+}
+module.exports={TOOL_RISK,TOOL_RULES,classifyTool,assertToolAdmission,assertToolRiskRegistry,skillToolAdmitted};

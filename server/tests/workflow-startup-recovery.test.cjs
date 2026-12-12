@@ -143,3 +143,1488 @@ test("G3 explicit blocked Causal Scout recovery preserves completed Code Scout a
   assert.equal(progressed.manifest.policy_refs.g3_causal_manual_recovery_used,true);
   assert.ok(progressed.state.execution_epoch>=1);
 });
+
+test("blocked AI Core Unix startup error retains safe upstream identity across durable restart",async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-core-error-durable-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));initializeRepo(repo);
+  const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io}),events=[],secret="NEVER_PERSIST_PRIVATE_GATE_BODY";
+  const aiCore={call:async role=>{
+    if(role==="causal_scout"){
+      const e=Object.assign(Error("AI Core HTTP 503"),{code:"AI_CORE_HTTP",meta:{role,retryable:false,status:503,dispatch_mode:"model_gates",upstream_reported_code:"BACKEND_UNIX_SOCKET_PROBE_FAILED",private_body:secret}});
+      throw e;
+    }
+    return{content:JSON.stringify({relevant_files:[],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};
+  }};
+  const wf=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture",runtimeEvidence:{write:(runId,type,payload)=>events.push({runId,type,payload})}});
+  const accepted=await wf.startAnalysis({repo,projectId:"P",rawRequest:"diagnose Unix socket failure",failure:{message:"Gate start failed"}});
+  let durable;
+  for(let i=0;i<100;i++){durable=authority.loadDurable(accepted.run_id);if(durable.state.job_status==="BLOCKED")break;await new Promise(r=>setTimeout(r,10));}
+  assert.equal(durable.state.job_status,"BLOCKED");
+  const recordPath=durable.manifest.workflow_input_refs.last_execution_failure;
+  const original=io.readRecord(recordPath).payload;
+  const restartAuthority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io});
+  const restored=restartAuthority.readDurableRecord(recordPath,{expectedSchema:"workflow-data/v1"}).payload;
+  assert.deepEqual(restored,original);
+  assert.equal(restored.code,"AI_CORE_HTTP");
+  assert.equal(restored.role,"causal_scout");
+  assert.equal(restored.upstream_http_status,503);
+  assert.equal(restored.upstream_reported_code,"BACKEND_UNIX_SOCKET_PROBE_FAILED");
+  assert.equal(restored.dispatch_mode,"model_gates");
+  assert.equal(events.find(e=>e.type==="execution_failure")?.payload.upstream_reported_code,restored.upstream_reported_code);
+  assert.doesNotMatch(JSON.stringify({restored,events}),/NEVER_PERSIST_PRIVATE_GATE_BODY/);
+  await assert.rejects(wf.resumeAnalysis({runId:accepted.run_id}),/RUN_NOT_RECOVERABLE:BLOCKED/);
+});
+
+test("adaptive route executes isolated candidate before reviewer, keeps it unreleased, and reuses exact candidate on release",async t=>{
+  const {RuntimeEvidenceStore}=require("../runtime-evidence.js");
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-adaptive-release-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  fs.mkdirSync(repo);fs.writeFileSync(path.join(repo,"value.cjs"),"module.exports=x=>x>10;\n");
+  fs.writeFileSync(path.join(repo,"check.cjs"),"const assert=require('node:assert/strict');const f=require('./value.cjs');assert.equal(f(10),true);\n");
+  fs.writeFileSync(path.join(repo,"package.json"),JSON.stringify({scripts:{test:"node check.cjs"}}));
+  fs.mkdirSync(runtimeRoot,{mode:0o700});
+  const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new FakeDurableIo()});
+  const patchService=new PatchService({runtimeRoot,repoPolicy:policy}),runtimeEvidence=new RuntimeEvidenceStore(runtimeRoot),events=[];
+  const rawRequest="Correct inclusive numeric boundary",requirements={requested_behavior:["At threshold 10 return true."],forbidden_paths:["check.cjs","package.json"],required_tests:["npm test"]};
+  const failure={message:"Assertion mismatch",source_paths:["value.cjs"],test_paths:["check.cjs"],requirements};
+  const red={kind:"deterministic_sandbox_check",check_type:"UNIT",name:"sandbox:test",status:"FAIL",executed:true,configured:true,timed_out:false,exit_code:1,stdout:"",stderr:"AssertionError [ERR_ASSERTION]: mismatch\n actual: false,\n expected: true,\n operator: 'strictEqual'",sandbox:{backend:"sidecar+landlock+seccomp",network:"CONTAINER_NETWORK_NONE",job_id:"red"}};
+  const green={...red,status:"PASS",exit_code:0,stderr:"",sandbox:{...red.sandbox,job_id:"green"}};
+  let isolated;
+  const aiCore={call:async(role,opts)=>{
+    events.push(role);const p=JSON.parse(opts.user);
+    if(role==="diagnoser"){
+      assert.equal(opts.thinkingOverride,false);
+      const ids=p.localEvidence.filter(r=>r.payload.kind==="deterministic_sandbox_check"||r.payload.value?.path==="value.cjs").map(r=>r.evidence_id);
+      return {content:JSON.stringify({diagnosis_status:"HYPOTHESES_RETAINED",hypotheses:[{id:"H1",status:"HYPOTHESIS",statement:"Boundary comparison excludes equality",evidence_refs:ids,counter_evidence_refs:[],falsification_condition:"Observe equal value returning true before repair"}],confirmed_root_cause:null,unsupported_claims:[]})};
+    }
+    if(role==="patch_engineer")return {content:JSON.stringify({operations:[{type:"replace",path:"value.cjs",old:"x>10",new:"x>=10"}],summary:"Include boundary"})};
+    if(role==="local_reviewer"){
+      assert.ok(isolated);assert.equal(p.candidate.id,isolated.id);
+      assert.equal(fs.existsSync(path.join(patchService.candidates,isolated.id+".json")),false);
+      const ids=p.evidence.filter(r=>r.payload?.kind==="deterministic_sandbox_check"||r.payload?.value?.path==="value.cjs").map(r=>r.evidence_id);
+      return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"FACT",statement:"Source and failing reproduction agree with isolated candidate check",evidence_refs:ids}]})};
+    }
+    throw Error("UNEXPECTED_ROLE:"+role);
+  }};
+  const wf=createWorkflow({adaptiveLocalDiagnosis:true,aiCore,authority,repoPolicy:policy,patchService,runtimeEvidence,sandboxVerification:{
+    collect:async()=>({status:"FINAL_INVALID",checks:[red]}),
+    collectCandidate:async candidate=>{events.push("isolated");isolated=candidate;assert.equal(fs.existsSync(path.join(patchService.candidates,candidate.id+".json")),false);return{status:"FINAL_VALID",checks:[green],patch_candidate_id:candidate.id,patch_candidate_hash:candidate.candidate_hash};}
+  }});
+  const analysis=await wf.runAnalysis({repo,projectId:"local",rawRequest,failure});
+  assert.equal(analysis.state,"HYPOTHESIS_APPROVED");
+  assert.deepEqual(events,["diagnoser","patch_engineer","isolated","local_reviewer"]);
+  assert.ok(analysis.adaptive_local.dispositions.every(d=>d.decision==="SATISFIED_BY_EVIDENCE"));
+  assert.equal(fs.readFileSync(path.join(repo,"value.cjs"),"utf8"),"module.exports=x=>x>10;\n");
+  const request={runId:analysis.run_id,analysis,repo,selectedPaths:["value.cjs"],context:{requirements},task:rawRequest};
+  await assert.rejects(wf.patchCandidate({...request,task:"different change"}),/ADAPTIVE_CANDIDATE_RELEASE_INPUT_MISMATCH/);
+  const out=await wf.patchCandidate(request);assert.equal(out.candidate.id,isolated.id);assert.equal(out.candidate_verification.status,"FINAL_VALID");
+  assert.equal(patchService.load(isolated.id).candidate_hash,isolated.candidate_hash);
+  assert.deepEqual(events,["diagnoser","patch_engineer","isolated","local_reviewer"]);
+});
+
+test("chat-origin single writer admission and archive retention",async t=>{
+ const {DurableWriterLock}=require("../.."+"/orchestrator/durable-writer-lock.js");
+ const {DurableFileIO}=require("../.."+"/orchestrator/durable-file-io.js");
+ const {archiveTerminalRun}=require("../control/durable-run-archive.js");
+ const {gcArchivedTerminalRuns}=require("../control/storage-retention.js");
+ const crypto=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-chat-origin-"));
+ const repo=path.join(root,"repo"),other=path.join(root,"other"),runtimeRoot=path.join(root,"runtime");
+ initializeRepo(repo);initializeRepo(other);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const policy=new RepoPolicy({workspaceRoot:root}),calls={},inputs=[];
+ let lock,authority,io,w,release;
+ const gate=new Promise(r=>{release=r;});
+ t.after(()=>{release();lock?.close();fs.rmSync(root,{recursive:true,force:true});});
+ function open(hold=false){
+   lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});io=new DurableFileIO({writerLock:lock});
+   authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io});
+   w=createWorkflow({authority,repoPolicy:policy,aiCore:fakeAi(calls,inputs),repositorySnapshot:()=>"git_chat_origin_fixture",externalReview:{hypothesis:async()=>({provider:"fixture",json:{verdict:"PASS"}})},recoveryHooks:hold?{beforeResearcherWorkUnit:async({unit})=>{if(unit.work_unit_id==="researcher.A")await gate;}}:null});
+ }
+ open(true);
+ const origin={chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()},internal={chatOrigin:origin,commandMode:"AUTO"};
+ const input={repo,rawRequest:"inspect once",failure:{message:"fixture failure"},localEvidence:[]};
+ const [first,duplicate]=await Promise.all([w.startAnalysis(input,internal),w.startAnalysis(input,internal)]);
+ assert.equal(first.state,"RUNNING");assert.equal(duplicate.state,"ALREADY_RUNNING");assert.equal(first.run_id,duplicate.run_id);
+ assert.equal(authority.listRunIds().length,1);
+ assert.equal(w.status(first.run_id).auto_assessment.decision,"LOCAL_CONTINUE");
+ assert.equal(w.findChatAnalysis(origin).run_id,first.run_id);
+ assert.equal(authority.findChatOrigin(origin).receipt.accepted_run_id,first.run_id);
+ await assert.rejects(w.startAnalysis({...input,repo:other},internal),/CHAT_ORIGIN_REQUEST_CONFLICT/);
+ await assert.rejects(w.startAnalysis(input,{chatOrigin:origin,commandMode:"QWEN_ONLY"}),/CHAT_ORIGIN_REQUEST_CONFLICT/);
+ await assert.rejects(w.startAnalysis({...input,rawRequest:"different intent"},internal),/CHAT_ORIGIN_REQUEST_CONFLICT/);
+ await assert.rejects(w.startAnalysis({...input,localEvidence:[{observation:"different evidence"}]},internal),/CHAT_ORIGIN_REQUEST_CONFLICT/);
+ release();
+ for(let i=0;i<400;i++){if(authority.loadDurable(first.run_id).state.job_status==="DONE")break;await new Promise(r=>setTimeout(r,10));}
+ assert.equal(authority.loadDurable(first.run_id).state.job_status,"DONE");
+ const finalRef=authority.loadDurable(first.run_id).manifest.workflow_input_refs.chat_final_analysis;
+ const final=authority.readDurableRecord(finalRef,{expectedSchema:"workflow-data/v1"});
+ assert.equal(final.run_id,first.run_id);
+ assert.equal(final.payload.input_digest,authority.findChatOrigin(origin).receipt.input_digest);
+ assert.equal(final.payload.analysis.run_id,first.run_id);
+ assert.equal(authority.loadDurable(first.run_id).manifest.workflow_cursor.step_result_ref,finalRef);
+ await assert.rejects(w.patchCandidate({runId:first.run_id,repo,selectedPaths:["a.js"],analysis:{external_hypothesis_review:{json:{verdict:"PASS"}}}}),/CHAT_PATCH_ROLE_NOT_ADMITTED/);
+ const observed=w.status(first.run_id).auto_assessment;assert.equal(observed.reason,"HYPOTHESIS_APPROVED");assert.equal(observed.task_completion,"NOT_ESTABLISHED");assert.equal(observed.external_dispatch,"NOT_REQUESTED");
+ const measured=JSON.stringify(calls);
+ lock.close();open(false);
+ const after=await w.startAnalysis(input,internal);
+ assert.equal(after.state,"ALREADY_ACCEPTED");assert.equal(after.job_status,"DONE");assert.equal(after.run_id,first.run_id);
+ assert.equal(JSON.stringify(calls),measured);
+ const ref=authority.findChatOrigin(origin).receipt.input_ref;
+ const original=io.readRecord(ref);
+ io.replaceRecord(ref,{...original,payload:{...original.payload,raw_request:"tampered"}});
+ await assert.rejects(w.startAnalysis(input,internal),/DURABLE_ANALYSIS_INPUT_DIGEST_MISMATCH/);
+ io.replaceRecord(ref,original);
+ // Use a deterministic receiving fixture; the local archive/GC/IO paths are real.
+ const received=[];
+ const archived=await archiveTerminalRun({authority,runId:first.run_id,now:1,tgserver:{log:async event=>{received.push(event);return{status:"accepted"};}}});
+ assert.ok(received.length>1);assert.equal(archived.receipt.record_count,received.length-1);
+ const gc=gcArchivedTerminalRuns({authority,now:archived.receipt.eligible_for_local_gc_at});
+ assert.deepEqual(gc.errors,[]);assert.equal(gc.deleted.length,1);
+ assert.equal(authority.listRunIds().length,0);
+ lock.close();open(false);
+ const replay=await w.startAnalysis(input,internal);
+ assert.equal(replay.state,"ALREADY_ACCEPTED");assert.equal(replay.run_id,first.run_id);assert.equal(replay.job_status,null);
+ assert.equal(w.findChatAnalysis(origin).state,"ACCEPTED_STATUS_UNAVAILABLE");
+ assert.equal(authority.listRunIds().length,0);
+ assert.equal(JSON.stringify(calls),measured);
+});
+test("chat-origin initial commit outcome unknown recovers the same admitted run",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js");
+ const {DurableFileIO}=require("../../orchestrator/durable-file-io.js");
+ const crypto=require("node:crypto"),root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-chat-fault-"));
+ const repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const policy=new RepoPolicy({workspaceRoot:root}),calls={},inputs=[],origin={chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()};
+ let lock,authority,w,fault=true;
+ t.after(()=>{lock?.close();fs.rmSync(root,{recursive:true,force:true});});
+ function open(inject){
+  lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});
+  const io=new DurableFileIO({writerLock:lock,faultInjector:inject?({stage,relativePath})=>{if(fault&&stage==="AFTER_DIRECTORY_FSYNC"&&relativePath.startsWith("durable/run-state-v2/")){fault=false;throw new Error("fixture power interruption");}}:null});
+  authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io});
+  w=createWorkflow({authority,repoPolicy:policy,aiCore:fakeAi(calls,inputs),repositorySnapshot:()=>"git_chat_origin_fault",externalReview:{hypothesis:async()=>({provider:"fixture",json:{verdict:"PASS"}})}});
+ }
+ const input={repo,rawRequest:"recover accepted chat",failure:{message:"fixture failure"}};
+ open(true);
+ const find=authority.findChatOrigin.bind(authority);let reconciliationCalls=0;
+ authority.findChatOrigin=value=>{if(++reconciliationCalls===2)throw Object.assign(new Error("DURABLE_WRITE_OUTCOME_UNKNOWN"),{code:"DURABLE_WRITE_OUTCOME_UNKNOWN"});return find(value);};
+ await assert.rejects(w.startAnalysis(input,{chatOrigin:origin}),/DURABLE_WRITE_OUTCOME_UNKNOWN/);
+ authority.findChatOrigin=find;
+ assert.equal(Object.keys(calls).length,0);
+ const sameProcess=authority.findChatOrigin(origin);assert.ok(sameProcess);
+ lock.close();open(false);
+ const recovered=authority.findChatOrigin(origin);
+ assert.equal(recovered.receipt.accepted_run_id,sameProcess.receipt.accepted_run_id);assert.ok(recovered);
+ const replay=await w.startAnalysis(input,{chatOrigin:origin});
+ assert.equal(replay.state,"ALREADY_ACCEPTED");assert.equal(replay.run_id,recovered.receipt.accepted_run_id);
+ assert.equal(authority.listRunIds().length,1);assert.equal(Object.keys(calls).length,0);
+ const startup=await w.recoverStartup({awaitCompletion:true});
+ assert.deepEqual(startup.claimed,[replay.run_id]);assert.equal(startup.completed[0].status,"fulfilled");
+ assert.equal(authority.loadDurable(replay.run_id).state.job_status,"DONE");
+ assert.equal(authority.listRunIds().length,1);
+});
+
+test("AUTO distinguishes infrastructure failure from verified local no-progress",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js");
+ const {DurableFileIO}=require("../../orchestrator/durable-file-io.js");
+ const crypto=require("node:crypto"),root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-auto-observed-"));
+ const repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});
+ t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ let failureCode="AI_CORE_HTTP",teacherCalls=0;
+ const aiCore={call:async role=>{throw Object.assign(new Error(failureCode),{code:failureCode,meta:{role,retryable:false,status:503}});},
+   commandModelStatus:()=>({configured_models:["qwen35","deepseek"]}),
+   callCommandModel:async()=>{teacherCalls++;throw new Error("fixture must never dispatch external");}};
+ const w=createWorkflow({authority,repoPolicy:policy,aiCore,repositorySnapshot:()=>"git_auto_fixture"});
+ async function run(code){
+  failureCode=code;
+  const origin={chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()};
+  const result=await w.startAnalysis({repo,rawRequest:"inspect "+code,failure:{message:"fixture"}},{chatOrigin:origin,commandMode:"AUTO"});
+  for(let i=0;i<400;i++){if(authority.loadDurable(result.run_id).state.job_status==="BLOCKED")break;await new Promise(r=>setTimeout(r,10));}
+  assert.equal(authority.loadDurable(result.run_id).state.job_status,"BLOCKED");
+  const assessment=w.status(result.run_id).auto_assessment;
+  assert.ok(assessment.evidence_refs.last_execution_failure);
+  assert.equal(assessment.run_id,result.run_id);
+  assert.equal(assessment.external_dispatch,"NOT_REQUESTED");
+  assert.equal(assessment.task_completion,"NOT_ESTABLISHED");
+  return assessment;
+ }
+ const infrastructure=await run("AI_CORE_HTTP");
+ assert.equal(infrastructure.decision,"LOCAL_RECOVERY_REQUIRED");assert.equal(infrastructure.teacher_candidate,false);
+ const noProgress=await run("ROLE_TOOL_REPEAT_NO_PROGRESS");
+ assert.equal(noProgress.decision,"TEACHER_ASSISTANCE_CANDIDATE");assert.equal(noProgress.teacher_candidate,true);
+ assert.equal(noProgress.external_admission_required,true);assert.equal(teacherCalls,0);
+});
+
+test("chat origin legacy reconciliation is one startup scan, not one scan per request",()=>{
+ const crypto=require("node:crypto");
+ for(const count of [1,10,100]){
+  const authority=Object.create(RunAuthority.prototype);
+  authority.chatOriginIndex=null;authority.pendingChatOrigins=new Set();
+  const ids=Array.from({length:count},(_,i)=>"fixture_"+i);
+  let scans=0,reads=0,bytes=0;
+  const states=new Map(ids.map(id=>[id,{manifest:{policy_refs:{}},state:{run_id:id}}]));
+  authority.listRunIds=()=>{scans++;return ids;};
+  authority.readDurableRecord=()=>null;
+  authority.loadDurable=id=>{reads++;const live=states.get(id)||null;bytes+=Buffer.byteLength(JSON.stringify(live));return live;};
+  authority._chatOriginRecord=()=>null;
+  const times=[];
+  for(let i=0;i<30;i++){
+   const start=process.hrtime.bigint();
+   assert.equal(authority.findChatOrigin({chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()}),null);
+   times.push(Number(process.hrtime.bigint()-start)/1e6);
+  }
+  assert.equal(scans,1);assert.equal(reads,count);
+  const steady=times.slice(1).sort((a,b)=>a-b);
+  console.log(JSON.stringify({history_runs:count,requests:30,initial_reads:reads,initial_bytes:bytes,steady_reads:0,steady_p95_ms:steady[Math.ceil(steady.length*.95)-1]}));
+ }
+});
+
+test("chat initial commit lost receipt reports durable admission and a healthy writer resumes without GPT",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js");
+ const {DurableFileIO}=require("../../orchestrator/durable-file-io.js");
+ const crypto=require("node:crypto"),root=fs.mkdtempSync(path.join(os.tmpdir(),"dq-accept-reconcile-"));
+ const repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ let lock,authority,w,fault=true;
+ const policy=new RepoPolicy({workspaceRoot:root}),calls={};
+ t.after(()=>{lock?.close();fs.rmSync(root,{recursive:true,force:true});});
+ function open(inject){
+  lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});
+  const io=new DurableFileIO({writerLock:lock,faultInjector:inject?({stage,relativePath})=>{if(fault&&stage==="AFTER_DIRECTORY_FSYNC"&&relativePath.startsWith("durable/run-state-v2/")){fault=false;throw Error("fixture lost initial receipt");}}:null});
+  authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io});
+  w=createWorkflow({authority,repoPolicy:policy,aiCore:fakeAi(calls,[]),repositorySnapshot:()=>"git_chat_origin_live_fault",externalReview:{hypothesis:async()=>({provider:"fixture",json:{verdict:"PASS"}})}});
+ }
+ open(true);
+ const origin={chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()},input={repo,rawRequest:"recover admitted task",failure:{message:"fixture failure"}};
+ const accepted=await w.startAnalysis(input,{chatOrigin:origin});
+ assert.equal(fault,false);assert.equal(accepted.state,"ALREADY_ACCEPTED");assert.equal(accepted.resumed,false);
+ assert.equal(accepted.recovery_required,true);assert.equal(lock.faultCode,"DURABLE_STORAGE_WRITE_FAILED");
+ assert.equal(authority.listRunIds().length,1);assert.equal(Object.keys(calls).length,0);
+ assert.equal(authority.findChatOrigin(origin).receipt.accepted_run_id,accepted.run_id);
+ assert.throws(()=>lock.assertWritable(),/DURABLE_WRITER_FAULTED/);
+ lock.close();open(false);
+ const startup=await w.recoverStartup({awaitCompletion:true});
+ assert.deepEqual(startup.claimed,[accepted.run_id]);assert.equal(startup.completed[0].status,"fulfilled");
+ const duplicate=await w.startAnalysis(input,{chatOrigin:origin});assert.equal(duplicate.run_id,accepted.run_id);
+ assert.equal(authority.loadDurable(accepted.run_id).state.job_status,"DONE");
+ assert.equal(authority.listRunIds().length,1);assert.equal(calls.diagnoser,1);
+});
+
+test("selected Local Reviewer executes the existing read-only verification on the accepted run",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js");
+ const {DurableFileIO}=require("../../orchestrator/durable-file-io.js");
+ const crypto=require("node:crypto"),root=fs.mkdtempSync(path.join(os.tmpdir(),"dq-review-only-"));
+ const repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});
+ t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ let checks=0;const roles=[];
+ const route="a".repeat(64),aiCore={local_role_route_binding:route,commandModelStatus:()=>({configured_models:["qwen35","coder"]}),call:async()=>{throw new Error("LEGACY_ROLE_ROUTE_FORBIDDEN");},callRoleModel:async(role,options)=>{roles.push(role);return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[]})};}};
+ const w=createWorkflow({authority,repoPolicy:policy,aiCore,repositorySnapshot:()=>"git_review_only",sandboxVerification:{collect:async actual=>{assert.equal(actual,repo);checks++;return {status:"FINAL_VALID",checks:[{status:"PASS",action:"package.test",pass:true}]};}}});
+ const origin={chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()};
+ const candidate={disposition:"PLAN",expected_decision:"verify",action_plan:["test","review"],model_selection:{roles:["local_reviewer"],policy:"necessary"},tool_selection:"existing",correction:"none",verification:"tests",completion_criteria:"verified",evidence_refs:[],unknowns:[]};
+ const internal={chatOrigin:origin,commandMode:"QWEN_ONLY",researchRoles:["local_reviewer"],commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:Date.now()+60000,candidate}};
+ const input={repo,rawRequest:"verify",executionProfile:"QWEN_CODER"};
+ // The authoritative admission checks happen after the asynchronous origin queue.
+ const emptyBefore=authority.listRunIds().length;
+ const cancelled=new AbortController();
+ const pending=w.startAnalysis(input,{...internal,admissionSignal:cancelled.signal});cancelled.abort();
+ await assert.rejects(pending,{code:"CHAT_CANCELLED"});
+ assert.equal(authority.listRunIds().length,emptyBefore);
+ const expired={...internal,commandPlan:{...internal.commandPlan,planning_deadline_at:Date.now()-1}};
+ await assert.rejects(w.startAnalysis(input,expired),{code:"CHAT_DEADLINE_EXPIRED"});
+ assert.equal(authority.listRunIds().length,emptyBefore);assert.equal(checks,0);
+ const accepted=await w.startAnalysis(input,internal);
+ for(let i=0;i<400;i++){if(authority.loadDurable(accepted.run_id).state.job_status==="DONE")break;await new Promise(r=>setTimeout(r,10));}
+ const state=w.status(accepted.run_id);
+ assert.equal(state.durable.job_status,"DONE",JSON.stringify(state.durable));
+ assert.equal(state.chat_execution.execution_stage,"READ_ONLY_VERIFICATION");
+ assert.equal(state.read_only_verification.verification.verification_id,accepted.run_id);
+ assert.equal(state.read_only_verification.mission_complete,false);
+ assert.equal(state.read_only_verification.verification.verdict,"PASS");
+ assert.equal(state.read_only_verification.verification.local_review_error,null);
+ assert.equal(checks,1);assert.deepEqual(roles,["local_reviewer"]);
+ await assert.rejects(w.patchCandidate({runId:accepted.run_id,repo,selectedPaths:["a.js"]}),/READ_ONLY/);
+ const replay=await w.startAnalysis(input,{...internal,admissionSignal:cancelled.signal});assert.equal(replay.run_id,accepted.run_id);assert.equal(checks,1);
+});
+
+test("AUTO pending readback failure preserves its run without starving independent entries",async()=>{
+  const runIds=["run_auto_unreadable","run_auto_cancelled"],readbacks=[];
+  let recoveryPhase=true,unreadable=true;
+  const authority={
+    durableEnabled:()=>true,
+    inspectDurableRuns:()=>({recoverable:[],incompatible:[],terminal:runIds.map(run_id=>({
+      run_id,reason:"BLOCKED",manifest:{workflow_input_refs:{auto_teacher_need:"fixture-ref"},policy_refs:{}}
+    }))}),
+    loadDurable(runId){
+      if(recoveryPhase)throw Object.assign(new Error("fixture startup readback"),{code:"FIXTURE_STARTUP_READBACK"});
+      readbacks.push(runId);
+      if(runId===runIds[0]&&unreadable)throw Object.assign(new Error("fixture damaged record"),{code:"FIXTURE_DURABLE_READBACK"});
+      if(runId===runIds[0])return null;
+      return {manifest:{cancellation:{reason:"fixture"},policy_refs:{},workflow_input_refs:{}},state:{job_status:"CANCELLED"}};
+    }
+  };
+  const workflow=createWorkflow({aiCore:{call:async()=>assert.fail("unexpected model call")},authority,
+    autoTeachingProcessor:async()=>assert.fail("unexpected teacher call")});
+  await workflow.recoverStartup();
+  assert.equal(workflow.pendingAutoTeachingCount(),2);
+  recoveryPhase=false;
+  assert.deepEqual(await workflow.processPendingAutoTeaching(),[{run_id:runIds[0],error:"FIXTURE_DURABLE_READBACK"}]);
+  assert.deepEqual(readbacks,runIds);
+  assert.equal(workflow.pendingAutoTeachingCount(),1);
+  unreadable=false;
+  assert.deepEqual(await workflow.processPendingAutoTeaching(),[]);
+  assert.equal(workflow.pendingAutoTeachingCount(),0);
+});
+
+
+test("independent research dispatches only the selected Causal Scout combinations",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js");
+ const {DurableFileIO}=require("../../orchestrator/durable-file-io.js");
+ const crypto=require("node:crypto"),root=fs.mkdtempSync(path.join(os.tmpdir(),"dq-causal-research-"));
+ const repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});
+ t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ const calls=[];
+ const aiCore={local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["qwen35","coder"]}),call:async()=>assert.fail("legacy route"),callRoleModel:async(role,opts)=>{
+  calls.push(role);
+  const content=role==="code_scout"?{facts:[]}:role==="causal_scout"?{claims:[{type:"UNKNOWN",statement:"Insufficient causal evidence"}]}:role==="researcher"?{research_status:"INSUFFICIENT_EVIDENCE",answer:"Insufficient evidence",evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:"test/v1"}:assert.fail("unselected role "+role);
+  return {content:JSON.stringify(content)};
+ }};
+ const workflow=createWorkflow({authority,repoPolicy:policy,aiCore,repositorySnapshot:()=>"git_causal_research"});
+ for(const roles of [["causal_scout"],["code_scout","causal_scout"],["causal_scout","researcher"],["code_scout","causal_scout","researcher"]]){
+  calls.length=0;
+  const origin={chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()};
+  const candidate={disposition:"PLAN",expected_decision:"inspect causes",action_plan:["inspect"],model_selection:{roles,policy:"necessary"},tool_selection:"existing",correction:"none",verification:"read-only",completion_criteria:"evidence",evidence_refs:[],unknowns:[]};
+  const internal={chatOrigin:origin,commandMode:"QWEN_ONLY",researchRoles:roles,commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:Date.now()+60000,candidate}};
+  const input={repo,rawRequest:"inspect causes",executionProfile:"QWEN_CODER"};
+  const accepted=await workflow.startAnalysis(input,internal);
+  for(let i=0;i<400;i++){if(authority.loadDurable(accepted.run_id).state.job_status==="DONE")break;await new Promise(r=>setTimeout(r,10));}
+  const result=workflow.status(accepted.run_id);
+  assert.equal(result.durable.job_status,"DONE",JSON.stringify(result.durable));
+  assert.deepEqual(result.read_only_research.selected_roles,roles);
+  assert.deepEqual([...new Set(calls)].sort(),[...roles].sort());
+  assert.equal(result.read_only_research.scouts.length,roles.filter(r=>r.endsWith("_scout")).length);
+  assert.equal(result.read_only_research.mission_complete,false);
+  assert.equal(result.read_only_research.patch_applied,false);
+  await assert.rejects(workflow.patchCandidate({runId:accepted.run_id,repo,selectedPaths:["a.js"]}),/READ_ONLY/);
+  const n=calls.length;assert.equal((await workflow.startAnalysis(input,internal)).run_id,accepted.run_id);assert.equal(calls.length,n);
+ }
+});
+
+
+test("independent mutation recovers one explicitly named, diagnosed source without a Scout path; ambiguous or unsupported scope stays blocked",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js");
+ const {DurableFileIO}=require("../../orchestrator/durable-file-io.js");
+ const {RuntimeEvidenceStore}=require("../runtime-evidence.js");
+ const crypto=require("node:crypto"),root=fs.mkdtempSync(path.join(os.tmpdir(),"dq-explicit-patch-scope-"));
+ const repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ fs.writeFileSync(path.join(repo,"b.js"),"module.exports=0;\n");
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});
+ t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ const patchService=new PatchService({runtimeRoot,repoPolicy:policy}),runtimeEvidence=new RuntimeEvidenceStore(runtimeRoot);
+ const calls=[],checked=[];
+ let mode="supported";
+ const aiCore={local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["qwen35","coder"]}),call:async()=>assert.fail("legacy route"),callRoleModel:async(role,model,opts)=>{
+  calls.push(role);
+  assert.equal(model,["code_scout","patch_engineer"].includes(role)?"coder":"qwen35");
+  const p=JSON.parse(opts.user);
+  let content;
+  if(role==="code_scout")content={relevant_files:[],call_path:[],contract_mismatch:null,excluded_files:mode==="excluded"?["a.js"]:[],unknowns:[]};
+  else if(role==="causal_scout")content={claims:[{type:"UNKNOWN",statement:"No extra causal observation"}]};
+  else if(role==="researcher")content={research_status:"INSUFFICIENT_EVIDENCE",answer:"No additional evidence",evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:"test/v1"};
+  else if(role==="diagnoser"){
+   const source=p.localEvidence.find(r=>r.payload?.kind==="initial_source"&&r.payload.value?.path==="a.js");
+   assert.ok(source);
+   const refs=mode==="unsupported"?[p.localEvidence.find(r=>r.payload?.kind==="fixture_observation").evidence_id]:[source.evidence_id];
+   content={diagnosis_status:"HYPOTHESES_RETAINED",hypotheses:[{id:"H1",status:"HYPOTHESIS",statement:"The module exports the wrong value",evidence_refs:refs,counter_evidence_refs:[],falsification_condition:"Observe the requested value in the original source"}],confirmed_root_cause:null,unsupported_claims:[]};
+  }else if(role==="patch_engineer")content={operations:[{type:"replace",path:"a.js",old:"42",new:"43"}],summary:"Correct exported value"};
+  else assert.fail("unexpected role "+role);
+  return {content:JSON.stringify(content)};
+ }};
+ const w=createWorkflow({authority,repoPolicy:policy,aiCore,patchService,runtimeEvidence,
+   externalReview:{hypothesis:async()=>({provider:"fixture",json:{verdict:"PASS"}})},
+   sandboxVerification:{collect:async()=>({status:"FINAL_INVALID",checks:[]}),collectCandidate:async candidate=>{
+    checked.push(candidate.id);
+    return {status:"FINAL_VALID",checks:[],patch_candidate_id:candidate.id,patch_candidate_hash:candidate.candidate_hash};
+   }}});
+ const fullRoles=["code_scout","causal_scout","researcher","diagnoser","local_reviewer","patch_engineer"];
+ for(const [scenario,rawRequest,roles=fullRoles] of [["supported","Correct a.js to export 43"],["supported","Correct a.js to export 43",["code_scout","diagnoser","local_reviewer","patch_engineer"]],["ambiguous","Correct a.js or b.js to export 43"],["unsupported","Correct a.js to export 43"],["excluded","Correct a.js to export 43"]]){
+  mode=scenario;const callStart=calls.length,checkStart=checked.length;
+  const origin={chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()};
+  const candidate={disposition:"PLAN",expected_decision:"repair",action_plan:["inspect","repair","verify"],model_selection:{roles,policy:"necessary"},tool_selection:"existing",correction:"candidate only",verification:"Sandbox",completion_criteria:"verified and approved",evidence_refs:[],unknowns:[]};
+  const internal={chatOrigin:origin,commandMode:"QWEN_ONLY",commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:Date.now()+60000,candidate}};
+  const input={repo,rawRequest,localEvidence:[{kind:"fixture_observation",value:"A user reports a wrong value"}],executionProfile:"QWEN_CODER"};
+  const accepted=await w.startAnalysis(input,internal);
+  for(let i=0;i<400;i++){
+   const status=w.status(accepted.run_id);
+   if(status.durable.job_status==="DONE"&&!status.durable.active_in_process)break;
+   await new Promise(r=>setTimeout(r,10));
+  }
+  const status=w.status(accepted.run_id);
+  assert.equal(status.durable.job_status,"DONE",JSON.stringify(status.durable));
+  const result=await w.continueChatPatch(accepted.run_id);
+  assert.ok(result,JSON.stringify(status));
+  if(scenario==="supported"){
+   assert.equal(result.status,"WAITING_APPROVAL",JSON.stringify(runtimeEvidence.list(accepted.run_id,{types:["chat_patch_continuation_failure"],limit:8})));
+   assert.equal(result.patch_applied,false);
+   assert.deepEqual(patchService.load(result.candidate_id).files,["a.js"]);
+   assert.equal(w.chatPatchPreview({runId:accepted.run_id,chatOrigin:origin}).candidate_hash,result.candidate_hash);
+   assert.equal(checked.length,checkStart+1);
+   assert.ok(calls.slice(callStart).includes("diagnoser"));
+   assert.ok(calls.slice(callStart).includes("patch_engineer"));
+   assert.ok(calls.slice(callStart).every(role=>roles.includes(role)));
+   if(!roles.includes("researcher"))assert.ok(!calls.slice(callStart).includes("researcher"));
+  }else assert.equal(result.status,"CHAT_PATCH_SOURCE_SCOPE_UNRESOLVED");
+  assert.equal(fs.readFileSync(path.join(repo,"a.js"),"utf8"),"module.exports=42;\n");
+  assert.equal(fs.readFileSync(path.join(repo,"b.js"),"utf8"),"module.exports=0;\n");
+ }
+ assert.equal(calls.filter(x=>x==="patch_engineer").length,2);
+ assert.equal(checked.length,2);
+});
+
+
+test("claim validation retains only fixed codes and indexes",()=>{
+  const {claimValidationFailure}=require("../workflow.js");
+  assert.deepEqual(claimValidationFailure(Error("ROLE_CLAIM_EVIDENCE_INVALID:diagnoser:FACT_EVIDENCE_REQUIRED:2|HYPOTHESIS_FALSIFICATION_REQUIRED:3|FACT_EVIDENCE_REQUIRED:2")),
+    {role:"diagnoser",reasons:["FACT_EVIDENCE_REQUIRED:2","HYPOTHESIS_FALSIFICATION_REQUIRED:3"]});
+  for(const value of ["ROLE_CLAIM_EVIDENCE_INVALID:diagnoser:PRIVATE_BODY", "ROLE_CLAIM_EVIDENCE_INVALID:unregistered:DECISION_INVALID","ROLE_CLAIM_EVIDENCE_INVALID:diagnoser:FACT_EVIDENCE_REQUIRED:2|PRIVATE_BODY","AI_CORE_HTTP:diagnoser:DECISION_INVALID"])
+    assert.equal(claimValidationFailure(Error(value)),null);
+});
+
+test("durable claim failure keeps safe validator subtype and blocks unsupported facts",async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-claim-error-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));initializeRepo(repo);
+  const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io}),events=[];
+  const aiCore={call:async role=>{
+    if(role==="causal_scout")throw Object.assign(Error("ROLE_CLAIM_EVIDENCE_INVALID:causal_scout:FACT_EVIDENCE_REQUIRED:0"),{meta:{role,retryable:false}});
+    return {content:JSON.stringify({relevant_files:[],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};
+  }};
+  const wf=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture",runtimeEvidence:{write:(runId,type,payload)=>events.push({runId,type,payload})}});
+  const accepted=await wf.startAnalysis({repo,projectId:"P",rawRequest:"diagnose missing evidence",failure:{message:"failure"}});
+  let durable;
+  for(let i=0;i<100;i++){durable=authority.loadDurable(accepted.run_id);if(durable.state.job_status==="BLOCKED")break;await new Promise(r=>setTimeout(r,10));}
+  assert.equal(durable.state.job_status,"BLOCKED");
+  const saved=io.readRecord(durable.manifest.workflow_input_refs.last_execution_failure).payload;
+  assert.equal(saved.code,"ROLE_CLAIM_EVIDENCE_INVALID");assert.deepEqual(saved.claim_validation,{role:"causal_scout",reasons:["FACT_EVIDENCE_REQUIRED:0"]});
+  assert.deepEqual(events.find(e=>e.type==="execution_failure").payload.claim_validation,saved.claim_validation);
+});
+
+for(const externalConfigured of [false,true])test("personal hypothesis review uses local physical reviewer, external configured="+externalConfigured,async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-personal-review-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");t.after(()=>fs.rmSync(root,{recursive:true,force:true}));initializeRepo(repo);
+  const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),calls={},inputs=[],base=fakeAi(calls,inputs);let externalCalls=0;const localModels=[];
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,payload)=>{if(role==="local_reviewer"){localModels.push(model);return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[]})};}return base.call(role,payload);}};
+  const externalReview=externalConfigured?{hypothesis:async()=>{externalCalls++;throw Error("EXTERNAL_CALL_FORBIDDEN");}}:undefined;
+  const authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io}),workflow=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture",externalReview});
+  const result=await workflow.runAnalysis({repo,rawRequest:"diagnose fixture",failure:{message:"fixture failure"}});
+  assert.equal(result.state,"HYPOTHESIS_APPROVED");assert.equal(result.external_hypothesis_review,null);assert.equal(result.local_hypothesis_review.json.verdict,"PASS");assert.deepEqual(localModels,["qwen38"]);assert.equal(externalCalls,0);
+});
+
+test("explicit personal missing-review recovery reuses same run and prior evidence; denies stale or duplicate recovery",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{makeDurableWorkflowStage}=require("../control/durable-workflow-stage.js");
+ const crypto=require("node:crypto"),root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-review-recover-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ const calls=[],base=fakeAi({},[]);let revision="git_fixture";
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,payload)=>{calls.push([role,model]);if(role==="local_reviewer")return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[]})};return base.call(role,payload);}};
+ const w=createWorkflow({authority,repoPolicy:policy,aiCore,repositorySnapshot:()=>revision});
+ const candidate={disposition:"PLAN",expected_decision:"diagnose",action_plan:["inspect","diagnose","review"],model_selection:{roles:["code_scout","diagnoser","local_reviewer"],policy:"necessary"},tool_selection:"existing",correction:"none",verification:"review",completion_criteria:"evidence",evidence_refs:[],unknowns:[]};
+ const accepted=await w.startAnalysis({repo,rawRequest:"diagnose fixture",executionProfile:"PERSONAL_DEVELOPMENT"},{chatOrigin:{chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()},commandMode:"QWEN_ONLY",commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:Date.now()+60000,candidate}});
+ const runId=accepted.run_id;
+ async function done(){for(let i=0;i<400;i++){const live=authority.loadDurable(runId);if(live.state.job_status==="DONE"&&!w.status(runId).durable.active_in_process)return live;await new Promise(r=>setTimeout(r,10));}assert.fail(JSON.stringify(w.status(runId)));}
+ let live=await done();const refs=live.manifest.workflow_input_refs;
+ // Reconstruct the older durable terminal outcome with the real stage writer.
+ // All immutable diagnosis and context records remain unchanged.
+ const final=authority.readDurableRecord(refs.chat_final_analysis),prior=final.payload;
+ const empty=makeDurableWorkflowStage({runId,key:"external_review",payload:{external:null,local_hypothesis_review:null}});
+ const old=makeDurableWorkflowStage({runId,key:"chat_final_analysis",payload:{...prior,analysis:{...prior.analysis,state:"AWAITING_EXTERNAL_HYPOTHESIS_REVIEW",external_hypothesis_review:null,local_hypothesis_review:null}}});
+ await authority.commitDurable({runId,manifestPatch:{workflow_input_refs:{external_review:empty.path,chat_final_analysis:old.path},workflow_cursor:{step_result_ref:old.path}},immutableRecords:[{path:empty.path,record:empty.record},{path:old.path,record:old.record}]});
+ live=authority.loadDurable(runId);const recovery={failure_code:"PERSONAL_LOCAL_REVIEW_NOT_DISPATCHED",expected_step:"FINAL_ANALYSIS",expected_generation:live.state.generation};
+ await assert.rejects(w.resumeAnalysis({runId,recovery:{...recovery,expected_generation:recovery.expected_generation-1}}),/PERSONAL_REVIEW_RECOVERY_STATE_MISMATCH/);
+ revision="git_other";await assert.rejects(w.resumeAnalysis({runId,recovery}),/PERSONAL_REVIEW_CONTEXT_BINDING_MISMATCH/);revision="git_fixture";
+ const before=calls.length;assert.equal((await w.resumeAnalysis({runId,recovery})).run_id,runId);live=await done();
+ assert.deepEqual(calls.slice(before),[["local_reviewer","qwen38"]]);assert.equal(live.manifest.workflow_input_refs.diagnosis,refs.diagnosis);assert.equal(live.manifest.workflow_input_refs.research_context,refs.research_context);
+ assert.equal(live.manifest.policy_refs.personal_missing_review_recovery.previous_final_ref,old.path);assert.equal(authority.listRunIds().length,1);
+ await assert.rejects(w.resumeAnalysis({runId,recovery:{...recovery,expected_generation:live.state.generation}}),/PERSONAL_REVIEW_RECOVERY_STATE_MISMATCH/);
+});
+
+test("chat candidate receipt cannot promote a rejected or unsettled candidate merely because sandbox checks are green",()=>{
+ const {chatCandidateReceiptStatus}=require("../workflow.js");
+ assert.equal(chatCandidateReceiptStatus("WAITING_APPROVAL","FINAL_VALID"),"WAITING_APPROVAL");
+ for(const state of ["ESCALATION_REQUIRED","RESOLVING","FAILED",null])assert.equal(chatCandidateReceiptStatus(state,"FINAL_VALID"),"CANDIDATE_NOT_QUALIFIED");
+ assert.equal(chatCandidateReceiptStatus("WAITING_APPROVAL","FINAL_INVALID"),"CANDIDATE_NOT_QUALIFIED");
+});
+
+for(const reviewed of [false,true,"replan"])test("new personal read-only graph dispatches distinct real repository tasks through existing durable role adapters; reviewed="+reviewed,async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js");
+ const {RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-live-graph-fixture-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+ initializeRepo(repo);fs.writeFileSync(path.join(repo,"b.js"),"module.exports=7;\n");fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ const calls=[],seen=[];
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callCommandModel:async(_model,opts)=>{assert.equal(reviewed,"replan");const p=JSON.parse(opts.user).task;assert.ok(p.case_id.startsWith("replan_"));const revised=structuredClone(plan);revised.model_selection.work_graph=revised.model_selection.work_graph.map(t=>t.task_id==="a"?{...t,task_id:"a_more",deliverable:"Inspect exact a.js export for the missing condition"}:{...t,depends_on:t.depends_on.map(id=>id==="a"?"a_more":id)});calls.push("replan");return {content:JSON.stringify(revised)};},callRoleModel:async(role,model,opts)=>{
+  const p=JSON.parse(opts.user),task=p.assigned_task;
+  calls.push(task.task_id);seen.push({task:task.task_id,model,dependencies:p.dependencies});
+  if(role==="code_scout")return {content:JSON.stringify({relevant_files:task.paths,call_path:[],contract_mismatch:null,excluded_files:[],unknowns:reviewed==="replan"&&task.task_id==="a"?["Missing exact source condition"]:[]})};
+  assert.equal(role,"local_reviewer");assert.equal(p.dependencies.length,2);
+  const evidence=p.evidence.filter(e=>["research_original_requirement","research_deliverable_model_output"].includes(e.payload?.kind));
+  if(reviewed)assert.equal(evidence.length,3);
+  return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:reviewed?[{type:"INFERENCE",statement:"ACCEPTANCE source: Both requested module source paths were inspected and the returned findings match the original task.",evidence_refs:[...evidence.map(e=>e.evidence_id),...p.evidence.filter(e=>e.payload?.kind==="initial_source").map(e=>e.evidence_id)]}]:[]})};
+ }};
+ const w=createWorkflow({aiCore,authority,repoPolicy:policy,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot)});
+ const task=(task_id,kind,role,paths,depends_on=[])=>({task_id,kind,role,paths,depends_on,deliverable:"Inspect "+paths.join(" "),verification:"actual source",acceptance_ids:["source"]});
+ const graph=[task("a","research","code_scout",["a.js"]),task("b","research","code_scout",["b.js"]),task("review","review","local_reviewer",[],["a","b"])];
+ const plan={disposition:"PLAN",expected_decision:"Read two modules",action_plan:["Inspect independently","Review both"],model_selection:{roles:["code_scout","local_reviewer"],policy:"read only",work_graph:graph,...(reviewed?{acceptance_catalog:[{acceptance_id:"source",requirement:"Read a.js and b.js",verification:"Read and independently assess both original sources"}]}:{})},tool_selection:"source.read",correction:"none",verification:"evidence",completion_criteria:"source facts",evidence_refs:[],unknowns:[]};
+ const input={repo,rawRequest:"Read a.js and b.js and review evidence; no changes.",executionProfile:"PERSONAL_DEVELOPMENT"};
+ const opts={chatOrigin:{chat_id:randomUUID(),turn_id:randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["code_scout","local_reviewer"],commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:null,candidate:plan,graph_execution:"READ_ONLY_V1"}};
+ const accepted=await w.startAnalysis(input,opts);
+ for(let i=0;i<400;i++){const status=w.status(accepted.run_id);if(["DONE","BLOCKED"].includes(status.durable.job_status)&&!status.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
+ const status=w.status(accepted.run_id);
+ assert.equal(status.durable.job_status,"DONE",JSON.stringify(status.durable));
+ assert.equal(status.chat_execution.execution_stage,"READ_ONLY_GRAPH");
+ assert.deepEqual(calls.slice(0,2).sort(),["a","b"]);assert.equal(calls.at(-1),"review");
+ if(reviewed==="replan"){assert.ok(calls.includes("replan"));assert.ok(calls.includes("a_more"));assert.equal(status.chat_execution.plan_revision,1);}
+ assert.equal(seen.at(-1).model,"qwen38");assert.deepEqual(seen.at(-1).dependencies.map(x=>x.relevant_files[0]),["a.js","b.js"]);
+ assert.deepEqual(status.read_only_research.graph_results.map(x=>x.status),["RESULT","RESULT","RESULT"]);
+ assert.equal(status.read_only_research.mission_complete,false);
+ if(reviewed){assert.equal(status.read_only_research.requested_result_complete,true,JSON.stringify(status.read_only_research));assert.equal(status.read_only_research.acceptance_review.complete,true);}else assert.notEqual(status.read_only_research.requested_result_complete,true);
+ assert.equal(status.read_only_research.patch_applied,false);
+ assert.equal(Object.keys(authority.loadDurable(accepted.run_id).manifest.workflow_input_refs).filter(k=>k.startsWith("graph_task_")).length,reviewed==="replan"?4:3);
+ const priorCallCount=calls.length;assert.equal((await w.startAnalysis(input,opts)).run_id,accepted.run_id);assert.equal(calls.length,priorCallCount);
+ assert.equal(fs.readFileSync(path.join(repo,"a.js"),"utf8"),"module.exports=42;\n");
+ assert.equal(fs.readFileSync(path.join(repo,"b.js"),"utf8"),"module.exports=7;\n");
+});
+
+test("general development graph creates a real isolated candidate and invokes verification without fake diagnosis or checkout writes",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-general-graph-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+ initializeRepo(repo);fs.writeFileSync(path.join(repo,"package.json"),JSON.stringify({name:"fixture",scripts:{test:"node a.js"}}));fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})}),patchService=new PatchService({runtimeRoot,repoPolicy:policy});
+ const calls=[],checks=[];let failCandidate=false,releaseRead,enteredRead,readGate,readStarted,fieldReceipt=null;
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+  calls.push(role);const p=JSON.parse(opts.user);
+  if(role==="code_scout"){if(!failCandidate){enteredRead();await readGate;}return{content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};}
+  if(role==="patch_engineer"){
+   assert.equal(p.patch_packet.payload.basis_kind,"DEVELOPMENT_PLAN");assert.equal(p.patch_packet.payload.diagnosis_ref,undefined);
+   assert.equal(p.patch_packet.payload.requirement_contract.input.verbatim_request,"Create b.js exporting 43; verify candidate; do not apply.");
+   const field=p.patch_packet.payload.requirement_contract.input.verbatim_context.field_directive;
+   if(failCandidate)assert.equal(field,undefined);else{assert.equal(field.directive_hash,fieldReceipt.directive_hash);assert.equal(field.instruction,"Use the existing CommonJS convention.");assert.deepEqual(p.patch_packet.payload.paths,["b.js"]);}
+   return{content:JSON.stringify({operations:[{type:"create",path:"b.js",content:"module.exports="+(failCandidate?44:43)+";\n"}],summary:"New module"})};
+  }
+  assert.equal(role,"local_reviewer");const ids=p.verification_evidence.filter(e=>["file_change_scope","isolated_candidate_change","deterministic_sandbox_check"].includes(e.payload?.kind)).map(e=>e.evidence_id);assert.ok(ids.length>=3);assert.ok(ids.includes(p.requirement_input.evidence_id));assert.equal(p.requirement_input.raw_request,"Create b.js exporting 43; verify candidate; do not apply.");assert.deepEqual(Object.keys(p).sort(),failCandidate?["requirement_input","verification_evidence"]:["inherited_field_directives","requirement_input","verification_evidence"]);if(!failCandidate){assert.equal(p.inherited_field_directives[0].directive_hash,fieldReceipt.directive_hash);assert.equal(p.inherited_field_directives[0].task_id,"build");assert.match(opts.system,/not accept a directive as a factual observation/);}assert.deepEqual(p.verification_evidence.find(e=>e.payload?.kind==="file_change_scope").payload.value.selected_paths,["b.js"]);const checked=p.verification_evidence.filter(e=>e.payload?.kind==="deterministic_sandbox_check");assert.equal(checked.length,1);assert.equal(checked[0].payload.patch_candidate_id,checks.at(-1));
+  return{content:JSON.stringify({verdict:failCandidate?"FAIL":"PASS",decision:failCandidate?"BLOCKED":"DONE",claims:[{type:"FACT",statement:"Candidate and actual verification receipt inspected",evidence_refs:ids}]})};
+ }};
+ // The fixture substitutes the worker transport, not candidate materialization
+ // or the durable workflow. Execute exact candidate bytes in a temporary
+ // fixture checkout; this is not qualification of the live Sandbox sidecar.
+ const sandboxVerification={collect:async()=>assert.fail("general development must not require a failing baseline"),collectCandidate:async candidate=>{
+   checks.push(candidate.id);assert.equal(candidate.operations[0].type,"create");assert.equal(candidate.operations[0].path,"b.js");assert.equal(fs.existsSync(path.join(repo,"b.js")),false);
+   const isolated=fs.mkdtempSync(path.join(root,"candidate-"));fs.writeFileSync(path.join(isolated,"b.js"),candidate.operations[0].content);
+   const testRun=require("node:child_process").spawnSync(process.execPath,["-e","require('node:assert/strict').equal(require('./b.js'),43)"],{cwd:isolated,encoding:"utf8"});
+   return{status:testRun.status===0?"FINAL_VALID":"FINAL_INVALID",checks:[{kind:"deterministic_sandbox_check",check_type:"UNIT",name:"fixture:required-export",status:testRun.status===0?"PASS":"FAIL",executed:true,timed_out:false,exit_code:testRun.status,stdout:testRun.stdout,stderr:testRun.stderr,patch_candidate_id:candidate.id,patch_candidate_hash:candidate.candidate_hash}]};
+ }};
+ const w=createWorkflow({aiCore,authority,repoPolicy:policy,patchService,sandboxVerification,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot)});
+ const task=(task_id,kind,role,paths,depends_on=[])=>({task_id,kind,role,paths,depends_on,deliverable:"New module "+task_id,verification:"export 43",acceptance_ids:["export"]});
+ const graph=[task("read","research","code_scout",["a.js"]),task("build","candidate","patch_engineer",["b.js"],["read"]),task("verify","verification","tool",[],["build"]),task("review","review","local_reviewer",[],["verify"])];
+ const plan={disposition:"PLAN",expected_decision:"Create module",action_plan:["Read","Build","Test","Review"],model_selection:{roles:["code_scout","patch_engineer","local_reviewer"],policy:"candidate only",work_graph:graph},tool_selection:"existing sandbox",correction:"create candidate",verification:"actual test",completion_criteria:"export 43",evidence_refs:[],unknowns:[]};
+ for(const failure of [false,true]){
+  failCandidate=failure;if(!failure){readGate=new Promise(r=>releaseRead=r);readStarted=new Promise(r=>enteredRead=r);}const input={repo,rawRequest:"Create b.js exporting 43; verify candidate; do not apply.",executionProfile:"PERSONAL_DEVELOPMENT"};
+  const opts={chatOrigin:{chat_id:randomUUID(),turn_id:randomUUID()},commandMode:"QWEN_ONLY",commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:null,candidate:plan,graph_execution:"DEVELOPMENT_V1"}};
+  const accepted=await w.startAnalysis(input,opts);
+  if(!failure){try{await Promise.race([readStarted,new Promise((_,reject)=>{const timer=setTimeout(()=>reject(Error("READ_NOT_STARTED")),5000);timer.unref();})]);const initial=authority.loadDurable(accepted.run_id);fieldReceipt=await w.resumeAnalysis({runId:accepted.run_id,field_directive:{directive_id:"build_choice",expected_generation:initial.state.generation,task_id:"build",instruction:"Use the existing CommonJS convention."}},{fieldDirectiveSource:"PERSONAL_LOOPBACK"});assert.equal(fieldReceipt.state,"ACCEPTED_PENDING");}finally{releaseRead();}}
+  for(let i=0;i<400;i++){const st=w.status(accepted.run_id);if(["DONE","BLOCKED"].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
+  const st=w.status(accepted.run_id);
+  assert.equal(st.durable.job_status,failure?"BLOCKED":"DONE",JSON.stringify(st.durable));
+  assert.equal(st.durable.workflow_cursor.step_phase,failure?"BLOCKED":"DONE");
+  assert.equal(st.development_graph.pending_reconciliation,false);
+  assert.equal(st.chat_execution.execution_stage,"DEVELOPMENT_GRAPH");assert.equal(st.development_graph.state,failure?"DEVELOPMENT_GRAPH_INCOMPLETE":"CANDIDATE_TESTS_AND_REVIEW_OBSERVED",JSON.stringify(st.development_graph));
+  assert.equal(st.development_graph.mission_complete,false);assert.equal(st.development_graph.patch_applied,false);
+  assert.equal(st.development_graph.graph_results.find(x=>x.task_id==="verify").result.verification.status,failure?"FINAL_INVALID":"FINAL_VALID");
+  assert.equal(fs.existsSync(path.join(repo,"b.js")),false);assert.equal(w.chatPatchPreview({runId:accepted.run_id,chatOrigin:opts.chatOrigin}),null);
+  assert.equal((await w.startAnalysis(input,opts)).run_id,accepted.run_id);
+ }
+ assert.deepEqual(calls,["code_scout","patch_engineer","local_reviewer","code_scout","patch_engineer","local_reviewer"]);assert.equal(checks.length,2);
+});
+
+test("personal reviewer output boundary continues the same durable work item rather than replaying the original model call",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-output-continue-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+ initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ const calls=[];
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+   if(role==="code_scout"){calls.push("scout");return{content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};}
+   assert.equal(role,"local_reviewer");assert.equal(model,"qwen38");
+   if(opts.outputEnvelope!=="ROLE_WORK_ITEM_V1"){calls.push("limit");throw Object.assign(Error("COMMAND_GATE_INCOMPLETE_RESPONSE"),{code:"COMMAND_GATE_INCOMPLETE_RESPONSE",meta:{completion_kind:"OUTPUT_LIMIT"}});}
+   const input=JSON.parse(opts.user);
+   assert.match(JSON.stringify(input),/original_user/);
+   if(!calls.includes("continue")){calls.push("continue");return{content:JSON.stringify({status:"CONTINUE",progress:{evidence_refs:[],remaining_work:"Finish review",completed_claims:[{type:"UNKNOWN",statement:"Inspected source report lacks sufficient evidence"}]}})};}
+   calls.push("complete");assert.match(JSON.stringify(input),/Inspected source/);
+   return{content:JSON.stringify({status:"COMPLETE",result:{verdict:"INSUFFICIENT_EVIDENCE",decision:"INSUFFICIENT_EVIDENCE",claims:[]}})};
+ }};
+ const w=createWorkflow({aiCore,authority,repoPolicy:policy,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot)});
+ const graph=[{task_id:"read",kind:"research",role:"code_scout",paths:["a.js"],depends_on:[],deliverable:"Read a.js",verification:"source",acceptance_ids:["source"]},{task_id:"review",kind:"review",role:"local_reviewer",paths:[],depends_on:["read"],deliverable:"Review source",verification:"evidence",acceptance_ids:["source"]}];
+ const plan={disposition:"PLAN",expected_decision:"Read source",action_plan:["Inspect","Review"],model_selection:{roles:["code_scout","local_reviewer"],policy:"read only",work_graph:graph},tool_selection:"source.read",correction:"none",verification:"evidence",completion_criteria:"source facts",evidence_refs:[],unknowns:[]};
+ const input={repo,rawRequest:"Read a.js and review source; no changes.",executionProfile:"PERSONAL_DEVELOPMENT"};
+ const opts={chatOrigin:{chat_id:randomUUID(),turn_id:randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["code_scout","local_reviewer"],commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:null,candidate:plan,graph_execution:"READ_ONLY_V1"}};
+ const accepted=await w.startAnalysis(input,opts);
+ for(let i=0;i<400;i++){const st=w.status(accepted.run_id);if(["DONE","BLOCKED"].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
+ const st=w.status(accepted.run_id);assert.equal(st.durable.job_status,"DONE",JSON.stringify(st.durable));
+ assert.deepEqual(calls,["scout","limit","continue","complete"]);
+ assert.equal(st.read_only_research.local_review.verdict,"INSUFFICIENT_EVIDENCE");
+ assert.equal(st.read_only_research.mission_complete,false);
+ const refs=authority.loadDurable(accepted.run_id).manifest.workflow_input_refs;
+ assert.equal(Object.keys(refs).filter(k=>k.startsWith("role_limit_")).length,1);
+ const work=Object.entries(refs).find(([k])=>k.startsWith("role_work_item_"));assert.ok(work);
+ const saved=authority.readDurableRecord(work[1]);assert.equal(saved.steps,2);assert.equal(saved.status,"COMPLETE");assert.deepEqual(saved.result.claims,[{type:"UNKNOWN",statement:"Inspected source report lacks sufficient evidence"}]);
+});
+
+test("actual rejected reviewer artifact is carried to the same Work Item without granting evidence membership",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-output-continue-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+ initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ const calls=[];
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+   if(role==="code_scout"){calls.push("scout");return{content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};}
+   assert.equal(role,"local_reviewer");assert.equal(model,"qwen38");
+   if(opts.outputEnvelope!=="ROLE_WORK_ITEM_V1"){calls.push("rejected");return {content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:"incorrect claim array",password:"fixture-private-credential"})};}
+   const input=JSON.parse(opts.user);
+   assert.match(JSON.stringify(input),/original_user/);
+   assert.match(JSON.stringify(input),/rejected_artifact_data_only/);assert.match(JSON.stringify(input),/incorrect claim array/);assert.doesNotMatch(JSON.stringify(input),/fixture-private-credential/);
+   if(!calls.includes("continue")){calls.push("continue");return{content:JSON.stringify({status:"CONTINUE",progress:{evidence_refs:[],remaining_work:"Finish review",completed_claims:[{type:"UNKNOWN",statement:"Inspected source report lacks sufficient evidence"}]}})};}
+   calls.push("complete");assert.match(JSON.stringify(input),/Inspected source/);
+   return{content:JSON.stringify({status:"COMPLETE",result:{verdict:"INSUFFICIENT_EVIDENCE",decision:"INSUFFICIENT_EVIDENCE",claims:[]}})};
+ }};
+ const w=createWorkflow({aiCore,authority,repoPolicy:policy,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot)});
+ const graph=[{task_id:"read",kind:"research",role:"code_scout",paths:["a.js"],depends_on:[],deliverable:"Read a.js",verification:"source",acceptance_ids:["source"]},{task_id:"review",kind:"review",role:"local_reviewer",paths:[],depends_on:["read"],deliverable:"Review source",verification:"evidence",acceptance_ids:["source"]}];
+ const plan={disposition:"PLAN",expected_decision:"Read source",action_plan:["Inspect","Review"],model_selection:{roles:["code_scout","local_reviewer"],policy:"read only",work_graph:graph},tool_selection:"source.read",correction:"none",verification:"evidence",completion_criteria:"source facts",evidence_refs:[],unknowns:[]};
+ const input={repo,rawRequest:"Read a.js and review source; no changes.",executionProfile:"PERSONAL_DEVELOPMENT"};
+ const opts={chatOrigin:{chat_id:randomUUID(),turn_id:randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["code_scout","local_reviewer"],commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:null,candidate:plan,graph_execution:"READ_ONLY_V1"}};
+ const accepted=await w.startAnalysis(input,opts);
+ for(let i=0;i<400;i++){const st=w.status(accepted.run_id);if(["DONE","BLOCKED"].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
+ const st=w.status(accepted.run_id);assert.equal(st.durable.job_status,"DONE",JSON.stringify(st.durable));
+ assert.deepEqual(calls,["scout","rejected","continue","complete"]);
+ assert.equal(st.read_only_research.local_review.verdict,"INSUFFICIENT_EVIDENCE");
+ assert.equal(st.read_only_research.mission_complete,false);
+ const refs=authority.loadDurable(accepted.run_id).manifest.workflow_input_refs;
+ assert.equal(Object.keys(refs).filter(k=>k.startsWith("role_limit_")).length,1);
+ const rejectionRef=Object.entries(refs).find(([k])=>k.startsWith("role_limit_"));const rejection=authority.readDurableRecord(rejectionRef[1]).payload;assert.equal(rejection.reason,"RESULT_VALIDATION");assert.equal(rejection.rejected_artifact_data_only.result.claims,"incorrect claim array");assert.equal(rejection.rejected_artifact_data_only.result.password,"[REDACTED]");
+ const work=Object.entries(refs).find(([k])=>k.startsWith("role_work_item_"));assert.ok(work);
+ const saved=authority.readDurableRecord(work[1]);assert.equal(saved.steps,2);assert.equal(saved.status,"COMPLETE");assert.deepEqual(saved.result.claims,[{type:"UNKNOWN",statement:"Inspected source report lacks sufficient evidence"}]);
+});
+
+test("lost research child completion response is reconciled by the same graph without model replay",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-output-continue-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+ initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ const calls=[];let interrupted=false;
+ const commit=authority.commitDurable.bind(authority);
+ authority.commitDurable=async input=>{const result=await commit(input);if(!interrupted&&input.immutableRecords?.some(x=>x.record?.schema==="role-work-item-continuation/v1"&&x.record.status==="COMPLETE")){interrupted=true;throw Object.assign(Error("AI_CORE_TIMEOUT"),{code:"AI_CORE_TIMEOUT"});}return result;};
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+   if(role==="local_reviewer"){calls.push("review");return {content:JSON.stringify({verdict:"INSUFFICIENT_EVIDENCE",decision:"INSUFFICIENT_EVIDENCE",claims:[]})};}
+   assert.equal(role,"code_scout");
+   if(opts.outputEnvelope!=="ROLE_WORK_ITEM_V1"){calls.push("limit");throw Object.assign(Error("COMMAND_GATE_INCOMPLETE_RESPONSE"),{code:"COMMAND_GATE_INCOMPLETE_RESPONSE",meta:{completion_kind:"OUTPUT_LIMIT"}});}
+   calls.push("complete");
+   return {content:JSON.stringify({status:"COMPLETE",result:{relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]}})};
+ }};
+ const w=createWorkflow({aiCore,authority,repoPolicy:policy,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot)});
+ const graph=[{task_id:"read",kind:"research",role:"code_scout",paths:["a.js"],depends_on:[],deliverable:"Read a.js",verification:"source",acceptance_ids:["source"]},{task_id:"review",kind:"review",role:"local_reviewer",paths:[],depends_on:["read"],deliverable:"Review source",verification:"evidence",acceptance_ids:["source"]}];
+ const plan={disposition:"PLAN",expected_decision:"Read source",action_plan:["Inspect","Review"],model_selection:{roles:["code_scout","local_reviewer"],policy:"read only",work_graph:graph},tool_selection:"source.read",correction:"none",verification:"evidence",completion_criteria:"source facts",evidence_refs:[],unknowns:[]};
+ const input={repo,rawRequest:"Read a.js and review source; no changes.",executionProfile:"PERSONAL_DEVELOPMENT"};
+ const opts={chatOrigin:{chat_id:randomUUID(),turn_id:randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["code_scout","local_reviewer"],commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:null,candidate:plan,graph_execution:"READ_ONLY_V1"}};
+ const accepted=await w.startAnalysis(input,opts);
+ for(let i=0;i<400;i++){const st=w.status(accepted.run_id);if(["DONE","BLOCKED"].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
+ const st=w.status(accepted.run_id);assert.equal(st.durable.job_status,"DONE",JSON.stringify(st.durable));
+ assert.equal(interrupted,true);assert.deepEqual(calls,["limit","complete","review"]);
+ assert.equal(st.read_only_research.local_review.verdict,"INSUFFICIENT_EVIDENCE");
+ assert.equal(st.read_only_research.mission_complete,false);
+ const refs=authority.loadDurable(accepted.run_id).manifest.workflow_input_refs;
+ assert.equal(Object.keys(refs).filter(k=>k.startsWith("role_limit_")).length,1);
+ const work=Object.entries(refs).find(([k])=>k.startsWith("role_work_item_"));assert.ok(work);
+ const saved=authority.readDurableRecord(work[1]);assert.equal(saved.steps,1);assert.equal(saved.status,"COMPLETE");assert.deepEqual(saved.result.relevant_files,["a.js"]);assert.equal(st.read_only_research.graph_results[0].status,"RESULT");assert.equal(st.read_only_research.pending_reconciliation,false);
+});
+
+test("lost committed CONTINUE is recovered by advancing to the next step, not replaying the first",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-output-continue-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+ initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ const calls=[];let interrupted=false;
+ const commit=authority.commitDurable.bind(authority);
+ authority.commitDurable=async input=>{const result=await commit(input);if(!interrupted&&input.immutableRecords?.some(x=>x.record?.schema==="role-work-item-continuation/v1"&&x.record.status==="CONTINUE")){interrupted=true;throw Object.assign(Error("AI_CORE_TIMEOUT"),{code:"AI_CORE_TIMEOUT"});}return result;};
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+   if(role==="local_reviewer"){calls.push("review");return {content:JSON.stringify({verdict:"INSUFFICIENT_EVIDENCE",decision:"INSUFFICIENT_EVIDENCE",claims:[]})};}
+   assert.equal(role,"code_scout");
+   if(opts.outputEnvelope!=="ROLE_WORK_ITEM_V1"){calls.push("limit");throw Object.assign(Error("COMMAND_GATE_INCOMPLETE_RESPONSE"),{code:"COMMAND_GATE_INCOMPLETE_RESPONSE",meta:{completion_kind:"OUTPUT_LIMIT"}});}
+   if(!calls.includes("progress")){calls.push("progress");return {content:JSON.stringify({status:"CONTINUE",progress:{remaining_work:"Complete the assigned source report",evidence_refs:[],completed_result:{relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]}}})};}
+   assert.match(opts.user,/Complete the assigned source report/);calls.push("complete");
+   return {content:JSON.stringify({status:"COMPLETE",result:{relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]}})};
+ }};
+ const w=createWorkflow({aiCore,authority,repoPolicy:policy,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot)});
+ const graph=[{task_id:"read",kind:"research",role:"code_scout",paths:["a.js"],depends_on:[],deliverable:"Read a.js",verification:"source",acceptance_ids:["source"]},{task_id:"review",kind:"review",role:"local_reviewer",paths:[],depends_on:["read"],deliverable:"Review source",verification:"evidence",acceptance_ids:["source"]}];
+ const plan={disposition:"PLAN",expected_decision:"Read source",action_plan:["Inspect","Review"],model_selection:{roles:["code_scout","local_reviewer"],policy:"read only",work_graph:graph},tool_selection:"source.read",correction:"none",verification:"evidence",completion_criteria:"source facts",evidence_refs:[],unknowns:[]};
+ const input={repo,rawRequest:"Read a.js and review source; no changes.",executionProfile:"PERSONAL_DEVELOPMENT"};
+ const opts={chatOrigin:{chat_id:randomUUID(),turn_id:randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["code_scout","local_reviewer"],commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:null,candidate:plan,graph_execution:"READ_ONLY_V1"}};
+ const accepted=await w.startAnalysis(input,opts);
+ for(let i=0;i<400;i++){const st=w.status(accepted.run_id);if(["DONE","BLOCKED"].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
+ const st=w.status(accepted.run_id);assert.equal(st.durable.job_status,"DONE",JSON.stringify(st.durable));
+ assert.equal(interrupted,true);assert.deepEqual(calls,["limit","progress","complete","review"]);
+ assert.equal(st.read_only_research.local_review.verdict,"INSUFFICIENT_EVIDENCE");
+ assert.equal(st.read_only_research.mission_complete,false);
+ const refs=authority.loadDurable(accepted.run_id).manifest.workflow_input_refs;
+ assert.equal(Object.keys(refs).filter(k=>k.startsWith("role_limit_")).length,1);
+ const work=Object.entries(refs).find(([k])=>k.startsWith("role_work_item_"));assert.ok(work);
+ const saved=authority.readDurableRecord(work[1]);assert.equal(saved.steps,2);assert.equal(saved.status,"COMPLETE");assert.deepEqual(saved.result.relevant_files,["a.js"]);assert.equal(st.read_only_research.graph_results[0].status,"RESULT");assert.equal(st.read_only_research.pending_reconciliation,false);
+});
+
+test("generic Causal Scout Work Item acquires an admitted missing record through its parent and returns the actual evidence",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-output-continue-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+ initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ const calls=[];let interrupted=false;
+ const commit=authority.commitDurable.bind(authority);
+ authority.commitDurable=async input=>{const result=await commit(input);if(!interrupted&&input.immutableRecords?.some(x=>x.record?.schema==="role-work-item-continuation/v1"&&x.record.status==="CONTINUE")){interrupted=true;throw Object.assign(Error("AI_CORE_TIMEOUT"),{code:"AI_CORE_TIMEOUT"});}return result;};
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+   if(role==="local_reviewer"){calls.push("review");return {content:JSON.stringify({verdict:"INSUFFICIENT_EVIDENCE",decision:"INSUFFICIENT_EVIDENCE",claims:[]})};}
+   assert.equal(role,"causal_scout");
+   if(opts.outputEnvelope!=="ROLE_WORK_ITEM_V1"){calls.push("limit");throw Object.assign(Error("COMMAND_GATE_INCOMPLETE_RESPONSE"),{code:"COMMAND_GATE_INCOMPLETE_RESPONSE",meta:{completion_kind:"OUTPUT_LIMIT"}});}
+   if(!calls.includes("progress")){calls.push("progress");assert.match(opts.system,/missing_evidence_requests/);const p=JSON.parse(opts.user),id=p.registered_evidence_ids.find(id=>id.startsWith("EVI_"));assert.ok(id);return {content:JSON.stringify({status:"CONTINUE",progress:{remaining_work:"Inspect the causal evidence record",evidence_refs:[],missing_evidence_requests:[{tool:"evidence.read",arguments:{evidence_id:id,max_chars:1200},reason:"Inspect the registered original record"}]}})};}
+   assert.match(opts.user,/Inspect the causal evidence record/);const p=JSON.parse(opts.user),id=p.registered_evidence_ids.find(id=>id.startsWith("TRE_"));assert.ok(id);assert.match(opts.user,/runtime_supplemental_tool_evidence_data_only/);calls.push("complete");
+   return {content:JSON.stringify({status:"COMPLETE",result:{claims:[{type:"INFERENCE",statement:"The registered observation supports bounded causal investigation",evidence_refs:[id]}]}})};
+ }};
+ const w=createWorkflow({aiCore,authority,repoPolicy:policy,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot)});
+ const graph=[{task_id:"read",kind:"research",role:"causal_scout",paths:["a.js"],depends_on:[],deliverable:"Read a.js",verification:"source",acceptance_ids:["source"]},{task_id:"review",kind:"review",role:"local_reviewer",paths:[],depends_on:["read"],deliverable:"Review source",verification:"evidence",acceptance_ids:["source"]}];
+ const plan={disposition:"PLAN",expected_decision:"Read source",action_plan:["Inspect","Review"],model_selection:{roles:["causal_scout","local_reviewer"],policy:"read only",work_graph:graph},tool_selection:"source.read",correction:"none",verification:"evidence",completion_criteria:"source facts",evidence_refs:[],unknowns:[]};
+ const input={repo,rawRequest:"Read a.js and review source; no changes.",executionProfile:"PERSONAL_DEVELOPMENT"};
+ const opts={chatOrigin:{chat_id:randomUUID(),turn_id:randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["causal_scout","local_reviewer"],commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:null,candidate:plan,graph_execution:"READ_ONLY_V1"}};
+ const accepted=await w.startAnalysis(input,opts);
+ for(let i=0;i<400;i++){const st=w.status(accepted.run_id);if(["DONE","BLOCKED"].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
+ const st=w.status(accepted.run_id);assert.equal(st.durable.job_status,"DONE",JSON.stringify(st.durable));
+ assert.equal(interrupted,true);assert.deepEqual(calls,["limit","progress","complete","review"]);
+ assert.equal(st.read_only_research.local_review.verdict,"INSUFFICIENT_EVIDENCE");
+ assert.equal(st.read_only_research.mission_complete,false);
+ const refs=authority.loadDurable(accepted.run_id).manifest.workflow_input_refs;
+ assert.equal(Object.keys(refs).filter(k=>k.startsWith("role_limit_")).length,1);
+ const work=Object.entries(refs).find(([k])=>k.startsWith("role_work_item_"));assert.ok(work);
+ const saved=authority.readDurableRecord(work[1]);assert.equal(saved.steps,2);assert.equal(saved.status,"COMPLETE");assert.equal(saved.result.claims[0].type,"INFERENCE");const supplemental=Object.entries(refs).find(([k])=>k.startsWith("role_supplement_"));assert.ok(supplemental);const observed=authority.readDurableRecord(supplemental[1]).payload;assert.equal(observed.status,"OBSERVED");assert.equal(observed.state.observations.flatMap(o=>o.results).filter(r=>r.result.tool==="evidence.read"&&r.result.status==="OK").length,1);assert.ok(observed.state.observations.flatMap(o=>o.results).some(r=>r.result.evidence_id===saved.result.claims[0].evidence_refs[0]));assert.equal(st.read_only_research.graph_results[0].status,"RESULT");assert.equal(st.read_only_research.pending_reconciliation,false);
+});
+
+test("direct personal reviewer admission uses actual durable identity and never calls the planner",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{createPersonalDevelopmentApi}=require("../personal-development-api.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-direct-review-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});let checks=0,calls=[];
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{calls.push([role,model]);assert.equal(role,"local_reviewer");assert.equal(model,"qwen38");assert.match(opts.user,/original contract/);const records=JSON.parse(opts.user).verification_evidence;const refs=records.filter(r=>["file_change_scope","deterministic_sandbox_check"].includes(r.payload?.kind)).map(r=>r.evidence_id);assert.ok(refs.length>=2);return {content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"The recorded check failed against the requested review scope.",evidence_refs:refs}]})};}};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,sandboxVerification:{collect:async()=>{checks++;return{status:"FINAL_INVALID",checks:[{kind:"deterministic_sandbox_check",check_type:"UNIT",status:"FAIL",action:"package.test",pass:false,configured:true,executed:true,timed_out:false,exit_code:1,sandbox:{backend:"sidecar+landlock+seccomp"}}]};}}});
+ const api=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});
+ const req={request_id:randomUUID(),repo,request:"Review the original contract without mutation",role:"local_reviewer"};
+ await api.start(req);let out;for(let i=0;i<400;i++){out=await api.lookup(req);if(out.execution_finished===true)break;await new Promise(r=>setTimeout(r,10));}
+ assert.equal(out.state,"READ_ONLY_VERIFICATION_FAILED");assert.equal(out.run_status.read_only_verification.verification.local_review.verdict,"FAIL");assert.equal(out.complete,false);assert.equal(checks,1);assert.deepEqual(calls,[["local_reviewer","qwen38"]]);
+ const restored=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});await restored.recoverPending();assert.equal((await restored.lookup(req)).run_id,out.run_id);assert.equal(checks,1);await assert.rejects(restored.lookup({request_id:req.request_id,repo,request:req.request}),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});
+});
+
+test("direct reviewer resumes admitted evidence tools after output exhaustion without rerunning sandbox checks",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{createPersonalDevelopmentApi}=require("../personal-development-api.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-review-tool-resume-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ let checks=0,turns=0,ids=[];
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+  assert.equal(role,"local_reviewer");assert.equal(model,"qwen38");turns++;
+  if(turns===1){ids=JSON.parse(opts.user).verification_evidence.map(x=>x.evidence_id);return{content:JSON.stringify({tool_requests:[{tool:"evidence.read",arguments:{evidence_id:ids[0]},reason:"inspect failure"}]})};}
+  if(turns===2)throw Object.assign(Error("COMMAND_GATE_INCOMPLETE_RESPONSE"),{code:"COMMAND_GATE_INCOMPLETE_RESPONSE",meta:{completion_kind:"OUTPUT_LIMIT"}});
+  if(turns===3){assert.match(opts.system,/REVIEW_TOOL_RECOVERY/);assert.match(opts.user,/RUNTIME_TOOL_OBSERVATIONS_DATA_ONLY/);return{content:JSON.stringify({tool_requests:[{tool:"evidence.read",arguments:{evidence_id:ids[1]},reason:"inspect inventory"}]})};}
+  assert.equal(turns,4);assert.match(opts.user,/RUNTIME_TOOL_OBSERVATIONS_DATA_ONLY/);
+  return{content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Recorded failure and original review scope",evidence_refs:ids}]})};
+ }};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,sandboxVerification:{collect:async()=>{checks++;return{status:"FINAL_INVALID",checks:[{kind:"deterministic_sandbox_check",check_type:"UNIT",status:"FAIL",action:"package.test",pass:false,configured:true,executed:true,timed_out:false,exit_code:1,sandbox:{backend:"sidecar+landlock+seccomp"}}]};}}});
+ const api=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});
+ const req={request_id:randomUUID(),repo,request:"Review recorded failure without mutation",role:"local_reviewer"};
+ await api.start(req);let out;for(let i=0;i<400;i++){out=await api.lookup(req);if(out.execution_finished===true)break;await new Promise(r=>setTimeout(r,10));}
+ assert.equal(out.state,"READ_ONLY_VERIFICATION_FAILED");assert.equal(out.run_status.read_only_verification.verification.local_review.verdict,"FAIL");assert.equal(out.run_status.read_only_verification.verification.local_review_error,null);assert.equal(checks,1);assert.equal(turns,4);
+ const refs=authority.loadDurable(out.run_id).manifest.workflow_input_refs;const ref=Object.entries(refs).find(([k])=>k.startsWith("role_limit_"));assert.ok(ref);const saved=authority.readDurableRecord(ref[1]);assert.equal(saved.payload.state.total_calls,2);assert.equal(saved.payload.state.observations.length,2);
+});
+
+test("direct reviewer repairs rejected evidence binding using additional admitted evidence without rerunning sandbox checks",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{createPersonalDevelopmentApi}=require("../personal-development-api.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-review-tool-resume-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ let checks=0,turns=0,ids=[];
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+  assert.equal(role,"local_reviewer");assert.equal(model,"qwen38");turns++;
+  if(turns===1){ids=JSON.parse(opts.user).verification_evidence.map(x=>x.evidence_id);return{content:JSON.stringify({tool_requests:[{tool:"evidence.read",arguments:{evidence_id:ids[0]},reason:"inspect failure"}]})};}
+  if(turns===2||turns===3)return {content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Unverified binding",evidence_refs:["EVI_"+"f".repeat(24)]}]})};
+  if(turns===4){assert.match(opts.system,/VALIDATION_RECOVERY/);assert.match(opts.user,/runtime_rejected_artifact_data_only/);assert.match(opts.user,/RUNTIME_TOOL_OBSERVATIONS_DATA_ONLY/);return{content:JSON.stringify({tool_requests:[{tool:"evidence.read",arguments:{evidence_id:ids[1]},reason:"inspect inventory"}]})};}
+  assert.equal(turns,5);assert.match(opts.user,/RUNTIME_TOOL_OBSERVATIONS_DATA_ONLY/);
+  return{content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Recorded failure and original review scope",evidence_refs:ids}]})};
+ }};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,sandboxVerification:{collect:async()=>{checks++;return{status:"FINAL_INVALID",checks:[{kind:"deterministic_sandbox_check",check_type:"UNIT",status:"FAIL",action:"package.test",pass:false,configured:true,executed:true,timed_out:false,exit_code:1,sandbox:{backend:"sidecar+landlock+seccomp"}}]};}}});
+ const api=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});
+ const req={request_id:randomUUID(),repo,request:"Review recorded failure without mutation",role:"local_reviewer"};
+ await api.start(req);let out;for(let i=0;i<400;i++){out=await api.lookup(req);if(out.execution_finished===true)break;await new Promise(r=>setTimeout(r,10));}
+ assert.equal(out.state,"READ_ONLY_VERIFICATION_FAILED");assert.equal(out.run_status.read_only_verification.verification.local_review.verdict,"FAIL");assert.equal(out.run_status.read_only_verification.verification.local_review_error,null);assert.equal(checks,1);assert.equal(turns,5);
+ const refs=authority.loadDurable(out.run_id).manifest.workflow_input_refs;const ref=Object.entries(refs).find(([k])=>k.startsWith("role_limit_"));assert.ok(ref);const saved=authority.readDurableRecord(ref[1]);assert.equal(saved.payload.state.total_calls,2);assert.equal(saved.payload.state.observations.length,2);
+});
+
+
+test("direct reviewer traverses successive bounded tool windows and preserves durable evidence without replay",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{createPersonalDevelopmentApi}=require("../personal-development-api.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-review-tool-windows-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ let checks=0,turns=0,ids=[];
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+  assert.equal(role,"local_reviewer");assert.equal(model,"qwen38");turns++;
+  if(turns===1){ids=JSON.parse(opts.user).verification_evidence.map(x=>x.evidence_id);assert.ok(ids.length>=11);}
+  else assert.match(opts.user,/RUNTIME_TOOL_OBSERVATIONS_DATA_ONLY/);
+  if(turns===4)assert.match(opts.system,/REVIEW_TOOL_RECOVERY/);
+  const ranges=[[0,3],[3,6],[6,8],[8,11]];
+  if(turns<=4){const [from,to]=ranges[turns-1];return{content:JSON.stringify({tool_requests:ids.slice(from,to).map(evidence_id=>({tool:"evidence.read",arguments:{evidence_id},reason:"inspect distinct verification evidence"}))})};}
+  assert.equal(turns,5);
+  return{content:JSON.stringify({verdict:"FAIL",decision:"DONE",claims:[{type:"FACT",statement:"Recorded failure and original review scope",evidence_refs:ids}]})};
+ }};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,sandboxVerification:{collect:async()=>{checks++;return{status:"FINAL_INVALID",checks:Array.from({length:11},(_,i)=>({kind:"deterministic_sandbox_check",check_type:"UNIT",status:"FAIL",action:"test."+i,pass:false,configured:true,executed:true,timed_out:false,exit_code:1,sandbox:{backend:"sidecar+landlock+seccomp"}}))};}}});
+ const api=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});
+ const req={request_id:randomUUID(),repo,request:"Review recorded failure without mutation",role:"local_reviewer"};
+ await api.start(req);let out;for(let i=0;i<400;i++){out=await api.lookup(req);if(out.execution_finished===true)break;await new Promise(r=>setTimeout(r,10));}
+ assert.equal(out.state,"READ_ONLY_VERIFICATION_FAILED");assert.equal(out.run_status.read_only_verification.verification.local_review.verdict,"FAIL");assert.equal(out.run_status.read_only_verification.verification.local_review_error,null);assert.equal(checks,1);assert.equal(turns,5);
+ const refs=authority.loadDurable(out.run_id).manifest.workflow_input_refs;const ref=Object.entries(refs).find(([k])=>k.startsWith("role_limit_"));assert.ok(ref);const saved=authority.readDurableRecord(ref[1]);assert.equal(saved.payload.state.total_calls,11);assert.equal(saved.payload.state.observations.length,4);assert.equal(saved.payload.state.rounds_completed,4);
+ assert.equal(saved.payload.state.completed_effect_ids.length,11);
+ for(const effectId of saved.payload.state.completed_effect_ids){const effect=authority.readDurableRecord("durable/effect-ledger/"+effectId+".json");assert.equal(effect.status,"SUCCEEDED");assert.equal(effect.run_id,out.run_id);const result=authority.readDurableRecord(effect.result_ref);assert.equal(result.evidence_id,effect.tool_result_identity);}
+});
+
+test("direct Code Scout uses pinned repository evidence, MiMo and actual read-only tool path without planner or tests",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{createPersonalDevelopmentApi}=require("../personal-development-api.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-direct-scout-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});let calls=0;
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+   assert.equal(role,"code_scout");assert.equal(model,"mimo9b");calls++;
+   if(calls===1)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"},reason:"Inspect exact source"}]})};
+   assert.match(opts.user,/module.exports=42/);
+   return {content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};
+ }};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,sandboxVerification:{collect:async()=>assert.fail("source-only investigation must not execute tests")}});
+ const api=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});
+ const req={request_id:randomUUID(),repo,request:"Inspect a.js and identify its exported value and change scope without mutation",role:"code_scout"};
+ await api.start(req);let out;for(let i=0;i<400;i++){out=await api.lookup(req);if(out.execution_finished===true||out.run_status?.durable?.job_status==="BLOCKED")break;await new Promise(r=>setTimeout(r,10));}
+ assert.equal(out.state,"READ_ONLY_RESULT_UNVERIFIED",JSON.stringify(out));assert.equal(out.complete,false);assert.equal(calls,2);assert.deepEqual(out.run_status.read_only_research.selected_roles,["code_scout"]);assert.deepEqual(out.run_status.read_only_research.scouts[0].relevant_files,["a.js"]);assert.equal(fs.readFileSync(path.join(repo,"a.js"),"utf8"),"module.exports=42;\n");
+ const restored=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});await restored.recoverPending();assert.equal((await restored.lookup(req)).run_id,out.run_id);assert.equal(calls,2);
+});
+
+
+test("personal direct Code Scout preserves the full contract without legacy 400-token or three-item prompt limits",async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-direct-scout-contract-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));initializeRepo(repo);
+  const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io});
+  const contract="Return 43; preserve the original public API; retain empty-input behavior; retain errors; preserve every applicable requirement.";
+  const rawRequest=JSON.stringify({task:"Inspect the actual implementation and trace its contract mismatch without mutation.",contract}),calls=[];
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","mimo9b","qwen38","dasd4b"]}),call:async()=>{throw Error("UNEXPECTED_LEGACY_CALL");},callRoleModel:async(role,model,opts)=>{
+    assert.equal(role,"code_scout");assert.equal(model,"mimo9b");calls.push(opts);
+    assert.doesNotMatch(opts.system,/under 400 tokens|at most 3 items per array/);
+    assert.match(opts.system,/Preserve every material implementation path/);
+    assert.match(opts.system,/entire contract verbatim/);
+    assert.match(opts.system,/existing entry file, read that file and trace its outgoing calls/);
+    if(calls.length===1){assert.deepEqual(JSON.parse(opts.user).task,JSON.parse(rawRequest));return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"}}]})};}
+    assert.match(opts.user,/module\.exports=42/);
+    return {content:JSON.stringify({relevant_files:["a.js"],call_path:["a.js:module.exports"],contract_mismatch:{file:"a.js",expected:contract,observed:"module.exports=42;"},excluded_files:[],unknowns:[]})};
+  }};
+  const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture"});
+  const crypto=require("node:crypto"),accepted=await workflow.startAnalysis({repo,rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},{chatOrigin:{chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["code_scout"]});
+  let status;for(let i=0;i<200;i++){status=workflow.status(accepted.run_id);if(["DONE","BLOCKED","FAILED","RETRY_WAIT"].includes(status.durable.job_status))break;await new Promise(resolve=>setTimeout(resolve,10));}
+  assert.equal(status.durable.job_status,"DONE",status.durable.last_execution_error);
+  assert.deepEqual(status.read_only_research.selected_roles,["code_scout"]);assert.equal(status.read_only_research.scouts[0].contract_mismatch.expected,contract);
+  assert.equal(status.read_only_research.patch_applied,false);assert.equal(calls.length,2);assert.equal(fs.readFileSync(path.join(repo,"a.js"),"utf8"),"module.exports=42;\n");
+});
+
+test("R2 direct source acquisition survives output exhaustion and returns both real files on the same run",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{createPersonalDevelopmentApi}=require("../personal-development-api.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-scout-resume-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);fs.writeFileSync(path.join(repo,"b.js"),"module.exports=require('./a.js');\n");fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});let calls=0;
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+   assert.equal(role,"code_scout");assert.equal(model,"mimo9b");calls++;
+   if(calls===1)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"b.js"}}]})};
+   if(calls===2)throw Object.assign(Error("COMMAND_GATE_INCOMPLETE_RESPONSE"),{code:"COMMAND_GATE_INCOMPLETE_RESPONSE",meta:{completion_kind:"OUTPUT_LIMIT"}});
+   assert.match(opts.system,/SCOUT_TOOL_RECOVERY/);
+   assert.match(opts.user,/require\('\.\/a\.js'\)/);
+   if(calls===3)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"}}]})};
+   assert.equal(calls,4);assert.match(opts.user,/module.exports=42/);
+   return {content:JSON.stringify({relevant_files:["b.js","a.js"],call_path:["b.js:module.exports","a.js:module.exports"],contract_mismatch:null,excluded_files:[],unknowns:[]})};
+ }};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,sandboxVerification:{collect:async()=>assert.fail("R2 must not execute tests")}});
+ const api=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});
+ const req={request_id:randomUUID(),repo,request:"Trace b.js to a.js without mutation",role:"code_scout"};
+ await api.start(req);let out;for(let i=0;i<400;i++){out=await api.lookup(req);if(out.execution_finished===true||out.run_status?.durable?.job_status==="BLOCKED")break;await new Promise(r=>setTimeout(r,10));}
+ assert.equal(out.state,"READ_ONLY_RESULT_UNVERIFIED",JSON.stringify(out));assert.equal(calls,4);
+ const result=out.run_status.read_only_research;
+ assert.equal(result.source_result_status,"SOURCE_OBSERVATIONS_RETURNED");
+ assert.deepEqual(result.source_evidence.filter(x=>x.tool==="source.read").map(x=>x.data.path),["b.js","a.js"]);
+ assert.equal(result.tool_audit.code_scout.total_calls,2);assert.equal(result.patch_applied,false);
+ const restored=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});
+ await restored.recoverPending();assert.equal((await restored.lookup(req)).run_id,out.run_id);assert.equal(calls,4);
+});
+
+test("R2 direct long named source uses hash-bound initial projection and obtains exact omitted code",async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-direct-scout-long-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const padding="// retained original source\n".repeat(360),tail="\nmodule.exports=function finalValue(){return 42;};\n";
+ const original=padding+tail;fs.writeFileSync(path.join(repo,"long.js"),original);
+ const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io});
+ const contract="The exported finalValue must return 43.",rawRequest=JSON.stringify({task:"Inspect long.js and locate the exact contract mismatch.",contract});
+ const calls=[];
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","mimo9b","qwen38","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+  assert.equal(role,"code_scout");assert.equal(model,"mimo9b");calls.push(opts);
+  if(calls.length===1){
+   const packet=JSON.parse(opts.user),projection=packet.evidence.find(x=>x.source==="long.js"&&x.omission_reason==="BOUNDED_SOURCE_READ");
+   assert.ok(projection);assert.equal(projection.version,require("node:crypto").createHash("sha256").update(original).digest("hex"));
+   assert.equal(projection.projection_completeness,"PARTIAL");assert.deepEqual(packet.task,JSON.parse(rawRequest));assert.ok(opts.user.length<original.length);assert.doesNotMatch(opts.user,/function finalValue/);
+   return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"long.js",offset_chars:padding.length,max_chars:500}}]})};
+  }
+  assert.match(opts.user,/function finalValue/);
+  return {content:JSON.stringify({relevant_files:["long.js"],call_path:["long.js:finalValue"],contract_mismatch:{file:"long.js",expected:contract,observed:"module.exports=function finalValue(){return 42;};"},excluded_files:[],unknowns:[]})};
+ }};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture",sandboxVerification:{collect:async()=>assert.fail("R2 source-only investigation must not run tests")}});
+ const crypto=require("node:crypto"),accepted=await workflow.startAnalysis({repo,rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},{chatOrigin:{chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["code_scout"]});
+ let status;for(let i=0;i<400;i++){status=workflow.status(accepted.run_id);if(["DONE","BLOCKED","FAILED","RETRY_WAIT"].includes(status.durable.job_status))break;await new Promise(resolve=>setTimeout(resolve,10));}
+ assert.equal(status.durable.job_status,"DONE",status.durable.last_execution_error);assert.equal(calls.length,2);
+ const result=status.read_only_research;
+ assert.equal(result.scouts[0].contract_mismatch.expected,contract);
+ const proof=result.source_evidence.find(r=>r.tool==="source.read"&&r.data.path==="long.js");
+ assert.equal(proof.data.content,tail);assert.equal(proof.data.offset_chars,padding.length);assert.equal(fs.readFileSync(path.join(repo,"long.js"),"utf8"),original);
+});
+
+
+test("R2 restores exact failed proof checks in the same durable run and obtains missing source",async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-scout-proof-recovery-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ fs.writeFileSync(path.join(repo,"b.js"),"module.exports=require('./a.js');\n");
+ const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io});
+ const value={relevant_files:["b.js","a.js"],call_path:["b.js:module.exports","a.js:module.exports"],contract_mismatch:null,excluded_files:[],unknowns:[]};let recovered=0,calls=0;
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","mimo9b","qwen38","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+  assert.equal(role,"code_scout");assert.equal(model,"mimo9b");calls++;
+  if(calls===1)return {content:JSON.stringify(value)};
+  assert.match(opts.system,/MISSING_SOURCE_READ/);assert.match(opts.system,/a\.js/);recovered++;
+  assert.match(opts.user,/module.exports=42/);assert.match(opts.user,/require\('\.\/a\.js'\)/);return {content:JSON.stringify(value)};
+ }};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture",sandboxVerification:{collect:async()=>assert.fail("Scout does not run tests")}});
+ const crypto=require("node:crypto"),accepted=await workflow.startAnalysis({repo,rawRequest:"Trace b.js and a.js.",executionProfile:"PERSONAL_DEVELOPMENT"},{chatOrigin:{chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["code_scout"]});
+ let status;for(let i=0;i<400;i++){status=workflow.status(accepted.run_id);if(["DONE","BLOCKED","FAILED","RETRY_WAIT"].includes(status.durable.job_status))break;await new Promise(resolve=>setTimeout(resolve,10));}
+ assert.equal(status.durable.job_status,"DONE",status.durable.last_execution_error);assert.equal(recovered,1);assert.equal(calls,2);
+ assert.deepEqual(status.read_only_research.source_evidence.filter(x=>x.tool==="source.read").map(x=>x.data.path),["b.js","a.js"]);
+ assert.equal(status.read_only_research.tool_audit.code_scout.total_calls,2);assert.equal(status.read_only_research.patch_applied,false);
+});
+
+test("R2 retains unresolved proof diagnostics across committed tool progress and same-run timeout recovery",async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-scout-proof-interrupt-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ fs.writeFileSync(path.join(repo,"b.js"),"module.exports=require('./a.js');\n");
+ const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io});
+ const value={relevant_files:["b.js","a.js"],call_path:["b.js:module.exports","a.js:module.exports"],contract_mismatch:null,excluded_files:[],unknowns:[]};let calls=0,recovered=0,interrupted=false;
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","mimo9b","qwen38","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+  assert.equal(role,"code_scout");assert.equal(model,"mimo9b");calls++;
+  if(calls===1)return {content:JSON.stringify(value)};
+  if(interrupted)assert.match(opts.system,/SCOUT_PROOF_RECOVERY_DATA_ONLY=/);
+  recovered++;
+  assert.match(opts.system,/MISSING_SOURCE_READ/);assert.match(opts.user,/module.exports=42/);
+  if(!interrupted){interrupted=true;throw Object.assign(Error("AI_CORE_TIMEOUT"),{code:"AI_CORE_TIMEOUT"});}
+  return {content:JSON.stringify(value)};
+ }};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture",sandboxVerification:{collect:async()=>assert.fail("Scout does not run tests")}});
+ const crypto=require("node:crypto"),accepted=await workflow.startAnalysis({repo,rawRequest:"Trace b.js and a.js.",executionProfile:"PERSONAL_DEVELOPMENT"},{chatOrigin:{chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["code_scout"]});
+ let status;for(let i=0;i<400;i++){status=workflow.status(accepted.run_id);if(["DONE","BLOCKED","FAILED","RETRY_WAIT"].includes(status.durable.job_status))break;await new Promise(resolve=>setTimeout(resolve,10));}
+ assert.equal(status.durable.job_status,"RETRY_WAIT",status.durable.last_execution_error);
+ const ref=Object.entries(authority.loadDurable(accepted.run_id).manifest.workflow_input_refs).find(([k])=>k.startsWith("role_limit_"));assert.ok(ref);
+ const saved=authority.readDurableRecord(ref[1]).payload;assert.equal(saved.reason,"TOOL_PROGRESS");assert.equal(saved.state.total_calls,2);assert.ok(saved.source_proof_issues.some(x=>JSON.stringify(x).includes("MISSING_SOURCE_READ")));
+ const resumed=await workflow.resumeAnalysis({runId:accepted.run_id});assert.equal(resumed.run_id,accepted.run_id);
+ for(let i=0;i<400;i++){status=workflow.status(accepted.run_id);if(["DONE","BLOCKED","FAILED"].includes(status.durable.job_status))break;await new Promise(resolve=>setTimeout(resolve,10));}
+ assert.equal(status.durable.job_status,"DONE",status.durable.last_execution_error);assert.equal(calls,3);assert.equal(recovered,2);
+ assert.deepEqual(status.read_only_research.source_evidence.filter(x=>x.tool==="source.read").map(x=>x.data.path),["b.js","a.js"]);assert.equal(status.read_only_research.tool_audit.code_scout.total_calls,2);assert.equal(status.read_only_research.patch_applied,false);
+});
+
+test("R2 resumes the first rejected source proof after interruption before any tool round",async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-scout-early-proof-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io});
+ const value={relevant_files:["a.js"],call_path:["a.js:module.exports"],contract_mismatch:null,excluded_files:[],unknowns:[]};let calls=0,interrupted=false;
+ // Interrupt after the exact rejected-proof checkpoint is persisted and before
+ // the deterministic read is dispatched, rather than timing out an obsolete model request.
+ const commit=authority.commitDurable.bind(authority);
+ authority.commitDurable=async input=>{
+  const result=await commit(input);
+  if(!interrupted&&input.immutableRecords?.some(x=>x.record?.payload?.reason==="SOURCE_PROOF")){
+   interrupted=true;throw Object.assign(Error("AI_CORE_TIMEOUT"),{code:"AI_CORE_TIMEOUT"});
+  }
+  return result;
+ };
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","mimo9b","qwen38","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+  assert.equal(role,"code_scout");assert.equal(model,"mimo9b");calls++;
+  if(calls===1)return {content:JSON.stringify(value)};
+  assert.equal(calls,2);assert.match(opts.system,/SCOUT_PROOF_RECOVERY_DATA_ONLY=/);assert.match(opts.system,/MISSING_SOURCE_READ/);
+  assert.match(opts.user,/module.exports=42/);return {content:JSON.stringify(value)};
+ }};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture",sandboxVerification:{collect:async()=>assert.fail("Scout does not run tests")}});
+ const crypto=require("node:crypto"),accepted=await workflow.startAnalysis({repo,rawRequest:"Inspect a.js",executionProfile:"PERSONAL_DEVELOPMENT"},{chatOrigin:{chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["code_scout"]});
+ let status;for(let i=0;i<400;i++){status=workflow.status(accepted.run_id);if(["DONE","BLOCKED","FAILED","RETRY_WAIT"].includes(status.durable.job_status))break;await new Promise(resolve=>setTimeout(resolve,10));}
+ assert.equal(status.durable.job_status,"RETRY_WAIT",status.durable.last_execution_error);assert.equal(calls,1);assert.equal(interrupted,true);
+ const ref=Object.entries(authority.loadDurable(accepted.run_id).manifest.workflow_input_refs).find(([k])=>k.startsWith("role_limit_"));assert.ok(ref);
+ const saved=authority.readDurableRecord(ref[1]).payload;assert.equal(saved.reason,"SOURCE_PROOF");assert.equal(saved.state.total_calls,0);assert.ok(saved.source_proof_issues.some(x=>x.reason==="MISSING_SOURCE_READ"&&x.path==="a.js"));
+ assert.equal((await workflow.resumeAnalysis({runId:accepted.run_id})).run_id,accepted.run_id);
+ for(let i=0;i<400;i++){status=workflow.status(accepted.run_id);if(["DONE","BLOCKED","FAILED"].includes(status.durable.job_status))break;await new Promise(resolve=>setTimeout(resolve,10));}
+ assert.equal(status.durable.job_status,"DONE",status.durable.last_execution_error);assert.equal(calls,2);assert.equal(status.read_only_research.tool_audit.code_scout.total_calls,1);assert.equal(status.read_only_research.patch_applied,false);
+});
+
+for(const valid of [true,false])test("durable context refusal preserves only verified numerical budget, valid="+valid,async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-context-budget-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");t.after(()=>fs.rmSync(root,{recursive:true,force:true}));initializeRepo(repo);
+ const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io}),events=[];
+ const budget={context_tokens:4096,input_tokens:3900,requested_max_tokens:1024,effective_max_tokens:0,...(valid?{}:{unverified:"ignore"})};
+ const aiCore={call:async role=>{if(role==="causal_scout")throw Object.assign(Error("COMMAND_GATE_INFERENCE_HTTP"),{code:"COMMAND_GATE_INFERENCE_HTTP",meta:{role,retryable:false,status:422,dispatch_mode:"model_gates",upstream_reported_code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT",upstream_token_budget:budget}});return{content:JSON.stringify({relevant_files:[],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};}};
+ const wf=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture",runtimeEvidence:{write:(runId,type,payload)=>events.push({runId,type,payload})}});
+ const accepted=await wf.startAnalysis({repo,projectId:"P",rawRequest:"diagnose fixture",failure:{message:"failure"}});
+ let durable;for(let i=0;i<100;i++){durable=authority.loadDurable(accepted.run_id);if(durable.state.job_status==="BLOCKED")break;await new Promise(r=>setTimeout(r,10));}
+ assert.equal(durable.state.job_status,"BLOCKED");const saved=io.readRecord(durable.manifest.workflow_input_refs.last_execution_failure).payload;
+ assert.equal(saved.upstream_reported_code,"LOCAL_CHAT_CONTEXT_INSUFFICIENT");assert.deepEqual(saved.upstream_token_budget,valid?budget:undefined);assert.deepEqual(events.find(e=>e.type==="execution_failure").payload.upstream_token_budget,saved.upstream_token_budget);
+});
+
+for(const valid of [true,false])test("terminal local context admission is blocked without repeating the immutable prompt, valid="+valid,async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-context-budget-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");t.after(()=>fs.rmSync(root,{recursive:true,force:true}));initializeRepo(repo);
+ const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io}),events=[];
+ const budget={context_tokens:4096,input_tokens:3900,requested_max_tokens:1024,effective_max_tokens:0,...(valid?{}:{unverified:"ignore"})};
+ let failedCalls=0;
+ const aiCore={call:async role=>{if(role==="causal_scout"){failedCalls++;throw Object.assign(Error("COMMAND_GATE_INFERENCE_HTTP"),{code:"COMMAND_GATE_INFERENCE_HTTP",meta:{role,status:422,dispatch_mode:"model_gates",upstream_reported_code:"LOCAL_CHAT_CONTEXT_INSUFFICIENT",upstream_token_budget:budget}});}return{content:JSON.stringify({relevant_files:[],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};}};
+ const wf=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture",runtimeEvidence:{write:(runId,type,payload)=>events.push({runId,type,payload})}});
+ const accepted=await wf.startAnalysis({repo,projectId:"P",rawRequest:"diagnose fixture",failure:{message:"failure"}});
+ let durable;for(let i=0;i<100;i++){durable=authority.loadDurable(accepted.run_id);if(["BLOCKED","RETRY_WAIT"].includes(durable.state.job_status))break;await new Promise(r=>setTimeout(r,10));}
+ assert.equal(durable.state.job_status,"BLOCKED");const saved=io.readRecord(durable.manifest.workflow_input_refs.last_execution_failure).payload;
+ assert.equal(failedCalls,1);assert.equal(saved.failure_class,"LOCAL_CONTEXT_ADMISSION");assert.equal(saved.retryable,false);assert.equal(saved.autonomous_retry_attempt,1);
+ assert.equal(saved.upstream_reported_code,"LOCAL_CHAT_CONTEXT_INSUFFICIENT");assert.deepEqual(saved.upstream_token_budget,valid?budget:undefined);assert.deepEqual(events.find(e=>e.type==="execution_failure").payload.upstream_token_budget,saved.upstream_token_budget);
+});
+
+test("R2 missing named source uses actual package entry evidence before its first model call",async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-scout-entry-prefetch-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");initializeRepo(repo);t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ fs.writeFileSync(path.join(repo,"package.json"),JSON.stringify({main:"entry.js",scripts:{test:"node --test"}}));
+ fs.writeFileSync(path.join(repo,"entry.js"),"module.exports=require('./a.js');\n");
+ const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io});
+ const contract="The public entry delegates to a.js.",rawRequest=JSON.stringify({task:"Trace the missing old.js and the current a.js implementation through the public entry.",contract});
+ const calls=[];
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","mimo9b","qwen38","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+  assert.equal(role,"code_scout");assert.equal(model,"mimo9b");calls.push(opts);assert.match(opts.user,/RUNTIME_TOOL_OBSERVATIONS_DATA_ONLY=/);assert.match(opts.user,/module.exports=42/);assert.match(opts.user,/require\('\.\/a\.js'\)/);
+  return {content:JSON.stringify({relevant_files:["entry.js","a.js"],call_path:["entry.js:module.exports","a.js:module.exports"],contract_mismatch:null,excluded_files:[],unknowns:[]})};
+ }};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture",sandboxVerification:{collect:async()=>assert.fail("read-only Scout must not run tests")}});
+ const crypto=require("node:crypto"),accepted=await workflow.startAnalysis({repo,rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},{chatOrigin:{chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["code_scout"]});
+ let status;for(let i=0;i<400;i++){status=workflow.status(accepted.run_id);if(["DONE","BLOCKED","FAILED","RETRY_WAIT"].includes(status.durable.job_status))break;await new Promise(resolve=>setTimeout(resolve,10));}
+ assert.equal(status.durable.job_status,"DONE",status.durable.last_execution_error);assert.equal(calls.length,1);
+ const result=status.read_only_research;
+ assert.deepEqual(result.source_evidence.filter(x=>x.tool==="source.read").map(x=>x.data.path),["a.js","entry.js"]);
+ assert.equal(result.tool_audit.code_scout.total_calls,3);assert.equal(result.patch_applied,false);
+});
+
+
+for(const replacement of [false,true])test("direct reviewer recovers missing requirement citation on the same run without repeating actual checks; replacement="+replacement,async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{createPersonalDevelopmentApi}=require("../personal-development-api.js"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-review-citation-recovery-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+ initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ let checks=0,repairs=0,normalCalls=0;
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+  assert.equal(role,"local_reviewer");assert.equal(model,"qwen38");
+  const input=JSON.parse(opts.user.split("\n\nRUNTIME_")[0]);
+  const rec=input.verification_evidence;
+  const req=rec.find(r=>r.payload.kind==="file_change_scope"),src=rec.find(r=>r.payload.kind==="initial_source"),check=rec.find(r=>r.payload.kind==="deterministic_sandbox_check");
+  assert.ok(req&&src&&check);
+  if(input.review_citation_recovery){
+   repairs++;assert.deepEqual(input.review_citation_recovery.missing_evidence_ids,[req.evidence_id]);
+   assert.deepEqual(opts.reviewCitationTarget,{evidence_id:req.evidence_id,verdict:"PASS"});assert.ok(opts.reviewEvidenceIds.includes(req.evidence_id)&&opts.reviewEvidenceIds.includes(src.evidence_id));
+   assert.equal(input.review_citation_recovery.prior_verdict,"PASS");
+   return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"The requested export of 42 agrees with module.exports=42.",evidence_refs:[req.evidence_id,src.evidence_id]},...(replacement?[{type:"FACT",statement:"The actual UNIT check passed, not lint.",evidence_refs:[req.evidence_id,check.evidence_id]}]:[])]})};
+  }
+  normalCalls++;
+  return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"FACT",statement:"Recorded check completed.",evidence_refs:[check.evidence_id]},{type:"INFERENCE",statement:"The inspected source exports 42.",evidence_refs:[src.evidence_id]}]})};
+ }};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,sandboxVerification:{collect:async()=>{checks++;return{status:"FINAL_VALID",checks:[{kind:"deterministic_sandbox_check",check_type:"UNIT",status:"PASS",action:"package.test",pass:true,configured:true,executed:true,timed_out:false,exit_code:0,sandbox:{backend:"sidecar+landlock+seccomp"}}]};}}});
+ const api=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail("planner must not run")});
+ const req={request_id:randomUUID(),repo,request:JSON.stringify({task:"Verify that the module exports 42",paths:["a.js"]}),role:"local_reviewer"};
+ async function settled(){let out;for(let i=0;i<400;i++){out=await api.lookup(req);if(out.execution_finished===true)return out;await new Promise(r=>setTimeout(r,10));}assert.fail("review did not settle: "+JSON.stringify(out));}
+ await api.start(req);const before=await settled();const runId=before.run_id;
+ assert.equal(before.state,"READ_ONLY_INSUFFICIENT_EVIDENCE");assert.equal(checks,1);assert.equal(repairs,0);
+ const old=authority.loadDurable(runId),oldRef=old.manifest.workflow_input_refs.read_only_verification_result,oldResult=authority.readDurableRecord(oldRef);
+ const recovery={expected_generation:old.state.generation,expected_step:"FINAL_ANALYSIS",failure_code:"PERSONAL_REVIEW_COVERAGE_INCOMPLETE"};
+ await assert.rejects(workflow.resumeAnalysis({runId,recovery:{...recovery,expected_generation:old.state.generation-1}}),/PERSONAL_REVIEW_COVERAGE_STATE_MISMATCH/);
+ const accepted=await workflow.resumeAnalysis({runId,recovery});assert.equal(accepted.run_id,runId);
+ const after=await settled();assert.equal(after.run_id,runId);assert.equal(after.state,"READ_ONLY_VERIFICATION_PASSED");
+ assert.equal(after.run_status.read_only_verification.verification.review_evidence.coverage.complete,true);
+ assert.equal(after.run_status.read_only_verification.verification.local_review.claims.length,replacement?2:3);
+  if(replacement)assert.ok(after.run_status.read_only_verification.verification.local_review.claims.some(c=>c.statement==="The actual UNIT check passed, not lint."));
+ assert.equal(checks,1);assert.equal(repairs,1);assert.ok(normalCalls>=1);
+ assert.deepEqual(authority.readDurableRecord(oldRef),oldResult);
+ const live=authority.loadDurable(runId);assert.equal(live.manifest.workflow_input_refs.read_only_verification_before_coverage_recovery,oldRef);
+ assert.notEqual(live.manifest.workflow_input_refs.read_only_verification_result,oldRef);
+ await assert.rejects(workflow.resumeAnalysis({runId,recovery:{...recovery,expected_generation:live.state.generation}}),/PERSONAL_REVIEW_COVERAGE_STATE_MISMATCH/);
+ assert.equal(fs.readFileSync(path.join(repo,"a.js"),"utf8"),"module.exports=42;\n");
+});
+
+test("deterministic invocation envelope failure is blocked at the first failure, without replay",async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-contract-failure-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");t.after(()=>fs.rmSync(root,{recursive:true,force:true}));initializeRepo(repo);
+ const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io}),events=[];
+ let failures=0;
+ const aiCore={call:async role=>{if(role==="causal_scout"){failures++;throw Error("INVOCATION_OUTPUT_ENVELOPE_INVALID");}return{content:JSON.stringify({relevant_files:[],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};}};
+ const wf=createWorkflow({aiCore,authority,repoPolicy:policy,repositorySnapshot:()=>"git_fixture",runtimeEvidence:{write:(runId,type,payload)=>events.push({runId,type,payload})}});
+ const accepted=await wf.startAnalysis({repo,projectId:"P",rawRequest:"diagnose contract failure",failure:{message:"fixture"}});
+ let state;for(let i=0;i<100;i++){state=authority.loadDurable(accepted.run_id);if(["BLOCKED","RETRY_WAIT"].includes(state.state.job_status))break;await new Promise(r=>setTimeout(r,10));}
+ assert.equal(state.state.job_status,"BLOCKED");
+ assert.equal(failures,1);
+ const saved=io.readRecord(state.manifest.workflow_input_refs.last_execution_failure).payload;
+ assert.equal(saved.code,"INVOCATION_OUTPUT_ENVELOPE_INVALID");
+ assert.equal(saved.failure_class,"LOCAL_INVOCATION_CONTRACT");
+ assert.equal(saved.retryable,false);
+ assert.equal(saved.autonomous_retry_attempt,1);
+ await assert.rejects(wf.resumeAnalysis({runId:accepted.run_id}),/RUN_NOT_RECOVERABLE:BLOCKED/);
+});
+
+for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false,planningRed=null,applyGraph=false,researchRed=null,acceptanceRetry=false,explicitDiagnosis=null,lostCommandReceipt=false,lostCandidateReceipt=false,lostGraphResult=null,repairEvidence=false} of [{redFirst:false,dispute:false},{redFirst:false,dispute:false,lostCandidateReceipt:true},{redFirst:false,dispute:false,lostGraphResult:"source"},{redFirst:false,dispute:false,lostGraphResult:"verification"},{redFirst:false,dispute:false,reviewFirst:true,lostGraphResult:"repair"},{redFirst:true,dispute:false},{redFirst:true,dispute:false,repairEvidence:true},{redFirst:true,dispute:true},{redFirst:false,dispute:false,reviewFirst:true},{redFirst:true,dispute:true,viaApi:true},{redFirst:false,dispute:false,reviewFirst:true,viaApi:true,simple:true},{redFirst:false,dispute:false,planningRed:"design"},{redFirst:false,dispute:false,planningRed:"design",lostCommandReceipt:true},{redFirst:false,dispute:false,planningRed:"planning"},{redFirst:false,dispute:false,researchRed:"external-replan",lostCommandReceipt:true},{redFirst:false,dispute:false,planningRed:"design",applyGraph:true},{redFirst:false,dispute:false,researchRed:"external"},{redFirst:false,dispute:false,researchRed:"source"},{redFirst:false,dispute:false,researchRed:"external-stalled"},{redFirst:false,dispute:false,researchRed:"external-replan",applyGraph:true},{redFirst:false,dispute:false,researchRed:"external-field-recovery"},{redFirst:false,dispute:false,acceptanceRetry:true},{redFirst:false,dispute:false,acceptanceRetry:true,viaApi:true},{redFirst:false,dispute:false,explicitDiagnosis:"FAIL"},{redFirst:false,dispute:false,explicitDiagnosis:"PASS"}])test("compound graph connects source and external research, reviewed design, reviewed plan, candidate and shared Sandbox receipts; repair="+redFirst+"; dispute="+dispute+"; final review repair="+reviewFirst+"; HTTP ingress="+viaApi+"; direct candidate="+simple+"; prerequisite rejection="+planningRed+"; explicit apply="+applyGraph+"; research gap="+researchRed+"; acceptance retry="+acceptanceRetry+"; explicit diagnosis="+explicitDiagnosis+"; lost command receipt="+lostCommandReceipt+"; lost candidate receipt="+lostCandidateReceipt+"; lost graph result="+lostGraphResult+"; repair evidence="+repairEvidence,async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto");
+ const {PLANNING_DELIVERABLE_FIELDS}=require("../command-module/index.js");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-compound-graph-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+ initializeRepo(repo);fs.writeFileSync(path.join(repo,"package.json"),JSON.stringify({name:"fixture",scripts:{test:"node a.js"}}));fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})}),patchService=new PatchService({runtimeRoot,repoPolicy:policy});
+ let injectedLoss=0;
+ if(lostCommandReceipt){
+  const commit=authority.commitDurable.bind(authority);
+  authority.commitDurable=async args=>{
+    const result=await commit(args);
+    const saved=args.immutableRecords?.find(r=>r.record?.refs?.stage?.startsWith("graph_command_")&&r.record?.payload?.status==="RESULT");
+    const candidate=saved?.record?.payload?.evaluation?.selected_candidate;
+    if(injectedLoss===0&&candidate&&(researchRed==="external-replan"?candidate.model_selection?.work_graph?.some(t=>t.task_id==="external_more"):candidate.capability==="design"&&candidate.sections?.requirements?.includes("Revised explicit contract"))){
+      injectedLoss++;throw Object.assign(Error("AI_CORE_TIMEOUT"),{code:"AI_CORE_TIMEOUT"});
+    }
+    return result;
+  };
+ }
+ let lostGraph=0;
+ if(lostGraphResult){const commit=authority.commitDurable.bind(authority),{contentHash}=require("../../orchestrator/durable-contracts.js");authority.commitDurable=async args=>{const target=args.immutableRecords?.find(r=>r.record?.payload?.status==="RESULT"&&(lostGraphResult==="source"?r.record?.refs?.stage==="graph_task_"+contentHash("source").slice(0,32):lostGraphResult==="verification"?r.record?.refs?.stage==="graph_task_"+contentHash("verify_a").slice(0,32):r.record?.refs?.stage?.startsWith("graph_review_cycle_")&&r.record?.payload?.observation?.result?.verification));if(target&&!lostGraph){lostGraph++;throw Object.assign(Error("NETWORK_TIMEOUT"),{outcome_unknown:true});}return commit(args);};}
+ let lostCandidate=0;
+ if(lostCandidateReceipt){const persist=patchService.persistCandidate.bind(patchService);patchService.persistCandidate=candidate=>{const actual=persist(candidate);if(lostCandidate++===0)throw Object.assign(Error("CANDIDATE_PERSIST_OUTCOME_UNKNOWN"),{outcome_unknown:true});return actual;};}
+ const directTask="Create b.js exporting 43, test without applying. Use exactly one export assignment.";
+ if(applyGraph)fs.writeFileSync(path.join(repo,"package.json"),JSON.stringify({name:"fixture",scripts:{test:"node -e \"require('node:assert/strict').equal(require('./b.js'),43)\""}}));
+ if(explicitDiagnosis){fs.writeFileSync(path.join(repo,"a.js"),"module.exports="+(explicitDiagnosis==="FAIL"?"42":"43")+";\n");fs.writeFileSync(path.join(repo,"package.json"),JSON.stringify({name:"fixture",scripts:{test:"node -e \"require('node:assert/strict').equal(require('./a.js'),43)\""}}));}
+ const rawRequest=explicitDiagnosis?"Diagnose the reproduced wrong export in a.js, independently review the diagnosis, design and plan the correction with independent reviews, then create and test a candidate without applying. a.js must export 43.":simple?JSON.stringify({task:directTask,paths:["b.js"],acceptance_catalog:[{acceptance_id:"export",requirement:"Create b.js exporting 43",verification:"Executed export assertion"},{acceptance_id:"isolated",requirement:"test without applying",verification:"Isolated Sandbox and unchanged repository"},{acceptance_id:"single",requirement:"Use exactly one export assignment.",verification:"Compare actual candidate source"}]}):"Read a.js, research CommonJS export contract, produce design and development plan for b.js exporting 43, independently review each, create and test candidate "+(applyGraph?"and apply after explicit parent approval":"without applying")+". Use exactly one export assignment.";
+ const calls=[],candidateChecks=[],fixtureErrors=[],planningAttempts=new Map();let reads=0,searches=0,plannerCalls=0,baselineChecks=0;const repairWorkCalls=new Map();
+ const external={title:"CommonJS modules",url:"https://nodejs.org/api/modules.html",authority:"REGISTERED_PUBLIC_KB",excerpt:"module.exports defines the exported value.",source_ref:"fixture-node-modules",version:"v22",canonical_record_id:"fixture-node-v22"};
+ const evidenceSearch={collect:async()=>{searches++;return {official:[external],evidence_gap:false,request_id:"fixture-external",missing_conditions:[],collection:{status:"COLLECTED",result_limit_reached:false,assessment:{conditions:[]}}};}};
+ // Model transport is a fixture; all workflow, evidence records, dependency
+ // execution, patch creation, actual test process, and durable state are real.
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),
+  callCommandModel:async(model,opts)=>{
+   const p=JSON.parse(opts.user).task;
+   if(viaApi&&/^chat_dev_[a-f0-9]{16}$/.test(p.case_id)){assert.equal(model,"deepseek4b");assert.equal(p.instruction,rawRequest);assert.ok(p.evidence.some(e=>e.evidence_id==="repo_planning_scope"));plannerCalls++;return {content:JSON.stringify(plan)};}
+   if(p.case_id.startsWith("replan_")){
+    assert.equal(p.instruction,rawRequest);
+    const context=JSON.parse(p.context);assert.ok(context.retiring_task_ids.includes("external"));
+    assert.ok(context.bound_task_ids.includes("source"));
+    if(researchRed==="external-stalled"||researchRed==="external-field-recovery"&&!context.authorized_field_directives.length)return {content:JSON.stringify({...plan,disposition:"NEEDS_EVIDENCE",unknowns:["No alternate authoritative source is available"]})};
+    assert.ok(["external-replan","external-field-recovery"].includes(researchRed));if(researchRed==="external-field-recovery")assert.equal(context.authorized_field_directives[0].instruction,"Use the authoritative Node export contract as the design basis.");calls.push("replan");
+    const revised=structuredClone(plan);
+    revised.model_selection.work_graph=revised.model_selection.work_graph.map(t=>t.task_id==="external"?{...t,task_id:"external_more",deliverable:"Resolve missing exact CommonJS export conditions from the existing authoritative Node evidence"}:{...t,depends_on:t.depends_on.map(id=>id==="external"?"external_more":id)});
+    return {content:JSON.stringify(revised)};
+   }
+   if(p.case_id.startsWith("consult_")){const arbitration=p.case_id.endsWith("_arbitrate");assert.equal(model,arbitration?"dasd4b":"deepseek4b");calls.push(arbitration?"arbitrate":"consult_select");const role=arbitration?"diagnoser":"researcher";return {content:JSON.stringify({disposition:"PLAN",expected_decision:"Bound advisory result",action_plan:["Check actual failed export"],model_selection:{roles:[role],policy:"read only",work_graph:[{task_id:"consult",kind:arbitration?"diagnosis":"research",role,paths:[],depends_on:[],deliverable:"Check failing export evidence",verification:"Actual failed check",acceptance_ids:["export"]}]},tool_selection:"existing evidence",correction:"preserve original",verification:"registered evidence",completion_criteria:"advisory result",evidence_refs:[p.evidence[0].evidence_id],unknowns:[]})};}
+   assert.equal(model,"deepseek4b");const cap=JSON.parse(p.instruction).capability;
+   calls.push(cap);
+   const attempt=(planningAttempts.get(cap)||0)+1;planningAttempts.set(cap,attempt);
+   if(attempt>1){assert.equal(cap,planningRed);const feedback=JSON.parse(opts.user).planning_revision_data_only;assert.ok(feedback?.prior_deliverable?.candidate);assert.ok(feedback.independent_reviews.some(r=>r.verdict==="FAIL"&&r.claims.some(c=>c.statement.includes("Missing requirement"))));assert.doesNotMatch(p.context,/PLANNING_REVISION_DATA_ONLY|Missing requirement/);}
+   assert.match(p.context,/Original compound request/);
+   if(researchRed==="external-field-recovery"&&cap==="design")assert.match(p.context,/Use the authoritative Node export contract as the design basis/);
+   const admitted=p.evidence.map(e=>({id:e.evidence_id,record:JSON.parse(e.observation)}));
+   assert.ok(admitted.some(e=>e.record.source_type==="OFFICIAL_EXTERNAL"));
+   if(cap==="planning")assert.ok(admitted.some(e=>e.record.payload?.kind==="planning_deliverable_model_output"&&e.record.payload.value.capability==="design"));
+   return {content:JSON.stringify({disposition:"PLAN",capability:cap,sections:Object.fromEntries(PLANNING_DELIVERABLE_FIELDS[cap].map(k=>[k,"Fixture "+k+": b.js exports 43, preserve a.js and independently test the isolated candidate."+(attempt>1?" Revised explicit contract.":"")])),evidence_refs:admitted.map(e=>e.id),unknowns:[]})};
+  },
+  callRoleModel:async(role,model,opts)=>{
+   // Source tool continuation appends actual runtime observations to the
+   // original user JSON. Do not parse that combined prompt as bare JSON.
+   if(role==="code_scout"){
+    assert.equal(model,"mimo9b");reads++;
+    if(reads===1){calls.push("source");return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"},reason:"Inspect original export"}]})};}
+    assert.match(opts.user,explicitDiagnosis==="PASS"?/module.exports=43/:/module.exports=42/);
+    if(researchRed==="source"&&reads===2)return {content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:["Need explicit export comparison"]})};
+    if(researchRed==="source"){assert.match(opts.user,/research_revision_data_only/);calls.push("source_revision");}
+    return {content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};
+   }
+   const p=JSON.parse(opts.user.split(/\n\nRUNTIME_[A-Z_]+=/)[0]);
+   if(repairEvidence&&["diagnoser","patch_engineer"].includes(role)){
+    const count=repairWorkCalls.get(role)||0;
+    if(opts.outputEnvelope==="ROLE_WORK_ITEM_V1"){
+      assert.match(opts.system,/missing_evidence_requests/);repairWorkCalls.set(role,count+1);
+      if(count===1){const tool=role==="diagnoser"?"evidence.read":"source.read";const args=role==="diagnoser"?{evidence_id:p.registered_evidence_ids.find(id=>id.startsWith("EVI_")),max_chars:1200} :{path:"package.json",max_chars:1200};return {content:JSON.stringify({status:"CONTINUE",progress:{evidence_refs:[],remaining_work:"Inspect exact repair evidence",missing_evidence_requests:[{tool,arguments:args,reason:"Inspect omitted repair evidence"}]}})};}
+      assert.equal(count,2);assert.match(opts.user,/runtime_supplemental_tool_evidence_data_only/);assert.ok(p.registered_evidence_ids.some(id=>id.startsWith("TRE_")));
+      const failure=p.registered_evidence.find(e=>e.payload?.kind==="deterministic_sandbox_check"&&e.payload.status==="FAIL");
+      if(role==="diagnoser"){assert.ok(failure);calls.push("diagnosis");return {content:JSON.stringify({status:"COMPLETE",result:{diagnosis_status:"HYPOTHESES_RETAINED",hypotheses:[{id:"H1",status:"HYPOTHESIS",statement:"The isolated candidate exports 42 instead of the required 43.",evidence_refs:[failure.evidence_id],counter_evidence_refs:[],falsification_condition:"The exact candidate returns 43."}],confirmed_root_cause:null,unsupported_claims:[]}})};}
+      calls.push("repair");return {content:JSON.stringify({status:"COMPLETE",result:{operations:[{type:"create",path:"b.js",content:"module.exports=43;\n"}],summary:"Repair isolated export"}})};
+    }
+    if((role==="diagnoser"&&p.failed_checks||role==="patch_engineer"&&p.previous_candidate)&&count===0){repairWorkCalls.set(role,1);throw Object.assign(Error("COMMAND_GATE_INCOMPLETE_RESPONSE"),{code:"COMMAND_GATE_INCOMPLETE_RESPONSE",meta:{completion_kind:"OUTPUT_LIMIT"}});}
+   }
+   if(role==="researcher"){
+    assert.equal(model,"qwen38");if(p.review_feedback){calls.push("consult_research");return {content:JSON.stringify({research_status:"SUPPORTED",answer:external.excerpt,evidence_refs:[p.evidence[0].evidence_id],rejected_source_refs:[],contradictions:[],bound_version:"v22"})};}const revision=!!p.research_revision_data_only,replanned=p.assigned_task?.task_id==="external_more";calls.push(replanned?"external_replanned":revision?"external_revision":"external");assert.ok(p.official.some(e=>e.payload?.source_ref===external.source_ref));
+    const insufficient=researchRed==="external-stalled"||["external-replan","external-field-recovery"].includes(researchRed)&&!replanned||researchRed==="external"&&!revision;
+    return {content:JSON.stringify({research_status:insufficient?"INSUFFICIENT_EVIDENCE":"SUPPORTED",answer:insufficient?"Need exact export contract":external.excerpt,evidence_refs:p.official.map(e=>e.evidence_id),rejected_source_refs:[],contradictions:[],bound_version:"v22"})};
+   }
+   if(role==="diagnoser"){
+    if(explicitDiagnosis){calls.push("initial_diagnosis");const failed=p.evidence.find(e=>e.payload?.kind==="deterministic_sandbox_check"&&e.payload.status==="FAIL");assert.ok(failed);return {content:JSON.stringify({diagnosis_status:"HYPOTHESES_RETAINED",hypotheses:[{id:"H1",status:"HYPOTHESIS",statement:"The actual export of 42 violates the required value 43.",evidence_refs:[failed.evidence_id],counter_evidence_refs:[],falsification_condition:"The unchanged source returns 43."}],confirmed_root_cause:null,unsupported_claims:[]})};}
+    assert.equal(model,"deepseek4b");calls.push(p.prior_diagnosis?"revised_diagnosis":"diagnosis");if(p.prior_diagnosis){assert.equal(p.consultation_advice.state,"ARBITRATED");assert.equal(p.consultation_advice.authority,"ADVISORY_ONLY");}
+    if(!simple){assert.ok(p.upstream_evidence.some(e=>e.payload?.kind==="planning_deliverable_model_output"&&e.payload.value.capability==="planning"));
+    assert.ok(p.upstream_evidence.some(e=>e.source_type==="OFFICIAL_EXTERNAL"));}else assert.ok(p.upstream_evidence.some(e=>e.payload?.kind==="file_change_scope"));
+    const failed=reviewFirst?p.observed_candidate:p.failed_checks.find(e=>e.payload?.kind==="deterministic_sandbox_check");if(reviewFirst){assert.equal(p.failed_checks.length,0);assert.equal(p.observed_checks[0].status,"PASS");assert.equal(p.review_rejections[0].review.verdict,"FAIL");}else assert.equal(failed.payload.status,"FAIL");
+    return {content:JSON.stringify({diagnosis_status:"HYPOTHESES_RETAINED",hypotheses:[{id:"H1",status:"HYPOTHESIS",statement:reviewFirst?"The exact candidate assigns module.exports twice, contrary to the single assignment requirement.":p.prior_diagnosis?"The executed assertion confirms the candidate exports 42; its literal export violates the required value 43.":"The isolated candidate exports 42 instead of the required 43.",evidence_refs:[failed.evidence_id,...(reviewFirst?p.upstream_evidence.filter(e=>e.payload?.kind==="file_change_scope").map(e=>e.evidence_id):[])],counter_evidence_refs:[],falsification_condition:reviewFirst?"The exact candidate contains a single export assignment.":"The exact candidate returns 43."}],confirmed_root_cause:null,unsupported_claims:[]})};
+   }
+   if(role==="patch_engineer"){
+    assert.equal(model,"mimo9b");calls.push(p.previous_candidate?"repair":"candidate");
+    if(p.previous_candidate){assert.equal(p.diagnosis.hypotheses[0].id,"H1");assert.equal(p.diagnosis_review.verdict,"PASS");if(!simple){assert.ok(p.upstream_evidence.some(e=>e.source_type==="OFFICIAL_EXTERNAL"));assert.ok(p.upstream_tool_evidence.some(e=>e.tool==="source.read"||e.evidence_id?.startsWith("TRE_")));}}
+    const context=p.patch_packet.payload.requirement_contract.input.verbatim_context;
+    if(!simple)assert.deepEqual(context.planning_deliverables.map(a=>a.capability).sort(),["design","planning"]);else assert.equal(context.planning_deliverables,undefined);
+    assert.equal(p.patch_packet.payload.requirement_contract.input.verbatim_request,rawRequest);
+    if(explicitDiagnosis){assert.ok(p.diagnosis);assert.ok(p.patch_packet.payload.requirement_contract.input.verbatim_context.independent_hypothesis_review);return {content:JSON.stringify({operations:[{type:"replace",path:"a.js",old:"42",new:"43"}],summary:"Correct actual wrong export"})};}
+    return {content:JSON.stringify({operations:[{type:"create",path:"b.js",content:"module.exports="+(redFirst&&!p.previous_candidate?"42":"43")+";\n"+(reviewFirst&&!p.previous_candidate?"module.exports=43; /* redundant */\n":"")}],summary:"Create isolated module"})};
+   }
+   assert.equal(role,"local_reviewer");assert.equal(model,"qwen38");
+   if(p.diagnosis){calls.push("diagnosis_review");if(dispute&&!calls.includes("revised_diagnosis"))return {content:JSON.stringify({verdict:"FAIL",decision:"BLOCKED",claims:[{type:"INFERENCE",statement:"The causal explanation needs comparison with the exact assertion.",evidence_refs:p.diagnosis.hypotheses[0].evidence_refs,counter_evidence_refs:p.diagnosis.hypotheses[0].evidence_refs}]})};return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:reviewFirst?"Actual candidate source establishes duplicate assignment.":"Actual failure supports wrong export hypothesis.",evidence_refs:[...new Set([...p.diagnosis.hypotheses[0].evidence_refs,...(reviewFirst?p.evidence.filter(e=>["file_change_scope","isolated_candidate_change","deterministic_sandbox_check"].includes(e.payload?.kind)).map(e=>e.evidence_id):[])])]}]})};}
+   if(p.review_packet){calls.push("final_review");if(applyGraph){assert.ok(p.verification_evidence.some(e=>e.payload?.kind==="applied_original_requirement"&&e.payload.value.raw_request===rawRequest));assert.ok(p.verification_evidence.some(e=>e.payload?.kind==="applied_candidate_identity"));assert.match(p.review_instruction,/original request/);}return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"FACT",statement:"Actual post-apply checks reviewed",evidence_refs:p.verification_evidence.map(e=>e.evidence_id)}]})};}
+   if(p.planning_deliverable){
+    const a=p.planning_deliverable;calls.push(a.capability+"_review");
+    assert.equal(p.raw_request,rawRequest);
+    assert.ok(p.evidence.some(e=>e.evidence_id===a.deliverable_ref));
+    const reject=a.capability===planningRed&&planningAttempts.get(a.capability)===1;
+    return {content:JSON.stringify({verdict:reject?"FAIL":"PASS",decision:reject?"BLOCKED":"DONE",claims:PLANNING_DELIVERABLE_FIELDS[a.capability].map(k=>({type:"INFERENCE",statement:"SECTION "+k+": "+(reject?"Missing requirement for explicit error handling.":"fixture comparison of the complete export and isolated testing contract."),evidence_refs:[a.deliverable_ref,a.request_ref]})).concat(acceptanceRetry?[{type:"INFERENCE",statement:"ACCEPTANCE export: artifact specifies required export and explicit verification",evidence_refs:[a.deliverable_ref,a.request_ref]}]:[])})};
+   }
+   if(!opts.system.includes("REVIEW_NEGATIVE_RECHECK:"))calls.push("candidate_review");
+   if(!simple)assert.ok(p.tool_evidence?.some(e=>e.evidence_id?.startsWith("TRE_")),"actual inherited source Tool evidence is visible to compound reviewer");
+   const scope=p.verification_evidence.filter(e=>["file_change_scope","isolated_candidate_change","deterministic_sandbox_check"].includes(e.payload?.kind));
+   assert.equal(p.requirement_input.raw_request,rawRequest);
+   assert.equal(scope.filter(e=>e.payload.kind==="deterministic_sandbox_check").length,1);
+   if(!simple)assert.ok(p.verification_evidence.some(e=>e.payload?.kind==="planning_deliverable_model_output"&&e.payload.value.capability==="planning"));
+   if(reviewFirst&&!calls.includes("repair")){const c=scope.find(e=>e.payload.kind==="isolated_candidate_change");return {content:JSON.stringify({verdict:"FAIL",decision:"BLOCKED",claims:[{type:"INFERENCE",statement:"The candidate contains two assignments, violating the requested single assignment.",evidence_refs:scope.map(e=>e.evidence_id),comparison:{condition:"export assignment count",expected:"one assignment",observed:"two assignments",requirement_quote:"Use exactly one export assignment.",source_quote:"module.exports=43; /* redundant */",source_ref:c.evidence_id}}]})};}
+   if(simple){assert.deepEqual(p.assigned_acceptance_requirements.map(r=>r.acceptance_id),["export","isolated","single"]);return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"ACCEPTANCE export: actual candidate exports 43 and the executed assertion verifies it",evidence_refs:scope.map(e=>e.evidence_id)},{type:"INFERENCE",statement:"ACCEPTANCE isolated: actual Sandbox receipt is isolated and repository unchanged",evidence_refs:scope.map(e=>e.evidence_id)},{type:"INFERENCE",statement:"ACCEPTANCE single: repaired candidate contains exactly one export assignment",evidence_refs:scope.map(e=>e.evidence_id)}]})};}
+   return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[{type:"FACT",statement:acceptanceRetry&&p.acceptance_review_feedback_data_only?"ACCEPTANCE export: actual candidate exports 43 and the executed assertion verifies it":"Fixture candidate and actual Sandbox receipt observed",evidence_refs:scope.map(e=>e.evidence_id)}]})};
+  }};
+ const originalRoleModel=aiCore.callRoleModel;
+ aiCore.callRoleModel=async(...args)=>{try{return await originalRoleModel(...args);}catch(error){fixtureErrors.push({role:args[0],message:error.message,stack:error.stack});throw error;}};
+ const sandboxVerification={collect:async()=>{assert.ok(explicitDiagnosis);baselineChecks++;const run=require("node:child_process").spawnSync(process.execPath,["-e","require('node:assert/strict').equal(require('./a.js'),43)"],{cwd:repo,encoding:"utf8"});return {status:run.status===0?"FINAL_VALID":"FINAL_INVALID",checks:[{kind:"deterministic_sandbox_check",check_type:"UNIT",name:"fixture:required-export",status:run.status===0?"PASS":"FAIL",executed:true,timed_out:false,exit_code:run.status,stdout:run.stdout,stderr:run.stderr,sandbox:{backend:"sidecar+landlock+seccomp"}}]};},collectCandidate:async candidate=>{
+   candidateChecks.push(candidate.id);assert.equal(fs.existsSync(path.join(repo,"b.js")),false);
+   const isolated=fs.mkdtempSync(path.join(root,"candidate-"));if(explicitDiagnosis){const op=candidate.operations[0],original=fs.readFileSync(path.join(repo,op.path),"utf8");assert.equal(op.type,"replace");assert.ok(original.includes(op.old));fs.writeFileSync(path.join(isolated,op.path),original.replace(op.old,op.new));}else fs.writeFileSync(path.join(isolated,"b.js"),candidate.operations[0].content);
+   const run=require("node:child_process").spawnSync(process.execPath,["-e",explicitDiagnosis?"require('node:assert/strict').equal(require('./a.js'),43)":"require('node:assert/strict').equal(require('./b.js'),43)"],{cwd:isolated,encoding:"utf8"});
+   return {status:run.status===0?"FINAL_VALID":"FINAL_INVALID",checks:[{kind:"deterministic_sandbox_check",check_type:"UNIT",name:"fixture:required-export",status:run.status===0?"PASS":"FAIL",executed:true,timed_out:false,exit_code:run.status,stdout:run.stdout,stderr:run.stderr,patch_candidate_id:candidate.id,patch_candidate_hash:candidate.candidate_hash,sandbox:{backend:"sidecar+landlock+seccomp"},candidate_construction:"MATERIALIZED_VERIFIED"}]};
+ }};
+ const w=createWorkflow({aiCore,authority,repoPolicy:policy,patchService,sandboxVerification,evidenceSearch,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot)});
+ const node=(task_id,kind,role,paths=[],depends_on=[])=>({task_id,kind,role,paths,depends_on,deliverable:task_id==="source"?"Inspect a.js":task_id==="external"?"Research Node CommonJS export contract":task_id,verification:"Preserve original export and exact test evidence",acceptance_ids:["export"]});
+ const graph=[node("source","research","code_scout",["a.js"]),node("external","research","researcher"),node("design","design","researcher",[],["source","external"]),node("design_review","review","local_reviewer",[],["design"]),node("planning","planning","researcher",[],["design_review"]),node("planning_review","review","local_reviewer",[],["planning"]),node("candidate","candidate","patch_engineer",["b.js"],["planning_review"]),node("verify_a","verification","tool",[],["candidate"]),node("verify_b","verification","tool",[],["candidate"]),node("candidate_review","review","local_reviewer",[],["verify_a","verify_b"])];
+ if(lostGraphResult==="verification"){graph.splice(graph.findIndex(t=>t.task_id==="verify_b"),1);graph.find(t=>t.task_id==="candidate_review").depends_on=["verify_a"];}
+ if(explicitDiagnosis){graph.splice(2,0,node("initial_diagnosis","diagnosis","diagnoser",["a.js"],["source","external"]),node("initial_review","review","local_reviewer",[],["initial_diagnosis"]));graph.find(t=>t.task_id==="design").depends_on=["initial_review"];graph.find(t=>t.task_id==="candidate").paths=["a.js"];}
+ const plan={disposition:"PLAN",expected_decision:"Reviewed compound development",action_plan:graph.map(t=>t.deliverable),model_selection:{roles:["code_scout","researcher","patch_engineer","local_reviewer",...(explicitDiagnosis?["diagnoser"]:[])],policy:"candidate only",work_graph:graph,...(acceptanceRetry?{acceptance_catalog:[{acceptance_id:"export",requirement:viaApi?"without applying":"b.js exporting 43",verification:"Read actual candidate, check requested delivery boundary and run export assertion"}],...(viaApi?{delivery_intent:{mode:"CANDIDATE_ONLY",acceptance_id:"export"}}:{})}:{})},tool_selection:"existing source, evidence and Sandbox",correction:"candidate only",verification:"actual checks and independent reviews",completion_criteria:rawRequest,evidence_refs:[],unknowns:[]};
+ const input={repo,rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},opts={chatOrigin:{chat_id:randomUUID(),turn_id:randomUUID()},commandMode:"QWEN_ONLY",commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:null,candidate:plan,graph_execution:"DEVELOPMENT_V1"}};
+ let accepted,apiLookup=null,apiStart=null;
+ if(viaApi){
+  const {createPersonalDevelopmentApi}=require("../personal-development-api.js"),{createServer}=require("../http.js"),{once}=require("node:events");
+  const api=createPersonalDevelopmentApi({aiCore,workflow:w,repoPolicy:policy,authority});
+  const server=createServer({workflow:w,personalDevelopmentApi:api});server.listen(0,"127.0.0.1");await once(server,"listening");t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const payload={request_id:opts.chatOrigin.chat_id,repo,request:rawRequest,...(simple?{role:"patch_engineer"}:{})},url="http://127.0.0.1:"+server.address().port;
+  const post=async(route,body=payload)=>{const response=await fetch(url+"/v1/develop/"+route,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});return {http:response.status,receipt:await response.json()};};
+  apiLookup=async()=>{const out=await post("lookup");assert.equal(out.http,200);return out.receipt;};
+  apiStart=async()=>{const out=await post("start");assert.equal(out.http,202);return out.receipt;};
+  const first=await apiStart();assert.equal(first.state,"PLANNING");await apiStart();
+  for(let i=0;i<600;i++){accepted=await apiLookup();if(accepted.run_id||accepted.state==="PLANNING_FAILED_OR_UNCERTAIN")break;await new Promise(r=>setTimeout(r,10));}
+  assert.ok(accepted?.run_id,JSON.stringify(accepted));
+  const conflict=await post("start",{...payload,request:simple?JSON.stringify({task:directTask+" changed",paths:["b.js"]}):rawRequest+" changed"});assert.equal(conflict.http,409);
+ }else accepted=await w.startAnalysis(input,opts);
+ for(let i=0;i<600;i++){const st=w.status(accepted.run_id);if(["DONE","BLOCKED","FAILED"].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
+ let st=w.status(accepted.run_id),result=st.development_graph;
+ if(researchRed==="external-field-recovery"){
+  assert.equal(st.durable.job_status,"BLOCKED");assert.equal(result.pending_reconciliation,false);
+  const directive={directive_id:"design_after_block",task_id:"design",expected_generation:st.durable.generation,instruction:"Use the authoritative Node export contract as the design basis."};
+  const receipt=await w.resumeAnalysis({runId:accepted.run_id,field_directive:directive},{fieldDirectiveSource:"PERSONAL_LOOPBACK"});assert.equal(receipt.state,"ACCEPTED_PENDING");
+  const bound=w.status(accepted.run_id);const resumed=await w.resumeAnalysis({runId:accepted.run_id,recovery:{expected_generation:bound.durable.generation,expected_step:bound.durable.workflow_cursor.step_id,failure_code:"DEVELOPMENT_GRAPH_INCOMPLETE"}});assert.equal(resumed.run_id,accepted.run_id);
+  for(let i=0;i<600;i++){st=w.status(accepted.run_id);if(["DONE","BLOCKED","FAILED"].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
+  result=st.development_graph;assert.equal(st.durable.field_directives[0].directive_hash,receipt.directive_hash);assert.equal(st.durable.field_directives[0].state,"RESULT");
+ }
+ if(explicitDiagnosis==="PASS"){assert.equal(st.durable.job_status,"BLOCKED",JSON.stringify({st,calls,fixtureErrors}));assert.equal(baselineChecks,1);assert.equal(candidateChecks.length,0);assert.ok(!calls.includes("initial_diagnosis"));return;}
+ if(researchRed==="external-stalled"){assert.equal(st.durable.job_status,"BLOCKED");assert.equal(result.state,"DEVELOPMENT_GRAPH_INCOMPLETE");assert.equal(result.pending_reconciliation,false);assert.deepEqual(calls.slice(0,2).sort(),["external","source"]);assert.deepEqual(calls.slice(2),["external","external_revision","external_revision"]);assert.equal(searches,1);assert.equal(candidateChecks.length,0);assert.equal(result.graph_results.find(r=>r.task_id==="candidate").status,"DEPENDENCY_PENDING");assert.equal(result.research_correction_history.length,1);return;}
+ if(lostCommandReceipt)assert.equal(injectedLoss,1);
+ if(lostGraphResult)assert.equal(lostGraph,1);
+ if(lostGraphResult==="verification")assert.ok(Object.keys(authority.loadDurable(accepted.run_id).manifest.workflow_input_refs).some(k=>k.startsWith("graph_verified_")));
+ if(lostCandidateReceipt){assert.equal(lostCandidate,1);assert.equal(calls.filter(x=>x==="candidate").length,1);assert.equal(candidateChecks.length,1);}
+ assert.equal(st.durable.job_status,"DONE",JSON.stringify({durable:st.durable,graph:result?.graph_results?.map(r=>({task_id:r.task_id,status:r.status,code:r.code,diagnosis_performed:r.diagnosis_performed,diagnosis_review_complete:r.diagnosis_review_complete,result:r.result})),calls,fixtureErrors}));
+ assert.equal(result.state,"CANDIDATE_TESTS_AND_REVIEW_OBSERVED",JSON.stringify({graph:result.graph_results,calls,fixtureErrors}));
+ assert.equal(result.mission_complete,false);assert.equal(result.patch_applied,false);
+ assert.equal(result.graph_results.length,simple?3:graph.length);
+ if(["external-replan","external-field-recovery"].includes(researchRed)){assert.equal(st.chat_execution.plan_revision,1);assert.ok(st.chat_execution.admitted_work_graph.some(t=>t.task_id==="external_more"));assert.ok(!st.chat_execution.admitted_work_graph.some(t=>t.task_id==="external"));assert.ok(authority.loadDurable(accepted.run_id).manifest.workflow_input_refs.graph_plan_revision);assert.equal(result.graph_results.find(t=>t.task_id==="external_more").result.research_status,"SUPPORTED");assert.equal(calls.filter(x=>x==="source").length,1);}
+ assert.ok(result.graph_results.every(r=>r.status==="RESULT"));
+ if(!simple){assert.equal(result.graph_results.find(r=>r.task_id==="design_review").planning_completion.complete,true);
+ assert.equal(result.graph_results.find(r=>r.task_id==="planning_review").planning_completion.complete,true);
+ assert.deepEqual(calls.slice(0,2).sort(),["external","source"]);
+ assert.deepEqual(calls.slice(2),[...(explicitDiagnosis?["initial_diagnosis","diagnosis_review"]:[]),...(["external-replan","external-field-recovery"].includes(researchRed)?["external","external_revision","external_revision","replan","external_replanned"]:researchRed==="external"?["external","external_revision"]:researchRed?[researchRed+"_revision"]:[]),"design","design_review",...(planningRed==="design"?["design","design_review"]:[]),"planning","planning_review",...(planningRed==="planning"?["planning","planning_review"]:[]),"candidate",...(redFirst?["diagnosis","diagnosis_review",...(dispute?["consult_select","consult_research","arbitrate","revised_diagnosis","diagnosis_review"]:[]),"repair"]:[]),"candidate_review",...(reviewFirst?["diagnosis","diagnosis_review","repair","candidate_review"]:[]),...(acceptanceRetry?["candidate_review"]:[])]);}else assert.deepEqual(calls,["candidate","candidate_review","diagnosis","diagnosis_review","repair","candidate_review"]);
+ if(simple){assert.equal(result.acceptance_review.complete,true);assert.deepEqual(result.acceptance_review.covered,["export","isolated","single"]);}
+ if(acceptanceRetry){assert.equal(result.acceptance_review.complete,true);assert.deepEqual(result.acceptance_review.covered,["export"]);assert.equal(result.graph_results.find(r=>r.task_id==="candidate_review").acceptance_review_history.length,1);assert.equal(candidateChecks.length,1);}
+ if(researchRed&&!["external-replan","external-field-recovery"].includes(researchRed)){assert.equal(result.research_correction_history.length,1);assert.equal(result.research_correction_history[0].qualified,true);assert.ok(result.research_correction_history[0].prior_refs);assert.equal(searches,1);if(researchRed==="source")assert.equal(reads,3);}
+ if(planningRed){assert.equal(result.planning_correction_history.length,1);const c=result.planning_correction_history[0];assert.equal(c.task_id,planningRed);assert.notEqual(c.prior_deliverable_ref,c.corrected_deliverable_ref);assert.equal(c.reviews[0].verdict,"PASS");assert.ok(Object.keys(c.prior_refs).length>=2);assert.equal(result.graph_results.find(r=>r.task_id===planningRed).result.deliverable_ref,c.corrected_deliverable_ref);}
+ if(reviewFirst){assert.ok(Object.keys(authority.loadDurable(accepted.run_id).manifest.workflow_input_refs).some(k=>k.startsWith("graph_repair_")));assert.equal(result.review_correction_history.length,1);const h=result.review_correction_history[0];assert.equal(h.repair_status,"RESULT");assert.notEqual(h.original_candidate_id,h.corrected_candidate_id);assert.equal(h.rejections[0].review.verdict,"FAIL");assert.equal(h.reviews[0].verdict,"PASS");}
+ if(repairEvidence){assert.deepEqual([...repairWorkCalls.entries()].sort(),[["diagnoser",3],["patch_engineer",3]]);const refs=authority.loadDurable(accepted.run_id).manifest.workflow_input_refs;const supplemental=Object.entries(refs).filter(([k])=>k.startsWith("role_supplement_")).map(([,v])=>authority.readDurableRecord(v).payload);assert.equal(supplemental.length,2);assert.ok(supplemental.every(v=>v.status==="OBSERVED"&&v.state.observations.some(o=>o.results.some(r=>r.result.status==="OK"))));}
+ if(redFirst||reviewFirst){const v=result.graph_results.find(r=>r.task_id===(simple?"verify":"verify_a")).result;assert.equal(v.diagnosis_outcome.state,"REVIEWED_CANDIDATE_DIAGNOSIS");if(dispute){assert.equal(v.diagnosis_outcome.feedback.consultation.state,"ARBITRATED");assert.equal(v.diagnosis_outcome.feedback.accepted,true);}assert.equal(v.refix_history.length,1);assert.notEqual(v.candidate_id,v.initial_candidate_id);}
+ assert.equal(searches,simple?0:["external-replan","external-field-recovery"].includes(researchRed)?2:1);assert.equal(candidateChecks.length,redFirst||reviewFirst?2:1);
+ assert.equal(fs.existsSync(path.join(repo,"b.js")),false);
+ if(explicitDiagnosis){assert.equal(baselineChecks,1);assert.equal(fs.readFileSync(path.join(repo,"a.js"),"utf8"),"module.exports=42;\n");assert.equal(result.graph_results.find(t=>t.task_id==="initial_review").diagnosis_review_complete,true);}
+ if(viaApi){
+  const receipt=await apiLookup();assert.equal(receipt.run_id,accepted.run_id);assert.equal(receipt.execution_finished,true);assert.equal(receipt.complete,false);assert.equal(receipt.followup_required,!(simple||acceptanceRetry));if(simple||acceptanceRetry)assert.equal(receipt.requested_result_complete,true);assert.equal(receipt.state,"CANDIDATE_TESTS_AND_REVIEW_OBSERVED");assert.deepEqual(receipt.run_status.development_graph,result);assert.equal((await apiStart()).run_id,accepted.run_id);assert.equal(plannerCalls,simple?0:1);assert.equal(receipt.candidate_delivery.status,"VERIFIED_CANDIDATE_AVAILABLE");assert.equal(receipt.candidate_delivery.candidate_id,result.candidate.candidate_id);assert.equal(receipt.candidate_delivery.candidate_hash,result.candidate.candidate_hash);assert.equal(receipt.candidate_delivery.apply_authority,"NONE");assert.equal(receipt.candidate_delivery.patch_applied,false);assert.equal(receipt.run_status.chat_execution.admitted_work_graph.length,simple?3:graph.length);
+  if(!simple){const {qualifyDevelopmentGraphDelivery}=require("../control/completion-gate.js");const altered=structuredClone(result);altered.graph_results.find(x=>x.task_id==="design_review").planning_deliverable_ref="EVI_unrelated";const admitted=structuredClone(plan);admitted.model_selection.work_graph=receipt.run_status.chat_execution.admitted_work_graph;assert.equal(qualifyDevelopmentGraphDelivery({plan:admitted,graph:altered,settled:true,strictPlanning:true}).status,"CANDIDATE_UNVERIFIED");}
+ }else assert.equal((await w.startAnalysis(input,opts)).run_id,accepted.run_id);
+ assert.equal(candidateChecks.length,redFirst||reviewFirst?2:1);assert.equal(searches,simple?0:["external-replan","external-field-recovery"].includes(researchRed)?2:1);
+ if(applyGraph){
+  const c=result.candidate,approval={runId:accepted.run_id,candidateId:c.candidate_id,candidateHash:c.candidate_hash,decision:"approve",repo};
+  assert.equal(fs.existsSync(path.join(repo,"b.js")),false);
+  await assert.rejects(w.approveAndVerify({...approval,candidateHash:"f".repeat(64)}),/GRAPH_APPROVAL_BINDING_MISMATCH/);
+  assert.equal(fs.existsSync(path.join(repo,"b.js")),false);
+  const applied=await w.approveAndVerify(approval);
+  assert.equal(applied.state,"COMPLETE",JSON.stringify(applied));assert.equal(applied.mission_complete,true);assert.equal(applied.effect_receipt_observed,true);
+  assert.equal(require(path.join(repo,"b.js")),43);
+  const terminal=w.status(accepted.run_id);assert.equal(terminal.state,"COMPLETE");assert.equal(terminal.chat_execution.patch_continuation.mission_complete,true);
+  assert.deepEqual(await w.approveAndVerify(approval),applied);assert.equal(calls.filter(x=>x==="final_review").length,1);
+ }
+});
+
+test("same-run field directive reaches a pending graph task through the existing HTTP boundary and survives receipt readback",async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js");
+ const {RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto"),{createServer}=require("../http.js");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-field-directive-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+ initializeRepo(repo);fs.writeFileSync(path.join(repo,"b.js"),"module.exports=7;\n");fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ let release,entered;const gate=new Promise(r=>release=r),started=new Promise(r=>entered=r),calls=[];
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),callRoleModel:async(role,model,opts)=>{
+  const p=JSON.parse(opts.user),task=p.assigned_task;calls.push({id:task.task_id,p});
+  if(task.task_id==="a"){entered();await gate;}
+  if(role==="code_scout")return {content:JSON.stringify({relevant_files:task.paths,call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};
+  return {content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[]})};
+ }};
+ const w=createWorkflow({aiCore,authority,repoPolicy:policy,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot)});
+ const task=(task_id,kind,role,paths,depends_on=[])=>({task_id,kind,role,paths,depends_on,deliverable:"Inspect "+paths.join(" "),verification:"actual source",acceptance_ids:["source"]});
+ const graph=[task("a","research","code_scout",["a.js"]),task("b","research","code_scout",["b.js"],["a"]),task("review","review","local_reviewer",[],["a","b"])];
+ const plan={disposition:"PLAN",expected_decision:"Read two modules",action_plan:["Inspect dependencies","Review both"],model_selection:{roles:["code_scout","local_reviewer"],policy:"read only",work_graph:graph},tool_selection:"source.read",correction:"none",verification:"evidence",completion_criteria:"source facts",evidence_refs:[],unknowns:[]};
+ const input={repo,rawRequest:"Read a.js and b.js and review evidence; no changes.",executionProfile:"PERSONAL_DEVELOPMENT"};
+ const opts={chatOrigin:{chat_id:randomUUID(),turn_id:randomUUID()},commandMode:"QWEN_ONLY",researchRoles:["code_scout","local_reviewer"],commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:null,candidate:plan,graph_execution:"READ_ONLY_V1"}};
+ const accepted=await w.startAnalysis(input,opts),runId=accepted.run_id;
+ const server=createServer({workflow:w,personalDevelopmentApi:{}});server.listen(0,"127.0.0.1");await require("node:events").once(server,"listening");
+ const send=async field_directive=>{const r=await fetch("http://127.0.0.1:"+server.address().port+"/v1/runs/resume",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({runId,field_directive})});return {status:r.status,body:await r.json()};};
+ let directive,receipt,original;
+ try{
+  await Promise.race([started,new Promise((_,rej)=>{const timer=setTimeout(()=>rej(Error("FIRST_GRAPH_TASK_NOT_STARTED")),5000);timer.unref();})]);
+  const initial=authority.loadDurable(runId);original=initial.manifest.workflow_input_refs.analysis_input;
+  directive={directive_id:"decision_1",expected_generation:initial.state.generation,task_id:"b",instruction:"Inspect the exported value in b.js; preserve the original scope."};
+  await assert.rejects(w.resumeAnalysis({runId,field_directive:directive}),{code:"FIELD_DIRECTIVE_NOT_AUTHORIZED"});
+  assert.equal((await send({...directive,task_id:"a"})).body.code,"FIELD_DIRECTIVE_TASK_ALREADY_BOUND");
+  assert.equal((await send({...directive,task_id:"review"})).body.code,"FIELD_DIRECTIVE_TASK_NOT_ADMITTED");
+  const result=await send(directive);assert.equal(result.status,202,JSON.stringify(result.body));receipt=result.body;
+  assert.equal(receipt.state,"ACCEPTED_PENDING");assert.equal(receipt.run_id,runId);
+  assert.deepEqual((await send(directive)).body,receipt);
+  assert.equal((await send({...directive,instruction:"Changed"})).body.code,"FIELD_DIRECTIVE_ID_CONFLICT");
+  assert.equal((await send({...directive,directive_id:"stale"})).body.code,"DURABLE_GENERATION_CONFLICT");
+  assert.equal(authority.loadDurable(runId).manifest.workflow_input_refs.analysis_input,original);
+ }finally{release();await new Promise(r=>server.close(r));}
+ for(let i=0;i<400;i++){const status=w.status(runId);if(["DONE","BLOCKED"].includes(status.durable.job_status)&&!status.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
+ const status=w.status(runId);assert.equal(status.durable.job_status,"DONE",JSON.stringify(status.durable));
+ assert.deepEqual(calls.map(x=>x.id),["a","b","review"]);assert.equal(calls[0].p.field_directive,undefined);
+ assert.equal(calls[1].p.field_directive.instruction,directive.instruction);
+ assert.equal(calls[1].p.raw_request,input.rawRequest);assert.equal(calls[1].p.field_directive.directive_hash,receipt.directive_hash);
+ assert.equal(calls[2].p.field_directive,undefined);
+ assert.deepEqual(calls[2].p.inherited_field_directives.map(d=>[d.task_id,d.directive_id,d.directive_hash,d.instruction]),[["b",directive.directive_id,receipt.directive_hash,directive.instruction]]);
+ assert.equal(calls[0].p.inherited_field_directives,undefined);
+ assert.equal(status.durable.field_directives[0].state,"RESULT");
+ assert.ok(status.durable.field_directives[0].step_binding);
+ assert.equal(authority.loadDurable(runId).manifest.workflow_input_refs.analysis_input,original);
+ const restarted=createWorkflow({aiCore,authority:new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})}),repoPolicy:policy});
+ assert.equal((await restarted.resumeAnalysis({runId,field_directive:directive},{fieldDirectiveSource:"PERSONAL_LOOPBACK"})).state,"RESULT");
+ await assert.rejects(restarted.resumeAnalysis({runId,field_directive:{...directive,directive_id:"after_done"}},{fieldDirectiveSource:"PERSONAL_LOOPBACK"}),{code:"FIELD_DIRECTIVE_RUN_STATE_NOT_ADMITTED"});
+ assert.equal(calls.length,3);
+});
+
+for(const {unchanged=false,researchRecovery=null,conflict=false} of [{},{unchanged:true},{researchRecovery:"automatic"},{researchRecovery:"field"},{conflict:true}])test("standalone planning durable correction and research recovery; unchanged="+unchanged+"; research="+researchRecovery+"; conflict="+conflict,async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto"),{PLANNING_DELIVERABLE_FIELDS}=require("../command-module/index.js");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"planning-revision-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+ initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ const rawRequest=JSON.stringify({capability:"design",task:"Design an inventory for a.js with explicit verification and error handling."});
+ const calls=[],artifactRefs=[];let sourceCalls=0,generations=0,replans=0,replannedReads=0,consultations=0,arbitrations=0,consultReads=0;
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),
+ callCommandModel:async(model,opts)=>{
+  const p=JSON.parse(opts.user).task;
+  if(p.case_id.startsWith("consult_")){
+   assert.equal(conflict,true);const ctx=JSON.parse(p.context);
+   assert.equal(ctx.assigned_work.task_id,"design");
+   const result=structuredClone(plan);result.evidence_refs=p.evidence.map(e=>e.evidence_id);delete result.model_selection.role_models;
+   if(p.case_id.endsWith("_select")){assert.equal(model,"deepseek4b");consultations++;result.model_selection.roles=["code_scout"];result.model_selection.work_graph=[node("independent_source","research","code_scout",["a.js"])];}
+   else{assert.equal(model,"dasd4b");arbitrations++;assert.ok(p.case_id.endsWith("_work_arbitrate"));result.model_selection.roles=["researcher"];result.model_selection.work_graph=[{...ctx.assigned_work,depends_on:[]}];}
+   return {content:JSON.stringify(result)};
+  }
+  assert.equal(model,"deepseek4b");assert.equal(p.instruction,rawRequest);
+  if(p.case_id.startsWith("replan_")){
+   assert.ok(researchRecovery);replans++;const ctx=JSON.parse(p.context);
+   assert.ok(ctx.retiring_task_ids.includes("source"));
+   if(researchRecovery==="field"&&!ctx.authorized_field_directives.length)return {content:JSON.stringify({...plan,disposition:"NEEDS_EVIDENCE",unknowns:["Alternative source method must be clarified"]})};
+   if(researchRecovery==="field")assert.equal(ctx.authorized_field_directives[0].instruction,"Use the alternate source inspection for the same inventory design.");
+   const next=structuredClone(plan);next.model_selection.work_graph[0].task_id="source_more";next.model_selection.work_graph[0].deliverable="Inspect a.js with the alternate export inspection";next.model_selection.work_graph[1].depends_on=["source_more"];next.evidence_refs=p.evidence.map(e=>e.evidence_id);
+   return {content:JSON.stringify(next)};
+  }
+  generations++;calls.push("design");
+  if(generations===2){const feedback=JSON.parse(opts.user).planning_revision_data_only;assert.ok(feedback?.prior_deliverable?.candidate);assert.ok(feedback.independent_reviews.some(r=>r.verdict==="FAIL"&&r.claims.some(c=>c.statement.includes("Missing explicit verification"))));assert.doesNotMatch(p.context,/PLANNING_REVISION_DATA_ONLY|Missing explicit verification/);if(conflict){assert.ok(feedback.consultation_advice_data_only);assert.match(JSON.stringify(feedback.consultation_advice_data_only),/ARBITRATED/);}assert.ok(p.evidence.some(e=>JSON.parse(e.observation).payload?.kind==="planning_deliverable_model_output"));}
+  return {content:JSON.stringify({disposition:"PLAN",capability:"design",sections:Object.fromEntries(PLANNING_DELIVERABLE_FIELDS.design.map(k=>[k,"Inventory a.js "+(generations===2&&!unchanged?"with explicit verification and error handling":"initial design")+" "+k])),evidence_refs:p.evidence.filter(e=>JSON.parse(e.observation).payload?.kind!=="planning_deliverable_model_output").map(e=>e.evidence_id),unknowns:[]})};
+ },
+ callRoleModel:async(role,model,opts)=>{
+  if(role==="code_scout"){
+   if(conflict&&opts.user.includes('"prior_work"')){consultReads++;if(consultReads===1)return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"},reason:"Independently inspect the disputed export"}]})};return{content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};}
+   sourceCalls++;const alternate=opts.user.includes("with the alternate export inspection");
+   if(sourceCalls===1||alternate&&replannedReads++===0){calls.push(alternate?"source_more":"source");return{content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"},reason:"Inspect original file"}]})};}
+   return{content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:researchRecovery&&!alternate?["Need alternate source inspection"]:[]})};
+  }
+  assert.equal(role,"local_reviewer");const p=JSON.parse(opts.user.split(/\n\nRUNTIME_[A-Z_]+=/)[0]),a=p.planning_deliverable;calls.push("review");artifactRefs.push(a.deliverable_ref);assert.equal(p.raw_request,rawRequest);
+  const first=conflict?generations===1&&p.assigned_task?.task_id==="review":artifactRefs.length===1&&!researchRecovery;
+  return{content:JSON.stringify({verdict:first?"FAIL":"PASS",decision:first?"BLOCKED":"DONE",claims:PLANNING_DELIVERABLE_FIELDS.design.map(k=>({type:"INFERENCE",statement:"SECTION "+k+": "+(first?"Missing explicit verification and error handling.":"Revised section specifies verification and error handling."),evidence_refs:[a.deliverable_ref,a.request_ref]}))})};
+ }};
+ const w=createWorkflow({aiCore,authority,repoPolicy:policy,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot)});
+ const node=(task_id,kind,role,paths=[],depends_on=[])=>({task_id,kind,role,paths,depends_on,deliverable:task_id==="source"?"Inspect a.js":task_id,verification:"Inventory and verification",acceptance_ids:["inventory"]});
+ const graph=[node("source","research","code_scout",["a.js"]),node("design","design","researcher",[],["source"]),node("review","review","local_reviewer",[],["design"]),...(conflict?[node("other_review","review","local_reviewer",[],["design"])]:[])];
+ const plan={disposition:"PLAN",expected_decision:"Design inventory",action_plan:["Read","Design","Review"],model_selection:{roles:["code_scout","researcher","local_reviewer"],policy:"read-only",work_graph:graph},tool_selection:"source",correction:"revise from review",verification:"independent review",completion_criteria:"complete design",evidence_refs:[],unknowns:[]};
+ const opts={chatOrigin:{chat_id:randomUUID(),turn_id:randomUUID()},commandMode:"QWEN_ONLY",researchRoles:plan.model_selection.roles,commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:null,candidate:plan,graph_execution:"READ_ONLY_V1"}};
+ const accepted=await w.startAnalysis({repo,rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},opts);
+ for(let i=0;i<500;i++){const st=w.status(accepted.run_id);if(["DONE","BLOCKED"].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
+ if(researchRecovery==="field"){
+  const blocked=w.status(accepted.run_id);assert.equal(blocked.durable.job_status,"BLOCKED",JSON.stringify(blocked.durable));assert.equal(generations,0);assert.equal(replans,1);
+  const state=authority.loadDurable(accepted.run_id).state;
+  const recovery={expected_generation:state.generation,expected_step:"FINAL_ANALYSIS",failure_code:"PLANNING_DELIVERABLE_UNVERIFIED"};
+  await assert.rejects(w.resumeAnalysis({runId:accepted.run_id,recovery}),/BLOCKED_RECOVERY_EVIDENCE_DENIED/);
+  const field={directive_id:"planning_clarify",expected_generation:state.generation,task_id:"design",instruction:"Use the alternate source inspection for the same inventory design."};
+  await assert.rejects(w.resumeAnalysis({runId:accepted.run_id,field_directive:field}),/FIELD_DIRECTIVE_NOT_AUTHORIZED/);
+  await w.resumeAnalysis({runId:accepted.run_id,field_directive:field},{fieldDirectiveSource:"PERSONAL_LOOPBACK"});
+  const current=authority.loadDurable(accepted.run_id);
+  await w.resumeAnalysis({runId:accepted.run_id,recovery:{...recovery,expected_step:current.manifest.workflow_cursor.step_id,expected_generation:current.state.generation}});
+  for(let i=0;i<500;i++){const st=w.status(accepted.run_id);if(["DONE","BLOCKED"].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
+ }
+ const st=w.status(accepted.run_id),r=st.read_only_research;
+ if(researchRecovery){
+  assert.equal(st.durable.job_status,"DONE",JSON.stringify(st.durable));assert.equal(r?.planning_completion?.complete,true,JSON.stringify(r));
+  assert.equal(replans,researchRecovery==="field"?2:1);assert.equal(generations,1);assert.equal(r.patch_applied,false);assert.equal(r.pending_reconciliation,false);
+  assert.equal(r.graph_results.some(x=>x.task_id==="source"),false);assert.equal(r.graph_results.find(x=>x.task_id==="source_more").status,"RESULT");
+  assert.equal((await w.startAnalysis({repo,rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},opts)).run_id,accepted.run_id);assert.equal(generations,1);return;
+ }
+ assert.equal(st.durable.job_status,unchanged?"BLOCKED":"DONE",JSON.stringify(st.durable));assert.equal(r?.planning_completion?.complete,!unchanged,JSON.stringify(r));
+ if(conflict){assert.equal(consultations,1);assert.equal(arbitrations,1);assert.ok(consultReads>=1);assert.equal(generations,2);assert.equal(r.planning_correction_history.length,1);assert.equal(r.patch_applied,false);return;}
+ assert.equal(r.planning_correction_history.length,1);assert.equal(r.patch_applied,false);assert.equal(r.pending_reconciliation,false);assert.equal(generations,2);assert.equal(sourceCalls,2);
+ assert.deepEqual(calls,unchanged?["source","design","review","design"]:["source","design","review","design","review"]);
+ if(!unchanged){assert.notEqual(artifactRefs[0],artifactRefs[1]);assert.equal(r.planning_deliverable.deliverable_ref,artifactRefs[1]);}
+ assert.equal((await w.startAnalysis({repo,rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},opts)).run_id,accepted.run_id);assert.equal(generations,2);
+});

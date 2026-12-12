@@ -50,9 +50,80 @@ function projectCursor(cursor){
 function projectRoleExecutions(refs){
   const out={};
   for(const [id,ref] of Object.entries(refs||{})){
-    out[id]={role:ref?.role??null,status:ref?.status??null,attempt_no:Number.isFinite(Number(ref?.attempt_no))?Number(ref.attempt_no):null};
+    out[id]={role:ref?.role??null,status:ref?.status??null,attempt_no:Number.isInteger(ref?.attempt_no)&&ref.attempt_no>=0?ref.attempt_no:null};
   }
   return out;
+}
+// Project the existing command plan and committed graph receipts; this is
+// observation only. RESULT means a task returned an observation, not that its
+// acceptance criteria passed. DISPATCHED retains an unknown outcome.
+function projectGraphState({runId,manifest,authority}){
+  const inputRef=manifest.workflow_input_refs?.analysis_input;
+  if(!inputRef||typeof authority.readDurableRecord!=="function")return null;
+  const {contentHash}=require("../../orchestrator/durable-contracts.js");
+  const {workflowInputPath}=require("./durable-workflow-input.js");
+  const {loadDurableWorkflowStage,workflowStagePath,effectiveGraphView,loadBoundFieldDirective}=require("./durable-workflow-stage.js");
+  const input=authority.readDurableRecord(inputRef,{expectedSchema:"workflow-data/v1"});
+  if(input.run_id!==runId||input.kind!=="INPUT_MANIFEST"||inputRef!==workflowInputPath(runId,input.workflow_data_id)||contentHash(input.payload)!==input.payload_digest)throw Error("RUN_OBSERVATION_GRAPH_INPUT_BINDING_MISMATCH");
+  const {plan,goal,revision}=effectiveGraphView({authority,runId,inputRecord:input,manifest}),graph=plan?.candidate?.model_selection?.work_graph;
+  if(!plan?.graph_execution||!Array.isArray(graph))return null;
+  const byId=new Map(graph.map(t=>[t.task_id,t])),receipts=new Map();
+  if(byId.size!==graph.length||graph.some(t=>typeof t.task_id!=="string"||!Array.isArray(t.depends_on)||t.depends_on.some(id=>!byId.has(id))))throw Error("RUN_OBSERVATION_GRAPH_INVALID");
+  for(const task of graph){
+    const key="graph_task_"+contentHash(task.task_id).slice(0,32),ref=manifest.workflow_input_refs?.[key];
+    if(!ref)continue;
+    const stage=loadDurableWorkflowStage({authority,recordPath:ref,expectedKey:key});
+    if(stage.record.run_id!==runId||ref!==workflowStagePath(runId,stage.record.workflow_data_id)||!["DISPATCHED","RESULT","FAILED"].includes(stage.payload.status))throw Error("RUN_OBSERVATION_GRAPH_STAGE_BINDING_MISMATCH");
+    receipts.set(task.task_id,stage.payload);
+  }
+  // A corrected graph may supersede its original per-task observations.
+  // Use the existing final stage only when the current cursor names it.
+  // A previous final stage is not authority for a new in-progress recovery.
+  const resultKey=plan.graph_execution==="DEVELOPMENT_V1"?"development_graph_result":"read_only_research_result";
+  const finalRef=manifest.workflow_input_refs?.[resultKey];
+  let final=null;
+  if(finalRef&&manifest.workflow_cursor?.step_id==="FINAL_ANALYSIS"&&manifest.workflow_cursor?.step_result_ref===finalRef){
+    const stage=loadDurableWorkflowStage({authority,recordPath:finalRef,expectedKey:resultKey});
+    if(stage.record.run_id!==runId||stage.payload.run_id!==runId||finalRef!==workflowStagePath(runId,stage.record.workflow_data_id)||!Array.isArray(stage.payload.graph_results))throw Error("RUN_OBSERVATION_GRAPH_FINAL_BINDING_MISMATCH");
+    const rows=new Map(stage.payload.graph_results.map(row=>[row.task_id,row]));
+    if(rows.size!==graph.length||graph.some(t=>!rows.has(t.task_id))||[...rows.values()].some(row=>!["DISPATCHED","RESULT","FAILED","DEPENDENCY_PENDING"].includes(row.status)))throw Error("RUN_OBSERVATION_GRAPH_FINAL_BINDING_MISMATCH");
+    final=stage.payload;
+    for(const [id,row] of rows)receipts.set(id,row);
+  }
+  const {blockers}=require("./work-graph-execution.js").graphDispatchPolicy(plan,input.payload.raw_request);
+  const observed=new Map([...receipts].map(([id,row])=>[id,{status:row.status,observation:row.observation??row}]));
+  const tasks=graph.map(t=>{
+    const receipt=receipts.get(t.task_id),waiting=t.depends_on.filter(id=>receipts.get(id)?.status!=="RESULT");
+    const directive=loadBoundFieldDirective({authority,runId,manifest,task:t,inputDigest:input.payload_digest,revision:manifest.snapshot_refs?.repository_snapshot_id??null})?.payload;
+    const qualificationWaiting=(!receipt||receipt.status==="DEPENDENCY_PENDING")?blockers(t,observed):[];
+    return {task_id:t.task_id,kind:t.kind,role:t.role,acceptance_ids:Array.isArray(t.acceptance_ids)?[...t.acceptance_ids]:[],depends_on:[...t.depends_on],waiting_for:waiting,...(qualificationWaiting.length?{qualification_waiting_for:qualificationWaiting}:{}),
+      ...(directive?{field_directive:{directive_id:directive.directive.directive_id,directive_hash:directive.directive_hash,accepted_generation:directive.accepted_generation}}:{}),...(Array.isArray(t.paths)?{paths:[...t.paths]}:{}),...(typeof t.deliverable==="string"?{deliverable:t.deliverable}:{}),...(typeof t.verification==="string"?{verification:t.verification}:{}),status:receipt?.status??(waiting.length||qualificationWaiting.length?"DEPENDENCY_PENDING":"READY"),...(receipt?.status==="FAILED"&&typeof receipt.code==="string"&&/^[A-Z][A-Z0-9_]{0,79}$/.test(receipt.code)?{failure_code:receipt.code}:{})};
+  });
+  // Acceptance IDs come from the admitted plan. Link them to actual work
+  // observations but do not infer semantic acceptance from receipt count.
+  const catalog=plan.candidate.model_selection.acceptance_catalog??null;
+  if(catalog!==null)require("../command-module/work-graph.js").validateAcceptanceCatalog(catalog,graph,input.payload.raw_request,plan.candidate.disposition);
+  const acceptanceIds=catalog===null?[...new Set(tasks.flatMap(t=>t.acceptance_ids))]:catalog.map(row=>row.acceptance_id);
+  const acceptance=acceptanceIds.map(id=>{
+    const assigned=tasks.filter(t=>t.acceptance_ids.includes(id));
+    const failed=assigned.filter(t=>{
+      const row=receipts.get(t.task_id),value=row?.observation?.result??row?.result;
+      return t.status==="FAILED"||(t.kind==="review"&&value?.verdict==="FAIL")||(t.kind==="verification"&&value?.verification?.status==="FINAL_INVALID");
+    }).map(t=>t.task_id);
+    const pending=assigned.filter(t=>t.status!=="RESULT").map(t=>t.task_id);
+    const planningMet=acceptanceIds.length===1&&id==="original_request"&&final?.mission_complete===true&&final?.planning_completion?.complete===true&&final?.patch_applied===false;
+    const proof=final&&catalog!==null?require("./completion-gate.js").developmentAcceptanceReviewCoverage(plan.candidate,final.graph_results):null;
+    const reviewed=proof?.complete===true&&final?.acceptance_review?.complete===true&&proof.covered.includes(id)&&final.acceptance_review.covered?.includes(id)&&final.pending_reconciliation===false;
+    const met=(planningMet||reviewed)&&!failed.length&&!pending.length;
+    const requirement=catalog?.find(row=>row.acceptance_id===id);
+    return {acceptance_id:id,...(requirement?{requirement:requirement.requirement,verification:requirement.verification}:{}),task_ids:assigned.map(t=>t.task_id),failed_task_ids:failed,pending_task_ids:pending,status:met?"MET":failed.length?"UNMET":"UNKNOWN"};
+  });
+  return {execution:plan.graph_execution,original_request_digest:input.payload_digest,...(revision?{graph_revision:revision.payload.ordinal}:{}),...(catalog===null?{}:{goal}),tasks,acceptance,
+    final_observation:final?{state:final.state,mission_complete:final.mission_complete===true,pending_reconciliation:final.pending_reconciliation===true}:null,
+    ready_task_ids:tasks.filter(t=>t.status==="READY").map(t=>t.task_id),
+    unresolved_effect_task_ids:tasks.filter(t=>t.status==="DISPATCHED").map(t=>t.task_id),
+    failed_task_ids:tasks.filter(t=>t.status==="FAILED").map(t=>t.task_id),
+    acceptance_status:"NOT_EVALUATED_BY_STATE_PROJECTION"};
 }
 function createRunObservationProvider({runId,authority=null,runtimeEvidence=null}={}){
   const boundRunId=String(runId||"");if(!boundRunId)throw new Error("RUN_OBSERVATION_RUN_ID_REQUIRED");
@@ -69,6 +140,7 @@ function createRunObservationProvider({runId,authority=null,runtimeEvidence=null
         job_status:loaded.state.job_status,
         workflow_cursor:projectCursor(loaded.manifest.workflow_cursor),
         role_executions:projectRoleExecutions(loaded.manifest.role_execution_refs),
+        work_graph:projectGraphState({runId:boundRunId,manifest:loaded.manifest,authority}),
       };
     }
     return{
@@ -100,4 +172,4 @@ function createRunObservationProvider({runId,authority=null,runtimeEvidence=null
   return Object.freeze({run_id:boundRunId,readState,readTrace});
 }
 
-module.exports={TRACE_TYPES,stable,digest,boundedPayload,normalizeTraceTypes,projectCursor,projectRoleExecutions,createRunObservationProvider};
+module.exports={TRACE_TYPES,stable,digest,boundedPayload,normalizeTraceTypes,projectCursor,projectRoleExecutions,projectGraphState,createRunObservationProvider};

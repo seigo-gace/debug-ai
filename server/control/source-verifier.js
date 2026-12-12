@@ -46,6 +46,7 @@ function authoritativeClaimCandidates(payload,sourceType){
   const source=payload&&typeof payload==="object"&&!Array.isArray(payload)?payload:{},out=[],type=String(sourceType||"");
   if(type==="OFFICIAL_EXTERNAL")pushString(out,source.excerpt);
   else if(type==="TOOL_RESULT:source.read")pushString(out,source.content);
+  else if(type==="TOOL_RESULT:authority.github.read"&&source.retrieval_status==="VERIFIED_BLOB")pushString(out,source.excerpt);
   return out;
 }
 function contradictionCandidates(payload,sourceType){
@@ -73,12 +74,24 @@ function versionStatus(payload,expectedVersion){
   const needle=normalizeCasefold(expected);
   return candidates.some(item=>normalizeCasefold(item)===needle)?STATUS.VERIFIED:STATUS.FAIL;
 }
-function quoteStatus(payload,requiredQuote){
-  const quote=boundedString(requiredQuote,"SOURCE_VERIFY_REQUIRED_QUOTE");
-  if(!quote)return STATUS.NOT_REQUESTED;
-  const needle=normalizeCasefold(quote),candidates=directTextCandidates(payload);
-  if(!candidates.length)return STATUS.UNKNOWN;
-  return candidates.some(item=>normalizeCasefold(item).includes(needle))?STATUS.VERIFIED:STATUS.FAIL;
+function originalSourceText(payload,sourceType){
+  const source=payload&&typeof payload==="object"&&!Array.isArray(payload)?payload:{};
+  if(sourceType==="OFFICIAL_EXTERNAL")return source.excerpt;
+  if(sourceType==="TOOL_RESULT:source.read")return source.content;
+  if(sourceType==="TOOL_RESULT:authority.github.read"&&source.retrieval_status==="VERIFIED_BLOB")return source.excerpt;
+  return null;
+}
+function quoteStatus(payload,requiredQuote,sourceType){
+  if(requiredQuote==null||requiredQuote==="")return STATUS.NOT_REQUESTED;
+  if(typeof requiredQuote!=="string")throw new Error("SOURCE_VERIFY_REQUIRED_QUOTE_INVALID");
+  if(requiredQuote.length>MAX_TEXT)throw new Error("SOURCE_VERIFY_REQUIRED_QUOTE_TOO_LONG");
+  if(!requiredQuote.trim())return STATUS.NOT_REQUESTED;
+  // Verbatim quotes retain case, whitespace and Unicode. The registered
+  // source is already bounded by Tool/Evidence admission; do not discard
+  // an otherwise valid source page merely because it exceeds claim length.
+  const source=originalSourceText(payload,sourceType);
+  if(typeof source!=="string"||!source.length)return STATUS.UNKNOWN;
+  return source.includes(requiredQuote)?STATUS.VERIFIED:STATUS.FAIL;
 }
 function claimSupportStatus(payload,claim,sourceType){
   const requested=boundedString(claim,"SOURCE_VERIFY_CLAIM");
@@ -92,18 +105,36 @@ function verificationDecision({sourceIdentity,version,quote,claimSupport}){
   if(sourceIdentity===STATUS.FAIL||version===STATUS.FAIL||quote===STATUS.FAIL||claimSupport===STATUS.UNSUPPORTED)return DECISION.REJECTED_BOUNDARY;
   if(sourceIdentity===STATUS.UNKNOWN)return DECISION.INSUFFICIENT_SOURCE_IDENTITY;
   if(version===STATUS.UNKNOWN)return DECISION.INSUFFICIENT_VERSION_AUTHORITY;
-  if(claimSupport===STATUS.UNKNOWN)return DECISION.INSUFFICIENT_SEMANTIC_AUTHORITY;
+  if(quote===STATUS.UNKNOWN||claimSupport===STATUS.UNKNOWN)return DECISION.INSUFFICIENT_SEMANTIC_AUTHORITY;
   return DECISION.VERIFIED_BOUNDARY;
 }
 function verifySourceBoundary({evidenceId,sourceType,sourceRef,payload,integrityDigest,args={}}={}){
   const evidence=boundedString(evidenceId,"SOURCE_VERIFY_EVIDENCE_ID",{required:true,max:200}),type=String(sourceType||"UNKNOWN");
   const digest=boundedString(integrityDigest,"SOURCE_VERIFY_INTEGRITY_DIGEST",{required:true,max:128});
   if(!/^[a-f0-9]{64}$/i.test(digest))throw new Error("SOURCE_VERIFY_INTEGRITY_DIGEST_INVALID");
-  const identity=sourceIdentityStatus(sourceRef,args.expected_source_ref),version=versionStatus(payload,args.expected_version),quote=quoteStatus(payload,args.required_quote),claim=claimSupportStatus(payload,args.claim,type);
+  const identity=sourceIdentityStatus(sourceRef,args.expected_source_ref),version=versionStatus(payload,args.expected_version),quote=quoteStatus(payload,args.required_quote,type),claim=claimSupportStatus(payload,args.claim,type);
   const decision=verificationDecision({sourceIdentity:identity,version,quote,claimSupport:claim});
   const usable=decision===DECISION.VERIFIED_BOUNDARY&&claim===STATUS.SUPPORTED&&(version===STATUS.VERIFIED||version===STATUS.NOT_REQUESTED);
   const material={evidence_id:evidence,source_type:type,source_ref:sourceRef===null||sourceRef===undefined?null:String(sourceRef),integrity_digest:digest,provenance_status:STATUS.VERIFIED,source_identity_status:identity,version_applicability_status:version,required_quote_status:quote,claim_support_status:claim,verification_decision:decision,usable_for_supported_claim:usable};
-  return Object.freeze({schema:"debugai.source-verification/v1",verification_id:`SVR_${contentHash(material).slice(0,24)}`,...material,semantic_policy:"SUPPORTED is emitted only for exact normalized direct text from OFFICIAL_EXTERNAL excerpt or TOOL_RESULT:source.read content. Non-match remains UNKNOWN, never UNSUPPORTED. Explicit contradiction is accepted only from OFFICIAL_EXTERNAL structured contradiction fields. Version applicability is VERIFIED only from exact structured version fields."});
+  return Object.freeze({schema:"debugai.source-verification/v1",verification_id:`SVR_${contentHash(material).slice(0,24)}`,...material,semantic_policy:"SUPPORTED is emitted only for exact normalized direct text from OFFICIAL_EXTERNAL excerpt, TOOL_RESULT:source.read content or verified public GitHub blob excerpt. Non-match remains UNKNOWN, never UNSUPPORTED. Explicit contradiction is accepted only from OFFICIAL_EXTERNAL structured contradiction fields. Version applicability is VERIFIED only from exact structured version fields."});
 }
 
-module.exports={STATUS,DECISION,MAX_TEXT,MAX_VALUES,normalize,directTextCandidates,authoritativeClaimCandidates,contradictionCandidates,versionCandidates,sourceIdentityStatus,versionStatus,quoteStatus,claimSupportStatus,verificationDecision,verifySourceBoundary};
+// Public-source recovery establishes a bounded provenance result only. It
+// does not independently qualify the model's semantic answer or the mission.
+function verifiedPublicSourceReceipt(source,verification){
+  const d=verification?.data,s=source?.data;
+  return source?.status==="OK"&&source.tool==="authority.github.read"&&s?.retrieval_status==="VERIFIED_BLOB"&&
+    verification?.status==="OK"&&verification.tool==="source.verify"&&d?.schema==="debugai.source-verification/v1"&&
+    d.evidence_id===source.evidence_id&&/^[a-f0-9]{64}$/.test(source.integrity?.result_sha256||"")&&d.integrity_digest===source.integrity.result_sha256&&
+    typeof s.source_ref==="string"&&s.source_ref.length>0&&d.source_ref===s.source_ref&&d.source_type==="TOOL_RESULT:authority.github.read"&&
+    d.provenance_status===STATUS.VERIFIED&&d.source_identity_status===STATUS.VERIFIED&&d.version_applicability_status===STATUS.VERIFIED&&
+    d.required_quote_status===STATUS.VERIFIED&&d.verification_decision===DECISION.VERIFIED_BOUNDARY;
+}
+function verifiedPublicResearchBoundary(research,records){
+  if(research?.research_status!=="SUPPORTED"||typeof research.bound_version!=="string"||!research.bound_version.trim())return false;
+  const ids=new Set(research.evidence_refs||[]);
+  const sources=records.filter(r=>r.tool==="authority.github.read"&&r.data?.retrieval_status==="VERIFIED_BLOB"&&ids.has(r.evidence_id));
+  if(!sources.length)return false;
+  return sources.every(r=>versionStatus(r.data,research.bound_version)===STATUS.VERIFIED&&records.some(v=>verifiedPublicSourceReceipt(r,v)));
+}
+module.exports={verifiedPublicSourceReceipt,verifiedPublicResearchBoundary,STATUS,DECISION,MAX_TEXT,MAX_VALUES,normalize,directTextCandidates,authoritativeClaimCandidates,contradictionCandidates,versionCandidates,sourceIdentityStatus,versionStatus,quoteStatus,claimSupportStatus,verificationDecision,verifySourceBoundary};

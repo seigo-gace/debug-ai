@@ -7,7 +7,7 @@ const path=require("node:path");
 const {RunAuthority}=require("../run-authority.js");
 const {contentHash}=require("../../orchestrator/durable-contracts.js");
 const {makeToolResult}=require("../control/read-only-tool-runtime.js");
-const {createDurableToolEffectHooks,expectedEffectId,toolResultPath}=require("../control/durable-tool-effects.js");
+const {createDurableToolEffectHooks,expectedEffectId,effectRecordPath,toolResultPath}=require("../control/durable-tool-effects.js");
 
 class FakeDurableIo{
   constructor(){this.records=new Map();}
@@ -63,5 +63,45 @@ test("corrupt persisted tool result fails closed instead of being replayed",asyn
     const corrupt=structuredClone(result);corrupt.data.content="tampered";
     f.io.records.set(toolResultPath(effectId),corrupt);
     await assert.rejects(()=>f.hooks.reuseToolResult({tool:"source.read",arguments:args}),/TOOL_RESULT_HASH_MISMATCH/);
+  }finally{fs.rmSync(f.root,{recursive:true,force:true});}
+});
+
+test("a valid receipt stored under a different effect key cannot supply another request's evidence",async()=>{
+  const f=await fixture("debugai-effect-key-");
+  try{
+    const args={path:"a.js"},otherArgs={path:"b.js"};
+    const result=makeToolResult("source.read",{path:"a.js",sha256:"abc",size:1,content:"x",truncated:false});
+    const saved=await f.hooks.onToolResult({tool:"source.read",arguments:args,result});
+    const other=expectedEffectId({...f.context,tool:"source.read",args:otherArgs});
+    f.io.records.set(effectRecordPath(other),structuredClone(f.io.records.get(effectRecordPath(saved.effect_id))));
+    f.io.records.set(toolResultPath(other),structuredClone(result));
+    const reuse=await f.hooks.reuseToolResult({tool:"source.read",arguments:otherArgs});
+    assert.equal(reuse.reused,false);
+    await assert.rejects(()=>f.hooks.onToolResult({tool:"source.read",arguments:otherArgs,result}),/DURABLE_EFFECT_BINDING_MISMATCH/);
+  }finally{fs.rmSync(f.root,{recursive:true,force:true});}
+});
+
+test("an effect receipt with a different result reference cannot be reused",async()=>{
+  const f=await fixture("debugai-effect-ref-");
+  try{
+    const args={path:"a.js"};
+    const result=makeToolResult("source.read",{path:"a.js",sha256:"abc",size:1,content:"x",truncated:false});
+    const saved=await f.hooks.onToolResult({tool:"source.read",arguments:args,result});
+    const record=f.io.records.get(effectRecordPath(saved.effect_id));
+    f.io.records.set(effectRecordPath(saved.effect_id),{...record,result_ref:toolResultPath("different")});
+    const reuse=await f.hooks.reuseToolResult({tool:"source.read",arguments:args});
+    assert.equal(reuse.reused,false);
+  }finally{fs.rmSync(f.root,{recursive:true,force:true});}
+});
+
+test("an independently valid result for another tool is rejected before persistence",async()=>{
+  const f=await fixture("debugai-effect-tool-");
+  try{
+    const args={path:"a.js"};
+    const result=makeToolResult("authority.search",[{title:"fixture"}]);
+    await assert.rejects(()=>f.hooks.onToolResult({tool:"source.read",arguments:args,result}),/DURABLE_TOOL_RESULT_BINDING_MISMATCH/);
+    const effectId=expectedEffectId({...f.context,tool:"source.read",args});
+    assert.equal(f.io.records.has(effectRecordPath(effectId)),false);
+    assert.equal(f.io.records.has(toolResultPath(effectId)),false);
   }finally{fs.rmSync(f.root,{recursive:true,force:true});}
 });

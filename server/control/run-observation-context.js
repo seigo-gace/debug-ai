@@ -4,6 +4,7 @@ const {AsyncLocalStorage}=require("node:async_hooks");
 const {createRunObservationProvider}=require("./run-observation-provider.js");
 const crypto=require("node:crypto");
 const {ROLES}=require("../roles.js");
+const {validateReportedTokenBudget}=require("../adapters/chat-model-gate.js");
 
 const STORAGE=new AsyncLocalStorage();
 const WRAPPED=new WeakMap();
@@ -50,29 +51,58 @@ function wrapAuthorityForRunObservation(authority,runtimeEvidence){
   WRAPPED.set(authority,proxy);return proxy;
 }
 
-function observeAiCalls({aiCore,runId,runtimeEvidence,onEvent=null}={}){
+function observeAiCalls({aiCore,runId,runtimeEvidence,onEvent=null,authority=null}={}){
   return new Proxy(aiCore,{
     get(target,property){
-      if(property!=="call")return Reflect.get(target,property);
-      return async(role,options={})=>{
+      if(property!=="call"&&property!=="callRoleModel")return Reflect.get(target,property);
+      const method=Reflect.get(target,property);
+      if(typeof method!=="function")return method;
+      const switched=property==="callRoleModel";
+      return async(role,modelOrOptions={},explicitOptions={})=>{
+        const options=switched?explicitOptions:modelOrOptions;
+        const dynamicRoute=switched||target.active_role_profile==="PERSONAL_DEVELOPMENT"||target.active_role_profile==="QWEN_CODER";
+        let observedModel=dynamicRoute?null:ROLES[role]?.backend_model||null;
+        function bindObservedModel(value){
+          if(dynamicRoute&&typeof value==="string"&&value.length<=256&&/^[A-Za-z0-9_.:/-]+$/.test(value))observedModel=value;
+        }
         const invocationId=`call_${crypto.randomBytes(12).toString("hex")}`,startedAt=Date.now();
         let last=null,eventSequence=0;
         function persist(event){
+          bindObservedModel(event.model);
           // Reuse the existing telemetry projection; never retain prompts, raw
           // backend errors, hidden reasoning or arbitrary provider metadata.
           const telemetry=event.telemetry?require("./tool-loop.js").summarizeAiTelemetry([event.telemetry]):null;
-          const payload={schema:"debugai.ai-invocation/v1",event_sequence:++eventSequence,invocation_id:invocationId,adapter_invocation_id:event.invocation_id||null,role,model:ROLES[role]?.backend_model||null,phase:event.phase,event_kind:event.event_kind||"PROGRESS",dispatch_attempt:event.dispatch_attempt??null,started_at:startedAt,last_progress_at:event.last_progress_at??Date.now(),last_observed_at:Date.now(),elapsed_ms:Date.now()-startedAt,phase_elapsed_ms:event.phase_elapsed_ms??null,queue_wait_ms:event.queue_wait_ms??null,prepare_ms:event.prepare_ms??null,backend_phase:null,backend_progress:"UNKNOWN",continuation_assessment:event.continuation_assessment||null,failure_code:event.failure_code||null,timeout_class:event.timeout_class||null,telemetry};
+          const upstreamHttp=event.upstream_http_status,upstreamCode=event.upstream_reported_code,mode=event.dispatch_mode;
+          const payload={schema:"debugai.ai-invocation/v1",event_sequence:++eventSequence,invocation_id:invocationId,adapter_invocation_id:event.invocation_id||null,role,model:observedModel,phase:event.phase,event_kind:event.event_kind||"PROGRESS",dispatch_attempt:event.dispatch_attempt??null,started_at:startedAt,last_progress_at:event.last_progress_at??Date.now(),last_observed_at:Date.now(),elapsed_ms:Date.now()-startedAt,phase_elapsed_ms:event.phase_elapsed_ms??null,queue_wait_ms:event.queue_wait_ms??null,prepare_ms:event.prepare_ms??null,backend_phase:null,backend_progress:"UNKNOWN",continuation_assessment:event.continuation_assessment||null,failure_code:event.failure_code||null,timeout_class:event.timeout_class||null,completion_kind:["OUTPUT_LIMIT","UNEXPECTED_TOOL_CALL","REASONING_ONLY","EMPTY_FINAL","OTHER_FINISH"].includes(event.completion_kind)?event.completion_kind:null,upstream_http_status:Number.isInteger(upstreamHttp)&&upstreamHttp>=400&&upstreamHttp<=599?upstreamHttp:null,upstream_reported_code:typeof upstreamCode==="string"&&/^[A-Z][A-Z0-9_]{1,63}$/.test(upstreamCode)?upstreamCode:null,dispatch_mode:["model_gates","legacy"].includes(mode)?mode:null,upstream_token_budget:mode==="model_gates"?validateReportedTokenBudget(event.upstream_token_budget,upstreamCode):null,telemetry};
+          const observed=event.control_plane;
+          if(observed&&observed.master_policy_version&&observed.master_policy_hash&&
+            observed.master_policy_version===require("./invocation-compiler.js").PERSONAL_MASTER_PROMPT_VERSION&&
+            observed.master_policy_hash===require("./invocation-compiler.js").PERSONAL_MASTER_PROMPT_HASH){
+            payload.master_policy_version=observed.master_policy_version;payload.master_policy_hash=observed.master_policy_hash;
+            if(Array.isArray(observed.selected_skill_ids)&&observed.selected_skill_ids.every(s=>typeof s==="string"&&/^[a-z0-9_-]+$/.test(s)))payload.selected_skill_ids=observed.selected_skill_ids;
+            const c=require("./role-contracts.js").getRoleContract(role);
+            if(observed.role_contract_version===c.version)payload.role_contract_version=c.version;
+            if(observed.guardrail_profile===c.guardrail_profile)payload.guardrail_profile=c.guardrail_profile;
+            if(observed.output_schema===c.output_schema)payload.output_schema=c.output_schema;
+            if(typeof observed.invocation_phase==="string"&&/^(?:CANDIDATE|REVIEW)_PHASE=[A-Z_]+$/.test(observed.invocation_phase))payload.invocation_phase=observed.invocation_phase;
+            const phases=require("../adapters/chat-model-gate.js").validatedDispatchPhaseReceipts(event.telemetry?.dispatch_phase_receipts);if(phases)payload.dispatch_phase_receipts=phases;
+            if(Array.isArray(observed.admitted_tool_ids)&&observed.admitted_tool_ids.every(id=>c.allowed_tools.includes(id)))payload.admitted_tool_ids=[...observed.admitted_tool_ids];
+            for(const field of ["request_body_sha256","system_prompt_sha256","user_prompt_sha256"]){const v=event.telemetry?.[field];if(typeof v==="string"&&/^[a-f0-9]{64}$/.test(v))payload[field]=v;}
+          }
           last=payload;runtimeEvidence?.write(runId,"ai_invocation",payload);
           if(onEvent)Promise.resolve(onEvent({run_id:runId,kind:"ai_invocation",severity:payload.phase==="FAILED"?"error":"info",...payload})).catch(()=>console.error("DebugAI AI observation log delivery failed"));
         }
         persist({phase:"ROLE_START"});
         try{
-          const out=await target.call(role,{...options,onProgress:event=>{persist(event);options.onProgress?.(event);}});
-          persist({phase:"SUCCEEDED",telemetry:out.telemetry,dispatch_attempt:out.attempts,continuation_assessment:"TERMINAL"});
+          const observedOptions={...options,...(authority?.accountPersonalDispatch?{dispatchBudget:event=>authority.accountPersonalDispatch(runId,event)}:{}),...(["code_scout","causal_scout"].includes(role)?{scoutBatchId:runId}:{}),onProgress:event=>{persist(event);options.onProgress?.(event);}};
+          const out=await Reflect.apply(method,target,switched?[role,modelOrOptions,observedOptions]:[role,observedOptions]);
+          bindObservedModel(out.model);
+          persist({phase:"SUCCEEDED",telemetry:out.telemetry,control_plane:out.control_plane,dispatch_attempt:out.attempts,continuation_assessment:"TERMINAL"});
           return out;
         }catch(error){
-          persist({phase:"FAILED",failure_code:String(error?.code||"ROLE_EXECUTION_ERROR"),timeout_class:error?.meta?.timeout_class||last?.timeout_class||null,telemetry:error?.meta?.telemetry||null,dispatch_attempt:error?.meta?.attempts??last?.dispatch_attempt,continuation_assessment:"TERMINAL"});
-          error.meta={...error.meta,role,model:ROLES[role]?.backend_model||null,invocation_id:invocationId};
+          bindObservedModel(error?.meta?.model);
+          persist({phase:"FAILED",failure_code:String(error?.code||"ROLE_EXECUTION_ERROR"),timeout_class:error?.meta?.timeout_class||last?.timeout_class||null,completion_kind:error?.meta?.completion_kind??last?.completion_kind??null,upstream_http_status:error?.meta?.status??last?.upstream_http_status,upstream_reported_code:error?.meta?.upstream_reported_code??last?.upstream_reported_code,upstream_token_budget:error?.meta?.upstream_token_budget??last?.upstream_token_budget,dispatch_mode:error?.meta?.dispatch_mode??last?.dispatch_mode,telemetry:error?.meta?.telemetry||null,dispatch_attempt:error?.meta?.attempts??last?.dispatch_attempt,continuation_assessment:"TERMINAL"});
+          error.meta={...error.meta,role,model:observedModel,invocation_id:invocationId};
           throw error;
         }
       };
@@ -80,7 +110,7 @@ function observeAiCalls({aiCore,runId,runtimeEvidence,onEvent=null}={}){
   });
 }
 
-function observeToolCalls({toolRuntime,runId,runtimeEvidence,onEvent=null,observationIntervalMs=60000}={}){
+function observeToolCalls({toolRuntime,runId,runtimeEvidence,onEvent=null,observationIntervalMs=60000,authority=null}={}){
   if(!toolRuntime||typeof toolRuntime!=="object")return toolRuntime;
   if(!Number.isInteger(observationIntervalMs)||observationIntervalMs<1||observationIntervalMs>60000)throw new Error("TOOL_OBSERVATION_INTERVAL_INVALID");
   return new Proxy(toolRuntime,{get(target,property){
@@ -95,6 +125,7 @@ function observeToolCalls({toolRuntime,runId,runtimeEvidence,onEvent=null,observ
         runtimeEvidence?.write(runId,"tool_invocation",payload);
         if(onEvent)Promise.resolve(onEvent({run_id:runId,kind:"tool_invocation",severity:phase==="FAILED"?"error":"info",...payload})).catch(()=>console.error("DebugAI tool observation log delivery failed"));
       }
+      await authority?.accountPersonalDispatch?.(runId,{kind:"TOOL_REQUEST"});
       persist("TOOL_WAIT");const heartbeat=setInterval(()=>persist("TOOL_WAIT","OBSERVATION"),observationIntervalMs);heartbeat.unref?.();
       try{const result=await target.execute(request);persist(result?.status==="OK"?"SUCCEEDED":"FAILED");return result;}
       catch(error){persist("FAILED","PROGRESS","TOOL_EXECUTION_ERROR");throw error;}
