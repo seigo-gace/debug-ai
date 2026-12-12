@@ -898,3 +898,27 @@ test("explicit requirement resolution retains original finding and rejects unrel
   assert.ok(out.result.answer.includes("Earlier use condition unresolved"));assert.ok(out.result.answer.includes(oldDigest));
  }
 });
+
+
+test("identical wording for distinct authenticated requirements reaches semantic comparison without replay",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture();
+ const {beginResearcherSourceCoverageRepair,beginResearcherSectionAssessment}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const saved=beginResearcherSourceCoverageRepair(prompt,ids,supported("guide",[a.evidence_id],[c.evidence_id]));
+ const initial=beginResearcherSectionAssessment(prompt,ids,supported("prior",[a.evidence_id,b.evidence_id],[c.evidence_id]),saved);
+ const row=(id,disposition,refs=[])=>({item_id:id,disposition,evidence_refs:refs,reason:"Scoped judgment"});
+ const rows=[row("req-0","supported",[a.evidence_id]),row("req-1","supported",[b.evidence_id]),row("req-2","directive")];
+ let sectionCalls=0,comparisonCalls=0;
+ const invoke=baseResearcherContinuationInvoke(async p=>{
+  const x=JSON.parse(p.user);
+  if(x.section_requirement){const n=sectionCalls++;return{status:"COMPLETE",result:{...(n===2?result("Citation directive"):supported("Shared condition",rows[n].evidence_refs)),requirement_item_coverage:[rows[n]]}};}
+  comparisonCalls++;
+  assert.deepEqual(x.shared_finding_groups.map(g=>g.map(r=>r.item_id)),[["req-0","req-1"]]);
+  assert.notEqual(x.shared_finding_groups[0][0].digest,x.shared_finding_groups[0][1].digest);
+  assert.deepEqual(x.section_comparison_material.map(r=>r.evidence_refs),[[a.evidence_id],[b.evidence_id]]);
+  return{status:"COMPLETE",result:{...result("Second requirement needs more evidence",[a.evidence_id,b.evidence_id]),rejected_source_refs:[c.evidence_id],bound_version:"v1",requirement_item_coverage:[rows[0],row("req-1","unresolved",[b.evidence_id]),rows[2]]}};
+ },ids);
+ let next={status:"CONTINUE",progress:initial};
+ for(let n=0;next.status==="CONTINUE";n++){assert.ok(n<5);next=await invoke(prompt,{previousProgress:structuredClone(next.progress)});}
+ assert.equal(sectionCalls,3);assert.equal(comparisonCalls,1);assert.equal(next.status,"COMPLETE");
+ assert.equal(next.result.research_status,"INSUFFICIENT_EVIDENCE");assert.equal(next.result.answer.split("Shared condition").length,3);
+});

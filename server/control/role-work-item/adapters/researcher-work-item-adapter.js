@@ -711,8 +711,16 @@ function makeResearcherContinuationInvoke(callModel,ids){
         return progress({...state,section_assembly:next},"Continue bounded requirement assessment");
       }
       const records=sections.flatMap(s=>s.parts);
-      const answers=records.map(normalized);
-      if(new Set(answers).size!==answers.length)throw new ContinuationError("NO_SEMANTIC_PROGRESS");
+      // Repetition within the same item has already been rejected above.
+      // Identical wording across distinct requirement IDs is a semantic
+      // comparison question, not proof that an authenticated item did no work.
+      const byAnswer=new Map();
+      for(const r of records){
+        const key=normalized(r),group=byAnswer.get(key)??[];
+        group.push({item_id:r.item_id,digest:r.digest});
+        byAnswer.set(key,group);
+      }
+      const sharedFindingGroups=[...byAnswer.values()].filter(group=>new Set(group.map(r=>r.item_id)).size>1);
       const versions=[...new Set(records.map(r=>r.result.bound_version).filter(Boolean))];
       const expectedVersion=versions.length>1?null:versions[0]??base?.bound_version??null;
       const correctedSourceIds=new Set(records.flatMap(r=>dispositionChanges(r.result).filter(id=>correctionProven(id,r.coverage))));
@@ -735,10 +743,11 @@ function makeResearcherContinuationInvoke(callModel,ids){
       const comparisonSources=scope.primarySources.filter(s=>comparisonRefs.has(s.evidence_id))
         .map(s=>({...sourceIdentity(s),excerpt:s.excerpt}));
       const comparisonData={section_decisions:summaries,section_comparison_material:comparisonMaterial,
+        ...(sharedFindingGroups.length?{shared_finding_groups:sharedFindingGroups}:{}),
         verified_primary_sources:comparisonSources,...(localRejections.length?{local_source_rejections:localRejections}:{}),source_inventory:sourceIndex.map(({evidence_id,source_ref,version,document_kind})=>({evidence_id,source_ref,version,document_kind})),
         requirement_items:ledger.items.map(({id,text})=>({id,text})),...(fixed?{required_source_partition:dispositionMap(fixed)}:{}),
         unaccounted_primary_sources:sourceIndex.filter(s=>!cited.includes(s.evidence_id)&&!rejected.includes(s.evidence_id))};
-      const consistencyPolicy="RESEARCH_SECTION_CONSISTENCY: Decide only the cross-requirement compatibility, unresolved contradictions, remaining source dispositions and overall research_status from the separately assessed section decisions. Return COMPLETE with a brief consistency rationale (not the section prose), exact cited/rejected partition, version, and one requirement_item_coverage row per original item. Do not regenerate, quote or summarize each full section. Compare the supplied actual section findings with the admitted primary excerpts, including differences between versions and conditions. Preserve all earlier part evidence, contradictions, and unresolved or rejected judgments, not only the last part. A page_local_absence is a local range observation, never whole-item negation; if no range supports an item, the item remains unresolved. Do not erase established findings or omit material unknowns. SOURCE_LOCAL_RELEVANCE rows concern only their own requirement; retain their original reasoning without treating them as whole-task source rejection. Classify global relevance separately using the actual comparison. Any justified source-disposition correction requires its affected source ID, exact source quote, and reason starting SOURCE_DISPOSITION_CORRECTION:. When distinct verified versions are represented, set bound_version to null and keep the version distinctions in the rationale. If the semantic comparison needs evidence not supplied, report insufficient evidence, never manufacture support. The runtime assembles the original section text after this decision.";
+      const consistencyPolicy="RESEARCH_SECTION_CONSISTENCY: Decide only the cross-requirement compatibility, unresolved contradictions, remaining source dispositions and overall research_status from the separately assessed section decisions. Return COMPLETE with a brief consistency rationale (not the section prose), exact cited/rejected partition, version, and one requirement_item_coverage row per original item. Do not regenerate, quote or summarize each full section. Compare the supplied actual section findings with the admitted primary excerpts, including differences between versions and conditions. Preserve all earlier part evidence, contradictions, and unresolved or rejected judgments, not only the last part. A page_local_absence is a local range observation, never whole-item negation; if no range supports an item, the item remains unresolved. Do not erase established findings or omit material unknowns. SOURCE_LOCAL_RELEVANCE rows concern only their own requirement; retain their original reasoning without treating them as whole-task source rejection. Classify global relevance separately using the actual comparison. Any justified source-disposition correction requires its affected source ID, exact source quote, and reason starting SOURCE_DISPOSITION_CORRECTION:. When distinct verified versions are represented, set bound_version to null and keep the version distinctions in the rationale. If the semantic comparison needs evidence not supplied, report insufficient evidence, never manufacture support. The runtime assembles the original section text after this decision."+(sharedFindingGroups.length?" Identical wording across distinct requirement IDs is not proof of support. For each shared finding compare each original requirement independently with its own admitted source evidence, conditions and version. Report unresolved when the finding fails to establish that item; never grant support merely because another item has the same wording.":"");
       const compareBinding=hash({assembly:assembly.binding,sections:records.map(r=>r.digest),comparisonData});
       // Resolution is a semantic proposal from the comparison model, not a
       // machine inference from a quote. Bind it to the exact earlier finding,
@@ -876,6 +885,7 @@ function makeResearcherContinuationInvoke(callModel,ids){
           }
           const pairData={section_decisions:summaries.filter(e=>pair.some(p=>p.item_id===e.item_id)).map(e=>({...e,findings:e.findings.filter(f=>selectedDigests.has(f.digest))})),
             section_comparison_material:selectedMaterial,
+            ...(sharedFindingGroups.some(g=>g.filter(r=>selectedDigests.has(r.digest)).length>1)?{shared_finding_groups:sharedFindingGroups.map(g=>g.filter(r=>selectedDigests.has(r.digest))).filter(g=>g.length>1)}:{}),
             verified_primary_sources:selectedSources,source_inventory:comparisonData.source_inventory,
             ...(localRejections.some(r=>selectedDigests.has(r.digest))?{local_source_rejections:localRejections.filter(r=>selectedDigests.has(r.digest))}:{}),
             requirement_items:[{id,text:item.text}],comparison_requirements:pair.map(e=>({id:e.item_id,text:ledger.items.find(x=>x.id===e.item_id).text})),
