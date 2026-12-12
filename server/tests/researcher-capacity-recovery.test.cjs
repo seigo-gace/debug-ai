@@ -922,3 +922,20 @@ test("identical wording for distinct authenticated requirements reaches semantic
  assert.equal(sectionCalls,3);assert.equal(comparisonCalls,1);assert.equal(next.status,"COMPLETE");
  assert.equal(next.result.research_status,"INSUFFICIENT_EVIDENCE");assert.equal(next.result.answer.split("Shared condition").length,3);
 });
+
+
+test("R4 measurement resumes the authenticated all-section cross-item stop, but rejects other effects and repeated same-item work",()=>{
+ const {assertSectionResume}=require("../../scripts/review-saved-r4.cjs");
+ const info={head:"b".repeat(40),model:"qwen",original_input_digest:"c".repeat(64)};
+ const previousInput={...info,head:"a".repeat(40),resumed_measurement_head:"d".repeat(40),resumed_progress_sha256:"e".repeat(64),prior_settled_calls:2,retained_sections:1};
+ const base={binding:"binding",origin:"saved_assessment",base:{answer:"prior"},unresolved:[],sections:[],pending:[]};
+ const progress={evidence_refs:["E1","E2"],research_recovery:{requirement_ledger:{items:[{id:"req-0"},{id:"req-1"}]},section_assembly:base}};
+ const saved={status:"CONTINUE",calls:2,progress:structuredClone(progress)};
+ saved.progress.research_recovery.section_assembly.sections=["req-0","req-1"].map((id,i)=>({item_id:id,parts:[{item_id:id,digest:String(i+1).repeat(64),result:{answer:"Shared condition"},coverage:{disposition:"supported"}}]}));
+ const previousCalls=[1,2].map(call=>({call,model:"qwen",phase:"REQUIREMENT_SECTION"}));
+ const input={failure:{code:"NO_SEMANTIC_PROGRESS"},previousInput,info,saved,previousCalls,progress};
+ assert.equal(assertSectionResume(input).storedAssembly.sections.length,2);
+ for(const change of [x=>x.failure.code="TRANSPORT_FAILED",x=>x.previousCalls.pop(),x=>x.previousInput.original_input_digest="different",x=>x.saved.progress.research_recovery.section_assembly.sections.pop(),x=>x.saved.progress.research_recovery.section_assembly.pending.push({}),x=>x.saved.progress.research_recovery.section_assembly.sections[1].parts[0].result.answer="Different",x=>x.saved.progress.research_recovery.section_assembly.sections[0].parts.push(structuredClone(x.saved.progress.research_recovery.section_assembly.sections[0].parts[0]))]){
+  const bad=structuredClone(input);change(bad);assert.throws(()=>assertSectionResume(bad));
+ }
+});
