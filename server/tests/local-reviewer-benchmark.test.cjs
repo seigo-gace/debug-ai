@@ -249,3 +249,22 @@ test("focused acceptance evidence binds the original task and same source, not a
  assert.throws(()=>focusedAcceptanceRecords(fixture,{...criterion,requirement:"invented"}),/REVIEW_ACCEPTANCE_INPUT_INVALID/);
  fixture.candidate.files[0].source="changed";assert.throws(()=>focusedAcceptanceRecords(fixture,criterion),/REVIEW_ACCEPTANCE_SOURCE_INVALID/);
 });
+
+
+test("focused saved-candidate measurement invokes the existing reviewer with two real anchors and rejects a fabricated source quote",async()=>{
+ const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),crypto=require("node:crypto");
+ const {RepoPolicy}=require("../repo-policy.js"),{focusedAcceptanceRecords}=require("../control/local-reviewer-benchmark.js");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"review-criterion-")),runDir=path.join(root,"run");fs.mkdirSync(runDir);
+ try{
+  const repoPolicy=new RepoPolicy({workspaceRoot:root,allowlist:"run"}),source="function f(){return 7}",criterion={acceptance_id:"A",requirement:"A returns 7",verification:"Trace the first return"};
+  const fixture={...benchmarkFixture(),candidate:{contract:"A returns 7; B throws",candidate_id:"patch_a",candidate_hash:"a".repeat(64),files:[{path:"a.js",source,sha256:crypto.createHash("sha256").update(source).digest("hex")}]}};
+  const [req,artifact]=focusedAcceptanceRecords(fixture,criterion),ids=[req.evidence_id,artifact.evidence_id];let calls=0;
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",runtime_route_binding:"test-local-only",call:async(role,opts)=>{
+   calls++;assert.equal(role,"local_reviewer");const p=JSON.parse(opts.user);assert.deepEqual(p.registered_evidence_ids,ids);assert.deepEqual(p.assigned_acceptance_requirements,[criterion]);assert.equal(p.requirement_input.raw_request,fixture.candidate.contract);assert.equal(p.verification_evidence.length,2);
+   if(calls===2)assert.ok(p.runtime_rejected_review_data_only.invalid_source_comparisons.length);
+   return {model:"fixture-model",content:JSON.stringify({status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"ACCEPTANCE A: the first return produces 7",evidence_refs:ids,comparison:{condition:"A",expected:"7",observed:"7",requirement_quote:criterion.requirement,source_quote:calls===1?"return 999":"return 7",source_ref:artifact.evidence_id}}]}})};
+  }};
+  const out=await runLocalReviewerBenchmark({aiCore,fixture,runDir,repoPolicy,acceptanceCriterion:criterion});assert.equal(calls,2);assert.equal(out.acceptance_review.complete,true);assert.equal(out.validated_output.claims[0].comparison.source_quote,"return 7");
+  const restored=await runLocalReviewerBenchmark({aiCore,fixture,runDir,repoPolicy,acceptanceCriterion:criterion});assert.equal(calls,2);assert.deepEqual(restored.validated_output,out.validated_output);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
