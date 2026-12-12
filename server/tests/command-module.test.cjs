@@ -497,7 +497,7 @@ test("compose only role summary entries already selected in a validated model gr
 
 test("compact scoped product selection composes only mechanical graph fields from model decisions",async()=>{
  const {localTaskPacket,PERSONAL_DEVELOPMENT_SELECTION_ENVELOPE,developmentSelectionResponseFormat}=require("../command-module/index.js");
- const {buildDevelopmentSelectionCandidate,supportsDevelopmentGraph,developmentAcceptanceCoverage}=require("../command-module/work-graph.js");
+ const {normalizeDevelopmentSelection,buildDevelopmentSelectionCandidate,supportsDevelopmentGraph,developmentAcceptanceCoverage}=require("../command-module/work-graph.js");
  const task='Create a function export; preserve existing caller; return candidate only';
  const raw=JSON.stringify({task,paths:["src/new.cjs"]});
  const selection={disposition:"PLAN",requirements:[{requirement_indices:[0],verification:"Check exported function"},{requirement_indices:[1],verification:"Run caller"},{requirement_indices:[2],verification:"No application"}],tasks:[{capability:"source",task:"Read actual caller",depends_on:[],paths:["reproduce.cjs"],requirements:[0,1]},{capability:"candidate",task:"Create scoped export",depends_on:[0],paths:["src/new.cjs"],requirements:[0,1,2]}],delivery:{mode:"CANDIDATE_ONLY",requirement:2},unknowns:[]};
@@ -505,8 +505,21 @@ test("compact scoped product selection composes only mechanical graph fields fro
  assert.deepEqual(plan.model_selection.work_graph.map(t=>[t.kind,t.role,t.depends_on]),[["research","code_scout",[]],["candidate","patch_engineer",["work_0"]],["verification","tool",["work_1"]],["review","local_reviewer",["candidate_verify"]]]);
  assert.deepEqual(plan.model_selection.delivery_intent,{mode:"CANDIDATE_ONLY",acceptance_id:"req_2"});
  for(const change of [s=>s.tasks[1].paths=["other.cjs"],s=>s.tasks[1].depends_on=[2],s=>s.requirements[0].requirement_indices=[99],s=>s.tasks[1].requirements=[2,3]]){const bad=structuredClone(selection);change(bad);assert.throws(()=>buildDevelopmentSelectionCandidate(bad,raw));}
+ const wire={disposition:"PLAN",requirements:selection.requirements.map(x=>({join_previous:false,verification:x.verification})),tasks:[
+  {key:"caller",capability:"source",task:"Read actual caller",depends_on:[],paths:["reproduce.cjs"],requirements:["r0","r1"]},
+  {key:"export",capability:"candidate",task:"Create scoped export",depends_on:["caller"],paths:["src/new.cjs"],requirements:["r0","r1","r2"]}
+ ],delivery:{mode:"CANDIDATE_ONLY",requirement_id:"r2"},unknowns:[]};
+ assert.deepEqual(normalizeDevelopmentSelection(wire,raw),selection);
+ for(const change of [s=>s.requirements.pop(),s=>s.requirements[0].join_previous=true,s=>s.tasks[1].requirements=["r99"],s=>s.tasks[1].depends_on=["export"],s=>s.delivery.requirement_id="r99",s=>s.tasks[1].key="caller",s=>s.tasks[1].paths=["other.cjs"]]){
+  const bad=structuredClone(wire);change(bad);assert.throws(()=>buildDevelopmentSelectionCandidate(normalizeDevelopmentSelection(bad,raw),raw));
+ }
+ const grouped=structuredClone(wire);grouped.requirements[1].join_previous=true;
+ const groupedPlan=buildDevelopmentSelectionCandidate(normalizeDevelopmentSelection(grouped,raw),raw);
+ assert.equal(groupedPlan.model_selection.acceptance_catalog[0].requirement,"Create a function export; preserve existing caller;");
+ assert.equal(groupedPlan.model_selection.acceptance_catalog[0].verification,"Check exported function; Run caller");
+ assert.throws(()=>normalizeDevelopmentSelection(selection,raw));
  const packet=localTaskPacket({case_id:"scoped_product",instruction:raw,context:"Existing observed caller",evidence:[],data_class:"LOCAL_ONLY"});const calls=[];
- const ai={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async(_,p)=>{calls.push(p);return{content:JSON.stringify(selection)}}};
+ const ai={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async(_,p)=>{calls.push(p);return{content:JSON.stringify(wire)}}};
  const out=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",developmentSelection:true,deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024}});
  assert.equal(calls.length,1);assert.equal(calls[0].outputEnvelope,PERSONAL_DEVELOPMENT_SELECTION_ENVELOPE);assert.deepEqual(out.selected_candidate,plan);assert.ok(developmentSelectionResponseFormat().schema.properties.tasks);assert.deepEqual(JSON.parse(calls[0].user).original_requirement_inventory.map(x=>x.text),["Create a function export;","preserve existing caller;","return candidate only"]);assert.deepEqual(plan.model_selection.acceptance_catalog.map(x=>x.requirement),["Create a function export;","preserve existing caller;","return candidate only"]);const incomplete=structuredClone(selection);incomplete.requirements[2].requirement_indices=[1];assert.throws(()=>buildDevelopmentSelectionCandidate(incomplete,raw),/PERSONAL_PLANNING_SELECTION_INVALID/);
 });

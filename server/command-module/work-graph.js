@@ -371,17 +371,53 @@ function scopedDevelopmentRequirementInventory(instruction){
     const start=scope.task.indexOf(item.text,cursor);
     if(start<0)throw planningSelectionError("instruction","unbound_requirement_inventory");
     const end=start+item.text.length;cursor=end;
-    return {index,text:item.text,start,end};
+    return {index,id:"r"+index,text:item.text,start,end};
   });
 }
 function developmentSelectionResponseFormat(){
-  const str={type:"string"},indices={type:"array",items:{type:"integer"}};
+  const str={type:"string"},strings={type:"array",items:str};
   return {type:"json_object",schema:{type:"object",properties:{
     disposition:{type:"string",enum:["PLAN","NEEDS_EVIDENCE","ABSTAIN"]},
-    requirements:{type:"array",items:{type:"object",properties:{requirement_indices:indices,verification:str},required:["requirement_indices","verification"],additionalProperties:false}},
-    tasks:{type:"array",items:{type:"object",properties:{capability:{type:"string",enum:Object.keys(SCOPED_CAPABILITIES)},task:str,depends_on:indices,paths:{type:"array",items:str},requirements:indices},required:["capability","task","depends_on","paths","requirements"],additionalProperties:false}},
-    delivery:{type:"object",properties:{mode:{type:"string",enum:["UNSPECIFIED","CANDIDATE_ONLY","APPLY_REQUIRED"]},requirement:{type:"integer"}},required:["mode","requirement"],additionalProperties:false},
-    unknowns:{type:"array",items:str}},required:["disposition","requirements","tasks","delivery","unknowns"],additionalProperties:false}};
+    requirements:{type:"array",items:{type:"object",properties:{join_previous:{type:"boolean"},verification:str},required:["join_previous","verification"],additionalProperties:false}},
+    tasks:{type:"array",items:{type:"object",properties:{key:str,capability:{type:"string",enum:Object.keys(SCOPED_CAPABILITIES)},task:str,depends_on:strings,paths:strings,requirements:strings},required:["key","capability","task","depends_on","paths","requirements"],additionalProperties:false}},
+    delivery:{type:"object",properties:{mode:{type:"string",enum:["UNSPECIFIED","CANDIDATE_ONLY","APPLY_REQUIRED"]},requirement_id:str},required:["mode","requirement_id"],additionalProperties:false},
+    unknowns:strings},required:["disposition","requirements","tasks","delivery","unknowns"],additionalProperties:false}};
+}
+// Model rows are positional against immutable source spans. Semantic task
+// names and source IDs are resolved by the runtime; legacy catalog/graph
+// fields are generated here, not produced by the model. The old builder
+// remains the final structural validator and historical plan adapter.
+function normalizeDevelopmentSelection(selection,instruction){
+  selectionShape(selection,["disposition","requirements","tasks","delivery","unknowns"],"selection");
+  const inventory=scopedDevelopmentRequirementInventory(instruction);
+  const bad=(field,type)=>{throw planningSelectionError(field,type);};
+  if(!inventory||!Array.isArray(selection.requirements)||!Array.isArray(selection.tasks))bad("selection","invalid_fields");
+  const {disposition,requirements,tasks,delivery,unknowns}=selection;
+  if(requirements.length!==inventory.length&&!(disposition!=="PLAN"&&requirements.length===0))bad("requirements","fixed_inventory_row_count");
+  const groups=[],catalogById=new Map();
+  requirements.forEach((row,i)=>{
+    const field="requirements["+i+"]";
+    selectionShape(row,["join_previous","verification"],field);
+    if(typeof row.join_previous!=="boolean"||!nonempty(row.verification)||i===0&&row.join_previous)bad(field,"invalid_semantic_row");
+    if(!row.join_previous)groups.push({requirement_indices:[],verification:[]});
+    const group=groups.at(-1);
+    group.requirement_indices.push(i);group.verification.push(row.verification);
+    catalogById.set(inventory[i].id,groups.length-1);
+  });
+  const taskKeys=new Map();
+  const normalizedTasks=tasks.map((task,i)=>{
+    const field="tasks["+i+"]";
+    selectionShape(task,["key","capability","task","depends_on","paths","requirements"],field);
+    if(!id(task.key)||taskKeys.has(task.key)||!uniqueStrings(task.depends_on,k=>taskKeys.has(k))||
+      !uniqueStrings(task.requirements,k=>catalogById.has(k))||!task.requirements.length)bad(field,"unknown_or_duplicate_semantic_binding");
+    const result={capability:task.capability,task:task.task,depends_on:task.depends_on.map(k=>taskKeys.get(k)),paths:task.paths,
+      requirements:[...new Set(task.requirements.map(k=>catalogById.get(k)))]};
+    taskKeys.set(task.key,i);return result;
+  });
+  selectionShape(delivery,["mode","requirement_id"],"delivery");
+  if(delivery.mode==="UNSPECIFIED"?delivery.requirement_id!=="":!catalogById.has(delivery.requirement_id))bad("delivery","unknown_original_requirement");
+  return {disposition,requirements:groups.map(g=>({...g,verification:[...new Set(g.verification)].join("; ")})),tasks:normalizedTasks,
+    delivery:{mode:delivery.mode,requirement:delivery.mode==="UNSPECIFIED"?-1:catalogById.get(delivery.requirement_id)},unknowns};
 }
 function buildDevelopmentSelectionCandidate(selection,instruction){
   const scope=scopedDevelopmentRequest(instruction);
@@ -436,4 +472,4 @@ function buildDevelopmentSelectionCandidate(selection,instruction){
   validateAcceptanceCatalog(catalog,graph,scope.task,disposition);
   return {disposition,expected_decision:scope.task,action_plan:graph.map(t=>t.deliverable),model_selection:{roles,policy:SCOPED_DEVELOPMENT_POLICY,work_graph:graph,acceptance_catalog:catalog,...(delivery.mode!=="UNSPECIFIED"?{delivery_intent:{mode:delivery.mode,acceptance_id:ids[delivery.requirement]}}:{})},tool_selection:"Existing selected specialist and isolated verification tools only.",correction:"Preserve original scope and actual evidence; application requires existing approval.",verification:"Independent comparison of every original requirement against actual outputs and checks.",completion_criteria:scope.task,evidence_refs:[],unknowns};
 }
-module.exports={SCOPED_DEVELOPMENT_POLICY,scopedDevelopmentRequirementInventory,scopedDevelopmentRequest,developmentSelectionResponseFormat,buildDevelopmentSelectionCandidate,developmentDiagnosisReviewTarget,validateDevelopmentGraphRevision,validateAcceptanceCatalog,acceptanceCatalogSchema,assignedAcceptanceRequirements,developmentAcceptanceCoverage,supportsDevelopmentPlanning,developmentPlanningReviewTarget,developmentPlanningReady,consultationResearchGraph,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,extractPlanningTaskPaths,mergePlanningResearchByScope,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};
+module.exports={normalizeDevelopmentSelection,SCOPED_DEVELOPMENT_POLICY,scopedDevelopmentRequirementInventory,scopedDevelopmentRequest,developmentSelectionResponseFormat,buildDevelopmentSelectionCandidate,developmentDiagnosisReviewTarget,validateDevelopmentGraphRevision,validateAcceptanceCatalog,acceptanceCatalogSchema,assignedAcceptanceRequirements,developmentAcceptanceCoverage,supportsDevelopmentPlanning,developmentPlanningReviewTarget,developmentPlanningReady,consultationResearchGraph,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,extractPlanningTaskPaths,mergePlanningResearchByScope,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};
