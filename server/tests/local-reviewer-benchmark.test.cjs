@@ -164,7 +164,7 @@ test("personal reviewer benchmark uses the existing durable work-item and restor
   let calls=0;
   const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",runtime_route_binding:"test-local-only",call:async(role,opts)=>{
    assert.equal(role,"local_reviewer");assert.equal(opts.outputEnvelope,WORK_ITEM_ENVELOPE);
-   assert.match(opts.system,/OUTPUT_LIMIT_RECOVERY/);
+   assert.match(JSON.parse(opts.user).review_step_control.policy,/OUTPUT_LIMIT_RECOVERY/);
    const input=JSON.parse(opts.user);assert.deepEqual(input.registered_evidence_ids,ids);
    calls++;
    if(calls===1)return {model:"fixture-model",content:JSON.stringify({status:"CONTINUE",progress:{completed_claims:[first],evidence_refs:[ids[0]],remaining_work:"Review invariants"}})};

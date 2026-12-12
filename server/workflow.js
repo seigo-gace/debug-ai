@@ -503,8 +503,20 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(explicit){try{locators=planningSourceLocators(target,JSON.parse(request).task);}
       catch(error){locators={schema:"debugai.planning-source-locators/v1",authority:"LOCATOR_UNAVAILABLE",coverage:"PARTIAL",repository_absence_proven:false,candidates:[]};}}
     if(snapshotRepo(target)!==revision)throw mismatch();
-    const source=initial.records.filter(r=>r.kind==="initial_source").map(r=>({path:r.value.path,sha256:r.value.sha256,size:r.value.size,source_excerpt_available:true}));
-    const scope={schema:"debugai.personal-planning-scope/v1",repository_revision:revision,source_observations:source,...(locators?{source_locators:locators}:{}),coverage:"PARTIAL",scope:initial.scope,execution_capability:"existing_workflow_read_only_tools",source_contents:"collect_via_admitted_roles",claim_authority:"OBSERVATION_ONLY"};
+    const inventory=initial.records.find(r=>r.kind==="initial_test_inventory")?.value??null;
+    const configured=inventory?.checks?.filter(c=>c.configured===true)??[];
+    const callerPaths=new Set((configured.find(c=>c.name==="test")?.command??"").match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py)\b/g)||[]);
+    // The existing reader has already observed these configured callers.
+    // Supply a bounded preview only for normal planning; all source and
+    // execution proof remains with the admitted specialist and sandbox.
+    let previewBudget=1600;
+    const source=initial.records.filter(r=>r.kind==="initial_source").map(r=>{
+      const v=r.value,matched=!explicit&&[...callerPaths].some(name=>name===v.path||name==="."+path.sep+v.path);
+      const preview=matched&&typeof v.content==="string"&&previewBudget>0?v.content.slice(0,previewBudget):null;
+      if(preview!==null)previewBudget-=preview.length;
+      return {path:v.path,sha256:v.sha256,size:v.size,source_excerpt_available:true,...(preview!==null?{configured_caller_preview:{text:preview,truncated:v.truncated||preview.length<v.content.length,authority:"BOUNDED_FILTERED_PLANNING_OBSERVATION_NOT_EXECUTION_PROOF"}}:{})};
+    });
+    const scope={schema:"debugai.personal-planning-scope/v1",repository_revision:revision,source_observations:source,...(inventory?{configured_checks:{package_json:inventory.package_json,package_manager:inventory.package_manager,checks:inventory.checks.map(c=>({name:c.name,configured:c.configured,...(c.name==="test"&&c.configured?{command:c.command}:{}),executed:false}))}}:{}),...(locators?{source_locators:locators}:{}),coverage:"PARTIAL",scope:initial.scope,execution_capability:"existing_workflow_read_only_tools",source_contents:"collect_via_admitted_roles",claim_authority:"OBSERVATION_ONLY"};
     return [{evidence_id:"repo_planning_scope",observation:JSON.stringify(scrub(scope))}];
   }
   function safePlanningPath(value){
