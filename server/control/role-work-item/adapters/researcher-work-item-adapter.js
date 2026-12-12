@@ -489,6 +489,10 @@ function makeResearcherContinuationInvoke(callModel,ids,{scopedSavedConsistency=
       Number.isSafeInteger(e.meta?.actual)&&Number.isSafeInteger(e.meta?.maxLength??e.meta?.maxItems)&&
       e.meta.actual>(e.meta.maxLength??e.meta.maxItems)&&
       /^(researcher|requirement_item_coverage|progress)(?:\.[a-z_]+(?:\[\])?)*$/.test(e.meta?.field??"");
+    // Only an observed, locally settled response rejection may change the
+    // comparison granularity. Never reinterpret a network/unknown effect.
+    const settledComparisonRefusal=e=>!e?.outcome_unknown&&!e?.meta?.outcome_unknown&&(settledOversize(e)||capacity(e)||
+      e?.code==="COMMAND_GATE_INCOMPLETE_RESPONSE"&&["REASONING_ONLY","EMPTY_FINAL"].includes(e.meta?.completion_kind));
     const assemblyMaterial=()=>sectionMaterial(state,ledger,ids);
     const assemblyBinding=(origin,base,unresolved)=>sectionBinding(scope,state,ledger,ids,origin,base,unresolved);
     function beginScopedAssembly(origin,base=null,unresolved=[]){
@@ -804,7 +808,7 @@ function makeResearcherContinuationInvoke(callModel,ids,{scopedSavedConsistency=
         let response;
         try{response=await invoke(comparisonData,consistencyPolicy+resolutionPolicy,undefined,scope.requirement,{ledgerCall:true,synthesis:true,splitOnOversize:true});}
         catch(e){
-          if(!settledOversize(e))throw e;
+          if(!settledComparisonRefusal(e))throw e;
           return progress({...state,section_assembly:{...assembly,consistency:{binding:compareBinding,completed:[],pending:[],initial:null}}},"Compare one original requirement at a time");
         }
         if(response?.status==="BLOCKED")return response;
@@ -906,7 +910,7 @@ function makeResearcherContinuationInvoke(callModel,ids,{scopedSavedConsistency=
             response=await invoke(pairData,consistencyPolicy+" SCOPED_CONSISTENCY: Compare only the supplied active item and comparison item/findings with their actual sources. Return one brief rationale and exactly one coverage row for the active ID. COMPLETE refers only to this comparison, not the whole item. Preserve uncertainty and version distinctions. A source rejected for one condition can be useful for another; do not treat this as global rejection. Do not regenerate sections."+resolutionPolicy,
               undefined,{task:item.text},{ledgerCall:true,synthesis:true,itemIds:[id],splitOnOversize:true});
           }catch(e){
-            if(!settledOversize(e))throw e;
+            if(!settledComparisonRefusal(e))throw e;
             if(part===null&&pairs.length>1)return progress({...state,section_assembly:{...assembly,consistency:{...comparison,completed,pending,scope:keepScope(group,0,groupReceipts)}}},"Compare individual preserved finding pairs");
             if(window===null&&(selectedMaterial.some(r=>r.finding.length>512)||selectedSources.length>2||selectedSources.some(r=>r.excerpt.length>512)))
               return progress({...state,section_assembly:{...assembly,consistency:{...comparison,completed,pending,scope:keepScope(group,part??0,groupReceipts,0)}}},"Compare authenticated bounded ranges of both findings");
@@ -914,7 +918,7 @@ function makeResearcherContinuationInvoke(callModel,ids,{scopedSavedConsistency=
             // existing bound. Keep its exact pair identity and fail closed;
             // do not replay it or discard the rest of the original task.
             unresolvedPair=true;
-            const reason="Unresolved consistency comparison "+id+" group "+group+" part "+(part??"all")+" window "+(window??"all")+": settled response bound exceeded";
+            const reason="Unresolved consistency comparison "+id+" group "+group+" part "+(part??"all")+" window "+(window??"all")+": settled model response unavailable within the comparison boundary";
             record=compareRecord({research_status:"INSUFFICIENT_EVIDENCE",answer:reason,evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null,
               requirement_item_coverage:[{item_id:id,disposition:"unresolved",evidence_refs:[],reason}]},id);
             response={status:"COMPLETE"};

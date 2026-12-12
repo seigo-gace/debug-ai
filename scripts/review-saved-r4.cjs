@@ -205,6 +205,12 @@ function safeMeasurementError(e){
  const safeCode=x=>typeof x==="string"&&/^[A-Z0-9_]{1,100}$/.test(x)?x:null;
  const count=x=>Number.isSafeInteger(x)&&x>=0?x:null;
  const result={code:safeCode(code)||"FAILED",http_status:count(m.status),upstream_reported_code:safeCode(m.upstream_reported_code),token_budget:count(m.upstream_token_budget)};
+ if(code==="COMMAND_GATE_INCOMPLETE_RESPONSE"){
+  result.completion_kind=safeCode(m.completion_kind);
+  result.prompt_tokens=count(m.telemetry?.prompt_tokens);
+  result.completion_tokens=count(m.telemetry?.completion_tokens);
+  result.total_tokens=count(m.telemetry?.total_tokens);
+ }
  if(code==="COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE"){
   if(typeof m.field==="string"&&/^(?:researcher|requirement_item_coverage|progress|blocked|envelope)(?:\.[a-z_]+(?:\[\])?)*$/.test(m.field))result.field=m.field;
   for(const k of ["actual","maxLength","maxItems"])if(count(m[k])!==null)result[k]=m[k];
