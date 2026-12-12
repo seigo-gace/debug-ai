@@ -427,3 +427,23 @@ test("scoped planning repair resolves only evidence-bound unknowns and resumes s
  const forged=[...stored.values()].find(r=>r.output?.sections[a]);forged.calls[0].revision_resolutions[0].quote="Not admitted";
  await assert.rejects(cmd.evaluate({...args,resumeRevision:true}),/PERSONAL_PLANNING_REVISION_RECEIPT_MISMATCH/);
 });
+
+
+test("only an admitted resolution of every old unknown permits a new PLAN candidate",async()=>{
+ const {localTaskPacket,PLANNING_DELIVERABLE_FIELDS}=require("../command-module/index.js");
+ const {contentHash}=require("../../orchestrator/durable-contracts.js");
+ const fields=PLANNING_DELIVERABLE_FIELDS.design,section=fields[0],unknown="Existing input bound not verified";
+ const packet=localTaskPacket({case_id:"scoped_resolution",instruction:JSON.stringify({capability:"design",task:"Design the requested interface"}),context:"Original task",evidence:[{evidence_id:"source",observation:"Actual input is a bounded integer"}],data_class:"LOCAL_ONLY"});
+ const prior={disposition:"NEEDS_EVIDENCE",capability:"design",sections:Object.fromEntries(fields.map(k=>[k,"Prior "+k])),evidence_refs:["source"],unknowns:[unknown]};
+ const claim={statement:"SECTION "+section+": "+unknown,evidence_refs:["source"]};
+ const feedback={prior_deliverable:{candidate:prior},independent_reviews:[{verdict:"FAIL",claims:[claim]}]};
+ for(const mode of ["omitted","proved","forged"]){
+  const output={disposition:"PLAN",capability:"design",sections:{[section]:"Use the actual bounded integer input contract"},evidence_refs:["source"],unknowns:[]};
+  if(mode!=="omitted")output.resolved_unknowns=[{unknown,section,claim_digest:contentHash(claim),evidence_ref:"source",quote:mode==="proved"?"bounded integer":"unobserved permission",reason:"Actual input contract establishes the bound"}];
+  const ai={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async()=>({content:JSON.stringify(output)})};
+  const out=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",planningDeliverable:true,planningRevision:feedback,deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024}});
+  assert.equal(out.quality_status,"NOT_VERIFIED");
+  if(mode==="forged"){assert.equal(out.state,"BLOCKED");assert.equal(out.calls[0].error_code,"PERSONAL_PLANNING_REVISION_RESOLUTION_INVALID");}
+  else {assert.equal(out.state,"CANDIDATE_ONLY");assert.equal(out.selected_candidate.disposition,mode==="proved"?"PLAN":"NEEDS_EVIDENCE");assert.deepEqual(out.selected_candidate.unknowns,mode==="proved"?[]:[unknown]);}
+ }
+});
