@@ -468,3 +468,23 @@ test("scoped revision generation grammar does not ask the model to invent old un
   }
  }
 });
+
+test("compose only role summary entries already selected in a validated model graph without another inference",async()=>{
+ const {localTaskPacket,validateCandidate}=require("../command-module/index.js");
+ const packet=localTaskPacket({case_id:"graph_role_summary",instruction:"Investigate two sources",context:"read only",evidence:[],data_class:"LOCAL_ONLY"});
+ const tasks=[{task_id:"first",kind:"research",role:"code_scout",depends_on:[],paths:["a.js"],deliverable:"Inspect source",verification:"Check evidence",acceptance_ids:["first"]},{task_id:"second",kind:"research",role:"researcher",depends_on:["first"],paths:[],deliverable:"Check external source",verification:"Check evidence",acceptance_ids:["second"]}];
+ const raw=plan({model_selection:{roles:["code_scout"],policy:"read only",work_graph:tasks}});
+ assert.throws(()=>validateCandidate(JSON.stringify(raw),packet,{personal:true}),/PERSONAL_WORK_TASK_INVALID/);
+ let calls=0;
+ const ai={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async()=>{calls++;return {content:JSON.stringify(raw)};}};
+ const out=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024}});
+ assert.equal(calls,1);assert.equal(out.state,"CANDIDATE_ONLY");assert.equal(out.execution_authority,"NONE");
+ assert.deepEqual(out.selected_candidate.model_selection.roles,["code_scout","researcher"]);
+ assert.deepEqual(out.selected_candidate.model_selection.work_graph,tasks);
+ assert.deepEqual(out.calls[0].graph_role_composition.added_roles,["researcher"]);
+ assert.match(out.calls[0].graph_role_composition.source_digest,/^[a-f0-9]{64}$/);
+ const bad={...raw,model_selection:{...raw.model_selection,work_graph:[tasks[0],{...tasks[1],role:"unknown_model"}]}};
+ ai.callCommandModel=async()=>({content:JSON.stringify(bad)});
+ const rejected=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024}});
+ assert.equal(rejected.state,"BLOCKED");
+});

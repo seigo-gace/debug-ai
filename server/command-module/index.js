@@ -420,7 +420,29 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
             const {resolved_unknowns,...candidate}=raw;resolutions=resolved_unknowns;deliverableContent=JSON.stringify(candidate);
           }
         }
-        const output=planningDeliverable?validatePlanningDeliverable(deliverableContent,scopedInput,deliverableCapability,revisionScope?.fields):validateCandidate(planningSelection?JSON.stringify(buildPlanningSelectionCandidate(selection,input.instruction)):response.content,input,{peer:Boolean(peer),personal:personalPlan||personalArbitration||workArbitration});
+        let output,graphRoleComposition=null;
+        const validationOptions={peer:Boolean(peer),personal:personalPlan||personalArbitration||workArbitration};
+        if(planningDeliverable)output=validatePlanningDeliverable(deliverableContent,scopedInput,deliverableCapability,revisionScope?.fields);
+        else{
+          const candidateContent=planningSelection?JSON.stringify(buildPlanningSelectionCandidate(selection,input.instruction)):response.content;
+          try{output=validateCandidate(candidateContent,input,validationOptions);}
+          catch(error){
+            if(!personalPlan||advisory||planningSelection||peer||error?.code!=="PERSONAL_WORK_TASK_INVALID"||error.validation_type!=="unselected_role")throw error;
+            // The model has explicitly selected each semantic task and its
+            // role in the graph. The roles array duplicates that selection;
+            // only compose the missing summary entries, never change tasks,
+            // dependencies, role assignments, scope or execution authority.
+            const raw=JSON.parse(candidateContent),sel=raw.model_selection;
+            if(raw.disposition!=="PLAN"||!Array.isArray(sel?.roles)||!Array.isArray(sel.work_graph))throw error;
+            const added=[...new Set(sel.work_graph.map(task=>task?.role).filter(role=>role!=="tool"&&!sel.roles.includes(role)))];
+            if(!added.length||added.some(role=>!ROLE_IDS.has(role)))throw error;
+            const composed={...raw,model_selection:{...sel,roles:[...sel.roles,...added]}};
+            // All original validators and subsequent graph acceptance gates
+            // still apply, including kind/role, evidence and dependencies.
+            output=validateCandidate(JSON.stringify(composed),input,validationOptions);
+            graphRoleComposition={source_digest:contentHash(raw),added_roles:added,composed_digest:contentHash(output)};
+          }
+        }
         if(revisionScope?revisionScope.fields.every(k=>output.sections[k]===priorArtifact.sections[k]):revisionData&&artifactDigest(output)===priorDeliverableDigest)fail("PERSONAL_PLANNING_DELIVERABLE_NO_PROGRESS");
         if(revisionScope)resolutions=validatedResolutions(resolutions,revisionScope,output);
         if(personalArbitration&&output.disposition==="PLAN"){
@@ -436,7 +458,7 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
           if(output.model_selection.work_graph.some(t=>["design","planning"].includes(t.kind))&&!supportsDevelopmentPlanning(output))fail("PERSONAL_WORK_GRAPH_COMPOSITE_INVALID");
           if(!developmentAcceptanceCoverage(output.model_selection.work_graph).complete||Array.isArray(output.model_selection.acceptance_catalog)&&output.model_selection.acceptance_catalog.some(c=>!output.model_selection.work_graph.some(t=>t.kind==="review"&&t.acceptance_ids.includes(c.acceptance_id))))fail("PERSONAL_WORK_GRAPH_ACCEPTANCE_UNLINKED");
         }
-        calls.push({model,status:"CANDIDATE_VALID",output,output_digest:contentHash(output),...(revisionScope&&resolutions.length?{revision_resolutions:resolutions,revision_resolution_digest:contentHash(resolutions)}:{}),...(planningSelection?{planning_selection:selection,planning_selection_digest:contentHash(selection)}:{}),telemetry:telemetry(response.telemetry),...provenance(),...(response.weight_identity?{weight_identity:response.weight_identity}:{})});
+        calls.push({model,status:"CANDIDATE_VALID",output,output_digest:contentHash(output),...(graphRoleComposition?{graph_role_composition:graphRoleComposition}:{}),...(revisionScope&&resolutions.length?{revision_resolutions:resolutions,revision_resolution_digest:contentHash(resolutions)}:{}),...(planningSelection?{planning_selection:selection,planning_selection_digest:contentHash(selection)}:{}),telemetry:telemetry(response.telemetry),...provenance(),...(response.weight_identity?{weight_identity:response.weight_identity}:{})});
         return output;
       }catch(error){
         const diagnostic=(standalone||planner===PERSONAL_PLANNER)&&error?.code==="COMMAND_CANDIDATE_FIELD_INVALID"&&
