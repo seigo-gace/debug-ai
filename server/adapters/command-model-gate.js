@@ -39,9 +39,9 @@ function normalizeRequirementItemIds(ids){
   if(!Array.isArray(ids)||!ids.length||ids.some(id=>typeof id!=="string"||!/^req-\d+$/.test(id))||new Set(ids).size!==ids.length)reject("COMMAND_GATE_RESEARCH_REQUIREMENT_ITEM_IDS_INVALID");
   return [...ids];
 }
-function requirementItemCoverageSchema(requirementItemIds){
+function requirementItemCoverageSchema(requirementItemIds,maxRows=null){
   const ids=normalizeRequirementItemIds(requirementItemIds);
-  return {type:"array",minItems:1,maxItems:ids.length*2,items:{type:"object",additionalProperties:false,
+  return {type:"array",minItems:1,maxItems:maxRows??ids.length*2,items:{type:"object",additionalProperties:false,
     required:["item_id","disposition","evidence_refs","reason"],
     properties:{
       item_id:{type:"string",enum:ids},
@@ -51,9 +51,9 @@ function requirementItemCoverageSchema(requirementItemIds){
       quote:boundedString(WORK_ITEM_RESPONSE_BOUNDS.requirement_coverage_quote),
     }}};
 }
-function attachRequirementCoverageToResearcherResult(resultSchema,requirementItemIds){
+function attachRequirementCoverageToResearcherResult(resultSchema,requirementItemIds,maxRows=null){
   if(!requirementItemIds?.length)return resultSchema;
-  const coverage=requirementItemCoverageSchema(requirementItemIds);
+  const coverage=requirementItemCoverageSchema(requirementItemIds,maxRows);
   return {...resultSchema,properties:{...resultSchema.properties,requirement_item_coverage:coverage},required:[...resultSchema.required,"requirement_item_coverage"]};
 }
 function validateRequirementItemCoverageRows(coverage,{maxRows=null}={}){
@@ -92,7 +92,7 @@ function assertWithinMaxLength(value,maxLength,label){
 function assertWithinMaxItems(value,maxItems,label){
   if(Array.isArray(value)&&value.length>maxItems)reject("COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE",{field:label,maxItems,actual:value.length});
 }
-function validateResearcherResultShape(result,{strictQuotes=false,requireRequirementCoverage=false,requirementItemIds=null}={}){
+function validateResearcherResultShape(result,{strictQuotes=false,requireRequirementCoverage=false,requirementItemIds=null,maxRows=null}={}){
   if(!result||typeof result!=="object"||Array.isArray(result))reject("COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE",{field:"researcher.result"});
   assertWithinMaxLength(result.answer,WORK_ITEM_RESPONSE_BOUNDS.researcher_answer,"researcher.answer");
   if(result.bound_version!==null&&result.bound_version!==undefined)assertWithinMaxLength(result.bound_version,WORK_ITEM_RESPONSE_BOUNDS.researcher_bound_version,"researcher.bound_version");
@@ -101,7 +101,20 @@ function validateResearcherResultShape(result,{strictQuotes=false,requireRequire
     for(const item of result.contradictions)assertWithinMaxLength(item,WORK_ITEM_RESPONSE_BOUNDS.researcher_contradiction_item,"researcher.contradictions[]");
   }
   if(strictQuotes&&result.source_quote_lines)assertWithinMaxItems(result.source_quote_lines,WORK_ITEM_RESPONSE_BOUNDS.researcher_contradictions,"researcher.source_quote_lines");
-  if(requireRequirementCoverage)validateRequirementItemCoverageRows(result.requirement_item_coverage,{maxRows:requirementItemIds?.length?requirementItemIds.length*2:null});
+  if(requireRequirementCoverage)validateRequirementItemCoverageRows(result.requirement_item_coverage,{maxRows:maxRows??(requirementItemIds?.length?requirementItemIds.length*2:null)});
+}
+// A scoped consistency comparison is already constrained by the runtime to
+// one active requirement. Its wire contract must not invite a second row.
+// Keep the ordinary multi-finding Researcher capacity unchanged.
+function scopedComparisonRowLimit(options={}){
+  if(options.workItemRole!=="researcher"||options.workItemStepKind!=="synthesis"||
+    options.researchSourceTarget!==undefined||options.researchRequirementItemIds?.length!==1)return null;
+  try{
+    const data=JSON.parse(options.user),id=options.researchRequirementItemIds[0];
+    if(data.consistency_scope?.item_id===id&&Array.isArray(data.requirement_items)&&
+       data.requirement_items.length===1&&data.requirement_items[0]?.id===id)return 1;
+  }catch{}
+  return null;
 }
 function workItemEnvelopeRequiresRequirementCoverage(options={}){
   return Array.isArray(options.researchRequirementItemIds)&&options.researchRequirementItemIds.length>0;
@@ -144,7 +157,7 @@ function validateWorkItemEnvelopeBounds(value,options={}){
     if(Array.isArray(progress.evidence_refs))assertWithinMaxItems(progress.evidence_refs,WORK_ITEM_RESPONSE_BOUNDS.progress_evidence_refs,"progress.evidence_refs");
     if(progress.completed_result&&(options.researchSourceTarget!==undefined||workItemEnvelopeRequiresRequirementCoverage(options))){
       const requireCoverage=workItemEnvelopeRequiresRequirementCoverage(options);
-      validateResearcherResultShape(progress.completed_result,{strictQuotes:options.researchQuoteLineIndices!==undefined,requireRequirementCoverage:requireCoverage,requirementItemIds:options.researchRequirementItemIds});
+      validateResearcherResultShape(progress.completed_result,{strictQuotes:options.researchQuoteLineIndices!==undefined,requireRequirementCoverage:requireCoverage,requirementItemIds:options.researchRequirementItemIds,maxRows:scopedComparisonRowLimit(options)});
     }
     if(progress.completed_claims){
       assertWithinMaxItems(progress.completed_claims,WORK_ITEM_RESPONSE_BOUNDS.reviewer_claims_per_step,"reviewer.completed_claims");
@@ -157,7 +170,7 @@ function validateWorkItemEnvelopeBounds(value,options={}){
     const result=value.result;
     if(options.reviewEvidenceIds!==undefined)validateReviewerVerdictShape(result,{maxClaims:WORK_ITEM_RESPONSE_BOUNDS.reviewer_claims_complete});
     else if(options.scoutWorkItem===true)validateScoutResultShape(result,{maxClaims:WORK_ITEM_RESPONSE_BOUNDS.scout_claims_per_step});
-    else if(options.researchSourceTarget!==undefined||result?.research_status||workItemEnvelopeRequiresRequirementCoverage(options))validateResearcherResultShape(result,{strictQuotes:options.researchQuoteLineIndices!==undefined,requireRequirementCoverage:workItemEnvelopeRequiresRequirementCoverage(options),requirementItemIds:options.researchRequirementItemIds});
+    else if(options.researchSourceTarget!==undefined||result?.research_status||workItemEnvelopeRequiresRequirementCoverage(options))validateResearcherResultShape(result,{strictQuotes:options.researchQuoteLineIndices!==undefined,requireRequirementCoverage:workItemEnvelopeRequiresRequirementCoverage(options),requirementItemIds:options.researchRequirementItemIds,maxRows:scopedComparisonRowLimit(options)});
     return;
   }
 }
@@ -187,7 +200,7 @@ function researcherAcquisitionResponseFormat(){
 // A focused source repair must explicitly classify the retrieved target, not
 // turn a verification receipt into semantic support. The model may reject it,
 // report insufficiency, continue with findings, or block; runtime still checks.
-function researcherRecoveryWorkItemResponseFormat(requirementItemIds){
+function researcherRecoveryWorkItemResponseFormat(requirementItemIds,maxRows=null){
  const answer=boundedString(WORK_ITEM_RESPONSE_BOUNDS.researcher_answer);
  const contradictions=boundedStringList(WORK_ITEM_RESPONSE_BOUNDS.researcher_contradictions,WORK_ITEM_RESPONSE_BOUNDS.researcher_contradiction_item);
  const boundVersion={anyOf:[boundedString(WORK_ITEM_RESPONSE_BOUNDS.researcher_bound_version),{type:"null"}]};
@@ -195,7 +208,7 @@ function researcherRecoveryWorkItemResponseFormat(requirementItemIds){
  const result=(statuses,evidence,rejected)=>{const properties={research_status:{type:"string",enum:statuses},answer,evidence_refs:evidence,rejected_source_refs:rejected,contradictions,bound_version:boundVersion};return {type:"object",properties,required:Object.keys(properties),additionalProperties:false};};
  const decided=["SUPPORTED","CONTRADICTORY_EVIDENCE"],insufficient=["INSUFFICIENT_EVIDENCE"];
  let variants=[result(decided,refs(0,16),refs(0,16)),result(insufficient,refs(0,16),refs(0,16))];
- if(requirementItemIds?.length)variants=variants.map(v=>attachRequirementCoverageToResearcherResult(v,requirementItemIds));
+ if(requirementItemIds?.length)variants=variants.map(v=>attachRequirementCoverageToResearcherResult(v,requirementItemIds,maxRows));
  const partial={anyOf:variants};
  return workItemResponseFormat({result:{anyOf:variants},progress:{type:"object",properties:{completed_result:partial,evidence_refs:refs(0,16),remaining_work:boundedString(WORK_ITEM_RESPONSE_BOUNDS.remaining_work)},required:["completed_result","evidence_refs","remaining_work"],additionalProperties:false}});
 }
@@ -219,7 +232,7 @@ function selectWorkItemResponseFormat(options){
  if(options.researchSourceTarget!==undefined)return researcherSourceWorkItemResponseFormat(options.researchSourceTarget,options.researchQuoteLineIndices,options.researchRequirementItemIds);
  if(options.scoutWorkItem===true)return scoutWorkItemResponseFormat(options.scoutPageFinal===true,options.scoutRepairScope);
  if(options.reviewEvidenceIds!==undefined){const format=reviewerWorkItemResponseFormat(options.reviewEvidenceIds,options.reviewPositiveAllowed!==false,options.reviewNegativeAllowed!==false,options.reviewSourceScope===true,options.reviewSynthesis===true);if(options.workItemEvidenceTools!==undefined)format.schema.oneOf[0].properties.progress.properties.missing_evidence_requests=parentEvidenceRequestSchema(options.workItemEvidenceTools);return format;}
- if(workItemEnvelopeRequiresRequirementCoverage(options))return researcherRecoveryWorkItemResponseFormat(options.researchRequirementItemIds);
+ if(workItemEnvelopeRequiresRequirementCoverage(options))return researcherRecoveryWorkItemResponseFormat(options.researchRequirementItemIds,scopedComparisonRowLimit(options));
  if(options.workItemEvidenceTools!==undefined)return workItemResponseFormat({progress:{type:"object",properties:{missing_evidence_requests:parentEvidenceRequestSchema(options.workItemEvidenceTools)},additionalProperties:true}});
  return workItemResponseFormat();
 }
@@ -603,4 +616,4 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     reject(signal?.aborted?"COMMAND_CANCELLED":(deadlineSignal.aborted||attemptTimeoutSignal?.aborted)?"COMMAND_DEADLINE_EXPIRED":"COMMAND_GATE_TRANSPORT_FAILED",{dispatch_started:dispatched});
   }
 }
-module.exports={WORK_ITEM_RESPONSE_BOUNDS,researcherRecoveryWorkItemResponseFormat,researcherSourceWorkItemResponseFormat,researcherAcquisitionResponseFormat,personalPatchEngineerResponseFormat,PERSONAL_PATCH_ENGINEER,PERSONAL_FINAL_PATCH_ENGINEER,scoutWorkItemResponseFormat,reviewerWorkItemResponseFormat,PERSONAL_REVIEWER,PERSONAL_FINAL_REVIEWER,personalReviewerResponseFormat,PERSONAL_CODE_SCOUT,personalCodeScoutResponseFormat,PERSONAL_FINAL_CODE_SCOUT,personalFinalCodeScoutResponseFormat,QWEN_MODEL,normalizeCommandModelGates,validateRequest,executeCommandModel,validateWorkItemEnvelopeBounds,resolveWorkItemStepRole,validateTeacherReceipt,readTeacherReceipt,readTeacherCoverage};
+module.exports={WORK_ITEM_RESPONSE_BOUNDS,scopedComparisonRowLimit,researcherRecoveryWorkItemResponseFormat,researcherSourceWorkItemResponseFormat,researcherAcquisitionResponseFormat,personalPatchEngineerResponseFormat,PERSONAL_PATCH_ENGINEER,PERSONAL_FINAL_PATCH_ENGINEER,scoutWorkItemResponseFormat,reviewerWorkItemResponseFormat,PERSONAL_REVIEWER,PERSONAL_FINAL_REVIEWER,personalReviewerResponseFormat,PERSONAL_CODE_SCOUT,personalCodeScoutResponseFormat,PERSONAL_FINAL_CODE_SCOUT,personalFinalCodeScoutResponseFormat,QWEN_MODEL,normalizeCommandModelGates,validateRequest,executeCommandModel,validateWorkItemEnvelopeBounds,resolveWorkItemStepRole,validateTeacherReceipt,readTeacherReceipt,readTeacherCoverage};
