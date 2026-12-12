@@ -773,14 +773,25 @@ function makeResearcherContinuationInvoke(callModel,ids,{scopedSavedConsistency=
       };
       const compareRecord=(raw,itemId=null,visibleRecords=records,visibleSources=comparisonSources)=>{
         const {result,coverage}=stripRequirementCoverage(raw),decision=canonical(result,ids);
-        if(!partitionValid(decision)||!decision.answer.trim()||decision.answer.length>answerLimit||
-          !Array.isArray(coverage)||!coverage.length||new Set(coverage.map(r=>r.item_id)).size!==coverage.length||
-          coverage.some(row=>!ledger.items.some(x=>x.id===row.item_id)||itemId!==null&&row.item_id!==itemId||
-            !Array.isArray(row.evidence_refs)||row.evidence_refs.some(id=>!decision.evidence_refs.includes(id)&&!decision.rejected_source_refs.includes(id))||
-            typeof row.reason!=="string"||!row.reason.trim()||
-            (row.quote!==undefined&&(typeof row.quote!=="string"||!row.quote.trim()||!exactQuote(row.evidence_refs,row.quote)))))
-          throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
-        if(dispositionChanges(decision).some(id=>!correctedSourceIds.has(id)&&!coverage.some(row=>correctionProven(id,row))&&!(itemId!==null&&coverage.some(row=>localRejection(decision,row,id)))))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
+        const fields=[];
+        if(!partitionValid(decision))fields.push("source_partition");
+        if(!decision.answer.trim()||decision.answer.length>answerLimit)fields.push("answer");
+        if(!Array.isArray(coverage)||!coverage.length)fields.push("coverage");
+        else{
+          if(new Set(coverage.map(r=>r.item_id)).size!==coverage.length)fields.push("duplicate_item_id");
+          for(const row of coverage){
+            if(!ledger.items.some(x=>x.id===row.item_id)||itemId!==null&&row.item_id!==itemId)fields.push("item_id");
+            if(!Array.isArray(row.evidence_refs)||row.evidence_refs.some(id=>!decision.evidence_refs.includes(id)&&!decision.rejected_source_refs.includes(id)))fields.push("evidence_refs");
+            if(typeof row.reason!=="string"||!row.reason.trim())fields.push("reason");
+            if(row.quote!==undefined&&(typeof row.quote!=="string"||!row.quote.trim()||!exactQuote(row.evidence_refs,row.quote)))fields.push("quote");
+          }
+          if(dispositionChanges(decision).some(id=>!correctedSourceIds.has(id)&&!coverage.some(row=>correctionProven(id,row))&&!(itemId!==null&&coverage.some(row=>localRejection(decision,row,id)))))fields.push("source_disposition");
+        }
+        if(fields.length){
+          const error=new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
+          error.meta={consistency_fields:[...new Set(fields)]};
+          throw error;
+        }
         for(const row of coverage)resolutionOf(row,decision,visibleRecords,visibleSources);
         const record={decision,coverage};
         return {...record,digest:hash(record)};
@@ -920,10 +931,11 @@ function makeResearcherContinuationInvoke(callModel,ids,{scopedSavedConsistency=
               requirement_item_coverage:[{item_id:id,disposition:"unresolved",evidence_refs:[],reason}]},id);
             response={status:"COMPLETE"};
           };
+          const runPair=data=>invoke(data,consistencyPolicy+" SCOPED_CONSISTENCY: Compare only the supplied active item and comparison item/findings with their actual sources. Return one brief rationale and exactly one coverage row for the active ID. COMPLETE refers only to this comparison, not the whole item. Preserve uncertainty and version distinctions. A source rejected for one condition can be useful for another; do not treat this as global rejection. Do not regenerate sections or completed pair rationales; completed_pair_comparisons are authenticated prior comparison receipts retained in full by the runtime. Compare the current supplied pair; do not infer missing evidence or erase any earlier contradiction, rejection or unknown."+resolutionPolicy,
+              undefined,{task:item.text},{ledgerCall:true,synthesis:true,itemIds:[id],splitOnOversize:true});
           if(knownFailedFirst)unresolved("Unresolved consistency comparison "+id+" group "+group+": authenticated prior incomplete response; no narrower comparison scope");
           else try{
-            response=await invoke(pairData,consistencyPolicy+" SCOPED_CONSISTENCY: Compare only the supplied active item and comparison item/findings with their actual sources. Return one brief rationale and exactly one coverage row for the active ID. COMPLETE refers only to this comparison, not the whole item. Preserve uncertainty and version distinctions. A source rejected for one condition can be useful for another; do not treat this as global rejection. Do not regenerate sections or completed pair rationales; completed_pair_comparisons are authenticated prior comparison receipts retained in full by the runtime. Compare the current supplied pair; do not infer missing evidence or erase any earlier contradiction, rejection or unknown."+resolutionPolicy,
-              undefined,{task:item.text},{ledgerCall:true,synthesis:true,itemIds:[id],splitOnOversize:true});
+            response=await runPair(pairData);
           }catch(e){
             if(!settledComparisonRefusal(e))throw e;
             if(part===null&&pairs.length>1)return progress({...state,section_assembly:{...assembly,consistency:{...comparison,completed,pending,scope:keepScope(group,0,groupReceipts)}}},"Compare individual preserved finding pairs");
@@ -936,7 +948,22 @@ function makeResearcherContinuationInvoke(callModel,ids,{scopedSavedConsistency=
           }
           if(response?.status==="BLOCKED")return response;
           if(!["COMPLETE","CONTINUE"].includes(response?.status))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
-          if(!record)record=compareRecord(roleResultSlot(response),id,window===null?selected:[],selectedSources);
+          if(!record){
+            const validatePair=answer=>compareRecord(roleResultSlot(answer),id,window===null?selected:[],selectedSources);
+            try{record=validatePair(response);}
+            catch(error){
+              // Correct only this settled rejected response, once. Never
+              // replay authenticated sections or accept invalid coverage.
+              if(error.code!=="RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID"||!error.meta?.consistency_fields?.length)throw error;
+              response=await runPair({...pairData,section_consistency_validation_feedback:{
+                code:error.code,fields:error.meta.consistency_fields,rejected_output_data_only:roleResultSlot(response),
+                correction:"Correct only the current scoped comparison. Return exactly one coverage row for the active requirement ID, use admitted evidence IDs and exact quotes where required, and preserve uncertainty and all prior judgments. Do not introduce sources or claim unsupported resolution."
+              }});
+              if(response?.status==="BLOCKED")return response;
+              if(!["COMPLETE","CONTINUE"].includes(response?.status))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");
+              record=validatePair(response);
+            }
+          }
           // Identical decisions about different pairs are legal, but a
           // repeated CONTINUE for the same pair is not progress.
           const comparisonRange={group,part,window,complete:response.status==="COMPLETE"};
