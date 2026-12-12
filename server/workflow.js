@@ -59,7 +59,7 @@ function researcherOfficialEvidencePayload({context,officialRecords,evidenceGap,
   if(evidenceGap&&!officialRecords.length)return {official_search:{admitted:false,diagnostic_kind:context?.official_search_diagnostic_kind??null,meaning:OFFICIAL_SEARCH_GAP_MEANING},evidence_gap:true,evidence_gap_scope:"official_evidence_search"};
   return {official:evidencePromptView(officialRecords),evidence_gap:evidenceGap,evidence_status:evidenceStatus,evidence_gap_scope:"official_evidence_search"};
 }
-const {buildCompletionGateInput,evaluateCompletionGate,developmentGraphCandidateObserved,evaluatePlanningCompletion,qualifyDevelopmentGraphDelivery,evaluateAcceptanceReview,developmentAcceptanceReviewCoverage}=require("./control/completion-gate.js");
+const {buildCompletionGateInput,evaluateCompletionGate,developmentGraphCandidateObserved,evaluatePlanningCompletion,qualifyDevelopmentGraphDelivery,evaluateAcceptanceReview,mergeAcceptanceReviewCorrection,developmentAcceptanceReviewCoverage}=require("./control/completion-gate.js");
 const {makePatchPacket,makeReviewPacket,publicReviewPacketSummary,assertPatchRequirements,patchCandidatePrompt,graphPatchPromptView}=require("./control/runtime-packets.js");
 const {scrub}=require("./runtime-evidence.js");
 const {observeAiCalls,observeToolCalls}=require("./control/run-observation-context.js");
@@ -1723,8 +1723,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         for(let correction=0;!recovering&&correction<MAX_AUTOMATIC_REFIX_ATTEMPTS&&acceptanceReview&&!acceptanceReview.complete&&acceptanceReview.missing.length&&value.verdict==="PASS"&&(!observations.length||out.tool_loop?.continuation_state);correction++){
           const beforeMissing=new Set(acceptanceReview.missing),beforeEvidence=new Set(observations.map(r=>r.evidence_id));
           acceptanceReviewHistory.push({review:value,coverage:acceptanceReview});
-          const next=await invokeGraphRole({missing_acceptance_ids:acceptanceReview.missing,prior_review:value,original_artifact_evidence_ids:acceptanceAnchors,instruction:"Complete the missing criterion assessments on the same evidence. Earlier PASS is not evidence. Return the complete independent review."},out.tool_loop?.continuation_state??null);
-          value=roleOutput(next,task.role);observations=[...new Map([...observations,...toolEvidenceRecords(next)].map(r=>[r.evidence_id,r])).values()];out=next;acceptanceReview=assess();
+          const next=await invokeGraphRole({missing_acceptance_ids:acceptanceReview.missing,prior_review:value,original_artifact_evidence_ids:acceptanceAnchors,instruction:"Assess only the missing criterion IDs on the same immutable evidence. Return only new substantive claims for those IDs or any material contradiction or uncertainty found. Do not regenerate established claims. Earlier PASS is not evidence; the runtime retains the earlier claims and checks the combined coverage."},out.tool_loop?.continuation_state??null);
+          value=mergeAcceptanceReviewCorrection(value,roleOutput(next,task.role));observations=[...new Map([...observations,...toolEvidenceRecords(next)].map(r=>[r.evidence_id,r])).values()];out=next;acceptanceReview=assess();
           if(!acceptanceReview.complete&&!([...beforeMissing].some(id=>!acceptanceReview.missing.includes(id))||observations.some(r=>!beforeEvidence.has(r.evidence_id))))break;
         }
       }catch(error){if(/TIMEOUT|DEADLINE|NETWORK|OUTCOME_UNKNOWN|EPOCH_FENCED|CANCELLED/i.test(String(error?.code||error?.message||"")))error.outcome_unknown=true;throw error;}

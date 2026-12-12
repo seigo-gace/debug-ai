@@ -82,3 +82,16 @@ test("explicit acceptance requires independent comparison bound to actual requir
  assert.equal(developmentAcceptanceReviewCoverage(plan,[{...row,acceptance_review:null}]).complete,false);
  for(const type of ["UNKNOWN","HYPOTHESIS","REJECTED"]){const contradictory={...row,result:{...review,claims:[...review.claims,{type,statement:"ACCEPTANCE export: unresolved original requirement"}]}};assert.equal(developmentAcceptanceReviewCoverage(plan,[contradictory]).complete,false);}
 });
+
+
+test("requirement repair preserves earlier claims and refuses unresolved or foreign evidence",()=>{
+ const {evaluateAcceptanceReview,mergeAcceptanceReviewCorrection}=require("../control/completion-gate.js");
+ const requirements=["A","B","C","D"].map(acceptance_id=>({acceptance_id})),anchorIds=["req","artifact"],availableEvidenceIds=[...anchorIds,"check"];
+ const claim=(id,refs=anchorIds)=>({type:"INFERENCE",statement:"ACCEPTANCE "+id+": concrete comparison",evidence_refs:refs});
+ const review=claims=>({verdict:"PASS",decision:"DONE",claims});const assess=review=>evaluateAcceptanceReview({requirements,review,anchorIds,availableEvidenceIds});
+ const old=review([claim("A"),claim("B")]);assert.deepEqual(assess(old).missing,["C","D"]);
+ assert.equal(assess(mergeAcceptanceReviewCorrection(old,review([claim("C"),claim("D",["req","different_candidate"])]))).complete,false);
+ const merged=mergeAcceptanceReviewCorrection(old,review([claim("C"),claim("D")]));assert.deepEqual(merged.claims.slice(0,2),old.claims);assert.equal(assess(merged).complete,true);
+ const contradicted=mergeAcceptanceReviewCorrection(merged,{verdict:"INSUFFICIENT_EVIDENCE",decision:"INSUFFICIENT_EVIDENCE",claims:[{type:"UNKNOWN",statement:"ACCEPTANCE A: contradiction remains"}]});assert.equal(assess(contradicted).complete,false);
+ assert.equal(assess(mergeAcceptanceReviewCorrection(contradicted,review([claim("A")]))).complete,false);
+});

@@ -124,6 +124,15 @@ function evaluateAcceptanceReview({requirements,review,anchorIds,availableEviden
   const missing=ids.filter(id=>!covered.includes(id));
   return {complete:ids.length>0&&new Set(ids).size===ids.length&&ids.every(id=>typeof id==="string"&&id.trim().length>0)&&missing.length===0&&review?.verdict==="PASS"&&review?.decision==="DONE"&&!claims.some(c=>c.type==="UNKNOWN"),covered,missing,anchor_ids:anchors};
 }
+function mergeAcceptanceReviewCorrection(prior,next){
+  if(!prior||!next||!Array.isArray(prior.claims)||!Array.isArray(next.claims))throw Error("ACCEPTANCE_REVIEW_CORRECTION_INVALID");
+  const {stableStringify}=require("./evidence-registry.js");
+  const claims=[...new Map([...prior.claims,...next.claims].map(c=>[stableStringify(c),c])).values()];
+  const priorPositive=prior.verdict==="PASS"&&prior.decision==="DONE";
+  // Never erase a negative or unresolved result merely by adding a positive claim.
+  const settled=priorPositive?next:prior;
+  return {...settled,claims};
+}
 function developmentAcceptanceReviewCoverage(plan,rows){
   const catalog=plan?.model_selection?.acceptance_catalog;
   if(!Array.isArray(catalog))return null;
@@ -197,4 +206,4 @@ function evaluatePlanningCompletion({capability,deliverable,reviews,allTasksObse
   const failed=Object.keys(checks).filter(k=>!checks[k]);
   return Object.freeze({schema:"debugai.planning-completion/v1",capability,complete:failed.length===0,checks:Object.freeze(checks),section_review_coverage:Object.freeze(coverage),unresolved_research:Object.freeze(Array.isArray(unresolvedResearch)?[...unresolvedResearch]:[]),failed_requirements:Object.freeze(failed)});
 }
-module.exports={evaluateAcceptanceReview,developmentAcceptanceReviewCoverage,qualifyDevelopmentGraphDelivery,evaluatePlanningCompletion,REQUIRED_TRUE,reviewVerdict,completionChecksPass,completionGatesPass,buildCompletionGateInput,evaluateCompletionGate,assertCompletionGate,developmentGraphCandidateObserved};
+module.exports={mergeAcceptanceReviewCorrection,evaluateAcceptanceReview,developmentAcceptanceReviewCoverage,qualifyDevelopmentGraphDelivery,evaluatePlanningCompletion,REQUIRED_TRUE,reviewVerdict,completionChecksPass,completionGatesPass,buildCompletionGateInput,evaluateCompletionGate,assertCompletionGate,developmentGraphCandidateObserved};
