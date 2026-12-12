@@ -697,3 +697,17 @@ test("source scope repairs missing and forged comparisons without imposing compa
  const items=(source,synthesis)=>reviewerWorkItemResponseFormat(ids,true,true,source,synthesis).schema.oneOf[0].properties.progress.properties.completed_claims.items.anyOf[0];
  assert.ok(items(true,false).required.includes("comparison"));assert.ok(!items(false,true).required.includes("comparison"));
 });
+
+test("source scope binds structural comparison markers to the admitted record",async()=>{
+ const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"observed_candidate_source",value:{files:[{path:"a.js",source:"module.exports=()=>1;"}]}},{kind:"deterministic_sandbox_check",name:"unit",check_type:"UNIT",configured:true,executed:true,timed_out:false,status:"PASS",exit_code:0}]);
+ const ids=records.map(r=>r.evidence_id),views=records.map(({integrity,...r})=>r),task={original_system:"Review",original_user:{requirement_input:{raw_request:"Return 1"},verification_evidence:{registered_evidence_refs:ids}},completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"Continue"};
+ const prompt={system:"Review",user:JSON.stringify({task,registered_evidence:views,registered_evidence_ids:ids})};let calls=0;
+ const run=makeReviewerContinuationInvoke(async p=>{
+  calls++;const input=JSON.parse(p.user);assert.match(input.review_step_control.policy,/SOURCE_EVIDENCE/);
+  return {status:"COMPLETE",result:{verdict:"UNKNOWN",decision:"DONE",claims:[{type:"INFERENCE",statement:"The source returns one.",evidence_refs:[ids[0]],comparison:{condition:"invoke",expected:"1",observed:"1",requirement_quote:"ASSIGNED_REQUIREMENT",source_quote:"module.exports=()=>1;",source_ref:"SOURCE_EVIDENCE"}}]}};
+ },ids,records);
+ const out=await run(prompt,{previousProgress:{}}),claim=out.progress.completed_claims[0];
+ assert.equal(calls,1);assert.equal(claim.comparison.source_ref,ids[0]);assert.equal(claim.comparison.requirement_quote,"Return 1");assert.equal(claim.comparison.expected,"1");
+});

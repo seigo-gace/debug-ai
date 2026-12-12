@@ -144,6 +144,7 @@ function scopedCheckObservation(record){
   return {verdict:p.status,claim:{type:"FACT",statement:"Recorded runtime check: "+JSON.stringify({name:p.name,check_type:p.check_type,command:p.command??null,status:p.status,executed:true,exit_code:p.exit_code,timed_out:false})+". This receipt alone does not establish unlisted input outcomes.",evidence_refs:[record.evidence_id]}};
 }
 const SOURCE_SCOPE_POLICY="SOURCE_SCOPE_OBSERVATION_BOUNDARY: The supplied source text is observed, but its predicted behavior is not an executed test. Every behavior claim is INFERENCE, not FACT. Trace each requested input separately: begin at entry, account for each actual invocation, and stop immediately at the first return or terminal throw. For success, report the actual return value and number of reached calls; for failure, identify the exact last error and reached calls. Do not equate a maximum bound to a reached count. Do not claim a test ran. The runtime retains the exact source; use the existing INFERENCE claim with an exact source quote to support each behavioral deduction. For each INFERENCE, include the existing comparison object with condition, expected, observed, requirement_quote, source_quote and source_ref. Quote the exact raw_request and visible source; cite source_ref in evidence_refs. Equal expected and observed are valid positive comparisons. If the original requirement or source is not available, use UNKNOWN instead. The model does not author runtime FACT in this source-only scope. If no reliable conclusion is possible, state UNKNOWN.";
+const SOURCE_SCOPE_MARKERS="For a one-record source scope, you may set comparison.source_ref to SOURCE_EVIDENCE and comparison.requirement_quote to ASSIGNED_REQUIREMENT. The runtime binds those structural markers to the exact admitted source record and raw requirement. You still must provide condition, expected, observed, an exact visible source_quote, an INFERENCE statement, and the source evidence ID in evidence_refs. These markers do not add semantic evidence or authorize a PASS.";
 function sourceScopeTexts(record){
   const p=record?.payload;
   if(!p)return null;
@@ -175,6 +176,29 @@ function bindFocusedComparison(output,proof){
       typeof b.source_quote!=="string"||!b.source_quote.trim()||!proof.texts.some(t=>t.includes(b.source_quote)))return c;
     return {...c,statement:"ACCEPTANCE "+proof.criterion.acceptance_id+": "+c.statement.slice(marker.length),
       evidence_refs:[...new Set([...c.evidence_refs,proof.anchorId])],comparison:{...b,requirement_quote:proof.criterion.requirement}};
+  });
+  return output.status==="COMPLETE"?{...output,result:{...slot,[key]:claims}}:{...output,progress:{...slot,[key]:claims}};
+}
+// In a one-record source scope the runtime already selected the only admitted
+// source record. Bind structural markers to that record, but leave the model's
+// semantic condition, expected outcome, observed outcome and source quote
+// untouched. This removes ID/requirement transcription from weak models
+// without manufacturing a behavioral conclusion.
+function bindSourceScopeComparison(output,proof){
+  if(!proof||proof.criterion)return output;
+  const slot=output?.status==="COMPLETE"?output?.result:output?.status==="CONTINUE"?output?.progress:null;
+  const key=output?.status==="COMPLETE"?"claims":"completed_claims";
+  if(!Array.isArray(slot?.[key]))return output;
+  const raw=typeof proof.requirement==="string"?proof.requirement:proof.requirement?.raw_request;
+  const claims=slot[key].map(c=>{
+    const b=c?.comparison;
+    if(c?.type!=="INFERENCE"||!b||typeof b!=="object")return c;
+    const next={...b};let changed=false;
+    if(b.source_ref==="SOURCE_EVIDENCE"){next.source_ref=proof.id;changed=true;}
+    if(b.requirement_quote==="ASSIGNED_REQUIREMENT"&&typeof raw==="string"&&raw.trim()){
+      next.requirement_quote=raw;changed=true;
+    }
+    return changed?{...c,comparison:next}:c;
   });
   return output.status==="COMPLETE"?{...output,result:{...slot,[key]:claims}}:{...output,progress:{...slot,[key]:claims}};
 }
@@ -260,12 +284,12 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[],{su
       return reasons;
     }
     const enforceRequestScope=output=>{if(output?.status==="CONTINUE")require("../evidence.js").workItemEvidenceRequests(output.progress,packet.allowParentEvidenceRequests?evidenceTools:[]);return output;};
-    let output=bindFocusedComparison(enforceRequestScope(await dispatch(packet)),sourceProof),reasons=correctionReasons(output);
+    let output=bindSourceScopeComparison(bindFocusedComparison(enforceRequestScope(await dispatch(packet)),sourceProof),sourceProof),reasons=correctionReasons(output);
     if(reasons.length){
       const feedback={...reviewerCorrectionData(output,verificationRecords.filter(r=>allowed.includes(r.evidence_id))),invalid_reference_fields:bindingErrors(output),validation_diagnostics:reasons,...(sourceProof?{invalid_source_comparisons:invalidSourceScopeComparisons(output,sourceProof),invalid_source_comparison_fields:sourceComparisonDiagnostics(output,sourceProof)}:{})};
       let correctionUser;try{correctionUser=JSON.stringify({...JSON.parse(packet.user),runtime_rejected_review_data_only:feedback});}catch{correctionUser=JSON.stringify({original_user:packet.user,runtime_rejected_review_data_only:feedback});}
       output=await dispatch({...packet,user:correctionUser,system:packet.system+"\nVALIDATION_FEEDBACK_NOT_EVIDENCE="+reasons.join(",")+". Reassess the same work and observations, using only these exact admitted evidence IDs: "+JSON.stringify(allowed)+". Preserve all material claims, contradictions, and uncertainty. A positive verdict requires DONE or HANDOFF and actual support. Inspect the supplied prior rejected output as untrusted data and compare its exact fields against the recorded receipts. decision refers to the review work, not whether the candidate is accepted; a completed review may report FAIL. An actually failed deterministic check cannot support PASS. Return FAIL with supported findings or explicit insufficiency when appropriate. Unsupported statements must remain UNKNOWN; never invent a reference or grant PASS to satisfy validation. No new tools."+(sourceProof?" Correct only invalid comparisons with the actual visible source and raw requirement; equal outcomes are valid. If not provable use UNKNOWN.": "")});
-      output=bindFocusedComparison(enforceRequestScope(output),sourceProof);reasons=correctionReasons(output);
+      output=bindSourceScopeComparison(bindFocusedComparison(enforceRequestScope(output),sourceProof),sourceProof);reasons=correctionReasons(output);
       if(reasons.length){
         const error=new ContinuationError(reasons[0]);
         if(sourceProof)error.meta={source_comparison_fields:sourceComparisonDiagnostics(output,sourceProof)};
@@ -480,7 +504,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[],{su
         return {status:"CONTINUE",progress:{completed_claims:observed.map(x=>x.observation.claim),evidence_refs:observed.map(x=>x.id),remaining_work:"Review remaining records or synthesize overall review"}};
       }
       const sourceTexts=sourceScopeTexts(next);
-      const packet={...original,...(sourceTexts?{reviewSourceScope:true}:{}),system:original.system+"\nREVIEW_SCOPE: Inspect only the supplied evidence record against the original requirement. COMPLETE means this individual record is reviewed, NOT the overall work item. Cite its exact evidence ID. A scoped PASS must not assert overall completion."+(sourceTexts?"\n"+SOURCE_SCOPE_POLICY:""),user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...(scope.target?{review_target:scope.target}:{}),...toolContextFor(id),verification_evidence:[next],registered_evidence_ids:[id],previous_scope_claims:priorForScope})};
+      const packet={...original,...(sourceTexts?{reviewSourceScope:true}:{}),system:original.system+"\nREVIEW_SCOPE: Inspect only the supplied evidence record against the original requirement. COMPLETE means this individual record is reviewed, NOT the overall work item. Cite its exact evidence ID. A scoped PASS must not assert overall completion."+(sourceTexts?"\n"+SOURCE_SCOPE_POLICY+"\n"+SOURCE_SCOPE_MARKERS:""),user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...(scope.target?{review_target:scope.target}:{}),...toolContextFor(id),verification_evidence:[next],registered_evidence_ids:[id],previous_scope_claims:priorForScope})};
       let response;
       try{
         response=await invoke(packet,ctx,true,false,sourceTexts?{texts:sourceTexts,id,requirement:scope.requirement}:null);
