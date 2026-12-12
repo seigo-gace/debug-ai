@@ -1006,3 +1006,16 @@ test("saved R4 failure diagnostic retains safe completion kind and measured toke
  const {safeMeasurementError}=require("../../scripts/review-saved-r4.cjs");
  const result=safeMeasurementError({code:"COMMAND_GATE_INCOMPLETE_RESPONSE",meta:{completion_kind:"REASONING_ONLY",telemetry:{prompt_tokens:1024,completion_tokens:99,total_tokens:1123,content:"private"}}});assert.equal(result.completion_kind,"REASONING_ONLY");assert.equal(result.prompt_tokens,1024);assert.equal(result.completion_tokens,99);assert.equal(result.total_tokens,1123);assert.equal(Object.hasOwn(result,"content"),false);
 });
+
+
+test("first comparison recovery authenticates the unchanged original sections and only an empty failed comparison",()=>{
+ const {assertFirstComparisonResume}=require("../../scripts/review-saved-r4.cjs");
+ const info={head:"b".repeat(40),model:"qwen38",resumed_progress_sha256:"a".repeat(64)},failedInput={...info,head:"a".repeat(40)};
+ const originalProgress={remaining_work:"Assess sections",evidence_refs:["EVI_1"],research_recovery:{section_assembly:{sections:[{item_id:"req-0",parts:[{digest:"c".repeat(64)}]}]}}};
+ const progress=structuredClone(originalProgress);progress.remaining_work="Compare";progress.research_recovery.section_assembly.consistency={binding:"d".repeat(64),completed:[],pending:[],initial:null};
+ const failedSaved={status:"CONTINUE",calls:0,progress},failure={code:"COMMAND_GATE_INCOMPLETE_RESPONSE"},failures=[{call:1,model:"qwen38",phase:"SECTION_CONSISTENCY",attempt_kind:"NORMAL",code:failure.code,user_sha256:"e".repeat(64),duration_ms:20}];
+ const args={info,originalProgress,failedInput,failedSaved,failure,failures};assert.deepEqual(assertFirstComparisonResume(args),progress);
+ assert.throws(()=>assertFirstComparisonResume({...args,failedSaved:{...failedSaved,calls:1}}));
+ const changed=structuredClone(failedSaved);changed.progress.research_recovery.section_assembly.sections[0].parts[0].digest="f".repeat(64);assert.throws(()=>assertFirstComparisonResume({...args,failedSaved:changed}));
+ assert.throws(()=>assertFirstComparisonResume({...args,failure:{code:"NETWORK_TIMEOUT"}}));
+});

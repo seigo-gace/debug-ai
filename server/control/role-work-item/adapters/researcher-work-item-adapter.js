@@ -905,8 +905,22 @@ function makeResearcherContinuationInvoke(callModel,ids,{scopedSavedConsistency=
             pending_consistency:pending.map(r=>({coverage:r.coverage,digest:r.digest,status:r.decision.research_status})),
             prior_partial_consistency:initial?.coverage.filter(r=>r.item_id===id)??[]};
           const keepScope=(g,p,receipts,w=null)=>({binding:groupBinding,group:g,part:p,window:w,receipts});
+          // Only the authenticated saved measurement caller selects this
+          // entry. Its first whole pair already returned no complete model
+          // result; move to an existing narrower scope without replay.
+          const knownFailedFirst=scopedSavedConsistency==="narrow_first"&&!savedScope&&completed.length===0&&pending.length===0&&group===0;
+          if(knownFailedFirst&&pairs.length>1)return progress({...state,section_assembly:{...assembly,consistency:{...comparison,completed,pending,scope:keepScope(group,0,groupReceipts)}}},"Continue authenticated first finding pair at narrower scope");
+          if(knownFailedFirst&&(selectedMaterial.some(r=>r.finding.length>512)||selectedSources.length>2||selectedSources.some(r=>r.excerpt.length>512)))
+            return progress({...state,section_assembly:{...assembly,consistency:{...comparison,completed,pending,scope:keepScope(group,0,groupReceipts,0)}}},"Continue authenticated first comparison at bounded ranges");
           let response,record,unresolvedPair=false;
-          try{
+          const unresolved=reason=>{
+            unresolvedPair=true;
+            record=compareRecord({research_status:"INSUFFICIENT_EVIDENCE",answer:reason,evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null,
+              requirement_item_coverage:[{item_id:id,disposition:"unresolved",evidence_refs:[],reason}]},id);
+            response={status:"COMPLETE"};
+          };
+          if(knownFailedFirst)unresolved("Unresolved consistency comparison "+id+" group "+group+": authenticated prior incomplete response; no narrower comparison scope");
+          else try{
             response=await invoke(pairData,consistencyPolicy+" SCOPED_CONSISTENCY: Compare only the supplied active item and comparison item/findings with their actual sources. Return one brief rationale and exactly one coverage row for the active ID. COMPLETE refers only to this comparison, not the whole item. Preserve uncertainty and version distinctions. A source rejected for one condition can be useful for another; do not treat this as global rejection. Do not regenerate sections."+resolutionPolicy,
               undefined,{task:item.text},{ledgerCall:true,synthesis:true,itemIds:[id],splitOnOversize:true});
           }catch(e){
@@ -917,11 +931,7 @@ function makeResearcherContinuationInvoke(callModel,ids,{scopedSavedConsistency=
             // An indivisible comparison could not be assessed within the
             // existing bound. Keep its exact pair identity and fail closed;
             // do not replay it or discard the rest of the original task.
-            unresolvedPair=true;
-            const reason="Unresolved consistency comparison "+id+" group "+group+" part "+(part??"all")+" window "+(window??"all")+": settled model response unavailable within the comparison boundary";
-            record=compareRecord({research_status:"INSUFFICIENT_EVIDENCE",answer:reason,evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null,
-              requirement_item_coverage:[{item_id:id,disposition:"unresolved",evidence_refs:[],reason}]},id);
-            response={status:"COMPLETE"};
+            unresolved("Unresolved consistency comparison "+id+" group "+group+" part "+(part??"all")+" window "+(window??"all")+": settled model response unavailable within the comparison boundary");
           }
           if(response?.status==="BLOCKED")return response;
           if(!["COMPLETE","CONTINUE"].includes(response?.status))throw new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");

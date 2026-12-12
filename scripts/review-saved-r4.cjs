@@ -91,6 +91,23 @@ function assertSectionResume({failure,previousInput,info,saved,previousCalls,pro
  }
  return {previousHead,storedAssembly};
 }
+function assertFirstComparisonResume({info,originalProgress,failedInput,failedSaved,failure,failures}){
+ const {head:oldHead,...oldBinding}=failedInput,{head:newHead,...newBinding}=info;
+ assert.match(oldHead,/^[a-f0-9]{40}$/);assert.deepEqual(oldBinding,newBinding);
+ assert.equal(failedSaved.status,"CONTINUE");assert.equal(failedSaved.calls,0);
+ assert.equal(failure.code,"COMMAND_GATE_INCOMPLETE_RESPONSE");assert.equal(failures.length,1);
+ const row=failures[0];
+ assert.equal(row.call,1);assert.equal(row.phase,"SECTION_CONSISTENCY");assert.equal(row.attempt_kind,"NORMAL");assert.equal(row.model,info.model);assert.equal(row.code,failure.code);
+ assert.match(row.user_sha256,/^[a-f0-9]{64}$/);assert.ok(Number.isSafeInteger(row.duration_ms)&&row.duration_ms>=0);
+ const copy=structuredClone(failedSaved.progress);
+ const assembly=copy.research_recovery.section_assembly,consistency=assembly.consistency;
+ assert.ok(consistency&&Object.keys(consistency).sort().join("|")==="binding|completed|initial|pending");
+ assert.match(consistency.binding,/^[a-f0-9]{64}$/);assert.deepEqual(consistency.completed,[]);assert.deepEqual(consistency.pending,[]);assert.equal(consistency.initial,null);
+ delete assembly.consistency;
+ copy.remaining_work=originalProgress.remaining_work;
+ assert.deepEqual(copy,originalProgress);
+ return structuredClone(failedSaved.progress);
+}
 async function main(){
  const [old,out,head,previousReport,previousReportSha,previousProgress,previousProgressSha]=process.argv.slice(2),runId="run_mxgfbuxu_f543e5d844";
  assert.ok(/^[a-f0-9]{40}$/.test(head));
@@ -176,6 +193,23 @@ async function main(){
   progress=structuredClone(saved.progress);
   Object.assign(info,{resumed_measurement_head:previousHead,resumed_progress_sha256:process.env.LORD_R4_RESUME_PROGRESS_SHA256,prior_settled_calls:previousCalls.length,retained_sections:storedAssembly.sections.length});
  }
+ const firstComparisonDir=process.env.LORD_R4_FIRST_COMPARISON_DIRECTORY;
+ if(firstComparisonDir!==undefined){
+  assert.ok(resumeDir!==undefined);
+  const readExact=(name,key)=>{
+   const expected=process.env[key];assert.match(expected||"",/^[a-f0-9]{64}$/);
+   const file=path.join(firstComparisonDir,name),stat=fs.lstatSync(file);assert.ok(stat.isFile()&&!stat.isSymbolicLink());
+   const bytes=fs.readFileSync(file);assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"),expected);return bytes.toString("utf8");
+  };
+  const failedInput=JSON.parse(readExact("measurement-input.json","LORD_R4_FIRST_COMPARISON_INPUT_SHA256"));
+  const failedSaved=JSON.parse(readExact("measurement-progress.json","LORD_R4_FIRST_COMPARISON_PROGRESS_SHA256"));
+  const failure=JSON.parse(readExact("stderr.txt","LORD_R4_FIRST_COMPARISON_FAILURE_SHA256"));
+  const failures=readExact("measurement-failures.jsonl","LORD_R4_FIRST_COMPARISON_CALLS_SHA256").trim().split("\n").map(JSON.parse);
+  assert.equal(readExact("exit","LORD_R4_FIRST_COMPARISON_EXIT_SHA256").trim(),"1");
+  assert.equal(fs.existsSync(path.join(firstComparisonDir,"measurement-calls.jsonl")),false);
+  progress=assertFirstComparisonResume({info,originalProgress:progress,failedInput,failedSaved,failure,failures});
+  Object.assign(info,{prior_first_comparison_head:failedInput.head,prior_first_comparison_progress_sha256:process.env.LORD_R4_FIRST_COMPARISON_PROGRESS_SHA256,prior_first_comparison_failure_sha256:process.env.LORD_R4_FIRST_COMPARISON_FAILURE_SHA256});
+ }
  fs.writeFileSync(path.join(out,"measurement-input.json"),JSON.stringify(info)+"\n",{flag:"wx",mode:0o600});
  let calls=0;const started=Date.now();
  const invoke=makeResearcherContinuationInvoke(async prompt=>{
@@ -190,7 +224,7 @@ async function main(){
    fs.appendFileSync(path.join(out,"measurement-failures.jsonl"),JSON.stringify({...binding,duration_ms:Date.now()-t,...safeMeasurementError(error)})+"\n",{mode:0o600});
    throw error;
   }
- },ids,{scopedSavedConsistency:resumeDir!==undefined});
+ },ids,{scopedSavedConsistency:firstComparisonDir!==undefined?"narrow_first":resumeDir!==undefined});
  let result;do{
   result=await invoke(prompt,{previousProgress:progress});progress=result.progress||progress;
   const dest=path.join(out,"measurement-progress.json"),temp=dest+".tmp";
@@ -219,4 +253,4 @@ function safeMeasurementError(e){
 }
 if(require.main===module)main().catch(e=>{process.stderr.write(JSON.stringify(safeMeasurementError(e))+"\n");process.exitCode=1;});
 
-module.exports={assertSavedPrefixRecovery,assertSectionResume,safeMeasurementError};
+module.exports={assertSavedPrefixRecovery,assertSectionResume,assertFirstComparisonResume,safeMeasurementError};
