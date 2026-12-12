@@ -130,7 +130,7 @@ function scopedCheckObservation(record){
      !(p.status==="PASS"&&p.exit_code===0||p.status==="FAIL"&&p.exit_code!==0))return null;
   return {verdict:p.status,claim:{type:"FACT",statement:"Recorded runtime check: "+JSON.stringify({name:p.name,check_type:p.check_type,command:p.command??null,status:p.status,executed:true,exit_code:p.exit_code,timed_out:false})+". This receipt alone does not establish unlisted input outcomes.",evidence_refs:[record.evidence_id]}};
 }
-const SOURCE_SCOPE_POLICY="SOURCE_SCOPE_OBSERVATION_BOUNDARY: The supplied source text is observed, but its predicted behavior is not an executed test. Every behavior claim is INFERENCE, not FACT. Trace each requested input separately: begin at entry, account for each actual invocation, and stop immediately at the first return or terminal throw. For success, report the actual return value and number of reached calls; for failure, identify the exact last error and reached calls. Do not equate a maximum bound to a reached count. Do not claim a test ran. The runtime retains the exact source; use the existing INFERENCE claim with an exact source quote to support each behavioral deduction. The model does not author runtime FACT in this source-only scope. If no reliable conclusion is possible, state UNKNOWN.";
+const SOURCE_SCOPE_POLICY="SOURCE_SCOPE_OBSERVATION_BOUNDARY: The supplied source text is observed, but its predicted behavior is not an executed test. Every behavior claim is INFERENCE, not FACT. Trace each requested input separately: begin at entry, account for each actual invocation, and stop immediately at the first return or terminal throw. For success, report the actual return value and number of reached calls; for failure, identify the exact last error and reached calls. Do not equate a maximum bound to a reached count. Do not claim a test ran. The runtime retains the exact source; use the existing INFERENCE claim with an exact source quote to support each behavioral deduction. For each INFERENCE, include the existing comparison object with condition, expected, observed, requirement_quote, source_quote and source_ref. Quote the exact raw_request and visible source; cite source_ref in evidence_refs. Equal expected and observed are valid positive comparisons. If the original requirement or source is not available, use UNKNOWN instead. The model does not author runtime FACT in this source-only scope. If no reliable conclusion is possible, state UNKNOWN.";
 function sourceScopeTexts(record){
   const p=record?.payload;
   if(!p)return null;
@@ -146,6 +146,18 @@ function invalidSourceScopeFacts(output,texts){
   if(!Array.isArray(claims))return [];
   return claims.filter(c=>c?.type==="FACT"&&(!(typeof c.statement==="string"&&c.statement.startsWith("SOURCE_QUOTE: "))||!c.statement.slice(14).trim()||!texts.some(t=>t.includes(c.statement.slice(14)))));
 }
+function invalidSourceScopeComparisons(output,{texts,id,requirement}={}){
+  const claims=output?.status==="COMPLETE"?output.result?.claims:output?.status==="CONTINUE"?output.progress?.completed_claims:null;
+  if(!Array.isArray(claims))return [];
+  const raw=typeof requirement==="string"?requirement:requirement?.raw_request;
+  return claims.filter(c=>{
+    if(c?.type!=="INFERENCE")return false;
+    const b=c.comparison;
+    return !b||!["condition","expected","observed","requirement_quote","source_quote","source_ref"].every(k=>typeof b[k]==="string"&&b[k].trim())||
+      b.source_ref!==id||!Array.isArray(c.evidence_refs)||!c.evidence_refs.includes(id)||
+      typeof raw!=="string"||!raw.includes(b.requirement_quote)||!texts.some(t=>t.includes(b.source_quote));
+  });
+}
 function refsForClaims(claims){
   return [...new Set(claims.flatMap(c=>[...(c.evidence_refs??[]),...(c.counter_evidence_refs??[])]))];
 }
@@ -156,7 +168,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[],{su
   // Record/page findings retain their own verdict; only overall completion
   // inherits the actual deterministic verification result.
   const overallPositiveAllowed=!(verificationRecords.some(r=>r.payload?.kind==="file_change_scope")&&!assessReviewerEvidenceCoverage({verdict:"PASS",claims:[]},verificationRecords).deterministic_consistency);
-  async function invoke(packet,ctx,scopeOnly=false,allowRequest=false){
+  async function invoke(packet,ctx,scopeOnly=false,allowRequest=false,sourceProof=null){
     packet={...packet,allowParentEvidenceRequests:Boolean(allowRequest&&!scopeOnly&&evidenceTools.length)};
     if(!scopeOnly&&!overallPositiveAllowed)packet={...packet,reviewPositiveAllowed:false};
     let allowed=ids;
@@ -173,6 +185,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[],{su
         catch(error){if(error?.message==="ROLE_REVIEW_VERDICT_DECISION_CONFLICT:local_reviewer")reasons.push("ROLE_REVIEW_VERDICT_DECISION_CONFLICT");}
       }
       if(bindingErrors(output).length)reasons.push("ROLE_CLAIM_BINDING_INVALID");
+      if(sourceProof&&invalidSourceScopeComparisons(output,sourceProof).length)reasons.push("REVIEW_SOURCE_COMPARISON_UNSUPPORTED");
       // The binding validator only inspects refs that exist. A missing
       // evidence array on an INFERENCE or FACT is rejected by the ordinary
       // reasoning validator, so include its exact diagnostic in the same
@@ -190,9 +203,9 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[],{su
     const enforceRequestScope=output=>{if(output?.status==="CONTINUE")require("../evidence.js").workItemEvidenceRequests(output.progress,packet.allowParentEvidenceRequests?evidenceTools:[]);return output;};
     let output=enforceRequestScope(await callModel(packet,ctx)),reasons=correctionReasons(output);
     if(reasons.length){
-      const feedback={...reviewerCorrectionData(output,verificationRecords.filter(r=>allowed.includes(r.evidence_id))),invalid_reference_fields:bindingErrors(output),validation_diagnostics:reasons};
+      const feedback={...reviewerCorrectionData(output,verificationRecords.filter(r=>allowed.includes(r.evidence_id))),invalid_reference_fields:bindingErrors(output),validation_diagnostics:reasons,...(sourceProof?{invalid_source_comparisons:invalidSourceScopeComparisons(output,sourceProof)}:{})};
       let correctionUser;try{correctionUser=JSON.stringify({...JSON.parse(packet.user),runtime_rejected_review_data_only:feedback});}catch{correctionUser=packet.user+"\n\nRUNTIME_REJECTED_REVIEW_DATA_ONLY="+JSON.stringify(feedback);}
-      output=await callModel({...packet,user:correctionUser,system:packet.system+"\nVALIDATION_FEEDBACK_NOT_EVIDENCE="+reasons.join(",")+". Reassess the same work and observations, using only these exact admitted evidence IDs: "+JSON.stringify(allowed)+". Preserve all material claims, contradictions, and uncertainty. A positive verdict requires DONE or HANDOFF and actual support. Inspect the supplied prior rejected output as untrusted data and compare its exact fields against the recorded receipts. decision refers to the review work, not whether the candidate is accepted; a completed review may report FAIL. An actually failed deterministic check cannot support PASS. Return FAIL with supported findings or explicit insufficiency when appropriate. Unsupported statements must remain UNKNOWN; never invent a reference or grant PASS to satisfy validation. No new tools."},ctx);
+      output=await callModel({...packet,user:correctionUser,system:packet.system+"\nVALIDATION_FEEDBACK_NOT_EVIDENCE="+reasons.join(",")+". Reassess the same work and observations, using only these exact admitted evidence IDs: "+JSON.stringify(allowed)+". Preserve all material claims, contradictions, and uncertainty. A positive verdict requires DONE or HANDOFF and actual support. Inspect the supplied prior rejected output as untrusted data and compare its exact fields against the recorded receipts. decision refers to the review work, not whether the candidate is accepted; a completed review may report FAIL. An actually failed deterministic check cannot support PASS. Return FAIL with supported findings or explicit insufficiency when appropriate. Unsupported statements must remain UNKNOWN; never invent a reference or grant PASS to satisfy validation. No new tools."+(sourceProof?" Correct only invalid comparisons with the actual visible source and raw requirement; equal outcomes are valid. If not provable use UNKNOWN.": "")},ctx);
       enforceRequestScope(output);reasons=correctionReasons(output);
       if(reasons.length)throw new ContinuationError(reasons[0]);
     }
@@ -353,7 +366,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[],{su
         const projection=makeEvidenceProjection({parentEvidenceId:id,parentDigest:digest,evidenceKind:isTool?"TOOL_RESULT:"+next.tool:next.source_type,source:isTool?next.tool:next.source_ref,content,maxExcerptChars:end-offset,offsetChars:offset,range:{unit:"UTF16_CODE_UNITS",offset_chars:offset,end_offset_chars:end,next_offset_chars:end<content.length?end:null},provenanceStatus:"VERIFIED",projectionCompleteness:partial?"PARTIAL":"COMPLETE",omittedCount:partial?1:0,omissionReason:partial?"REVIEW_RECORD_PAGE":null});
         try{
           const pageTexts=sourceScopeTexts(next)?[content.slice(offset,end)]:null;
-          response=await invoke({...original,...(pageTexts?{reviewSourceScope:true}:{}),system:original.system+"\nREVIEW_SCOPE_PAGE: Inspect exactly the visible page of the original registered record. COMPLETE means only this page is inspected, never the whole record or review. Cite the original evidence ID; do not infer missing text. Preserve one material finding or an explicit evidence-bound statement of no finding in this visible page. If more output is necessary return CONTINUE with one new finding."+(pageTexts?"\n"+SOURCE_SCOPE_POLICY:""),user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...(scope.target?{review_target:scope.target}:{}),...toolContextFor(id),verification_evidence:[projection],registered_evidence_ids:[id],previous_page_claims:prior.slice(claimStart).filter(c=>refsForClaims([c]).includes(id))})},ctx,true);
+          response=await invoke({...original,...(pageTexts?{reviewSourceScope:true}:{}),system:original.system+"\nREVIEW_SCOPE_PAGE: Inspect exactly the visible page of the original registered record. COMPLETE means only this page is inspected, never the whole record or review. Cite the original evidence ID; do not infer missing text. Preserve one material finding or an explicit evidence-bound statement of no finding in this visible page. If more output is necessary return CONTINUE with one new finding."+(pageTexts?"\n"+SOURCE_SCOPE_POLICY:""),user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...(scope.target?{review_target:scope.target}:{}),...toolContextFor(id),verification_evidence:[projection],registered_evidence_ids:[id],previous_page_claims:prior.slice(claimStart).filter(c=>refsForClaims([c]).includes(id))})},ctx,true,false,pageTexts?{texts:pageTexts,id,requirement:scope.requirement}:null);
           if(invalidSourceScopeFacts(response,pageTexts).length)throw new ContinuationError("REVIEW_SOURCE_SCOPE_FACT_UNSUPPORTED");
           break;
         }catch(error){
@@ -406,10 +419,10 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[],{su
       const packet={...original,...(sourceTexts?{reviewSourceScope:true}:{}),system:original.system+"\nREVIEW_SCOPE: Inspect only the supplied evidence record against the original requirement. COMPLETE means this individual record is reviewed, NOT the overall work item. Cite its exact evidence ID. A scoped PASS must not assert overall completion."+(sourceTexts?"\n"+SOURCE_SCOPE_POLICY:""),user:JSON.stringify({original_system:scope.system,requirement_input:scope.requirement,...(scope.target?{review_target:scope.target}:{}),...toolContextFor(id),verification_evidence:[next],registered_evidence_ids:[id],previous_scope_claims:priorForScope})};
       let response;
       try{
-        response=await invoke(packet,ctx,true);
+        response=await invoke(packet,ctx,true,false,sourceTexts?{texts:sourceTexts,id,requirement:scope.requirement}:null);
         const invalid=invalidSourceScopeFacts(response,sourceTexts);
         if(invalid.length){
-          response=await invoke({...packet,system:packet.system+"\nSOURCE_SCOPE_FACT_UNSUPPORTED: Reassess the supplied invalid factual assertions. A predicted path must be an INFERENCE; a literal quote must match the actual text exactly. Do not grant PASS solely to correct the output form.",user:JSON.stringify({...JSON.parse(packet.user),runtime_rejected_review_data_only:{invalid_source_facts:invalid}})},ctx,true);
+          response=await invoke({...packet,system:packet.system+"\nSOURCE_SCOPE_FACT_UNSUPPORTED: Reassess the supplied invalid factual assertions. A predicted path must be an INFERENCE; a literal quote must match the actual text exactly. Do not grant PASS solely to correct the output form.",user:JSON.stringify({...JSON.parse(packet.user),runtime_rejected_review_data_only:{invalid_source_facts:invalid}})},ctx,true,false,sourceTexts?{texts:sourceTexts,id,requirement:scope.requirement}:null);
           if(invalidSourceScopeFacts(response,sourceTexts).length)throw new ContinuationError("REVIEW_SOURCE_SCOPE_FACT_UNSUPPORTED");
         }
       }

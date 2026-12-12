@@ -218,7 +218,7 @@ function parentEvidenceRequestSchema(tools){return {type:"array",minItems:1,maxI
 function selectWorkItemResponseFormat(options){
  if(options.researchSourceTarget!==undefined)return researcherSourceWorkItemResponseFormat(options.researchSourceTarget,options.researchQuoteLineIndices,options.researchRequirementItemIds);
  if(options.scoutWorkItem===true)return scoutWorkItemResponseFormat(options.scoutPageFinal===true,options.scoutRepairScope);
- if(options.reviewEvidenceIds!==undefined){const format=reviewerWorkItemResponseFormat(options.reviewEvidenceIds,options.reviewPositiveAllowed!==false,options.reviewNegativeAllowed!==false,(options.reviewSourceScope===true||options.reviewSynthesis===true));if(options.workItemEvidenceTools!==undefined)format.schema.oneOf[0].properties.progress.properties.missing_evidence_requests=parentEvidenceRequestSchema(options.workItemEvidenceTools);return format;}
+ if(options.reviewEvidenceIds!==undefined){const format=reviewerWorkItemResponseFormat(options.reviewEvidenceIds,options.reviewPositiveAllowed!==false,options.reviewNegativeAllowed!==false,options.reviewSourceScope===true,options.reviewSynthesis===true);if(options.workItemEvidenceTools!==undefined)format.schema.oneOf[0].properties.progress.properties.missing_evidence_requests=parentEvidenceRequestSchema(options.workItemEvidenceTools);return format;}
  if(workItemEnvelopeRequiresRequirementCoverage(options))return researcherRecoveryWorkItemResponseFormat(options.researchRequirementItemIds);
  if(options.workItemEvidenceTools!==undefined)return workItemResponseFormat({progress:{type:"object",properties:{missing_evidence_requests:parentEvidenceRequestSchema(options.workItemEvidenceTools)},additionalProperties:true}});
  return workItemResponseFormat();
@@ -256,23 +256,23 @@ function personalReviewerResponseFormat(finalOnly=false,positiveAllowed=true,evi
 // Match the existing claim contract at generation time for the continued
 // Reviewer. Inference is not execution evidence, and an unknown remains legal.
 // Never invent an evidence ID, auto-fill a citation, or qualify a verdict here.
-function reviewerWorkItemClaimItem(evidenceIds,sourceScope=false){
+function reviewerWorkItemClaimItem(evidenceIds,sourceScope=false,synthesis=false){
  const refs=evidenceIds===null?{type:"array",items:boundedString(64)}:evidenceIds.length?{type:"array",items:{type:"string",enum:[...new Set(evidenceIds)]}}:{type:"array",items:boundedString(64),maxItems:0};
  const cmpField=boundedString(WORK_ITEM_RESPONSE_BOUNDS.reviewer_comparison_field);
- const comparison={type:"object",properties:{condition:cmpField,expected:cmpField,observed:cmpField,requirement_quote:cmpField,source_quote:cmpField,source_ref:cmpField},required:["condition","expected","observed","requirement_quote","source_quote","source_ref"],additionalProperties:false};
+ const comparison={type:"object",properties:{condition:cmpField,expected:cmpField,observed:cmpField,requirement_quote:cmpField,source_quote:cmpField,source_ref:sourceScope&&evidenceIds?.length?{type:"string",enum:[...new Set(evidenceIds)]}:cmpField},required:["condition","expected","observed","requirement_quote","source_quote","source_ref"],additionalProperties:false};
  const base={type:"object",properties:{type:{type:"string",enum:sourceScope?["INFERENCE","HYPOTHESIS","UNKNOWN","REJECTED"]:["FACT","INFERENCE","HYPOTHESIS","UNKNOWN","REJECTED"]},statement:boundedString(WORK_ITEM_RESPONSE_BOUNDS.reviewer_statement),evidence_refs:refs,counter_evidence_refs:refs,falsification_condition:boundedString(WORK_ITEM_RESPONSE_BOUNDS.reviewer_falsification),comparison},required:["type","statement"],additionalProperties:true};
  const refMin=(field)=>evidenceIds?.length?{...refs,minItems:1}:refs;
  return {anyOf:[
-   ...(evidenceIds==null||evidenceIds.length?[{...base,properties:{...base.properties,type:{type:"string",enum:sourceScope?["INFERENCE"]:["FACT","INFERENCE"]},evidence_refs:refMin("evidence_refs")},required:[...base.required,"evidence_refs"]},{...base,properties:{...base.properties,type:{type:"string",enum:["REJECTED"]},counter_evidence_refs:refMin("counter_evidence_refs")},required:[...base.required,"counter_evidence_refs"]}]:[]),
+   ...(evidenceIds==null||evidenceIds.length?[{...base,properties:{...base.properties,type:{type:"string",enum:sourceScope||synthesis?["INFERENCE"]:["FACT","INFERENCE"]},evidence_refs:refMin("evidence_refs")},required:[...base.required,"evidence_refs",...(sourceScope?["comparison"]:[])]},{...base,properties:{...base.properties,type:{type:"string",enum:["REJECTED"]},counter_evidence_refs:refMin("counter_evidence_refs")},required:[...base.required,"counter_evidence_refs"]}]:[]),
    {...base,properties:{...base.properties,type:{type:"string",enum:["HYPOTHESIS"]},falsification_condition:{type:"string",minLength:1,maxLength:WORK_ITEM_RESPONSE_BOUNDS.reviewer_falsification}},required:[...base.required,"falsification_condition"]},
    {...base,properties:{...base.properties,type:{type:"string",enum:["UNKNOWN"]}}}
  ]};
 }
-function reviewerWorkItemResponseFormat(evidenceIds,positiveAllowed=true,negativeAllowed=true,sourceScope=false){
- const variants=reviewerResultVariants(positiveAllowed,evidenceIds,true,negativeAllowed,sourceScope);
+function reviewerWorkItemResponseFormat(evidenceIds,positiveAllowed=true,negativeAllowed=true,sourceScope=false,synthesis=false){
+ const variants=reviewerResultVariants(positiveAllowed,evidenceIds,true,negativeAllowed,sourceScope||synthesis);
  const refs=variants[0].properties.claims.items.properties.evidence_refs;
- const stepClaims={type:"array",maxItems:WORK_ITEM_RESPONSE_BOUNDS.reviewer_claims_per_step,items:reviewerWorkItemClaimItem(evidenceIds,sourceScope)};
- const finalClaims={type:"array",maxItems:WORK_ITEM_RESPONSE_BOUNDS.reviewer_claims_complete,items:reviewerWorkItemClaimItem(evidenceIds,sourceScope)};
+ const stepClaims={type:"array",maxItems:WORK_ITEM_RESPONSE_BOUNDS.reviewer_claims_per_step,items:reviewerWorkItemClaimItem(evidenceIds,sourceScope,synthesis)};
+ const finalClaims={type:"array",maxItems:WORK_ITEM_RESPONSE_BOUNDS.reviewer_claims_complete,items:reviewerWorkItemClaimItem(evidenceIds,sourceScope,synthesis)};
  const results=variants.map(v=>({...v,properties:{...v.properties,claims:finalClaims}}));
  return workItemResponseFormat({result:{anyOf:results},progress:{type:"object",properties:{completed_claims:stepClaims,evidence_refs:refs,remaining_work:boundedString(WORK_ITEM_RESPONSE_BOUNDS.remaining_work)},required:["completed_claims","evidence_refs","remaining_work"],additionalProperties:true}});
 }

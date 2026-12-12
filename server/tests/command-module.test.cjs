@@ -383,13 +383,15 @@ test("section-scoped revision preserves unassigned sections, authentic refs and 
    calls.push(p);const scope=p.planningRevisionSections,u=JSON.parse(p.user);
    assert.deepEqual(Object.keys(u.planning_revision_data_only.prior_deliverable.candidate.sections),scope);
    assert.equal(u.task.instruction,packet.instruction);
+   assert.deepEqual(u.planning_revision_control.assigned_sections,scope);
+   assert.match(u.planning_revision_control.correction_policy,/PLANNING_REVISION/);
    assert.equal(u.task.evidence.length,1);
    assert.deepEqual(planningDeliverableResponseFormat(capability,scope).schema.properties.sections.required,scope);
    return {content:JSON.stringify({disposition:"PLAN",capability,sections:Object.fromEntries(scope.map(k=>[k,"Corrected "+k])),evidence_refs:[u.task.evidence[0].evidence_id],unknowns:[]})};
   }};
   const cmd=createCommandModule({aiCore:ai}),args={packet,mode:"QWEN_ONLY",planningDeliverable:true,planningRevision:feedback,deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024}};
   const out=await cmd.evaluate(args);
-  assert.equal(calls.length,2);assert.equal(out.state,"CANDIDATE_ONLY");assert.equal(out.quality_status,"NOT_VERIFIED");
+  assert.equal(calls.length,2);assert.equal(calls[0].system,calls[1].system);assert.equal(out.state,"CANDIDATE_ONLY");assert.equal(out.quality_status,"NOT_VERIFIED");
   assert.deepEqual(out.selected_candidate.sections,Object.fromEntries(fields.map((k,i)=>[k,(i<3?"Corrected ":"Prior ")+k])));
   assert.deepEqual(out.selected_candidate.evidence_refs,["other","source_a","source_b"]);
   assert.deepEqual(out.calls.map(c=>c.revision_sections),[[a,b],[c]]);

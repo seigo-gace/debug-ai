@@ -473,7 +473,7 @@ test("R7 scoped receipts retain observed facts without inventing case outcomes a
   if(calls===1)return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[incorrect]}};
   assert.match(packet.system,/SOURCE_SCOPE_FACT_UNSUPPORTED/);
   assert.deepEqual(data.runtime_rejected_review_data_only.invalid_source_facts,[incorrect]);
-  return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"One invocation occurs before return.",evidence_refs:[ids[1]]}]}};
+  return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"One invocation occurs before return.",evidence_refs:[ids[1]],comparison:{condition:"successful callback",expected:"first result",observed:"first result",requirement_quote:"Return the first successful result.",source_quote:"return fn();",source_ref:ids[1]}}]}};
  },ids,records);
  const check=await run(prompt,{previousProgress:{}});
  assert.equal(calls,0);assert.equal(check.status,"CONTINUE");assert.equal(check.progress.completed_claims.length,1);
@@ -529,7 +529,7 @@ test("R7 reuses actual check and derived gate records without extra model narrat
  const records=registerEvidenceList("LOCAL_RUNTIME",[check,{kind:"observed_candidate_source",value:{files:[{path:"a.js",source:"function f(fn){return fn();}"}]}},{kind:"invariants",value:inv},{kind:"gates",value:deterministicGateChecks([check],inv)}]);
  const ids=records.map(r=>r.evidence_id),views=records.map(({integrity,...r})=>r),task={original_system:"Review",original_user:{requirement_input:{raw_request:"Review f"},verification_evidence:{registered_evidence_refs:ids}},completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"Continue"};
  const prompt={system:"Review",user:JSON.stringify({task,registered_evidence:views,registered_evidence_ids:ids})};let calls=0;
- const run=makeReviewerContinuationInvoke(async packet=>{calls++;const data=JSON.parse(packet.user);if(calls===1){assert.deepEqual(data.registered_evidence_ids,[ids[1]]);return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"f returns its invocation.",evidence_refs:[ids[1]]}]}};}assert.ok(data.committed_claims.some(c=>c.evidence_refs.includes(ids[3])));return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[]}};},ids,records);
+ const run=makeReviewerContinuationInvoke(async packet=>{calls++;const data=JSON.parse(packet.user);if(calls===1){assert.deepEqual(data.registered_evidence_ids,[ids[1]]);return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"f returns its invocation.",evidence_refs:[ids[1]],comparison:{condition:"callback succeeds",expected:"callback result",observed:"callback result",requirement_quote:"Review f",source_quote:"return fn();",source_ref:ids[1]}}]}};}assert.ok(data.committed_claims.some(c=>c.evidence_refs.includes(ids[3])));return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[]}};},ids,records);
  let out=await run(prompt,{previousProgress:{}});assert.equal(calls,0);assert.equal(out.progress.completed_claims.length,3);assert.ok(out.progress.completed_claims.every(c=>c.type==="FACT"));assert.match(out.progress.completed_claims.find(c=>c.evidence_refs.includes(ids[3])).statement,/not additional executed input cases/);out=await run(prompt,{previousProgress:out.progress});assert.equal(calls,1);out=await run(prompt,{previousProgress:out.progress});assert.equal(out.status,"COMPLETE");assert.equal(calls,2);assert.equal(out.result.claims.length,4);
 });
 
@@ -539,8 +539,8 @@ test("graph candidate operations are admitted as source scope without treating p
  const {registerEvidenceList}=require("../control/evidence-registry.js");
  const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"isolated_candidate_change",value:{operations:[{type:"create",path:"a.js",content:"module.exports=()=>1;"}]}},{kind:"deterministic_sandbox_check",name:"sandbox:test",check_type:"UNIT",configured:true,executed:true,timed_out:false,exit_code:0,status:"PASS"}]);
  const ids=records.map(r=>r.evidence_id),views=records.map(({integrity,...r})=>r);
- const user=JSON.stringify({task:{original_system:"Review",original_user:JSON.stringify({verification_evidence:views}),continuation_instruction:"Continue",completed_tool_observations:[],registered_tool_evidence:[]},registered_evidence:views,registered_evidence_ids:ids});
- let calls=0;const invoke=makeReviewerContinuationInvoke(async p=>{calls++;assert.equal(p.reviewSourceScope,true);assert.match(p.system,/SOURCE_SCOPE_OBSERVATION_BOUNDARY/);return {status:"COMPLETE",result:{verdict:"UNKNOWN",decision:"DONE",claims:[{type:"INFERENCE",statement:"The declared function returns 1",evidence_refs:[ids[0]]}]}};},ids,records);
+ const user=JSON.stringify({task:{original_system:"Review",original_user:JSON.stringify({requirement_input:{raw_request:"Return 1"},verification_evidence:views}),continuation_instruction:"Continue",completed_tool_observations:[],registered_tool_evidence:[]},registered_evidence:views,registered_evidence_ids:ids});
+ let calls=0;const invoke=makeReviewerContinuationInvoke(async p=>{calls++;assert.equal(p.reviewSourceScope,true);assert.match(p.system,/SOURCE_SCOPE_OBSERVATION_BOUNDARY/);return {status:"COMPLETE",result:{verdict:"UNKNOWN",decision:"DONE",claims:[{type:"INFERENCE",statement:"The declared function returns 1",evidence_refs:[ids[0]],comparison:{condition:"invoke function",expected:"1",observed:"1",requirement_quote:"Return 1",source_quote:"module.exports=()=>1;",source_ref:ids[0]}}]}};},ids,records);
  const first=await invoke({system:"Review",user},{previousProgress:{}});assert.equal(first.status,"CONTINUE");assert.equal(first.progress.completed_claims[0].type,"INFERENCE");
  const out=await invoke({system:"Review",user},{previousProgress:first.progress});assert.equal(out.status,"CONTINUE");assert.ok(out.progress.completed_claims.some(c=>c.type==="FACT"&&c.evidence_refs.includes(ids[1])));assert.equal(calls,1);
 });
@@ -619,11 +619,11 @@ test("R7 direct API review target stays bound through existing scoped source and
   const target=candidate?{kind:"ISOLATED_CANDIDATE",candidate_id:"patch_"+"a".repeat(24),candidate_hash:"b".repeat(64)}:{kind:"BASELINE_SOURCE"};
   const source=candidate?{kind:"isolated_candidate_change",value:{candidate_id:target.candidate_id,candidate_hash:target.candidate_hash,operations:[{type:"create",path:"a.js",content:"module.exports=()=>1;"}]}}:{kind:"initial_source",value:{path:"a.js",content:"module.exports=()=>1;"}};
   const records=registerEvidenceList("LOCAL_RUNTIME",[check,source]),ids=records.map(r=>r.evidence_id),views=records.map(({integrity,...r})=>r);
-  const task={original_system:"Review the actual target",original_user:{review_target:target,verification_evidence:{registered_evidence_refs:ids}},completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"Continue"};
+  const task={original_system:"Review the actual target",original_user:{requirement_input:{raw_request:"Return 1"},review_target:target,verification_evidence:{registered_evidence_refs:ids}},completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"Continue"};
   const prompt={system:"Review",user:JSON.stringify({task,registered_evidence:views,registered_evidence_ids:ids})};
   let calls=0;const run=makeReviewerContinuationInvoke(async p=>{
    calls++;const input=JSON.parse(p.user);assert.deepEqual(input.review_target,target);
-   if(calls===1){assert.equal(p.reviewSourceScope,true);assert.deepEqual(input.registered_evidence_ids,[ids[1]]);return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"The function returns 1.",evidence_refs:[ids[1]]}]}};}
+   if(calls===1){assert.equal(p.reviewSourceScope,true);assert.deepEqual(input.registered_evidence_ids,[ids[1]]);return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"The function returns 1.",evidence_refs:[ids[1]],comparison:{condition:"invoke function",expected:"1",observed:"1",requirement_quote:"Return 1",source_quote:"module.exports=()=>1;",source_ref:ids[1]}}]}};}
    assert.ok(input.committed_claims.some(c=>c.evidence_refs.includes(ids[0])));
    return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[]}};
   },ids,records);
@@ -670,3 +670,30 @@ test("reordered progress object keys do not masquerade as semantic work",async()
 });
 
 test("reviewer missing evidence requests are continued without inventing a new claim",async()=>{const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");const id="EVI_"+"a".repeat(24),request={tool:"evidence.read",arguments:{evidence_id:id},reason:"Need original observation"};const packet={system:"Review assigned requirement",user:JSON.stringify({registered_evidence_ids:[id]})};const out=await makeReviewerContinuationInvoke(async p=>{assert.equal(p.allowParentEvidenceRequests,true);return {status:"CONTINUE",progress:{completed_claims:[],evidence_refs:[],remaining_work:"Inspect the missing record",missing_evidence_requests:[request]}};},[id],[],{evidenceTools:["evidence.read"]})(packet,{previousProgress:{}});assert.deepEqual(out.progress.missing_evidence_requests,[request]);assert.deepEqual(out.progress.completed_claims,[]);await assert.rejects(makeReviewerContinuationInvoke(async()=>({status:"CONTINUE",progress:{completed_claims:[],evidence_refs:[],remaining_work:"request",missing_evidence_requests:[{...request,tool:"file.write"}]}}),[id],[],{evidenceTools:["evidence.read"]})(packet,{previousProgress:{}}),/WORK_ITEM_EVIDENCE_REQUEST_INVALID/);});
+
+test("source scope repairs missing and forged comparisons without imposing comparison on synthesis",async()=>{
+ const {makeReviewerContinuationInvoke}=require("../control/role-work-item/adapters/local-reviewer-work-item-adapter.js");
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const {reviewerWorkItemResponseFormat}=require("../adapters/command-model-gate.js");
+ const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"observed_candidate_source",value:{files:[{path:"a.js",source:"module.exports=()=>1;"}]}},{kind:"deterministic_sandbox_check",name:"unit",check_type:"UNIT",configured:true,executed:true,timed_out:false,status:"PASS",exit_code:0}]);
+ const ids=records.map(r=>r.evidence_id),views=records.map(({integrity,...r})=>r);
+ const task={original_system:"Review",original_user:{requirement_input:{raw_request:"Return 1"},verification_evidence:{registered_evidence_refs:ids}},completed_tool_observations:[],registered_tool_evidence:[],continuation_instruction:"Continue"};
+ const prompt={system:"Review",user:JSON.stringify({task,registered_evidence:views,registered_evidence_ids:ids})};
+ for(const invalid of [undefined,{condition:"invoke",expected:"1",observed:"1",requirement_quote:"invented",source_quote:"module.exports=()=>1;",source_ref:ids[0]},{condition:"invoke",expected:"1",observed:"1",requirement_quote:"Return 1",source_quote:"invented",source_ref:ids[0]}]){
+  let calls=0;
+  const comparison={condition:"invoke",expected:"1",observed:"1",requirement_quote:"Return 1",source_quote:"module.exports=()=>1;",source_ref:ids[0]};
+  const invoke=makeReviewerContinuationInvoke(async p=>{
+    calls++;
+    if(p.reviewSynthesis)return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[]}};
+    if(calls===2)assert.match(p.system,/REVIEW_SOURCE_COMPARISON_UNSUPPORTED/);
+    return {status:"COMPLETE",result:{verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"Return 1",evidence_refs:[ids[0]],comparison:calls===1?invalid:comparison}]}};
+  },ids,records);
+  let out=await invoke(prompt,{previousProgress:{}});
+  assert.equal(calls,2);assert.equal(out.progress.completed_claims[0].comparison.observed,"1");
+  out=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(out.progress))});
+  out=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(out.progress))});
+  assert.equal(out.status,"COMPLETE");assert.equal(calls,3);
+ }
+ const items=(source,synthesis)=>reviewerWorkItemResponseFormat(ids,true,true,source,synthesis).schema.oneOf[0].properties.progress.properties.completed_claims.items.anyOf[0];
+ assert.ok(items(true,false).required.includes("comparison"));assert.ok(!items(false,true).required.includes("comparison"));
+});
