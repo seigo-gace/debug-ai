@@ -190,7 +190,7 @@ async function main(){
    fs.appendFileSync(path.join(out,"measurement-failures.jsonl"),JSON.stringify({...binding,duration_ms:Date.now()-t,...safeMeasurementError(error)})+"\n",{mode:0o600});
    throw error;
   }
- },ids);
+ },ids,{scopedSavedConsistency:resumeDir!==undefined});
  let result;do{
   result=await invoke(prompt,{previousProgress:progress});progress=result.progress||progress;
   const dest=path.join(out,"measurement-progress.json"),temp=dest+".tmp";

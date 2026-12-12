@@ -296,7 +296,7 @@ function sectionBinding(scope,state,ledger,ids,origin,base,unresolved){
   return hash({scope:scope.binding,origin,base,unresolved,material:sectionMaterial(state,ledger,ids),
     requirements:ledger.items,sources:scope.primarySources.map(enrichPrimarySourceIdentity)});
 }
-function makeResearcherContinuationInvoke(callModel,ids){
+function makeResearcherContinuationInvoke(callModel,ids,{scopedSavedConsistency=false}={}){
   return async(prompt,ctx)=>{
     const scope=recoveryScope(prompt,ids);if(!scope)return callModel(prompt,ctx);
     const state=ctx.previousProgress?.research_recovery??{binding:scope.binding,cursor:0,offset:0,page_chars:INITIAL_PAGE,findings:[],pending:[]};
@@ -797,6 +797,10 @@ function makeResearcherContinuationInvoke(callModel,ids){
       let decision,coverage,resolutions=[];
       const comparison=assembly.consistency;
       if(comparison===undefined){
+        // A qualification caller may select the existing bounded comparison
+        // before dispatch. Preserve every authenticated section and comparison
+        // obligation; do not retry a known oversized whole-task packet.
+        if(scopedSavedConsistency&&assembly.origin==="saved_assessment")return progress({...state,section_assembly:{...assembly,consistency:{binding:compareBinding,completed:[],pending:[],initial:null}}},"Compare one original requirement at a time");
         let response;
         try{response=await invoke(comparisonData,consistencyPolicy+resolutionPolicy,undefined,scope.requirement,{ledgerCall:true,synthesis:true,splitOnOversize:true});}
         catch(e){

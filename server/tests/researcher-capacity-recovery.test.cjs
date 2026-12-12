@@ -939,3 +939,30 @@ test("R4 measurement resumes the authenticated all-section cross-item stop, but 
   const bad=structuredClone(input);change(bad);assert.throws(()=>assertSectionResume(bad));
  }
 });
+
+
+test("authenticated saved consistency starts in existing bounded comparison without whole-task dispatch",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture();
+ const {beginResearcherSourceCoverageRepair,beginResearcherSectionAssessment}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ const saved=beginResearcherSourceCoverageRepair(prompt,ids,supported("guide",[a.evidence_id],[c.evidence_id]));
+ const initial=beginResearcherSectionAssessment(prompt,ids,supported("prior",[a.evidence_id,b.evidence_id],[c.evidence_id]),saved);
+ const rows=[{item_id:"req-0",disposition:"supported",evidence_refs:[a.evidence_id],reason:"Use supported"},{item_id:"req-1",disposition:"supported",evidence_refs:[b.evidence_id],reason:"License supported"},{item_id:"req-2",disposition:"directive",evidence_refs:[],reason:"Citation directive"}];
+ let sectionCalls=0,whole=0;const scoped=[];
+ const fn=async p=>{
+  const x=JSON.parse(p.user);
+  if(x.section_requirement){const n=sectionCalls++;return {status:"COMPLETE",result:{...(n===2?result("Citation rule"):supported("Actual finding "+n,rows[n].evidence_refs)),requirement_item_coverage:[rows[n]]}};}
+  if(!x.consistency_scope){whole++;assert.fail("whole-task consistency must not be dispatched");}
+  const n=Number(x.consistency_scope.item_id.slice(4));assert.deepEqual(p.researchRequirementItemIds,[rows[n].item_id]);
+  assert.ok(x.section_comparison_material.length<=2);
+  assert.equal(x.consistency_scope.group_count,2);
+  assert.ok(x.section_decisions.length<=2);
+  assert.ok(x.section_decisions.some(s=>s.item_id===rows[n].item_id));
+  scoped.push(n);
+  return {status:"COMPLETE",result:{...supported("Comparison "+n,n===2?[]:rows[n].evidence_refs,n===0?[c.evidence_id]:[]),requirement_item_coverage:[rows[n]]}};
+ };
+ const invoke=baseResearcherContinuationInvoke(fn,ids,{scopedSavedConsistency:true});
+ let next={status:"CONTINUE",progress:initial},steps=0;
+ while(next.status==="CONTINUE"){assert.ok(steps++<16);next=await invoke(prompt,{previousProgress:JSON.parse(JSON.stringify(next.progress))});}
+ assert.equal(next.status,"COMPLETE");assert.equal(next.result.research_status,"SUPPORTED");assert.equal(whole,0);assert.equal(sectionCalls,3);assert.deepEqual(scoped,[0,0,1,1,2,2]);
+ assert.ok(next.result.answer.includes("Actual finding 0"));assert.ok(next.result.answer.includes("Comparison 2"));
+});
