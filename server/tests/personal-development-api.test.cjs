@@ -319,3 +319,12 @@ test("new direct catalog binds decoded original requirements, rejects self-refer
  const missing={...direct,request_id:"22222222-2222-4222-8222-222222222222",request:JSON.stringify({task:"Multiple independent requirements",paths:["src/index.cjs"]})};
  await api.start(missing);await new Promise(r=>setImmediate(r));assert.equal((await api.lookup(missing)).error_code,"PERSONAL_DIRECT_ACCEPTANCE_CATALOG_REQUIRED");assert.equal(starts,1);
 });
+
+
+test("catalog-less new direct request uses only existing semantic selection catalog, not its role or scope",async()=>{
+ const {api,workflow}=fixture();const task="Export a callable value; preserve caller";const request=JSON.stringify({task,paths:["src/index.cjs"]}),direct={...input,role:"patch_engineer",request};let starts=0,extract=0;
+ const reqs=[{acceptance_id:"value",requirement:"Export a callable value",verification:"callable export"},{acceptance_id:"caller",requirement:"preserve caller",verification:"existing caller"}];
+ workflow.evaluateCommandModule=async({packet})=>{extract++;assert.equal(packet.instruction,task);return {selected_candidate:{disposition:"PLAN",expected_decision:task,action_plan:["Read caller"],model_selection:{roles:["code_scout"],policy:"selection",work_graph:[{task_id:"source",kind:"research",role:"code_scout",paths:["unrelated.cjs"],depends_on:[],deliverable:"Inspect source",verification:"Evidence",acceptance_ids:["value","caller"]}],acceptance_catalog:reqs},tool_selection:"read only",correction:"no apply",verification:"compare",completion_criteria:task,evidence_refs:[],unknowns:[]}};};
+ workflow.startAnalysis=async(args,internal)=>{starts++;assert.equal(args.rawRequest,request);const p=internal.commandPlan.candidate;assert.deepEqual(p.model_selection.roles,["patch_engineer","local_reviewer"]);assert.deepEqual(p.model_selection.work_graph[0].paths,["src/index.cjs"]);assert.deepEqual(p.model_selection.acceptance_catalog,reqs);return {state:"RUNNING",run_id:"catalog_run"};};
+ await api.start(direct);await new Promise(r=>setImmediate(r));assert.equal(extract,1);assert.equal(starts,1);
+});
