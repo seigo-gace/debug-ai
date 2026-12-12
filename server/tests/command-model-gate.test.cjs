@@ -621,3 +621,17 @@ test("R4 failure receipt exposes only allowlisted bounds, never model text",()=>
  assert.doesNotMatch(JSON.stringify(result),/SECRET|PRIVATE/);
  assert.equal(safeMeasurementError({...error,meta:{...error.meta,field:"secret token"}}).field,undefined);
 });
+
+test("Scout focused proof grammar constrains the actual open field and preserves blocked",()=>{
+ const {scoutWorkItemResponseFormat}=require("../adapters/command-model-gate.js");
+ for(const scope of ["call_path","quote"]){
+  const variants=scoutWorkItemResponseFormat(true,scope).schema.oneOf;
+  assert.deepEqual(variants.map(x=>x.properties.status.enum[0]),["COMPLETE","BLOCKED"]);
+  const result=variants[0].properties.result;
+  for(const key of ["relevant_files","excluded_files","unknowns",scope==="quote"?"call_path":"claims"])assert.equal(result.properties[key].maxItems,0);
+  assert.equal(result.properties[scope==="quote"?"claims":"call_path"].minItems,1);
+  assert.deepEqual(result.properties.contract_mismatch,{type:"null"});assert.ok(result.required.includes("claims"));
+ }
+ assert.throws(()=>scoutWorkItemResponseFormat(false,"call_path"),/SCOUT_REPAIR_SCOPE_INVALID/);
+ assert.throws(()=>scoutWorkItemResponseFormat(true,"other"),/SCOUT_REPAIR_SCOPE_INVALID/);
+});

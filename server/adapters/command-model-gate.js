@@ -217,7 +217,7 @@ function researcherSourceWorkItemResponseFormat(target,quoteLineIndices,requirem
 function parentEvidenceRequestSchema(tools){return {type:"array",minItems:1,maxItems:3,items:{type:"object",properties:{tool:{type:"string",enum:tools},arguments:{type:"object",additionalProperties:true},reason:{type:"string",minLength:1,maxLength:300}},required:["tool","arguments","reason"],additionalProperties:false}};}
 function selectWorkItemResponseFormat(options){
  if(options.researchSourceTarget!==undefined)return researcherSourceWorkItemResponseFormat(options.researchSourceTarget,options.researchQuoteLineIndices,options.researchRequirementItemIds);
- if(options.scoutWorkItem===true)return scoutWorkItemResponseFormat(options.scoutPageFinal===true);
+ if(options.scoutWorkItem===true)return scoutWorkItemResponseFormat(options.scoutPageFinal===true,options.scoutRepairScope);
  if(options.reviewEvidenceIds!==undefined){const format=reviewerWorkItemResponseFormat(options.reviewEvidenceIds,options.reviewPositiveAllowed!==false,options.reviewNegativeAllowed!==false,(options.reviewSourceScope===true||options.reviewSynthesis===true));if(options.workItemEvidenceTools!==undefined)format.schema.oneOf[0].properties.progress.properties.missing_evidence_requests=parentEvidenceRequestSchema(options.workItemEvidenceTools);return format;}
  if(workItemEnvelopeRequiresRequirementCoverage(options))return researcherRecoveryWorkItemResponseFormat(options.researchRequirementItemIds);
  if(options.workItemEvidenceTools!==undefined)return workItemResponseFormat({progress:{type:"object",properties:{missing_evidence_requests:parentEvidenceRequestSchema(options.workItemEvidenceTools)},additionalProperties:true}});
@@ -282,8 +282,17 @@ function personalFinalCodeScoutResponseFormat({workItemBounds=false}={}){
  const claims=workItemBounds?{type:"array",maxItems:WORK_ITEM_RESPONSE_BOUNDS.scout_claims_per_step,items:{type:"object",additionalProperties:true}}:{type:"array",items:{type:"object",additionalProperties:true}};
  return {type:"json_object",schema:{type:"object",properties:{relevant_files:pathStrings,call_path:pathStrings,excluded_files:pathStrings,unknowns:pathStrings,contract_mismatch:{anyOf:[{type:"null"},{type:"object",properties:{file:pathField,expected:pathField,observed:pathField},required:["file","expected","observed"],additionalProperties:false}]},claims},required:["relevant_files","call_path","excluded_files","unknowns","contract_mismatch"],additionalProperties:false}};
 }
-function scoutWorkItemResponseFormat(pageFinal=false){
+function scoutWorkItemResponseFormat(pageFinal=false,repairScope=undefined){
  const result=personalFinalCodeScoutResponseFormat({workItemBounds:true}).schema;
+ if(repairScope!==undefined){
+  if(!pageFinal||!["call_path","quote"].includes(repairScope))reject("COMMAND_GATE_SCOUT_REPAIR_SCOPE_INVALID");
+  // The model owns only the open proof field. Saved findings are composed by the adapter.
+  for(const key of ["relevant_files","excluded_files","unknowns"])result.properties[key]={...result.properties[key],maxItems:0};
+  result.properties.contract_mismatch={type:"null"};
+  result.properties.call_path={...result.properties.call_path,...(repairScope==="call_path"?{minItems:1}:{maxItems:0})};
+  result.properties.claims={...result.properties.claims,...(repairScope==="quote"?{minItems:1}:{maxItems:0})};
+  result.required=[...result.required,"claims"];
+ }
  const format=workItemResponseFormat({result,progress:{type:"object",properties:{completed_result:result,evidence_refs:{type:"array",maxItems:WORK_ITEM_RESPONSE_BOUNDS.progress_evidence_refs,items:boundedString(64)},remaining_work:boundedString(WORK_ITEM_RESPONSE_BOUNDS.remaining_work)},required:["completed_result","evidence_refs","remaining_work"],additionalProperties:false}});
  if(pageFinal)format.schema.oneOf=format.schema.oneOf.filter(v=>v.properties.status.enum[0]!=="CONTINUE");
  return format;
@@ -346,7 +355,7 @@ async function boundedJson(response,limit){
   }
   try{return JSON.parse(raw);}catch{reject("COMMAND_GATE_RESPONSE_JSON_INVALID");}
 }
-function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dataClass,thinkingOverride,outputEnvelope,reviewPositiveAllowed,reviewNegativeAllowed,reviewEvidenceIds,reviewCitationTarget,scoutWorkItem,scoutPageFinal,reviewSourceScope,reviewSynthesis,researchAcquisition,researchSourceTarget,researchQuoteLineIndices,researchRequirementItemIds,workItemRole,workItemStepKind,workItemEvidenceTools,promptCache,planningRevisionSections}={},externalQualification){
+function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dataClass,thinkingOverride,outputEnvelope,reviewPositiveAllowed,reviewNegativeAllowed,reviewEvidenceIds,reviewCitationTarget,scoutWorkItem,scoutPageFinal,scoutRepairScope,reviewSourceScope,reviewSynthesis,researchAcquisition,researchSourceTarget,researchQuoteLineIndices,researchRequirementItemIds,workItemRole,workItemStepKind,workItemEvidenceTools,promptCache,planningRevisionSections}={},externalQualification){
   if(!spec)reject("COMMAND_MODEL_NOT_CONFIGURED");
   if(promptCache!==undefined&&(!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||typeof promptCache!=="boolean"))reject("COMMAND_PROMPT_CACHE_INVALID");
   let advisoryCase=false;
@@ -365,6 +374,7 @@ function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dat
   if(researchAcquisition!==undefined&&(researchAcquisition!==true||!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||outputEnvelope!==SCOUT_ACQUIRE_ENVELOPE))reject("COMMAND_GATE_RESEARCH_ACQUISITION_INVALID");
   if(scoutWorkItem!==undefined&&(scoutWorkItem!==true||!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||outputEnvelope!==WORK_ITEM_ENVELOPE||reviewEvidenceIds!==undefined))reject("COMMAND_GATE_SCOUT_WORK_ITEM_INVALID");
   if(scoutPageFinal!==undefined&&(scoutPageFinal!==true||scoutWorkItem!==true))reject("COMMAND_GATE_SCOUT_PAGE_PROTOCOL_INVALID");
+  if(scoutRepairScope!==undefined&&(scoutPageFinal!==true||scoutWorkItem!==true||!["call_path","quote"].includes(scoutRepairScope)))reject("COMMAND_GATE_SCOUT_REPAIR_SCOPE_INVALID");
   if(reviewSynthesis!==undefined&&(reviewSynthesis!==true||reviewSourceScope!==undefined||!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||outputEnvelope!==WORK_ITEM_ENVELOPE||!Array.isArray(reviewEvidenceIds)||reviewEvidenceIds.length===0))reject("COMMAND_GATE_REVIEW_EVIDENCE_POLICY_INVALID");
   if(reviewSourceScope!==undefined&&(reviewSourceScope!==true||!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||outputEnvelope!==WORK_ITEM_ENVELOPE||!Array.isArray(reviewEvidenceIds)||reviewEvidenceIds.length!==1))reject("COMMAND_GATE_REVIEW_EVIDENCE_POLICY_INVALID");
   if(reviewNegativeAllowed!==undefined&&(typeof reviewNegativeAllowed!=="boolean"||!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||(![PERSONAL_REVIEWER,PERSONAL_FINAL_REVIEWER].includes(outputEnvelope)&&!(outputEnvelope===WORK_ITEM_ENVELOPE&&reviewEvidenceIds!==undefined))))reject("COMMAND_GATE_REVIEW_VERDICT_POLICY_INVALID");

@@ -198,7 +198,7 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scout
     if(state.binding!==scope.binding||!Number.isSafeInteger(state.cursor)||state.cursor<0||state.cursor>scope.units.length||!Number.isSafeInteger(state.offset)||state.offset<0||!Array.isArray(state.findings)||!Array.isArray(state.pending)||!Array.isArray(state.synthesis)||!Number.isSafeInteger(state.page_budget)||state.page_budget<1||state.page_budget>9000)throw new ContinuationError("SCOUT_RECOVERY_CHECKPOINT_INVALID");
     const prior=state.findings.map(v=>canonical(v,admittedIds)),pending=state.pending.map(v=>canonical(v,admittedIds));
     const progress=(next,remaining)=>({status:"CONTINUE",progress:{evidence_refs:[...admittedIds],remaining_work:remaining,scout_recovery:next}});
-    const invoke=async(data,policy,pageFinal=false)=>callModel({...prompt,...(pageFinal?{scoutPageFinal:true}:{}),system:(pageFinal?"Role: code_scout. This is one exact, read-only evidence page. Runtime owns the whole-task continuation; the model only returns this page result or a real BLOCKED reason. Keep every material finding, exact source quote and evidence reference. No new tools or mutation.":prompt.system)+"\n"+policy,user:JSON.stringify({original_requirement:scope.requirement,original_system:scope.system,registered_evidence_ids:[...admittedIds],...data})},ctx);
+    const invoke=async(data,policy,pageFinal=false,repairScope=undefined)=>callModel({...prompt,...(pageFinal?{scoutPageFinal:true,...(repairScope===undefined?{}:{scoutRepairScope:repairScope})}:{}),system:(pageFinal?"Role: code_scout. This is one exact, read-only evidence page. Runtime owns the whole-task continuation; the model only returns this page result or a real BLOCKED reason. Keep every material finding, exact source quote and evidence reference. No new tools or mutation.":prompt.system)+"\n"+policy,user:JSON.stringify({original_requirement:scope.requirement,original_system:scope.system,registered_evidence_ids:[...admittedIds],...data})},ctx);
     const partOf=r=>r?.status==="COMPLETE"?canonical(r.result,admittedIds):r?.status==="CONTINUE"?canonical(r.progress?.completed_result,admittedIds):null;
     const advances=(part,previous)=>arrays.some(k=>{
       const seen=new Set(previous.flatMap(p=>(p[k]||[]).map(stableStringify)));
@@ -315,7 +315,7 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scout
           .map(r=>{assertToolResultIntegrity(r);const d=visibleSourceData(r.data);return{path:d.path,evidence_id:r.evidence_id,sha256:d.sha256,offset_chars:d.offset_chars,content:d.content};});
         if(!sourceSpans.length)throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE","SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE:QUOTE_SOURCE_SPANS_MISSING");
         const reply=await invoke({source_proof_issues:[target],implementation_file:target.path,ordered_call_path:candidate.call_path,source_spans:sourceSpans},
-          "SCOUT_QUOTE_SUPPLEMENT: Provide only new FACT or INFERENCE claims for the target implementation file, explaining actual invocation or argument propagation with exact contiguous source_quote and source_ref from source_spans. No fabricated quote or dynamic execution claim. Return COMPLETE with claims and empty relevant_files, call_path, excluded_files, unknowns, and null contract_mismatch. Runtime preserves all previous findings. If evidence is insufficient return BLOCKED.",true);
+          "SCOUT_QUOTE_SUPPLEMENT: Provide only new FACT or INFERENCE claims for the target implementation file, explaining actual invocation or argument propagation with exact contiguous source_quote and source_ref from source_spans. No fabricated quote or dynamic execution claim. Return COMPLETE with claims and empty relevant_files, call_path, excluded_files, unknowns, and null contract_mismatch. Runtime preserves all previous findings. If evidence is insufficient return BLOCKED.",true,"quote");
         if(reply?.status==="BLOCKED")return reply;
         if(reply?.status!=="COMPLETE")throw new ContinuationError("SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE","SCOUT_RECOVERY_SOURCE_PROOF_INCOMPLETE:QUOTE_COMPLETE_REQUIRED");
         const supplement=partOf(reply);
@@ -399,7 +399,7 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scout
         :{rejected_synthesis_data_only:candidate,source_proof_issues:issues,actual_source_locators:locators,exact_required_contract:repairProof.expected};
       const repairInvoke=async spans=>{
         const data=focused?{...repairPayload,unresolved_source_spans:spans}:repairPayload;
-        return invoke(data,repairPolicy,focused);
+        return invoke(data,repairPolicy,focused,focused?"call_path":undefined);
       };
       let response,spanBudget=unresolvedSourceSpans.length||1;
       while(true){
@@ -442,7 +442,7 @@ function makeScoutContinuationInvoke(callModel,ids,sourceProofRecords=null,scout
         // replacement as progress. The model must repair its own result.
         const spans=focused?unresolvedSourceSpans.map(s=>({...s,content:s.content.slice(0,Math.max(256,Math.floor((TOOL_OBSERVATION_MAX_EXCERPT_CHARS*spanBudget)/Math.max(1,unresolvedSourceSpans.length))))})):unresolvedSourceSpans;
         const data=focused?{...repairPayload,unresolved_source_spans:spans}:repairPayload;
-        response=await invoke({...data,proof_repair_feedback:{reason:checked.reason,remaining_issues:checked.remaining??issues,preserved_ordered_call_path:preserved,rejected_output_data_only:response}},repairPolicy+"\nSCOUT_PROOF_RESPONSE_CORRECTION: Correct the actual rejected response without replaying saved investigation. Preserve supported call-path nodes in their original order. Return only the requested canonical fields and an evidence-supported correction; if no correction can be established, return BLOCKED.",focused);
+        response=await invoke({...data,proof_repair_feedback:{reason:checked.reason,remaining_issues:checked.remaining??issues,preserved_ordered_call_path:preserved,rejected_output_data_only:response}},repairPolicy+"\nSCOUT_PROOF_RESPONSE_CORRECTION: Correct the actual rejected response without replaying saved investigation. Preserve supported call-path nodes in their original order. Return only the requested canonical fields and an evidence-supported correction; if no correction can be established, return BLOCKED.",focused,focused?"call_path":undefined);
         checked=assessRepair(response);
       }
       if(checked.blocked)return checked.blocked;

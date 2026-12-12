@@ -238,8 +238,8 @@ test("authenticated file-only repair projects exact saved excerpts without repla
  let calls=0;
  const fn=async p=>{calls++;const x=JSON.parse(p.user);
   const empty={relevant_files:[],call_path:[],excluded_files:[],unknowns:[],claims:[],contract_mismatch:null};
-  if(calls===1){assert.deepEqual(x.actual_source_locators.map(v=>v.source_span.content),[a,b]);assert.equal(p.user.includes("z".repeat(100)),false);return {status:"COMPLETE",result:{...empty,call_path:["a.js:entry","b.js:worker"]}};}
-  assert.deepEqual(x.ordered_call_path,["a.js:entry","b.js:worker"]);
+  if(calls===1){assert.equal(p.scoutRepairScope,"call_path");assert.deepEqual(x.actual_source_locators.map(v=>v.source_span.content),[a,b]);assert.equal(p.user.includes("z".repeat(100)),false);return {status:"COMPLETE",result:{...empty,call_path:["a.js:entry","b.js:worker"]}};}
+  assert.equal(p.scoutRepairScope,"quote");assert.deepEqual(x.ordered_call_path,["a.js:entry","b.js:worker"]);
   return {status:"COMPLETE",result:{...empty,claims:[x.implementation_file==="a.js"?claim(ar,"return worker();","entry invokes worker"):claim(br,b,"worker definition is present")]}};
  };
  const invoke=makeScoutContinuationInvoke(fn,ids,[],null,null,null,projection);
