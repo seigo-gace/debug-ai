@@ -778,14 +778,15 @@ function makeResearcherContinuationInvoke(callModel,ids,{scopedSavedConsistency=
         if(!decision.answer.trim()||decision.answer.length>answerLimit)fields.push("answer");
         if(!Array.isArray(coverage)||!coverage.length)fields.push("coverage");
         else{
-          if(new Set(coverage.map(r=>r.item_id)).size!==coverage.length)fields.push("duplicate_item_id");
+          if(new Set(coverage.map(r=>r?.item_id)).size!==coverage.length)fields.push("duplicate_item_id");
           for(const row of coverage){
+            if(!row||typeof row!=="object"||Array.isArray(row)){fields.push("coverage");continue;}
             if(!ledger.items.some(x=>x.id===row.item_id)||itemId!==null&&row.item_id!==itemId)fields.push("item_id");
             if(!Array.isArray(row.evidence_refs)||row.evidence_refs.some(id=>!decision.evidence_refs.includes(id)&&!decision.rejected_source_refs.includes(id)))fields.push("evidence_refs");
             if(typeof row.reason!=="string"||!row.reason.trim())fields.push("reason");
-            if(row.quote!==undefined&&(typeof row.quote!=="string"||!row.quote.trim()||!exactQuote(row.evidence_refs,row.quote)))fields.push("quote");
+            if(row.quote!==undefined&&(typeof row.quote!=="string"||!row.quote.trim()||!Array.isArray(row.evidence_refs)||!exactQuote(row.evidence_refs,row.quote)))fields.push("quote");
           }
-          if(dispositionChanges(decision).some(id=>!correctedSourceIds.has(id)&&!coverage.some(row=>correctionProven(id,row))&&!(itemId!==null&&coverage.some(row=>localRejection(decision,row,id)))))fields.push("source_disposition");
+          if(!fields.length&&dispositionChanges(decision).some(id=>!correctedSourceIds.has(id)&&!coverage.some(row=>correctionProven(id,row))&&!(itemId!==null&&coverage.some(row=>localRejection(decision,row,id)))))fields.push("source_disposition");
         }
         if(fields.length){
           const error=new ContinuationError("RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID");

@@ -374,14 +374,32 @@ function scopedDevelopmentRequirementInventory(instruction){
     return {index,id:"r"+index,text:item.text,start,end};
   });
 }
-function developmentSelectionResponseFormat(){
+function developmentSelectionResponseFormat(instruction){
   const str={type:"string"},strings={type:"array",items:str};
-  return {type:"json_object",schema:{type:"object",properties:{
+  const format={type:"json_object",schema:{type:"object",properties:{
     disposition:{type:"string",enum:["PLAN","NEEDS_EVIDENCE","ABSTAIN"]},
     requirements:{type:"array",items:{type:"object",properties:{join_previous:{type:"boolean"},verification:str},required:["join_previous","verification"],additionalProperties:false}},
     tasks:{type:"array",items:{type:"object",properties:{key:str,capability:{type:"string",enum:Object.keys(SCOPED_CAPABILITIES)},task:str,depends_on:strings,paths:strings,requirements:strings},required:["key","capability","task","depends_on","paths","requirements"],additionalProperties:false}},
     delivery:{type:"object",properties:{mode:{type:"string",enum:["UNSPECIFIED","CANDIDATE_ONLY","APPLY_REQUIRED"]},requirement_id:str},required:["mode","requirement_id"],additionalProperties:false},
     unknowns:strings},required:["disposition","requirements","tasks","delivery","unknowns"],additionalProperties:false}};
+  if(instruction===undefined)return format;
+  const inventory=scopedDevelopmentRequirementInventory(instruction);
+  if(!inventory?.length)throw planningSelectionError("instruction","invalid_scope");
+  // Cardinality comes from the admitted verbatim inventory, not a model
+  // estimate. Keep the complete local semantic validator after decoding.
+  const originalIds=inventory.map(r=>r.id),count=originalIds.length;
+  const variant=(isPlan,rows)=>{
+    const schema=structuredClone(format.schema),p=schema.properties;
+    p.disposition.enum=isPlan?["PLAN"]:["NEEDS_EVIDENCE","ABSTAIN"];
+    p.requirements.minItems=rows;p.requirements.maxItems=rows;
+    p.tasks.minItems=isPlan?1:0;
+    if(!isPlan)p.tasks.maxItems=0;
+    p.tasks.items.properties.requirements={type:"array",minItems:1,items:{type:"string",enum:originalIds}};
+    p.delivery.properties.requirement_id={type:"string",enum:["",...originalIds]};
+    if(isPlan)p.unknowns.maxItems=0;else p.unknowns.minItems=1;
+    return schema;
+  };
+  return {type:"json_object",schema:{anyOf:[variant(true,count),variant(false,0),variant(false,count)]}};
 }
 // Model rows are positional against immutable source spans. Semantic task
 // names and source IDs are resolved by the runtime; legacy catalog/graph
