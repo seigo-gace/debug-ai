@@ -2,6 +2,30 @@
 
 **マッピングの解釈（Master 2026-12-13 11:14 JST訂正）**：C1/C2/C3/C4/D1/D3/E1/E2および全専門能力のSource対応は、AIの知識・柔軟な判断・推論・発想・応用・協調・自己修正を周辺装置が補強する関係として監査する。既存の機械処理、Tool、Prompt、形式、制御が実成果・品質・速度・柔軟性を阻害する場合は該当行の実装方法を是正する。AIの知識活用・方法選択・探索・実行・自己修正と、完成までの総時間・総Token・Tool実行・再試行・手戻りを同じ原要求・品質で比較し、能力と効率の両立を既存対応行で確認する。R1〜R7・原E試験・E13の既存証拠で評価し、新しい受入IDや管理層を追加しない。
 
+## 2026-12-13 実行契約監査追記（49e2288d Source、静的照合・実機未確認）
+
+6役・26 Skill・15 Tool Runtime静的実装ポートの交差。各役割の全eligible Skill（条件付き含む）を用いた上限であり、初期選択・実配置・実モデル利用の合格数ではない。
+
+| role | role許可数 | eligible Skillとruntimeの交差 | 必須能力の不整合 |
+|---|---:|---:|---|
+| code_scout | 7 | 6 | source-contract-mismatch/evidence-pack-builderのevidence.read（2件、role契約） |
+| causal_scout | 6 | 5 | source-runtime-correlationのsource.read（1件、role契約） |
+| researcher | 6 | 6 | 静的交差なし |
+| diagnoser | 6 | 6 | 静的交差なし |
+| patch_engineer | 4 | 1 | reproduce-before-fix/python-edge-semanticsのevidence.read、regression-risk-mapのinvariant.read、rollback-plan-builderのdiff.plan（4件） |
+| local_reviewer | 6 | 4 | fresh-context-reviewのdiff.read、regression-reviewのtest.result.read（2件、read-only runtimeポート不在） |
+
+code_scoutのhistory.read、causal_scoutのinvariant.readはrole許可だがeligible Skill側にない。patch_engineerのdiff.plan/test.plan/rollback.plan、reviewerのdiff.read/test.result.readは当該read-only Runtimeのポートとして存在しない。既存別機構や親Workの真正証拠供給まで不在とは断定しない。9件をそのまま権限追加するのではなく、各要求の実所有者・供給経路・既存実装を照合し解決する。
+
+|既存ID|確認Source|修正・試験出口|
+|---|---|---|
+| C1/C2/C3/D3 | tool-loop.js L34/808/894/1071–1103; workflow.js L735–877; invocation-compiler.js L227–231; role-work-item/evidence.js L23–34 | 初期選択固定・補足要求固定の同時是正。真正追加選択、同一Work保存、再開・禁止拒否 |
+| C1/C3/D3 | work-graph.js L301–354対L386–406/L447; command-module/index.js; chat/develop-lane.js L160–165 | 既存design/planning取得経路の再利用。実調査→真正証拠→同一UUID再計画、未解決依存を実行しない |
+| D1/D3/C3/C4 | workflow.js L1411–1434; work-graph.js L282; role-runtime-budgets.js; role-work-item adapter/continuation/model-step; progress-controller | 外部取得の必要性、適切な作業粒度、保存済み成果と実進捗による継続。性能・独立品質の実測 |
+| A1/B1/F2 | AGENTS.md / README.md / docs/PROJECT_TREE.md | Lord正本への入口是正、旧契約歴史化。現行Source・Runtime・正式受入は別証拠 |
+
+実装未確認：上記は49e2288dの実Sourceと静的契約監査。Codex最新ローカル差分・実wireは未取得、適合実装を照合してから変更し、現Runを中断しない。前回49e2288dのCI5/5合格を確認。原受入0/4、0/7、0/16、1/22(E02限定)、0/7は変更なし。
+
 ## 2026-12-13 資産再利用実経路・全Source照合 — LORD-REUSE-PATH-20261213
 
 監査基準3a9c9c077217867ac6cb119052c5a9ea91ec2927。全483blob（実装・設定230、test関連220、文書33）を固定SHAで取得・blob SHA一致確認、関数/直接import/試験名/assertion等の機械抽出・主要caller本文確認。Issue41全780件、約205万文字を取得して分類（再利用124、能力41、完成488、旧資産48、実Run229、物理86、重複分類）。PR115 metadata873 commits、PR API一覧250件上限、固定HEADからの履歴でbaseに達するまで870件取得/分類。PR metadata差3は履歴経路差等を推測で確定しない。全関数・全履歴の逐語意味監査/全動的caller/現地実行は未完。先行文書CI5/5、最新ローカルSource・実wireは未回収。原正式受入据置。

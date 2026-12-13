@@ -2,6 +2,14 @@
 
 **開発方法の判断原則（Master 2026-12-13 11:14 JST訂正）**：設計の最上位原則に従い、AIの知識・柔軟な判断・推論・発想・応用・協調・自己修正を発揮できるかから各実装方式を評価する。既存制御・固定分岐・強制形式・Tool/Skill・プログラム処理は成果を高める場合に用いる。過剰制御による能力の抑制は原要求を保持したまま是正する。AIが選択できる方法・Tool・探索・自己修正の幅を確保し、直接実行と支援機構利用を同じ原要求・品質基準で比較する。単一呼出の短縮ではなく、完成までの総時間・総Token・Tool実行・再試行・手戻りと成果品質を既存試験で評価し、必要な思考や探索を削らず無駄のみ削減する。比較は既存R1〜R7/E01〜E14の該当課題とE13の品質付き性能測定に統合し、新規Gateや受入IDを増やさない。既存作業順・全受入・実行中Runを保持する。
 
+## 2026-12-13 実行契約の具体修正（#7666134153 A/B/Cの詳細化、追加IDなし）
+
+A（C2/C3/D3/E1、R2/R4/R6/R7）：role-contracts.js / skill-registry.js / read-only-tool-runtime.js と base の静的交差9件を下記統合マッピングと照合。tool-loop.js L34/808/894/1071–1103、workflow.js L735–877、invocation-compiler.js L227–231、role-work-item/evidence.js L23–34を一貫修正する。既存所有者が許容された追加選択を検証・保存し、直接取得と既存親Work供給を区別。新Tool名が真に必要なら既存effect-ledger.js / durable-tool-effects.js の操作契約・鮮度・再実行条件まで整合する。初期未選択→追加→実Tool→真正receipt→次Work、再開時の保持、禁止操作拒否、独立reviewer非mutationを既存read-only-tool-loop/e14/continuation/role-contractテストに追加・実行。従来の固定選択試験は正当な追加選択に限って更新し、旧互換・真正拒否を維持。
+
+B（C1/C3/D3、R1/R2/R4/E01/E12）：work-graph.js L301–354の既存design/planning取得経路を利用し、L386–406/L447のscoped開発NEEDS_EVIDENCEで取得可能な調査を表現・実行可能にする。command-module/index.jsの同入力再推論、chat/develop-lane.js L160–165の受付停止を既存Run/Work継続と真正証拠からの再計画へ接続。取得不能前提・ABSTAIN・独立調査と未解決依存を明示する。personal-work-graph/command-module/開発入口の回帰に同一UUID・未解決生成抑止・正常調査実行・新証拠後の継続を含める。全体受入の偽装禁止。
+
+B/C（D1/D3/C3/C4、R4/R6/E12/E13）：workflow.js L1411–1434のResearcher事前取得を、既存証拠と明示外部要求・必要鮮度に基づく実取得へ整理。内部充足で不要呼出しゼロ、外部必須で実検索/原文、取得失敗時の状態保持を検証する。work-graph.js L282の同役割調査統合は実際の粒度/依存に合わせる。role-runtime-budgets.js / role-work-item adapter/continuation/model-step / progress-controllerの固定制限と重複判定は実測・保存済み成果・局所差分で是正する。上限無効化、一括再生成、独立評価省略は不可。既存A/B/C、17ID/22試験、物理制約を維持。実装担当の現在のローカル差分を照合して重複実装しない。
+
 ## 2026-12-13 資産再利用実経路・全Source照合 — LORD-REUSE-PATH-20261213
 
 実装担当Codexは既存ローカル成果・現Runを保全し、次の安全な変更境界で既存P0/W1a/W1b/W2/W3/W4へ以下の具体実装を組み込む。別タスク群/新工程ID/新基盤を追加せず、実装済みは原本を回収、競合する古い順序だけ本節を優先する。
