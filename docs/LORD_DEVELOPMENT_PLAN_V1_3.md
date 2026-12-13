@@ -1,5 +1,7 @@
 # Lord — 開発計画・受入試験 v1.3
 
+**Master確定・2026-12-13 16:12 JST 利用経路と優先順位の改訂**：Lord専用アプリ（旧F1）は延期ではなく設計・実装・受入対象から廃止する。旧F1 ID・履歴は追跡用のみ、現行16作業IDを維持し新IDを作らない。最優先は本体4責務/7能力の実用完成とGPT CHAT→GitHub→既存ServerTerminal→Lordの実利用・同一Run成果回収。Cursorは既存認可済み接続経路を再利用して利用可能にする。Codexからの利用も追加するが本体実利用成立後の最終統合工程とし、汎用MCPとしての実利用・資格確認は最後に行う。既存MCP/API/CLI/通信機構・互換性は保全し、必要な既存接続利用を妨げない。新規専用UI/アプリ、独立VS Code入口等は要求しない。他製品のUI開発能力は維持する。E10/C/A2/E3の接続受入は上記順序へ変更し、MCP/Codex未完を本体実用化の先行条件にしない。原22試験の識別子と他の受入条件・安全認可・資源・既存成果は維持。競合する旧記述は履歴であり本決定が優先。
+
 **開発方法の判断原則（Master 2026-12-13 11:14 JST訂正）**：設計の最上位原則に従い、AIの知識・柔軟な判断・推論・発想・応用・協調・自己修正を発揮できるかから各実装方式を評価する。既存制御・固定分岐・強制形式・Tool/Skill・プログラム処理は成果を高める場合に用いる。過剰制御による能力の抑制は原要求を保持したまま是正する。AIが選択できる方法・Tool・探索・自己修正の幅を確保し、直接実行と支援機構利用を同じ原要求・品質基準で比較する。単一呼出の短縮ではなく、完成までの総時間・総Token・Tool実行・再試行・手戻りと成果品質を既存試験で評価し、必要な思考や探索を削らず無駄のみ削減する。比較は既存R1〜R7/E01〜E14の該当課題とE13の品質付き性能測定に統合し、新規Gateや受入IDを増やさない。既存作業順・全受入・実行中Runを保持する。
 
 ## 2026-12-13 実行契約の具体修正（#7666134153 A/B/Cの詳細化、追加IDなし）
@@ -29,7 +31,7 @@ Catalog 79b58135d1680862b20dd9bc729105f23cf79241 の全80資産のsource/index.j
 
 ## 2026-12-13 能力最大化・資産再利用の具体実装是正 — LORD-CAPABILITY-REUSE-20261213
 
-設計の同ID節を既存P0/W1a/W1b/W2/W3/W4と全17ID/原22試験へ適用。現行Codexの積み上げ実装・固定Run・ローカル差分を保全し、次の安全な作業境界で未実装の適合部分を統合する。実装済みであれば重複開発せず証拠を回収。新工程ID・別Loop・別状態・固定追加Gateは作らない。
+設計の同ID節を既存P0/W1a/W1b/W2/W3/W4と現行16ID（旧F1履歴）/原22試験へ適用。現行Codexの積み上げ実装・固定Run・ローカル差分を保全し、次の安全な作業境界で未実装の適合部分を統合する。実装済みであれば重複開発せず証拠を回収。新工程ID・別Loop・別状態・固定追加Gateは作らない。
 
 | 既存工程/ID | 具体実装・依存・出口 |
 |---|---|
@@ -42,13 +44,13 @@ Catalog 79b58135d1680862b20dd9bc729105f23cf79241 の全80資産のsource/index.j
 
 ## Lord — 全体再監査に基づく完成開発計画・具体実装計画 / LORD-COMPLETION-REPLAN-20261213
 
-Master 2026-12-13 10:43 JSTの全設計・Source・記録網羅、開発計画/実装計画再構成の指示。製品目的・正式v1.3・#7662975065統合修正設計・4責務/7能力/17 ID（本体16、F1後続）/22原試験/A〜G・既存認可/物理資源を保持。競合する旧実行順序/単発監修の解釈だけ本計画を優先。新基盤/別状態台帳/新しい受入IDは作らない。開発主体Codex、設計・独立監修GPT、Masterは利用者・必要承認。分業制Lordの生成担当が小規模コードを正確に生成、局所Debug、検証・保存、依存成果を次Workへ供給、統合できる共通能力を完成のクリティカルパスとする。E01反復による局所補修を主工程にしない。全能力の完成を捨てない。
+Master 2026-12-13 10:43 JSTの全設計・Source・記録網羅、開発計画/実装計画再構成の指示。製品目的・正式v1.3・#7662975065統合修正設計・4責務/7能力/現行16 ID（旧F1廃止）/22原試験/A〜G・既存認可/物理資源を保持。競合する旧実行順序/単発監修の解釈だけ本計画を優先。新基盤/別状態台帳/新しい受入IDは作らない。開発主体Codex、設計・独立監修GPT、Masterは利用者・必要承認。分業制Lordの生成担当が小規模コードを正確に生成、局所Debug、検証・保存、依存成果を次Workへ供給、統合できる共通能力を完成のクリティカルパスとする。E01反復による局所補修を主工程にしない。全能力の完成を捨てない。
 
 ## 1. 監査基準・事実/未確認
 - GitHub PR115 HEAD 4e61e7b2d388aa57c8c225f71a00e89975831352（文書のみ、CI5/5成功、49046896306/49046896251/49046896262/49046896275/49046896249）。製品確認基準 f2938907947a13c2f39b7d5a404ccede02af09cf。PR base bb08aef1…、868 commitsの全9頁・868 SHA unique取得、251 changed paths取得。Issue41の全8頁775件unique・約202万文字取得。全記録/全diffの逐語・意味監査完了とは言わない。
 - 全tree511 entries/483 blobs（非truncated）。既存LORD_COMPLETION_MAPPING_V1_3のM01〜M17索引481件一致、追加2件README_DEBUGAI_ARCHIVE.md・docs/LORD_COMPLETION_MAPPING_V1_3.mdはM01文書。全483 path分類。220 test paths、200非test実装系ファイル（拡張子分類）。主要49ファイルの本文を今回取得し接点/境界を抽出、workflow等の先行実読、旧設計資料と全索引を併用。全483本文の一括取得はTool上限で不成立。全動的caller/テスト意味/全外部Repo/現地実装の網羅監査は未完。最新未push差分が不可視であるため全Source監査済みを宣言しない。
 - Notion設計/計画/技術監修記録（42fcdcf128e4812eb168e2027b2a90f2、42fcdcf128e4818c9e92d5e0f2273584、433cdcf128e481b9a2b5f8e53cdb8bfc）、GitHub設計/計画/完成mapping/Cursor mapping/API、旧CODEGEN_5V_RCCA_FOUNDATION/CODEGEN_RELIABILITY_DESIGN_DELTA/CODEGEN_SANDBOX_SNAPSHOT_DESIGN_DELTA/DURABLE-CONTINUATION等を照合。旧5V-RCCA/ModuleCatalog資産は再利用設計原本であり最新実装済みとしない。AI Core別所有PR12 477e5f8…候補の物理設定・model_gate・decision_inference/public/fernを確認、正式配備は未確認。
-- 10:32 JST最新Codex報告：run_mxl51ctj_06c57064e6 BLOCKED/FINAL_ANALYSIS、OUTPUT_LIMIT 5072/2048 tokens、579.3s、候補なし。candidate-edit-strategy.js、Compiler/Workflow/Model Step/PatchService/Sandbox接続、48/48・62/62、Source/image/Health200は報告でありPRに新fileなし。以前の74/36/52/213、ast-grep限定rewrite、4装備、Recovery/Envelopeも同様。最新未pushコード/全回帰/実wire/実運用成果はUNKNOWN。E01各失敗・R2/R4/E03/W2/W3既存証拠を保持。E03 72a9fc7 C/D/A3成立、B終端UNKNOWN、W2 patch_246ce331…225試験保存・独立review未達、R4旧7区画8呼出/限定補正、R2旧原本を保持。正式0/4・0/7・0/16・1/22（E02限定）・0/7、F1後続。最新報告の実装を否定も合格扱いもしない。
+- 10:32 JST最新Codex報告：run_mxl51ctj_06c57064e6 BLOCKED/FINAL_ANALYSIS、OUTPUT_LIMIT 5072/2048 tokens、579.3s、候補なし。candidate-edit-strategy.js、Compiler/Workflow/Model Step/PatchService/Sandbox接続、48/48・62/62、Source/image/Health200は報告でありPRに新fileなし。以前の74/36/52/213、ast-grep限定rewrite、4装備、Recovery/Envelopeも同様。最新未pushコード/全回帰/実wire/実運用成果はUNKNOWN。E01各失敗・R2/R4/E03/W2/W3既存証拠を保持。E03 72a9fc7 C/D/A3成立、B終端UNKNOWN、W2 patch_246ce331…225試験保存・独立review未達、R4旧7区画8呼出/限定補正、R2旧原本を保持。正式0/4・0/7・0/16・1/22（E02限定）・0/7、旧F1廃止。最新報告の実装を否定も合格扱いもしない。
 
 ## 2. 完成開発計画（既存P0/W1a/W1b/W2/W3/W4の成果依存）
 最優先はW2＋P0の共通生成/Debug/個別成果積み上げを垂直に完成。小規模コードを作れるかという単発試験から、分業・調査・既存資産を利用して正確な実装単位を継続完成する製品経路へ移行。次の順は対象作業の依存であって全体直列Gateでない。
@@ -56,7 +58,7 @@ Master 2026-12-13 10:43 JSTの全設計・Source・記録網羅、開発計画/�
 2. W2/C1〜C4/D1/D3/E1：今回の共通編集方式を個別Work生成に実接続し、機械統合・局所復旧を実装。旧5V-RCCAとModuleCatalogの適合資産を接続し、調査成果・依存・契約供給を必要単位化。並行可能なSandbox資格、実Tool・Debug、実予算を進める。E01完了をこれらの開始条件にしない。
 3. W2/E2：共通経路で小単位の新規/既存編集/混在/複数file、保存E03/W2のDebug、正常成果保持/再開/統合を実証。小単位の完成→親責務の独立検証→最終候補のSandbox/Reviewer/APIへ。元E01条件も同一の共通経路で満たす。試験課題専用処理禁止。
 4. W1a/W1b：R2/R4の既存原本・成果を再利用、必要不足だけ解消。調査能力の精度/性能と生成へのhandoffを実証。W3の設計8/計画9・独立review/相談は必要根拠が成立した部分から進める。W2全体完了待ちで止めない。
-5. P0性能/W4：A3/D1/D2/D3、実物理4モデル/限定高速判断/実token/cache/資源を品質と同時評価。成立能力からAPI/CLI/MCP/Cursor/VS Code/GPT/GitHub委任へ、E08/E09/E12/E14異常・複合・相談/復帰→必要受入→認可済み正式配備/readback。F1は本体後続。固定3/4物理同時E09の調停だけMaster承認。他工程停止禁止。
+5. P0性能/W4：A3/D1/D2/D3、実物理4モデル/限定高速判断/実token/cache/資源を品質と同時評価。成立能力からGPT CHAT→GitHub→ServerTerminal優先・Cursor既存接続、後続Codex/汎用MCP（最後）へ、E08/E09/E12/E14異常・複合・相談/復帰→必要受入→認可済み正式配備/readback。旧F1は廃止。固定3/4物理同時E09の調停だけMaster承認。他工程停止禁止。
 工期：現在の未push差分・共通生成実時間・残り原試験の実測がないため確定時間は捏造しない。Codexは小単位完了ごとに実elapsed/残依存/実測処理時間で次の見積を更新。長時間推論の待ちを追加再送で消費しない。Codexの逐次作業をGPT並列指示やLord物理並列に置換しない。
 
 ## 3. 具体実装計画（対象Source・契約・検証・出口）
@@ -82,13 +84,13 @@ Command Moduleの設計8/計画9別成果、work-graph/acceptance catalog、work
 ### A3/D1/D2 性能・物理と分業
 roles.js/model-profiles/ai-core/command-model-gate/runtime budgets、Core PR12 existing model_gate/weights/compose/resource gate/decision_inference/public/fern。DeepSeek4B司令塔/causal/diagnoser、Qwen4B researcher/reviewer、MiMo9B scout/patch、DASD4B必要時司令塔。各1slot、4B最大2/9B排他、CPU6/High34/Max36、子3CPU/6,6,9,6GiB。E09の原3/4物理同時は矛盾未調停、許可範囲のみ実測・別承認。品質/速度は同一課題/同一モデル/原要求/独立採点で直接能力・適合Tool/Skill・新生成形式・分業handoff・局所修正/積み上げの寄与を区別。旧失敗停止時間は正常baselineとしない。実token/queue/TTFT/prefill/decode/総時間/再推論/再利用/cache cold/warm/CPU/RAM/OOM/swap/誤合格/GPT overhead。Jev/fern限定判断・棄却通常fallback、GGUF非互換装着や新規学習なし。E00/E09/E13。
 ### B2/A2/B1/E3/F2 実利用・配備
-既存personal-development-api/http/chat develop lane/bin/debugai.js/bin/debugai-mcp.mjs/mcp/server.mjs、Host private receipt/artifact、GitOps。直接7能力と複合、診断のみ/候補のみ/適用認可、start/lookup/status/inspect/resume/成果/検証を同じRunで。既存能力の資格成立時に実GPT/GitHub/API/CLI/MCP/Cursor/VS Codeを試験、受付/fixtureだけで受入しない。E10/E11/E12。E08/E14 restart/UUID/権限/異常/未知効果、正確なruntime/image/model/hash・既存互換・復帰。正式採用/配備は既存承認内、F1後続UIは同API。F1待ちなし。
+既存personal-development-api/http/chat develop lane/bin/debugai.js/bin/debugai-mcp.mjs/mcp/server.mjs、Host private receipt/artifact、GitOps。直接7能力と複合、診断のみ/候補のみ/適用認可、start/lookup/status/inspect/resume/成果/検証を同じRunで。既存能力の資格成立時に実GPT CHAT→GitHub→ServerTerminal・Cursor既存接続、後続Codex/汎用MCP（最後）を試験、受付/fixtureだけで受入しない。E10/E11/E12。E08/E14 restart/UUID/権限/異常/未知効果、正確なruntime/image/model/hash・既存互換・復帰。正式採用/配備は既存承認内、専用UIは対象外。共通APIは維持。
 
 ## 4. 全IDの実装・出口マッピング（原ID維持）
-A1=受付/immutable request/復帰 E08/E14；A2=CLI/MCP/IDE実成果 E10；A3=4物理モデル E00/E09/E13；B1=GPT/GitHub/Host E11/E08；B2=直接7能力 R1〜R7/E10/E11；C1=司令塔/設計計画/相談 R1/E01/E04/E05/E12；C2=Prompt/role/Skill/Tool/実送信 R1〜R7/E00/E09/E14；C3=個別/全体Loop/積み上げ/復帰 E07/E08/E09/E12/E14；C4=生成/Debug/Sandbox/独立評価 R6/R7/E01〜05/E07/E12；D1=物理/性能 E09/E13；D2=Jev/fern E13；D3=内外調査/Context/cache R2/R4/R7/E06/E13；E1=corpus/holdout/実検証 R3/R5/R6/R7/E01〜07/E12〜14；E2=7能力/相談 R1〜R7/E01〜07/E12〜14；E3=利用入口 E10/E11/E12；F1=専用アプリ本体後続；F2=正式反映/復帰 A〜G。各IDの既存Source/test名は統合mapping§5・Cursor mappingに保持し、今回の具体関数/接続を追加。新IDを作らない。
+A1=受付/immutable request/復帰 E08/E14；A2=CLI/MCP/IDE実成果 E10；A3=4物理モデル E00/E09/E13；B1=GPT/GitHub/Host E11/E08；B2=直接7能力 R1〜R7/E10/E11；C1=司令塔/設計計画/相談 R1/E01/E04/E05/E12；C2=Prompt/role/Skill/Tool/実送信 R1〜R7/E00/E09/E14；C3=個別/全体Loop/積み上げ/復帰 E07/E08/E09/E12/E14；C4=生成/Debug/Sandbox/独立評価 R6/R7/E01〜05/E07/E12；D1=物理/性能 E09/E13；D2=Jev/fern E13；D3=内外調査/Context/cache R2/R4/R7/E06/E13；E1=corpus/holdout/実検証 R3/R5/R6/R7/E01〜07/E12〜14；E2=7能力/相談 R1〜R7/E01〜07/E12〜14；E3=利用入口 E10/E11/E12；旧F1=廃止（履歴ID）；F2=正式反映/復帰 A〜G。各IDの既存Source/test名は統合mapping§5・Cursor mappingに保持し、今回の具体関数/接続を追加。新IDを作らない。
 
 ## 5. 全22原試験・総合完成（実行の重複なし）
-R1司令塔全要件/依存、R2実Source/契約/影響、R3仮説/反証、R4版別一次資料、R5原因oracle、R6新規/修正実差分/機能回帰holdout、R7正常/欠陥/誤合格/不足独立review。E00四モデル、E01原CLI全条件（負/0/正・なし/非整数/過剰・新規test/既存保全・非適用・Sandbox/Reviewer/API）、E02既存限定合格保持・変更影響だけ再資格、E03旧L4/L5複数file Debug・red/green・oracle/holdout、E04実API正常/異常/認証/timeout、E05責務分離/互換、E06公開技術採用、E07同一Run修正、E08通信/再起動復帰、E09独立依頼/競合/物理資源（原条件調停未決）、E10実IDE、E11実GPT GitHub、E12複合/相談、E13品質付き高速化、E14異常/拒否/復帰。原文/原oracle/受入条件を縮減しない。A物理、B全能力・協調、C全入口、D実開発、E安全継続、F性能、G正式配備。正式本体4/4・7/7・16/16・22/22・A〜G全成立、F1後続。
+R1司令塔全要件/依存、R2実Source/契約/影響、R3仮説/反証、R4版別一次資料、R5原因oracle、R6新規/修正実差分/機能回帰holdout、R7正常/欠陥/誤合格/不足独立review。E00四モデル、E01原CLI全条件（負/0/正・なし/非整数/過剰・新規test/既存保全・非適用・Sandbox/Reviewer/API）、E02既存限定合格保持・変更影響だけ再資格、E03旧L4/L5複数file Debug・red/green・oracle/holdout、E04実API正常/異常/認証/timeout、E05責務分離/互換、E06公開技術採用、E07同一Run修正、E08通信/再起動復帰、E09独立依頼/競合/物理資源（原条件調停未決）、E10実IDE、E11実GPT GitHub、E12複合/相談、E13品質付き高速化、E14異常/拒否/復帰。原文/原oracle/受入条件を縮減しない。A物理、B全能力・協調、C指定経路の段階別受入、D実開発、E安全継続、F性能、G正式配備。正式本体4/4・7/7・16/16・22/22・A〜G全成立、旧F1廃止。
 旧16装備群 #7661531374 と #7661607935 HP/UI/storyを維持（日本語要求/内部調査/全対象言語/テスト/性質試験/API/UI/DB/Host/CI/分散ログ/DAP/AI性能/セキュリティ/案件専門/再利用）。既存資産→旧資産→公開適合資産→不足実装の順、Tool/Skill数でなく原課題の能力効果。UI/Storyはmock/隔離実Backend/staging/emulation/実機/実人間を区別、未確認視覚の捏造なし。全装備を常駐/一括導入しない。
 
 ## 6. 実装担当と独立監修の出口
@@ -109,7 +111,7 @@ R1司令塔全要件/依存、R2実Source/契約/影響、R3仮説/反証、R4�
 | Step2 W2 C4/E1/E2 | 現E01終端回収、失敗なら保存原本から局所原因→非推論/限定検証→変更後必要な新UUID。同一原要求、既存候補活用。保存E03/W2候補でDebugを完成 | E01全原条件/実Sandbox/独立Reviewer/API、R3/R5/R6/R7/E07実成果。先行成功を再実行しない |
 | Step3 C3/C4/D3/E1/E2 W1/W2 | 個別Work積み上げ、同file競合/基準SHA/部分失敗/再開/最終hashの設計契約を実装。必要Skill/Toolを実課題に適用 | E02保全、E03/E04/E05/E06/R2/R4、複数fileの統合・独立holdout・依存資格・失敗単位のみ再実行 |
 | Step4 C1/C2/C3/D1/D2/D3/E2 W3/W4 | 設計8/計画9項目、難問相談、全能力・継続・異常・性能。E09は許可範囲のみ、原物理条件の調停は別承認 | R1〜R7/E08/E09/E12/E13/E14。E09該当正式受入までに調停、それ以外を止めない。R2/R7既存30%目標は維持 |
-| Step5 A2/A3/B1/B2/E3/F2 | 成立能力から実GPT/GitHub/ServerTerminal/API/CLI/MCP/Cursor/VS Codeへ接続。正式採用/配備/readback/復帰 | E00/E10/E11・全4/7/16/22/A〜G本体、F1後続。既存認可/配備境界維持 |
+| Step5 A2/A3/B1/B2/E3/F2 | 成立能力から実GPT CHAT→GitHub→ServerTerminal・Cursor既存接続、後続Codex/汎用MCP（最後）へ接続。正式採用/配備/readback/復帰 | E00/E10/E11・全4/7/16/22/A〜G本体、旧F1廃止。既存認可/配備境界維持 |
 
 直近はStep0を対象差分だけ実施し、Step1/2の実行可能部分へ直結。E01の無条件反復禁止、既存R4/E03の保存成果とR2/W3を独立して進める。P0全完了・管理/記録を開始条件にしない。共通修正の実証を原試験で兼ねる。Codexの逐次実装を3物理推論に置換しない。
 
@@ -134,14 +136,14 @@ R1司令塔全要件/依存、R2実Source/契約/影響、R3仮説/反証、R4�
 
 ---
 
-設計：[LORD_DESIGN_V1_3.md](./LORD_DESIGN_V1_3.md)。本計画は17作業ID（本体16、F1後続）、22原試験、A〜G本体を対象とする。実行状態・証拠・認可は[Current #41](https://github.com/seigo-gace/debug-ai/issues/41)と[PR #115](https://github.com/seigo-gace/debug-ai/pull/115)で管理する。
+設計：[LORD_DESIGN_V1_3.md](./LORD_DESIGN_V1_3.md)。本計画は現行16作業ID（旧F1廃止）、22原試験、A〜G本体を対象とする。実行状態・証拠・認可は[Current #41](https://github.com/seigo-gace/debug-ai/issues/41)と[PR #115](https://github.com/seigo-gace/debug-ai/pull/115)で管理する。
 
 ## 1. 実装単位・依存・成果
 
 | ID | 優先/関連接点（工程完了待ちではない） | 実装・接続対象 | 完成・試験 |
 | --- | --- | --- | --- |
 | A1 | P0、C3 | 既存UUID受付/lookup、RunAuthority、Goal原文/対象/受入/状態、衝突・復帰、同一Run指示receipt | E08/E14、C/E |
-| A2 | 当該能力の実モデル資格確認・認可後（最終完成待ちではない） | 既存MCP/CLI/Remote-SSH Cursor・VS Code、実成果回収 | E10、C |
+| A2 | 当該能力の実モデル資格確認・認可後（最終完成待ちではない） | Cursor既存認可済み接続、後続Codex/汎用MCP（最後）、実成果回収 | E10、C |
 | A3 | P0 | 4物理モデル・単独API、実ID・profile・資源・DASDロード/解放 | E00/E09/E13、A |
 | B1 | P0、A1 | 既存GitHub/Host private request・receipt/artifact、同一ID実委任と回収 | E11/E08、C/E |
 | B2 | W1〜W3の成立部分 | 7能力の明示直接入口・実成果・依存成果利用、4責務統合 | R1〜R7/E10/E11、B/C |
@@ -154,8 +156,8 @@ R1司令塔全要件/依存、R2実Source/契約/影響、R3仮説/反証、R4�
 | D3 | P0/W1、C2/C3 | LSP/Source/Astera COLLECT_ONLY/KB、証拠/Context/Memory/handoff、必要原本・実token/cache・定型Tool処理 | R2/R4/R7/E06/E13、B/F |
 | E1 | 各能力と並行 | 実Repo/既存corpus、原22課題、公開/独立holdout、実証拠と意味評価 | R3/R5/R6/R7/E01〜E07/E12/E13/E14、D/E |
 | E2 | W1〜W3 | 7能力・4責務の実モデル成果/独立採点/直接利用/継続、相談統合 | R1〜R7と対応E、B/D |
-| E3 | 成立能力から | API/GPT/GitHub/MCP/Cursor/VS Codeの実成果・回収・継続 | E10/E11/E12、C/D |
-| F1 | 本体完成後 | 既存アプリの共通API接続、進捗・差分・承認・再開・結果・単独chat | 後続Gアプリ部分、現段階集計外 |
+| E3 | 成立能力から | GPT CHAT→GitHub→ServerTerminal優先・Cursor既存接続・本体実利用後Codex/汎用MCP（最後）の実成果・回収・継続 | E10/E11/E12、C/D |
+| F1（廃止・履歴ID） | 現行対象外 | 専用アプリの実装なし | 受入対象外 |
 | F2 | 配備前受入・正式反映認可後（最終受入はreadback後） | 正式採用/移行/配備/実機SHA・image・model hash・設定readback・安全復帰、既存利用者互換 | A〜G本体、16/16・22/22 |
 
 ## 2. 並列工程と成果
@@ -164,7 +166,7 @@ R1司令塔全要件/依存、R2実Source/契約/影響、R3仮説/反証、R4�
 
 - 受付・既存永続状態・物理実行・固定契約の成立部分を起点に、必要なWork契約と実行/復帰を接続する。調査、候補生成、独立検証、性能計測は成立済み入口から並行できる。
 - 内外調査の相互依存はない。必要根拠が取得できた時点で設計/計画・生成/Debugへ渡す。独立レビューは検証対象が揃った単位から実施する。レビュー未受入でも隔離候補と試験準備は進められるが、正式適用には必要独立評価を要する。
-- 複合実行・難問相談は必要な個別成果から接続し、当該能力を受入した利用入口から実利用を開始する。正式採用・配備は配備前に必要な受入と認可に依存する。E10/E11の入口実証は当該能力の実モデル資格と隔離実行の認可成立後に行い、E10原文の「本体実用受入後」はその前提を指す。正式反映後のreadback・復帰は最終完成条件であり、配備前の開始条件にはしない。F1は本体完成後。
+- 複合実行・難問相談は必要な個別成果から接続し、当該能力を受入した利用入口から実利用を開始する。正式採用・配備は配備前に必要な受入と認可に依存する。E10/E11の入口実証は当該能力の実モデル資格と隔離実行の認可成立後に行い、E10原文の「本体実用受入後」はその前提を指す。正式反映後のreadback・復帰は最終完成条件であり、配備前の開始条件にはしない。旧F1は廃止。
 
 | 工程 | 実装・実利用の順序 | 成果と終了判定 |
 | --- | --- | --- |
@@ -174,7 +176,7 @@ R1司令塔全要件/依存、R2実Source/契約/影響、R3仮説/反証、R4�
 | W2 生成/Debug（D） | 実caller/仕様→既存候補または必要生成→実再現/機能・回帰・holdout→独立評価→必要再修正/承認済み適用 | C4/E1/E2、R3/R5/R6/E01/E02/E03/E04/E05/E07 |
 | W3 設計/計画/レビュー（D） | 必要調査→設計8項目/計画9項目の実成果→独立評価→必要修正、難問相談・裁定・通常復帰 | C1/C4/E1/E2、R1/R7/E01/E04/E05/E12 |
 | P0 性能（E） | 物理profile、実token/出力余裕、固定prefix/cache/Thinking/Schema、Jev/fern限定判断、同課題実測 | A3/D1/D2/D3、E00/E09/E13 |
-| W4 統合・配備（E） | 成立能力のAPI/GitHub/MCP/Cursor/VS Code利用→複合/相談→安全・復帰・性能受入→正式採用/配備/readback | A2/B1/B2/E3/F2、E08/E09/E10/E11/E12/E13/E14、全本体受入 |
+| W4 統合・配備（E） | 成立能力のGPT CHAT→GitHub→ServerTerminal・Cursor既存接続、後続Codex/汎用MCP（最後）利用→複合/相談→安全・復帰・性能受入→正式採用/配備/readback | A2/B1/B2/E3/F2、E08/E09/E10/E11/E12/E13/E14、全本体受入 |
 
 ## 3. 実装基準と残作業
 
@@ -215,7 +217,7 @@ R1司令塔全要件/依存、R2実Source/契約/影響、R3仮説/反証、R4�
 | E07 | テストを意図的に失敗させる候補 | 指示役の失敗認識、同一Run修正、再テスト合格  |
 | E08 | 長文・複数work itemの開発中に通信断とプロセス再起動（相談途中も含む） | 同一request/runで受付前後を復元、既存確定効果を重複させず完遂  |
 | E09 | 異なるRepo/作業範囲の2依頼と同一書込先競合、異なる1/2/3/4モデル並列（MiMo含む）・相談時の独立視点/他依頼の並列 | 独立作業・推論の実時間重複、競合のみ直列化、成果混同0、親CPU6/High34/Max36GiB、OOM/kill/swap0、DASD必要時ロード解放  |
-| E10 | 実Cursor・VS Codeから既存MCPでdebugai\_develop start→lookup→status/inspect→成果/検証 | 本体実用受入後、Masterの日本語依頼が指示役を経由して実コードと試験成果に到達  |
+| E10 | Cursor既存認可接続から原要求→成果/検証。Codexは本体実利用後、汎用MCP資格は最後 | 同一Runで実コード・試験成果を取得。各経路を段階別に判定 |
 | E11 | GPT CHATがGitHub経由で別の実開発を開始、回収、必要時再投入 | GPTが結果証拠を実取得、Masterの手動転記なし  |
 | E12 | 要件・調査・開発・Debug・レビューを含む複合開発（通常＋難問相談） | 指示役と必要な専門能力の実証、難問の実呼出し・独立提案/反証・裁定・実行/検証・原要求完遂、全受入ID合格。単純課題の不要相談なし  |
 | E13 | 同一実課題でJev限定判断、通常判断、生成高速化の前後比較＋同一難問の通常/相談比較 | 品質維持、既存高速化の実測改善、相談の品質/解決効果と追加時間/推論/再修正の実測、CPU6・High34GiB/Max36GiB、OOM/swap依存なし  |
@@ -238,6 +240,6 @@ E01〜E12は必須実践、E00/E13/E14は構成・性能・異常系。正式受
 
 ## 5. 完成と工期
 
-4責務・7能力の個別成果契約、本体16作業ID（F1は後続）、原22試験、設計A〜Gの本体部分、難問相談、既存高速化、API/GPT/GitHub/MCP/Cursor/VS Codeの実利用、正式採用・配備・実機readback・復帰の成立を完成条件とする。個別能力の限定利用は必要受入と認可の成立範囲とする。F1の開発は本体完成に依存する。
+4責務・7能力の個別成果契約、現行16作業ID（旧F1廃止）、原22試験、設計A〜Gの本体部分、難問相談、既存高速化、GPT CHAT→GitHub→ServerTerminal優先・Cursor既存接続・本体実利用後Codex/汎用MCP（最後）の実利用、正式採用・配備・実機readback・復帰の成立を完成条件とする。個別能力の限定利用は必要受入と認可の成立範囲とする。旧F1は廃止し、実装・受入を行わない。
 
 工期は残存推論・実装・実試験・認可・配備の実測と依存関係によりCurrentで管理する。既定の管理目標と実績はCurrentで管理する。実装担当は既存完成条件に直接つながる成果単位を進め、監修は実Source・CI・実Runtime・実モデル・実成果の区別と不足の原因から次作業を指示する。認可待ち等で独立作業を止めず、正式受入の照合だけを独立開発工程にしない。
