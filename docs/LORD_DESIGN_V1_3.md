@@ -1,5 +1,7 @@
 # Lord — 製品設計 v1.3
 
+**Master確定・2026-12-13 16:12 JST 利用経路と優先順位の改訂**：Lord専用アプリ（旧F1）は延期ではなく設計・実装・受入対象から廃止する。旧F1 ID・履歴は追跡用のみ、現行16作業IDを維持し新IDを作らない。最優先は本体4責務/7能力の実用完成とGPT CHAT→GitHub→既存ServerTerminal→Lordの実利用・同一Run成果回収。Cursorは既存認可済み接続経路を再利用して利用可能にする。Codexからの利用も追加するが本体実利用成立後の最終統合工程とし、汎用MCPとしての実利用・資格確認は最後に行う。既存MCP/API/CLI/通信機構・互換性は保全し、必要な既存接続利用を妨げない。新規専用UI/アプリ、独立VS Code入口等は要求しない。他製品のUI開発能力は維持する。E10/C/A2/E3の接続受入は上記順序へ変更し、MCP/Codex未完を本体実用化の先行条件にしない。原22試験の識別子と他の受入条件・安全認可・資源・既存成果は維持。競合する旧記述は履歴であり本決定が優先。
+
 **製品設計の最上位原則（Master 2026-12-13 11:14 JST訂正）**：AIの膨大な学習済み知識、未知の状況に対する柔軟な判断、推論・発想・応用・自己修正・専門協調を最大限活用して実成果を完成させる。プログラム・Prompt Work・Skill・Tool・KB・Agent Loop・検証・資源調停は、この能力を引き出すための周辺装置である。AIを固定分岐や定型処理に押し込めること、AIの仕事を意味判断だけに限定すること、機械化率・規則遵守自体を目的化することは設計目的に反する。AIが原要求に沿って必要な方法を発見・比較・選択し、許可済みToolを使い、観測に応じて仮説・計画・実装を修正できるようにする。プログラムは確定情報・反復作業・実行・検証・状態保全・安全境界を正確かつ効率的に支援する。何を機械化するかは実成果の品質・速度・柔軟性への寄与で決める。能力最大化と効率化は一体であり、AIが学習済み知識を横断的に組み合わせ、未知の問題に対して仮説・方法・Tool・協調相手を自ら選択し、実行結果から方針を更新できる余地を確保する。効率化は必要な思考や試行を削ることではなく、重複情報・再取得・再生成・不要な呼出・待機・形式変換・手戻りを減らし、実成果完成までの総時間・資源と品質を改善すること。単純な仕事を短い経路で処理できることと、難しい仕事に必要な探索・推論・実行を許すことを両立する。AIの知識は事実の保証ではなく、必要な実証拠と独立評価で確かめる。既存の認可・安全・全要求・物理制約は維持する。以下の各節をこの原則で解釈する。
 
 ## 2026-12-13 実行契約・受付停止の根因是正（既存ID内、Source基準49e2288d）
@@ -14,7 +16,7 @@
 
 ## 2026-12-13 資産再利用実経路・全Source照合 — LORD-REUSE-PATH-20261213
 
-既存最上位原則・LORD-CAPABILITY-REUSE-20261213を実caller調査と実検索で具体化する。原17 ID・原22試験・A〜G、16実務能力群、UI/ロープレ/story (#7661531374/#7661607935)、F1後続、認可・安全・物理枠・独立評価を全維持。既存の現Run/個別Work積み上げを停止しない。
+既存最上位原則・LORD-CAPABILITY-REUSE-20261213を実caller調査と実検索で具体化する。旧17 ID（現行16・旧F1廃止）・原22試験・A〜G、16実務能力群、UI/ロープレ/story (#7661531374/#7661607935)、旧F1廃止、認可・安全・物理枠・独立評価を全維持。既存の現Run/個別Work積み上げを停止しない。
 
 - AIの学習済み知識からまず方法を発見し、原要求・実装契約・不確実性・時短効果から必要な調査/資産/Tool/協調を自ら選ぶ。検索・Skill選択専用呼出・全役起動を一律前置しない。必要知識を取得できない場合には安全な代替・既存能力・調査の変更を選び、根拠なしの完了を禁止する。
 - 知識源は既存Repo/成果、TGserverの履歴/知識、G-ACE Dev KBの資産検索/原文、ModuleCatalogの版固定実資産、Astera等の外部調査/一次資料を区別する。現行 `workflow.js` L480/L4425 と `read-only-tool-runtime-base.js` L455–477のknowledge.searchはTGserverのみ。TGserverの接続をDev KB/Catalog接続済みと扱わない。既存KBの所有者認可済みread-only search/exactを実Runtimeに接続し、既存Registry・Tool Loop・Evidence Registry・Work成果へ供給する。CHAT専用bridgeをLordへ無断転用せず、既存Host/KB所有者の正式利用経路を確認して利用する。未認可・未配備時は明示して独立可能な開発を続行。KB/Index/Catalog/DBの複製・再登録・全資産投入は禁止。
@@ -45,7 +47,7 @@ Master 13:24 JST決定。AIの学習済み知識を第一の知的資源とし�
 
 ## 2026-12-13 完成設計・実装契約の統合 — LORD-COMPLETION-REPLAN-20261213
 
-Masterの10:43/10:53 JST指示により、完成開発計画 #7663926396 を正式設計の実行契約へ反映する。既存v1.3・LORD-INTEGRATED-COMPLETION-20261213・4責務/7能力/17ID（本体16、F1後続）/22原試験/A〜G・既存モデル/資源/認可を維持。旧実行順序の競合のみ本節と新計画を優先。製品Source変更・正式受入更新ではない。実行状態はCurrent #41。具体実装・依存・証拠は同改訂の LORD_DEVELOPMENT_PLAN_V1_3.md / LORD_COMPLETION_MAPPING_V1_3.md と一体適用。
+Masterの10:43/10:53 JST指示により、完成開発計画 #7663926396 を正式設計の実行契約へ反映する。既存v1.3・LORD-INTEGRATED-COMPLETION-20261213・4責務/7能力/現行16ID（旧F1廃止）/22原試験/A〜G・既存モデル/資源/認可を維持。旧実行順序の競合のみ本節と新計画を優先。製品Source変更・正式受入更新ではない。実行状態はCurrent #41。具体実装・依存・証拠は同改訂の LORD_DEVELOPMENT_PLAN_V1_3.md / LORD_COMPLETION_MAPPING_V1_3.md と一体適用。
 
 ### 1. 分業制を利用した生成能力・大規模開発の完成構造（C1/C2/C3/C4/D1/D3/E1/E2）
 司令塔がGoal/原要求/受入/対象/依存を保持して意味完結する実装単位を決める。内部調査は実Source/契約/Caller/影響、外部調査は必要時の一次資料/版/適合資産を供給する。コード生成担当は必要情報のみに基づき高精度な小単位を生成する。Debug担当は再現/仮説/反証/実診断と局所修正の根拠を供給し、独立Reviewerは原要求と実証拠で判断する。全役固定呼出はしない。親Workと子Workの責務分離・必要能力選択を維持。生成担当に司令塔や調査の確定済み事実を再判断させない。
@@ -58,7 +60,7 @@ Masterの10:43/10:53 JST指示により、完成開発計画 #7663926396 を正�
 
 ### 3. Debug・検証・受入（C4/E1/E2）
 既存Sandboxを構成・診断・試験に利用、正常部分のbytes/BOM/EOL/末尾改行を保持。a新規test（原oracle不変/新規test実行）、b認可済み既存test変更（旧baseline保持/独立意図と強度/弱体化拒否）、c依存ありRepo（manifest/lock/固定toolchain/資格付き依存/出所）の実用資格を完成。既存sidecar+landlock+seccomp/範囲/認可を保持。全RepoをAIへ送らず許可物理treeと索引を利用。新規依存の任意install、試験弱体化、保護holdout流用、勝手な制限緩和は禁止。保存E03/W2/R2/R4/W3を必要に応じ再利用し、実モデルで単位生成・局所修正・統合・復帰・独立評価を実証。E01は共通能力の原試験の一つであり全実装の開始条件ではない。
-性能比較は同じモデル/原要求/独立品質基準で、直接能力、Tool/Skill、形式、分業handoff、積み上げ/局所修正の寄与を区別。既存R2/R7の30%目標、E13、4B最大2/9B排他、CPU6/High34/Max36GiBを維持。E09の原3/4物理同時条件は別承認まで未調停。正式受入4/4・7/7・16/16・22/22・A〜G、既存API/CLI/MCP/GPT/GitHub/Cursor/VS Code、正式反映/復帰、F1後続の全条件を維持。
+性能比較は同じモデル/原要求/独立品質基準で、直接能力、Tool/Skill、形式、分業handoff、積み上げ/局所修正の寄与を区別。既存R2/R7の30%目標、E13、4B最大2/9B排他、CPU6/High34/Max36GiBを維持。E09の原3/4物理同時条件は別承認まで未調停。正式受入4/4・7/7・16/16・22/22・A〜G、既存GPT CHAT→GitHub→ServerTerminal優先・Cursor既存接続・本体実利用後Codex/汎用MCP（最後）、共通API/CLI再利用、正式反映/復帰、旧F1廃止の全条件を維持。
 
 [同期統合原文 #7663986023](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7663986023) / [完成実装計画 #7663926396](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7663926396)。既存文書の旧実行順・残作業表は履歴とし、本改訂の実行契約・残作業を優先。原受入と全既存成果は維持。
 
@@ -66,7 +68,7 @@ Masterの10:43/10:53 JST指示により、完成開発計画 #7663926396 を正�
 
 ## 2026-12-13 確定修正設計 — LORD-INTEGRATED-COMPLETION-20261213
 
-Masterの総合監修レビュー反映・修正設計統合指示に基づく現行v1.3の具体化。4責務・7能力・17 ID（本体16、F1後続）・原22試験・A〜G・難問相談・既存権限/モデル/資源を維持する。競合する旧実行方法だけ本節を優先し、旧成果・履歴は保全。製品Source変更、正式受入、性能達成の宣言ではない。監修GPTが設計・技術選定・独立評価、Codexが実装・実試験・証拠回収、Masterが企画/利用者評価/本人に限る承認を担当。GPT自身の作業並行とLord物理推論を混同しない。最新状態はCurrent #41、GitHub確認基準は f2938907947a13c2f39b7d5a404ccede02af09cf、未push実装は未確認。先行 #7661015382/#7661130182/#7661266832/#7661391954/#7661531374/#7661607935/#7661861610/#7662286415/#7662381380/#7662408631/#7662519701 を統合参照し、同等修正を再実装しない。
+Masterの総合監修レビュー反映・修正設計統合指示に基づく現行v1.3の具体化。4責務・7能力・現行16 ID（旧F1廃止）・原22試験・A〜G・難問相談・既存権限/モデル/資源を維持する。競合する旧実行方法だけ本節を優先し、旧成果・履歴は保全。製品Source変更、正式受入、性能達成の宣言ではない。監修GPTが設計・技術選定・独立評価、Codexが実装・実試験・証拠回収、Masterが企画/利用者評価/本人に限る承認を担当。GPT自身の作業並行とLord物理推論を混同しない。最新状態はCurrent #41、GitHub確認基準は f2938907947a13c2f39b7d5a404ccede02af09cf、未push実装は未確認。先行 #7661015382/#7661130182/#7661266832/#7661391954/#7661531374/#7661607935/#7661861610/#7662286415/#7662381380/#7662408631/#7662519701 を統合参照し、同等修正を再実装しない。
 
 ### 1. 目的・責務・選択
 GPTが自ら効率的に処理できる仕事は直接行い、Lordへ内部/外部調査、設計/計画、コード生成、Debug、独立レビューを必要能力単位で委任。依存する複数工程は既存Command Module→Workflow/Work Graph→Role Work Item→Tool→Evidence/Sandbox→completion-gateに委任し、GPTの逐次介入を減らす。直接能力・複合開発・診断のみ・候補のみ・承認済み適用を区別。既存API/MCP/CLI/GitHub/ServerTerminalのrequest_id/run_id、原要求/対象Repo/revision/成果契約/依存証拠/未達/承認を保持し、状態所有者はRunAuthorityのみ。既存承認、証拠、受入、独立評価を迂回しない。固定全役起動や固定長経路は不要。単純依頼は短い経路、難問は必要視点の相談/反証/裁定後に通常実行へ復帰。
@@ -85,7 +87,7 @@ Aiderのモデル別編集形式、SWE-agentの編集・診断・局所修正、
 roles.js personalGraphResourceAvailableはgraph局所制御、既存AI Core Gateが全体権威。CPU親6/High34GiB/Max36GiB、各model1slot、4B最大2・同一モデル重複なし、MiMo9B排他、DASD必要時ロード/解放。常駐deepseek4b/qwen38/mimo9b、既存役割選択を保持。4B二並列は単独との実成果量/速度/pressure比較で有利な時のみ、悪化時は逐次。重いToolは推論を妨げない資源枠、独立Workは依存/書込競合/物理枠で調停。3/4物理同時推論は禁止。E09原3/4重複条件との矛盾は未決、Masterの別途明示承認を要する。推奨調停案は4モデル単独能力＋許可内2並列＋9B排他＋3/4論理Workの実時間重複（実行可能な機械処理/独立作業の重複で証明、単なるqueueを並列としない）＋競合/復旧/資源/性能を区別して評価。原条件を勝手に置換・合格扱いしない。E09該当正式受入のみ保留、他工程は継続。
 
 ### 6. 装備・実務・品質（C2/D3/E1/E2/E3）
-先行#7661531374の16能力群と#7661607935のHP/UI/ロープレ/実用storyを全範囲維持。現行→旧DebugAI→既存ModuleCatalog80/KB→完成公開Tool→必要部品→不足独自実装。P0は編集/AST/LSP/静的診断/言語別test/依存資格/実Runtime Debug、P1は原課題に応じAPI/DB/UI/CI/Host/分散ログ/セキュリティ、P2は案件固有Skill/決済/通知/メディア/native等必要時。ESLint10.17.0/ast-grep0.51.4/Ruff0.17.7/Pyright1.1.414は導入報告、独立確認前。TypeScript7.0.2は旧HEAD依存。各採用版のLICENSE/NOTICE/依存ライセンス/lock/配布hash/脆弱性/資源/隔離/実dispatchを確認。全Tool常駐・重複追加なし。ロープレは利用者視点の仮説、独立評価と実ユーザーを区別。UI/UX/レスポンシブ/導線/異常復帰、実browser DOM/trace/console/network/visual差分、API/CLI/MCP/AI/DB/Host/Botまで原要求→利用目的→操作→実効果→失敗復帰→独立評価を実行。mock/隔離実Backend/staging/端末emulation/実機/実人間評価を区別。視覚未評価を見たと称さない。F1後続は他製品UI能力の延期を意味しない。
+先行#7661531374の16能力群と#7661607935のHP/UI/ロープレ/実用storyを全範囲維持。現行→旧DebugAI→既存ModuleCatalog80/KB→完成公開Tool→必要部品→不足独自実装。P0は編集/AST/LSP/静的診断/言語別test/依存資格/実Runtime Debug、P1は原課題に応じAPI/DB/UI/CI/Host/分散ログ/セキュリティ、P2は案件固有Skill/決済/通知/メディア/native等必要時。ESLint10.17.0/ast-grep0.51.4/Ruff0.17.7/Pyright1.1.414は導入報告、独立確認前。TypeScript7.0.2は旧HEAD依存。各採用版のLICENSE/NOTICE/依存ライセンス/lock/配布hash/脆弱性/資源/隔離/実dispatchを確認。全Tool常駐・重複追加なし。ロープレは利用者視点の仮説、独立評価と実ユーザーを区別。UI/UX/レスポンシブ/導線/異常復帰、実browser DOM/trace/console/network/visual差分、API/CLI/MCP/AI/DB/Host/Botまで原要求→利用目的→操作→実効果→失敗復帰→独立評価を実行。mock/隔離実Backend/staging/端末emulation/実機/実人間評価を区別。視覚未評価を見たと称さない。専用アプリ廃止は他製品UI能力の削減を意味しない。
 
 ### 7. 原典・採用判断
 Aider https://aider.chat/docs/more/edit-formats.html および https://aider.chat/docs/leaderboards/edit.html 、SWE-agent https://github.com/SWE-agent/SWE-agent/tree/main/tools/edit_anthropic 、Codex https://github.com/openai/codex/tree/main/codex-rs/apply-patch 、ast-grep https://ast-grep.github.io/guide/rewrite-code.html 、Agentless https://arxiv.org/abs/2407.01489 、AutoCodeRover https://arxiv.org/abs/2404.05427 、mini-SWE-agent https://github.com/SWE-agent/mini-swe-agent 、Anthropic https://www.anthropic.com/research/building-effective-agents 、llama.cpp https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md 。公開成果は現Lordの実測ではない。候補資産の未確認固定版を採用済みとしない。全面再設計不要は現既存機構を第一選択とする設計判断であり、必要な関数修正を禁止しない。
@@ -100,7 +102,7 @@ Aider https://aider.chat/docs/more/edit-formats.html および https://aider.cha
 
 Lordは利用者の開発要求を理解し、必要な調査・設計・計画・新規開発・機能追加・修正・Debug・試験・独立レビューを行い、要求された実成果を返す開発特化AIである。単独能力、複合開発、途中の追加判断、長時間の継続、失敗からの復旧を共通実行機構で提供する。調査・設計・計画のみの依頼も独立した成果として扱う。
 
-利用入口は既存API、CLI、MCP（Cursor/VS Code）、GPTによるGitHub/Host委任。専用アプリF1は本体完成後に同じAPIへ接続する。既存DebugAIの実行・Skill・Tool・学習済み重み・検証資産、既存AI Core、公開済み適合資産、およびMasterが個人利用のために保有し利用を指定したミラーコピー・非公開資料を利用する。公開の有無だけを理由に調査・比較・再利用の対象から除外しない。追加学習・蒸留・有料教師・追加物理モデルは本製品の範囲外。旧API、役割ID、schema、Run、証拠、既存利用者の互換性を維持する。
+利用入口はGPT CHAT→GitHub→ServerTerminalを優先し、Cursor既存接続を再利用。Codex・汎用MCP（最後）は本体実利用成立後。専用アプリは廃止。既存DebugAIの実行・Skill・Tool・学習済み重み・検証資産、既存AI Core、公開済み適合資産、およびMasterが個人利用のために保有し利用を指定したミラーコピー・非公開資料を利用する。公開の有無だけを理由に調査・比較・再利用の対象から除外しない。追加学習・蒸留・有料教師・追加物理モデルは本製品の範囲外。旧API、役割ID、schema、Run、証拠、既存利用者の互換性を維持する。
 
 ## 2. 能力とモジュール構成
 
@@ -259,9 +261,9 @@ Command Moduleが原要求・論点・受入ID・根拠・期待成果・反証�
 
 共通APIはGET /v1/develop/capabilities、POST /v1/develop/start、POST /v1/develop/lookup。startはrequest_id(UUID)、repo、request原文、optional role（capabilities.direct_roles）。許可Repoの基準revisionを確定し、受付をRun生成前に永続化してPLANNINGを速やかに返す。同一入力でlookupし、durable run_idまたは明示終端を取得。同一UUID異内容/role/revision衝突は409、同一入力再送は現行receipt。同一Runのstatus/inspect/resume/patch-candidate/verifyを使用。PLAN_ONLY/PLANNING_FAILED_OR_UNCERTAINは実行成功ではない。patch適用開発のcompleteは厳格なWorkflow COMPLETEと証拠で決定。既存receiptのcomplete、execution_finished、followup_required、candidate_deliveryの互換と安全境界は保持する。その上で、利用者/controlling parentが要求された個別成果の検証済み状態、処理終了、未達、追加操作の必要性、認可待ち、適用済みmission completionを識別できる既存status/inspect/receipt契約を完成させる。既存の具体的状態と証拠から決定し、曖昧な状態の新規集約や自動別UUID再投入を行わない。既存固定3taskの候補delivery判定を再計画後のgraphへ用いる場合は、task数だけでなく現行graphの要求・有効候補・検証・独立レビューbindingを照合する。モデル単独chat completions/models/healthと開発委任を分離する。
 
-MCPは既存14 Tool（従来13＋debugai_develop）、stdio、bin/debugai.js/bin/debugai-mcp.mjs/mcp/server.mjsを使用。Cursor/VS Code Remote-SSHの既存MCP entryからdocker exec -iとnode /app/bin/debugai-mcp.mjs、認可済みprivate loopbackを指定し、他設定と認証を維持する。start/lookup/status/wait/inspect/resume/候補/検証/承認済みGitOpsで実成果を取得する。MCPはIDEのLLM provider置換とは別。
+MCPは既存14 Tool（従来13＋debugai_develop）、stdio、bin/debugai.js/bin/debugai-mcp.mjs/mcp/server.mjsを保全。Cursorは既存認可済み接続（必要な既存MCP entry、Remote-SSH、private loopback等）を再利用する。Codex接続は本体実利用後の最終統合工程、汎用MCPとしての実利用資格は最後。start/lookup/status/wait/inspect/resume/候補/検証/承認済みGitOpsの成果契約を共用し、既存認証を維持する。IDEのLLM provider置換や新規独立VS Code入口は要求しない。
 
-GPT/GitHubは既存server-coreのChat Host Request/ServerTerminal/Actions/receipt/private artifactを通して固定許可済みprivate endpointへ共通APIを呼び、同一request/runで実成果・証拠を回収する。入力はJSON契約、対象Repo・固定endpointを検証し、任意shell展開・公開経路への機密転記を防ぐ。既存owner認可とprivate接続を使用する。配備は承認済みSource SHA・image・モデルhash・設定・resource/health・旧利用者互換・復帰を読み戻し、実機検証する。F1は既存chat/index.js/ui.jsを共通APIへの表示・入力層とし、進捗・役割・差分・承認・結果・再開・単独chatを提供する後続工程。
+GPT/GitHubは既存server-coreのChat Host Request/ServerTerminal/Actions/receipt/private artifactを通して固定許可済みprivate endpointへ共通APIを呼び、同一request/runで実成果・証拠を回収する。入力はJSON契約、対象Repo・固定endpointを検証し、任意shell展開・公開経路への機密転記を防ぐ。既存owner認可とprivate接続を使用する。配備は承認済みSource SHA・image・モデルhash・設定・resource/health・旧利用者互換・復帰を読み戻し、実機検証する。旧F1専用アプリは設計・実装対象から廃止。共有API・既存利用者互換のSourceは保全し、専用UIの追加開発はしない。
 
 ## 9. 完成・品質・安全の受入
 
@@ -269,13 +271,13 @@ GPT/GitHubは既存server-coreのChat Host Request/ServerTerminal/Actions/receip
 | --- | --- |
 | A | 4モデル単独API、3常駐＋DASDロード/解放、実物理ID、CPU6/High34/Max36、OOM/swap依存なし |
 | B | 4責務・7能力それぞれの実モデル成果、独立評価、直接/複合利用、継続/失敗処理、実並列・競合隔離、モデル切替・同一Run再計画、難問相談と通常復帰、日本語要求保持。E09の全原条件は計画で管理 |
-| C | 本体受入能力を既存MCPでCursor/VS Codeから、API・GPT/GitHubで実利用し成果回収・継続 |
+| C | GPT CHAT→GitHub→ServerTerminal実利用を優先、Cursor既存接続で成果回収・継続。Codexと汎用MCPは本体実利用後の最終工程（MCP最後） |
 | D | 新規/機能追加/Debug/調査/API/責務分離/失敗修正/長時間/複数依頼/複合開発の実成果と独立試験 |
 | E | 重複効果0、要件欠落0、許可外変更0、虚偽完了0、通信断/再起動/失敗の同一Run復帰 |
 | F | 既存JCV/Jev互換高速判断・生成高速化の品質付き実測と採用、追加学習・有料教師0 |
-| G | 正式採用したsource/image/model/設定の実機readback、安全・復帰。アプリ部分はF1後続 |
+| G | 正式採用したsource/image/model/設定の実機readback、安全・復帰。専用アプリは対象外 |
 
-本体完成は4/4責務、7/7能力、16/16現段階作業（全17 ID、F1後続）、22/22原試験、A〜G本体、相談、高速化、全既存利用入口、正式採用・実機検証の成立。証拠は対象・revision・契約・実モデル・効果・独立判定に対応させる。限定利用は当該能力の必要受入と認可が成立した範囲。能力の実モデル資格確認、認可済み隔離環境での入口試験、正式採用前の受入、正式反映後のreadbackを区別する。正式完成は全段階の成立後であり、入口試験や配備前試験に最終完成を前提とする循環を作らない。試験と正式利用は区別する。受入証拠は対象Source SHA（製品コードと仕様改訂の区別）、課題/要求版、実Run/物理モデル・weight・設定、Host/Runtime・image、候補/適用/再試験receipt、独立評価を必要範囲で相関する。Source CI、隔離fixture、実モデル個別成果、認可済みHost反映、実Runtime受入、正式採用・本番利用を独立に判定し、未取得値はUNKNOWN、正式未達はNOT_ACCEPTEDと区別する。既存合格は消さず、変更影響と契約の一致により再利用可否を判断する。全体CIやドキュメントだけの改訂は実モデル証拠を新規に成立させない。これは既存Current/PR/Run/receiptの照合方法であり、新台帳・実行基盤・監視機構を要求しない。
+本体完成は4/4責務、7/7能力、16/16現段階作業（現行16 ID、旧F1廃止）、22/22原試験、A〜G本体、相談、高速化、指定経路の段階別受入、正式採用・実機検証の成立。証拠は対象・revision・契約・実モデル・効果・独立判定に対応させる。限定利用は当該能力の必要受入と認可が成立した範囲。能力の実モデル資格確認、認可済み隔離環境での入口試験、正式採用前の受入、正式反映後のreadbackを区別する。正式完成は全段階の成立後であり、入口試験や配備前試験に最終完成を前提とする循環を作らない。試験と正式利用は区別する。受入証拠は対象Source SHA（製品コードと仕様改訂の区別）、課題/要求版、実Run/物理モデル・weight・設定、Host/Runtime・image、候補/適用/再試験receipt、独立評価を必要範囲で相関する。Source CI、隔離fixture、実モデル個別成果、認可済みHost反映、実Runtime受入、正式採用・本番利用を独立に判定し、未取得値はUNKNOWN、正式未達はNOT_ACCEPTEDと区別する。既存合格は消さず、変更影響と契約の一致により再利用可否を判断する。全体CIやドキュメントだけの改訂は実モデル証拠を新規に成立させない。これは既存Current/PR/Run/receiptの照合方法であり、新台帳・実行基盤・監視機構を要求しない。
 
 ## 10. 実装接点・再利用参照
 
