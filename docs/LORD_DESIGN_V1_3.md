@@ -1,5 +1,35 @@
 # Lord — 製品設計 v1.3
 
+## 2026-12-13 確定修正設計 — LORD-INTEGRATED-COMPLETION-20261213
+
+Masterの総合監修レビュー反映・修正設計統合指示に基づく現行v1.3の具体化。4責務・7能力・17 ID（本体16、F1後続）・原22試験・A〜G・難問相談・既存権限/モデル/資源を維持する。競合する旧実行方法だけ本節を優先し、旧成果・履歴は保全。製品Source変更、正式受入、性能達成の宣言ではない。監修GPTが設計・技術選定・独立評価、Codexが実装・実試験・証拠回収、Masterが企画/利用者評価/本人に限る承認を担当。GPT自身の作業並行とLord物理推論を混同しない。最新状態はCurrent #41、GitHub確認基準は f2938907947a13c2f39b7d5a404ccede02af09cf、未push実装は未確認。先行 #7661015382/#7661130182/#7661266832/#7661391954/#7661531374/#7661607935/#7661861610/#7662286415/#7662381380/#7662408631/#7662519701 を統合参照し、同等修正を再実装しない。
+
+### 1. 目的・責務・選択
+GPTが自ら効率的に処理できる仕事は直接行い、Lordへ内部/外部調査、設計/計画、コード生成、Debug、独立レビューを必要能力単位で委任。依存する複数工程は既存Command Module→Workflow/Work Graph→Role Work Item→Tool→Evidence/Sandbox→completion-gateに委任し、GPTの逐次介入を減らす。直接能力・複合開発・診断のみ・候補のみ・承認済み適用を区別。既存API/MCP/CLI/GitHub/ServerTerminalのrequest_id/run_id、原要求/対象Repo/revision/成果契約/依存証拠/未達/承認を保持し、状態所有者はRunAuthorityのみ。既存承認、証拠、受入、独立評価を迂回しない。固定全役起動や固定長経路は不要。単純依頼は短い経路、難問は必要視点の相談/反証/裁定後に通常実行へ復帰。
+
+### 2. Prompt Work・時間予算（C1/C2/D1/D3）
+固定Master/Manifest/Guardrails、信頼済みrole/phase、必要Skill/Tool、実出力契約、原要求/必要原文/現状態を既存invocation-compiler、runtime-packets、role-prompt-evidence、context-compressionで分離。原文/原ID/権限/禁止/例外/契約/依存/受入を不変保存し、重複のみ機械除去。必要なcaller/callee/型/契約/既存試験/反証をLSP/AST/検索で供給し、未探索・切詰めを明示。不足根拠は取得してから意味判断し、情報欠落による手戻りを測る。AIは意味・設計・生成・診断・独立評価、機械は確定ID/path/依存/型/hash/実行結果/状態/統合。原要求の要約を原本の代用にしない。command-module/index.js/work-graph.jsで既知inventoryから機械graph、意味選択だけモデル。runtime-packetsのprojectionは原本digestを維持。実Tokenizer/Template parityを確認したうえでinput-token-shadowの受動診断と既存AI Core予算を接続し、contextと時間を別々に評価。未資格token推定を強制拒否Gateにしない。T概算=未cache入力/prefill速度+出力/decode速度+queue/固定費/キャッシュ復元等。600秒の既存上限内で実測に基づく余裕を確保、収まらなければ意味のある単位へ分割。必要成果を切捨てない。E01初期目安入力3500/出力1000（約352秒、付帯費除外）、3000/800は約293秒。停止した6010/1691・336/264秒との時間差であり、正常完了性能や51%削減の実証/上限ではない。Cache cold/warm、実wire、実終了種別、queue/TTFT/prefill/decode、全工程を計測。既存cache_prompt、適合するGrammar/schema、thread/NG-ram、Jev/fernを実機互換・品質・資源を確認して限定採用。外部OwnerのAI Core設定を無断変更しない。時間延長・一律出力削減・同条件再推論を主解決にしない。
+
+### 3. 生成・Debug・積み上げ契約（C3/C4/E1）
+Aiderのモデル別編集形式、SWE-agentの編集・診断・局所修正、Codex apply-patchの必要部品、Agentless/AutoCodeRoverの局所調査、mini-SWE-agent/Anthropicの簡潔な制御を既存機構に適用する。短い新規fileは本文中心、既存fileは一意局所差分、既知安全変換はast-grep/ESLint/Ruff等。固定path/operation/IDは機械付与、原形式互換維持。既存PatchService/patch-coreを優先し、公開Editorは不足機能のみ固定版で実利用。曖昧な意味修正だけAI。不要な全候補再生成禁止。workflow.js prepareGraphCandidate/prepareReadOnlyPatchCandidate/repairIsolatedSyntax、work-graph-execution.js、role-work-item/adapter.js/model-step.js/durable-store.js、patch-core.js preparePatchCandidate/candidateExpectedState、sandbox-patch-candidate.js isolatedOperations/qualifiedCandidateFailures、completion-gate.jsを接続。
+既存Work Graphの単一candidate task/最終候補契約は維持し、その内側の個別Workで積み上げる。原Run/要求hash/基準SHAとsnapshot digest/計画revision/作業ID/許可pathとsymbol/依存成果ID・hash/入力binding/正規変更/前後hash/試験・証拠refを既存durable recordへ固定。個別成果は完全で検証可能な単位のみ保存、不完全JSONや未知効果を成功扱いしない。非重複pathは基準・依存一致で機械統合。同一file別箇所は最新中間候補hash・一意対象・依存を照合して順序付き適用、重複/曖昧は影響Workだけ再計画。新規fileの局所修正は元create本文に機械反映し、存在しない元fileへのreplaceにしない。既存fileは検証済み順序付きreplace、元のBOM/CRLF/LF/終端改行/無関係bytesを保持。書込範囲、symlink、基準hash、権限をadapterと最終候補の両方で検査。基準SHA変化時は旧候補不変・無断適用禁止、変更影響と新基準の資格を検証し別revisionへ束縛。依存が変わった後続だけ再資格確認。個別失敗は正常成果を保持、RunAuthorityの原子的commit・世代/step receiptで再開、未知効果再dispatch禁止。最終canonical candidateは元snapshotに対する正規操作から再構成、候補ID/hash/manifest/差分/個別成果refを相関し、最終候補全体で機能・回帰・独立holdout・Reviewerを実行。過去候補のgreenを新候補に流用しない。新DB/Agent Loop/scheduler/全体書換えなし。
+
+### 4. Sandbox実用資格（C4/E1/E2）
+旧sandbox-verification.js changesVerificationOracle/collectCandidateの制約は誤合格/依存コード実行を防ぐため。削除せず正当な候補資格を追加。既存sandbox-runtime/sandbox-patch-candidateの固定action/sidecar+landlock+seccomp/manifest/secretなし/認可制御を維持。a 新規test：既存oracleのhash不変、追加test発見・実行、正常/異常・独立holdout。b 既存test変更：原要求で許可された変更のみ、旧oracle保全・意図と試験強度の独立評価、弱体化・実行対象除外の反証。正当な契約変更で旧oracleが意図的に失敗する場合も旧結果と差分を保持し、独立した新契約評価を要求。c 依存ありRepo：manifest/lock/toolchain/依存asset hashと取得元/版/ライセンスを資格化、既存provisionerの隔離・固定版・許可済みoffline cache/必要な認可済み取得を利用。候補と同じ基準・依存を使い未検証のhost node_modules/任意install/任意plugin/ネットワークを許可しない。依存変更は必要性、版、lock差分、脆弱性、実行境界の別資格。JS/TS/Python等の既存runnerに必要最小adapter。既存基準test、生成test、独立holdoutを区別し同一最終候補に束縛。失敗・timeout・未実行・不正receiptを区別。原E01の負/0/正、引数なし/非整数/過剰、既存test非変更、新規test、非適用、Sandbox/独立review/APIを全維持。短縮英語要求は部分証拠のみ。
+
+### 5. 資源・並列（A3/D1/E09）
+roles.js personalGraphResourceAvailableはgraph局所制御、既存AI Core Gateが全体権威。CPU親6/High34GiB/Max36GiB、各model1slot、4B最大2・同一モデル重複なし、MiMo9B排他、DASD必要時ロード/解放。常駐deepseek4b/qwen38/mimo9b、既存役割選択を保持。4B二並列は単独との実成果量/速度/pressure比較で有利な時のみ、悪化時は逐次。重いToolは推論を妨げない資源枠、独立Workは依存/書込競合/物理枠で調停。3/4物理同時推論は禁止。E09原3/4重複条件との矛盾は未決、Masterの別途明示承認を要する。推奨調停案は4モデル単独能力＋許可内2並列＋9B排他＋3/4論理Workの実時間重複（実行可能な機械処理/独立作業の重複で証明、単なるqueueを並列としない）＋競合/復旧/資源/性能を区別して評価。原条件を勝手に置換・合格扱いしない。E09該当正式受入のみ保留、他工程は継続。
+
+### 6. 装備・実務・品質（C2/D3/E1/E2/E3）
+先行#7661531374の16能力群と#7661607935のHP/UI/ロープレ/実用storyを全範囲維持。現行→旧DebugAI→既存ModuleCatalog80/KB→完成公開Tool→必要部品→不足独自実装。P0は編集/AST/LSP/静的診断/言語別test/依存資格/実Runtime Debug、P1は原課題に応じAPI/DB/UI/CI/Host/分散ログ/セキュリティ、P2は案件固有Skill/決済/通知/メディア/native等必要時。ESLint10.17.0/ast-grep0.51.4/Ruff0.17.7/Pyright1.1.414は導入報告、独立確認前。TypeScript7.0.2は旧HEAD依存。各採用版のLICENSE/NOTICE/依存ライセンス/lock/配布hash/脆弱性/資源/隔離/実dispatchを確認。全Tool常駐・重複追加なし。ロープレは利用者視点の仮説、独立評価と実ユーザーを区別。UI/UX/レスポンシブ/導線/異常復帰、実browser DOM/trace/console/network/visual差分、API/CLI/MCP/AI/DB/Host/Botまで原要求→利用目的→操作→実効果→失敗復帰→独立評価を実行。mock/隔離実Backend/staging/端末emulation/実機/実人間評価を区別。視覚未評価を見たと称さない。F1後続は他製品UI能力の延期を意味しない。
+
+### 7. 原典・採用判断
+Aider https://aider.chat/docs/more/edit-formats.html および https://aider.chat/docs/leaderboards/edit.html 、SWE-agent https://github.com/SWE-agent/SWE-agent/tree/main/tools/edit_anthropic 、Codex https://github.com/openai/codex/tree/main/codex-rs/apply-patch 、ast-grep https://ast-grep.github.io/guide/rewrite-code.html 、Agentless https://arxiv.org/abs/2407.01489 、AutoCodeRover https://arxiv.org/abs/2404.05427 、mini-SWE-agent https://github.com/SWE-agent/mini-swe-agent 、Anthropic https://www.anthropic.com/research/building-effective-agents 、llama.cpp https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md 。公開成果は現Lordの実測ではない。候補資産の未確認固定版を採用済みとしない。全面再設計不要は現既存機構を第一選択とする設計判断であり、必要な関数修正を禁止しない。
+
+[正式統合差分・原文](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7662975065)。
+
+---
+
 関連文書：[開発計画・受入試験](./LORD_DEVELOPMENT_PLAN_V1_3.md) / [API・MCP契約](./PERSONAL_DEVELOPMENT_API.md) / [既存実装・試験マッピング](./LORD_CURSOR_MAPPING_V1_3.md)。製品の仕様は本書、作業と検証は開発計画、実行状態・認可・証拠は[Current #41](https://github.com/seigo-gace/debug-ai/issues/41)と[PR #115](https://github.com/seigo-gace/debug-ai/pull/115)を参照する。
 
 ## 1. 製品目的と範囲

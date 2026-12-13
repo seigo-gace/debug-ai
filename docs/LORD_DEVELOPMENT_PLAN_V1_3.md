@@ -1,5 +1,41 @@
 # Lord — 開発計画・受入試験 v1.3
 
+## 2026-12-13 統合実行差分 — LORD-INTEGRATED-COMPLETION-20261213
+
+同IDの正式修正設計を既存P0/W1a/W1b/W2/W3/W4・17 ID・原22に適用。新工程ID・試験ID・管理基盤を作らない。次表のStepは実行優先と出口であり全体直列Gateではない。現在の実行中Run/固定imageを保全し同一Run終端、既存有効成果を再利用。Masterの技術操作不要。Codexが実装実行、GPTが最新差分・原本・独立監査、仕様調停だけMaster。
+
+| 段階/既存ID | 実作業・Source接点 | 出口/原試験 |
+|---|---|---|
+| Step0 A1/B1/F2 | Host canonical checkout/compose build context、最新ローカル差分を既存PR115へ通常push（docs差分を保全）、実Source/image/Run/実試験原本のhash/receiptを照合。/appのみ編集を禁止。213/213・4装備・glob/検証文修正は報告として回収、確認済み再実装なし | 対象作業の基準一致。E08/E11/E14/F2。進行Run中断なし |
+| Step1 C1/C2/C3/C4/D1/D3/E1 | Command Module/Compiler/packet/実token budget、局所生成/編集、既存Tool実dispatch、Sandbox 3資格を実際に必要な課題へ接続 | 原要求欠落0、実token/time余裕、短い新規本文＋既存差分の実モデル成功、正常部分hash保持、Sandbox a/b/c実通過と不正拒否、同品質性能改善。R1/R6/R7/E01/E03/E07/E13/E14。重複推論不要 |
+| Step2 W2 C4/E1/E2 | 現E01終端回収、失敗なら保存原本から局所原因→非推論/限定検証→変更後必要な新UUID。同一原要求、既存候補活用。保存E03/W2候補でDebugを完成 | E01全原条件/実Sandbox/独立Reviewer/API、R3/R5/R6/R7/E07実成果。先行成功を再実行しない |
+| Step3 C3/C4/D3/E1/E2 W1/W2 | 個別Work積み上げ、同file競合/基準SHA/部分失敗/再開/最終hashの設計契約を実装。必要Skill/Toolを実課題に適用 | E02保全、E03/E04/E05/E06/R2/R4、複数fileの統合・独立holdout・依存資格・失敗単位のみ再実行 |
+| Step4 C1/C2/C3/D1/D2/D3/E2 W3/W4 | 設計8/計画9項目、難問相談、全能力・継続・異常・性能。E09は許可範囲のみ、原物理条件の調停は別承認 | R1〜R7/E08/E09/E12/E13/E14。E09該当正式受入までに調停、それ以外を止めない。R2/R7既存30%目標は維持 |
+| Step5 A2/A3/B1/B2/E3/F2 | 成立能力から実GPT/GitHub/ServerTerminal/API/CLI/MCP/Cursor/VS Codeへ接続。正式採用/配備/readback/復帰 | E00/E10/E11・全4/7/16/22/A〜G本体、F1後続。既存認可/配備境界維持 |
+
+直近はStep0を対象差分だけ実施し、Step1/2の実行可能部分へ直結。E01の無条件反復禁止、既存R4/E03の保存成果とR2/W3を独立して進める。P0全完了・管理/記録を開始条件にしない。共通修正の実証を原試験で兼ねる。Codexの逐次実装を3物理推論に置換しない。
+
+### 性能・進捗・リスク
+現baseline（Codex報告）E01 UUID 8e0f1a2b-3c4d-4e5f-9a6b-7c8d9e0f1a2b / run_mxl1bkwe_f83dae0a1f、MiMo9B、6010入力/1691途中出力、336/264秒、600241ms 503キャンセル、未完成、実Source/原受付原文未独立確認。E03 run_mxeht22z_1319cdcffe、限定評価72a9fc7、C/D/A3条件成立・B終端UNKNOWN、全性能UNKNOWN。保存原本からまず回収し、不足のみ測定。各測定にdate/SHA/model/量子化/資源/原要求/hash/Run、成功率、形式成功率、実token、cache cold/warm、queue/TTFT/prefill/decode/総時間、呼出/再修正、成果再利用、誤合格、CPU/RAM/OOM/swap、GPT Tool/Context/時間を記録。失敗停止値を正常完了の性能ベースラインとしない。既存E13・原品質を使う。
+既存mappingの各機能に設計確定/実装/接続/コード検証/実用検証/正式受入の6状態を証拠と別々に付与、未確認UNKNOWN。最新Source未反映なら新しい実装・実用を合格扱いしない。原22の既存状態とE02限定受入を保持。別台帳や割合の推測なし。
+
+| リスク | Owner・判定時点・対処/代替 |
+|---|---|
+| SHA/image不一致 | Codex、対象編集/実試験前。canonical checkoutと全変更hashのreadback。GPT独立照合 |
+| Sandbox未資格/試験弱体化 | Codex、該当候補受入前。a/b/c資格、原oracle/独立holdout保持。未資格は正当な隔離経路の不足として扱う |
+| 情報欠落/予算超過 | Codex＋GPT、推論前/結果時。原要求/契約/実token、必要原文の再取得・分割、同条件反復禁止 |
+| 編集破損/統合競合/部分失敗 | Codex、個別保存/統合時。hash/一意/依存検査、旧候補不変。既存Patch Coreへ局所fallback、競合Workのみ直列 |
+| 公開資産不適合 | GPT選定/Codex実資格、導入前。固定版/license/lock/hash/security。既存同等能力で足りれば追加なし |
+| 物理競合/E09 | GPT設計・Codex計測、実dispatch前。4B並列悪化なら単独、9B排他、3/4物理禁止。E09調停のみMaster |
+| 高速化不成立 | Codex/GPT、E13比較時。cache/grammar/Jev/fernは適合しなければ通常経路。単純課題には全文、小さい差分成功時は差分 |
+| 誤合格/長期化 | GPT独立監査、各実成果・次投入前。実質進捗なし/同障害再発/品質悪化で原因別方式変更。固定期間で全面巻戻しなし |
+
+装備P0/P1/P2は同ID設計§6と先行16群の優先に従う。工数は最新差分と実測から見積、未測定はUNKNOWN。未完成の別製品待ちを作らない。
+
+[正式統合差分・原文](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7662975065)。
+
+---
+
 設計：[LORD_DESIGN_V1_3.md](./LORD_DESIGN_V1_3.md)。本計画は17作業ID（本体16、F1後続）、22原試験、A〜G本体を対象とする。実行状態・証拠・認可は[Current #41](https://github.com/seigo-gace/debug-ai/issues/41)と[PR #115](https://github.com/seigo-gace/debug-ai/pull/115)で管理する。
 
 ## 1. 実装単位・依存・成果

@@ -1,5 +1,35 @@
 # Lord — 統合完成マッピング v1.3 / LORD-ALL-MAPPING-20261212
 
+## 2026-12-13 統合修正マッピング — LORD-INTEGRATED-COMPLETION-20261213
+
+既存全数索引・17 ID/22試験/26 Skill/31 risk/14 MCP/24旧資産を保全。以下は監修確定差分であり、実装・受入の更新ではない。6状態は設計確定/実装/接続/コード検証/実用検証/正式受入を独立証拠で管理。最新ローカル差分はUNKNOWN。先行 #7661531374/#7661607935 の16能力群・UI/storyをC1/C2/C4/D3/E1/E2/E3へ保持。
+
+| ID | 既存Source/責務 | 今回の差分・試験 |
+|---|---|---|
+| A1 | personal-development-api.js/run-authority.js | 原要求hash、同一UUID、復帰 E08/E14 |
+| A2 | bin/debugai-mcp.mjs、mcp/server.mjs、CLI | 成立能力から実IDE E10 |
+| A3 | roles.js/AI Core Gate | 4B最大2/9B排他、4実model E00/E09/E13 |
+| B1 | 既存GitHub/Host入口 | SHA・成果・原本回収 E08/E11 |
+| B2 | 既存直接role/Workflow | 単体能力と複合Loopの境界 R1〜R7/E10/E11 |
+| C1 | command-module/index.js/work-graph.js | 意味選択・機械構造・設計8/計画9 R1/E01/E04/E05/E12 |
+| C2 | invocation-compiler/role-contracts/skill-registry/tool-risk/read-only-tool-runtime | Prompt Work・実Tool・公開資産/実務Skill R1〜R7/E14 |
+| C3 | workflow/work-graph-execution/role-work-item/RunAuthority | 個別生成保存、競合/SHA/依存/失敗/復帰 E07/E08/E09/E12/E14 |
+| C4 | patch-core/PatchService/sandbox-patch-candidate/sandbox-verification/sandbox-runtime/completion-gate | 局所編集、単一最終候補、Sandbox新規test/既存test変更/依存資格、独立評価 R6/R7/E01〜E07/E12 |
+| D1 | roles/role-runtime-budgets/AI Core Adapter/input-token-shadow | 実tokenと時間、物理調停、実測 E09/E13 |
+| D2 | 既存Jev/fern | 適合限定判断/通常fallback E13 |
+| D3 | LSP/runtime-packets/role-prompt-evidence/context-compression/Astera/KB | 必要原文/証拠/実token/cache R2/R4/R7/E06/E13 |
+| E1 | 既存corpus/holdout/Sandbox/review | 基準/生成/独立試験、実story、全候補hash 原対応試験 |
+| E2 | 7能力/4責務の既存Role | 各実モデル成果・直接利用・相談 R1〜R7/対応E |
+| E3 | API/CLI/GPT/GitHub/MCP/IDE | GPT負担削減と実成果 E10/E11/E12 |
+| F1 | 専用アプリ | 後続、他製品UI能力は対象内 |
+| F2 | Host/Compose/live-runtime-readback/既存採用・配備 | Source/image一致、正規承認、readback/復帰 A〜G |
+
+原22状態（監修時点、正式受入とは別）：R1計画通過報告・設計計画全成果未達、R2 LSP/取得済原文・意味評価未達、R3仮説基盤・原実課題未達、R4保存7区画/旧補正失敗・独立評価未達、R5再現/診断基盤・oracle未達、R6候補/試験既存・納品未達、R7限定比較・全独立評価未達。E00全構成未受入、E01 Planner通過報告/600秒停止・候補未完、E02既存限定受入保全、E03保存候補/限定3条件・B UNKNOWN、E04 API/E05責務分離/E06採用/E07修正/E08復旧は既存基盤/実用未受入、E09物理条件調停未決、E10/E11既存入口/実開発未受入、E12複合相談基盤/実用未受入、E13性能実測不足、E14異常制御基盤/実用未受入。各Sourceの6状態は最新差分・試験証拠で更新し、推測で埋めない。現行正式受入変更なし。
+
+[正式統合差分・原文](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7662975065)。
+
+---
+
 ## 0. 正本と適用範囲
 製品Source基準 [d48b7fed1d0ed5192506cbaa8624c00c8ef7176b](https://github.com/seigo-gace/debug-ai/tree/d48b7fed1d0ed5192506cbaa8624c00c8ef7176b)。481 blob、tree truncated=false、f5032f1から4 commits/11 paths、CI5/5（48943057080,48943057101,48943057167,48943057153,48943057137）。[Current #41](https://github.com/seigo-gace/debug-ai/issues/41) は取得時f5032f1を指すためSourceと実行状態を混同しない。Current記録0/4、0/7、0/16、1/22(E02限定)、0/7。新規正式受入・正式Runtimeは未確認。今回文書commitと製品実装SHAは別。製品仕様 [設計v1.3](LORD_DESIGN_V1_3.md)、受入 [計画v1.3](LORD_DEVELOPMENT_PLAN_V1_3.md)、現行実行命令 [#7645728612](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7645728612)。旧 [Cursor mapping](LORD_CURSOR_MAPPING_V1_3.md) は既存接点と履歴。旧命令は現行指示ではない。以下は完成のための索引で新規機能ID、管理台帳、工程、試験ではない。
 
