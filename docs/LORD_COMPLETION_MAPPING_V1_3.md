@@ -17,6 +17,10 @@
 
 Catalog現行80資産/891blob。Dev KB main f7ed3958/87blob、KAGRRA-AI ea31dae6/145、Astera v8 a6077d29/481、AI Core main 8574e919/41、TGserver 34cf3146/131のtree確認。Catalog主要16source確認（code-localization, repository-navigation, dependency-graph-builder, minimal-diff-planner, test-generation, test-discovery, failure-reproduction, evaluation-regression-hook, counterexample-generator, self-critique, state-checkpoint-resume, context-weaver, architecture-fit-evaluator, requirement-trace, build-test-runner-contract, integration-design）。機能は設計記載名ではなく実コード/契約で採否判断。現行Catalog indexで旧設計7名称の完全一致なし、旧資産/別名の所在・実体は未確定。全外部資産の意味監査は未完。追加受入ID・別管理なし。
 
+### ModuleCatalog全80実Source追加照合
+
+Catalog 79b58135d1680862b20dd9bc729105f23cf79241 の全80資産のsource/index.jsを取得、80/80 tree blob SHA一致、合計39,835 bytes（各213〜918 bytes）。全source本文確認。全80は入力済み構造/条件/数値を扱う小規模補助関数で、実外部取得・実Runner・永続化・モデル推論・実権限発行を一式提供するものではない。 先行16候補の調査範囲を80へ拡張。C1/C2/D3：skill-binding-resolver/parallel-search-planner/architecture-fit-evaluator/requirement-traceは候補推薦/照合の補助のみ。C3/C4/E1/E2：dependency-graph-builder/minimal-diff-planner/test-generation/build-test-runner-contract/evaluation-regression-hook/snapshot-rollbackは既存実caller/実検証の代替不可。A1/B1/F2：approval-route-resolver/model-tool-separation-adapter/tool-approval-contract/secret-protected-resource-guard等は現行権限/状態契約を置換しない。残る一般・案件別資産は既存16実務群の必要時候補。旧7名称は全現行sourceにも完全一致なし（旧版/別名の存在は未確定）。80全テストの独立実行・Lord実利用は未確認、Catalog記録を正式受入へ流用しない。fda4189aのCI5/5成功独立回収済（49068062786/49068062760/49068062765/49068062766/49068062751）。
+
 ## 2026-12-13 能力最大化・資産再利用の実装追跡 — LORD-CAPABILITY-REUSE-20261213
 
 同ID設計・計画の追加是正を既存行に適用。新規IDは設けない。Source観測と未達の実用確認を区別する。

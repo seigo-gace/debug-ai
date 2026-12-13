@@ -15,6 +15,10 @@
 
 監修側の今回の資産試験は既存read-only CHAT bridgeの2 request/resultとCatalog原文照合であり、製品Run/Source/Runtime変更ではない。新開発開始・別学習・資産一括導入をせず、本体未達を上記3系統で実装・検証し、先に成立する依存部分を進める。既存16群/UI/storyを削除・延期しない（F1のみ後続）。合格済みの証拠と最新未push差分は区別。過去文書commit 3a9c9c0 のCI 5/5成功確認。正式受入値は維持。
 
+### ModuleCatalog全80実Source追加照合
+
+Catalog 79b58135d1680862b20dd9bc729105f23cf79241 の全80資産のsource/index.jsを取得、80/80 tree blob SHA一致、合計39,835 bytes（各213〜918 bytes）。全source本文確認。全80は入力済み構造/条件/数値を扱う小規模補助関数で、実外部取得・実Runner・永続化・モデル推論・実権限発行を一式提供するものではない。 Aはskill-binding-resolver/parallel-search-plannerの固定選択・一律検索方式を採用せず、既存Registry/WorkのAI追加要求を完成。Bは必要候補をexact取得し既存同等能力と比較、Code Scout/LSP/実Runner等を補助関数で置換しない。Cはcompletion-condition-builder、snapshot-rollback、model-tool-separation-adapter等の簡易契約を既存completion-gate/RunAuthority/patch-service/認可の代替にしない。残りの適合部品は原課題で選択・実試験し、既存IDの証拠へ反映。既存正当資産の直接利用は妨げない。
+
 ## 2026-12-13 能力最大化・資産再利用の具体実装是正 — LORD-CAPABILITY-REUSE-20261213
 
 設計の同ID節を既存P0/W1a/W1b/W2/W3/W4と全17ID/原22試験へ適用。現行Codexの積み上げ実装・固定Run・ローカル差分を保全し、次の安全な作業境界で未実装の適合部分を統合する。実装済みであれば重複開発せず証拠を回収。新工程ID・別Loop・別状態・固定追加Gateは作らない。

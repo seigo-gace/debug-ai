@@ -17,6 +17,10 @@
 
 公開技術の適用根拠は既存LORD-CAPABILITY-REUSE-20261213参照。性能の価値は原要求を満たす実成果/独立評価までの総時間・Token・Tool/推論回数・手戻り・再利用実績で評価。追加のGate、固定手順、別状態管理は設けない。
 
+### ModuleCatalog全80実Source追加照合
+
+Catalog 79b58135d1680862b20dd9bc729105f23cf79241 の全80資産のsource/index.jsを取得、80/80 tree blob SHA一致、合計39,835 bytes（各213〜918 bytes）。全source本文確認。全80は入力済み構造/条件/数値を扱う小規模補助関数で、実外部取得・実Runner・永続化・モデル推論・実権限発行を一式提供するものではない。 特に skill-binding-resolver はgreedy coverage＋max_skills既定3で、今回是正する固定選択上限を再導入しない。parallel-search-planner は質問×routeの全組合せで不要検索を増やし得るため標準経路にしない。completion-condition-builder はevidence値のtruthiness、requirement-trace/self-critique はID/存在照合、snapshot-rollback はhash比較のみ。model-tool-separation-adapter/approval-route-resolver/tool-approval-contract/secret-protected-resource-guardは簡易契約で、現認可・状態・検証権威の代替不可。設計知識・補助アルゴリズム・明確に不足する関数を必要時再利用する。既存実装の方が実責務を満たす場合は重複導入しない。案件別の予算/期限等の資産も必要課題で利用。全80一括移植/固定工程化は不採用。
+
 ## 2026-12-13 能力最大化・資産再利用の実装是正 — LORD-CAPABILITY-REUSE-20261213
 
 Master 13:24 JST決定。AIの学習済み知識を第一の知的資源として、未知の問題に対する推論・発想・方法選択・応用・実行・観測・自己修正を引き出す。周辺装置の価値はこれらの能力の拡張と完成までの品質付き総時間短縮で評価する。既存最上位原則を実装へ具体化し、次の契約と現行計画・mappingを一体適用する。原4責務/7能力/17ID/22試験/A〜G、16実務能力群、権限、安全、物理枠、独立評価は維持する。
