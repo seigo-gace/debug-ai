@@ -1,5 +1,7 @@
 # Lord
 
+**Master確定・2026-12-13 16:12 JST 利用経路と優先順位の改訂**：Lord専用アプリ（旧F1）は延期ではなく設計・実装・受入対象から廃止する。旧F1 ID・履歴は追跡用のみ、現行16作業IDを維持し新IDを作らない。最優先は本体4責務/7能力の実用完成とGPT CHAT→GitHub→既存ServerTerminal→Lordの実利用・同一Run成果回収。Cursorは既存認可済み接続経路を再利用して利用可能にする。Codexからの利用も追加するが本体実利用成立後の最終統合工程とし、汎用MCPとしての実利用・資格確認は最後に行う。既存MCP/API/CLI/通信機構・互換性は保全し、必要な既存接続利用を妨げない。新規専用UI/アプリ、独立VS Code入口等は要求しない。他製品のUI開発能力は維持する。E10/C/A2/E3の接続受入は上記順序へ変更し、MCP/Codex未完を本体実用化の先行条件にしない。原22試験の識別子と他の受入条件・安全認可・資源・既存成果は維持。競合する旧記述は履歴であり本決定が優先。
+
 **Master専用・開発特化AIオーケストレーター**
 
 Lordは、開発要求を理解し、必要な専門能力を選択して、調査・企画設計・開発計画・コード生成・Debug・独立レビューを実行し、要求された実成果を返すAIシステムです。個別能力の直接利用と複合開発の双方を既存の共通実行機構で提供することを目的とします。
@@ -78,10 +80,11 @@ AIの知識・柔軟な判断・発見・推論・設計・計画・生成・実
 |---|---|
 | API | GET `/v1/develop/capabilities`、POST `/v1/develop/start`、POST `/v1/develop/lookup` |
 | CLI | `bin/debugai.js`、既存status/inspect/resume/verify |
-| MCP | `bin/debugai-mcp.mjs`、`debugai_develop` と既存13 Tool |
-| IDE | Cursor / VS Codeの認可済みRemote-SSH・stdio接続 |
-| GPT/GitHub | 既存server-core Host Request・private Artifact・同一ID回収 |
-| 専用アプリ | F1として本体完成後に共通APIへ接続 |
+| MCP | 既存adapter/14 Toolを保全。汎用MCP実利用の最終資格確認は本体実利用成立後の最後 |
+| Cursor | 既存認可済み接続経路を再利用。新規独立入口は不要 |
+| Codex | 本体実利用成立後の最終統合工程で既存接続を利用 |
+| GPT CHAT/GitHub | 最優先：既存ServerTerminal/Host Request・private Artifact・同一ID回収 |
+
 
 startはUUID、対象Repo、原要求、任意roleを受け付け、同じ入力でlookupします。PLANNING、PLAN_ONLY、PLANNING_FAILED_OR_UNCERTAIN、候補観測、正式完成を混同しません。未知応答を別UUIDで再送しません。既存適用承認、Repo/scope・revision制約、非公開接続を保持します。PERSONAL_DEVELOPMENTの有効化・Runtime反映・実入口は既存認可と実機証拠が必要です。具体的なAPI/MCP設定は[既存契約](docs/PERSONAL_DEVELOPMENT_API.md)を参照してください。
 
@@ -89,7 +92,7 @@ startはUUID、対象Repo、原要求、任意roleを受け付け、同じ入力
 
 既存Node環境と依存を使用します（package.jsonのNode 24.20.0）。Source/CI検証は既存 `npm run verify` / `npm run verify:core` を使用し、実モデル、実候補、独立holdout、実Runtime、実入口の検証を別に扱います。承認前に本番や保護設定を変更しません。
 
-正式完成は4/4主要責務、7/7専門能力、本体16/16、原22/22、A〜G本体、難問相談、既存高速化、全利用入口、正式採用・Runtime反映・readback・安全復帰が成立した時点です。F1だけ後続です。E09の原3/4モデル同時条件と固定排他制約の競合は正式計画の未決として保持します。
+正式完成は4/4主要責務、7/7専門能力、本体16/16、原22/22、A〜G本体、難問相談、既存高速化、指定経路の段階別受入、正式採用・Runtime反映・readback・安全復帰が成立した時点です。旧F1は廃止です。E09の原3/4モデル同時条件と固定排他制約の競合は正式計画の未決として保持します。
 
 最新状態は常に[Current #41](https://github.com/seigo-gace/debug-ai/issues/41)に従います。過去のSource/CI・E02限定受入はCurrentおよび統合マッピングに証拠付きで保全し、最新状態と混同しません。最新実装・Runtime・実モデル成果は別証拠で判定し、この文書の変更を製品機能の完成とみなしません。
 
