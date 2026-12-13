@@ -13,7 +13,7 @@ Lordは、開発要求を理解し、必要な専門能力を選択して、調�
 | 文書 | 責務 |
 |---|---|
 | [製品設計 v1.3](docs/LORD_DESIGN_V1_3.md) | 正式目的・機能・AI構造・安全・完成条件 |
-| [開発計画 v1.3](docs/LORD_DEVELOPMENT_PLAN_V1_3.md) | 全17開発ID・本体16・原22試験・A〜G |
+| [開発計画 v1.3](docs/LORD_DEVELOPMENT_PLAN_V1_3.md) | 現行16開発ID（旧F1廃止）・原22試験・A〜G |
 | [統合完成マッピング](docs/LORD_COMPLETION_MAPPING_V1_3.md) | 全機能・制御・Skill・Tool・Source・依存・試験・残作業の対応 |
 | [Current #41](https://github.com/seigo-gace/debug-ai/issues/41) | 唯一の最新実装状態・実行原本・正式受入・現行命令 |
 | [PR #115](https://github.com/seigo-gace/debug-ai/pull/115) | 現行開発ブランチ・Source・CI |
