@@ -2,6 +2,19 @@
 
 **開発方法の判断原則（Master 2026-12-13 11:14 JST訂正）**：設計の最上位原則に従い、AIの知識・柔軟な判断・推論・発想・応用・協調・自己修正を発揮できるかから各実装方式を評価する。既存制御・固定分岐・強制形式・Tool/Skill・プログラム処理は成果を高める場合に用いる。過剰制御による能力の抑制は原要求を保持したまま是正する。AIが選択できる方法・Tool・探索・自己修正の幅を確保し、直接実行と支援機構利用を同じ原要求・品質基準で比較する。単一呼出の短縮ではなく、完成までの総時間・総Token・Tool実行・再試行・手戻りと成果品質を既存試験で評価し、必要な思考や探索を削らず無駄のみ削減する。比較は既存R1〜R7/E01〜E14の該当課題とE13の品質付き性能測定に統合し、新規Gateや受入IDを増やさない。既存作業順・全受入・実行中Runを保持する。
 
+## 2026-12-13 能力最大化・資産再利用の具体実装是正 — LORD-CAPABILITY-REUSE-20261213
+
+設計の同ID節を既存P0/W1a/W1b/W2/W3/W4と全17ID/原22試験へ適用。現行Codexの積み上げ実装・固定Run・ローカル差分を保全し、次の安全な作業境界で未実装の適合部分を統合する。実装済みであれば重複開発せず証拠を回収。新工程ID・別Loop・別状態・固定追加Gateは作らない。
+
+| 既存工程/ID | 具体実装・依存・出口 |
+|---|---|
+| W2/P0 C2/D1/D3（全能力共通） | invocation-compiler.js selectSkills/resolveSkills/compileInvocation、tool-loop.js availableForSelection、read-only-tool-runtime(-base).js skillAllowsTool/admit、role-contracts.js、tool-risk.js、skill-registry.js、production-skill-procedures.js。現行keyword選択と実許可の結合を分離して推薦漏れを補う。既存Work Itemの追加要求/証拠/継続を利用し、role/phase/risk/scope/実Runtime/承認で再選択・認可・実行。旧role互換を維持、Lordの非障害開発でも適合Tool/Skillを利用。R2/R4/R6/R7/E14で初期未選択だが許可済みの能力取得、未許可拒否、不要呼出なし、実成果まで検証。 |
+| W1a/W1b/W2/W3 C1/C2/C3/C4/D3/E1 | read-only-tool-runtime-base.js knowledge.search/authority.search/authority.github.read、evidence-search.js COLLECT_ONLY、source-verifier.js、既存LSP/KB/旧資産索引・ModuleCatalog接点（外部実体/契約は要確認）を必要情報供給に使う。既存Source/履歴/成果の同等機能と公開資産の適合をAIが判断し、採用した部品/方法を実生成・設計・Debugに接続。根拠/版/契約/実caller/試験を既存artifact/evidenceに残す。新検索Gateなし。R1/R2/R4/R6/E06/E13で再利用が成果に寄与し、独自再実装や調査反復を削減したことを確認。 |
+| W2/W3 C1/C3/C4/D1/E1/E2 | command-module/index.js/work-graph.js scopedDevelopmentRequirementInventory/normalizeDevelopmentSelection/buildDevelopmentSelectionCandidate、workflow.js prepareGraphCandidate/continueRoleTask、runtime-packets.js graphPatchPromptView、role-work-item/model-step.js/continuation.js、work-graph-execution.js、completion-gate.js。既存単位積み上げを完成。原要求と外部契約を維持し、固定row/一括schema/重複prompt/全再生成/局所上限が実際に阻害する場合だけ当該契約を簡潔化・既存継続へ接続。機械検査と専門判断を混同しない。実wireで必要原文・出力・Grammar/Parser/Validator一致、保存成果・局所修正・依存供給・統合・親試験・独立review/API。R1/R6/E01/E03/E04/E05/E08/E12/E13/E14。 |
+| W2/W4 C4/E1/E2/A3/F2 | sandbox-verification.js collectCandidate/changesVerificationOracle、既存patch-core/Sandbox/provisioner/AI Core。正当な試験追加・変更・依存あり実Repoの資格を完成し、Tool実行能力を広げる。既存安全・隔離・認可は維持。原受入の実候補・実試験・独立評価・納品・総時間を測る。4B最大2・9B排他等維持、E09原物理条件の調停のみ別承認。 |
+
+監査基準 d62471ba577af1e677270ef5a29da0935b7236ee、全483blob索引確認。現行Sourceで確定：Compiler L145–163 は固定phase/foundationとkeyword/fitによる選択、L227–231/L243は選択SkillとTool admissionを結合。tool-loop.js L34も同選択を利用。read-only-tool-runtime.js L23–24/base L382–383は未選択Skillで拒否。base L455–477にKB/外部検索等の実行portあり（全caller/実配備は未確認）。旧role-contracts.js L17–22には障害修正中心の契約、Compiler L242等にphase上書きあり（一律障害必須とは断定しない）。work-graph.js L377–440に固定要求行・隣接group、model-step.js L63以降に補正、runtime-packets.js L106にprojection。実害の強さは実wire・Run/原試験で特定。旧Skill/Tool数を削らず実務効果を測る。新candidate-edit-strategy.jsは現HEAD treeに未存在、ローカル実装は未回収。全483本文・全履歴・全外部資産・現地実行の網羅監査は未完。監修側の変更は文書のみ。
+
 ## Lord — 全体再監査に基づく完成開発計画・具体実装計画 / LORD-COMPLETION-REPLAN-20261213
 
 Master 2026-12-13 10:43 JSTの全設計・Source・記録網羅、開発計画/実装計画再構成の指示。製品目的・正式v1.3・#7662975065統合修正設計・4責務/7能力/17 ID（本体16、F1後続）/22原試験/A〜G・既存認可/物理資源を保持。競合する旧実行順序/単発監修の解釈だけ本計画を優先。新基盤/別状態台帳/新しい受入IDは作らない。開発主体Codex、設計・独立監修GPT、Masterは利用者・必要承認。分業制Lordの生成担当が小規模コードを正確に生成、局所Debug、検証・保存、依存成果を次Workへ供給、統合できる共通能力を完成のクリティカルパスとする。E01反復による局所補修を主工程にしない。全能力の完成を捨てない。

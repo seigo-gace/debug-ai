@@ -2,6 +2,20 @@
 
 **マッピングの解釈（Master 2026-12-13 11:14 JST訂正）**：C1/C2/C3/C4/D1/D3/E1/E2および全専門能力のSource対応は、AIの知識・柔軟な判断・推論・発想・応用・協調・自己修正を周辺装置が補強する関係として監査する。既存の機械処理、Tool、Prompt、形式、制御が実成果・品質・速度・柔軟性を阻害する場合は該当行の実装方法を是正する。AIの知識活用・方法選択・探索・実行・自己修正と、完成までの総時間・総Token・Tool実行・再試行・手戻りを同じ原要求・品質で比較し、能力と効率の両立を既存対応行で確認する。R1〜R7・原E試験・E13の既存証拠で評価し、新しい受入IDや管理層を追加しない。
 
+## 2026-12-13 能力最大化・資産再利用の実装追跡 — LORD-CAPABILITY-REUSE-20261213
+
+同ID設計・計画の追加是正を既存行に適用。新規IDは設けない。Source観測と未達の実用確認を区別する。
+
+| 既存ID/能力 | 確認したSource・現行状態 | 是正・実利用証拠 | 原試験 |
+|---|---|---|---|
+| C1/D1 司令塔/設計/計画 | work-graph.js L377–440 固定要求行/隣接group。workflow.js既存graph/role継続 | 原要求全対応、必要方法/専門役/粒度の柔軟選択、直接/複合/相談の実成果、形式負担の実wire比較 | R1/E01/E12/E13 |
+| C2/D3 全専門能力 | invocation-compiler.js L145–163/L227–243、tool-loop.js L34、read-only-tool-runtime.js L23–24/base L382–383、role-contracts.js L17–22、tool-risk.js L24–34。推薦と権限判定が結合、旧契約とphase上書き併存 | 許可済み未選択Skill/Toolの発見・追加要求・実行・結果供給、未許可拒否、既存role互換、実専門成果。既存skill-effect/read-only-tool-loop/e14試験を活用 | R2/R4/R6/R7/E14/E13 |
+| C2/C3/C4/D3/E1 調査/開発/再利用 | read-only-tool-runtime-base.js L455–477 KB/外部/Source実行port、evidence-search.js L380–394 COLLECT_ONLY、source-verifier.js、既存LSP/KB/旧24資産索引。ModuleCatalog実体/最新実caller未確認 | 既存/公開の知識・原理・実装資産を適合判断し実成果へ使用。出所/版/契約/許可/実caller/試験、再利用により回避した実装・手戻り。登録だけは不可 | R1/R2/R4/R6/E06/E13 |
+| C3/C4/D1/E1/E2 生成/Debug/継続/独立レビュー | runtime-packets.js L106、workflow.js prepareGraphCandidate/continueRoleTask、role-work-item/model-step.js L63以降、work-graph-execution.js、sandbox-verification.js collectCandidate。既存一括候補・補正・資格制約 | 個別Workの実生成/保存/依存/局所修正/統合、必要探索と安全な実Tool、正当な試験/依存資格、最終実試験/独立review/API。形式成功≠製品受入 | R6/R7/E01/E03/E04/E05/E08/E12/E14 |
+| A3/D1/D2/D3/E2/F2 性能/利用 | 既存AI Core/roles.js/予算・計測・RunAuthority・API/CLI/MCP | 同一要求/品質/物理枠で実完了率、総時間/Token/呼出/再利用/手戻り/誤合格、実利用・復帰。E09調停は未決 | E00/E08/E09/E11/E13/E14 |
+
+監査状態：d62471bのSource接点を確認した範囲の是正設計・具体計画。全483blob索引は確認、最新ローカルSource・実wire・実行・全履歴意味監査は未完。既存正式受入値を変更しない。試験数/Tool登録数/文書更新を実用完成に転用しない。
+
 ## 2026-12-13 完成再計画・実装追跡マッピング — LORD-COMPLETION-REPLAN-20261213
 
 同改訂設計・開発計画 #7663926396 と一体。下表が既存§5/§7の古い残作業・実行順に優先する。既存17 ID/22試験/全26 Skill/31 risk/14 MCP/24旧資産/16実務能力群を削除しない。実在path・既存試験を固定HEAD 4e61e7b2d388aa57c8c225f71a00e89975831352 のtreeで照合（下表既存参照99件、欠落0）。新candidate-edit-strategy.jsはCodex報告、GitHub未反映。製品基準f2938907、文書CI5/5。既存483 path=旧索引481+M01文書2。全868コミット索引・775 Issueコメント取得は内容全読/全呼出関係検証とは異なる。最新ローカル実装・実行原本未独立確認。
