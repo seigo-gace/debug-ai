@@ -1,5 +1,26 @@
 # Lord — 製品設計 v1.3
 
+## 2026-12-13 完成設計・実装契約の統合 — LORD-COMPLETION-REPLAN-20261213
+
+Masterの10:43/10:53 JST指示により、完成開発計画 #7663926396 を正式設計の実行契約へ反映する。既存v1.3・LORD-INTEGRATED-COMPLETION-20261213・4責務/7能力/17ID（本体16、F1後続）/22原試験/A〜G・既存モデル/資源/認可を維持。旧実行順序の競合のみ本節と新計画を優先。製品Source変更・正式受入更新ではない。実行状態はCurrent #41。具体実装・依存・証拠は同改訂の LORD_DEVELOPMENT_PLAN_V1_3.md / LORD_COMPLETION_MAPPING_V1_3.md と一体適用。
+
+### 1. 分業制を利用した生成能力・大規模開発の完成構造（C1/C2/C3/C4/D1/D3/E1/E2）
+司令塔がGoal/原要求/受入/対象/依存を保持して意味完結する実装単位を決める。内部調査は実Source/契約/Caller/影響、外部調査は必要時の一次資料/版/適合資産を供給する。コード生成担当は必要情報のみに基づき高精度な小単位を生成する。Debug担当は再現/仮説/反証/実診断と局所修正の根拠を供給し、独立Reviewerは原要求と実証拠で判断する。全役固定呼出はしない。親Workと子Workの責務分離・必要能力選択を維持。生成担当に司令塔や調査の確定済み事実を再判断させない。
+従来のE01個別障害修正/一括候補再生成を主経路とせず、共通生成・編集・局所Debug・検証・保存・依存供給・機械統合の実装を先行する。小規模/中規模/大規模で別Runtimeを作らない。小単位は単なる一ファイル・固定行数・固定Token数ではなく、契約と検証可能性で決める。5V-RCCA（L1 Part〜L5 Application System）は責務構成原理として既存設計を再利用し、固定5段階の実行や新schedulerを強制しない。下位のVerifiedを上位へ自動昇格せず、親責務の契約と統合結果を実検証する。
+既存Command Module/Work Graphの単一最終candidate契約は維持。candidate task内部で既存Role Work Item/durable-store/RunAuthorityを利用し、単位の生成→検証→保存→次依存を実行する。部分単位は最終候補の納品ではない。各単位に親Run/原要求hash/基準revision+snapshot/計画rev/task/許可path+symbol/依存成果hash/入力binding/正規操作/前後hash/検証/効果receiptを結合。依存が不足し単位検証できない場合は未検証を明示し、親責務で必要検証を行う。別file非競合統合、同file一意anchorと最新中間hashによる順序適用、競合/stale/依存変更/部分失敗/未知効果時は影響単位だけ復帰。元snapshotに対し既存PatchService/patch-coreが正規最終候補を組み立て、最終hashにSandbox・独立Reviewer・API成果を結合。正常成果を再生成・消去しない。
+
+### 2. 編集・情報・Toolの責務（C2/C4/D1/D3）
+既存invocation-compiler/runtime-packets/role-prompt-evidence/role-work-item/model-step と報告済みcandidate-edit-strategyを実callerに接続。確定済みcreateは本文、既存修正は一意局所差分、確定path/operation/IDは機械構成。旧形式互換、構造と意味の責務分離、原要求/依存契約/原文/受入/権限/例外を保持し、重複情報のみ除く。初回/Correctionの同一契約、実wire/Grammar/Parser/Validatorの一致を保証。出力枯渇・未知効果・不存在の意味混同を成功化しない。実Tokenizer/template parity・contextと時間予算を分離し既存600秒cap内で生成単位を選ぶ。3500入力/1000出力は初期目安で固定切捨て不可。
+旧CODEGEN_5V_RCCA_FOUNDATION、CODEGEN_RELIABILITY_DESIGN_DELTA、CODEGEN_SANDBOX_SNAPSHOT_DESIGN_DELTA、ModuleCatalog/KBの適合資産を優先。contextAwareContractCodegen/compileFeedbackRepair/semanticDiffReview/failureToTestTranslator/regressionTestGenerator/targetedRegressionStrategy/falsePassDetector等は旧設計に記載された候補、実資産/版/契約/試験を確認して再利用。同等既存機能があるなら重複導入しない。Aider/SWE-agent/Agentless/AutoCodeRover/Codex/mini-SWE-agent/Anthropicの既採用原理、ast-grep/ESLint/Ruff/Pyright/LSP/DAP等を不足責務に接続。公開研究の成績をLordの実績としない。既存16能力群とUI/storyの要求を維持。公開部品の固定版/ライセンス/lock/hash/脆弱性/隔離を確認。
+
+### 3. Debug・検証・受入（C4/E1/E2）
+既存Sandboxを構成・診断・試験に利用、正常部分のbytes/BOM/EOL/末尾改行を保持。a新規test（原oracle不変/新規test実行）、b認可済み既存test変更（旧baseline保持/独立意図と強度/弱体化拒否）、c依存ありRepo（manifest/lock/固定toolchain/資格付き依存/出所）の実用資格を完成。既存sidecar+landlock+seccomp/範囲/認可を保持。全RepoをAIへ送らず許可物理treeと索引を利用。新規依存の任意install、試験弱体化、保護holdout流用、勝手な制限緩和は禁止。保存E03/W2/R2/R4/W3を必要に応じ再利用し、実モデルで単位生成・局所修正・統合・復帰・独立評価を実証。E01は共通能力の原試験の一つであり全実装の開始条件ではない。
+性能比較は同じモデル/原要求/独立品質基準で、直接能力、Tool/Skill、形式、分業handoff、積み上げ/局所修正の寄与を区別。既存R2/R7の30%目標、E13、4B最大2/9B排他、CPU6/High34/Max36GiBを維持。E09の原3/4物理同時条件は別承認まで未調停。正式受入4/4・7/7・16/16・22/22・A〜G、既存API/CLI/MCP/GPT/GitHub/Cursor/VS Code、正式反映/復帰、F1後続の全条件を維持。
+
+[同期統合原文 #7663986023](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7663986023) / [完成実装計画 #7663926396](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7663926396)。既存文書の旧実行順・残作業表は履歴とし、本改訂の実行契約・残作業を優先。原受入と全既存成果は維持。
+
+---
+
 ## 2026-12-13 確定修正設計 — LORD-INTEGRATED-COMPLETION-20261213
 
 Masterの総合監修レビュー反映・修正設計統合指示に基づく現行v1.3の具体化。4責務・7能力・17 ID（本体16、F1後続）・原22試験・A〜G・難問相談・既存権限/モデル/資源を維持する。競合する旧実行方法だけ本節を優先し、旧成果・履歴は保全。製品Source変更、正式受入、性能達成の宣言ではない。監修GPTが設計・技術選定・独立評価、Codexが実装・実試験・証拠回収、Masterが企画/利用者評価/本人に限る承認を担当。GPT自身の作業並行とLord物理推論を混同しない。最新状態はCurrent #41、GitHub確認基準は f2938907947a13c2f39b7d5a404ccede02af09cf、未push実装は未確認。先行 #7661015382/#7661130182/#7661266832/#7661391954/#7661531374/#7661607935/#7661861610/#7662286415/#7662381380/#7662408631/#7662519701 を統合参照し、同等修正を再実装しない。

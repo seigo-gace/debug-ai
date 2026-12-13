@@ -1,5 +1,63 @@
 # Lord — 開発計画・受入試験 v1.3
 
+## Lord — 全体再監査に基づく完成開発計画・具体実装計画 / LORD-COMPLETION-REPLAN-20261213
+
+Master 2026-12-13 10:43 JSTの全設計・Source・記録網羅、開発計画/実装計画再構成の指示。製品目的・正式v1.3・#7662975065統合修正設計・4責務/7能力/17 ID（本体16、F1後続）/22原試験/A〜G・既存認可/物理資源を保持。競合する旧実行順序/単発監修の解釈だけ本計画を優先。新基盤/別状態台帳/新しい受入IDは作らない。開発主体Codex、設計・独立監修GPT、Masterは利用者・必要承認。分業制Lordの生成担当が小規模コードを正確に生成、局所Debug、検証・保存、依存成果を次Workへ供給、統合できる共通能力を完成のクリティカルパスとする。E01反復による局所補修を主工程にしない。全能力の完成を捨てない。
+
+## 1. 監査基準・事実/未確認
+- GitHub PR115 HEAD 4e61e7b2d388aa57c8c225f71a00e89975831352（文書のみ、CI5/5成功、49046896306/49046896251/49046896262/49046896275/49046896249）。製品確認基準 f2938907947a13c2f39b7d5a404ccede02af09cf。PR base bb08aef1…、868 commitsの全9頁・868 SHA unique取得、251 changed paths取得。Issue41の全8頁775件unique・約202万文字取得。全記録/全diffの逐語・意味監査完了とは言わない。
+- 全tree511 entries/483 blobs（非truncated）。既存LORD_COMPLETION_MAPPING_V1_3のM01〜M17索引481件一致、追加2件README_DEBUGAI_ARCHIVE.md・docs/LORD_COMPLETION_MAPPING_V1_3.mdはM01文書。全483 path分類。220 test paths、200非test実装系ファイル（拡張子分類）。主要49ファイルの本文を今回取得し接点/境界を抽出、workflow等の先行実読、旧設計資料と全索引を併用。全483本文の一括取得はTool上限で不成立。全動的caller/テスト意味/全外部Repo/現地実装の網羅監査は未完。最新未push差分が不可視であるため全Source監査済みを宣言しない。
+- Notion設計/計画/技術監修記録（42fcdcf128e4812eb168e2027b2a90f2、42fcdcf128e4818c9e92d5e0f2273584、433cdcf128e481b9a2b5f8e53cdb8bfc）、GitHub設計/計画/完成mapping/Cursor mapping/API、旧CODEGEN_5V_RCCA_FOUNDATION/CODEGEN_RELIABILITY_DESIGN_DELTA/CODEGEN_SANDBOX_SNAPSHOT_DESIGN_DELTA/DURABLE-CONTINUATION等を照合。旧5V-RCCA/ModuleCatalog資産は再利用設計原本であり最新実装済みとしない。AI Core別所有PR12 477e5f8…候補の物理設定・model_gate・decision_inference/public/fernを確認、正式配備は未確認。
+- 10:32 JST最新Codex報告：run_mxl51ctj_06c57064e6 BLOCKED/FINAL_ANALYSIS、OUTPUT_LIMIT 5072/2048 tokens、579.3s、候補なし。candidate-edit-strategy.js、Compiler/Workflow/Model Step/PatchService/Sandbox接続、48/48・62/62、Source/image/Health200は報告でありPRに新fileなし。以前の74/36/52/213、ast-grep限定rewrite、4装備、Recovery/Envelopeも同様。最新未pushコード/全回帰/実wire/実運用成果はUNKNOWN。E01各失敗・R2/R4/E03/W2/W3既存証拠を保持。E03 72a9fc7 C/D/A3成立、B終端UNKNOWN、W2 patch_246ce331…225試験保存・独立review未達、R4旧7区画8呼出/限定補正、R2旧原本を保持。正式0/4・0/7・0/16・1/22（E02限定）・0/7、F1後続。最新報告の実装を否定も合格扱いもしない。
+
+## 2. 完成開発計画（既存P0/W1a/W1b/W2/W3/W4の成果依存）
+最優先はW2＋P0の共通生成/Debug/個別成果積み上げを垂直に完成。小規模コードを作れるかという単発試験から、分業・調査・既存資産を利用して正確な実装単位を継続完成する製品経路へ移行。次の順は対象作業の依存であって全体直列Gateでない。
+1. 実装基準の同期（A1/B1/F2）：未push成果を通常PR115へ反映、固定Run/imageを保全。実Source/差分/実caller/試験/原本を独立確認。管理のみで終了しない。同期後に既存実装を再実装せず未達へ。
+2. W2/C1〜C4/D1/D3/E1：今回の共通編集方式を個別Work生成に実接続し、機械統合・局所復旧を実装。旧5V-RCCAとModuleCatalogの適合資産を接続し、調査成果・依存・契約供給を必要単位化。並行可能なSandbox資格、実Tool・Debug、実予算を進める。E01完了をこれらの開始条件にしない。
+3. W2/E2：共通経路で小単位の新規/既存編集/混在/複数file、保存E03/W2のDebug、正常成果保持/再開/統合を実証。小単位の完成→親責務の独立検証→最終候補のSandbox/Reviewer/APIへ。元E01条件も同一の共通経路で満たす。試験課題専用処理禁止。
+4. W1a/W1b：R2/R4の既存原本・成果を再利用、必要不足だけ解消。調査能力の精度/性能と生成へのhandoffを実証。W3の設計8/計画9・独立review/相談は必要根拠が成立した部分から進める。W2全体完了待ちで止めない。
+5. P0性能/W4：A3/D1/D2/D3、実物理4モデル/限定高速判断/実token/cache/資源を品質と同時評価。成立能力からAPI/CLI/MCP/Cursor/VS Code/GPT/GitHub委任へ、E08/E09/E12/E14異常・複合・相談/復帰→必要受入→認可済み正式配備/readback。F1は本体後続。固定3/4物理同時E09の調停だけMaster承認。他工程停止禁止。
+工期：現在の未push差分・共通生成実時間・残り原試験の実測がないため確定時間は捏造しない。Codexは小単位完了ごとに実elapsed/残依存/実測処理時間で次の見積を更新。長時間推論の待ちを追加再送で消費しない。Codexの逐次作業をGPT並列指示やLord物理並列に置換しない。
+
+## 3. 具体実装計画（対象Source・契約・検証・出口）
+### A1/B1/F2 基準・原本と実行所有
+既存repo-policy、repository-snapshot、run-authority、scripts/live-runtime-readback.cjs、Host workspace/command/Artifact経路。編集前canonical git root/realpath/HEAD・許可path・build context/mount sourceを事前検査し/app overlayのみ編集拒否。既存live-readback固定8fileに加えて実変更path全hashとimage/CI/receiptを相関。保存Runの実送信/出力/拒否/候補/試験を取得、同一UUID再送なし。文書4e61e7b2を保全して通常merge/ff、強制pushなし。既存試験を必要影響だけ再実行。E08/E11/E14/F2。出力は再現可能な確定SHAと証拠参照。管理の全完了を他独立実装の待機条件にしない。
+
+### C1/C2/D1/D3 小単位の高精度生成・情報供給
+既存Command Module buildDevelopmentSelectionCandidate/validateWorkGraph/acceptance catalog、workflow patchPacketSource/graph candidate/prepareReadOnlyPatchCandidate/continueRoleTask、runtime-packets makePatchPacket/graphPatchPromptView、invocation-compiler、role-output-validator、role-work-item/model-step、報告新candidate-edit-strategyを接続。司令塔が原要求・受入・責務・必要依存を意味分解、既知scope/path/exists/operation/IDsは機械。1file固定でも無意味な細分化でもなく、実装・検証できる責務/関数/依存単位。新規確定pathは本文、既存は一意局所差分、既知安全変換は構造Tool、全体再生成を既定にしない。必要Source/実caller/API/例外/受入/反証をLSP/AST/Scout/Researcher/KBから段階供給、確定原文/正規契約を保持、重複だけ除く。旧出力形式互換、生成形式/Grammar/Parser/Validator/実送信を一致。前回の不存在判定は旧patchPacketSourceにも存在、再実装しない。初回/Correction双方を同じ事実へ束縛。実tokenizer/chat template parity、contextとwalltime別、role-runtime-budgets/input-token-shadow/ai-core/command-model-gate。600s cap維持、3500入力/1000出力は代表目安で固定切捨て不可、実速度により単位調整。完全な出力単位だけ保存。出力枯渇/未知効果を成功化しない。試験は新規本文/既存差分/混在・不正path/存在衝突/不正応答・必要原文保持、旧契約互換、実wireと保存失敗再生。R1/R6/E01/E04/E05/E13/E14。
+
+### C3/C4 個別成果の積み上げ（次の主実装）
+既存work-graph.js supportsDevelopmentGraph L97–108/477–479、completion-gate qualifyDevelopmentGraphDelivery L154–183は単一最終candidate契約。維持し、候補task内部に既存Role Work Item/durable-store/RunAuthority/executeWorkGraphの必要既存機能を再利用。patch-engineer-work-item-adapterの汎用委譲を実生成単位へ接続。親Run/原要求hash/基準SHA+snapshot/plan rev/task/許可path+symbol/依存成果hash/入力binding/正規操作/前後hash/検証結果/receiptを既存immutable recordに束縛。個別Workを実モデル呼出→候補構成→静的/該当単位検証→保存→次Workに必要依存だけ供給。依存が揃わず単位試験不能なら保留、親責務で実検証する。単純な操作配列mergeだけでは未達。5V-RCCA L1 Part/L2 Feature/L3 Component/L4 System/L5 Application Systemは責務粒度の考え方、5段固定実行/新Runtimeを強制しない。Verified(A)+Verified(B)≠Verified(A+B)、親責務の試験を必須にする。
+非重複fileは基準/依存一致で統合、同file非競合は最新中間hash・一意anchorで順序適用、重複/曖昧は影響単位だけ再計画、stale基準は旧候補不変・影響再資格、依存変化は該当後続だけ再資格。新規file修正は元create本文、既存fileは順序付きreplace。BOM/CRLF/LF/末尾改行/無関係bytes保持、scope/symlink/hash/権限を各単位と最終で検査。CAS/step receipt/unknown effect reconciliation。最終候補は元snapshotへの正規操作を既存PatchService/patch-coreで構成、hash/manifest/lineageを対応、同一hashで全必要試験・独立Reviewer・API delivery。新DB/Loop/scheduler/複数最終candidate禁止。実経路試験は別file/同file/競合/stale/依存変更/部分失敗復帰/重複なし/正常成果保持/最終hash一致。E03/E05/E07/E08/E12/E14。
+
+### C2/C4/E1 実Tool・局所Debug・Sandbox
+旧CODEGEN_RELIABILITYのCatalog候補 contextAwareContractCodegen/compileFeedbackRepair/semanticDiffReview/failureToTestTranslator/regressionTestGenerator/targetedRegressionStrategy/falsePassDetector、repository pattern/依存/同期patchset/test-impactを既存ModuleCatalog・KBから必要時取得し版/API/実試験/権限/適合を確認。実物未確認なら候補に留め同等既存機能優先。Aiderモデル別edit/Architect、SWE-agent編集/診断/局所修正、Agentless/AutoCodeRover局所調査、Codex apply-patch必要部品、mini-SWE-agent/Anthropic簡潔な制御・長期継続の既採用原理を実不足に適用。固定版/ライセンス/lock/hash/脆弱性/隔離、公開研究の成功率をLord実績としない。
+既存patch-core preparePatchCandidate/candidateExpectedState/contractOperationsFromCandidate、sandbox-patch-candidate isolatedOperations/qualifiedCandidateFailures、workflow repairIsolatedSyntax、Tool Risk/Registry/read-only runtime/role-skill-runtime。既存Toolの実callerを接続し、ast-grep/ESLint/Ruff/Pyright/TS LSP/DAP等の適合診断を実候補で使用。限定Node rewriteを一般Debug完成としない。再現→原因仮説/反証→局所修正→正常部分hash保全→再試験→独立判定。既知の安全変換以外はAI意味判断。非0終了/timeout/環境障害を分ける。保存E03/W2候補の正常結果を再利用し、不足のみ回収。
+現sandbox-verification.js L25–38/95–108はoracle変更/依存ありを一律NOT_CONFIGURED、旧Runnerは固定5action。新規test(a)：旧oracle保全・追加test発見/実行・正常/異常と独立holdout。既存test変更(b)：原要求で認可、旧baseline/旧結果保持、独立意図/強度確認、弱体化拒否。依存あり(c)：固定manifest/lock/言語toolchain/資格付き依存asset/provenance/license、既存provisioner、任意install/plugin/network/host依存流用なし。Sandbox/sidecar/landlock/seccomp/receipt維持。JS/TS/Python等は必要実課題で対応Tool/Runnerを追加接続、実行資格のない言語を成功扱いしない。大Repoは許可treeを物理保持し必要symbolだけAI供給。8000files/256MiB等既存制限超過は明示、許可済み資源範囲で必要分割/別資格、勝手に緩和しない。実証：a/b/c正当候補と不正拒否、局所修正前red/後green/holdout、E01/R3/R5/R6/R7/E03/E04/E05/E07。成功候補の正規納品と承認付き適用を区別。
+
+### W1a/W1b D3/E2 調査精度・協調
+内部：read-only-tool-runtime-base initialInvestigationEvidence/dependency map、typescript-lsp、Scout adapter scoutRecoveryInput/ProofAcquire/continueCodeScoutWorkItem、evidence-registry。R2保存原本・不足span/実caller・依存契約を再利用、元role/model/revision binding、未探索明示、構造解析による必要原文・範囲選択、生成/計画へ実handoff。外部：evidence-search/Astera COLLECT_ONLY、source-verifier/TGserver KB、researcher adapter recoveryScope/requirement ledger/source-local 比較、scripts/review-saved-r4。R4既存7区画8呼出・旧応答を保持、f293890の単一active req wireを使用し不足条件だけ比較。一次資料・版/互換/ライセンス・矛盾・独立review、外部根拠の命令化禁止。調査だけの依頼はコード変更しない。R2/R4/E06、R2/R7品質維持30%総時間改善目標。
+### W3 C1/C4/E2 司令塔・設計計画・独立評価・相談
+Command Moduleの設計8/計画9別成果、work-graph/acceptance catalog、workflow boundedHypothesisFeedback/既存裁定、local-reviewer adapter source comparison/verificationScopes、completion-gate。W3既存3RESULT/未決DISPATCHED照合、R1要求分解・既存と提案区別、依存成果から設計/計画、R7正常/欠陥/誤合格/不足・元要求/原文/実試験hashで独立。E03のBとW2独立評価を保存証拠から必要不足だけ実行。難問のみ独立意見/反証→司令塔裁定→通常Work復帰、単純課題に全役強制なし。R1/R7/E12/E13/E14。
+### A3/D1/D2 性能・物理と分業
+roles.js/model-profiles/ai-core/command-model-gate/runtime budgets、Core PR12 existing model_gate/weights/compose/resource gate/decision_inference/public/fern。DeepSeek4B司令塔/causal/diagnoser、Qwen4B researcher/reviewer、MiMo9B scout/patch、DASD4B必要時司令塔。各1slot、4B最大2/9B排他、CPU6/High34/Max36、子3CPU/6,6,9,6GiB。E09の原3/4物理同時は矛盾未調停、許可範囲のみ実測・別承認。品質/速度は同一課題/同一モデル/原要求/独立採点で直接能力・適合Tool/Skill・新生成形式・分業handoff・局所修正/積み上げの寄与を区別。旧失敗停止時間は正常baselineとしない。実token/queue/TTFT/prefill/decode/総時間/再推論/再利用/cache cold/warm/CPU/RAM/OOM/swap/誤合格/GPT overhead。Jev/fern限定判断・棄却通常fallback、GGUF非互換装着や新規学習なし。E00/E09/E13。
+### B2/A2/B1/E3/F2 実利用・配備
+既存personal-development-api/http/chat develop lane/bin/debugai.js/bin/debugai-mcp.mjs/mcp/server.mjs、Host private receipt/artifact、GitOps。直接7能力と複合、診断のみ/候補のみ/適用認可、start/lookup/status/inspect/resume/成果/検証を同じRunで。既存能力の資格成立時に実GPT/GitHub/API/CLI/MCP/Cursor/VS Codeを試験、受付/fixtureだけで受入しない。E10/E11/E12。E08/E14 restart/UUID/権限/異常/未知効果、正確なruntime/image/model/hash・既存互換・復帰。正式採用/配備は既存承認内、F1後続UIは同API。F1待ちなし。
+
+## 4. 全IDの実装・出口マッピング（原ID維持）
+A1=受付/immutable request/復帰 E08/E14；A2=CLI/MCP/IDE実成果 E10；A3=4物理モデル E00/E09/E13；B1=GPT/GitHub/Host E11/E08；B2=直接7能力 R1〜R7/E10/E11；C1=司令塔/設計計画/相談 R1/E01/E04/E05/E12；C2=Prompt/role/Skill/Tool/実送信 R1〜R7/E00/E09/E14；C3=個別/全体Loop/積み上げ/復帰 E07/E08/E09/E12/E14；C4=生成/Debug/Sandbox/独立評価 R6/R7/E01〜05/E07/E12；D1=物理/性能 E09/E13；D2=Jev/fern E13；D3=内外調査/Context/cache R2/R4/R7/E06/E13；E1=corpus/holdout/実検証 R3/R5/R6/R7/E01〜07/E12〜14；E2=7能力/相談 R1〜R7/E01〜07/E12〜14；E3=利用入口 E10/E11/E12；F1=専用アプリ本体後続；F2=正式反映/復帰 A〜G。各IDの既存Source/test名は統合mapping§5・Cursor mappingに保持し、今回の具体関数/接続を追加。新IDを作らない。
+
+## 5. 全22原試験・総合完成（実行の重複なし）
+R1司令塔全要件/依存、R2実Source/契約/影響、R3仮説/反証、R4版別一次資料、R5原因oracle、R6新規/修正実差分/機能回帰holdout、R7正常/欠陥/誤合格/不足独立review。E00四モデル、E01原CLI全条件（負/0/正・なし/非整数/過剰・新規test/既存保全・非適用・Sandbox/Reviewer/API）、E02既存限定合格保持・変更影響だけ再資格、E03旧L4/L5複数file Debug・red/green・oracle/holdout、E04実API正常/異常/認証/timeout、E05責務分離/互換、E06公開技術採用、E07同一Run修正、E08通信/再起動復帰、E09独立依頼/競合/物理資源（原条件調停未決）、E10実IDE、E11実GPT GitHub、E12複合/相談、E13品質付き高速化、E14異常/拒否/復帰。原文/原oracle/受入条件を縮減しない。A物理、B全能力・協調、C全入口、D実開発、E安全継続、F性能、G正式配備。正式本体4/4・7/7・16/16・22/22・A〜G全成立、F1後続。
+旧16装備群 #7661531374 と #7661607935 HP/UI/storyを維持（日本語要求/内部調査/全対象言語/テスト/性質試験/API/UI/DB/Host/CI/分散ログ/DAP/AI性能/セキュリティ/案件専門/再利用）。既存資産→旧資産→公開適合資産→不足実装の順、Tool/Skill数でなく原課題の能力効果。UI/Storyはmock/隔離実Backend/staging/emulation/実機/実人間を区別、未確認視覚の捏造なし。全装備を常駐/一括導入しない。
+
+## 6. 実装担当と独立監修の出口
+各実装単位は原設計§/17 ID→Source関数・最新SHA→実caller→実試験→実モデル/実成果→残条件を既存Current/mappingへ結合。設計確定/実装/接続/コード検証/実用検証/正式受入の6状態、UNKNOWNとNOT_ACCEPTEDを区別。実試験の品質は元要求欠落0・許可外変更0・重複効果0・誤合格0・正常成果保持・実独立評価。生成単位の初回成功/局所修正後成功/呼出/時間/生成Token/統合失敗/復旧再利用、親責務・最終成果の成功を区別。同一障害反復/実予算不足/精度悪化なら保存証拠から方式を変える。テスト弱体化/固定解答/過去green流用/新規起動の反復禁止。最新Sourceと証拠を同期できなければ該当監査だけUNKNOWN、独立可能な実装は継続。E09仕様調停・正式配備等の真の承認だけMaster。Codex報告の次作業を採用しC3/C4積み上げを実装、共通編集方式をその各単位に実利用。次に実Tool/Sandbox/Debug/精度実証、成立部分のW1/W3/W4へ進む。監修側製品Source/Runtime変更なし。最新ローカル差分取得後に初めて全差分独立監査を完結できる。
+
+[同期統合原文 #7663986023](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7663986023) / [完成実装計画 #7663926396](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7663926396)。既存文書の旧実行順・残作業表は履歴とし、本改訂の実行契約・残作業を優先。原受入と全既存成果は維持。
+
+---
+
 ## 2026-12-13 統合実行差分 — LORD-INTEGRATED-COMPLETION-20261213
 
 同IDの正式修正設計を既存P0/W1a/W1b/W2/W3/W4・17 ID・原22に適用。新工程ID・試験ID・管理基盤を作らない。次表のStepは実行優先と出口であり全体直列Gateではない。現在の実行中Run/固定imageを保全し同一Run終端、既存有効成果を再利用。Masterの技術操作不要。Codexが実装実行、GPTが最新差分・原本・独立監査、仕様調停だけMaster。
