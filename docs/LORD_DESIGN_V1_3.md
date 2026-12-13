@@ -29,10 +29,10 @@ Masterの総合監修レビュー反映・修正設計統合指示に基づく�
 GPTが自ら効率的に処理できる仕事は直接行い、Lordへ内部/外部調査、設計/計画、コード生成、Debug、独立レビューを必要能力単位で委任。依存する複数工程は既存Command Module→Workflow/Work Graph→Role Work Item→Tool→Evidence/Sandbox→completion-gateに委任し、GPTの逐次介入を減らす。直接能力・複合開発・診断のみ・候補のみ・承認済み適用を区別。既存API/MCP/CLI/GitHub/ServerTerminalのrequest_id/run_id、原要求/対象Repo/revision/成果契約/依存証拠/未達/承認を保持し、状態所有者はRunAuthorityのみ。既存承認、証拠、受入、独立評価を迂回しない。固定全役起動や固定長経路は不要。単純依頼は短い経路、難問は必要視点の相談/反証/裁定後に通常実行へ復帰。
 
 ### 2. Prompt Work・時間予算（C1/C2/D1/D3）
-固定Master/Manifest/Guardrails、信頼済みrole/phase、必要Skill/Tool、実出力契約、原要求/必要原文/現状態を既存invocation-compiler、runtime-packets、role-prompt-evidence、context-compressionで分離。原文/原ID/権限/禁止/例外/契約/依存/受入を不変保存し、重複のみ機械除去。必要なcaller/callee/型/契約/既存試験/反証をLSP/AST/検索で供給し、未探索・切詰めを明示。不足根拠は取得してから意味判断し、情報欠落による手戻りを測る。AIは意味・設計・生成・診断・独立評価、機械は確定ID/path/依存/型/hash/実行結果/状態/統合。原要求の要約を原本の代用にしない。command-module/index.js/work-graph.jsで既知inventoryから機械graph、意味選択だけモデル。runtime-packetsのprojectionは原本digestを維持。実Tokenizer/Template parityを確認したうえでinput-token-shadowの受動診断と既存AI Core予算を接続し、contextと時間を別々に評価。未資格token推定を強制拒否Gateにしない。T概算=未cache入力/prefill速度+出力/decode速度+queue/固定費/キャッシュ復元等。600秒の既存上限内で実測に基づく余裕を確保、収まらなければ意味のある単位へ分割。必要成果を切捨てない。E01初期目安入力3500/出力1000（約352秒、付帯費除外）、3000/800は約293秒。停止した6010/1691・336/264秒との時間差であり、正常完了性能や51%削減の実証/上限ではない。Cache cold/warm、実wire、実終了種別、queue/TTFT/prefill/decode、全工程を計測。既存cache_prompt、適合するGrammar/schema、thread/NG-ram、Jev/fernを実機互換・品質・資源を確認して限定採用。外部OwnerのAI Core設定を無断変更しない。時間延長・一律出力削減・同条件再推論を主解決にしない。
+固定Master/Manifest/Guardrails、信頼済みrole/phase、必要Skill/Tool、実出力契約、原要求/必要原文/現状態を既存invocation-compiler、runtime-packets、role-prompt-evidence、context-compressionで分離。原文/原ID/権限/禁止/例外/契約/依存/受入を不変保存し、重複のみ機械除去。必要なcaller/callee/型/契約/既存試験/反証をLSP/AST/検索で供給し、未探索・切詰めを明示。不足根拠は取得してから意味判断し、情報欠落による手戻りを測る。AIが専門実務を主体的に遂行し、調査・設計・計画・生成・Debug・Tool選択/利用・検証結果分析・改善・協調・継続・独立評価を担当する。確定済みID/path/依存/型/hash/実行結果/状態等の照合と確定的処理は既存プログラム/Toolで支援・実行し、AIの専門判断や許可済み実務を制限する分類にしない。原要求の要約を原本の代用にしない。command-module/index.js/work-graph.jsで既知inventoryからgraphの確定構造を機械構成し、モデルは必要な作業・方法・依存・Tool・修正・継続を専門判断する。runtime-packetsのprojectionは原本digestを維持。実Tokenizer/Template parityを確認したうえでinput-token-shadowの受動診断と既存AI Core予算を接続し、contextと時間を別々に評価。未資格token推定を強制拒否Gateにしない。T概算=未cache入力/prefill速度+出力/decode速度+queue/固定費/キャッシュ復元等。600秒の既存上限内で実測に基づく余裕を確保、収まらなければ意味のある単位へ分割。必要成果を切捨てない。E01初期目安入力3500/出力1000（約352秒、付帯費除外）、3000/800は約293秒。停止した6010/1691・336/264秒との時間差であり、正常完了性能や51%削減の実証/上限ではない。Cache cold/warm、実wire、実終了種別、queue/TTFT/prefill/decode、全工程を計測。既存cache_prompt、適合するGrammar/schema、thread/NG-ram、Jev/fernを実機互換・品質・資源を確認して限定採用。外部OwnerのAI Core設定を無断変更しない。時間延長・一律出力削減・同条件再推論を主解決にしない。
 
 ### 3. 生成・Debug・積み上げ契約（C3/C4/E1）
-Aiderのモデル別編集形式、SWE-agentの編集・診断・局所修正、Codex apply-patchの必要部品、Agentless/AutoCodeRoverの局所調査、mini-SWE-agent/Anthropicの簡潔な制御を既存機構に適用する。短い新規fileは本文中心、既存fileは一意局所差分、既知安全変換はast-grep/ESLint/Ruff等。固定path/operation/IDは機械付与、原形式互換維持。既存PatchService/patch-coreを優先し、公開Editorは不足機能のみ固定版で実利用。曖昧な意味修正だけAI。不要な全候補再生成禁止。workflow.js prepareGraphCandidate/prepareReadOnlyPatchCandidate/repairIsolatedSyntax、work-graph-execution.js、role-work-item/adapter.js/model-step.js/durable-store.js、patch-core.js preparePatchCandidate/candidateExpectedState、sandbox-patch-candidate.js isolatedOperations/qualifiedCandidateFailures、completion-gate.jsを接続。
+Aiderのモデル別編集形式、SWE-agentの編集・診断・局所修正、Codex apply-patchの必要部品、Agentless/AutoCodeRoverの局所調査、mini-SWE-agent/Anthropicの簡潔な制御を既存機構に適用する。短い新規fileは本文中心、既存fileは一意局所差分、既知安全変換はast-grep/ESLint/Ruff等。固定path/operation/IDは機械付与、原形式互換維持。既存PatchService/patch-coreを優先し、公開Editorは不足機能のみ固定版で実利用。AIは原因分析・修正方針・編集・実Tool利用・結果評価を担い、適合する確定的な変換をToolに任せて能力と効率を高める。不要な全候補再生成禁止。workflow.js prepareGraphCandidate/prepareReadOnlyPatchCandidate/repairIsolatedSyntax、work-graph-execution.js、role-work-item/adapter.js/model-step.js/durable-store.js、patch-core.js preparePatchCandidate/candidateExpectedState、sandbox-patch-candidate.js isolatedOperations/qualifiedCandidateFailures、completion-gate.jsを接続。
 既存Work Graphの単一candidate task/最終候補契約は維持し、その内側の個別Workで積み上げる。原Run/要求hash/基準SHAとsnapshot digest/計画revision/作業ID/許可pathとsymbol/依存成果ID・hash/入力binding/正規変更/前後hash/試験・証拠refを既存durable recordへ固定。個別成果は完全で検証可能な単位のみ保存、不完全JSONや未知効果を成功扱いしない。非重複pathは基準・依存一致で機械統合。同一file別箇所は最新中間候補hash・一意対象・依存を照合して順序付き適用、重複/曖昧は影響Workだけ再計画。新規fileの局所修正は元create本文に機械反映し、存在しない元fileへのreplaceにしない。既存fileは検証済み順序付きreplace、元のBOM/CRLF/LF/終端改行/無関係bytesを保持。書込範囲、symlink、基準hash、権限をadapterと最終候補の両方で検査。基準SHA変化時は旧候補不変・無断適用禁止、変更影響と新基準の資格を検証し別revisionへ束縛。依存が変わった後続だけ再資格確認。個別失敗は正常成果を保持、RunAuthorityの原子的commit・世代/step receiptで再開、未知効果再dispatch禁止。最終canonical candidateは元snapshotに対する正規操作から再構成、候補ID/hash/manifest/差分/個別成果refを相関し、最終候補全体で機能・回帰・独立holdout・Reviewerを実行。過去候補のgreenを新候補に流用しない。新DB/Agent Loop/scheduler/全体書換えなし。
 
 ### 4. Sandbox実用資格（C4/E1/E2）
@@ -90,13 +90,13 @@ Lordは利用者の開発要求を理解し、必要な調査・設計・計画�
 | AI Core / Model Gate | モデル・入力・資源要求 → 物理ID照合・lease・推論 → 応答・実測 |
 | Reviewer / completion-gate | 原要求・成果・証拠 → 独立評価・条件照合 → 合格/未達と次作業 |
 
-処理経路：受付 → Goal・構成解決 → 必要Work選択 → 個別実行 → 観測・検証 → 未達修正/次Work → 成果返却。既知条件はプログラムで処理し、意味判断が必要な箇所だけモデルを呼び出す。親Workflow・子Role Work Itemの実行循環とRunAuthorityの状態正本を共有する。
+処理経路：受付 → Goal・構成解決 → 必要Work選択 → 個別実行 → 観測・検証 → 未達修正/次Work → 成果返却。既知条件の確定処理はプログラムを活用し、AIは専門実務の遂行に必要な判断・行動・Tool利用・改善・継続を行う。既存Toolで効率化できることを理由にAIの能力や許可済み行動を制限しない。親Workflow・子Role Work Itemの実行循環とRunAuthorityの状態正本を共有する。
 
 ## 3. 制御構造（Harness）
 
 ### 3.1 制御責務と適用境界
 
-§2.2の既存所有者をそのまま使用する。確定可能な受付・対象・権限・型・依存・資源・効果・試験・状態の照合はプログラム、要求の意味・設計・生成・診断・独立評価はAIが担当する。L0〜L10、ABR8、KAGURA/KAGRRA、Claude概念は既存機能を比較する参考索引であり、新しい階層・逐次処理・全項目実装・追加監査の要求ではない。
+§2.2の既存所有者をそのまま使用する。AIは各専門責務の主体として実務を遂行する。受付・対象・権限・型・既知依存・資源・効果・試験・状態の確定・強制・照合は既存プログラムが担い、AIはその機能を必要に応じ選択・利用し、結果に基づいて判断・実行・修正・継続する。機械化は能力補完と負担削減の手段でありAIの仕事を意味判断だけに限定しない。L0〜L10、ABR8、KAGURA/KAGRRA、Claude概念は既存機能を比較する参考索引であり、新しい階層・逐次処理・全項目実装・追加監査の要求ではない。
 
 ### 3.2 Manifest・Configuration・Rule Plane・Guardrails
 
@@ -136,7 +136,7 @@ PERSONAL_DEVELOPMENTの共通意味契約は既存Invocation CompilerのPERSONAL
 
 ### 4.3 Skill、Tool、Context、Memory
 
-既存Registry/Compiler/Tool Runtimeで明示role・phase・必要能力・利用可能性・許可から必要Skill/Toolだけ選ぶ。英語keywordは補助。選択・実送信・実行・復帰を一致させ、必要手順と原本を段階開示する。定型取得・計算・比較・実試験は既存Tool、意味判断はAI。既存の集約/並行/キャッシュで足りる場合はそのまま使用し、実測で必要な場合のみ安全な独立readを集約・並行する。上限・fingerprint・receipt・未実行要求を保持し、任意shellや新Tool基盤を追加しない。
+既存Registry/Compiler/Tool Runtimeで明示role・phase・必要能力・利用可能性・許可から必要Skill/Toolだけ選ぶ。英語keywordは補助。選択・実送信・実行・復帰を一致させ、必要手順と原本を段階開示する。定型取得・計算・比較・実試験は適合する既存Toolで効率化し、AIは専門実務として方法選択・Tool利用・結果分析・修正・必要な次作業まで遂行する。既存の集約/並行/キャッシュで足りる場合はそのまま使用し、実測で必要な場合のみ安全な独立readを集約・並行する。上限・fingerprint・receipt・未実行要求を保持し、任意shellや新Tool基盤を追加しない。
 
 既存LSP/context-core/evidence-window/projection/compressionとRunAuthorityを利用し、原要求・必要原文・契約・決定・未達・反証・結果・次作業を保持する。完全一致の重複を除き、過去原本は必要時参照。実token/出力余裕・対象revision/scope・許可・依存・原質問/個別受入を保ち、容量不足時だけ既存継続で分割・統合。固定間隔の全文再読込、別Memory/状態DB、追加の記録形式は不要。失効前提、機密、raw推論は現行の判断・保存に混入させない。
 
