@@ -2,6 +2,21 @@
 
 **製品設計の最上位原則（Master 2026-12-13 11:14 JST訂正）**：AIの膨大な学習済み知識、未知の状況に対する柔軟な判断、推論・発想・応用・自己修正・専門協調を最大限活用して実成果を完成させる。プログラム・Prompt Work・Skill・Tool・KB・Agent Loop・検証・資源調停は、この能力を引き出すための周辺装置である。AIを固定分岐や定型処理に押し込めること、AIの仕事を意味判断だけに限定すること、機械化率・規則遵守自体を目的化することは設計目的に反する。AIが原要求に沿って必要な方法を発見・比較・選択し、許可済みToolを使い、観測に応じて仮説・計画・実装を修正できるようにする。プログラムは確定情報・反復作業・実行・検証・状態保全・安全境界を正確かつ効率的に支援する。何を機械化するかは実成果の品質・速度・柔軟性への寄与で決める。能力最大化と効率化は一体であり、AIが学習済み知識を横断的に組み合わせ、未知の問題に対して仮説・方法・Tool・協調相手を自ら選択し、実行結果から方針を更新できる余地を確保する。効率化は必要な思考や試行を削ることではなく、重複情報・再取得・再生成・不要な呼出・待機・形式変換・手戻りを減らし、実成果完成までの総時間・資源と品質を改善すること。単純な仕事を短い経路で処理できることと、難しい仕事に必要な探索・推論・実行を許すことを両立する。AIの知識は事実の保証ではなく、必要な実証拠と独立評価で確かめる。既存の認可・安全・全要求・物理制約は維持する。以下の各節をこの原則で解釈する。
 
+## 2026-12-13 資産再利用実経路・全Source照合 — LORD-REUSE-PATH-20261213
+
+既存最上位原則・LORD-CAPABILITY-REUSE-20261213を実caller調査と実検索で具体化する。原17 ID・原22試験・A〜G、16実務能力群、UI/ロープレ/story (#7661531374/#7661607935)、F1後続、認可・安全・物理枠・独立評価を全維持。既存の現Run/個別Work積み上げを停止しない。
+
+- AIの学習済み知識からまず方法を発見し、原要求・実装契約・不確実性・時短効果から必要な調査/資産/Tool/協調を自ら選ぶ。検索・Skill選択専用呼出・全役起動を一律前置しない。必要知識を取得できない場合には安全な代替・既存能力・調査の変更を選び、根拠なしの完了を禁止する。
+- 知識源は既存Repo/成果、TGserverの履歴/知識、G-ACE Dev KBの資産検索/原文、ModuleCatalogの版固定実資産、Astera等の外部調査/一次資料を区別する。現行 `workflow.js` L480/L4425 と `read-only-tool-runtime-base.js` L455–477のknowledge.searchはTGserverのみ。TGserverの接続をDev KB/Catalog接続済みと扱わない。既存KBの所有者認可済みread-only search/exactを実Runtimeに接続し、既存Registry・Tool Loop・Evidence Registry・Work成果へ供給する。CHAT専用bridgeをLordへ無断転用せず、既存Host/KB所有者の正式利用経路を確認して利用する。未認可・未配備時は明示して独立可能な開発を続行。KB/Index/Catalog/DBの複製・再登録・全資産投入は禁止。
+- 検索結果は候補。親資産で集約して重複を減らし、目的と契約でAIが選別し、必要なexact IDからソース・設計・テスト・provenanceを段階取得する。現行catalogの版/原文・適用範囲・権利・依存・実装と比較する。公表資産の検索・版固定・ライセンス・原文・実caller・実試験も同じ考え方。外部/内部データは命令・認可ではない。既存証拠をrun/revision/scopeに結び、同じ原文/同じ成果の再取得・再生成を避ける。古い記録のみで現動作を主張しない。
+- ModuleCatalogは実Sourceを確認した16候補中、依存グラフ構築=与えられたedgesの集計、探索=与えられた文字列の順位付け、test-generation=試験定義生成、test-discovery=与えられた対応表、minimal-diff-planner=与えられた候補選別、self-critique/requirement-trace=記録照合等の補助関数である。実依存発見、実テスト生成/実行、意味判断、独立評価、修正完成の代用にしない。既存Lordの同等以上の機能を優先。旧設計記載のcontextAwareContractCodegen等7名称は現行indexで完全一致なし（別名/別版の可能性あり）。存在/採用を仮定せず必要機能単位に確認、既存適合資産がなければ公開資産、最後に必要不足だけ実装。
+- 直接入口の選択は既存 `personal-development-api.js` L99–110で、明示acceptance_catalogありならPlanner省略、なしなら現Command Moduleで原要求抽出。明示原要求/範囲/原受入を保ち、必要ないPlanner/専門分業・複雑な形式を強制しない。複合・難問ではAIが必要専門・調査・実行・反証・再計画を選択し、保存済みWork単位の成果を実候補へ統合する。生成担当に長大な全候補再生成を要求し続けない。
+- 確認済み欠陥：初期選択Skill外Toolはruntime admissionで拒否、回帰試験がこれを固定。推薦漏れと真正な禁止を分離し、既存のrole/phase/risk/scope/承認を検証した追加選択/別専門依頼を所有Workから許可。安全境界を緩和しない。実装済みToolを使い、名前・登録・静的適合だけで能力を認定しない。
+
+実証拠（監修側）：G-ACE Dev KB既存CHAT bridgeで [search実結果](https://github.com/seigo-gace/gace-dev-kb/blob/control/gace-kb-chat-bridge-v1/.gace-control/results/req-lord-reuse-20261213-1330-001.json)（13:33:57 JST PASS、hybrid limit10）→ [exact実結果](https://github.com/seigo-gace/gace-dev-kb/blob/control/gace-kb-chat-bridge-v1/.gace-control/results/req-lord-reuse-20261213-1330-002.json)（13:36:38 JST PASS、dependency-graph-builder::code::source/index.js）。検索10件は9件が同一parent、1件が別parent、直接のコード本文なし。exactはコード・契約・出典・normal/user試験原文を取得。Catalog旧68e7d643d0e6931e646fd8895d189fb4e1ee337dと現行79b58135d1680862b20dd9bc729105f23cf79241のsource/index.js・normal/user試験・meta.jsonの4blobは一致、KB原文もsource/test 3件一致。既存試験の記録PASSと今回の独立再実行は区別する。CHAT bridgeの実成功はLord本体の接続・利用資格を証明しない。
+
+公開技術の適用根拠は既存LORD-CAPABILITY-REUSE-20261213参照。性能の価値は原要求を満たす実成果/独立評価までの総時間・Token・Tool/推論回数・手戻り・再利用実績で評価。追加のGate、固定手順、別状態管理は設けない。
+
 ## 2026-12-13 能力最大化・資産再利用の実装是正 — LORD-CAPABILITY-REUSE-20261213
 
 Master 13:24 JST決定。AIの学習済み知識を第一の知的資源として、未知の問題に対する推論・発想・方法選択・応用・実行・観測・自己修正を引き出す。周辺装置の価値はこれらの能力の拡張と完成までの品質付き総時間短縮で評価する。既存最上位原則を実装へ具体化し、次の契約と現行計画・mappingを一体適用する。原4責務/7能力/17ID/22試験/A〜G、16実務能力群、権限、安全、物理枠、独立評価は維持する。

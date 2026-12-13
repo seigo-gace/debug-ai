@@ -2,6 +2,19 @@
 
 **開発方法の判断原則（Master 2026-12-13 11:14 JST訂正）**：設計の最上位原則に従い、AIの知識・柔軟な判断・推論・発想・応用・協調・自己修正を発揮できるかから各実装方式を評価する。既存制御・固定分岐・強制形式・Tool/Skill・プログラム処理は成果を高める場合に用いる。過剰制御による能力の抑制は原要求を保持したまま是正する。AIが選択できる方法・Tool・探索・自己修正の幅を確保し、直接実行と支援機構利用を同じ原要求・品質基準で比較する。単一呼出の短縮ではなく、完成までの総時間・総Token・Tool実行・再試行・手戻りと成果品質を既存試験で評価し、必要な思考や探索を削らず無駄のみ削減する。比較は既存R1〜R7/E01〜E14の該当課題とE13の品質付き性能測定に統合し、新規Gateや受入IDを増やさない。既存作業順・全受入・実行中Runを保持する。
 
+## 2026-12-13 資産再利用実経路・全Source照合 — LORD-REUSE-PATH-20261213
+
+実装担当Codexは既存ローカル成果・現Runを保全し、次の安全な変更境界で既存P0/W1a/W1b/W2/W3/W4へ以下の具体実装を組み込む。別タスク群/新工程ID/新基盤を追加せず、実装済みは原本を回収、競合する古い順序だけ本節を優先する。
+
+| 既存系統・ID | 実装対象・方式・依存 | 完成証拠（原試験を使用） |
+|---|---|---|
+| A C1/C2/D1/D3 | invocation-compiler.js selectSkills/resolveSkills/compileInvocation、tool-loop.js、read-only-tool-runtime(-base).js admission、role-contracts.js/tool-risk.js/skill-registry.js、既存Role Work Item。初期推薦と許可を分離、AIの追加要求を役割/phase/実ポート/範囲/承認で再選択し継続。許可外は拒否、必要なら適格専門役へ。既存E14/read-only-tool-loop試験で「未選択=禁止」の固定前提のみ是正し、不正役割/未実装/危険/権限外拒否は維持。 | R2/R4/R6/R7/E14/E13：初期未選択の適格Toolを実モデルが発見→認可→実呼出→結果利用、真正な禁止は拒否、不要呼出なし。 |
+| B C1/C2/C3/C4/D3/E1/E2 | main.js/compose.yamlの既存adapter構成、workflow.js makeReadOnlyToolRuntime/searchKnowledge、read-only-tool-runtime-base.js knowledge.search、evidence-search.js/source-verifier.js/Evidence Registry。既存TGserverを維持、認可済みG-ACE Dev KBの実search/exactへの接続を追加、source identity/版/parent/id/原文digest/結果statusを保持。現Tool契約で表現できれば拡張し、不可の場合のみ最小追加。既存KB search/exactとCatalog原本を使用、親重複集約・段階取得・AI適合判断・実生成/設計/Debug利用。CHAT bridgeは監修証拠に限定、Lord正式接続のowner確認なしに転用しない。 | R1/R2/R4/R6/E06/E13：Lordの実callerから実KB→exact→必要実資産/設計→候補/成果→試験/独立評価。検索0件/接続不可/旧版/不一致/認可外/重複/既存同等能力の場合を区別し、実再利用量・削減工数/総時間を証拠化。mockのみでは受入不可。 |
+| C C1/C3/C4/D1/E1/E2 | personal-development-api.js admitDirectPlan、command-module/work-graph.js、workflow.js collectPlanningEvidence/prepareGraphCandidate/continueRoleTask、runtime-packets.js graphPatchPromptView、role-work-item/model-step.js/continuation.js、work-graph-execution.js。既存直通経路と必要分業を使い、完成単位の生成/局所修正/試験/永続化/依存供給/親統合を完成。現L1535–1541の全canonical operations再要求は既存共通編集/積み上げ成果に整合させ、保存済み正常単位を再生成しない。形式違反のみを直す場合は意味再推論を不要にする。 | E01/E03/E04/E05/E08/E12/E13/E14/R6/R7：原要求の実候補、実wire/原文/Grammar/Parser/Validator一致、部分成功保全/局所Debug/復帰、親試験、独立review、実API成果。失敗Runの同条件再送・試験縮小禁止。 |
+| C C4/E1/E2/A3/F2 | sandbox-verification.js collectCandidate/changesVerificationOracle、sandbox-artifact-provision.js、既存patch-core/Sandbox・実Tool。依存あり実Repo・正当な新test/変更・既存oracle保全を隔離環境で資格化し、必要実Tool/runnerを利用。既存E01と全実務能力を既存原試験に接続。 | E01–E07/E09/E13/E14/F2：対象言語の実候補・正常/異常・依存/lock・安全・独立holdout・実納品。4B最大2、9B排他等維持。E09原3/4物理同時条件の調停だけ別承認。 |
+
+監修側の今回の資産試験は既存read-only CHAT bridgeの2 request/resultとCatalog原文照合であり、製品Run/Source/Runtime変更ではない。新開発開始・別学習・資産一括導入をせず、本体未達を上記3系統で実装・検証し、先に成立する依存部分を進める。既存16群/UI/storyを削除・延期しない（F1のみ後続）。合格済みの証拠と最新未push差分は区別。過去文書commit 3a9c9c0 のCI 5/5成功確認。正式受入値は維持。
+
 ## 2026-12-13 能力最大化・資産再利用の具体実装是正 — LORD-CAPABILITY-REUSE-20261213
 
 設計の同ID節を既存P0/W1a/W1b/W2/W3/W4と全17ID/原22試験へ適用。現行Codexの積み上げ実装・固定Run・ローカル差分を保全し、次の安全な作業境界で未実装の適合部分を統合する。実装済みであれば重複開発せず証拠を回収。新工程ID・別Loop・別状態・固定追加Gateは作らない。

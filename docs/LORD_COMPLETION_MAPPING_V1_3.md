@@ -2,6 +2,21 @@
 
 **マッピングの解釈（Master 2026-12-13 11:14 JST訂正）**：C1/C2/C3/C4/D1/D3/E1/E2および全専門能力のSource対応は、AIの知識・柔軟な判断・推論・発想・応用・協調・自己修正を周辺装置が補強する関係として監査する。既存の機械処理、Tool、Prompt、形式、制御が実成果・品質・速度・柔軟性を阻害する場合は該当行の実装方法を是正する。AIの知識活用・方法選択・探索・実行・自己修正と、完成までの総時間・総Token・Tool実行・再試行・手戻りを同じ原要求・品質で比較し、能力と効率の両立を既存対応行で確認する。R1〜R7・原E試験・E13の既存証拠で評価し、新しい受入IDや管理層を追加しない。
 
+## 2026-12-13 資産再利用実経路・全Source照合 — LORD-REUSE-PATH-20261213
+
+監査基準3a9c9c077217867ac6cb119052c5a9ea91ec2927。全483blob（実装・設定230、test関連220、文書33）を固定SHAで取得・blob SHA一致確認、関数/直接import/試験名/assertion等の機械抽出・主要caller本文確認。Issue41全780件、約205万文字を取得して分類（再利用124、能力41、完成488、旧資産48、実Run229、物理86、重複分類）。PR115 metadata873 commits、PR API一覧250件上限、固定HEADからの履歴でbaseに達するまで870件取得/分類。PR metadata差3は履歴経路差等を推測で確定しない。全関数・全履歴の逐語意味監査/全動的caller/現地実行は未完。先行文書CI5/5、最新ローカルSource・実wireは未回収。原正式受入据置。
+
+| 既存対応 | 実確認した不足と是正先 | 実証/受入の境界 |
+|---|---|---|
+| C2/D3/R2/R4/R6/R7/E14 | Compiler L145–163、runtime-base L382–383、e14-read-only-tool-admission.test.cjsの「active skill外は拒否」試験。未選択の適格Skill発見/追加認可を既存Work/Tool Loopへ接続、真正禁止維持。 | 現行コードと試験確認済み、是正実装/実モデル利用未確認。 |
+| C1/C2/C3/C4/D3/E1/E2/R1/R2/R4/R6/E06/E13 | workflow L480/L4425、base L471、workflow-tgserver.test.cjsはTGserver経路。Dev KB/Catalog正式利用接続は未確認。既存Provider/Registry/Workへsearch/exact/版固定/成果利用を接続。 | 監修実検索/exactはPASS、Lord実callerは未受入。 |
+| C1/C3/C4/D1/E1/E2/E01/E03/E04/E05/E08/E12 | personal-development-api L99–110（明示catalog時のみPlanner省略）、workflow L1522–1550（依存成果/原文供給と全operations再要求）。個別Work完成・局所修正・親統合を実接続。 | 既存経路/問題確認、最新ローカル共通編集の独立照合と実候補/試験/納品未確認。 |
+| C4/E1/E2/A3/F2 | Sandbox依存あり/正当test変更資格、必要言語Tool、既存物理制約、実利用入口。既存16群/UI/story (#7661531374/#7661607935) と既存原試験に対応。 | CIと実モデル/実機/正式受入を分離。E09別承認。 |
+
+実証拠（監修側）：G-ACE Dev KB既存CHAT bridgeで [search実結果](https://github.com/seigo-gace/gace-dev-kb/blob/control/gace-kb-chat-bridge-v1/.gace-control/results/req-lord-reuse-20261213-1330-001.json)（13:33:57 JST PASS、hybrid limit10）→ [exact実結果](https://github.com/seigo-gace/gace-dev-kb/blob/control/gace-kb-chat-bridge-v1/.gace-control/results/req-lord-reuse-20261213-1330-002.json)（13:36:38 JST PASS、dependency-graph-builder::code::source/index.js）。検索10件は9件が同一parent、1件が別parent、直接のコード本文なし。exactはコード・契約・出典・normal/user試験原文を取得。Catalog旧68e7d643d0e6931e646fd8895d189fb4e1ee337dと現行79b58135d1680862b20dd9bc729105f23cf79241のsource/index.js・normal/user試験・meta.jsonの4blobは一致、KB原文もsource/test 3件一致。既存試験の記録PASSと今回の独立再実行は区別する。CHAT bridgeの実成功はLord本体の接続・利用資格を証明しない。
+
+Catalog現行80資産/891blob。Dev KB main f7ed3958/87blob、KAGRRA-AI ea31dae6/145、Astera v8 a6077d29/481、AI Core main 8574e919/41、TGserver 34cf3146/131のtree確認。Catalog主要16source確認（code-localization, repository-navigation, dependency-graph-builder, minimal-diff-planner, test-generation, test-discovery, failure-reproduction, evaluation-regression-hook, counterexample-generator, self-critique, state-checkpoint-resume, context-weaver, architecture-fit-evaluator, requirement-trace, build-test-runner-contract, integration-design）。機能は設計記載名ではなく実コード/契約で採否判断。現行Catalog indexで旧設計7名称の完全一致なし、旧資産/別名の所在・実体は未確定。全外部資産の意味監査は未完。追加受入ID・別管理なし。
+
 ## 2026-12-13 能力最大化・資産再利用の実装追跡 — LORD-CAPABILITY-REUSE-20261213
 
 同ID設計・計画の追加是正を既存行に適用。新規IDは設けない。Source観測と未達の実用確認を区別する。
