@@ -1,18 +1,18 @@
-# Lord 最終統合設計 v1.4.1 — 4モデルの推論能力・実用完成
+# Lord 最終統合設計 v1.5 — 推論支援一体型の4モデル個別実用化（外部レビュー候補）
 
-2026-12-14。Gemini・DeepSeek・Codex再レビュー統合版。現行GitHub正本（同じ文書パス）。旧[v1.4](https://github.com/seigo-gace/debug-ai/blob/ae1e3c387bcf9175e16796302f3cbc8a878f35c2/docs/LORD_DESIGN_V1_4.md)・v1.3の非競合仕様と原試験を継承。製品の実装・実機合格はCurrentの実証記録で個別確認し、本書単独では合格としない。
+2026-12-14。Master採用の2ターン方針を反映した外部レビュー候補（同じ文書パス）。基準v1.4.1は固定3945a39d9ad3db1a5281e20992c62f17d7189c05で保全。レビュー統合・Masterの再開指示まで製品実装を再開しない。[推論支援・公開資産・実装詳細 v1.5](LORD_REASONING_SUPPORT_V1_5.md)は本設計の一部。旧[v1.4](https://github.com/seigo-gace/debug-ai/blob/ae1e3c387bcf9175e16796302f3cbc8a878f35c2/docs/LORD_DESIGN_V1_4.md)・v1.3の非競合仕様と原試験を継承。製品の実装・実機合格はCurrentの実証記録で個別確認し、本書単独では合格としない。
 
 ## 1. 目的・設計原則
 
-個人用の高性能な開発AI。各モデルの知識・理解・推論・発想・判断・応用・自己修正能力を最大化し、公開実績のある技術・実装によって実務を完遂する。実用化済みの個別AIへ現行Lordの必要装備を追加し、最後に統合する。推論能力の不足をTool/Agent/Ruleの増設で隠さない。
+個人用の高性能な開発AI。各モデルの知識・理解・推論・発想・判断・応用・自己修正能力を最大化し、公開実績のある技術・実装によって実務を完遂する。モデル固有推論と、理解・判断・情報取得・自己検証・速度を高める推論支援Tool/Skillを一体改善して個別実用AIを完成させる。実作業・製品固有装備は能力実証に必要な最小部分を先行し、残りを後段で追加して統合する。推論能力不足を管理機構増設で隠さない。担当責務・操作権限と能力の保有は別。
 
-構造：モデル固有推論 → モデル別実務実行核（推論・観測・実行・自己修正） → 個別実用成果 → 専門装備 → Lord分業・納品。公開実行核の知的Loopは一つ。既存AI Core/認可/隔離/資源/状態/Evidence/receiptを基礎から利用し、製品のWork Graph・専門制御への適合は後段。
+構造：モデル固有推論 ↔ 推論支援Tool/Skill・知識/Context最適化 ↔ モデル別実務実行核（観測・隔離実行・自己修正） → 個別実用成果 → 製品固有実作業装備 → Lord分業・納品。直接実行を基準に必要時だけ段階取得・複雑化。能力の利用可能化と全定義/本文送信を分離。公開実行核の知的Loopは一つ。既存AI Core/認可/隔離/資源/状態/Evidence/receiptを基礎から利用し、製品のWork Graph・専門制御への適合は後段。
 
 ### 責務境界（AI CoreとDebugAI/Lord）
 
-AI Coreは4モデルの実行基盤を所有する。対象はモデル読込、Tokenizer/Chat Template、Thinking、Sampling、Context、Native Tool protocol、モデル別Harness、推論計測、資源Lease、Docker componentである。公開実装の推論部品はAI Core側で再利用する。
+AI Coreは4モデルの実行基盤を所有する。対象はモデル読込、Tokenizer/Chat Template、Thinking、Sampling、Context、Native Tool protocol、モデル別Harness、推論計測、資源Lease、Docker componentである。公開実装の推論部品はAI Core側で再利用する。Skill/Tool検索・段階取得、予算付きContext投影、モデル固有の局所継続を所有する。
 
-DebugAIリポジトリのLordはオーケストレーションと成果完成を所有する。対象は原要求、Work/依存、Role選択、Role別Tool/Skill/Rule、Evidence、Candidate、Patch、Sandbox、独立評価、復帰、承認、納品、API/CLI/MCP入口である。
+DebugAIリポジトリのLordはオーケストレーションと成果完成を所有する。対象は原要求、Work/依存、Role選択、Role別Tool/Skill/Ruleの内容・認可・割当、Evidence、Candidate、Patch、Sandbox、独立評価、正式復帰、承認、納品、API/CLI/MCP入口である。既存資産の意味・権限・版はLordに保持し、AI Coreは認可済み目録/本文/実行接点を利用する。別権限台帳・別Skill正本・別親Run状態を作らない。
 
 両者は既存AI Core API・Run/Work Item・Evidence・receiptで接続する。DebugAIにモデル固有の推論Loopを複製せず、AI CoreにLordの状態・成果・承認・納品制御を複製しない。
 
@@ -55,9 +55,9 @@ P0で実HF revision/GGUF SHA/量子化、tokenizer/Template hash、EOS/stop、Th
 
 ## 3. モデル別の実行・推論基盤
 
-### MiMo 9B：内部調査・生成・Debug・修正
+### MiMo 9B：総合開発特化能力（正式主担当：内部調査・生成・Debug・修正）
 
-公式[モデル](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B)・[Template](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B/blob/main/chat_template.jinja)を実GGUFと照合。要求理解、コード意味/依存理解、原因推論、正しいコード生成・自己修正を先に確認。実行核は [mini-swe-agent固定04d809ce](https://github.com/SWE-agent/mini-swe-agent/blob/04d809ceab9df28f9adaed044884180159172930/src/minisweagent/agents/default.py) DefaultAgentのrun/step/query/execute\_actions/add\_messages。Model/Environment接点を既存AI Coreと認可Sandboxへ結線。[mimoagent固定c3df8469](https://github.com/XiaomiMiMo/mimoagent/blob/c3df8469f250b15e7906487a6d52be4c1827a509/src/mimoagent/agents/default.py) と [openai\_chat.py](https://github.com/XiaomiMiMo/mimoagent/blob/c3df8469f250b15e7906487a6d52be4c1827a509/src/mimoagent/models/openai_chat.py) の固有応答・Tool部品（\_query/\_query\_streaming/\_build\_assistant\_payload等）を必要に応じ再利用。両Loopを重ねない。両MIT、mini Python>=3.10、mimo==3.12.\*を原文確認。外部SDK/Kubernetes/未使用依存は導入しない。
+公式[モデル](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B)・[Template](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B/blob/main/chat_template.jinja)を実GGUFと照合。要求/設計/計画理解、技術比較・依存/影響調査、実装、Debug、テスト、品質/性能、資産再利用、反証/自己検証、継続まで同時に能力開発する。実行核は既存成功報告の[mimoagent MimocodeAgent 固定c3df8469](https://github.com/XiaomiMiMo/mimoagent/blob/c3df8469f250b15e7906487a6d52be4c1827a509/src/mimoagent/agents/mimocode/mimocode_agent.py) と [openai_chat.py](https://github.com/XiaomiMiMo/mimoagent/blob/c3df8469f250b15e7906487a6d52be4c1827a509/src/mimoagent/models/openai_chat.py) を維持。最新実採用Source/依存lockは未独立確認。[mini-swe-agent固定04d809ce](https://github.com/SWE-agent/mini-swe-agent/blob/04d809ceab9df28f9adaed044884180159172930/src/minisweagent/agents/default.py) は軽量直接経路の対照・必要部品。[MiMo Code固定044040f9](https://github.com/XiaomiMiMo/MiMo-Code/tree/044040f973cdcfbc0dc56ca89e68e1930e305ddc) のSkill/Tool検索・段階取得、budgeted-read、圧縮・checkpoint・goal・反復検出、LSPを優先比較・部分再利用。Loopを重ねず、製品版CLI/UI/外部Agent/別状態DBは移植しない。mimoagent/mini-swe-agent/MiMo CodeはMIT、mini Python>=3.10、mimo==3.12.*。採用範囲の依存・権利を確認。[推論支援・公開資産・実装詳細 v1.5](LORD_REASONING_SUPPORT_V1_5.md)の能力群/原試験対応・実装契約に従う。
 
 最小Tool：一覧/検索/原文/シンボル/依存/差分、隔離内候補編集、ビルド/テスト/結果。AI自ら判断し、実行→観測→推論→修正→成果。任意host shellへの直結なし。既存sidecar/landlock/seccomp、元Repo不変、保護oracle、a新test/b認可済既存test変更/c依存資格を維持。timeout/cancel/step予算は実測で設定し、到達時は成果保存・不足から復帰し成功扱いしない。必要時Aider RepoMap/LocAgent/cAST/CPU最適buildを比較。
 
@@ -113,11 +113,11 @@ P0で実HF revision/GGUF SHA/量子化、tokenizer/Template hash、EOS/stop、Th
 | 失敗/中断 | timeout/cancel/予算到達/未知効果/不足を区別し、実観測・未完成果を保存。未知効果を照合し同じ効果を再実行せず、必要部分から復帰 |
 | 評価/納品 | 決定論的oracle/実test・独立レビュー・既存承認・completion-gate/納品契約。モデル出力のみで合格にしない |
 
-P1〜P4は認可・隔離・成果保存に必要な接点だけを先行利用し、既存Work Graph/role compiler/最終製品Schemaへの結合はP5/P6。raw CoTを永続化せず、結論と根拠・実観測を保存する。DASDは既存workflow.js consultExistingHypothesis/commandModule.evaluateのADVISORY_ONLY契約を境界で利用：原要求・候補hash・対象revision・実根拠・反証課題→支持/反証/矛盾/不足/保留/推奨判断・根拠ref。権限は助言のみ。P1〜P3は原Source/oracle/実test・独立監修で判定し、未資格Qwen/DASDで合格させない。P3/P4成立後、原要求に必要な独立AI評価を適用する。
+P1〜P4は推論支援Tool/Skill・認可・隔離・成果保存・局所回復に必要な既存接点を先行利用し、製品固有Work Graph/role compiler/最終製品Schema・正式適用/納品への結合はP5/P6。モデル固有推論支援を後段の役割制御で上書きしない。raw CoTを永続化せず、結論と根拠・実観測を保存する。DASDは既存workflow.js consultExistingHypothesis/commandModule.evaluateのADVISORY_ONLY契約を境界で利用：原要求・候補hash・対象revision・実根拠・反証課題→支持/反証/矛盾/不足/保留/推奨判断・根拠ref。権限は助言のみ。P1〜P3は原Source/oracle/実test・独立監修で判定し、未資格Qwen/DASDで合格させない。P3/P4成立後、原要求に必要な独立AI評価を適用する。
 
-## 6. 装備追加と最終完成
+## 6. 製品固有実作業装備追加と最終完成
 
-各AIの基礎実用合格時点を既存commit/weight/profile/成果refで固定。現行・旧DebugAI資産を責務/Source/依存/効果で照合し、同等公開機能との重複を排除する。基礎実用版→必要Tool/Skill→必要Rule/Prompt→既存検証/成果/継続連携の順で、依存単位ごとに装備する。役割・タスクに応じた段階開示を基本とし、巨大固定prefix/全Skill注入は比較対象。装備なし/現行方式/必要な代替方式を成功率・要求充足・誤合格・品質・総時間/Token・復帰・安定性で比較し、改善/非劣化の実装を採用する。悪化した場合は資格済版へ退避し必要責務を別方式で実現。安全・必須機能は保持。P6では影響に応じ単独成果の再現性を確認し統合劣化を切り分ける。
+各AIの基礎実用合格時点を既存commit/weight/profile/成果refで固定。現行・旧DebugAI資産を責務/Source/依存/効果で照合し、同等公開機能との重複を排除する。推論支援込み個別実用版→不足する製品固有Tool/Skill・Rule/Prompt→既存検証/成果/継続連携の順で、依存単位ごとに装備する。P1〜P4で採用済みの有効機能を再実装しない。役割・タスクに応じた段階開示を基本とし、巨大固定prefix/全Skill注入は比較対象。装備なし/現行方式/必要な代替方式を成功率・要求充足・誤合格・品質・総時間/Token・復帰・安定性で比較し、改善/非劣化の実装を採用する。悪化した場合は資格済版へ退避し必要責務を別方式で実現。安全・必須機能は保持。P6では影響に応じ単独成果の再現性を確認し統合劣化を切り分ける。
 
 P6統合ではDeepSeekの司令塔が原要求・Work依存・必要専門AI選択、MiMo実開発、Qwen調査/独立review、必要時DASD反証/仲裁。既存Work Graph/RunAuthority/receiptを接続し、部分成果を保存、失敗局所修正、親成果・独立試験・納品まで。単独実用を通過していないAIを統合で隠さない。全4責務/7能力/16ID/22/A〜Gを原条件で判定。現在の受入0/4、0/7、0/16、1/22(E02)、0/7。実Host・最新未Push・各公開実行核の現条件実績・全依存は未確認。
 

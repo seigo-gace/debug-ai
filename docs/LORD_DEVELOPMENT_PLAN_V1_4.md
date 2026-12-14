@@ -1,6 +1,6 @@
-# Lord 最終開発・実装計画 v1.4.1 — 推論能力先行、個別実用化、装備、統合
+# Lord 最終開発・実装計画 v1.5 — 推論支援一体型個別実用化・装備・統合（外部レビュー候補）
 
-2026-12-14。Gemini・DeepSeek・Codex再レビュー統合。[現行設計](LORD_DESIGN_V1_4.md)に対応。[旧v1.4](https://github.com/seigo-gace/debug-ai/blob/ae1e3c387bcf9175e16796302f3cbc8a878f35c2/docs/LORD_DEVELOPMENT_PLAN_V1_4.md)・旧v1.3の原条件/試験/証拠を継承。Codexは一作業ずつ実装→実試験→評価→修正→次作業。P0は対象モデルごとに必要条件を確認し、MiMo→DeepSeek→Qwen→DASDの実装順を維持。独立した情報取得・環境準備は資源と所有権の範囲で並行可能。全モデルの環境比較完了待ちは不要。P番号は工程順、原IDは不変。
+2026-12-14。Master採用方針による追加設計統合。レビュー反映・Master再開指示まで製品実装を保留。[推論支援・公開資産・実装詳細 v1.5](LORD_REASONING_SUPPORT_V1_5.md)を本計画の実装詳細とする。[現行設計](LORD_DESIGN_V1_4.md)に対応。[旧v1.4](https://github.com/seigo-gace/debug-ai/blob/ae1e3c387bcf9175e16796302f3cbc8a878f35c2/docs/LORD_DEVELOPMENT_PLAN_V1_4.md)・旧v1.3の原条件/試験/証拠を継承。Codexは一作業ずつ実装→実試験→評価→修正→次作業。P0は対象モデルごとに必要条件を確認し、MiMo→DeepSeek→Qwen→DASDの実装順を維持。独立した情報取得・環境準備は資源と所有権の範囲で並行可能。全モデルの環境比較完了待ちは不要。P番号は工程順、原IDは不変。
 
 責務範囲：AI Coreは4モデルの推論実行基盤・モデル別Harness・推論設定・計測・資源Lease・Docker componentを所有する。DebugAIリポジトリのLordは原要求、Work/依存、Role選択、役割別Tool/Skill/Rule、Evidence、Candidate、Sandbox、独立評価、復帰、承認、納品、API/CLI/MCP入口を所有する。公開実装の推論部品はAI Core側で再利用し、DebugAIにモデル推論Loopを複製しない。Lordの状態・成果・承認をAI Coreに複製しない。旧DebugAI・旧DQ記録は履歴および再利用候補に限り、現行の工程・完了判定・実行Sourceを拘束しない。F1専用アプリは完全凍結・削除済みで再作成しない。Cursor/Codex/MCP等は利用可能な入口から接続し、実接続確認時に正式採用する。
 
@@ -23,11 +23,11 @@
 
 P0は原因分類と最小安全実行条件の確認。短い診断の合格を実務合格にしない。原本から実際の入力・期待成果を固定、既存同条件結果を再利用し、対象モデルの基本応答・実測・実行境界が成立した時点でその実務工程へ進む。失敗した能力はP1〜P4で改善し、無関係な量子化比較やDASD長考スイープをP1の前提にしない。
 
-## 2. P1〜P4：基礎推論改善→実務の完成
+## 2. P1〜P4：モデル固有推論・推論支援装備を一体開発→実務の完成
 
 P1〜P4のモデル固有推論・Harness・推論プロファイルはAI Core側で実装する。DebugAI側は既存AI Core境界を通じて、原要求・Role別Tool/Skill/Rule・Evidence・Candidate・Sandbox・独立評価・復帰・納品を接続する。
 
-各工程の最初にそのモデルの推論能力を成立させ、次に公開実行核の最小機能を使い実務を完遂する。両者を反復改善。必要な実行基盤なしの直接chat、実行基盤だけのTool mock、形式出力のみを合格としない。テストは原R/E課題を再利用し、下表は既存試験に含める観点（新正式IDなし）。通常・未見・失敗修正を含む各4観点の必要成果を満たす。
+各工程で固有推論、推論支援Skill/Tool、情報・Context・実行核を一体改善し実務を完遂する。短いToolなし診断は原因切分け用であって装備導入禁止条件ではない。広い能力の利用可能化と段階取得を同時実装し、既存成功直接経路を対照に必要部品から採用。外部操作・製品固有装備はP5/P6。必要な実行基盤なしの直接chat、実行基盤だけのTool mock、形式出力のみを合格としない。テストは原R/E課題を再利用し、下表は既存試験に含める観点（新正式IDなし）。通常・未見・失敗修正を含む各4観点の必要成果を満たす。
 
 | 工程 / AI | 代表実務と独立合格条件 | 既存対応 |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ P1〜P4のモデル固有推論・Harness・推論プロファイルはAI Core�
 
 実装接点：
 
-- P1：AI Core側でMiMo Harnessにmini-swe-agent `DefaultAgent.run/step/query/execute_actions` と mimoagent `openai_chat.py` の固有応答。AI Core実推論、既存sandbox-patch-candidate.js / sandbox-verification.js / sandbox runner/保護oracleへ結線。tool-loop.jsの認可・durableHooks/receipt/effectは利用し、旧知的Loopを重ねない。新規/修正/依存資格a/b/cを実務で証明。
+- P1：既存AI Core MiMo HarnessのMimocodeAgent/Native Tool/実Token/Gate/隔離を維持。MiMo CodeのSkill/Tool検索・budgeted-read・Context/局所継続、既存LSP/依存探索・Aider RepoMap等を必要に応じ部分採用。[推論支援・公開資産・実装詳細 v1.5](LORD_REASONING_SUPPORT_V1_5.md)の全開発推論能力を既存4観点/原R/E実務で品質・自律性・速度を実証。sandbox-patch-candidate.js / sandbox-verification.js / sandbox runner/保護oracle、tool-loop.jsの認可・durableHooks/receipt/effectの必要部品を利用。新規/修正/依存資格a/b/cを保持。mini-swe-agentは対照・必要部品で二重Loopにしない。
 - P2：Plan-and-Solve推論、smolagents ToolCallingAgent公開実装を比較。必要read-only Tool/観測を利用、native Toolが不適合なら逐次資料供給に切替。LLMCompilerのparser/依存束縛は独立読取並列だけでA/B、失敗時逐次。計画/推論能力を先に成立。既存command-module/index.js / work-graph.js の最終契約はP5/P6で適合。
 - P3：Qwen-Agent FnCallAgent/TextChatAtOAIの公開実装、SkimSearchの段階取得・masking必要部、既存evidence-search.js / source-verifier.js / read-only-tool-runtime-base.jsの実検索/原文。調査とレビューfresh context分離。
 - P4：DASD公式推論形式/実llama.cpp reasoning budget/回答reserve、旧bounded-reasoning対照。既存workflow.js consultExistingHypothesisにadvisory成果を接続、Qwen通常Reviewer置換なし。
@@ -56,13 +56,20 @@ P1〜P4のモデル固有推論・Harness・推論プロファイルはAI Core�
 | Qwen | [researcher-skill-effect-benchmark.js](../server/control/researcher-skill-effect-benchmark.js) exact_version_binding/contradictory_evidence_retention/no_evidence、[local-reviewer-benchmark.js](../server/control/local-reviewer-benchmark.js) benchmarkFixture/verificationRecords、R4/R7/E06原課題。 |
 | DASD | 既存競合仮説・反証課題（diagnoser benchmarkのcross_refutation/correlation_insufficient等）、R7/E12原証拠。advisory接続は[既存相談回帰](../server/tests/hypothesis-feedback-recovery.test.cjs)を再利用し、mock回帰を実モデル実用性と区別。 |
 
-P0は原因分類、P1〜P4は実務成果、P5は装備の差分評価、P6は統合・正式受入。実施前に既存入力/対象revision/期待成果/許容時間を該当Runに記録。変更軸は可能な限り分離（相互依存設定はセットで比較）。focused test→個別holdout、全回帰は統合・正式受入時または実際の影響範囲で必要な時。直接推論・mock・CIのみを実務合格にしない。P4をP1〜P3の前提にしない。
+P0は原因分類、P1〜P4は推論支援込み実務成果、P5は残る製品固有装備の差分評価、P6は統合・正式受入。実施前に既存入力/対象revision/期待成果/許容時間を該当Runに記録。変更軸は可能な限り分離（相互依存設定はセットで比較）。focused test→個別holdout、全回帰は統合・正式受入時または実際の影響範囲で必要な時。直接推論・mock・CIのみを実務合格にしない。P4をP1〜P3の前提にしない。
 
-## 3. P5：既存資産の装備追加・比較
+### P1再開の実装順（レビュー確定後）
+1. 現成功版358d53a91等の実Source/依存・profile/receipt・候補/試験原本を既存経路で固定。L3-01/L3-02/L4-03保存済み比較基準。実物取得不可は不明としてCodexの現環境から回収。非公開原本は公開文書に置かない。
+2. 既存推論・Tool/Skill・Context・検索の重複を対応付け、成功直接経路を保持し必要なSkill/Tool選択・予算付き原文取得を一体実装。検索追加turn/cache無効化も測定。全装備完成待ちにしない。
+3. 原R2/E01/E03/E07等を利用し、実Repo調査・新機能・Debug・自律局所修正を実証。能力群の不足に応じ公開Skill/Tool/Context/回復を追加・修正、成功証拠継承。根拠なしの速度改善報告禁止。
+4. P1の能力・品質・速度・局所復帰を確定後P2→P3→P4。共通部品のみ共有、モデル固有方式・権限・能力・計測を分離。P5/P6へ継続し全原受入達成。
+Codex逐次、独立調査/準備のみ並行可能。GPT由来の8step/900秒/8K/16K/固定Skill数等は恒久制約にしない。必要な認可/安全/成果保全/費用境界は維持。実装詳細・比較・選定は[推論支援・公開資産・実装詳細 v1.5](LORD_REASONING_SUPPORT_V1_5.md)。レビュー段階で製品Source/Host/Run変更なし。
 
-全4AIの通常実用を先行し、基礎に必要な安全/隔離/実Tool/状態のみ先行利用。成立後、現行DebugAIの必要装備を責務・既存Source・依存・成果で棚卸しする。旧DebugAIは凍結済み資産として、再利用対象を個別に照合し、現行工程の設計・Source・完了判定を拘束させない。公開基盤にある同等機能の重複を排除。既存必須機能を削らない。
+## 3. P5：残る製品固有実作業装備の追加・比較
 
-比較順：基礎実用合格時のcommit/weight/profile/原成果・実testを固定→必要Skill/Tool→必要Rule/Prompt→検証/成果/復帰/専門連携。依存単位ごとに装備なし/現行方式/必要な代替方式を同一原課題・oracleで比較。成功率・要求充足・誤合格・品質・総時間・Token・復帰・安定性・人的介入が改善/非劣化なら採用。悪化時は資格済版へ退避し必要責務を別方式で実装。Rule/Skillのオンデマンド選択・段階開示を基本。前後の既存version/Run/Evidenceで検証。
+全4AIの推論支援込み個別実用を先行し、知的能力/速度に必要なSkill/Tool・安全/隔離/実Tool/状態を先行利用。成立後、現行DebugAIの必要装備を責務・既存Source・依存・成果で棚卸しする。旧DebugAIは凍結済み資産として、再利用対象を個別に照合し、現行工程の設計・Source・完了判定を拘束させない。公開基盤にある同等機能の重複を排除。既存必須機能を削らない。
+
+比較順：推論支援込み個別実用合格時のcommit/weight/profile/原成果・実testを固定→残る製品固有Skill/Tool→必要Rule/Prompt→正式検証/成果/復帰/専門連携。依存単位ごとに装備なし/現行方式/必要な代替方式を同一原課題・oracleで比較。成功率・要求充足・誤合格・品質・総時間・Token・復帰・安定性・人的介入が改善/非劣化なら採用。悪化時は資格済版へ退避し必要責務を別方式で実装。Rule/Skillのオンデマンド選択・段階開示を基本。前後の既存version/Run/Evidenceで検証。
 
 | 装備 | 既存接点 | 判定 |
 | --- | --- | --- |
