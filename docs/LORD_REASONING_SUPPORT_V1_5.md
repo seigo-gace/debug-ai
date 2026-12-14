@@ -1,5 +1,5 @@
-# Lord v1.5 — 推論支援・公開資産再利用・実装詳細（外部レビュー候補）
-2026-12-14。Master採用の2ターン方針を[統合設計](LORD_DESIGN_V1_4.md)・[開発計画](LORD_DEVELOPMENT_PLAN_V1_4.md)に反映する規範的補足。旧v1.4.1は[固定設計](https://github.com/seigo-gace/debug-ai/blob/3945a39d9ad3db1a5281e20992c62f17d7189c05/docs/LORD_DESIGN_V1_4.md)・[固定計画](https://github.com/seigo-gace/debug-ai/blob/3945a39d9ad3db1a5281e20992c62f17d7189c05/docs/LORD_DEVELOPMENT_PLAN_V1_4.md)で保全。レビューを統合しMasterが実装再開を指示するまで製品変更を再開しない。公開文書に秘密・私有原本・認証情報・raw CoT・未公開のholdout回答を含めない。
+# Lord v1.5.1 — 推論支援・公開資産再利用・実装詳細（外部レビュー統合版）
+2026-12-14。Master採用の2ターン方針を[統合設計](LORD_DESIGN_V1_4.md)・[開発計画](LORD_DEVELOPMENT_PLAN_V1_4.md)に反映する規範的補足。旧v1.4.1は[固定設計](https://github.com/seigo-gace/debug-ai/blob/3945a39d9ad3db1a5281e20992c62f17d7189c05/docs/LORD_DESIGN_V1_4.md)・[固定計画](https://github.com/seigo-gace/debug-ai/blob/3945a39d9ad3db1a5281e20992c62f17d7189c05/docs/LORD_DEVELOPMENT_PLAN_V1_4.md)で保全。3件のレビューを§12に採否記録として統合。Masterが実装再開を指示するまで製品変更を再開しない。現行はv1.5.1の3文書、旧版は履歴・原受入継承のみ。公開文書に秘密・私有原本・認証情報・raw CoT・未公開のholdout回答を含めない。
 
 ## 1. 採用決定と再検討
 目的：4モデルそれぞれの知識・理解・推論・発想・判断・問題解決・自己修正を最大限に発揮させ、品質を維持した実務完成速度を上げる。担当責務とモデルが保有する知的能力は別。MiMoは単なるコード生成ではなく開発全般の推論能力を持つ総合開発特化AIとする。正式主担当は内部調査・コード生成・Debug・修正のまま。他モデルの正式担当・独立性・実操作権限は変えない。
@@ -43,17 +43,17 @@ AI Coreの局所cache/Context/回復データは再構築可能な作業状態�
 
 ## 5. 実装ロジック（新API/固定クラス名を強制しない）
 ### 5.1 Skill選択・知識供給
-既存Skill/公開SKILL.mdからID、短い説明、別名、version/hash、必要言語、認可参照を供給。小規模集合は直接提示、大規模集合は必要時検索。AIが自然言語で候補要求→exact/alias/BM25等→AI選択→認可→必要本文/関連参照を段階取得。明示指定優先、no-match/誤検索は別語/直接取得へ。高confidence自動取得は比較候補。日本語/英語/記号/関数名を評価。Skill付属scriptは既存認可/隔離の実Toolとして扱う。公開Skillの強制承認・全手順・やり直しまで移植しない。既存知識と重複排除。
+既存Skill/公開SKILL.mdからID、短い説明、別名、version/hash、必要言語、認可参照を供給。小規模集合は直接提示、大規模集合は必要時検索。選択肢の存在を隠さない短い能力目録（名称/用途/発動の手掛かり/取得キー）を最初に提示。詳細の入出力/危険度/依存Tool/例/version/hash/許可参照は既存目録に保持し、短いdescriptorまたは取得結果で必要分を表示。目録512〜1024 tokenは現16Kの初期候補に過ぎず、実計測/recall/総時間で変更。必要なら依存適合や直近の実失敗で順位補正、失敗を理由に能力を永久非表示にしない。AIが自然言語で候補要求→exact/alias/BM25等→AI選択→認可→必要本文/関連参照を段階取得。明示指定優先、no-match/誤検索は別語/直接取得へ。高confidence自動取得は比較候補。日本語/英語/記号/関数名を評価。Skill付属scriptは既存認可/隔離の実Toolとして扱う。公開Skillの強制承認・全手順・やり直しまで移植しない。既存知識と重複排除。
 ### 5.2 Tool選択・実行
-常時必要な少数native Tool（検索、読取、隔離編集・test等）は直接利用。追加Toolは認可済みcatalogの検索→必要schema/使用例→実行。汎用invokeの安定schema方式と次turn限定native schema追加方式を実parser・cache・追加round・品質で比較。Tool発見と実行許可を分離。実行直前に対象/権限/効果を確認。未知Tool/引数不正/no-matchは根拠ある再選択。検索で権限昇格しない。Tool検索が既存の少数Toolより遅ければ直接利用を維持。
+常時必要な少数native Tool（検索、読取、隔離編集・test等）は直接利用。追加Toolは認可済みcatalogの検索→必要schema/使用例→実行。基本Toolと検索/呼出しbridgeの固定schemaを優先候補とし、検索結果の実schema/使用例をTool観測として末尾へ追加、許可された実Toolへ既存境界からdispatch。実行時の本物のschema検証と認可を省略しない。汎用invokeの安定schema方式と次turn限定native schema追加方式を実parser・cache・追加round・品質で比較。Templateがtoolsを前方へ展開する場合、JSON上の順序変更で安定化できない。Tool発見と実行許可を分離。実行直前に対象/権限/効果を確認。未知Tool/引数不正/no-matchは根拠ある再選択。検索で権限昇格しない。Tool検索が既存の少数Toolより遅ければ直接利用を維持。
 ### 5.3 RepoMap・LSP・AST
-既存rg/TS LSP/依存解決・Source原文から始め、必要に応じAiderのタグ抽出/ランキング/予算付きmap、LocAgent関係探索、cAST構文分割を採用。対象rev/file hash/候補差分で索引無効化。索引は案内で証拠は版付き原文。動的依存/未対応言語は不明を保持、grep/原文へfallback。全Repo全文を渡さないが必要な資料を削らない。外部資料は既存認可済み取得結果/情報接点を活用、Qwen正式調査担当は維持。新RAG/ベクトルDBは不要。
+既存rg/TS LSP/依存解決・Source原文から始め、必要に応じAiderのタグ抽出/ランキング/予算付きmap、LocAgent関係探索、cAST構文分割を採用。対象rev/file hash/候補差分で索引無効化。索引は案内で証拠は版付き原文。動的依存/未対応言語は不明を保持、grep/原文へfallback。全Repo全文を渡さないが必要な資料を削らない。外部資料は既存認可済み取得結果/情報接点を活用、Qwen正式調査担当は維持。新RAG/ベクトルDBは不要。逆依存/変更影響、スタックトレース/ログの構造化・原文ref、必要時の履歴bisect（隔離checkout、原本保持）、変更ファイル→関連test選択、差分の最小性/互換性、再現と証拠保存を既存LSP/依存・testInventory/実test・git/既存Sandboxで利用可能にする。選択テストは途中反復の最適化、原回帰/holdoutの省略理由にしない。最小差分は要件保持で判定し行数制約にしない。
 ### 5.4 Context・推論最適化
-実messages+tool schema+template/special tokens+Thinking/answer reserveを既存Gate native tokenizerで判定。概算は候補選定のみ。原要求・制約・対象版・原文ref・直近Tool pairing・候補/test・未達を保持。まず重複排除/必要範囲/構文単位、次に可逆Observation Masking（原本ref/必要時復元）、必要時既存compact/履歴再構築。要約自身の実予算・失敗/空要約保全・再入/反復防止。原本不可逆削除なし。実Template/EOS/Thinking・回答・samplingを維持/最適化。現16K/Q4は対照で永久固定しない。Q5、必要時IQ4、Context/threads/batch/cache/runtime/資源を実測選択。速度だけで必要思考を削らない。
+実messages+tool schema+template/special tokens+Thinking/answer reserveを既存Gate native tokenizerで判定。概算は候補選定のみ。原要求・制約・対象版・原文ref・直近Tool pairing・候補/test・未達を保持。まず重複排除/必要範囲/構文単位、次に可逆Observation Masking（原本ref/必要時復元）、必要時既存compact/履歴再構築。要約自身の実予算・失敗/空要約保全・再入/反復防止。原本不可逆削除なし。安定prefix（固定System/基本Tool schema/短い能力目録）と可変末尾（必要資料/検索結果/最新観測）を実rendered token列で確認。RepoMapはrev/hash一致時だけ安定部に置ける候補、編集後の古いmapを温存しない。認可や実版変更はcacheより優先。mask/compactで過去を変える場合は再prefillも総費用に含め、不要なmicrocompactionを避ける。冷温を分離して共通prefix長/cache_n/prompt_n/usage/TTFT/prefill/decodeを取得し、未対応は欠測と明示。実Template/EOS/Thinking・回答・samplingを維持/最適化。現16K/Q4は対照で永久固定しない。Q5、必要時IQ4、Context/threads/batch/cache/runtime/資源を実測選択。速度だけで必要思考を削らない。
 ### 5.5 自律継続・完了
-IdleはLoop終端であって原要求完成保証でない。実test/観測・差分・原要求・未達からAI自身が自己検証/修正/再試験。決定論的機械検査と意味判断を分離。既存完了証拠を優先、Goalの追加LLM評価は必要時のみ。反復検出は同一signature+進捗/観測変化を区別（正当な再試験を誤停止しない）。局所checkpointは原要求hash/rev/候補hash/実結果ref/未達/実profileを既存receiptへ対応。tmpfs消失時は保存成果と原本から再構築、未知効果を照合して重複実行しない。親Run/承認/正式復帰は既存Lord。固定ステップ・wall到達時に完了を偽装しない、必要に応じ実予算変更。
+IdleはLoop終端であって原要求完成保証でない。実test/観測・差分・原要求・未達からAI自身が自己検証/修正/再試験。決定論的機械検査と意味判断を分離。既存完了証拠を優先、Goalの追加LLM評価は必要時のみ。反復検出は同一signature+進捗/観測変化を区別（正当な再試験を誤停止しない）。MiMo Codeのloop-streak/text-ngram-detectionの純粋判定ロジックを必要に応じHarnessへ移植。生成文/Tool引数・観測・候補hash・未達の変化を分離し、反復時は原因に応じ別観測/局所修正/profile変更・安全な中断から復帰。固定回数停止・全turn judge・自動presence上昇を強制しない。Qwen等へは有効部品だけ適合。局所checkpointは原要求hash/rev/候補hash/実結果ref/未達/実profileを既存receiptへ対応。tmpfs消失時は保存成果と原本から再構築、未知効果を照合して重複実行しない。親Run/承認/正式復帰は既存Lord。固定ステップ・wall到達時に完了を偽装しない、必要に応じ実予算変更。
 ### 5.6 計測・採否
-既存成功版のmodel/quant/template/runtime/profile/対象rev/候補/試験を固定し、直接経路対支援追加（相互依存する変更は組合せ）で評価。全要求/重要欠陥/誤合格/人による答え補完/許可外効果/重複効果、独立公開/holdout・元Repo不変、未見実務、総wall/実prefill/TTFT/decode/input/output/Thinking/cache/Tool/検索/索引/compact/queue/再試行/CPU・RAMピーク/pressure。計測は既存backend/receipt。非劣化/改善で採用、悪化する支援は除去または必要時限定、必須責務を別方式で保持。R2/R7同品質30%改善目標とJev/fern原条件保持、新しい一律拒否Gateなし。成功原本を再利用し影響範囲だけ再試験、性能改善を別の長期待ち工程にしない。
+既存成功版のmodel/quant/template/runtime/profile/対象rev/候補/試験を固定し、直接経路対支援追加（相互依存する変更は組合せ）で評価。全要求/重要欠陥/誤合格/人による答え補完/許可外効果/重複効果、独立公開/holdout・元Repo不変、未見実務、総wall/実prefill/TTFT/decode/input/output/Thinking/cache/Tool/検索/索引/compact/queue/再試行/CPU・RAMピーク/pressure。計測は既存backend/receipt。Toolの初回適切選択・未選択/誤選択、初回修正/再試行、証拠完全性、model切替/冷温を必要に応じ追加測定。原受入の証拠必須・誤合格0を維持。Q4/Q5の品質・実cache効率/資源も比較。原課題で不足する時だけ未見公開課題を補足し、固定10〜30件/週次実行を必須にしない。非劣化/改善で採用、悪化する支援は除去または必要時限定、必須責務を別方式で保持。R2/R7同品質30%改善目標とJev/fern原条件保持、新しい一律拒否Gateなし。成功原本を再利用し影響範囲だけ再試験、性能改善を別の長期待ち工程にしない。
 
 ## 6. 公開資産・論文の採用候補と証拠水準
 固定commitは比較基準であり導入済みではない。採用部品のLICENSE/NOTICE、依存lock/脆弱性・互換性を実装時確認。GPL等を一律拒否しない。現行Q4 CPUでの実効果はすべて未検証。実Source確認と論文/候補確認を区別する。
@@ -115,5 +115,43 @@ DASD P4：難問/反証/第三者評価/仲裁・資料選択・Thinking/回答r
 共通部品は実形/効果/依存が一致する範囲で共有。全モデルにMiMo prompt/schema/Skill/Loopをコピーしない。P5残る製品固有装備、P6協調・正式利用。全16ID/22/A〜Gは主計画の原表を維持。
 
 ## 10. 再開順・レビュー条件
-A 現成功版・不足・既存資産を照合し保存→B 必要なSkill/Tool選択と予算付き原文取得/既存Contextを最小接続→C 原R2/E01/E03/E07の実務と14能力の対応・必要な性能比較→D 不足だけ局所修正し個別実用化→P2/P3/P4→P5/P6。B/Cは相互改善。全候補の調査・全Toolの装備完了を実務開始前提にしない。優先は既存成功の維持、最短の有効部品、必要実務と品質付き速度。経験蓄積/高負荷複数推論は必要時。具体方式はCodexに一任。
-外部レビューは3文書全文・旧固定版差分・根拠Sourceを確認し、能力の最大化、時期/順序、再利用/代替、9B/4B CPU/GGUF/native tool/context/cache、責務/認可/正本/重複、独立試験/実測/全原受入、依存/権利/安全/既存成果保全、短期実用化を検証。指摘は対象節/Source・根拠・効果・リスク・代替・試験を明示。事実/推測/未確認を分離。旧Lordへの回帰、仕様削減、外部AI依存、新規学習/管理基盤を前提にしない。レビュー結果は未取得。製品Source/Host/Runは未変更。
+A 現成功版・不足・既存資産を照合し保存→B 必要なSkill/Tool選択と予算付き原文取得/既存Contextを最小接続→C 原R2/E01/E03/E07の実務と14能力の対応・必要な性能比較→D 不足だけ局所修正し個別実用化→P2/P3/P4→P5/P6。B/Cは相互改善。全候補の調査・全Toolの装備完了を実務開始前提にしない。優先は既存成功の維持、最短の有効部品、必要実務と品質付き速度。経験蓄積/高負荷複数推論は必要時。具体方式はCodexに一任。ただしMiMo Codeの純粋検索/ランキング/予算/反復ロジックは既存Python Harness内の小部品または既存依存として採用し、既存JS LSP/Toolは認可済み既存接点を再利用。新常駐Bun/Effectサービス・別Agent・DBを起動しない。
+外部レビューは3文書全文・旧固定版差分・根拠Sourceを確認し、能力の最大化、時期/順序、再利用/代替、9B/4B CPU/GGUF/native tool/context/cache、責務/認可/正本/重複、独立試験/実測/全原受入、依存/権利/安全/既存成果保全、短期実用化を検証。指摘は対象節/Source・根拠・効果・リスク・代替・試験を明示。事実/推測/未確認を分離。旧Lordへの回帰、仕様削減、外部AI依存、新規学習/管理基盤を前提にしない。レビュー3件受領・採否は§12。製品Source/Host/Runは未変更。
+
+## 11. レビュー統合：実装レイヤー・先行境界・モデル別判定
+| 対象 | 所有/実装と先行範囲 | 後段/留保 |
+|---|---|---|
+| 能力目録・Skill本文/許可 | Lord既存registryが版・内容・認可の正本、AI Core Harnessが認可済み投影/検索/取得。P1〜P4は既存fixture/接点から必要範囲 | 正式Work/Role割当/製品固有装備 P5/P6。能力の重複自体は削除しない |
+| 検索・budgeted-read・mask/compact・反復 | AI Coreの既存MimocodeAgent拡張点に純粋Python部品/公開依存を適合。既存mimoagent compaction優先。認可済み原本ref・実tokenizer、stable schema/実prefix | MiMo CodeのTS/Bun/Effectを一式移植しない。既存JSサービスの実呼出しは別Agentではない。不要な機能を別プロセス化しない |
+| 調査・LSP/AST/RepoMap・ログ | 既存typescript-lsp/read-only-tool-runtime-base/testInventory/依存探索を必要な認可済み読取接点として利用。Aider tag/rank/mapを既存機能で不足する部分だけ採用 | 全言語・全Repo索引の先行完成を条件化しない。新DB不要 |
+| 隔離編集・テスト・効果 | P1既存Harness隔離・候補Diff・独立oracle、必要時sandbox-patch-candidate/sandbox-verification、tool-loopのadmission/receipt/effect/durableHooksの必要契約。候補hash/元rev/実testの一致 | 正式Repoの適用・承認・GitHub/配備、親RunAuthorityとcompletion-gateの正式納品 P5/P6。隔離fixture単体に製品schema強制なし |
+| 局所復帰 | AI Coreの作業履歴・保存候補/観測refを既存receiptへ、未知効果照合は既存Tool owner。正当な再試験と同一効果再実行を区別 | 親Run/Work状態の正本、正式通信断/restart/納品はLord |
+| P2計画・P3根拠・P4助言 | AIの意味判断を保持。P2は必要時分解、既存Work Graph型/参照/循環を機械確認。P3はsource-verifier/evidence-searchでURL/版/hash/抜粋等確認、Qwenが意味・根拠不足・反証を評価。P4は原資料/対立仮説を供給しADVISORY_ONLY | 司令塔の全Work依存、正式役割連携、資格済独立ReviewerはP5/P6。未資格AIで合格しない |
+各モデルP1〜P4の最小成立基準は主計画の原4観点と独立成果。実装再開時に現実行対象・実ファイル/試験コマンド・期待成果・必要入力/出力/Thinking・実予算/資源/復帰をCurrent/receiptで確定（実物未取得の現時点で捏造しない）。一律の固定step/token/timeを新Gateにせず、原条件と品質付きwallで採否。4モデル全調査待ちを禁止、対象モデル入口の最小確認から続ける。
+
+### 11.1 速度・キャッシュの具体的検証
+[A] [Qwen Code PR6420](https://github.com/QwenLM/qwen-code/pull/6420) はmergedをAPI確認、startup reminderの固定部→可変部、不要な再構築除去の修正。[issue6721](https://github.com/QwenLM/qwen-code/issues/6721) と[公式Tool bridge設定](https://github.com/QwenLM/qwen-code/blob/main/docs/users/configuration/settings.md) はtools配列自体の変化を避ける別の問題を示す。両者を混同しない。実MiMo template/parserで基本schema固定→検索結果としてschema詳細→固定呼出しbridgeが実行可能か、既存認可境界で確認。直接native対固定bridge対必要時動的schema、同一資料/課題・seed/profile・cold/warm・実slotを分離。安定prefix長・cache_n/prompt_n・TTFT/prefill/decode・総wall・成功品質。全prefix消失と一部再prefillを区別する。[llama.cpp server実仕様候補](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)、[mimoagent usage実Source](https://github.com/XiaomiMiMo/mimoagent/blob/c3df8469f250b15e7906487a6d52be4c1827a509/src/mimoagent/models/openai_chat.py#L270-L299) はcached_tokens等を集計。稼働版で未提供ならUNKNOWN。固定schemaでも余分なturnで遅くなるなら小さな直接経路を維持。
+[B] [Qwen3.5-4B公式カード](https://huggingface.co/Qwen/Qwen3.5-4B) のprecise coding presence=0、general thinking=1.5、0〜2調整の副作用記載を確認。現Empero蒸留のループ率ではない。P3で0/0.5/1.0（必要時1.5）とtemp等を分離比較、反復/切断/独立誤合格/品質/総wallを原review課題で評価。動的変更は実parserと局所復帰で成立する時のみ。半減を固定新合格値にしない。
+[C] [smolagents issue1899](https://github.com/huggingface/smolagents/issues/1899) はTransformersModelの報告、固定[OpenAIModel.generate](https://github.com/huggingface/smolagents/blob/12c1bc820eca50ace6f80a21d90426d41d74f845/src/smolagents/models.py#L1761) はstructured tool_callsを使用、[process_tool_calls](https://github.com/huggingface/smolagents/blob/12c1bc820eca50ace6f80a21d90426d41d74f845/src/smolagents/agents.py#L1361-L1452) は複数callのThreadPoolExecutor。現DeepSeek native parserの複数call対応は未実証。逐次→必要な独立読取並列→それでも有利な場合のみLLMCompiler依存束縛。DAGを前提にしない。10%固定採用閾値は追加しない。
+[D] DASD長思考：仮に4〜5t/sなら32,000生成Tokenだけで約107〜133分（実速度不明、実思考が必ず32kではない）。P4初期の短い代表課題で必要思考・回答・実総wallから予算拡張判断。長思考を無条件削除しない。現対象工程のLeaseを優先し、未資格DASDをP1〜P3の前提にしない。必要な追加資源/費用はMaster承認、現環境で可能な作業を継続。
+[E] [llama.cpp speculative decoding](https://github.com/ggml-org/llama.cpp/blob/master/docs/speculative.md) はdraft/MTP/ngram等の選択肢。現build/同一モデルの適合性、受理率/追加負荷、品質、排他・メモリを確認し既存Jev/fern原条件と統合。4Bのdraft兼用・追加モデル常駐は未採用。構造化はTool引数/最終境界のみ、思考の一律JSON化・早期打切りをしない。
+
+## 12. 外部レビュー3件の採否・残存確認（2026-12-14）
+第1は3文書取得不能のため一般論、第2は設計参照と技術提案、第3はraw部分取得（後半/差分未取得）の条件付きレビュー。3件すべて全文レビュー完了とはしない。GitHub connectorでv1.5固定3文書を全文取得、PR115 HEADとpublic設定を照合。独立webではraw取得失敗、ローカル環境はDNS解決不可。公開設定と外部AIの取得可否は別。公開範囲を拡大せず固定raw/通常URLを併記。外部で取得不能ならMasterがブラウザから原文を保存し添付するか、認可済みGitHub連携で取得。レビューに未読範囲が残ることを明記。
+| 指摘群 | 採否と反映 |
+|---|---|
+| KV安定prefix、Tool配列変化、キャッシュ計測（3件） | 採用。§5.2/5.4/11.1A、主設計§4・計画P0/P1。固定bridgeを実測優先、末尾配置だけで解決したとしない |
+| 能力目録/段階取得、検索の追加費用 | 採用・既存方針具体化。§5.1〜5.3。512〜1024は初期候補。BM25/exact優先、埋め込み常駐・固定検索強制なし |
+| RepoMap、LSP、逆依存、ログ/bisect、テスト選択・差分監査 | 採用、§5.3/11。既存必要資産優先。履歴bisectは必要時、保護原本・実契約保持 |
+| Superpowersを強制状態遷移、bash-onlyへ戻す | 不採用。知識・必要な検証規律を抽出、既存成功MimocodeAgentと隔離native Toolを維持、固定手続・二重Loopなし |
+| 4Bを分類/要約/ドラフト限定、重複能力削除、新queue | 不採用。Master確定の正式責務/能力を維持。常駐と推論を分け既存Leaseを改善、DASD必要時。E09原3/4を削らず未達管理 |
+| Qwen presence/反復、出力制約 | 条件採用。§5.5/11.1B、P3で実採用蒸留を比較。0.5〜1.0を固定採用しない。誤合格/切断/品質・wallを評価。構造化は必要部分 |
+| smolagents並列/LLMCompiler | 条件採用・既存方針具体化。§11.1C。OpenAIModel実構造化callと逐次対照。利益なしならDAG不要 |
+| DASD短時間反証/思考予算/資源優先 | 採用・条件化。§11.1D、P4入口で測る。長考能力を削らず未資格DASDをP3前提にしない。GPU費用未承認 |
+| Q4/Q5・投機的decode・mmap/threads | 条件採用。現成功Q4を保存、同一モデルQ5等を実品質・速度・RAMで選択。Q5固定、4B兼用draftの無条件採用なし。§11.1E |
+| 旧版混在/Current固定/責務・先行範囲 | 採用。既存パスを維持し現行版表記統一。§11の実装境界。実Host/最新未Pushを実装再開時に照合 |
+| 4B過重な段階取得/Masking、外部検索根拠、P2複合計画 | 採用。§5/11・P2/P3。既存意味判断と機械照合の分離、必要時だけ追加処理。外部実験の閾値を固定しない |
+| MVC固定上限、P0全モデル比較、毎週SWE-bench10〜30問、固定10%/半減閾値 | 修正採用。原4観点・原22・実測に基づく作業別予算・必要な未見補足。新Gate/全モデル待ち/ベンチ反復を主作業にしない |
+| P5入口で装備なし版freeze | 推論支援込み資格済み版をfreeze、製品固有追加装備のみ差分比較。先行推論装備を取り外さない |
+| A〜G/16ID/22/E09/安全/独立/権利 | 維持。実行未達は未達。レビュー統合で合格加算なし |
+外部レビュー原文の一部に記載された第三者の反復率、Unloop、openclaw issue、kvguard等は今回独立検証なし、設計採用の根拠にしない。実Host/最新Harness/現GGUFとruntimeの効果は未検証。レビュー再提示は必要な範囲のみ、追加実装はMaster再開指示後。

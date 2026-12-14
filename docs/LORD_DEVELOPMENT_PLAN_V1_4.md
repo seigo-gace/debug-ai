@@ -1,6 +1,6 @@
-# Lord 最終開発・実装計画 v1.5 — 推論支援一体型個別実用化・装備・統合（外部レビュー候補）
+# Lord 最終開発・実装計画 v1.5.1 — 推論支援一体型個別実用化・装備・統合（外部レビュー統合版）
 
-2026-12-14。Master採用方針による追加設計統合。レビュー反映・Master再開指示まで製品実装を保留。[推論支援・公開資産・実装詳細 v1.5](LORD_REASONING_SUPPORT_V1_5.md)を本計画の実装詳細とする。[現行設計](LORD_DESIGN_V1_4.md)に対応。[旧v1.4](https://github.com/seigo-gace/debug-ai/blob/ae1e3c387bcf9175e16796302f3cbc8a878f35c2/docs/LORD_DEVELOPMENT_PLAN_V1_4.md)・旧v1.3の原条件/試験/証拠を継承。Codexは一作業ずつ実装→実試験→評価→修正→次作業。P0は対象モデルごとに必要条件を確認し、MiMo→DeepSeek→Qwen→DASDの実装順を維持。独立した情報取得・環境準備は資源と所有権の範囲で並行可能。全モデルの環境比較完了待ちは不要。P番号は工程順、原IDは不変。
+2026-12-14。Master採用方針による追加設計統合。外部レビュー統合済み。Master再開指示まで製品実装を保留。[推論支援詳細 v1.5.1](LORD_REASONING_SUPPORT_V1_5.md)を本計画の実装詳細とする。[現行設計](LORD_DESIGN_V1_4.md)に対応。[旧v1.4](https://github.com/seigo-gace/debug-ai/blob/ae1e3c387bcf9175e16796302f3cbc8a878f35c2/docs/LORD_DEVELOPMENT_PLAN_V1_4.md)・旧v1.3の原条件/試験/証拠を継承。Codexは一作業ずつ実装→実試験→評価→修正→次作業。P0は対象モデルごとに必要条件を確認し、MiMo→DeepSeek→Qwen→DASDの実装順を維持。独立した情報取得・環境準備は資源と所有権の範囲で並行可能。全モデルの環境比較完了待ちは不要。P番号は工程順、原IDは不変。
 
 責務範囲：AI Coreは4モデルの推論実行基盤・モデル別Harness・推論設定・計測・資源Lease・Docker componentを所有する。DebugAIリポジトリのLordは原要求、Work/依存、Role選択、役割別Tool/Skill/Rule、Evidence、Candidate、Sandbox、独立評価、復帰、承認、納品、API/CLI/MCP入口を所有する。公開実装の推論部品はAI Core側で再利用し、DebugAIにモデル推論Loopを複製しない。Lordの状態・成果・承認をAI Coreに複製しない。旧DebugAI・旧DQ記録は履歴および再利用候補に限り、現行の工程・完了判定・実行Sourceを拘束しない。F1専用アプリは完全凍結・削除済みで再作成しない。Cursor/Codex/MCP等は利用可能な入口から接続し、実接続確認時に正式採用する。
 
@@ -11,7 +11,7 @@
 対象モデルの実作業：
 1. 元モデル/HF revision/GGUF SHA/量子化、実Template/tokenizer/EOS/stop/Thinking/parser、runtime build/image、実Context/threads/slot/CPU/RAM、実sampling/seed/budget、必要採用部品commit・依存lock/license/NOTICE・重大脆弱性を確認。再利用できる証拠は回収し不足だけ確認。
 2. 設計§2のモデル・用途別初期プロファイルを使用。旧設定を対照とし、実推論・最終回答が正常に成立するかを下表の診断課題で分類。入力理解、推論、回答切断、Template/parser、資源、Tool/環境の失敗を分離する。
-3. 同じ課題でload/TTFT/prefill/decode t/s、全token、queue/総wall、CPU/RAMピーク/pressure/swap/OOMを実測。現行Q4/CPUは比較開始点。MiMo Q4対Q5を優先、IQ4は必要時比較。他モデルも不足があれば同一モデルの量子化/runtime/Context/資源/ハードウェアを改善。DASD長考の段階比較は当該P4で必要時、P1開始条件にしない。3常駐＋DASDのロード・長Context時のメモリは現認可資源内で確認、OOMを起こすまで無理に走らせない。
+3. 同じ課題でload/TTFT/prefill/decode t/s、全token、queue/総wall、CPU/RAMピーク/pressure/swap/OOMを実測。現行Q4/CPUは比較開始点。実Template/Token prefixとcache再利用量を対象モデルの既存診断/必要な短い比較で確認（全モデル一括実測をP1開始条件にしない）。MiMoは固定schema vs 動的schema、可変情報末尾追加 vs 過去履歴書換え、冷温を分けて計測し、現成功Q4を保持。Q5比較にはprefill/decode・RAM/PSI/cacheを含める。MiMo Q4対Q5を優先、IQ4は必要時比較。他モデルも不足があれば同一モデルの量子化/runtime/Context/資源/ハードウェアを改善。DASD長考の段階比較は当該P4で必要時、P1開始条件にしない。3常駐＋DASDのロード・長Context時のメモリは現認可資源内で確認、OOMを起こすまで無理に走らせない。
 4. 既存実行境界に設計§5の最小アダプタ項目を対応付ける。AI Core候補max_active=4と現運用の4B最大2・9B排他の競合を所有者側の既存lease/validatorで整合。環境改善を評価しE09の原3/4物理同時条件は削らず、該当受入だけ未達管理。
 
 | AI | P0診断用の短い課題（Toolなし1件＋役割スモーク1件） |
@@ -21,7 +21,7 @@
 | Qwen | 資料と出典の対応を確認する短い課題1件。実務スモークは既存版付き一次資料の実取得/照合 |
 | DASD | 競合案の反証を確認する短い課題1件。実務スモークは既存難問/仲裁資料から根拠付き判断（Tool不要） |
 
-P0は原因分類と最小安全実行条件の確認。短い診断の合格を実務合格にしない。原本から実際の入力・期待成果を固定、既存同条件結果を再利用し、対象モデルの基本応答・実測・実行境界が成立した時点でその実務工程へ進む。失敗した能力はP1〜P4で改善し、無関係な量子化比較やDASD長考スイープをP1の前提にしない。
+P0は原因分類と最小安全実行条件の確認。短い診断の合格を実務合格にしない。原本から実際の入力・期待成果を固定、既存同条件結果を再利用し、対象モデルの基本応答・実測・実行境界が成立した時点でその実務工程へ進む。失敗した能力はP1〜P4で改善し、無関係な量子化比較、Qwen profileスイープ、DASD長考スイープをP1の前提にしない。Qwen/P4の比較は各工程入口の必要な原課題で実施。
 
 ## 2. P1〜P4：モデル固有推論・推論支援装備を一体開発→実務の完成
 
@@ -40,14 +40,14 @@ P1〜P4のモデル固有推論・Harness・推論プロファイルはAI Core�
 
 実装接点：
 
-- P1：既存AI Core MiMo HarnessのMimocodeAgent/Native Tool/実Token/Gate/隔離を維持。MiMo CodeのSkill/Tool検索・budgeted-read・Context/局所継続、既存LSP/依存探索・Aider RepoMap等を必要に応じ部分採用。[推論支援・公開資産・実装詳細 v1.5](LORD_REASONING_SUPPORT_V1_5.md)の全開発推論能力を既存4観点/原R/E実務で品質・自律性・速度を実証。sandbox-patch-candidate.js / sandbox-verification.js / sandbox runner/保護oracle、tool-loop.jsの認可・durableHooks/receipt/effectの必要部品を利用。新規/修正/依存資格a/b/cを保持。mini-swe-agentは対照・必要部品で二重Loopにしない。
-- P2：Plan-and-Solve推論、smolagents ToolCallingAgent公開実装を比較。必要read-only Tool/観測を利用、native Toolが不適合なら逐次資料供給に切替。LLMCompilerのparser/依存束縛は独立読取並列だけでA/B、失敗時逐次。計画/推論能力を先に成立。既存command-module/index.js / work-graph.js の最終契約はP5/P6で適合。
-- P3：Qwen-Agent FnCallAgent/TextChatAtOAIの公開実装、SkimSearchの段階取得・masking必要部、既存evidence-search.js / source-verifier.js / read-only-tool-runtime-base.jsの実検索/原文。調査とレビューfresh context分離。
-- P4：DASD公式推論形式/実llama.cpp reasoning budget/回答reserve、旧bounded-reasoning対照。既存workflow.js consultExistingHypothesisにadvisory成果を接続、Qwen通常Reviewer置換なし。
+- P1：既存AI Core MiMo HarnessのMimocodeAgent/Native Tool/実Token/Gate/隔離を維持。MiMo CodeのSkill/Tool検索・budgeted-read・Context/局所継続、既存LSP/依存探索・Aider RepoMap等を必要に応じ部分採用。[推論支援詳細 v1.5.1](LORD_REASONING_SUPPORT_V1_5.md)の全開発推論能力を既存4観点/原R/E実務で品質・自律性・速度を実証。sandbox-patch-candidate.js / sandbox-verification.js / sandbox runner/保護oracle、tool-loop.jsの認可・durableHooks/receipt/effectの必要部品を利用。新規/修正/依存資格a/b/cを保持。mini-swe-agentは対照・必要部品で二重Loopにしない。
+- P2：Plan-and-Solve＋単純逐次read-onlyを対照に、smolagents ToolCallingAgent＋OpenAIModelの構造化複数Tool callを実Gateで比較。必要read-only Tool/観測を利用、native Toolが不適合なら逐次資料供給に切替。LLMCompilerのparser/依存束縛は独立読取並列だけでA/B、失敗時逐次。計画/推論能力を先に成立。既存command-module/index.js / work-graph.js の最終契約はP5/P6で適合。
+- P3：現採用蒸留のreview profile（presence 0/0.5/1.0、必要時1.5・temp比較）と原review fixtureの反復/切断/誤合格/品質/総wallを比較。Qwen-Agent FnCallAgent/TextChatAtOAIの公開実装、SkimSearchの段階取得・masking必要部、既存evidence-search.js / source-verifier.js / read-only-tool-runtime-base.jsの実検索/原文。調査とレビューfresh context分離。
+- P4：DASD公式推論形式/実llama.cpp reasoning budget/回答reserve、旧bounded-reasoning対照。初期短い予算（4k〜8k候補）・実decode/品質/所要時間から長思考拡張を選定、全水準反復不要。現工程を優先する既存Leaseで実行し、未資格のDASDでP3を止めない。既存workflow.js consultExistingHypothesisにadvisory成果を接続、Qwen通常Reviewer置換なし。
 
 ### 既存課題資産と実施順
 
-再利用する診断用の実Sourceを固定（基準Source da0782b2）。P0の短い課題に既存原本の入力を利用し、正式R/E試験は元の実務課題・期待成果・受入契約を使用。保護holdout・oracle・参照解答をモデルへ渡さない。
+再利用する診断用の実Sourceを対象Run開始前の実revisionに固定（da0782b2は履歴、現行候補の固定値ではない）。P0の短い課題に既存原本の入力を利用し、正式R/E試験は元の実務課題・期待成果・受入契約を使用。保護holdout・oracle・参照解答をモデルへ渡さない。
 
 | AI | 既存課題資産／選定例（診断・比較用） |
 | --- | --- |
@@ -60,16 +60,19 @@ P0は原因分類、P1〜P4は推論支援込み実務成果、P5は残る製品
 
 ### P1再開の実装順（レビュー確定後）
 1. 現成功版358d53a91等の実Source/依存・profile/receipt・候補/試験原本を既存経路で固定。L3-01/L3-02/L4-03保存済み比較基準。実物取得不可は不明としてCodexの現環境から回収。非公開原本は公開文書に置かない。
-2. 既存推論・Tool/Skill・Context・検索の重複を対応付け、成功直接経路を保持し必要なSkill/Tool選択・予算付き原文取得を一体実装。検索追加turn/cache無効化も測定。全装備完成待ちにしない。
-3. 原R2/E01/E03/E07等を利用し、実Repo調査・新機能・Debug・自律局所修正を実証。能力群の不足に応じ公開Skill/Tool/Context/回復を追加・修正、成功証拠継承。根拠なしの速度改善報告禁止。
+2. 既存推論・Tool/Skill・Context・検索の重複を対応付け、成功直接経路を保持。実Template/Token prefixとcache測定、安定schema・可変末尾、軽量能力目録・必要時検索/本文取得、予算付き原文・既存LSP/RepoMapを必要単位で一体実装。検索追加turn/cache無効化/初期索引も測定。全装備完成待ちにしない。
+3. 原R2/E01/E03/E07等を利用し、実Repo調査・新機能・Debug・自律局所修正を実証。逆依存・変更影響・テスト選択・ログ解析・必要時bisect等は既存機能と公開部品を再利用し、必要な原試験を省略しない。能力群の不足に応じ公開Skill/Tool/Context/回復を追加・修正、成功証拠継承。根拠なしの速度改善報告禁止。
 4. P1の能力・品質・速度・局所復帰を確定後P2→P3→P4。共通部品のみ共有、モデル固有方式・権限・能力・計測を分離。P5/P6へ継続し全原受入達成。
-Codex逐次、独立調査/準備のみ並行可能。GPT由来の8step/900秒/8K/16K/固定Skill数等は恒久制約にしない。必要な認可/安全/成果保全/費用境界は維持。実装詳細・比較・選定は[推論支援・公開資産・実装詳細 v1.5](LORD_REASONING_SUPPORT_V1_5.md)。レビュー段階で製品Source/Host/Run変更なし。
+Codex逐次、独立調査/準備のみ並行可能。GPT由来の8step/900秒/8K/16K/固定Skill数等は恒久制約にしない。必要な認可/安全/成果保全/費用境界は維持。実装詳細・比較・選定は[推論支援詳細 v1.5.1](LORD_REASONING_SUPPORT_V1_5.md)。レビュー段階で製品Source/Host/Run変更なし。
+
+### 実装境界・個別成立の具体化
+[推論支援詳細 v1.5.1](LORD_REASONING_SUPPORT_V1_5.md) §11の所有者/接点表を採用。P1〜P4は上記原4観点の独立成果を個別資格とし、実行前に対象Runの実commit・ファイル/テストコマンド・原oracle/期待成果・実input/出力/Thinking/時間/資源予算・復帰条件を既存Current/receiptに固定。固定値の一律上限や追加試験IDを新設しない。P2の複合WorkはAIが意味上の依存・代替・再計画を決め、機械は既存型/循環/順序/参照を検査。P3では原文/URL/版/hash/抜粋を機械確認、Qwenが関連性・矛盾・妥当性を判断し不足を保持。P4はQwen通常レビューの代替にしない。P5/P6の正式合格は原条件の残りを実証。
 
 ## 3. P5：残る製品固有実作業装備の追加・比較
 
 全4AIの推論支援込み個別実用を先行し、知的能力/速度に必要なSkill/Tool・安全/隔離/実Tool/状態を先行利用。成立後、現行DebugAIの必要装備を責務・既存Source・依存・成果で棚卸しする。旧DebugAIは凍結済み資産として、再利用対象を個別に照合し、現行工程の設計・Source・完了判定を拘束させない。公開基盤にある同等機能の重複を排除。既存必須機能を削らない。
 
-比較順：推論支援込み個別実用合格時のcommit/weight/profile/原成果・実testを固定→残る製品固有Skill/Tool→必要Rule/Prompt→正式検証/成果/復帰/専門連携。依存単位ごとに装備なし/現行方式/必要な代替方式を同一原課題・oracleで比較。成功率・要求充足・誤合格・品質・総時間・Token・復帰・安定性・人的介入が改善/非劣化なら採用。悪化時は資格済版へ退避し必要責務を別方式で実装。Rule/Skillのオンデマンド選択・段階開示を基本。前後の既存version/Run/Evidenceで検証。
+比較順：推論支援込み個別実用合格時のcommit/weight/profile/原成果・実testを固定→残る製品固有Skill/Tool→必要Rule/Prompt→正式検証/成果/復帰/専門連携。依存単位ごとに製品固有追加装備なし（推論支援込み資格済み版）/現行方式/必要な代替方式を同一原課題・oracleで比較。成功率・要求充足・誤合格・品質・総時間・Token・復帰・安定性・人的介入が改善/非劣化なら採用。悪化時は資格済版へ退避し必要責務を別方式で実装。Rule/Skillのオンデマンド選択・段階開示を基本。前後の既存version/Run/Evidenceで検証。
 
 | 装備 | 既存接点 | 判定 |
 | --- | --- | --- |

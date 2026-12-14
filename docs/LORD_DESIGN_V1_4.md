@@ -1,6 +1,6 @@
-# Lord 最終統合設計 v1.5 — 推論支援一体型の4モデル個別実用化（外部レビュー候補）
+# Lord 最終統合設計 v1.5.1 — 推論支援一体型の4モデル個別実用化（外部レビュー統合版）
 
-2026-12-14。Master採用の2ターン方針を反映した外部レビュー候補（同じ文書パス）。基準v1.4.1は固定3945a39d9ad3db1a5281e20992c62f17d7189c05で保全。レビュー統合・Masterの再開指示まで製品実装を再開しない。[推論支援・公開資産・実装詳細 v1.5](LORD_REASONING_SUPPORT_V1_5.md)は本設計の一部。旧[v1.4](https://github.com/seigo-gace/debug-ai/blob/ae1e3c387bcf9175e16796302f3cbc8a878f35c2/docs/LORD_DESIGN_V1_4.md)・v1.3の非競合仕様と原試験を継承。製品の実装・実機合格はCurrentの実証記録で個別確認し、本書単独では合格としない。
+2026-12-14。Master採用方針および外部レビュー3件の独立再検討を統合した設計（既存参照パス維持）。v1.5レビュー対象は固定c6017f1d4f8151f37f511cf2570ab3db5aaeedc3。基準v1.4.1は固定3945a39d9ad3db1a5281e20992c62f17d7189c05で保全。レビュー統合済み。実装再開はMasterの指示後。[推論支援詳細 v1.5.1](LORD_REASONING_SUPPORT_V1_5.md)は本設計の一部。現行規範は本書・計画・詳細のv1.5.1、旧版は原受入の継承と履歴のみ。旧[v1.4](https://github.com/seigo-gace/debug-ai/blob/ae1e3c387bcf9175e16796302f3cbc8a878f35c2/docs/LORD_DESIGN_V1_4.md)・v1.3の非競合仕様と原試験を継承。製品の実装・実機合格はCurrentの実証記録で個別確認し、本書単独では合格としない。
 
 ## 1. 目的・設計原則
 
@@ -31,7 +31,7 @@ F1専用アプリは製品対象外として完全凍結・削除済みであり
 | mimo9b /18189 | XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B → bartowski/MiMo-V2.6-Distill-Qwen-9B-GGUF | MiMo-V2.6-Distill-Qwen-9B-Q4\_K\_M.gguf / 4bca6f18c73f72270c7a20c2ea2bea581de8246e318714277120369d34048c81 |
 | dasd4b /18190 | Alibaba-Apsara/DASD-4B-Thinking → mradermacher/DASD-4B-Thinking-GGUF | DASD-4B-Thinking.Q4\_K\_M.gguf / 11e95b9455d84dff393e43d161c238ab65ded003bc85c3f29b628e2461c8879d |
 
-現環境：CPU親6、High34GiB/Max36GiB、3常駐＋DASD必要時、各1slot、4B最大2、9B排他。これを最初の安全な実測条件とする。AI Core candidate policy max\_active=4と現排他条件の矛盾を既存validator/leaseで修正し、採用環境の実資源に一致させる。E09原3/4物理同時条件は未解決。環境改善で達成できるか検討し、未達の場合だけ別途調停。論理並列を物理並列として合格にしない。他工程停止なし。
+現環境：CPU親6、High34GiB/Max36GiB、3常駐＋DASD必要時、各1slot、4B最大2、9B排他。これを最初の安全な実測条件とする。常駐（重みロード）と同時推論は別。4モデル全常駐を要求せず、現3常駐＋DASD必要時の実RAM/PSI/swap・cold/warm・切替・総wallを比較し、採用構成を既存Lease内で決定する。DASD長思考は現対象工程の推論を妨げず、非推論準備を並行、実推論は資源許可と前工程優先。既存Leaseの順序・waiters/handoffを利用し別queue/schedulerを追加しない。AI Core candidate policy max\_active=4と現排他条件の矛盾を既存validator/leaseで修正し、採用環境の実資源に一致させる。E09原3/4物理同時条件は未解決。環境改善で達成できるか検討し、未達の場合だけ別途調停。論理並列を物理並列として合格にしない。他工程停止なし。
 
 P0で実HF revision/GGUF SHA/量子化、tokenizer/Template hash、EOS/stop、Thinking形式、native Tool parser、runtime build/image digest、CPU ISA/OS/依存版/threads/batch/slot/cache/実Context、sampling/seed/出力余裕を記録。重み・設定の実読戻しを優先し、不要な再DLや再起動をしない。公式推奨値は初期候補であり実モデルで適合を確認。未確認を固定値にしない。
 
@@ -46,18 +46,18 @@ P0で実HF revision/GGUF SHA/量子化、tokenizer/Template hash、EOS/stop、Th
 | MiMo 開発/Debug | 1.0 | 0.95 | 20 | runtime既定 | DeepSeekレビューの比較候補。公開SWE評価の同条件とは未確認 |
 | DeepSeek 設計/計画/診断 | 0.4〜0.6 | 0.9 | 40 | 0 | レビュー提案の初期比較値、元モデル実証ではない |
 | Qwen 調査 Thinking | 1.0 | 0.95 | 20 | 1.5 | Qwen3.5系推奨の対照、採用蒸留の実測必要 |
-| Qwen 独立レビュー Thinking | 0.6 | 0.95 | 20 | 0 | Qwen3.5精密coding設定を対照に、レビュー精度を比較 |
+| Qwen 独立レビュー Thinking | 0.6 | 0.95 | 20 | 0 / 0.5 / 1.0（必要時1.5） | P3で同一課題・品質・反復・切断・総wallを比較。0を固定defaultにせず、採用蒸留で選定 |
 | Qwen 非Thinking一般 | 0.7 | 0.8 | 20 | 1.5 | 元系統の対照 |
 | Qwen 非Thinking推論 | 1.0 | 0.95 | 20 | 1.5 | 元系統のAPI節。Best Practices節は1.0/1.0/40/2.0と異なるため必要時のみ比較 |
 | DASD 高度推論 | 1.0 | 1.0 | runtime既定 | runtime既定 | 公式推奨 |
 
-出典：[Empero採用元カード](https://huggingface.co/empero-ai/Qwen3.8-4B-Distill) は0.6/0.95/20を推奨するためQwenの第一基準とする。[Qwen3.5-4B元系統](https://huggingface.co/Qwen/Qwen3.5-4B) の用途別設定は対照候補（min_p=0、repetition_penalty=1、非Thinking推論の記載差あり）。[MiMo公式モデル](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B)・[DeepSeek元カード](https://huggingface.co/Jackrong/DeepSeek-V4-Pro-Qwen3.5-4B)・[DASD公式カード](https://huggingface.co/Alibaba-Apsara/DASD-4B-Thinking)。共通temperature0/0.2固定を外し、推論を抑制しない実設定を採用する。
+出典：[Empero採用元カード](https://huggingface.co/empero-ai/Qwen3.8-4B-Distill) は0.6/0.95/20を推奨するためQwenの第一基準とする。[Qwen3.5-4B元系統](https://huggingface.co/Qwen/Qwen3.5-4B) の用途別設定は対照候補（min_p=0、repetition_penalty=1、非Thinking推論の記載差あり）。[MiMo公式モデル](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B)・[DeepSeek元カード](https://huggingface.co/Jackrong/DeepSeek-V4-Pro-Qwen3.5-4B)・[DASD公式カード](https://huggingface.co/Alibaba-Apsara/DASD-4B-Thinking)。共通temperature0/0.2固定を外し、推論を抑制しない実設定を採用する。Qwen3.5元カードは精密codingでpresence=0、一般Thinkingで1.5、0〜2の調整による反復抑制と性能/言語混在の副作用を記載。独立レビューへの転用は未実証。必要時temp等も分離比較し、他モデルの反復率を現採用Qwenへ外挿しない。
 
 ## 3. モデル別の実行・推論基盤
 
 ### MiMo 9B：総合開発特化能力（正式主担当：内部調査・生成・Debug・修正）
 
-公式[モデル](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B)・[Template](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B/blob/main/chat_template.jinja)を実GGUFと照合。要求/設計/計画理解、技術比較・依存/影響調査、実装、Debug、テスト、品質/性能、資産再利用、反証/自己検証、継続まで同時に能力開発する。実行核は既存成功報告の[mimoagent MimocodeAgent 固定c3df8469](https://github.com/XiaomiMiMo/mimoagent/blob/c3df8469f250b15e7906487a6d52be4c1827a509/src/mimoagent/agents/mimocode/mimocode_agent.py) と [openai_chat.py](https://github.com/XiaomiMiMo/mimoagent/blob/c3df8469f250b15e7906487a6d52be4c1827a509/src/mimoagent/models/openai_chat.py) を維持。最新実採用Source/依存lockは未独立確認。[mini-swe-agent固定04d809ce](https://github.com/SWE-agent/mini-swe-agent/blob/04d809ceab9df28f9adaed044884180159172930/src/minisweagent/agents/default.py) は軽量直接経路の対照・必要部品。[MiMo Code固定044040f9](https://github.com/XiaomiMiMo/MiMo-Code/tree/044040f973cdcfbc0dc56ca89e68e1930e305ddc) のSkill/Tool検索・段階取得、budgeted-read、圧縮・checkpoint・goal・反復検出、LSPを優先比較・部分再利用。Loopを重ねず、製品版CLI/UI/外部Agent/別状態DBは移植しない。mimoagent/mini-swe-agent/MiMo CodeはMIT、mini Python>=3.10、mimo==3.12.*。採用範囲の依存・権利を確認。[推論支援・公開資産・実装詳細 v1.5](LORD_REASONING_SUPPORT_V1_5.md)の能力群/原試験対応・実装契約に従う。
+公式[モデル](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B)・[Template](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B/blob/main/chat_template.jinja)を実GGUFと照合。要求/設計/計画理解、技術比較・依存/影響調査、実装、Debug、テスト、品質/性能、資産再利用、反証/自己検証、継続まで同時に能力開発する。実行核は既存成功報告の[mimoagent MimocodeAgent 固定c3df8469](https://github.com/XiaomiMiMo/mimoagent/blob/c3df8469f250b15e7906487a6d52be4c1827a509/src/mimoagent/agents/mimocode/mimocode_agent.py) と [openai_chat.py](https://github.com/XiaomiMiMo/mimoagent/blob/c3df8469f250b15e7906487a6d52be4c1827a509/src/mimoagent/models/openai_chat.py) を維持。最新実採用Source/依存lockは未独立確認。[mini-swe-agent固定04d809ce](https://github.com/SWE-agent/mini-swe-agent/blob/04d809ceab9df28f9adaed044884180159172930/src/minisweagent/agents/default.py) は軽量直接経路の対照・必要部品。[MiMo Code固定044040f9](https://github.com/XiaomiMiMo/MiMo-Code/tree/044040f973cdcfbc0dc56ca89e68e1930e305ddc) のSkill/Tool検索・段階取得、budgeted-read、圧縮・checkpoint・goal・反復検出、LSPを優先比較・部分再利用。Loopを重ねず、製品版CLI/UI/外部Agent/別状態DBは移植しない。mimoagent/mini-swe-agent/MiMo CodeはMIT、mini Python>=3.10、mimo==3.12.*。採用範囲の依存・権利を確認。[推論支援詳細 v1.5.1](LORD_REASONING_SUPPORT_V1_5.md)の能力群/原試験対応・実装契約に従う。
 
 最小Tool：一覧/検索/原文/シンボル/依存/差分、隔離内候補編集、ビルド/テスト/結果。AI自ら判断し、実行→観測→推論→修正→成果。任意host shellへの直結なし。既存sidecar/landlock/seccomp、元Repo不変、保護oracle、a新test/b認可済既存test変更/c依存資格を維持。timeout/cancel/step予算は実測で設定し、到達時は成果保存・不足から復帰し成功扱いしない。必要時Aider RepoMap/LocAgent/cAST/CPU最適buildを比較。
 
@@ -67,9 +67,9 @@ P0で実HF revision/GGUF SHA/量子化、tokenizer/Template hash、EOS/stop、Th
 
 [元モデル](https://huggingface.co/Jackrong/DeepSeek-V4-Pro-Qwen3.5-4B) の固有推論条件と実GGUFを照合。MTP-Q8公開推論値は現Q4実績ではない。MTPや推論runtime改善を同一モデルで比較。まず要求理解・設計判断・依存計画・因果仮説・反証の意味品質を成立させる。[Plan-and-Solve](https://arxiv.org/abs/2305.04091) の理解/分解/解決/検証/再計画を推論手法として採用（実行基盤ではない）。
 
-必要な基本実行核の第一比較候補は [smolagents v1.26.0 固定12c1bc82](https://github.com/huggingface/smolagents/blob/12c1bc820eca50ace6f80a21d90426d41d74f845/src/smolagents/agents.py) `MultiStepAgent.run/_run_stream、ToolCallingAgent._step_stream/process_tool_calls/execute_tool_call` と [models.py](https://github.com/huggingface/smolagents/blob/12c1bc820eca50ace6f80a21d90426d41d74f845/src/smolagents/models.py) OpenAIModel。実Source・Apache2.0・Python>=3.10を確認。同一4Bの実用成功未確認。推論能力を補強する場合のみ採用。Tool非対応/不安定なら同じ推論手法と認可済み資料供給・単純逐次観測で成立させる。CodeAgent/外部Agent委任なし。
+必要な基本実行核の第一比較候補は [smolagents v1.26.0 固定12c1bc82](https://github.com/huggingface/smolagents/blob/12c1bc820eca50ace6f80a21d90426d41d74f845/src/smolagents/agents.py) `MultiStepAgent.run/_run_stream、ToolCallingAgent._step_stream/process_tool_calls/execute_tool_call` と [models.py](https://github.com/huggingface/smolagents/blob/12c1bc820eca50ace6f80a21d90426d41d74f845/src/smolagents/models.py) OpenAIModel。実Source・Apache2.0・Python>=3.10を確認。同一4Bの実用成功未確認。推論能力を補強する場合のみ採用。Tool非対応/不安定なら同じ推論手法と認可済み資料供給・単純逐次観測で成立させる。逐次read-onlyを初期対照とし、既存OpenAIModelの構造化tool_calls→ToolCallingAgentの複数call実行を現Gate/Templateで確認してから独立読取を並列化。TransformersModelの単一call制限報告をOpenAIModelへ一般化しない。CodeAgent/外部Agent委任なし。
 
-[LLMCompiler固定a00c9d35](https://github.com/SqueezeAILab/LLMCompiler/blob/a00c9d35507507da70e8c637ee64efc8c1857ae/src/llm_compiler/planner.py) planner/parserとtask\_fetching\_unitの依存束縛は独立read-only Toolの並列化だけ。構文/依存違反/過剰分解/総時間で不利なら逐次へ戻す。Work Graph/RunAuthority/schedulerを置換しない。MIT、旧LangChain全導入なし。論文[最大3.7倍](https://arxiv.org/abs/2312.04511)は別条件。DeepSeek Harness bb6cdc38はPreview・Cordis/session依存のため全体導入せず比較候補。OptiLLM等はGGUF互換・効果で選定。
+実用性のある逐次/単純並列で足りるならDAG parserを導入しない。[LLMCompiler固定a00c9d35](https://github.com/SqueezeAILab/LLMCompiler/blob/a00c9d35507507da70e8c637ee64efc8c1857ae/src/llm_compiler/planner.py) planner/parserとtask\_fetching\_unitの依存束縛は独立read-only Toolの並列化だけ。構文/依存違反/過剰分解/総時間で不利なら逐次へ戻す。Work Graph/RunAuthority/schedulerを置換しない。MIT、旧LangChain全導入なし。論文[最大3.7倍](https://arxiv.org/abs/2312.04511)は別条件。DeepSeek Harness bb6cdc38はPreview・Cordis/session依存のため全体導入せず比較候補。OptiLLM等はGGUF互換・効果で選定。
 
 最小Tool：認可済み要求・Source・依存・ログ・状態・履歴・Evidence読取と決定論的契約照合。AIが代替案・必要情報・計画・仮説・反証・再計画を判断。書込/外部検索/自己承認はさせない。
 
@@ -92,13 +92,17 @@ P0で実HF revision/GGUF SHA/量子化、tokenizer/Template hash、EOS/stop、Th
 | MiMo | 現Q4_K_M対同一モデルQ5_K_Mを優先、メモリ/速度不足時IQ4_XSも比較（[公開GGUF一覧](https://huggingface.co/bartowski/MiMo-V2.6-Distill-Qwen-9B-GGUF)）。コード理解・修正・実testの品質/完遂率/総時間/資源で選定。 |
 | DeepSeek | 単一推論・簡潔なPlan-and-Solve・必要時の多段推論を比較。単純課題に分解・再計画を強制しない。意味上の依存と仮説・設計はAIが判断、ID/型/循環/順序制約の確定検証は機械が支援。LLMCompilerは独立読取並列で有利な場合のみ。 |
 | Qwen | 検索recall（必要根拠取得率）、根拠選択精度、引用/矛盾/UNKNOWN保持、マスク追加時間を分離評価。[Observation Masking](https://github.com/i-DeepSearch/observation-masking) の外部実験閾値をLordに固定しない。原文保持の可逆Projection対無加工。取得不足は検索、選択不足はProjectionを改善。 |
-| DASD | 短い予算から回答reserveを確保し必要時拡張。8k/16k/32k/64kは候補で全水準必須ではない。品質飽和・総時間を評価し、必要なら環境/資料/推論を改善。通常レビューはQwen、DASDは未解消の対立・重大判断の反証・難問・未解消矛盾に投入。不足資料は取得担当へ戻す。 |
+| DASD | 短い予算（4k〜8k候補）から回答reserveを確保し必要時拡張。8k/16k/32k/64kは候補で全水準必須ではない。P4初期に実decode/残思考量から見積もり、難度/品質/総wallで最小有効予算を選択。短時間反証は入口であり高度難問能力を削らない。DASD未資格の段階でP3を待たせず、資格済み助言のみ後段接続。品質飽和・総時間を評価し、必要なら環境/資料/推論を改善。通常レビューはQwen、DASDは未解消の対立・重大判断の反証・難問・未解消矛盾に投入。不足資料は取得担当へ戻す。 |
 
 ## 4. 推論改善・速度・実用性
 
 現在の重みでモデル別に公式設定→実測→改善候補→同じ課題/品質で比較。Template/tokenizer/EOS/Thinkingと回答の分離、入力/出力/思考budget、必要資料、cache、CPU ISA/threads/batch、実runtime最適化を優先。既存Q4の比較可能証拠を利用し、Q5/IQ4等の同一モデル量子化・高速化実装・開発環境/ハードウェアの改善案を、実用性・総開発時間・品質・費用・互換性・安全で評価。変更が未承認なら現構成で可能な作業を継続。追加機能がモデルを阻害する場合は除去ではなく必要責務を別方式で達成。
 
 測定：冷温別load/TTFT/prefill/decode t/s/全tokens/queue/Tool/修正/総wall/CPU・RAMピーク/pressure/swap/OOM、成果品質・人的介入・復帰。外部数値は根拠の強さ（同モデル/同系/別モデル/原理）だけ。公開値はLord KPIでない。レビュー例示4B 8〜10t/s、9B 4〜5t/sは診断参考で固定合格値ではない。P0実測と課題の必要処理量から実務ごとの許容時間を確定、既存R2/R7同品質30%以上総時間削減目標、Jev/fern互換高速化の原条件を維持。30%を新しい拒否Gateにしない。思考を削って品質を落とす改善は不採用。
+
+### KVキャッシュ・推論反復・高速化の実装原則
+対象モデルのP0/P1〜P4入口で実Templateが生成するToken列を確認。固定System/Tool schema/Skill短い目録等の安定prefix、可変情報・最新観測の末尾追加を基本とし、認可/資料改訂・Context圧縮で必要な変更は行う。Tool配列自体を増やすとTemplateが先頭へ挿入する場合があるため、順序変更だけを解決としない。既存直接native Toolと安定schemaの検索/呼出しbridgeを第一比較、動的native schemaは利益がある場合のみ。cache_n/prompt_n、TTFT・prefill・decode・総wallを実build対応範囲で測定、欠測を0としない。反復は進捗/観測変化で区別し、検出だけで失敗確定しない。必要時同一効果を重複させず局所復帰・profile比較。公開Sourceと検証は[推論支援詳細 v1.5.1](LORD_REASONING_SUPPORT_V1_5.md)参照。
+投機的decodeは既存Jev/fern・同一モデルMTPや追加モデル不要方式も含む候補。実build/Token互換/分布・受理率/速度/品質/RAM・既存9B排他を満たす場合だけ採用。4Bを無条件にdraftへ転用したり新常駐モデルを増やしたりしない。出力文法はTool引数/最終契約など必要部分のみ、自由なThinking/分析を一律制約しない。
 
 ## 5. 最小アダプタ契約・責務境界
 
@@ -117,9 +121,9 @@ P1〜P4は推論支援Tool/Skill・認可・隔離・成果保存・局所回復
 
 ## 6. 製品固有実作業装備追加と最終完成
 
-各AIの基礎実用合格時点を既存commit/weight/profile/成果refで固定。現行・旧DebugAI資産を責務/Source/依存/効果で照合し、同等公開機能との重複を排除する。推論支援込み個別実用版→不足する製品固有Tool/Skill・Rule/Prompt→既存検証/成果/継続連携の順で、依存単位ごとに装備する。P1〜P4で採用済みの有効機能を再実装しない。役割・タスクに応じた段階開示を基本とし、巨大固定prefix/全Skill注入は比較対象。装備なし/現行方式/必要な代替方式を成功率・要求充足・誤合格・品質・総時間/Token・復帰・安定性で比較し、改善/非劣化の実装を採用する。悪化した場合は資格済版へ退避し必要責務を別方式で実現。安全・必須機能は保持。P6では影響に応じ単独成果の再現性を確認し統合劣化を切り分ける。
+各AIの推論支援込み個別実用合格時点を既存commit/weight/profile/成果refで固定。現行・旧DebugAI資産を責務/Source/依存/効果で照合し、同等公開機能との重複を排除する。推論支援込み個別実用版→不足する製品固有Tool/Skill・Rule/Prompt→既存検証/成果/継続連携の順で、依存単位ごとに装備する。P1〜P4で採用済みの有効機能を再実装しない。役割・タスクに応じた段階開示を基本とし、巨大固定prefix/全Skill注入は比較対象。装備なし/現行方式/必要な代替方式を成功率・要求充足・誤合格・品質・総時間/Token・復帰・安定性で比較し、改善/非劣化の実装を採用する。悪化した場合は資格済版へ退避し必要責務を別方式で実現。安全・必須機能は保持。P6では影響に応じ単独成果の再現性を確認し統合劣化を切り分ける。
 
 P6統合ではDeepSeekの司令塔が原要求・Work依存・必要専門AI選択、MiMo実開発、Qwen調査/独立review、必要時DASD反証/仲裁。既存Work Graph/RunAuthority/receiptを接続し、部分成果を保存、失敗局所修正、親成果・独立試験・納品まで。単独実用を通過していないAIを統合で隠さない。全4責務/7能力/16ID/22/A〜Gを原条件で判定。現在の受入0/4、0/7、0/16、1/22(E02)、0/7。実Host・最新未Push・各公開実行核の現条件実績・全依存は未確認。
 
-実装順・試験・全ID mappingは [Lord｜実装・開発計画 v1.4](LORD_DEVELOPMENT_PLAN_V1_4.md) v1.4。比較根拠・v0.3以前全文は [Lord｜4モデル専用ローカル基盤 仮設計v0.2・公開資産比較／再検討資料 2026-12-14](https://app.notion.com/p/436cdcf128e481b4a5daead51c6a7635)。旧設計は [v1.3履歴・非競合継承仕様](LORD_DESIGN_V1_3.md) に保全。
+実装順・試験・全ID mappingは [Lord｜実装・開発計画 v1.5.1](LORD_DEVELOPMENT_PLAN_V1_4.md)。比較根拠・v0.3以前全文は [Lord｜4モデル専用ローカル基盤 仮設計v0.2・公開資産比較／再検討資料 2026-12-14](https://app.notion.com/p/436cdcf128e481b4a5daead51c6a7635)。旧設計は [v1.3履歴・非競合継承仕様](LORD_DESIGN_V1_3.md) に保全。
 
