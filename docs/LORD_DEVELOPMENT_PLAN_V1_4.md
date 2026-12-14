@@ -2,9 +2,11 @@
 
 2026-12-14。Gemini・DeepSeek・Codex再レビュー統合。[現行設計](LORD_DESIGN_V1_4.md)に対応。[旧v1.4](https://github.com/seigo-gace/debug-ai/blob/ae1e3c387bcf9175e16796302f3cbc8a878f35c2/docs/LORD_DEVELOPMENT_PLAN_V1_4.md)・旧v1.3の原条件/試験/証拠を継承。Codexは一作業ずつ実装→実試験→評価→修正→次作業。P0は対象モデルごとに必要条件を確認し、MiMo→DeepSeek→Qwen→DASDの実装順を維持。独立した情報取得・環境準備は資源と所有権の範囲で並行可能。全モデルの環境比較完了待ちは不要。P番号は工程順、原IDは不変。
 
+責務範囲：AI Coreは4モデルの推論実行基盤・モデル別Harness・推論設定・計測・資源Lease・Docker componentを所有する。DebugAIリポジトリのLordは原要求、Work/依存、Role選択、役割別Tool/Skill/Rule、Evidence、Candidate、Sandbox、独立評価、復帰、承認、納品、API/CLI/MCP入口を所有する。公開実装の推論部品はAI Core側で再利用し、DebugAIにモデル推論Loopを複製しない。Lordの状態・成果・承認をAI Coreに複製しない。旧DebugAI・旧DQ記録は履歴および再利用候補に限り、現行の工程・完了判定・実行Sourceを拘束しない。F1専用アプリは完全凍結・削除済みで再作成しない。Cursor/Codex/MCP等は利用可能な入口から接続し、実接続確認時に正式採用する。
+
 ## 1. P0：最小環境固定・推論診断
 
-対象：AI Core PR12登録477e5f8d、Lord製品Source基準da0782b2。設計文書と最新実装/実HostのSHAはCurrentで区別し、実行前に最新差分/実体を照合。既存実動中Run・証拠を保全。
+対象：AI Core PR12登録477e5f8d。Lord製品SourceはCurrentが示す実行対象と実Sourceを実行前に固定し、da0782b2は過去の基準記録であって現行Sourceを拘束しない。設計文書、最新実装、実Host、Docker imageのSHAはCurrentで区別し、実行前に差分/実体を照合。既存実動中Run・証拠を保全。
 
 対象モデルの実作業：
 1. 元モデル/HF revision/GGUF SHA/量子化、実Template/tokenizer/EOS/stop/Thinking/parser、runtime build/image、実Context/threads/slot/CPU/RAM、実sampling/seed/budget、必要採用部品commit・依存lock/license/NOTICE・重大脆弱性を確認。再利用できる証拠は回収し不足だけ確認。
@@ -12,16 +14,18 @@
 3. 同じ課題でload/TTFT/prefill/decode t/s、全token、queue/総wall、CPU/RAMピーク/pressure/swap/OOMを実測。現行Q4/CPUは比較開始点。MiMo Q4対Q5を優先、IQ4は必要時比較。他モデルも不足があれば同一モデルの量子化/runtime/Context/資源/ハードウェアを改善。DASD長考の段階比較は当該P4で必要時、P1開始条件にしない。3常駐＋DASDのロード・長Context時のメモリは現認可資源内で確認、OOMを起こすまで無理に走らせない。
 4. 既存実行境界に設計§5の最小アダプタ項目を対応付ける。AI Core候補max_active=4と現運用の4B最大2・9B排他の競合を所有者側の既存lease/validatorで整合。環境改善を評価しE09の原3/4物理同時条件は削らず、該当受入だけ未達管理。
 
-| AI | P0診断用の短い課題（各3問＋必要な実務スモーク1件） |
+| AI | P0診断用の短い課題（Toolなし1件＋役割スモーク1件） |
 | --- | --- |
-| MiMo | 短い関数の入出力理解、既知のbug原因、誤コードの自己修正。実務スモークは隔離済み既存小規模関数修正→実test |
-| DeepSeek | 複数条件の要求理解、依存順序の矛盾発見、反例で計画/原因仮説を修正。実務スモークは既存短い要求の設計計画またはログ診断 |
-| Qwen | 資料から主張と出典対応、二資料の矛盾、根拠不足の保留・修正。実務スモークは既存版付き一次資料の実取得/照合 |
-| DASD | 競合案の支持根拠、既知矛盾の反証、不足資料による結論保留。実務スモークは既存難問/仲裁資料から根拠付き判断（Tool不要） |
+| MiMo | 短い推論課題1件。実務スモークは隔離済み既存小規模関数修正→実test |
+| DeepSeek | 複数条件を含む短い推論課題1件。実務スモークは既存短い要求の設計計画またはログ診断 |
+| Qwen | 資料と出典の対応を確認する短い課題1件。実務スモークは既存版付き一次資料の実取得/照合 |
+| DASD | 競合案の反証を確認する短い課題1件。実務スモークは既存難問/仲裁資料から根拠付き判断（Tool不要） |
 
 P0は原因分類と最小安全実行条件の確認。短い診断の合格を実務合格にしない。原本から実際の入力・期待成果を固定、既存同条件結果を再利用し、対象モデルの基本応答・実測・実行境界が成立した時点でその実務工程へ進む。失敗した能力はP1〜P4で改善し、無関係な量子化比較やDASD長考スイープをP1の前提にしない。
 
 ## 2. P1〜P4：基礎推論改善→実務の完成
+
+P1〜P4のモデル固有推論・Harness・推論プロファイルはAI Core側で実装する。DebugAI側は既存AI Core境界を通じて、原要求・Role別Tool/Skill/Rule・Evidence・Candidate・Sandbox・独立評価・復帰・納品を接続する。
 
 各工程の最初にそのモデルの推論能力を成立させ、次に公開実行核の最小機能を使い実務を完遂する。両者を反復改善。必要な実行基盤なしの直接chat、実行基盤だけのTool mock、形式出力のみを合格としない。テストは原R/E課題を再利用し、下表は既存試験に含める観点（新正式IDなし）。通常・未見・失敗修正を含む各4観点の必要成果を満たす。
 
@@ -36,7 +40,7 @@ P0は原因分類と最小安全実行条件の確認。短い診断の合格を
 
 実装接点：
 
-- P1：mini-swe-agent `DefaultAgent.run/step/query/execute_actions` と mimoagent `openai_chat.py` の固有応答。AI Core実推論、既存sandbox-patch-candidate.js / sandbox-verification.js / sandbox runner/保護oracleへ結線。tool-loop.jsの認可・durableHooks/receipt/effectは利用し、旧知的Loopを重ねない。新規/修正/依存資格a/b/cを実務で証明。
+- P1：AI Core側でMiMo Harnessにmini-swe-agent `DefaultAgent.run/step/query/execute_actions` と mimoagent `openai_chat.py` の固有応答。AI Core実推論、既存sandbox-patch-candidate.js / sandbox-verification.js / sandbox runner/保護oracleへ結線。tool-loop.jsの認可・durableHooks/receipt/effectは利用し、旧知的Loopを重ねない。新規/修正/依存資格a/b/cを実務で証明。
 - P2：Plan-and-Solve推論、smolagents ToolCallingAgent公開実装を比較。必要read-only Tool/観測を利用、native Toolが不適合なら逐次資料供給に切替。LLMCompilerのparser/依存束縛は独立読取並列だけでA/B、失敗時逐次。計画/推論能力を先に成立。既存command-module/index.js / work-graph.js の最終契約はP5/P6で適合。
 - P3：Qwen-Agent FnCallAgent/TextChatAtOAIの公開実装、SkimSearchの段階取得・masking必要部、既存evidence-search.js / source-verifier.js / read-only-tool-runtime-base.jsの実検索/原文。調査とレビューfresh context分離。
 - P4：DASD公式推論形式/実llama.cpp reasoning budget/回答reserve、旧bounded-reasoning対照。既存workflow.js consultExistingHypothesisにadvisory成果を接続、Qwen通常Reviewer置換なし。
@@ -56,7 +60,7 @@ P0は原因分類、P1〜P4は実務成果、P5は装備の差分評価、P6は�
 
 ## 3. P5：既存資産の装備追加・比較
 
-全4AIの通常実用を先行し、基礎に必要な安全/隔離/実Tool/状態のみ先行利用。成立後、現行・旧DebugAIの必要装備を責務・既存Source・依存・成果で棚卸し。公開基盤にある同等機能の重複を排除。既存必須機能を削らない。
+全4AIの通常実用を先行し、基礎に必要な安全/隔離/実Tool/状態のみ先行利用。成立後、現行DebugAIの必要装備を責務・既存Source・依存・成果で棚卸しする。旧DebugAIは凍結済み資産として、再利用対象を個別に照合し、現行工程の設計・Source・完了判定を拘束させない。公開基盤にある同等機能の重複を排除。既存必須機能を削らない。
 
 比較順：基礎実用合格時のcommit/weight/profile/原成果・実testを固定→必要Skill/Tool→必要Rule/Prompt→検証/成果/復帰/専門連携。依存単位ごとに装備なし/現行方式/必要な代替方式を同一原課題・oracleで比較。成功率・要求充足・誤合格・品質・総時間・Token・復帰・安定性・人的介入が改善/非劣化なら採用。悪化時は資格済版へ退避し必要責務を別方式で実装。Rule/Skillのオンデマンド選択・段階開示を基本。前後の既存version/Run/Evidenceで検証。
 
@@ -75,7 +79,7 @@ P0は原因分類、P1〜P4は実務成果、P5は装備の差分評価、P6は�
 
 P1〜P4の実用能力とP5の装備後品質を前提に、既存personal-development-api/RunAuthority/Work Graphへ統合。原要求・対象revision・割当・許可・依存ref・model binding・deadlineを既存型で渡し、候補/成果/実test/evidence/receipt/不足/再開点を既存型で返す。原要求の全完遂、分業・独立評価・必要時DASD相談・親統合、通信断・再起動・未知効果・復帰、実納品を実証。DASDは原要求/候補hash/根拠/判断課題→支持・反証・不足・助言、既存consultExistingHypothesisのbinding/ADVISORY\_ONLY契約、承認しない。新Judge APIなし。
 
-本体完成→GPT CHAT/GitHub/ServerTerminal実委任/回収→既存Cursor→Codex利用→汎用MCPの順。旧F1専用アプリ/独立VS Code新入口は廃止、既存互換保持。安全な正式配備・実SHA/image/model/設定readbackと実復帰。必要な承認のみ取得。
+Lord本体の実用化を優先し、利用可能になったGPT/GitHub/ServerTerminal/Cursor/Codex/MCP入口から既存契約へ接続する。入口接続はLord本体の能力完成条件を置き換えない。新専用アプリは作成しない。安全な正式配備・実SHA/image/model/設定readbackと実復帰。必要な承認のみ取得。
 
 P6入口は各AIの基礎/装備後の資格済bindingを照合し、変更影響がある場合は代表実務を再現。統合に起因する劣化を局所修正する。E08/E09/E10/E11/E14等のシステム全体の受入は本工程で完結させ、単体工程では該当する能力・安全・復帰の部分証拠だけ取得する。
 
@@ -100,7 +104,7 @@ P6入口は各AIの基礎/装備後の資格済bindingを照合し、変更影�
 | E3 | P6 personal-development-api/http/CLI/MCP/GitOps、実入口/納品 E10/E11/E12 |
 | F2 | P6 compose/Dockerfile/live-runtime-readback/host-gitops-runner、正式配備・復帰 A〜G/E08/E14 |
 
-旧F1は履歴のみ。元詳細Source/test mappingは以下v1.3を継承。新実行核が既存契約を満たす範囲で変更対象を明確化し、実Source/実test/実成果へ結合する。
+F1専用アプリは製品対象外として完全凍結・削除済みであり、P0〜P6の実装対象・正式受入の前提にしない。元詳細Source/test mappingは以下v1.3を継承するが、旧設計・旧DebugAIの記録は履歴および再利用候補に限る。新実行核が既存契約を満たす範囲で変更対象を明確化し、実Source/実test/実成果へ結合する。
 
 ## 6. 原22試験・A〜Gの保持
 
@@ -125,7 +129,7 @@ P6入口は各AIの基礎/装備後の資格済bindingを照合し、変更影�
 | E07 | P1/P5 同一Run局所修正・再試験 |
 | E08 | P5/P6 通信断/restart/同一Run/重複効果0 |
 | E09 | P0/P6 実物理並列・競合・資源（原3/4条件は未解決） |
-| E10 | P6 既存Cursor実利用・原要求→成果、独立VS Code新入口は廃止 |
+| E10 | P6以降 利用可能なCursor/Codex/MCP等の入口接続・原要求→成果。新専用アプリは作成しない |
 | E11 | P6 GPT/GitHub/ServerTerminal実委任・回収・継続 |
 | E12 | P2/P4/P5/P6 複合開発・難問相談・反証・裁定・元要求 |
 | E13 | P0〜6 同品質総時間・Jev/fern・資源・相談比較 |
