@@ -1,18 +1,16 @@
-# Lord 最終統合設計 v1.4 — 推論能力を基礎とする4モデル個別AI実用化
+# Lord 最終統合設計 v1.4.1 — 4モデルの推論能力・実用完成
 
-**GitHub現行正本・再レビュー対象**。Master指示および3レビュー統合版。2026-12-14。Notion正本（https://app.notion.com/p/42fcdcf128e4812eb168e2027b2a90f2）のv1.4本文を収録。v1.3の競合記述は失効し、非競合仕様・既存試験・証拠を継承。製品実装・実機受入を宣言するものではない。
-
-2026-12-14：仮設計v0.3、3件のレビュー、Masterの追加訂正を統合した現行設計。従来v1.3の競合する構築順・共通知的実行方式に優先し、旧本文は履歴兼非競合継承仕様として保全する。設計決定と実装・受入は区別する。
+2026-12-14。Gemini・DeepSeek・Codex再レビュー統合版。現行GitHub正本（同じ文書パス）。旧[v1.4](https://github.com/seigo-gace/debug-ai/blob/ae1e3c387bcf9175e16796302f3cbc8a878f35c2/docs/LORD_DESIGN_V1_4.md)・v1.3の非競合仕様と原試験を継承。製品の実装・実機合格はCurrentで確認。
 
 ## 1. 目的・設計原則
 
-AIの本質は、知識を活用して要求を理解し、推論・発想・判断・応用・自己修正できることにある。Toolを呼べる、Agentが動く、JSONが通るというだけでは実用AIではない。これまでこの基礎能力を十分に成立させず、Lordの制御や装備を先行開発した方式を終了する。最初に各モデルが本来の推論能力を発揮できる実行条件を確立し、実績のある公開技術で実務を完遂できる個別AIを構築する。その上に現行Lordの必要機能・Skill・Rule・Toolを追加し、能力をさらに向上させ、最後に統合する。
+個人用の高性能な開発AI。各モデルの知識・理解・推論・発想・判断・応用・自己修正能力を最大化し、公開実績のある技術・実装によって実務を完遂する。実用化済みの個別AIへ現行Lordの必要装備を追加し、最後に統合する。推論能力の不足をTool/Agent/Ruleの増設で隠さない。
 
-構造：4モデルの推論能力（固有Template/設定/Thinking/Context/推論改善）→モデル別の公開実績ある実務実行核（推論・観測・判断・必要な実行・自己修正）→個別の実用成果→現行装備の選択的追加→Lord連携・納品。段階は成果依存を示し、別管理機構を作る意味ではない。各AIの推論・実務実行が一体で向上するよう反復改善する。既存安全/認可/隔離/状態/Evidence/資源は最初から利用する。知的処理は共通化しない。
+構造：モデル固有推論 → モデル別実務実行核（推論・観測・実行・自己修正） → 個別実用成果 → 専門装備 → Lord分業・納品。公開実行核の知的Loopは一つ。既存AI Core/認可/隔離/資源/状態/Evidence/receiptを基礎から利用し、製品のWork Graph・専門制御への適合は後段。
 
-Master確定：維持するのは現在の4モデル構成。開発環境、公開資産、推論runtime、量子化、Context、資源配分、ハードウェアは開発期間短縮と性能向上につながれば積極採用する。現在のCPU/Q4は比較基準であり永久制約ではない。必要機能や最終受入は削らず、課題分割・探索効率化・逐次/並列化は自由に最適化する。費用・調達・本番変更等の実際の承認境界を保持。個人利用のためGPL等を排除しない。追加学習・蒸留・有料教師や別モデルによる推論/外部Agent委任は行わず、公開資産の実装を直接再利用する。不要な新規管理層・二重Loop・DB/schedulerを追加しない。
+固定：現在の4モデル構成・担当責務、4主要責務・7専門能力、現16ID、R1〜R7/E00〜E14の22原試験、A〜G、安全、原要求と必要機能。開発・推論環境、公開資産、量子化、Context、資源配分、ハードウェアは開発期間短縮・性能向上に有利なら採用。費用・本番等の承認境界を守る。GPL等を一律除外しない。外部AI推論・公開Agent独立起動/委任・追加学習/蒸留/有料教師は使わず、必要な公開実装を内部に再利用。新規管理基盤・二重Loop不要。
 
-継承：4責務、7専門能力、現16ID、R1〜R7/E00〜E14の22原試験、A〜G、原要求・独立評価・安全・必要機能。F1専用アプリ廃止、Dev KB/ModuleCatalogは現工程外。本体→GPT CHAT/GitHub/ServerTerminal→既存Cursor→Codex利用→汎用MCPの順。監修方法は製品機能に混入させない。
+2026-12-13 16:12 JSTのMaster確定によりF1専用アプリは廃止（延期ではない）。Dev KB/ModuleCatalog現工程外。他製品UI開発能力と既存利用互換を維持。本体→GPT CHAT/GitHub/ServerTerminal→既存Cursor→Codex利用→汎用MCP。
 
 ## 2. 4モデル正本と推論環境
 
@@ -24,9 +22,31 @@ Master確定：維持するのは現在の4モデル構成。開発環境、公�
 | qwen38 /18188 | empero-ai/Qwen3.8-4B-Distill → empero-ai/Qwen3.8-4B-Distill-GGUF | Qwen3.8-4B-Q4\_K\_M.gguf / dec96e8cf2e11b613bb46513dec485377f9ca5a351e71712ee0e244f287c6790 |
 | mimo9b /18189 | XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B → bartowski/MiMo-V2.6-Distill-Qwen-9B-GGUF | MiMo-V2.6-Distill-Qwen-9B-Q4\_K\_M.gguf / 4bca6f18c73f72270c7a20c2ea2bea581de8246e318714277120369d34048c81 |
 | dasd4b /18190 | Alibaba-Apsara/DASD-4B-Thinking → mradermacher/DASD-4B-Thinking-GGUF | DASD-4B-Thinking.Q4\_K\_M.gguf / 11e95b9455d84dff393e43d161c238ab65ded003bc85c3f29b628e2461c8879d |
-| 現環境：CPU親6、High34GiB/Max36GiB、3常駐＋DASD必要時、各1slot、4B最大2、9B排他。これを最初の安全な実測条件とする。AI Core candidate policy max\_active=4と現排他条件の矛盾を既存validator/leaseで修正し、採用環境の実資源に一致させる。E09原3/4物理同時条件は未解決。環境改善で達成できるか検討し、未達の場合だけ別途調停。論理並列を物理並列として合格にしない。他工程停止なし。 |  |  |
-| P0で実HF revision/GGUF SHA/量子化、tokenizer/Template hash、EOS/stop、Thinking形式、native Tool parser、runtime build/image digest、CPU ISA/OS/依存版/threads/batch/slot/cache/実Context、sampling/seed/出力余裕を記録。重み・設定の実読戻しを優先し、不要な再DLや再起動をしない。公式推奨値は初期候補であり実モデルで適合を確認。未確認を固定値にしない。 |  |  |
-| 推論基礎は全4モデル共通の目的だが方式は別々。通常依頼の理解、知識利用、複数条件の整合、反証、解答、誤り認識・修正を、Toolなしで成立する課題と資料供給課題で先に切り分ける。失敗時はTemplate/EOS/Thinking/出力切断/Context/量子化/runtime/Prompt/推論方式の原因を実応答と測定から判定し、公開実績のある改善技術を適用する。推論品質が不足したままToolや装備を増やして覆い隠さない。直接推論だけで実務合格にもならない。 |  |  |
+
+現環境：CPU親6、High34GiB/Max36GiB、3常駐＋DASD必要時、各1slot、4B最大2、9B排他。これを最初の安全な実測条件とする。AI Core candidate policy max\_active=4と現排他条件の矛盾を既存validator/leaseで修正し、採用環境の実資源に一致させる。E09原3/4物理同時条件は未解決。環境改善で達成できるか検討し、未達の場合だけ別途調停。論理並列を物理並列として合格にしない。他工程停止なし。
+
+
+P0で実HF revision/GGUF SHA/量子化、tokenizer/Template hash、EOS/stop、Thinking形式、native Tool parser、runtime build/image digest、CPU ISA/OS/依存版/threads/batch/slot/cache/実Context、sampling/seed/出力余裕を記録。重み・設定の実読戻しを優先し、不要な再DLや再起動をしない。公式推奨値は初期候補であり実モデルで適合を確認。未確認を固定値にしない。
+
+
+推論基礎は全4モデル共通の目的だが方式は別々。通常依頼の理解、知識利用、複数条件の整合、反証、解答、誤り認識・修正を、Toolなしで成立する課題と資料供給課題で先に切り分ける。失敗時はTemplate/EOS/Thinking/出力切断/Context/量子化/runtime/Prompt/推論方式の原因を実応答と測定から判定し、公開実績のある改善技術を適用する。推論品質が不足したままToolや装備を増やして覆い隠さない。直接推論だけで実務合格にもならない。
+
+
+### 初期推論プロファイル（実測で選定）
+
+各モデル/用途ごとに既存model-profiles.js・AI Coreの設定へ保持する。表は比較開始値であり、最終値は該当実務の品質・完遂率・総時間で選ぶ。Thinking/回答分離・実効Context・EOS/stop・seed・max_tokens・思考予算・回答reserve・実際にサポートされたsamplingを実リクエストで検証する。
+
+| モデル/用途 | Temperature | Top-p | Top-k | Presence penalty | 位置づけ |
+| --- | ---: | ---: | ---: | ---: | --- |
+| MiMo 開発/Debug | 1.0 | 0.95 | 20 | runtime既定 | DeepSeekレビューの比較候補。公開SWE評価の同条件とは未確認 |
+| DeepSeek 設計/計画/診断 | 0.4〜0.6 | 0.9 | 40 | 0 | レビュー提案の初期比較値、元モデル実証ではない |
+| Qwen 調査 Thinking | 1.0 | 0.95 | 20 | 1.5 | Qwen3.5系推奨の対照、採用蒸留の実測必要 |
+| Qwen 独立レビュー Thinking | 0.6 | 0.95 | 20 | 0 | Qwen3.5精密coding設定を対照に、レビュー精度を比較 |
+| Qwen 非Thinking一般 | 0.7 | 0.8 | 20 | 1.5 | 元系統の対照 |
+| Qwen 非Thinking推論 | 1.0 | 0.95 | 20 | 1.5 | 元系統のAPI節。Best Practices節は1.0/1.0/40/2.0と異なるため必要時のみ比較 |
+| DASD 高度推論 | 1.0 | 1.0 | runtime既定 | runtime既定 | 公式推奨 |
+
+出典：[Empero採用元カード](https://huggingface.co/empero-ai/Qwen3.8-4B-Distill) は0.6/0.95/20を推奨するためQwenの第一基準とする。[Qwen3.5-4B元系統](https://huggingface.co/Qwen/Qwen3.5-4B) の用途別設定は対照候補（min_p=0、repetition_penalty=1、非Thinking推論の記載差あり）。[MiMo公式モデル](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B)・[DeepSeek元カード](https://huggingface.co/Jackrong/DeepSeek-V4-Pro-Qwen3.5-4B)・[DASD公式カード](https://huggingface.co/Alibaba-Apsara/DASD-4B-Thinking)。共通temperature0/0.2固定を外し、推論を抑制しない実設定を採用する。
 
 ## 3. モデル別の実行・推論基盤
 
@@ -60,19 +80,37 @@ Master確定：維持するのは現在の4モデル構成。開発環境、公�
 
 [公式カード](https://huggingface.co/Alibaba-Apsara/DASD-4B-Thinking)、[公式実装固定f9518296](https://github.com/D2I-ai/dasd-thinking/blob/f9518296f844f0f85243fe673376225d13ace9b2/README.md) の学習時短System、temperature1/top\_p1、公式Templateを初期比較。長思考81,920〜102,400出力枠は公開条件でありCPUに無条件適用しない。既存llama.cpp実buildのreasoning budgetと回答reserveを確認し、十分な推論を確保。既存bounded-reasoning二段階方式は対照、能力を劣化させる場合に強制しない。公式Function Calling非対応。汎用Agent化、Tool/コード編集は不要。必要原文・候補・反証資料を与え、難問を実際に解決し判断・根拠・不明を出す。単なる他AI採点器に限定せず本来の高度推論力を成立させる。通常Qwen独立Reviewerを置換しない。公開AIME等は実環境資格ではない。DASD repo LICENSE原文未確認のため必要な場合のみコード権利確認。モデルカード/論文の方式は利用する。
 
+### モデル別の追加最適化
+
+- MiMo：既存Q4_K_M対同一モデルQ5_K_Mを優先比較。IQ4_XSはメモリ/速度に課題がある場合の対照。公開[GGUF一覧](https://huggingface.co/bartowski/MiMo-V2.6-Distill-Qwen-9B-GGUF)で候補を確認済み。Q5を品質改善候補とし、実務成功・総時間・資源が優れる版を採用（量子化だけで性能保証しない）。初回は短いコード理解・修正・実テストでparser/Thinking/編集/結果の原因を切り分ける。
+- DeepSeek：単一推論、簡潔なPlan-and-Solve、必要時の複数段推論を同一課題で比較。単純課題に分解・再計画を強制しない。仮説・代替案・意味の依存関係はAIが判断し、確定ID/順序制約/型/依存循環検証はプログラム支援。LLMCompilerは独立read-only Toolの実測上有利な並列化のみ。
+- Qwen：原文収集のrecall（必要根拠取得率）、根拠選択の正確性、引用・矛盾・UNKNOWN保持、マスク追加コストを分けて測定。[Observation Masking実装](https://github.com/i-DeepSearch/observation-masking) の効果はretrieverとモデルの組合せに依存。外部実験の39%/65%等をLord固定閾値にせず、原文を保存した可逆Projectionと無加工を比較。取得不足は検索改善、選択不足はProjection改善。
+- DASD：短い予算から回答reserveを確保して実測し、難易度に応じ段階拡張。8k/16k/32k/64k等は必要かつ実環境が支える場合の比較候補（全水準の実行を前提にしない）。品質飽和と総時間を比較し、時間不足は環境改善・推論方式/資料改善で解消。高度推論責務は削らない。通常レビューはQwen、DASDは未解消の仮説/案の対立、重大判断の反証、高難度問題、独立レビューで解消しない矛盾に必要時投入。根拠不足は取得担当へ戻し、DASDが不足資料を創作しない。
+
 ## 4. 推論改善・速度・実用性
 
 現在の重みでモデル別に公式設定→実測→改善候補→同じ課題/品質で比較。Template/tokenizer/EOS/Thinkingと回答の分離、入力/出力/思考budget、必要資料、cache、CPU ISA/threads/batch、実runtime最適化を優先。既存Q4の比較可能証拠を利用し、Q5/IQ4等の同一モデル量子化・高速化実装・開発環境/ハードウェアの改善案を、実用性・総開発時間・品質・費用・互換性・安全で評価。変更が未承認なら現構成で可能な作業を継続。追加機能がモデルを阻害する場合は除去ではなく必要責務を別方式で達成。
 
 測定：冷温別load/TTFT/prefill/decode t/s/全tokens/queue/Tool/修正/総wall/CPU・RAMピーク/pressure/swap/OOM、成果品質・人的介入・復帰。外部数値は根拠の強さ（同モデル/同系/別モデル/原理）だけ。公開値はLord KPIでない。レビュー例示4B 8〜10t/s、9B 4〜5t/sは診断参考で固定合格値ではない。P0実測と課題の必要処理量から実務ごとの許容時間を確定、既存R2/R7同品質30%以上総時間削減目標、Jev/fern互換高速化の原条件を維持。30%を新しい拒否Gateにしない。思考を削って品質を落とす改善は不採用。
 
-## 5. 最小統合契約と独立性
+## 5. 最小アダプタ契約・責務境界
 
-新API/状態台帳は作らず既存personal-development-api/RunAuthority/Work Item/Evidence/receipt/AI Core接続を境界とする。基礎実行核は固有message形式を持ち、旧最終Schemaは出口で適合。入力は既存run/work ID、原要求hash・対象revision、割当能力、必要資料/依存成果ref、認可範囲、実model/設定binding、deadline/cancel。出力は既存成果契約・source/diff/test/evidence参照・実行receipt・不足/失敗理由・再開点・実計測。途中の推論/Toolに最終JSONを強制しない。raw CoTを保存せず、結論と根拠・実観測を保存。status/効果IDは既存型、未確認・切断・未知効果を成功にしない。親Runのみ状態正本、同一効果再実行なし、資格済成果を再利用。
+次の論理項目を既存Run/Work Item/AI Core/Evidence型へ対応付ける。新API/共通知的Loop/状態台帳を作らない。既存型と名称が違う場合は境界アダプタで変換する。
 
-DASDは独立資料入力→判断結果のadvisory呼出。既存workflow.js consultExistingHypothesis/commandModule.evaluateと保存bindingを再利用し、原要求/対象revision/候補hash/実根拠/判断課題を入力、支持/反証/矛盾/不足/結論・根拠refを既存助言契約へ変換。現selected\_candidateの既存work契約は境界で整合。新Judge APIなし、裁定は助言、承認・変更権限なし。通常Qwenレビューは別context。P1〜P3は独立oracle/原Source/実test/監修者照合で評価し、未資格DASD/Qwenの採点だけで合格にしない。P3/P4成立後に独立AI評価を全必要箇所に適用、誤判定は根拠に戻し必要な場合Master判断。E02既存合格は影響がない限り保全。
+| 境界 | 必要な情報と挙動 |
+| --- | --- |
+| 入力 | run/work ID、原依頼とhash、対象Repo/revision、割当能力、必要資料/依存成果ref、認可Tool・操作範囲、model/weight/runtime/profile binding、期限/cancel |
+| 実行核 | 各モデル固有のmessage/Thinking/Tool/履歴・推論・観測・自己修正。途中成果の形式自由、認可された実行だけ。局所メモリは状態正本でない |
+| 実行・状態の所有 | AI Coreが資源Lease、既存Tool runtime/Sandboxが認可操作・候補編集/実試験、RunAuthorityが親Run/効果ID・永続結果・復帰の唯一の正本 |
+| 出力 | 既存status、結論・成果/候補diff/引用・test・evidence ref、実行receipt、未解決/失敗分類・再開点、実計測 |
+| 失敗/中断 | timeout/cancel/予算到達/未知効果/不足を区別し、実観測・未完成果を保存。未知効果を照合し同じ効果を再実行せず、必要部分から復帰 |
+| 評価/納品 | 決定論的oracle/実test・独立レビュー・既存承認・completion-gate/納品契約。モデル出力のみで合格にしない |
+
+P1〜P4は認可・隔離・成果保存に必要な接点だけを先行利用し、既存Work Graph/role compiler/最終製品Schemaへの結合はP5/P6。raw CoTを永続化せず、結論と根拠・実観測を保存する。DASDは既存workflow.js consultExistingHypothesis/commandModule.evaluateのADVISORY_ONLY契約を境界で利用：原要求・候補hash・対象revision・実根拠・反証課題→支持/反証/矛盾/不足/保留/推奨判断・根拠ref。権限は助言のみ。P1〜P3は原Source/oracle/実test・独立監修で判定し、未資格Qwen/DASDで合格させない。P3/P4成立後、原要求に必要な独立AI評価を適用する。
 
 ## 6. 装備追加と最終完成
+
+各AIの基礎実用合格時点を既存commit/weight/profile/成果refで固定しP5の比較基準にする。巨大固定prefix/全Skill送信を避け、役割・タスクに応じた段階開示を基本とする。性能阻害時は装備なし/現行方式/代替方式を比較。安全・必須責務を削らず代替する。P6入口では変更影響に応じて単独成果の再現性を確認し、統合劣化を切り分ける。
 
 基礎推論・実務成立後、現行/旧DebugAIの機能・Prompt/Rule/Skill/Tool・知識・成果・復帰を責務/Source/依存/効果で照合。既存機械安全は初めから維持、他は個別に追加。同等公開機能は重複排除、阻害方式を再設計、必要機能の削減なし。公開基盤のみ→必要Tool/Skill追加→必要Rule/Prompt追加→既存検証・成果/継続連携を差分比較。順序は機能依存に従う。一括投入しない。比較は成功・誤合格・要求充足・品質・全時間/Token・復帰・安定性。改善/非劣化で採用、悪化は旧実用版へ退避して該当装備を修正。法的/安全/必須機能は外さない。原16IDと22試験に対応、別受入制度は増やさない。
 
