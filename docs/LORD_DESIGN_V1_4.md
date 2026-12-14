@@ -25,12 +25,9 @@
 
 現環境：CPU親6、High34GiB/Max36GiB、3常駐＋DASD必要時、各1slot、4B最大2、9B排他。これを最初の安全な実測条件とする。AI Core candidate policy max\_active=4と現排他条件の矛盾を既存validator/leaseで修正し、採用環境の実資源に一致させる。E09原3/4物理同時条件は未解決。環境改善で達成できるか検討し、未達の場合だけ別途調停。論理並列を物理並列として合格にしない。他工程停止なし。
 
-
 P0で実HF revision/GGUF SHA/量子化、tokenizer/Template hash、EOS/stop、Thinking形式、native Tool parser、runtime build/image digest、CPU ISA/OS/依存版/threads/batch/slot/cache/実Context、sampling/seed/出力余裕を記録。重み・設定の実読戻しを優先し、不要な再DLや再起動をしない。公式推奨値は初期候補であり実モデルで適合を確認。未確認を固定値にしない。
 
-
 推論基礎は全4モデル共通の目的だが方式は別々。通常依頼の理解、知識利用、複数条件の整合、反証、解答、誤り認識・修正を、Toolなしで成立する課題と資料供給課題で先に切り分ける。失敗時はTemplate/EOS/Thinking/出力切断/Context/量子化/runtime/Prompt/推論方式の原因を実応答と測定から判定し、公開実績のある改善技術を適用する。推論品質が不足したままToolや装備を増やして覆い隠さない。直接推論だけで実務合格にもならない。
-
 
 ### 初期推論プロファイル（実測で選定）
 
@@ -80,12 +77,14 @@ P0で実HF revision/GGUF SHA/量子化、tokenizer/Template hash、EOS/stop、Th
 
 [公式カード](https://huggingface.co/Alibaba-Apsara/DASD-4B-Thinking)、[公式実装固定f9518296](https://github.com/D2I-ai/dasd-thinking/blob/f9518296f844f0f85243fe673376225d13ace9b2/README.md) の学習時短System、temperature1/top\_p1、公式Templateを初期比較。長思考81,920〜102,400出力枠は公開条件でありCPUに無条件適用しない。既存llama.cpp実buildのreasoning budgetと回答reserveを確認し、十分な推論を確保。既存bounded-reasoning二段階方式は対照、能力を劣化させる場合に強制しない。公式Function Calling非対応。汎用Agent化、Tool/コード編集は不要。必要原文・候補・反証資料を与え、難問を実際に解決し判断・根拠・不明を出す。単なる他AI採点器に限定せず本来の高度推論力を成立させる。通常Qwen独立Reviewerを置換しない。公開AIME等は実環境資格ではない。DASD repo LICENSE原文未確認のため必要な場合のみコード権利確認。モデルカード/論文の方式は利用する。
 
-### モデル別の追加最適化
+### モデル別の比較・切替条件
 
-- MiMo：既存Q4_K_M対同一モデルQ5_K_Mを優先比較。IQ4_XSはメモリ/速度に課題がある場合の対照。公開[GGUF一覧](https://huggingface.co/bartowski/MiMo-V2.6-Distill-Qwen-9B-GGUF)で候補を確認済み。Q5を品質改善候補とし、実務成功・総時間・資源が優れる版を採用（量子化だけで性能保証しない）。初回は短いコード理解・修正・実テストでparser/Thinking/編集/結果の原因を切り分ける。
-- DeepSeek：単一推論、簡潔なPlan-and-Solve、必要時の複数段推論を同一課題で比較。単純課題に分解・再計画を強制しない。仮説・代替案・意味の依存関係はAIが判断し、確定ID/順序制約/型/依存循環検証はプログラム支援。LLMCompilerは独立read-only Toolの実測上有利な並列化のみ。
-- Qwen：原文収集のrecall（必要根拠取得率）、根拠選択の正確性、引用・矛盾・UNKNOWN保持、マスク追加コストを分けて測定。[Observation Masking実装](https://github.com/i-DeepSearch/observation-masking) の効果はretrieverとモデルの組合せに依存。外部実験の39%/65%等をLord固定閾値にせず、原文を保存した可逆Projectionと無加工を比較。取得不足は検索改善、選択不足はProjection改善。
-- DASD：短い予算から回答reserveを確保して実測し、難易度に応じ段階拡張。8k/16k/32k/64k等は必要かつ実環境が支える場合の比較候補（全水準の実行を前提にしない）。品質飽和と総時間を比較し、時間不足は環境改善・推論方式/資料改善で解消。高度推論責務は削らない。通常レビューはQwen、DASDは未解消の仮説/案の対立、重大判断の反証、高難度問題、独立レビューで解消しない矛盾に必要時投入。根拠不足は取得担当へ戻し、DASDが不足資料を創作しない。
+| モデル | 比較と採用条件 |
+| --- | --- |
+| MiMo | 現Q4_K_M対同一モデルQ5_K_Mを優先、メモリ/速度不足時IQ4_XSも比較（[公開GGUF一覧](https://huggingface.co/bartowski/MiMo-V2.6-Distill-Qwen-9B-GGUF)）。コード理解・修正・実testの品質/完遂率/総時間/資源で選定。 |
+| DeepSeek | 単一推論・簡潔なPlan-and-Solve・必要時の多段推論を比較。単純課題に分解・再計画を強制しない。意味上の依存と仮説・設計はAIが判断、ID/型/循環/順序制約の確定検証は機械が支援。LLMCompilerは独立読取並列で有利な場合のみ。 |
+| Qwen | 検索recall（必要根拠取得率）、根拠選択精度、引用/矛盾/UNKNOWN保持、マスク追加時間を分離評価。[Observation Masking](https://github.com/i-DeepSearch/observation-masking) の外部実験閾値をLordに固定しない。原文保持の可逆Projection対無加工。取得不足は検索、選択不足はProjectionを改善。 |
+| DASD | 短い予算から回答reserveを確保し必要時拡張。8k/16k/32k/64kは候補で全水準必須ではない。品質飽和・総時間を評価し、必要なら環境/資料/推論を改善。通常レビューはQwen、DASDは未解消の対立・重大判断の反証・難問・未解消矛盾に投入。不足資料は取得担当へ戻す。 |
 
 ## 4. 推論改善・速度・実用性
 
@@ -110,9 +109,7 @@ P1〜P4は認可・隔離・成果保存に必要な接点だけを先行利用�
 
 ## 6. 装備追加と最終完成
 
-各AIの基礎実用合格時点を既存commit/weight/profile/成果refで固定しP5の比較基準にする。巨大固定prefix/全Skill送信を避け、役割・タスクに応じた段階開示を基本とする。性能阻害時は装備なし/現行方式/代替方式を比較。安全・必須責務を削らず代替する。P6入口では変更影響に応じて単独成果の再現性を確認し、統合劣化を切り分ける。
-
-基礎推論・実務成立後、現行/旧DebugAIの機能・Prompt/Rule/Skill/Tool・知識・成果・復帰を責務/Source/依存/効果で照合。既存機械安全は初めから維持、他は個別に追加。同等公開機能は重複排除、阻害方式を再設計、必要機能の削減なし。公開基盤のみ→必要Tool/Skill追加→必要Rule/Prompt追加→既存検証・成果/継続連携を差分比較。順序は機能依存に従う。一括投入しない。比較は成功・誤合格・要求充足・品質・全時間/Token・復帰・安定性。改善/非劣化で採用、悪化は旧実用版へ退避して該当装備を修正。法的/安全/必須機能は外さない。原16IDと22試験に対応、別受入制度は増やさない。
+各AIの基礎実用合格時点を既存commit/weight/profile/成果refで固定。現行・旧DebugAI資産を責務/Source/依存/効果で照合し、同等公開機能との重複を排除する。基礎実用版→必要Tool/Skill→必要Rule/Prompt→既存検証/成果/継続連携の順で、依存単位ごとに装備する。役割・タスクに応じた段階開示を基本とし、巨大固定prefix/全Skill注入は比較対象。装備なし/現行方式/必要な代替方式を成功率・要求充足・誤合格・品質・総時間/Token・復帰・安定性で比較し、改善/非劣化の実装を採用する。悪化した場合は資格済版へ退避し必要責務を別方式で実現。安全・必須機能は保持。P6では影響に応じ単独成果の再現性を確認し統合劣化を切り分ける。
 
 P6統合ではDeepSeekの司令塔が原要求・Work依存・必要専門AI選択、MiMo実開発、Qwen調査/独立review、必要時DASD反証/仲裁。既存Work Graph/RunAuthority/receiptを接続し、部分成果を保存、失敗局所修正、親成果・独立試験・納品まで。単独実用を通過していないAIを統合で隠さない。全4責務/7能力/16ID/22/A〜Gを原条件で判定。現在の受入0/4、0/7、0/16、1/22(E02)、0/7。実Host・最新未Push・各公開実行核の現条件実績・全依存は未確認。
 

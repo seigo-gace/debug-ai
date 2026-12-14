@@ -32,28 +32,33 @@ P0は原因分類と最小安全実行条件の確認。短い診断の合格を
 | P3 Qwen | ①指定版の一次資料を実検索/取得し出典・原文・結論一致。②複数資料の差異/矛盾/不足を比較、裏付けなき断定なし。③正常候補と欠陥候補を独立Source/diff/testから判定。④根拠不足/誤合格/取得失敗を正しく扱い必要情報だけ再取得。出典捏造・誤合格0 | R4/R7/E06/E13/E14 |
 | P4 DASD | ①高難度実問題を資料から推論・解決。②競合仮説を実証拠で反証・支持。③計画/候補の見落とし、矛盾、根拠不足を独立検出。④意見不一致を仲裁し根拠不足時は保留、通常Workへ戻れる助言。承認/Tool実行権限なし | R7/E00/E12/E13 |
 
-判定：各原要求・必須成果・独立oracle/実testを全件満たす（重要欠陥・誤合格・要件欠落・許可外効果・重複効果0）。通常課題の人手による答え補完・手動修正0（承認境界の操作や監修による独立検証を除く）。再現性は保存済同条件証拠を優先し、未見課題と別seed/再実行を必要範囲で追加して偶然成功を除外。全試行結果を保存、成功だけ抜き出さない。各課題の許容時間はP0実測と必要処理量から事前設定し、E13で品質込み総時間を比較。既存R2/R7 30%以上削減目標は維持、根拠なき一律秒数・新拒否Gateを作らない。時間過大なら推論/公開実装/資料/環境を改善、課題を削らない。P1〜P3評価は既存oracle・原Source・実test・独立監修。未資格Qwen/DASDだけで合格させない。P3/P4成立後は原独立AI評価を完遂。
-
+判定：上記4観点の具体的な原R/E課題を実行前に選定し、原要求・期待成果・独立oracle/実testを満たす。重要欠陥/誤合格/要件欠落/許可外効果/重複効果/人手による答え補完0。既存証拠を再利用し、未見課題や必要な別seedで再現性を確認。許容時間はP0実測と課題の必要処理量から設定。既存R2/R7同品質30%以上改善目標を維持し、新拒否Gateにしない。P1〜P3は原Source/oracle/実testと独立監修、資格済Qwen/DASDは後段の原評価へ適用。
 
 実装接点：
 
-
-- P1：mini-swe-agent `DefaultAgent.run/step/query/execute_actions、mimoagent` openai\_`chat.py` の固有応答。AI Core実推論、既存sandbox-patch-candidate.js / sandbox-verification.js / sandbox runner/保護oracleへ結線。tool-loop.jsの認可・durableHooks/receipt/effectは利用し、旧知的Loopを重ねない。新規/修正/依存資格a/b/cを実務で証明。
+- P1：mini-swe-agent `DefaultAgent.run/step/query/execute_actions` と mimoagent `openai_chat.py` の固有応答。AI Core実推論、既存sandbox-patch-candidate.js / sandbox-verification.js / sandbox runner/保護oracleへ結線。tool-loop.jsの認可・durableHooks/receipt/effectは利用し、旧知的Loopを重ねない。新規/修正/依存資格a/b/cを実務で証明。
 - P2：Plan-and-Solve推論、smolagents ToolCallingAgent公開実装を比較。必要read-only Tool/観測を利用、native Toolが不適合なら逐次資料供給に切替。LLMCompilerのparser/依存束縛は独立読取並列だけでA/B、失敗時逐次。計画/推論能力を先に成立。既存command-module/index.js / work-graph.js の最終契約はP5/P6で適合。
 - P3：Qwen-Agent FnCallAgent/TextChatAtOAIの公開実装、SkimSearchの段階取得・masking必要部、既存evidence-search.js / source-verifier.js / read-only-tool-runtime-base.jsの実検索/原文。調査とレビューfresh context分離。
 - P4：DASD公式推論形式/実llama.cpp reasoning budget/回答reserve、旧bounded-reasoning対照。既存workflow.js consultExistingHypothesisにadvisory成果を接続、Qwen通常Reviewer置換なし。
 
-### 実務合格と比較の運用
+### 既存課題資産と実施順
 
-上表4観点を既存R/E課題の具体的入力・対象revision・期待成果/oracle・許容時間・未見課題に結び付け、実行前に固定する。追加の試験管理基盤を作らない。既存の成功原本は条件一致なら再利用。通常・複合・失敗/修正・未見を判定し、直接推論のみ、ダミーTool、合格CIだけでは代用不可。人的答え補完なし・要件欠落/誤合格/許可外・重複効果0。許容時間はP0実測と対象の必要処理量から決定。比較は原則変更軸を分離し、相互依存設定はセットで比較。複数seed/未見で安定性が必要な場合のみ同条件を再実行。変更影響のfocused test→個別holdout、全体回帰は統合・正式受入時と必要な影響範囲。P1〜P4の出口は各AIの実務完成であり、後続P5/P6の製品全体試験ではない。
+再利用する診断用の実Sourceを固定（基準Source da0782b2）。P0の短い課題に既存原本の入力を利用し、正式R/E試験は元の実務課題・期待成果・受入契約を使用。保護holdout・oracle・参照解答をモデルへ渡さない。
 
-モデル別実装比較：P1 MiMoの量子化・Template/parser/推論と実編集試験を分離。P2 DeepSeek単一パス/簡潔Plan-and-Solve/必要時多段、独立read-only Tool並列は有利な場合のみ。P3 Qwen調査/レビュー別設定、検索recall・原文・Projection A/B・出典照合。P4 DASD短い予算→必要時段階拡張、品質/時間/回答reserve、難問解決/反証/仲裁。通常Qwenレビューを置換しない。P4の成果をP1〜P3の着手条件にしない。
+| AI | 既存課題資産／選定例（診断・比較用） |
+| --- | --- |
+| MiMo | [real-debug-corpus.json](../scripts/real-debug-corpus.json) L1-01/L1-02/L1-03の未使用・未保存条件から必要な最小件数、[codegen-benchmark-suite.js](../scripts/codegen-benchmark-suite.js) s01等、R2/R6/E01/E03原課題。 |
+| DeepSeek | [causal-scout-skill-effect-benchmark.js](../server/control/causal-scout-skill-effect-benchmark.js) failure_taxonomy/source_runtime_correlation/alternate_hypothesis、[diagnoser-skill-effect-benchmark.js](../server/control/diagnoser-skill-effect-benchmark.js) competing_falsifiable_hypotheses等、R1/R3/R5原課題。 |
+| Qwen | [researcher-skill-effect-benchmark.js](../server/control/researcher-skill-effect-benchmark.js) exact_version_binding/contradictory_evidence_retention/no_evidence、[local-reviewer-benchmark.js](../server/control/local-reviewer-benchmark.js) benchmarkFixture/verificationRecords、R4/R7/E06原課題。 |
+| DASD | 既存競合仮説・反証課題（diagnoser benchmarkのcross_refutation/correlation_insufficient等）、R7/E12原証拠。advisory接続は[既存相談回帰](../server/tests/hypothesis-feedback-recovery.test.cjs)を再利用し、mock回帰を実モデル実用性と区別。 |
+
+P0は原因分類、P1〜P4は実務成果、P5は装備の差分評価、P6は統合・正式受入。実施前に既存入力/対象revision/期待成果/許容時間を該当Runに記録。変更軸は可能な限り分離（相互依存設定はセットで比較）。focused test→個別holdout、全回帰は統合・正式受入時または実際の影響範囲で必要な時。直接推論・mock・CIのみを実務合格にしない。P4をP1〜P3の前提にしない。
 
 ## 3. P5：既存資産の装備追加・比較
 
 全4AIの通常実用を先行し、基礎に必要な安全/隔離/実Tool/状態のみ先行利用。成立後、現行・旧DebugAIの必要装備を責務・既存Source・依存・成果で棚卸し。公開基盤にある同等機能の重複を排除。既存必須機能を削らない。
 
-比較順：基礎実用版 → 必要Skill/Tool → 必要Rule/Prompt → 検証・成果・復帰/専門連携。依存上必要な組は一緒に比較可、一括移植なし。原課題・oracle・比較環境を合わせ成功率・要求充足・誤合格・品質・総時間・Token・復帰・安定性・人的介入を比較。改善/非劣化で採用、悪化時は最後の資格済実用版へ退避し、装備の必要責務を保持した代替を実装。既存version/commit/Run/Evidenceに前後の証拠を保存。別管理基盤なし。
+比較順：基礎実用合格時のcommit/weight/profile/原成果・実testを固定→必要Skill/Tool→必要Rule/Prompt→検証/成果/復帰/専門連携。依存単位ごとに装備なし/現行方式/必要な代替方式を同一原課題・oracleで比較。成功率・要求充足・誤合格・品質・総時間・Token・復帰・安定性・人的介入が改善/非劣化なら採用。悪化時は資格済版へ退避し必要責務を別方式で実装。Rule/Skillのオンデマンド選択・段階開示を基本。前後の既存version/Run/Evidenceで検証。
 
 | 装備 | 既存接点 | 判定 |
 | --- | --- | --- |
@@ -65,9 +70,6 @@ P0は原因分類と最小安全実行条件の確認。短い診断の合格を
 | 性能 | ai-core.js / model-profiles.js / role-runtime-budgets.js / AI Core Jev/fern | 実推論・総時間・品質、現環境/改善候補の比較、非互換/棄却は通常推論 |
 
 現行固定6役互換・旧成功資産は保全。Dev KB/ModuleCatalogは現工程外。必要機能の公開代替は実際の効果で判断。
-
-
-基礎実用合格時のcommit/weight/profile/原成果・実testを各AIごとに固定。装備の段階追加時は基礎実用版/現行装備方式/必要な代替方式を同品質で比較し、悪化した実装を直前の資格済版へ退避して修正。Rule/Skillのオンデマンド選択・段階開示を基本。安全や原要求の削減で改善扱いしない。
 
 ## 4. P6：統合・実利用・正式受入
 
@@ -100,7 +102,6 @@ P6入口は各AIの基礎/装備後の資格済bindingを照合し、変更影�
 
 旧F1は履歴のみ。元詳細Source/test mappingは以下v1.3を継承。新実行核が既存契約を満たす範囲で変更対象を明確化し、実Source/実test/実成果へ結合する。
 
-
 ## 6. 原22試験・A〜Gの保持
 
 下表はトレーサビリティであり、列挙された試験を工程ごとに全件再実行する命令ではない。部分証拠を後続へ継承し、原条件の残りだけ実施する。
@@ -132,7 +133,6 @@ P6入口は各AIの基礎/装備後の資格済bindingを照合し、変更影�
 
 A=実4モデル/資源、B=4責務7能力・独立・並列、C=実利用入口、D=実開発課題、E=重複/欠落/許可外/虚偽0・復帰、F=品質付き高速化、G=実正式配備/読戻し/安全/復帰。原要件を保持し既存最新訂正の入口条件のみ適用。現時点4責務0/4、7能力0/7、16ID0/16、22試験1/22(E02)、A〜G0/7。設計完成と実製品完成を分ける。
 
-
 ## 7. リスク・復旧・短期完成
 
 | リスク | 選択・対処 |
@@ -148,5 +148,4 @@ A=実4モデル/資源、B=4責務7能力・独立・並列、C=実利用入口�
 | E09現物理条件競合 | 環境改善で原試験達成を検討、不可能なら調停、他工程継続 |
 
 新規試験管理基盤なし。P0〜P4の比較・修正を意味のある実務単位で実施し、成功条件を満たすまで進める。Codex逐次。未実証の工期・速度・合格を作らない。実測で最短の有効経路を選ぶ。旧計画は [v1.3履歴・非競合契約・原試験詳細](LORD_DEVELOPMENT_PLAN_V1_3.md) に保全。
-
 
