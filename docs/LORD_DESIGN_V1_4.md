@@ -1,6 +1,6 @@
 # Lord 最終統合設計 v1.4.1 — 4モデルの推論能力・実用完成
 
-2026-12-14。Gemini・DeepSeek・Codex再レビュー統合版。現行GitHub正本（同じ文書パス）。旧[v1.4](https://github.com/seigo-gace/debug-ai/blob/ae1e3c387bcf9175e16796302f3cbc8a878f35c2/docs/LORD_DESIGN_V1_4.md)・v1.3の非競合仕様と原試験を継承。製品の実装・実機合格はCurrentで確認。
+2026-12-14。Gemini・DeepSeek・Codex再レビュー統合版。現行GitHub正本（同じ文書パス）。旧[v1.4](https://github.com/seigo-gace/debug-ai/blob/ae1e3c387bcf9175e16796302f3cbc8a878f35c2/docs/LORD_DESIGN_V1_4.md)・v1.3の非競合仕様と原試験を継承。製品の実装・実機合格はCurrentの実証記録で個別確認し、本書単独では合格としない。
 
 ## 1. 目的・設計原則
 
@@ -8,9 +8,17 @@
 
 構造：モデル固有推論 → モデル別実務実行核（推論・観測・実行・自己修正） → 個別実用成果 → 専門装備 → Lord分業・納品。公開実行核の知的Loopは一つ。既存AI Core/認可/隔離/資源/状態/Evidence/receiptを基礎から利用し、製品のWork Graph・専門制御への適合は後段。
 
-固定：現在の4モデル構成・担当責務、4主要責務・7専門能力、現16ID、R1〜R7/E00〜E14の22原試験、A〜G、安全、原要求と必要機能。開発・推論環境、公開資産、量子化、Context、資源配分、ハードウェアは開発期間短縮・性能向上に有利なら採用。費用・本番等の承認境界を守る。GPL等を一律除外しない。外部AI推論・公開Agent独立起動/委任・追加学習/蒸留/有料教師は使わず、必要な公開実装を内部に再利用。新規管理基盤・二重Loop不要。
+### 責務境界（AI CoreとDebugAI/Lord）
 
-2026-12-13 16:12 JSTのMaster確定によりF1専用アプリは廃止（延期ではない）。Dev KB/ModuleCatalog現工程外。他製品UI開発能力と既存利用互換を維持。本体→GPT CHAT/GitHub/ServerTerminal→既存Cursor→Codex利用→汎用MCP。
+AI Coreは4モデルの実行基盤を所有する。対象はモデル読込、Tokenizer/Chat Template、Thinking、Sampling、Context、Native Tool protocol、モデル別Harness、推論計測、資源Lease、Docker componentである。公開実装の推論部品はAI Core側で再利用する。
+
+DebugAIリポジトリのLordはオーケストレーションと成果完成を所有する。対象は原要求、Work/依存、Role選択、Role別Tool/Skill/Rule、Evidence、Candidate、Patch、Sandbox、独立評価、復帰、承認、納品、API/CLI/MCP入口である。
+
+両者は既存AI Core API・Run/Work Item・Evidence・receiptで接続する。DebugAIにモデル固有の推論Loopを複製せず、AI CoreにLordの状態・成果・承認・納品制御を複製しない。
+
+固定：現在の4モデル構成・担当責務、4主要責務・7専門能力、現16ID、R1〜R7/E00〜E14の22原試験、A〜G、安全、原要求と必要機能。開発・推論環境、公開資産、量子化、Context、資源配分、ハードウェアは開発期間短縮・性能向上に有利なら採用。費用・本番等の承認境界を守る。GPL等を一律除外しない。外部AI推論への依存、公開Agentの独立運用・外部委任は行わない。必要な公開実装はローカルDocker内で必要部分だけ再利用する。追加学習・蒸留は本工程の前提にせず、ローカル実測で明確な効果が確認できる場合だけ別途判断する。新規管理基盤・二重Loop不要。
+
+F1専用アプリは製品対象外として完全凍結・削除済みであり、再作成しない。Dev KB/ModuleCatalogは現工程の依存対象にしない。Cursor/Codex/MCP、GPT/GitHub/ServerTerminalはLord本体とは分離した利用入口であり、利用可能になった時点で既存契約へ接続し、実接続が確認できた入口だけを正式採用する。
 
 ## 2. 4モデル正本と推論環境
 
