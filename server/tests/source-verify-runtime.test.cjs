@@ -96,3 +96,74 @@ test("tampered registered evidence cannot reach source verification",()=>{
     assert.throws(()=>context(f.runtime,tampered),/EVIDENCE_RECORD_HASH_MISMATCH/);
   }finally{f.cleanup();}
 });
+
+test("independent reviewer can verify registered source through either existing review skill without network or mutation permission",async()=>{
+  const f=fixture();try{
+    const {compileInvocation}=require("../control/invocation-compiler.js");
+    const {getRoleContract}=require("../control/role-contracts.js");
+    const {classifyTool}=require("../control/tool-risk.js");
+    const record=official(),evidenceContext=context(f.runtime,record);
+    const invocation=compileInvocation("local_reviewer",{task:"review evidence"});
+    assert.ok(invocation.selected_skill_ids.includes("claim-evidence-review"));
+    const args={evidence_id:record.evidence_id,expected_version:"24.20.0",required_quote:"requires feature X",claim:"Node 24.20.0 requires feature X."};
+    for(const selectedSkillIds of [invocation.selected_skill_ids,["source-verifier"]]){
+      const verified=await f.runtime.execute({role:"local_reviewer",selectedSkillIds,tool:"source.verify",arguments:args,evidenceContext});
+      assert.equal(verified.data.usable_for_supported_claim,true);
+    }
+    assert.equal(classifyTool("source.verify"),2);
+    assert.equal(getRoleContract("local_reviewer").network_scope,"LOCAL_ONLY");
+    assert.equal(getRoleContract("local_reviewer").write_scope,"NONE");
+    assert.ok(!getRoleContract("local_reviewer").allowed_tools.includes("authority.search"));
+    await assert.rejects(()=>f.runtime.execute({role:"local_reviewer",selectedSkillIds:["claim-evidence-review"],tool:"source.verify",arguments:{evidence_id:"EVI_NOT_REGISTERED"},evidenceContext}),/SOURCE_VERIFY_EVIDENCE_NOT_REGISTERED/);
+    await assert.rejects(()=>f.runtime.execute({role:"local_reviewer",selectedSkillIds:["fresh-context-review"],tool:"source.verify",arguments:args,evidenceContext}),/TOOL_NOT_IN_SELECTED_SKILLS/);
+    await assert.rejects(()=>f.runtime.execute({role:"local_reviewer",selectedSkillIds:["claim-evidence-review"],tool:"authority.search",arguments:{query:"x"},evidenceContext}),/TOOL_NOT_IN_SELECTED_SKILLS/);
+  }finally{f.cleanup();}
+});
+
+test("source.verify never accepts a required quote found only in derived metadata",async()=>{
+  const f=fixture();try{
+    const record=official({summary:"Feature Y is mandatory."}),evidenceContext=context(f.runtime,record);
+    const result=await f.runtime.execute({role:"researcher",selectedSkillIds:["source-verifier"],tool:"source.verify",arguments:{evidence_id:record.evidence_id,claim:"Node 24.20.0 requires feature X.",required_quote:"Feature Y is mandatory."},evidenceContext});
+    assert.equal(result.data.claim_support_status,STATUS.SUPPORTED);
+    assert.equal(result.data.required_quote_status,STATUS.FAIL);
+    assert.equal(result.data.verification_decision,DECISION.REJECTED_BOUNDARY);
+    assert.equal(result.data.usable_for_supported_claim,false);
+    const kb=makeEvidenceRecord("INTERNAL_KB",{summary:"unverified summary"},{sourceRef:"KB1"});
+    const unknown=await f.runtime.execute({role:"local_reviewer",selectedSkillIds:["claim-evidence-review"],tool:"source.verify",arguments:{evidence_id:kb.evidence_id,required_quote:"unverified summary"},evidenceContext:context(f.runtime,kb)});
+    assert.equal(unknown.data.required_quote_status,STATUS.UNKNOWN);
+    assert.equal(unknown.data.verification_decision,DECISION.INSUFFICIENT_SEMANTIC_AUTHORITY);
+    assert.equal(unknown.data.usable_for_supported_claim,false);
+  }finally{f.cleanup();}
+});
+
+test("verbatim source quote preserves case, indentation and Unicode, even in a larger admitted source page",()=>{
+  const args={evidenceId:"TRE_"+"a".repeat(24),sourceType:"TOOL_RESULT:source.read",sourceRef:"source.read",integrityDigest:"a".repeat(64),payload:{content:"x".repeat(4500)+"\n  const Value = 'Ａ';\n"}};
+  for(const required_quote of ["const value = 'Ａ';","const Value = 'A';","const  Value = 'Ａ';"]){
+    const r=verifySourceBoundary({...args,args:{required_quote}});
+    assert.equal(r.required_quote_status,STATUS.FAIL);assert.equal(r.verification_decision,DECISION.REJECTED_BOUNDARY);
+  }
+  assert.equal(verifySourceBoundary({...args,args:{required_quote:"  const Value = 'Ａ';"}}).required_quote_status,STATUS.VERIFIED);
+});
+
+test("public research boundary requires cited original and independently registered exact-version quote receipt",()=>{
+ const {verifiedPublicResearchBoundary}=require("../control/source-verifier.js");
+ const source=baseRuntime.makeToolResult("authority.github.read",{retrieval_status:"VERIFIED_BLOB",source_ref:"https://github.com/example/project/blob/abc/README.md",version:"v1.2.3",excerpt:"Original documentation."});
+ const data=verifySourceBoundary({evidenceId:source.evidence_id,sourceType:"TOOL_RESULT:authority.github.read",sourceRef:source.data.source_ref,payload:source.data,integrityDigest:source.integrity.result_sha256,args:{expected_version:"v1.2.3",expected_source_ref:source.data.source_ref,required_quote:"Original documentation."}});
+ const receipt=baseRuntime.makeToolResult("source.verify",data);
+ const research={research_status:"SUPPORTED",bound_version:"v1.2.3",evidence_refs:[source.evidence_id]};
+ assert.equal(verifiedPublicResearchBoundary(research,[source,receipt]),true);
+ assert.equal(verifiedPublicResearchBoundary(research,[source]),false);
+ assert.equal(verifiedPublicResearchBoundary({...research,bound_version:"v2.0.0"},[source,receipt]),false);
+ assert.equal(verifiedPublicResearchBoundary({...research,research_status:"INSUFFICIENT_EVIDENCE"},[source,receipt]),false);
+ assert.equal(verifiedPublicResearchBoundary(research,[source,{...receipt,data:{...data,integrity_digest:"0".repeat(64)}}]),false);
+ assert.equal(data.claim_support_status,"NOT_REQUESTED");assert.equal(data.usable_for_supported_claim,false);
+});
+
+test("public source verification must bind the exact retrieved receipt and literal quotation",()=>{
+ const {verifiedPublicSourceReceipt}=require("../control/source-verifier.js");
+ const r=baseRuntime.makeToolResult("authority.github.read",{source_ref:"https://github.com/example/project/blob/rev/LICENSE",version:"v1",excerpt:"Permission is granted.",retrieval_status:"VERIFIED_BLOB"});
+ const receipt=verifySourceBoundary({evidenceId:r.evidence_id,sourceType:"TOOL_RESULT:authority.github.read",sourceRef:r.data.source_ref,payload:r.data,integrityDigest:r.integrity.result_sha256,args:{expected_source_ref:r.data.source_ref,expected_version:"v1",required_quote:r.data.excerpt}});
+ const wrap=d=>baseRuntime.makeToolResult("source.verify",d);
+ assert.equal(verifiedPublicSourceReceipt(r,wrap(receipt)),true);
+ for(const change of [{integrity_digest:"0".repeat(64)},{source_ref:"https://github.com/example/project/blob/other/LICENSE"},{required_quote_status:"NOT_REQUESTED"},{source_type:"OFFICIAL_EXTERNAL"}])assert.equal(verifiedPublicSourceReceipt(r,wrap({...receipt,...change})),false);
+});

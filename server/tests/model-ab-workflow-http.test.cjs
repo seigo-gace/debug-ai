@@ -57,3 +57,16 @@ test("model A-B HTTP start/status only delegates measurement operations",async t
   assert.equal(status.status,200);assert.equal((await status.json()).state,"DONE");
   assert.deepEqual(calls,[["start",{role:"diagnoser",axis:"temperature",candidate:"official"}],["status","modelab_test"]]);
 });
+
+
+test("thinking A-B uses actual local Qwen route and same inputs, without adopting a profile",async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-thinking-ab-"));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const calls=[],model="/models/Qwen3.5-4B-Q4_K_M.gguf";
+  const aiCore={local_thinking_max_tokens:4096,commandModelStatus:()=>({configured_models:["qwen35"]}),callCommandModel:async(name,opts)=>{calls.push({name,...opts});return {model_id:model,content:researcherReply(),telemetry:{prompt_tokens:10,completion_tokens:8,total_tokens:18}};}};
+  const workflow=createWorkflow({aiCore,runtimeEvidence:new RuntimeEvidenceStore(path.join(root,"evidence"))});
+  await assert.rejects(()=>workflow.startModelAbBenchmark({role:"code_scout",axis:"thinking",candidate:true}),/QWEN_THINKING_BENCHMARK_NOT_CONFIGURED/);
+  const accepted=await workflow.startModelAbBenchmark({role:"researcher",axis:"thinking",candidate:true});
+  let status;for(let i=0;i<100;i++){status=workflow.modelAbBenchmarkStatus(accepted.benchmark_id);if(status.state!=="RUNNING")break;await new Promise(r=>setTimeout(r,5));}
+  assert.equal(status.state,"DONE");assert.equal(status.result.promotion_authorized,false);assert.ok(calls.length>0);
+  for(let i=0;i<calls.length;i+=2){assert.equal(calls[i].name,"qwen35");assert.equal(calls[i].system,calls[i+1].system);assert.equal(calls[i].user,calls[i+1].user);assert.equal(calls[i].maxTokens,calls[i+1].maxTokens);assert.notEqual(calls[i].thinkingOverride,calls[i+1].thinkingOverride);}
+});

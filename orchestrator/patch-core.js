@@ -5,6 +5,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const os = require("node:os");
 const C = require("./contracts.js");
+const { isParentOwnedSourcePath } = require("./source-scope.js");
 
 function sha256(value) {
   return crypto.createHash("sha256").update(value).digest("hex");
@@ -23,7 +24,9 @@ function normalizeRel(value) {
 }
 
 function blockedPath(rel) {
-  const p = normalizeRel(rel).toLowerCase();
+  const normalized = normalizeRel(rel);
+  if (isParentOwnedSourcePath(normalized)) return true;
+  const p = normalized.toLowerCase();
   return (
     p === ".git" || p.includes("/.git/") || p.startsWith(".git/") ||
     p === "secrets" || p.includes("/secrets/") || p.startsWith("secrets/") ||
@@ -60,7 +63,30 @@ function ensureInside(repo, rel) {
     throw new Error(`PATCH_SYMLINK_ESCAPE:${safeRel}`);
   }
 
+  if (isParentOwnedSourcePath(path.relative(root, realExisting))) {
+    throw new Error(`PATCH_PROTECTED_PATH:${safeRel}`);
+  }
   return full;
+}
+
+// Bind a planned create to observed absence, not a failed text read.
+function assertAbsentPatchPath(repo,rel) {
+  if(typeof rel!=="string"||normalizeRel(rel)!==rel||rel.split("/").some(part=>!part||part==="."))throw new Error("PATCH_PATH_INVALID");
+  const root=fs.realpathSync(repo),full=ensureInside(root,rel);
+  let current=root;
+  for(const [i,part] of rel.split("/").entries()){
+    current=path.join(current,part);
+    try{
+      const st=fs.lstatSync(current);
+      if(st.isSymbolicLink())throw new Error("PATCH_CREATE_SYMLINK_PATH");
+      if(current===full)throw new Error("PATCH_CREATE_TARGET_EXISTS");
+      if(!st.isDirectory())throw new Error("PATCH_CREATE_PARENT_NOT_DIRECTORY");
+    }catch(error){
+      if(error?.code==="ENOENT")return true;
+      throw error;
+    }
+  }
+  throw new Error("PATCH_CREATE_TARGET_EXISTS");
 }
 
 function fileSnapshot(full) {
@@ -486,6 +512,7 @@ function applyPatchCandidateTransactional(candidate, {
 
 module.exports = {
   preparePatchCandidate,
+  assertAbsentPatchPath,
   assertCandidateIntegrity,
   revalidatePatchCandidate,
   candidateExpectedState,

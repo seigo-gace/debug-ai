@@ -71,3 +71,13 @@ test("all PASS labels without executed test evidence do not satisfy Strict Compl
  assert.equal(evaluateCompletionGate(input).complete,false);
  assert.ok(evaluateCompletionGate(input).failed_requirements.includes("required_verification_executed"));
 });
+
+
+test("explicit repair completion cannot pass with missing requirement assessment",()=>{
+ const {evaluateAcceptanceReview}=require("../control/completion-gate.js"),requirements=[{acceptance_id:"repair"},{acceptance_id:"preserve"}],anchorIds=["original","applied"],availableEvidenceIds=anchorIds;
+ const claim=id=>({type:"INFERENCE",statement:"ACCEPTANCE "+id+": actual comparison",evidence_refs:anchorIds});
+ const result=claims=>evaluateAcceptanceReview({requirements,review:{verdict:"PASS",decision:"DONE",claims},anchorIds,availableEvidenceIds});
+ const fixture=passFixture();fixture.directAcceptanceReviewRequired=true;fixture.directAcceptanceReview=result([claim("repair")]);assert.equal(evaluateCompletionGate(buildCompletionGateInput(fixture)).complete,false);
+ fixture.directAcceptanceReview=result([claim("repair"),claim("preserve")]);assert.equal(evaluateCompletionGate(buildCompletionGateInput(fixture)).complete,true);
+ fixture.directAcceptanceReview=null;assert.equal(evaluateCompletionGate(buildCompletionGateInput(fixture)).complete,false);
+});

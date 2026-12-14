@@ -53,6 +53,8 @@ function validateRequiredRoleShape(role,value){
   if(typeof value.decision!=="string"||!value.decision.trim())throw new Error(`ROLE_REVIEW_DECISION_REQUIRED:${role}`);
   if(!DECISIONS.has(value.decision.trim().toUpperCase()))throw new Error(`ROLE_REVIEW_DECISION_INVALID:${role}:${String(value.decision)}`);
   if(!Array.isArray(value.claims))throw new Error(`ROLE_OUTPUT_CLAIMS_ARRAY_REQUIRED:${role}`);
+  const verdict=value.verdict.trim().toUpperCase(),decision=value.decision.trim().toUpperCase();
+  if(["PASS","APPROVED","ACCEPTED"].includes(verdict)&&!["DONE","HANDOFF"].includes(decision))throw new Error(`ROLE_REVIEW_VERDICT_DECISION_CONFLICT:${role}`);
 }
 function hasNonEmpty(value,key){
   if(!Object.prototype.hasOwnProperty.call(value,key))return false;
@@ -158,6 +160,12 @@ function parseAndValidateRoleOutput(role,content,{availableEvidenceIds=[],strict
   try{value=parseJsonContent(content);}catch(error){const e=new Error(`ROLE_OUTPUT_JSON_INVALID:${role}`);e.cause=error;throw e;}
   if(!value||typeof value!=="object"||Array.isArray(value))throw new Error(`ROLE_OUTPUT_OBJECT_REQUIRED:${role}`);
   if(value.tool_requests!==undefined){if(!Array.isArray(value.tool_requests))throw new Error(`ROLE_OUTPUT_TOOL_REQUESTS_ARRAY_REQUIRED:${role}`);if(value.tool_requests.length>0)throw new Error(`ROLE_OUTPUT_UNRESOLVED_TOOL_REQUESTS:${role}`);}
+  if(role==="patch_engineer"&&Object.keys(value).sort().join("|")==="patch_status|reason"&&["INSUFFICIENT_EVIDENCE","BLOCKED"].includes(value.patch_status)&&typeof value.reason==="string"&&value.reason.trim()){
+    // Explicit absence of a candidate is not a candidate result or malformed
+    // output to retry. Preserve the reason privately on the error only.
+    const code="PATCH_CANDIDATE_"+value.patch_status;
+    throw Object.assign(Error(code),{code,meta:{model_reason:value.reason}});
+  }
   validateRequiredRoleShape(role,value);
   if(value.claims!==undefined){
     if(!Array.isArray(value.claims))throw new Error(`ROLE_OUTPUT_CLAIMS_ARRAY_REQUIRED:${role}`);
@@ -293,4 +301,116 @@ function createRoleProgressEvaluator({role,criteria,evidenceRecords=[]}={}){
   }};
   return {qualifyProgress,validateCompletion,assessCompletion,restoreCompletionMarkers,toolQualification,criteria:JSON.parse(JSON.stringify(fixed)),binding};
 }
-module.exports={ROLE_SEMANTIC_RULES,REVIEW_VERDICT,parseJsonContent,validateEvidenceBindings,validateRequiredRoleShape,evaluateRoleSemantics,attachSemanticShadow,getSemanticShadow,parseAndValidateRoleOutput,ROLE_PROGRESS_KINDS,createRoleProgressEvaluator};
+// An absent check is not a source defect. A negative static verdict
+// needs a concrete outcome comparison bound to the requirement and source.
+function observedCheckOutcome(record,status,declared){
+  const p=record.payload;
+  if(p?.kind!=="deterministic_sandbox_check"||p.status!==status||p.configured===false||p.executed===false||p.timed_out===true)return false;
+  if(declared&&p.executed!==true)return false;
+  // Both receipt spellings are in use; neither can contradict the observed outcome.
+  // Do not let a legacy code=0 hide a nonzero (or unavailable) actual exit_code.
+  for(const field of ["code","exit_code"]){
+    if(Object.hasOwn(p,field)&&(!Number.isInteger(p[field])||(status==="PASS"?p[field]!==0:p[field]===0)))return false;
+  }
+  if(Object.hasOwn(p,"code")&&Object.hasOwn(p,"exit_code")&&p.code!==p.exit_code)return false;
+  return true;
+}
+function reviewerSourceQuoteMatches(ref,quote,records,toolEvidenceIds,toolResults){
+  const has=value=>typeof value==="string"&&value.includes(quote);
+  if(records.some(r=>r.evidence_id===ref&&(
+    r.payload?.kind==="initial_source"&&has(r.payload.value?.content)||
+    r.payload?.kind==="isolated_candidate_change"&&(has(r.payload.value?.diff)||array(r.payload.value?.operations).some(op=>op?.type==="create"&&has(op.content)||op?.type==="replace"&&has(op.new))))))return true;
+  if(!toolEvidenceIds.includes(ref))return false;
+  for(const r of toolResults){
+    if(r?.evidence_id!==ref||!["source.read","source.search"].includes(r.tool))continue;
+    try{require("./read-only-tool-runtime.js").assertToolResultIntegrity(r);}catch{continue;}
+    if(r.tool==="source.read"&&has(r.data?.content))return true;
+    if(r.tool==="source.search"&&Array.isArray(r.data)&&r.data.some(hit=>has(hit?.excerpt)))return true;
+  }
+  return false;
+}
+function reviewerNegativeBasis(review,records=[],toolEvidenceIds=[],toolResults=[]){
+  const verdict=String(review?.verdict||"").trim().toUpperCase();
+  const scope=records.find(r=>r.payload?.kind==="file_change_scope");
+  const inventory=records.find(r=>r.payload?.kind==="test_inventory")?.payload?.value;
+  const required=["FAIL","REJECTED"].includes(verdict)&&typeof scope?.payload?.value?.task==="string"&&
+    (inventory?.verification_status!==undefined||inventory?.executed_check_count!==undefined)&&!records.some(r=>observedCheckOutcome(r,"FAIL",true));
+  if(!required)return {required:false,valid:true};
+  const task=scope.payload.value.task;
+  const normalize=v=>v.trim().replace(/\s+/g," ");
+  const valid=array(review.claims).some(c=>{
+    const b=c?.comparison;
+    if(c?.type!=="INFERENCE"||!plainObject(b)||!["condition","expected","observed","requirement_quote","source_quote","source_ref"].every(k=>nonBlankString(b[k])))return false;
+    if(!task.includes(b.requirement_quote)||normalize(b.expected)===normalize(b.observed))return false;
+    if(!array(c.evidence_refs).includes(scope.evidence_id)||!array(c.evidence_refs).includes(b.source_ref))return false;
+    return reviewerSourceQuoteMatches(b.source_ref,b.source_quote,records,toolEvidenceIds,toolResults);
+  });
+  return {required:true,valid};
+}
+const REVIEW_NEGATIVE_COMPARISON_POLICY="For an alleged source defect without an actual executed failing check, include an INFERENCE claim with comparison {condition,expected,observed,requirement_quote,source_quote,source_ref}. Quote the exact caller requirement and actual admitted source, and cite both IDs. Expected and observed are outcomes for the same concrete input or condition, not intermediate expressions. Independently recompute the outcome using language semantics and try to refute the proposed defect. Do not assert an exception or test result without support. If outcomes agree, retract that allegation; if tests are required and no concrete defect is established, use INSUFFICIENT_EVIDENCE. Keep any different supported defect. Do not fabricate or rewrite the user's contract.";
+// Citation coverage is an auditable property of a review, not an oracle
+// for semantic correctness or a grant of application/completion authority.
+function assessReviewerEvidenceCoverage(review,records=[],toolEvidenceIds=[],toolResults=[]){
+  const {evidenceIds}=require("./evidence-registry.js");
+  // Upstream graph tasks can contribute authenticated Tool receipts alongside
+  // registered Evidence. Validate each with its own existing integrity contract.
+  const inheritedTools=records.filter(r=>r?.schema==="debugai.tool-result/v1");
+  for(const result of inheritedTools)require("./read-only-tool-runtime.js").assertToolResultIntegrity(result);
+  records=records.filter(r=>r?.schema!=="debugai.tool-result/v1");
+  toolEvidenceIds=[...new Set([...toolEvidenceIds,...inheritedTools.map(r=>r.evidence_id)])];
+  toolResults=[...inheritedTools,...toolResults];
+  const admitted=[...new Set([...evidenceIds(records),...toolEvidenceIds])];
+  const allowed=new Set(admitted);
+  const raw=String(review?.verdict||"").trim().toUpperCase();
+  const verdict=["APPROVED","ACCEPTED"].includes(raw)?"PASS":raw==="REJECTED"?"FAIL":raw;
+  const checks=records.filter(r=>r.payload?.kind==="deterministic_sandbox_check");
+  const scope=records.filter(r=>["file_change_scope","isolated_candidate_change"].includes(r.payload?.kind));
+  const inventoryRecord=records.find(r=>r.payload?.kind==="test_inventory");
+  const inventory=inventoryRecord?.payload?.value;
+  const receiptDeclared=scope.some(r=>r.payload.kind==="file_change_scope"&&["TEST_REQUIRED","SOURCE_ONLY"].includes(r.payload.value?.review_mode))||inventory?.verification_status!==undefined||inventory?.executed_check_count!==undefined;
+  const failed=checks.filter(r=>observedCheckOutcome(r,"FAIL",receiptDeclared));
+  // Source-only scope is explicit runtime evidence, not a model-selected exemption.
+  const sourceOnly=scope.some(r=>r.payload?.kind==="file_change_scope"&&r.payload.value?.review_mode==="SOURCE_ONLY")&&inventory?.review_mode==="SOURCE_ONLY"&&inventory.verification_status==="NOT_REQUESTED"&&inventory.executed_check_count===0&&checks.length===0;
+  // Insufficiency still needs a factual basis: known source and the actual inventory.
+  // Keep complete=false for this verdict; citation repair cannot grant acceptance.
+  const insufficientBasis=verdict==="INSUFFICIENT_EVIDENCE"?records.filter(r=>["initial_source","test_inventory"].includes(r.payload?.kind)):[];
+  const required=[...new Set(evidenceIds([...scope,...(sourceOnly?[inventoryRecord]:verdict==="FAIL"&&failed.length?failed:checks),...insufficientBasis]))];
+  const cited=[...new Set(array(review?.claims).filter(c=>["FACT","INFERENCE","REJECTED"].includes(c?.type)&&typeof c.statement==="string"&&c.statement.trim()).flatMap(c=>[...array(c.evidence_refs),...array(c.counter_evidence_refs)]))];
+  const missing=required.filter(id=>!cited.includes(id));
+  const unknown=cited.filter(id=>!allowed.has(id));
+  // A declared verification receipt must agree with its actual check records.
+  // Legacy evidence without a declared test receipt retains its old semantics.
+  const noValidChecks=!sourceOnly&&receiptDeclared&&(inventory?.verification_status!=="FINAL_VALID"||!Number.isInteger(inventory?.executed_check_count)||inventory.executed_check_count<1||checks.length!==inventory.executed_check_count||checks.some(r=>!observedCheckOutcome(r,"PASS",true)));
+  const consistent=verdict!=="PASS"||(!noValidChecks&&failed.length===0);
+  const negative=reviewerNegativeBasis(review,records,toolEvidenceIds,toolResults);
+  return {verdict,negative_basis_required:negative.required,negative_basis_consistency:negative.valid,required_evidence_ids:required,cited_evidence_ids:cited,missing_evidence_ids:missing,unknown_evidence_ids:unknown,deterministic_consistency:consistent,complete:["PASS","FAIL"].includes(verdict)&&scope.length>0&&missing.length===0&&unknown.length===0&&consistent&&negative.valid};
+}
+
+
+// User-facing review observations are owned by actual runtime receipts, not
+// generated prose. Preserve all raw claims for audit, and keep mixed source/
+// contract assessments separate from receipt-only factual narration.
+function reviewerReceiptReport(review,records=[]){
+  const {assertEvidenceRecord}=require("./evidence-registry.js");
+  for(const record of records)assertEvidenceRecord(record);
+  const checks=records.filter(r=>r.payload?.kind==="deterministic_sandbox_check");
+  const inventory=records.find(r=>r.payload?.kind==="test_inventory");
+  if(!inventory||!Array.isArray(inventory.payload.value?.checks))return null;
+  const receiptIds=new Set([...checks.map(r=>r.evidence_id),inventory.evidence_id]);
+  const scopeIds=new Set(records.filter(r=>r.payload?.kind==="file_change_scope").map(r=>r.evidence_id));
+  const assessment=[],receiptNarration=[];
+  for(const claim of array(review?.claims)){
+    const refs=[...array(claim.evidence_refs),...array(claim.counter_evidence_refs)];
+    const onlyReceipt=claim.type==="FACT"&&!claim.comparison&&refs.some(id=>receiptIds.has(id))&&refs.every(id=>receiptIds.has(id)||scopeIds.has(id));
+    (onlyReceipt?receiptNarration:assessment).push(claim);
+  }
+  const inv=inventory.payload.value;
+  return {schema:"debugai.reviewer-receipt-report/v1",authority:"REGISTERED_RUNTIME_RECEIPTS",
+    model_verdict:review?.verdict??null,model_decision:review?.decision??null,
+    observations:checks.map(r=>({evidence_id:r.evidence_id,check_type:r.payload.check_type??null,name:r.payload.name??null,command:r.payload.command??null,configured:r.payload.configured===true,executed:r.payload.executed===true,status:r.payload.status??null,exit_code:r.payload.exit_code??r.payload.code??null,timed_out:r.payload.timed_out===true})),
+    inventory:{evidence_id:inventory.evidence_id,verification_status:inv.verification_status??null,executed_check_count:inv.executed_check_count??null,checks:inv.checks.map(c=>({name:c.name,configured:c.configured===true,command:c.command??null}))},
+    model_assessment:{authority:"MODEL_ASSESSMENT_NOT_RUNTIME_OBSERVATION",claims:assessment},
+    model_receipt_narration:{authority:"UNVERIFIED_MODEL_NARRATION_NOT_RUNTIME_FACT",claims:receiptNarration}};
+}
+
+module.exports={reviewerReceiptReport,reviewerNegativeBasis,REVIEW_NEGATIVE_COMPARISON_POLICY,assessReviewerEvidenceCoverage,ROLE_SEMANTIC_RULES,REVIEW_VERDICT,parseJsonContent,validateEvidenceBindings,validateRequiredRoleShape,evaluateRoleSemantics,attachSemanticShadow,getSemanticShadow,parseAndValidateRoleOutput,ROLE_PROGRESS_KINDS,createRoleProgressEvaluator};

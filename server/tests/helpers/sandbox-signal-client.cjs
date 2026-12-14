@@ -29,9 +29,12 @@ async function requestSupervisedSigkill(child, { timeoutMs = 5000, requestDir = 
     target_pid: child.pid,
     signal: "SIGKILL",
   };
-  fs.writeFileSync(req, `${JSON.stringify(payload)}\n`, { mode: 0o600, flag: "wx" });
-  const deadline = Date.now() + timeoutMs;
+  const temporary = `${req}.tmp`;
   try {
+    // The supervisor must never see an empty or partially written request.
+    fs.writeFileSync(temporary, `${JSON.stringify(payload)}\n`, { mode: 0o600, flag: "wx" });
+    fs.renameSync(temporary, req);
+    const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       if (fs.existsSync(res)) {
         const response = JSON.parse(fs.readFileSync(res, "utf8"));
@@ -45,6 +48,7 @@ async function requestSupervisedSigkill(child, { timeoutMs = 5000, requestDir = 
     }
     throw new Error("SANDBOX_SIGNAL_RESPONSE_TIMEOUT");
   } finally {
+    fs.rmSync(temporary, { force: true });
     fs.rmSync(req, { force: true });
     fs.rmSync(res, { force: true });
   }

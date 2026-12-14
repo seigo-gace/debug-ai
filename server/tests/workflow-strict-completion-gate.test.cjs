@@ -115,3 +115,58 @@ test('local fallback cannot bypass missing analysis evidence or revision binding
   const result=await workflow.approveAndVerify({runId:'run_1',candidateId:'cand_1',candidateHash:'hash_1',decision:'approve',repo:'/repo'});
   assert.equal(result.state,'BLOCKED_COMPLETION_GATE');assert.equal(result.completion_gate.checks.no_blocking_evidence_gap,false);assert.equal(result.completion_gate.checks.current_revision_bound,false);
 });
+
+test("independent chat final proof survives a failed terminal state write without repeating apply or review",async t=>{
+  const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),crypto=require("node:crypto");
+  const {RunAuthority}=require("../run-authority.js");
+  const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js");
+  const {DurableFileIO}=require("../../orchestrator/durable-file-io.js");
+  const {makeDurableWorkflowStage}=require("../control/durable-workflow-stage.js");
+  const {makeDurableAnalysisInput}=require("../control/durable-workflow-input.js");
+  const {contentHash}=require("../../orchestrator/durable-contracts.js");
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"dq-final-proof-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+  fs.mkdirSync(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+  const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});
+  t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+  const authority=new RunAuthority({runtimeRoot,durableIo:new DurableFileIO({writerLock:lock})});
+  const run=authority.start({rawRequest:"repair",repo,projectId:"fixture"}),runId=run.run_id;
+  const origin={chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()};
+  const input=makeDurableAnalysisInput({runId,rawRequest:"repair",chatOrigin:origin});
+  await authority.initializeDurable(run,{initialAnalysisInput:input});
+  for(const state of ["PARSED","CONTEXT_READY","VERIFYING","FAILED","RESOLVING","PATCH_READY","WAITING_APPROVAL"])authority.transition(run,state);
+  const candidateId="cand_1",candidateHash="a".repeat(64),key=contentHash({candidateId,candidateHash}).slice(0,32);
+  for(const [name,payload] of [
+    ["chat_patch_intent",{repository_revision:"git_before"}],
+    ["chat_patch_result",{status:"WAITING_APPROVAL",candidate_id:candidateId,candidate_hash:candidateHash,verification_status:"FINAL_VALID"}],
+    ["chat_approval_"+key,{candidate_id:candidateId,candidate_hash:candidateHash,origin,repository_revision:"git_before"}]
+  ]){
+    const made=makeDurableWorkflowStage({runId,key:name,payload});
+    await authority.commitDurable({runId,manifestPatch:{workflow_input_refs:{[name]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});
+  }
+  let applies=0,reviews=0,external=0;
+  const patchService={apply(){applies++;const out=patchFixture(repo).apply();out.candidate.candidate_hash=candidateHash;out.applied.receipt.candidate_hash=candidateHash;return out;}};
+  const runtimeEvidence={write(){},list(_id,{types}={}){return types?.includes("analysis")?[{type:"analysis",payload:{evidence_gap:false}}]:[];}};
+  const aiCore={call:async role=>{reviews++;return aiFixture("PASS").call(role);}};
+  const options={authority,patchService,runtimeEvidence,aiCore,externalReview:{final:async()=>{external++;return{provider:"fixture",json:{verdict:"PASS"}};}},repositorySnapshot:()=>"git_after"};
+  const transition=authority.transition.bind(authority);
+  authority.transition=(value,next)=>{if(next==="COMPLETE")throw new Error("TERMINAL_PERSISTENCE_REFUSED");return transition(value,next);};
+  const workflow=createWorkflow(options);
+  await assert.rejects(()=>workflow.approveAndVerify({runId,candidateId,candidateHash,decision:"approve",repo}),/TERMINAL_PERSISTENCE_REFUSED/);
+  assert.equal(authority.load(runId).state,"RETESTING");
+  const pending=authority.loadDurable(runId);
+  assert.ok(pending.manifest.workflow_input_refs.approved_verification);
+  assert.ok(pending.manifest.workflow_input_refs.approved_review_result);
+  assert.equal(applies,1);assert.equal(reviews,1);assert.equal(external,1);
+  authority.transition=transition;
+  // Recreate workflow to discard all in-process state; recovery must use the
+  // saved final proof and exact chat approval, not repeat external effects.
+  const restarted=createWorkflow(options);
+  const settled=await restarted.approveChatPatch({runId,chatOrigin:origin,candidateId,candidateHash});
+  assert.equal(settled.mission_complete,true);
+  assert.equal(authority.load(runId).state,"COMPLETE");
+  assert.equal(authority.loadDurable(runId).state.job_status,"DONE");
+  assert.equal(applies,1);assert.equal(reviews,1);assert.equal(external,1);
+  const duplicate=await restarted.approveChatPatch({runId,chatOrigin:origin,candidateId,candidateHash});
+  assert.deepEqual(duplicate,settled);
+  assert.equal(applies,1);assert.equal(reviews,1);assert.equal(external,1);
+});

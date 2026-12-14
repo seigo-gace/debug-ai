@@ -64,3 +64,94 @@ test("post-apply Local Reviewer reads registered Evidence and records its Run in
   assert.ok(events.some(x=>x.type==="tool_invocation"&&x.payload.tool==="evidence.read"&&x.payload.phase==="SUCCEEDED"));
   assert.doesNotMatch(JSON.stringify(events),/ORIGINAL_SOURCE/);
 });
+
+
+test("failed preapproval candidate cannot spend external review or create a replacement from an ID-only re-diagnosis",async t=>{
+  const f=fixture();t.after(f.cleanup);
+  const called=[],events=[];let reviewCalls=0,createCalls=0;
+  const aiCore={call:async role=>{
+    called.push(role);
+    if(role==="patch_engineer")return{content:JSON.stringify({operations:[{type:"replace",path:"a.js",old:"ORIGINAL_SOURCE",new:"REPAIRED_SOURCE"}],summary:"candidate from verified requirement"})};
+    if(role==="diagnoser")return{content:JSON.stringify({diagnosis_status:"HYPOTHESES_RETAINED",hypotheses:[{id:"HYP1",status:"HYPOTHESIS",evidence_refs:[],counter_evidence_refs:[],falsification_condition:"Reproduce the same failing assertion"}],confirmed_root_cause:null,unsupported_claims:[]})};
+    throw new Error("UNEXPECTED_ROLE:"+role);
+  }};
+  const runtimeEvidence={write:(_runId,type,payload)=>{events.push({type,payload});return{id:type};},list:()=>[]};
+  const {preparePatchCandidate}=require("../../orchestrator/patch-core.js");
+  const patchService={create:({repo,selectedPaths,task,result,stage,patchPacket})=>{
+    createCalls++;
+    return preparePatchCandidate({repo,selectedPaths,task,result,stage,requestHash:"a".repeat(64),requirementBinding:patchPacket});
+  }};
+  const sandboxVerification={collectCandidate:async()=>({status:"FINAL_INVALID",checks:[{name:"fixture:test",kind:"deterministic_sandbox_check",configured:true,executed:true,status:"FAIL",code:1,stderr:"wrong return value",stdout:""}]})};
+  const workflow=createWorkflow({aiCore,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace}),patchService,runtimeEvidence,sandboxVerification,
+    externalReview:{hypothesis:async()=>{reviewCalls++;return{json:{verdict:"PASS"}};}}});
+  const analysis={external_hypothesis_review:{json:{verdict:"PASS"}},diagnosis:{hypothesis:"incorrect return branch"},deterministic_verification:{status:"FINAL_INVALID",checks:[]},evidence_registry:{evidence_ids:[],tool_evidence_ids:[]}};
+  await assert.rejects(workflow.patchCandidate({runId:"run_preapproval",analysis,repo:f.repo,selectedPaths:["a.js"],context:{},task:"repair incorrect return branch"}),
+    /HYPOTHESIS_REVIEW_STATEMENT_MISSING/);
+  assert.deepEqual(called,["patch_engineer","diagnoser"]);
+  assert.equal(createCalls,1,"no second candidate from invalid diagnosis");
+  assert.equal(reviewCalls,0,"unknown hypothesis must not become a paid/simulated PASS");
+  assert.ok(events.some(e=>e.type==="preapproval_refix_attempt"));
+  assert.equal(events.some(e=>e.type==="preapproval_refix_review"),false);
+});
+
+test("graph reviewer reuses exact final candidate receipts and excludes historical failed attempts",()=>{
+ const {graphCandidateReviewEvidence}=require("../workflow.js");
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const {assessReviewerEvidenceCoverage,reviewerReceiptReport}=require("../control/role-output-validator.js");
+ const check={kind:"deterministic_sandbox_check",name:"sandbox:test",check_type:"UNIT",command:"npm run test",status:"PASS",configured:true,executed:true,code:0,exit_code:0,timed_out:false,patch_candidate_id:"final",patch_candidate_hash:"final-hash"};
+ const records=registerEvidenceList("LOCAL_RUNTIME",[
+  {kind:"isolated_candidate_change",value:{candidate_id:"old",candidate_hash:"old-hash"}},
+  {...check,status:"FAIL",code:1,exit_code:1,patch_candidate_id:"old",patch_candidate_hash:"old-hash"},
+  {kind:"isolated_candidate_change",value:{candidate_id:"final",candidate_hash:"final-hash"}},
+  check
+ ]);
+ const input={request:"Return first success; at most retries additional attempts.",paths:["src/core.cjs"],receipt:{candidate_id:"final",candidate_hash:"final-hash",files:["src/core.cjs"],verification:{status:"FINAL_VALID",checks:[check]}},records,inventory:{checks:[{name:"test",configured:true,command:"npm run test"}]}};
+ const out=graphCandidateReviewEvidence(input);
+ assert.equal(out.requirement_input.raw_request,input.request);
+ assert.equal(out.check_references.length,1);
+ assert.equal(out.check_references[0].exit_code,0);
+ assert.equal(out.records.filter(r=>r.payload.kind==="isolated_candidate_change").length,1);
+ assert.ok(!out.records.some(r=>r.payload.status==="FAIL"));
+ const review={verdict:"PASS",decision:"DONE",claims:[{type:"FACT",statement:"Recorded test succeeded.",evidence_refs:[out.check_references[0].evidence_id]}]};
+ assert.equal(assessReviewerEvidenceCoverage(review,out.records).complete,false);
+ const accepted={...review,claims:[{type:"INFERENCE",statement:"Compare actual change and original requirement.",evidence_refs:out.records.map(r=>r.evidence_id)}]};
+ assert.equal(assessReviewerEvidenceCoverage(accepted,out.records).complete,true);
+ assert.equal(reviewerReceiptReport(accepted,out.records).observations[0].check_type,"UNIT");
+ assert.throws(()=>graphCandidateReviewEvidence({...input,receipt:{...input.receipt,candidate_hash:"different"}}),/GRAPH_REVIEW_EVIDENCE_BINDING_MISMATCH/);
+});
+
+test("review coverage admits verified upstream Tool evidence without misclassifying it as EVI",async t=>{
+ const f=fixture();t.after(f.cleanup);
+ const {createReadOnlyToolRuntime}=require("../control/read-only-tool-runtime.js");
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const {assessReviewerEvidenceCoverage}=require("../control/role-output-validator.js");
+ const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+ // Use the real tool receipt constructor with a runtime-produced source record,
+ // retaining its exact schema and hash instead of supplying a fabricated ID.
+ const tool=await runtime.execute({role:"code_scout",selectedSkillIds:["source-call-path-trace"],tool:"source.read",arguments:{path:"a.js"}});
+ assert.equal(tool.status,"OK");
+ const scope=registerEvidenceList("LOCAL_RUNTIME",[{kind:"file_change_scope",value:{task:"inspect original module"}}])[0];
+ const claims=[{type:"INFERENCE",statement:"Original source inspected",evidence_refs:[scope.evidence_id,tool.evidence_id]}];
+ const coverage=assessReviewerEvidenceCoverage({verdict:"PASS",claims},[scope,tool]);
+ assert.equal(coverage.complete,true);assert.deepEqual(coverage.unknown_evidence_ids,[]);
+ assert.throws(()=>assessReviewerEvidenceCoverage({verdict:"PASS",claims},[scope,{...tool,evidence_id:"TRE_"+"0".repeat(24)}]),/TOOL_RESULT_EVIDENCE_ID_MISMATCH/);
+});
+test("green candidate rejection requires an exact requirement and current source comparison",async t=>{
+ const f=fixture();t.after(f.cleanup);
+ const {graphCandidateReviewEvidence}=require("../workflow.js");
+ const {registerEvidenceList}=require("../control/evidence-registry.js");
+ const {assessReviewerEvidenceCoverage}=require("../control/role-output-validator.js");
+ const {createReadOnlyToolRuntime}=require("../control/read-only-tool-runtime.js");
+ const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})});
+ const source=await runtime.execute({role:"code_scout",selectedSkillIds:["source-call-path-trace"],tool:"source.read",arguments:{path:"a.js"}});
+ assert.equal(source.status,"OK");
+ const check={kind:"deterministic_sandbox_check",name:"test",check_type:"UNIT",command:"npm test",status:"PASS",configured:true,executed:true,exit_code:0,timed_out:false,patch_candidate_id:"p",patch_candidate_hash:"h"};
+ const records=registerEvidenceList("LOCAL_RUNTIME",[{kind:"isolated_candidate_change",value:{candidate_id:"p",candidate_hash:"h",operations:[{type:"create",path:"b.js",content:"module.exports=42;"}]}},check]);
+ const g=graphCandidateReviewEvidence({request:"Export 43",paths:["b.js"],receipt:{candidate_id:"p",candidate_hash:"h",files:["b.js"],verification:{status:"FINAL_VALID",checks:[check]}},records,inventory:{checks:[{name:"test",configured:true,command:"npm test"}]}});
+ const change=g.records.find(r=>r.payload.kind==="isolated_candidate_change");
+ const make=(quote,ref=change.evidence_id)=>({verdict:"FAIL",decision:"BLOCKED",claims:[{type:"INFERENCE",statement:"The exact source differs from the required contract.",evidence_refs:[...new Set([...g.records.map(r=>r.evidence_id),ref])],comparison:{condition:"export",expected:"43",observed:"42",requirement_quote:"Export 43",source_quote:quote,source_ref:ref}}]});
+ assert.equal(assessReviewerEvidenceCoverage(make("module.exports=42;"),g.records).complete,true);
+ assert.equal(assessReviewerEvidenceCoverage(make("module.exports=99;"),g.records).complete,false);
+ assert.equal(assessReviewerEvidenceCoverage(make("ORIGINAL_SOURCE",source.evidence_id),g.records,[source.evidence_id],[source]).complete,true);
+ assert.equal(assessReviewerEvidenceCoverage(make("ORIGINAL_SOURCE",source.evidence_id),g.records,[source.evidence_id],[]).complete,false);
+});

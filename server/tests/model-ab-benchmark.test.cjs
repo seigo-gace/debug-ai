@@ -134,3 +134,129 @@ test("model-specific A/B qualification refuses coerced fractional or absent scor
   }
   assert.deepEqual(validateScored("diagnoser","holdout","candidate",{score:0,max_score:7}),{score:0,max_score:7});
 });
+
+test("real model A/B caller uses the four production Gate origins for all six roles",async()=>{
+  const seen=[],gate={
+    coder:"http://127.0.0.1:18184",
+    qwen3:"http://127.0.0.1:18182",
+    granite:"http://127.0.0.1:18181",
+    ministral:"http://127.0.0.1:18183"
+  },ports={code_scout:18184,causal_scout:18182,researcher:18181,diagnoser:18182,patch_engineer:18184,local_reviewer:18183};
+  const caller=makeAiCoreCaller({
+    dispatchMode:"model_gates",modelGateBaseUrls:gate,
+    baseUrl:"http://127.0.0.1:18080",apiKey:"fake_key",runtimeContextTokens:8192,
+    dispatcher:{},fetchImpl:async(url,options)=>{
+      seen.push({url,options,body:JSON.parse(options.body)});
+      return new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:"{}"}}],usage:{prompt_tokens:2,completion_tokens:3,total_tokens:5}}),{status:200});
+    }
+  });
+  assert.equal(caller.dispatch_mode,"model_gates");
+  for(const role of Object.keys(ports)){
+    const config=qualifyConfigForRuntime(role,baselineConfig(role),8192).config;
+    await caller({role,config,system:"system",user:"case"});
+  }
+  assert.deepEqual(seen.map(x=>x.url),Object.values(ports).map(p=>"http://127.0.0.1:"+p+"/v1/chat/completions"));
+  for(const x of seen){
+    assert.equal(x.options.redirect,"error");
+    assert.equal(x.options.headers.authorization,"Bearer fake_key");
+    assert.ok(x.body.model.includes("//models/"));
+    assert.ok(!x.url.includes("18080"));
+  }
+  assert.deepEqual(seen.map(x=>x.body.chat_template_kwargs?.enable_thinking??null),[null,false,false,true,null,null]);
+});
+
+test("model_gates benchmark denies missing and forged origins without legacy fallback",()=>{
+  const base={dispatchMode:"model_gates",baseUrl:"http://127.0.0.1:18080",apiKey:"test",runtimeContextTokens:8192,dispatcher:{},fetchImpl:async()=>{throw Error("MUST_NOT_DISPATCH");}};
+  assert.throws(()=>makeAiCoreCaller({...base,modelGateBaseUrls:null}),error=>error?.code==="AI_CORE_GATE_CONFIG_INVALID");
+  assert.throws(()=>makeAiCoreCaller({...base,modelGateBaseUrls:{coder:"http://127.0.0.1:18184"}}),error=>error?.code==="AI_CORE_GATE_CONFIG_INVALID");
+  assert.throws(()=>makeAiCoreCaller({...base,modelGateBaseUrls:{coder:"http://example.invalid:18184",qwen3:"http://127.0.0.1:18182",granite:"http://127.0.0.1:18181",ministral:"http://127.0.0.1:18183"}}),error=>error?.code==="AI_CORE_GATE_CONFIG_INVALID");
+  assert.throws(()=>makeAiCoreCaller({...base,dispatchMode:"unverified"}),/MODEL_AB_DISPATCH_MODE_INVALID/);
+});
+
+test("model Gate benchmark HTTP errors redact private upstream response body",async()=>{
+  const caller=makeAiCoreCaller({
+    dispatchMode:"model_gates",modelGateBaseUrls:{
+      coder:"http://127.0.0.1:18184",qwen3:"http://127.0.0.1:18182",
+      granite:"http://127.0.0.1:18181",ministral:"http://127.0.0.1:18183"
+    },baseUrl:"http://127.0.0.1:18080",apiKey:"fake",dispatcher:{},
+    runtimeContextTokens:8192,
+    fetchImpl:async()=>new Response("SENSITIVE_BACKEND_PRIVATE_DIAGNOSTIC",{status:503})
+  });
+  await assert.rejects(()=>caller({role:"researcher",config:baselineConfig("researcher"),system:"system",user:"case"}),error=>{
+    assert.equal(error.code,"AI_CORE_HTTP");
+    assert.equal(error.message,"AI_CORE_HTTP_503");
+    assert.ok(!JSON.stringify(error).includes("SENSITIVE_BACKEND_PRIVATE_DIAGNOSTIC"));
+    return true;
+  });
+});
+
+// All six standalone Skill ON/OFF clients must measure the actual model route.
+const skillClients={
+  code_scout:require("../control/code-scout-skill-effect-benchmark.js").defaultClient,
+  causal_scout:require("../control/causal-scout-skill-effect-benchmark.js").defaultClient,
+  researcher:require("../control/researcher-skill-effect-benchmark.js").defaultClient,
+  diagnoser:require("../control/diagnoser-skill-effect-benchmark.js").defaultClient,
+  patch_engineer:require("../control/patch-engineer-skill-effect-benchmark.js").defaultClient,
+  local_reviewer:require("../control/skill-effect-benchmark.js").defaultClient
+};
+const skillGateUrls={coder:"http://127.0.0.1:18184",qwen3:"http://127.0.0.1:18182",granite:"http://127.0.0.1:18181",ministral:"http://127.0.0.1:18183"};
+for(const [role,makeClient] of Object.entries(skillClients)){
+  test("Skill benchmark Gate mapping and legacy compatibility: "+role,async()=>{
+    const calls=[],opts={apiKey:"fixture",runtimeContextTokens:8192,fetchImpl:async(url,options)=>{
+      calls.push({url:String(url),options,body:JSON.parse(options.body)});
+      return new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:"{}"}}]}),{status:200});
+    }};
+    const gate=makeClient({...opts,dispatchMode:"model_gates",modelGateBaseUrls:skillGateUrls});
+    await gate({system:"fixture system",user:"fixture user"});
+    const model=ROLES[role].backend_model.split("/")[0];
+    assert.equal(calls[0].url,skillGateUrls[model]+"/v1/chat/completions");
+    assert.equal(calls[0].body.model,ROLES[role].backend_model);
+    assert.equal(calls[0].body.chat_template_kwargs.enable_thinking,ROLES[role].thinking);
+    assert.equal(calls[0].options.redirect,"error");
+    assert.equal(gate.dispatch_mode,"model_gates");
+    const legacy=makeClient({...opts,dispatchMode:"legacy",baseUrl:"http://127.0.0.1:18080"});
+    await legacy({system:"fixture system",user:"fixture user"});
+    assert.equal(calls[1].url,"http://127.0.0.1:18080/v1/chat/completions");
+    assert.deepEqual(calls[0].body,calls[1].body);
+  });
+  test("Skill benchmark rejects invalid Gate without fallback and redacts errors: "+role,async()=>{
+    let calls=0;
+    const opts={dispatchMode:"model_gates",baseUrl:"http://127.0.0.1:18080",apiKey:"fixture",runtimeContextTokens:8192,fetchImpl:async()=>{calls++;return new Response("PRIVATE_BACKEND_MARKER",{status:503});}};
+    assert.throws(()=>makeClient({...opts,modelGateBaseUrls:{coder:skillGateUrls.coder}}),e=>e.code==="AI_CORE_GATE_CONFIG_INVALID");
+    assert.throws(()=>makeClient({...opts,modelGateBaseUrls:{...skillGateUrls,granite:"https://example.invalid"}}),e=>e.code==="AI_CORE_GATE_CONFIG_INVALID");
+    assert.throws(()=>makeClient({...opts,dispatchMode:"invalid"}),/SKILL_BENCHMARK_DISPATCH_MODE_INVALID/);
+    assert.equal(calls,0);
+    const caller=makeClient({...opts,modelGateBaseUrls:skillGateUrls});
+    await assert.rejects(caller({system:"fixture",user:"fixture"}),e=>e.code==="AI_CORE_HTTP"&&e.status===503&&!e.message.includes("PRIVATE_BACKEND_MARKER"));
+    assert.equal(calls,1);
+  });
+}
+
+test("Qwen thinking AB reuses scored cases and existing local command Gate",async()=>{
+  const sent=[];const {QWEN_MODEL}=require("../adapters/command-model-gate.js");
+  const adapter={callCommandModel:async(model,o)=>{sent.push({model,...o});const c=require("../control/model-ab-benchmark.js").benchmarkCases("local_reviewer").find(x=>x.id===JSON.parse(o.user).benchmark_case);return{model_id:QWEN_MODEL,content:JSON.stringify(perfectLocal(c)),telemetry:{prompt_tokens:10,completion_tokens:5,total_tokens:15}};}};
+  const result=await runModelAbBenchmark({role:"local_reviewer",axis:"thinking",candidate:true,qwenAdapter:adapter,qwenMaxTokens:2048});
+  assert.equal(result.baseline.model,QWEN_MODEL);assert.equal(result.baseline.thinking,false);assert.equal(result.candidate.thinking,true);assert.equal(result.promotion_authorized,false);assert.equal(result.quality.baseline,result.quality.max);
+  assert.ok(sent.every(x=>x.model==="qwen35"&&x.dataClass==="LOCAL_ONLY"&&x.maxTokens===2048));
+  for(let i=0;i<sent.length;i+=2){assert.equal(sent[i].system,sent[i+1].system);assert.equal(sent[i].user,sent[i+1].user);assert.notEqual(sent[i].thinkingOverride,sent[i+1].thinkingOverride);}
+  await assert.rejects(()=>runModelAbBenchmark({role:"local_reviewer",axis:"thinking",candidate:true,qwenAdapter:adapter}),/QWEN_THINKING_BENCHMARK_OPTIONS_INVALID/);
+});
+
+
+test("Qwen Thinking counts incomplete final answers as failures and continues every paired case",async()=>{
+ const {QWEN_MODEL}=require("../adapters/command-model-gate.js");const seen=[];
+ const cases=require("../control/model-ab-benchmark.js").benchmarkCases("local_reviewer");
+ const adapter={callCommandModel:async(model,o)=>{const id=JSON.parse(o.user).benchmark_case;seen.push([id,o.thinkingOverride]);if(id===cases[0].id&&o.thinkingOverride){throw Object.assign(Error("COMMAND_GATE_INCOMPLETE_RESPONSE"),{code:"COMMAND_GATE_INCOMPLETE_RESPONSE",meta:{completion_kind:"OUTPUT_LIMIT",telemetry:{prompt_tokens:10,completion_tokens:100,total_tokens:110}}});}return{model_id:QWEN_MODEL,content:JSON.stringify(perfectLocal(cases.find(c=>c.id===id))),telemetry:{prompt_tokens:10,completion_tokens:5,total_tokens:15}};}};
+ const result=await runModelAbBenchmark({role:"local_reviewer",axis:"thinking",candidate:true,qwenAdapter:adapter,qwenMaxTokens:2048});
+ assert.equal(seen.length,cases.length*2);assert.equal(result.cases[0].candidate.completion,"INCOMPLETE");assert.equal(result.cases[0].candidate.completion_kind,"OUTPUT_LIMIT");assert.equal(result.cases[0].candidate.score,0);assert.equal(result.completion.candidate.incomplete,1);assert.equal(result.completion.baseline.incomplete,0);assert.equal(result.quality.assessment,"QUALITY_REGRESSION");assert.equal(result.promotion_authorized,false);
+ const failed={callCommandModel:async()=>{throw Object.assign(Error("COMMAND_GATE_TRANSPORT_FAILED"),{code:"COMMAND_GATE_TRANSPORT_FAILED"});}};
+ await assert.rejects(()=>runModelAbBenchmark({role:"local_reviewer",axis:"thinking",candidate:true,qwenAdapter:failed,qwenMaxTokens:2048}),/COMMAND_GATE_TRANSPORT_FAILED/);
+});
+
+
+test("Qwen thinking AB scores malformed final JSON zero and still completes all pairs",async()=>{
+ const {QWEN_MODEL}=require("../adapters/command-model-gate.js"),cases=require("../control/model-ab-benchmark.js").benchmarkCases("local_reviewer"),seen=[];
+ const adapter={callCommandModel:async(model,o)=>{const id=JSON.parse(o.user).benchmark_case;seen.push([id,o.thinkingOverride]);return{model_id:QWEN_MODEL,content:id===cases[0].id&&o.thinkingOverride?"{invalid":JSON.stringify(perfectLocal(cases.find(c=>c.id===id))),telemetry:{prompt_tokens:10,completion_tokens:5,total_tokens:15}};}};
+ const result=await runModelAbBenchmark({role:"local_reviewer",axis:"thinking",candidate:true,qwenAdapter:adapter,qwenMaxTokens:2048});
+ assert.equal(seen.length,cases.length*2);assert.equal(result.cases[0].candidate.completion_kind,"INVALID_JSON");assert.equal(result.cases[0].candidate.score,0);assert.equal(result.completion.candidate.incomplete,1);assert.equal(result.quality.assessment,"QUALITY_REGRESSION");assert.equal(result.promotion_authorized,false);
+});

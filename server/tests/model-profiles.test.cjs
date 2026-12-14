@@ -1,7 +1,7 @@
 "use strict";
 const test=require("node:test");
 const assert=require("node:assert/strict");
-const {PROFILE_VERSION,RUNTIME_MIN_INPUT_RESERVE_TOKENS,OUTPUT_HEADROOM_TOKENS,MODEL_PROFILES,ROLE_PROFILE,getModelProfileForRole,getModelOutputHardCeilingForRole,assertModelProfiles}=require("../control/model-profiles.js");
+const {PROFILE_VERSION,RUNTIME_MIN_INPUT_RESERVE_TOKENS,OUTPUT_HEADROOM_TOKENS,MODEL_PROFILES,PERSONAL_MODEL_PROFILES,ROLE_PROFILE,getModelProfileForRole,getPersonalModelProfile,resolveBoundedReasoningBudgets,getModelOutputHardCeilingForRole,assertModelProfiles}=require("../control/model-profiles.js");
 
 test("model profiles preserve six-role backend authority and separate context from output request ceilings",()=>{
   assert.equal(PROFILE_VERSION,"debugai.model-profile/v4");assert.equal(RUNTIME_MIN_INPUT_RESERVE_TOKENS,1000);assert.equal(OUTPUT_HEADROOM_TOKENS,RUNTIME_MIN_INPUT_RESERVE_TOKENS);assert.equal(assertModelProfiles(),true);assert.equal(Object.keys(ROLE_PROFILE).length,6);assert.equal(getModelProfileForRole("code_scout").id,"coder");assert.equal(getModelProfileForRole("diagnoser").id,"qwen3");assert.equal(getModelProfileForRole("local_reviewer").id,"ministral");
@@ -17,4 +17,12 @@ test("model profiles record measured server speed without prematurely changing s
 
 test("qwen3 keeps causal scout non-thinking and diagnoser thinking as separate unqualified role modes",()=>{
   assert.equal(MODEL_PROFILES.qwen3.current_role_modes.causal_scout.thinking,false);assert.equal(MODEL_PROFILES.qwen3.current_role_modes.diagnoser.thinking,true);assert.equal(MODEL_PROFILES.qwen3.current_role_modes.causal_scout.effective_thinking,null);assert.equal(MODEL_PROFILES.qwen3.current_role_modes.causal_scout.effective_thinking_confirmed,false);assert.equal(MODEL_PROFILES.qwen3.current_role_modes.diagnoser.effective_thinking,null);assert.equal(MODEL_PROFILES.qwen3.current_role_modes.diagnoser.effective_thinking_confirmed,false);assert.equal(MODEL_PROFILES.qwen3.current_role_modes.diagnoser.qualification,"PENDING_ROLE_BENCHMARK");
+});
+
+test("dasd4b personal profile records always-on bounded reasoning budgets within 8192 context",()=>{
+  assert.equal(PERSONAL_MODEL_PROFILES.dasd4b.context.native_context_tokens,8192);
+  assert.equal(PERSONAL_MODEL_PROFILES.dasd4b.bounded_reasoning.reasoning_budget_tokens,1200);
+  assert.equal(PERSONAL_MODEL_PROFILES.dasd4b.bounded_reasoning.answer_budget_tokens,768);
+  assert.equal(getPersonalModelProfile("dasd4b").id,"dasd4b");
+  assert.deepEqual(resolveBoundedReasoningBudgets("dasd4b"),{reasoning_budget_tokens:1200,answer_budget_tokens:768,path:null});
 });

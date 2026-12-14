@@ -70,3 +70,47 @@ test("symbol.lookup rejects unsupported language, invalid mode, and protected pa
     await assert.rejects(()=>runtime.execute({role:"code_scout",selectedSkillIds:["source-call-path-trace"],tool:"symbol.lookup",arguments:{path:".env",symbol:"SECRET"}}),/READ_PROTECTED_PATH/);
   }finally{f.cleanup();}
 });
+
+test("LSP LocationLink retains the actual target symbol range",()=>{
+ const {normalizeLocations}=require("../adapters/typescript-lsp.js"),{pathToFileURL}=require("node:url");
+ const range={start:{line:3,character:4},end:{line:3,character:8}};
+ const broad={start:{line:0,character:0},end:{line:6,character:0}};
+ const uri=pathToFileURL(path.join(os.tmpdir(),"target.ts")).href;
+ const result=normalizeLocations([{targetUri:uri,targetRange:broad,targetSelectionRange:range},{targetUri:uri,targetRange:broad},{uri,range}]);
+ assert.deepEqual(result.map(x=>x.range),[range,broad,range]);
+});
+test("LSP cleanup settles an unresponsive owned subprocess without indefinite wait",async()=>{
+ const {TypeScript7LspClient}=require("../adapters/typescript-lsp.js"),{EventEmitter}=require("node:events");
+ const client=new TypeScript7LspClient(),child=new EventEmitter();
+ child.exitCode=null;child.signalCode=null;child.stdin={end(){}};let killed=0;
+ child.kill=()=>{killed++;return true;};client.proc=child;client.request=async()=>{};client.notify=()=>{};
+ await client.stop();assert.equal(killed,1);assert.equal(client.proc,null);assert.equal(child.listenerCount("exit"),0);
+});
+test("LSP cleanup does not signal an already exited process",async()=>{
+ const {TypeScript7LspClient}=require("../adapters/typescript-lsp.js"),{EventEmitter}=require("node:events");
+ const client=new TypeScript7LspClient(),child=new EventEmitter();
+ child.exitCode=null;child.signalCode="SIGTERM";child.stdin={end(){}};child.kill=()=>{throw Error("must not kill");};client.proc=child;client.request=async()=>{};client.notify=()=>{};
+ await client.stop();assert.equal(client.proc,null);
+});
+
+test("LSP binds an exact occurrence rather than the first matching token and rejects stale source",async()=>{
+ const f=fixture();try{
+  const {readText}=require("../control/read-only-tool-runtime-base.js");
+  const {findPosition}=require("../adapters/typescript-lsp.js");
+  const source="// beta in a comment\r\nconst {beta}=require('./b.js');\r\nfunction alpha(){return beta()}\r\n";
+  fs.writeFileSync(f.a,source);const offset=source.lastIndexOf("beta"),hash=readText(f.repo,"a.js").sha256;
+  assert.deepEqual(findPosition(f.a,"beta",offset),{line:2,character:24});
+  assert.throws(()=>findPosition(f.a,"eta",offset+1),/SYMBOL_SOURCE_POSITION_MISMATCH/);
+  let starts=0,mutate=false;
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace}),lspFactory:()=>({
+    start:async()=>{starts++;},open:()=>{},stop:async()=>{},
+    definition:async(file,symbol,actual)=>{assert.equal(file,f.a);assert.equal(symbol,"beta");assert.equal(actual,offset);if(mutate)fs.appendFileSync(f.a,"// changed");return [{path:f.b,range:null}];}
+  })});
+  const call=args=>runtime.execute({role:"code_scout",selectedSkillIds:["source-call-path-trace"],tool:"symbol.lookup",arguments:{path:"a.js",symbol:"beta",mode:"definition",...args}});
+  await assert.rejects(()=>call({offset_chars:offset,expected_sha256:"0".repeat(64)}),/SYMBOL_SOURCE_POSITION_MISMATCH/);
+  await assert.rejects(()=>call({offset_chars:offset}),/SYMBOL_SOURCE_BINDING_INVALID/);
+  assert.equal(starts,0);
+  const result=await call({offset_chars:offset,expected_sha256:hash});assert.equal(result.data.source_sha256,hash);assert.equal(result.data.source_offset_chars,offset);assert.equal(result.data.authority,"EXACT_SOURCE_LOCATION_NOT_CALL_EDGE");assert.equal(result.data.locations[0].path,"b.js");
+  mutate=true;await assert.rejects(()=>call({offset_chars:offset,expected_sha256:hash}),/SYMBOL_SOURCE_CHANGED_DURING_LOOKUP/);
+ }finally{f.cleanup();}
+});

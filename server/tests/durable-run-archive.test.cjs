@@ -31,3 +31,25 @@ test("non-archivable run is rejected before TGserver writes",async()=>{
   const f=fixture("RUNNING"),events=[],tgserver={log:async event=>{events.push(event);return{status:"accepted"};}};
   await assert.rejects(()=>archiveTerminalRun({authority:f.authority,tgserver,runId:f.runId}),/RUN_NOT_ARCHIVABLE:RUNNING/);assert.equal(events.length,0);assert.equal(f.commits.length,0);
 });
+
+test("personal terminal analysis with pending local review or patch cannot be archived",async()=>{
+  const {makeDurableAnalysisInput}=require("../control/durable-workflow-input.js");
+  const {makeDurableWorkflowStage}=require("../control/durable-workflow-stage.js");
+  const {archiveTerminalRuns}=require("../control/storage-retention.js");
+  const {randomUUID}=require("node:crypto");
+  const f=fixture(),events=[],tgserver={log:async e=>{events.push(e);return{status:"accepted"};}};
+  const made=makeDurableAnalysisInput({runId:f.runId,rawRequest:"fix defect",executionProfile:"PERSONAL_DEVELOPMENT",executionRouteBinding:"a".repeat(64),chatOrigin:{chat_id:randomUUID(),turn_id:randomUUID()},commandMode:"QWEN_ONLY",commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:Date.now()+60000,candidate:{disposition:"PLAN",expected_decision:"diagnose defect",action_plan:["inspect source"],model_selection:{roles:["code_scout","diagnoser","local_reviewer","patch_engineer"],policy:"necessary"},tool_selection:"existing",correction:"candidate",verification:"verify",completion_criteria:"verified",evidence_refs:[],unknowns:[]}}});
+  f.records.set(made.path,made.record);f.manifest.workflow_input_refs.analysis_input=made.path;
+  f.authority.inspectDurableRuns=()=>({terminal:[{run_id:f.runId,state:f.state,manifest:f.manifest}],recoverable:[],incompatible:[]});
+  for(const [state,reason] of [["AWAITING_EXTERNAL_HYPOTHESIS_REVIEW","PERSONAL_LOCAL_REVIEW_PENDING"],["HYPOTHESIS_APPROVED","PERSONAL_PATCH_CONTINUATION_PENDING"]]){
+    const stage=makeDurableWorkflowStage({runId:f.runId,key:"chat_final_analysis",payload:{input_digest:made.record.payload_digest,repository_revision:"fixture",analysis:{state,run_id:f.runId,external_hypothesis_review:null,local_hypothesis_review:null}}});
+    f.records.set(stage.path,stage.record);f.manifest.workflow_input_refs.chat_final_analysis=stage.path;
+    await assert.rejects(()=>archiveTerminalRun({authority:f.authority,tgserver,runId:f.runId}),new RegExp(reason));
+    const report=await archiveTerminalRuns({authority:f.authority,tgserver});
+    assert.deepEqual(report.skipped,[{run_id:f.runId,reason}]);assert.deepEqual(report.errors,[]);
+  }
+  assert.equal(events.length,0);assert.equal(f.commits.length,0);
+  const patch=makeDurableWorkflowStage({runId:f.runId,key:"chat_patch_result",payload:{status:"DONE"}});
+  f.records.set(patch.path,patch.record);f.manifest.workflow_input_refs.chat_patch_result=patch.path;
+  assert.equal((await archiveTerminalRuns({authority:f.authority,tgserver})).archived.length,1);
+});

@@ -139,3 +139,10 @@ test("orphan runtime tempをrotateで回収する", t => {
   assert.equal(fs.existsSync(orphan), false);
   assert.equal(result.orphans_removed, 1);
 });
+
+test("exact pinned runtime receipt lookup applies the filter before the 128-record window",t=>{
+ const root=fixture(t),store=new RuntimeEvidenceStore(root);const old=store.write("run_a","ai_invocation",{invocation_id:"old",phase:"FAILED",secret:"hidden"});
+ for(let i=0;i<140;i++)store.write("run_a","ai_invocation",{invocation_id:"new-"+i,phase:"SUCCEEDED"});
+ const exact=store.list("run_a",{types:["ai_invocation"],limit:1,match:r=>r.payload.invocation_id==="old"});assert.equal(exact.length,1);assert.equal(exact[0].id,old.id);assert.equal(exact[0].payload.secret,"[REDACTED]");
+ assert.deepEqual(store.list("run_a",{types:["ai_invocation"],match:r=>r.payload.invocation_id==="missing"}),[]);
+});

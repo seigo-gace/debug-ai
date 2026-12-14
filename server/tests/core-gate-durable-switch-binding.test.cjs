@@ -92,3 +92,29 @@ test("dedicated Diagnoser continuation preserves cancellation boundary without f
   assert.equal(forwarded,ctl.signal);
   assert.equal(calls,1);
 });
+
+test("durable switched role refuses an unpinned or changed configured route before inference",async()=>{
+  const {makeDurableAnalysisInput}=require("../control/durable-workflow-input.js");
+  const pin="a".repeat(64);
+  for(const stored of [null,pin]){
+    const auth=authority(),runId="profile-route-"+(stored?"changed":"missing");
+    const made=makeDurableAnalysisInput({runId,rawRequest:args.task,executionProfile:"QWEN_CODER",executionRouteBinding:stored});
+    await auth.commitDurable({manifestPatch:{workflow_input_refs:{analysis_input:made.path}},immutableRecords:[{path:made.path,record:made.record}]});
+    let calls=0;
+    const aiCore={local_role_route_binding:"b".repeat(64),call:async()=>{calls++;return response();},callRoleModel:async()=>{calls++;return response();}};
+    await assert.rejects(createWorkflow({authority:auth,aiCore}).continueDiagnoserTask({...args,runId}),stored?/ROLE_EXECUTION_ROUTE_MISMATCH/:/ROLE_EXECUTION_ROUTE_UNPINNED/);
+    assert.equal(calls,0);
+  }
+});
+
+
+test("retired durable role profile never silently switches its bound physical model",async()=>{
+  const {makeDurableAnalysisInput}=require("../control/durable-workflow-input.js");
+  const auth=authority(),runId="retired-profile-run";
+  const made=makeDurableAnalysisInput({runId,rawRequest:args.task});
+  await auth.commitDurable({manifestPatch:{workflow_input_refs:{analysis_input:made.path}},immutableRecords:[{path:made.path,record:made.record}]});
+  let calls=0;
+  const aiCore={active_role_profile:"QWEN_CODER",local_role_route_binding:"b".repeat(64),call:async()=>{calls++;return response();},callRoleModel:async()=>{calls++;return response();}};
+  await assert.rejects(createWorkflow({authority:auth,aiCore}).continueDiagnoserTask({...args,runId}),/LEGACY_ROLE_PROFILE_RETIRED/);
+  assert.equal(calls,0);
+});
