@@ -1,5 +1,8 @@
 # Lord — 製品設計 v1.3
 
+> **2026-12-14 最新正本への移行**： [製品設計 v1.4](LORD_DESIGN_V1_4.md)・[開発計画／全16ID・22試験対応 v1.4](LORD_DEVELOPMENT_PLAN_V1_4.md) を優先する。本v1.3本文は履歴および非競合の詳細仕様・試験・証拠として保全。旧工程・共通知的実行・資源固定等の競合記述は現行命令ではない。4モデルの推論能力→個別実用化→追加装備→統合。実装・受入状態は Current #41 を参照。
+
+
 **Master確定・2026-12-13 16:29 JST 実装順序訂正**：Codexは並列実装を行わず、一作業ずつ実装→試験→評価→修正→次作業の逐次開発とする。GPT監修側の並行調査・Lord内部の正式Work並列/物理推論制約とは別。現在の次作業は第2工程「B：知識・資産再利用」（C1/C2/C3/C4/D3/E1/E2、R1/R2/R4/R6/R7/E06/E13/E14）。第1工程のコード生成・Debug・復帰成果を保全し、Bの実装→実利用→評価→修正を優先。残るSandbox/実モデル納品は消さず、B完了後に成果依存で一つずつ進める。Bに必要な既存Tool/検証の最小修正は同工程内で行う。既存文書のA/B/C・複数系統・独立実装の並行表現はCodexへの並列実装命令ではない。旧命令#7668146512の順序・並列指示は本訂正が優先。
 
 第2工程では、(i) Codex自身が実装に内外資産を採用して時短・品質向上すること、(ii) Lord自身が学習済み知識から必要能力/資産を判断し、既存Repo/成功成果/Dev KB search/exact/ModuleCatalog/Astera/TGserver・公開コード/設計/研究/Skill/Tool等を取得・適合・実利用して実成果を返すこと、を区別して双方完成させる。既存Registry/Compiler/Tool Loop/Work/Evidenceを第一候補に、Agent Skillsの段階開示（https://agentskills.io/specification）、OpenAI Agents SDKの必要時Tool検索（https://openai.github.io/openai-agents-python/ja/tools/）、Aider repo map（https://aider.chat/docs/repomap.html）、SWE-agent ACI（https://swe-agent.com/latest/background/aci/）等の既存原理・公開実装を実不足ごとに比較し、有用部分を再利用。外部API/SDK丸ごとの追加や有料実行を要求しない。既存KB原本search/exact証拠（#7666134153）とCatalog全80実Source確認を再利用。既存コード生成/Debugもast-grep接続・回帰のみで能力完成とせず、実課題・実モデル・独立評価・同品質の総時間/手戻り比較で効果を検証し、不足のみ後続逐次修正。新基盤・全資産投入・固定検索Gate・再学習・権限拡大・全成果再生成は禁止。
