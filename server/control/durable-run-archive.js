@@ -7,8 +7,17 @@ const {loadDurableAnalysisInput}=require("./durable-workflow-input.js");
 const {loadDurableWorkflowStage}=require("./durable-workflow-stage.js");
 // A terminal analysis is not necessarily a terminal development operation.
 function personalContinuationArchiveHold(authority,{state,manifest}){
-  if(state.job_status!=="DONE"||manifest.policy_refs?.archive_receipt_ref)return null;
   const refs=manifest.workflow_input_refs||{};
+  // A blocked development graph with pending reconciliation is still a
+  // recoverable product state. Keep its immutable graph result and recovery
+  // inputs in RunAuthority until the existing recovery contract can inspect
+  // them; archiving first makes the recovery contract reject the same Run.
+  if(state.job_status==="BLOCKED"&&refs.development_graph_result){
+    const graph=loadDurableWorkflowStage({authority,recordPath:refs.development_graph_result,expectedKey:"development_graph_result"});
+    if(graph.record.run_id===state.run_id&&graph.payload.pending_reconciliation===true&&graph.payload.patch_applied===false)
+      return "GRAPH_RECONCILIATION_PENDING";
+  }
+  if(state.job_status!=="DONE"||manifest.policy_refs?.archive_receipt_ref)return null;
   if(!refs.analysis_input)return null;
   const raw=authority.readDurableRecord(refs.analysis_input);
   if(raw?.payload?.execution_profile!=="PERSONAL_DEVELOPMENT")return null;
