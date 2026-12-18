@@ -253,3 +253,11 @@ for(const capability of ["design","planning"])test("standalone "+capability+" re
  const write=structuredClone(next);write.model_selection.work_graph[0].kind="candidate";write.model_selection.work_graph[0].role="patch_engineer";
  assert.equal(validateDevelopmentGraphRevision({...args,next:write}),false);
 });
+
+
+test("explicit scoped development paths remain in the machine-owned candidate boundary",()=>{
+ const {effectiveCandidatePaths}=require("../command-module/work-graph.js");
+ const raw=JSON.stringify({task:"Create the CLI and its repository test",paths:["scripts/cli.cjs","server/tests/cli.test.cjs"]});
+ assert.deepEqual(effectiveCandidatePaths(["scripts/cli.cjs"],raw),["scripts/cli.cjs","server/tests/cli.test.cjs"]);
+ assert.deepEqual(effectiveCandidatePaths(["src/helper.cjs"],"plain request"),["src/helper.cjs"]);
+});

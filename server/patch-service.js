@@ -14,7 +14,8 @@ const {
   verifyInventoryAgainstPlan,
   verifyExecutionAgainstPlan,
 } = require("../orchestrator/patch-plan-core.js");
-const { testInventory } = require("./control/read-only-tool-runtime.js");
+const { testInventory } = require("./control/read-only-tool-runtime.js");const { repairNewNodeTestLaunchers } = require("./control/candidate-mechanical-repair.js");
+const { normalizeCandidateOperations } = require("./control/candidate-edit-strategy.js");
 
 const CANDIDATE_RETENTION_MS = 7 * 24 * 3600e3;
 const PASS_BACKUP_RETENTION_MS = 72 * 3600e3;
@@ -87,7 +88,10 @@ class PatchService {
 
   create({ repo, selectedPaths, task, result, stage = "debug-repair", patchPacket=null, persist=true }) {
     repo = this.repoPolicy ? this.repoPolicy.assertRepo(repo) : repo;
-    if(patchPacket)assertPatchRequirements(patchPacket,{operations:result?.operations||[],repositoryRevision:repositorySnapshotId(repo,{allowMissingGitMarker:Boolean(this.repoPolicy)})});
+    const mechanical = repairNewNodeTestLaunchers({ operations: result?.operations || [], selectedPaths });
+    const formatted = normalizeCandidateOperations({ operations: mechanical.operations, repo, selectedPaths, sourceExcerpts: patchPacket?.payload?.source_excerpts || [] });
+    const normalizedResult = mechanical.repairs.length || formatted.repairs.length ? { ...result, operations: formatted.operations } : result;
+    if(patchPacket)assertPatchRequirements(patchPacket,{operations:normalizedResult?.operations||[],repositoryRevision:repositorySnapshotId(repo,{allowMissingGitMarker:Boolean(this.repoPolicy)})});
     const verificationPlan = makeVerificationPlan({ testInventory: verificationInventory(repo) });
     const baseCandidate = preparePatchCandidate({
       repo,
@@ -95,7 +99,7 @@ class PatchService {
       task,
       requestHash: requestHash(task),
       stage,
-      result,
+      result: normalizedResult,
       requirementBinding:patchPacket||undefined,
     });
     if(patchPacket){const hashes=Object.fromEntries(baseCandidate.preconditions.filter(x=>x.exists).map(x=>[x.path,x.sha256]));for(const [rel,hash] of Object.entries(hashes))if(patchPacket.payload.precondition_hashes[rel]!==hash)throw new Error("REQUIREMENT_SOURCE_MISMATCH");}

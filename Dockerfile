@@ -34,12 +34,20 @@ RUN npm ci --ignore-scripts --no-audit --no-fund \
     && test -s npm/cli/dist/debugmcp.js
 
 FROM node:24.20.0-bookworm-slim AS app-base
+ADD --checksum=sha256:1dedddb9cf7cf14b1e15192a5b8fc916a0fcab9517ada3a1a861f9cbcdd3a3cf https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-x86_64-unknown-linux-gnu.tar.gz /tmp/ruff.tar.gz
+RUN tar -xzf /tmp/ruff.tar.gz -C /usr/local/bin --strip-components=1 ruff-x86_64-unknown-linux-gnu/ruff \
+    && chmod 0555 /usr/local/bin/ruff \
+    && rm /tmp/ruff.tar.gz
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git python3 \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=sandbox-builder /debugai-sandbox-exec /usr/local/bin/debugai-sandbox-exec
 COPY package.json ./
-RUN npm install --omit=dev --ignore-scripts --no-audit --no-fund
+RUN npm install --include=dev --ignore-scripts --no-audit --no-fund
 COPY bin ./bin
 COPY mcp ./mcp
+COPY tests ./tests
 COPY scripts ./scripts
 COPY docs ./docs
 RUN chmod 0555 /app/bin/debugai.js /app/bin/debugai-mcp.mjs && ln -s /app/bin/debugai.js /usr/local/bin/debugai
@@ -87,6 +95,26 @@ ENV DEBUG_AI_SANDBOX_JOB_ROOT=/sandbox-jobs \
     DEBUG_AI_SANDBOX_NATIVE_ARTIFACT_ROOT=/app/build/native \
     DEBUG_AI_DAP_ROOT=/opt/debugai-dap
 CMD ["node","server/control/sandbox-sidecar.js"]
+
+FROM app-base AS verify
+USER root
+# The verification image must contain repository-level contracts that canonical verify tests inspect. Keep this target separate from app-base so production/runtime images retain their existing source boundary.
+COPY Dockerfile ./Dockerfile
+COPY compose.yaml ./compose.yaml
+COPY .github ./.github
+COPY operations ./operations
+COPY .dockerignore ./.dockerignore
+COPY ops ./ops
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /app/runtime /workspace \
+    && chown -R node:node /app /workspace
+USER node
+ENV DEBUG_AI_RUNTIME_ROOT=/app/runtime \
+    DEBUG_AI_WORKSPACE_ROOT=/workspace \
+    DEBUG_AI_TS_LSP_COMMAND=/app/node_modules/.bin/tsc
+CMD ["npm","run","verify"]
 
 FROM app-base AS debug-ai
 RUN mkdir -p /app/runtime /workspace && chown -R node:node /app /workspace

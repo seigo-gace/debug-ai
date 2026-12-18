@@ -33,6 +33,15 @@ test("durable adapter commits and restores same work item through manifest",asyn
   assert.equal(second.status,STATUS.COMPLETE);
   assert.equal(auth.records.size,2);
 });
+test("seeded direct role result is a durable COMPLETE work item and is idempotent",async()=>{
+  const auth=authority(),store=makeRoleWorkItemDurableStore({authority:auth,runId:"run1"});
+  const key=JSON.stringify(["run1","code_scout","role_limit_direct"]),result={relevant_files:["a.js"],unknowns:[]};
+  const first=await store.seedComplete(key,{inputBinding:"direct-binding",result});
+  assert.equal(first.status,"COMPLETE");assert.equal(first.revision,1);assert.equal(first.steps,1);
+  const second=await store.seedComplete(key,{inputBinding:"direct-binding",result:{different:true}});
+  assert.deepEqual(second,first);
+  await assert.rejects(store.seedComplete(key,{inputBinding:"other",result}),{code:"INPUT_BINDING_MISMATCH"});
+});
 test("two independent roles use distinct durable index entries",async()=>{
   const auth=authority(),store=makeRoleWorkItemDurableStore({authority:auth,runId:"run1"});
   const opts={runId:"run1",workItemId:"A",inputBinding:"sha",store,

@@ -144,6 +144,15 @@ const PROCEDURES=Object.freeze({
       "If all retained hypotheses remain rejected, return NO_ACTIVE_HYPOTHESIS rather than inventing a replacement."
     ])
   }),
+  "asset-reuse-research":Object.freeze({
+    version:SKILL_PROCEDURE_VERSION,
+    steps:Object.freeze([
+      "For this phase, use authoritative public-source discovery only; do not use the incomplete internal Dev KB or ModuleCatalog. Retain the candidate identity, source reference, version or commit, compatibility clues, and any rejection reason; a search hit is not permission, canonical source, or proof of applicability.",
+      "For a candidate that can improve the requested development, obtain its exact canonical original through the admitted authority.github.read path at a fixed public repository and ref. Do not copy a search projection, derived summary, or duplicate parent result as implementation input.",
+      "Use source.verify on the retrieved original with the exact source reference, version or commit, and literal retrieved content needed for the decision. Reject stale, ambiguous, inaccessible, incompatible, or source-reference-only candidates while preserving the rejection and evidence gap.",
+      "Return the verified candidate evidence to the same owning Work. The parent Work decides whether to adapt or reuse it; this skill never grants write, dependency, apply, publish, or deploy authority and never treats discovery or registration alone as asset adoption."
+    ])
+  }),
   "reproduce-before-fix":Object.freeze({
     version:SKILL_PROCEDURE_VERSION,
     steps:Object.freeze([

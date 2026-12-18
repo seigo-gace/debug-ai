@@ -24,6 +24,18 @@ function assertDevelopActive(signal,deadlineAt){
   if(deadlineAt!=null&&(!Number.isSafeInteger(deadlineAt)||Date.now()>=deadlineAt))fail("CHAT_DEADLINE_EXPIRED");
 }
 
+// Public-asset discovery is a read-only semantic selection. Natural-language requests
+// without explicit candidate paths receive an empty machine-owned scope; candidate
+// tasks still fail closed unless the caller supplied concrete paths.
+function compactAssetResearchInstruction(instruction,enabled){
+  const text=String(instruction||"").trim();
+  if(!enabled||!text||scopedDevelopmentRequest(text))return instruction;
+  if(!/(?:asset|reuse|reusable|public implementation|open[- ]source|knowledge|research|資産|再利用|公開実装|OSS|調査|能力取得)/iu.test(text))return instruction;
+  // Asset/research language may still surround a real implementation request (for example, "research ... then create and test a candidate"). Keep such requests on the full development-plan contract; the compact selection is only for genuinely read-only asset discovery.
+  if(/(?:create|modify|implement|fix|apply|generate|build|write|edit|patch|test|生成|修正|実装|適用|変更|作成|構築|編集|テスト)\b/iu.test(text))return instruction;
+  return JSON.stringify({task:text,paths:[]});
+}
+
 async function runServerObservation(serverCommand,spec,signal,deadlineAt){
   if(signal?.aborted)fail("CHAT_CANCELLED");
   const observation=value=>({evidence_id:spec.evidence_id,observation:clip(value)});
@@ -90,26 +102,28 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
   if(collectHostEvidence&&(!serverCommand||typeof serverCommand.execute!=="function"))fail("CHAT_DEVELOP_SERVER_UNAVAILABLE");
   if(typeof instruction!=="string"||!instruction.trim())fail("CHAT_INPUT_INVALID");
   if(!MODES.includes(commandMode))fail("CHAT_COMMAND_MODE_INVALID");
+  const originalInstruction=instruction;
+  const scopedInstruction=compactAssetResearchInstruction(instruction,compactScopedDevelopment&&aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"&&Boolean(targetRepo));
   const evidence=collectHostEvidence?await collectBaselineEvidence(serverCommand,signal,deadlineAt,{parallel:aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"}):[];
   const executionProfile=aiCore.active_role_profile==="PERSONAL_DEVELOPMENT"?"PERSONAL_DEVELOPMENT":"QWEN_CODER";
   const planner=aiCore.planning_model??"qwen35";
-  const explicitPlanning=executionProfile==="PERSONAL_DEVELOPMENT"?planningCapability(instruction):null;
+  const explicitPlanning=executionProfile==="PERSONAL_DEVELOPMENT"?planningCapability(originalInstruction):null;
   assertDevelopActive(signal,deadlineAt);
   if(executionProfile==="PERSONAL_DEVELOPMENT"&&targetRepo&&typeof workflow?.collectPlanningEvidence==="function"){
-    evidence.push(...await workflow.collectPlanningEvidence({repo:targetRepo,request:instruction,expectedRepositorySnapshotId}));
+    evidence.push(...await workflow.collectPlanningEvidence({repo:targetRepo,request:originalInstruction,expectedRepositorySnapshotId}));
     assertDevelopActive(signal,deadlineAt);
   }
   const commandModule=targetRepo?{evaluate:workflow?.evaluateCommandModule}:createCommandModule({aiCore,standalone:true});
   if(typeof commandModule.evaluate!=="function"||(targetRepo&&typeof workflow?.startAnalysis!=="function"))fail("CHAT_DEVELOP_WORKFLOW_UNAVAILABLE");
   const packet=localTaskPacket({
     case_id:"chat_dev_"+crypto.randomBytes(8).toString("hex"),
-    instruction:executionProfile==="PERSONAL_DEVELOPMENT"?instruction:instruction.trim(),
+    instruction:executionProfile==="PERSONAL_DEVELOPMENT"?scopedInstruction:originalInstruction.trim(),
     context:(explicitPlanning?`Explicit ${explicitPlanning} deliverable only. Do not execute implementation, tests or apply changes for this request. Preserve the caller task exactly; ${explicitPlanning==="design"?"provide requirements, architecture, responsibilities, interfaces/contracts, technology and asset reuse decisions, constraints and unresolved evidence":"provide work units, dependencies, reuse, concurrency, acceptance, verification and replanning conditions"}. Select only necessary read-only research (code_scout or researcher) and their semantic dependencies. Existing runtime constructs the execution graph, design/planning synthesis and independent local_reviewer review. Do not generate the execution graph or run future implementation work. The final deliverable is generated after research. Identify any genuinely unavailable prerequisite, never invent observations. `:"")+(targetRepo?(executionProfile==="PERSONAL_DEVELOPMENT"?"Master指定の対象Repo。repo_planning_scopeは既存の読取Toolによる事前観測で、全体調査ではない。既存Workflowが必要な役割とToolを実行する。未取得のソースは調査作業として選定し、取得不能な前提とは区別する。変更承認は別工程。":"Masterが対象Repoを明示した。既存Workflowの役割契約と必要な役割を選定する。診断実行と変更承認は区別する。"):"Masterは Contabo上のDebugAIへ開発作業を依頼している。対象Repo未指定のため計画候補のみ。"),
     evidence,
     data_class:"LOCAL_ONLY"
   });
   const evaluated=await commandModule.evaluate({
-    packet,mode:commandMode,...(explicitPlanning&&targetRepo?{planningSelection:true}:compactScopedDevelopment&&executionProfile==="PERSONAL_DEVELOPMENT"&&targetRepo&&scopedDevelopmentRequest(instruction)?{developmentSelection:true}:{}),
+    packet,mode:commandMode,...(explicitPlanning&&targetRepo?{planningSelection:true}:compactScopedDevelopment&&executionProfile==="PERSONAL_DEVELOPMENT"&&targetRepo&&scopedDevelopmentRequest(scopedInstruction)?{developmentSelection:true}:{}),
     maxTokensByModel:planner==="qwen35"?{qwen35:1024,deepseek:512}:{[planner]:executionProfile==="PERSONAL_DEVELOPMENT"&&Number.isSafeInteger(aiCore.local_thinking_max_tokens)&&aiCore.local_thinking_max_tokens>0?aiCore.local_thinking_max_tokens:1024},
     deadlineAt,signal
   });
@@ -123,7 +137,7 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
         return {content:answer,model_id:"debugai-develop-lane",finish_reason:"stop",develop:{planning_weight_identity:planningWeight,command_mode:commandMode,state:"BLOCKED",reason:decision.disposition==="NEEDS_EVIDENCE"?"PERSONAL_DEVELOPMENT_EVIDENCE_PENDING":"PERSONAL_PLANNING_GRAPH_REQUIRED",planning_capability:explicitPlanning,candidate:decision,evidence_ids:evidence.map(e=>e.evidence_id)}};
       }
       const candidate=evaluated.selected_candidate;
-      const accepted=await workflow.startAnalysis({repo:targetRepo,rawRequest:instruction,executionProfile,localEvidence:evidence.map(value=>({kind:"chat_host_observation",value}))},{chatOrigin,commandMode,admissionSignal:signal,...(expectedRepositorySnapshotId?{expectedRepositorySnapshotId}:{}),researchRoles:candidate.model_selection.roles,commandPlan:{case_id:packet.case_id,planning_deadline_at:deadlineAt??null,candidate,planning_weight_identity:planningWeight,graph_execution:"READ_ONLY_V1"}});
+      const accepted=await workflow.startAnalysis({repo:targetRepo,rawRequest:originalInstruction,executionProfile,localEvidence:evidence.map(value=>({kind:"chat_host_observation",value}))},{chatOrigin,commandMode,admissionSignal:signal,...(expectedRepositorySnapshotId?{expectedRepositorySnapshotId}:{}),researchRoles:candidate.model_selection.roles,commandPlan:{case_id:packet.case_id,planning_deadline_at:deadlineAt??null,candidate,planning_weight_identity:planningWeight,graph_execution:"READ_ONLY_V1"}});
       if(accepted?.schema!=="debugai.run-accepted/v1"||!accepted.run_id||!["RUNNING","ALREADY_RUNNING","ALREADY_ACCEPTED"].includes(accepted.state))fail("CHAT_DEVELOP_RUN_RECEIPT_INVALID");
       const meta={command_mode:commandMode,run_id:accepted.run_id,workflow_state:accepted.state,execution_profile:executionProfile,execution_stage:"READ_ONLY_GRAPH",planning_capability:explicitPlanning,planning_weight_identity:planningWeight};
       if(onAccepted)await onAccepted(meta);
@@ -149,7 +163,7 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
         coderBinding=coderWeightBindingFromStatus(await aiCore.readWeightStatus("coder",{signal}));
       }
       assertDevelopActive(signal,deadlineAt);
-      accepted=await workflow.startAnalysis({repo:targetRepo,rawRequest:instruction,executionProfile,localEvidence:evidence.map(value=>({kind:"chat_host_observation",value}))},{chatOrigin,commandMode,admissionSignal:signal,...(expectedRepositorySnapshotId?{expectedRepositorySnapshotId}:{}),commandPlan:{case_id:packet.case_id,planning_deadline_at:deadlineAt??null,candidate:evaluated.selected_candidate,planning_weight_identity:planningWeight,...(generalGraph?{graph_execution:"DEVELOPMENT_V1"}:graphExecution?{graph_execution:"READ_ONLY_V1"}:{}),...(expanded?{resolved_roles:diagnosisRoles}:{}),...(needsCoder?{coder_weight_binding:coderBinding}:{})},...(researchRoles?{researchRoles}:{})});
+      accepted=await workflow.startAnalysis({repo:targetRepo,rawRequest:originalInstruction,executionProfile,localEvidence:evidence.map(value=>({kind:"chat_host_observation",value}))},{chatOrigin,commandMode,admissionSignal:signal,...(expectedRepositorySnapshotId?{expectedRepositorySnapshotId}:{}),commandPlan:{case_id:packet.case_id,planning_deadline_at:deadlineAt??null,candidate:evaluated.selected_candidate,planning_weight_identity:planningWeight,...(generalGraph?{graph_execution:"DEVELOPMENT_V1"}:graphExecution?{graph_execution:"READ_ONLY_V1"}:{}),...(expanded?{resolved_roles:diagnosisRoles}:{}),...(needsCoder?{coder_weight_binding:coderBinding}:{})},...(researchRoles?{researchRoles}:{})});
       if(accepted?.schema!=="debugai.run-accepted/v1"||typeof accepted.run_id!=="string"||!accepted.run_id||!["RUNNING","ALREADY_RUNNING","ALREADY_ACCEPTED"].includes(accepted.state))fail("CHAT_DEVELOP_RUN_RECEIPT_INVALID");
       const meta={command_mode:commandMode,run_id:accepted.run_id,workflow_state:accepted.state,execution_profile:executionProfile,execution_stage:executionStage,planning_weight_identity:planningWeight};
       if(onAccepted)await onAccepted(meta);
@@ -183,4 +197,4 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
   return {content:prefix+chatted.content,model_id:chatted.model_id,finish_reason:chatted.finish_reason,weight_identity:chatted.weight_identity??null,develop:{planning_weight_identity:planningWeight,command_mode:commandMode,state:evaluated.state,reason:evaluated.reason||"CHAT_DEVELOP_PLAN_FALLBACK",evidence_ids:evidence.map(e=>e.evidence_id)}};
 }
 
-module.exports={runDevelopTurn,collectBaselineEvidence,BASELINE_COMMANDS};
+module.exports={runDevelopTurn,collectBaselineEvidence,BASELINE_COMMANDS,compactAssetResearchInstruction};

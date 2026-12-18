@@ -116,6 +116,13 @@ test("explicit missing candidate is not replayed as malformed JSON or treated as
  }
 });
 
+test("new-development candidate may correct one explicit insufficient-evidence response",async()=>{
+ const {parseAndValidateRoleOutput}=require("../control/role-output-validator.js");
+ const {prepareGraphCandidate}=require("../control/work-graph-execution.js");
+ let calls=0;const observed=[];const out=await prepareGraphCandidate({maxCorrections:1,allowGeneratedInsufficientEvidenceCorrection:true,generate:()=>{calls++;if(calls===1)return parseAndValidateRoleOutput("patch_engineer",{patch_status:"INSUFFICIENT_EVIDENCE",reason:"selected new file is absent"},{roleSemantics:"enforce"});return {validated_output:{operations:[{type:"create",path:"src/new.cjs",content:"module.exports=1"}]}};},prepare:value=>value.validated_output,observeRejected:e=>observed.push(e)});
+ assert.equal(calls,2);assert.equal(out.candidate.operations[0].type,"create");assert.deepEqual(observed,[{attempt:1,stage:"generate",code:"PATCH_CANDIDATE_INSUFFICIENT_EVIDENCE",accepted:false}]);
+});
+
 test("explicit planning graph accepts necessary reads, deliverable and independent review only",()=>{
  const {supportsPlanningGraph,supportsReadOnlyGraph,supportsDevelopmentGraph}=require("../command-module/work-graph.js");
  const t=(task_id,kind,role,depends_on=[])=>({task_id,kind,role,depends_on,paths:[],deliverable:kind,verification:"actual",acceptance_ids:["A1"]});

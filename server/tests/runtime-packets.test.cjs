@@ -1,7 +1,7 @@
 "use strict";
 const test=require("node:test");
 const assert=require("node:assert/strict");
-const {REVIEW_EXCLUDED_FIELDS,makePatchPacket,makeReviewPacket,publicReviewPacketSummary,assertPatchRequirements}=require("../control/runtime-packets.js");
+const {REVIEW_EXCLUDED_FIELDS,makePatchPacket,makeReviewPacket,publicReviewPacketSummary,assertPatchRequirements,graphPatchRepairPromptView}=require("../control/runtime-packets.js");
 const {contentHash}=require("../../orchestrator/durable-contracts.js");
 
 function patchInput(){return{runId:"r",diagnosisRef:"diag",repositoryRevision:"git_baseline",paths:["src/a.js"],reproductionSummary:{status:"FAILED_RETEST",checks:[{status:"FAIL",evidence_refs:["E_FAILED"]}]},invariants:[{name:"requirements",preserved_behavior:["input unchanged"],acceptance_conditions:[{test:"boundary",expected:{status:"PASS"}}],unknowns:["external dependency"]}],testInventory:[{name:"unit",args:["--boundary"]}]};}
@@ -107,6 +107,20 @@ test("P1-A candidate operations cannot bypass packet-level directory exclusions"
  assert.throws(()=>patchCandidatePrompt({...packet,packet_digest:"0".repeat(64)},diagnosis),/PATCH_PACKET_DIGEST_MISMATCH/);
 });
 
+test("development candidate prompt reuses the lossless graph projection",()=>{
+ const {patchCandidatePrompt}=require("../control/runtime-packets.js");
+ const task="Create the requested candidate "+"x".repeat(800);
+ const raw=JSON.stringify({paths:["scripts/new.cjs"],task});
+ const context={graph_task:{task_id:"candidate",deliverable:task,verification:"check"}};
+ const base=patchInput();delete base.diagnosisRef;
+ const packet=makePatchPacket({...base,developmentRef:"development_projection",requirementInput:{verbatim_request:raw,verbatim_task:task,verbatim_context:context,specification:null}});
+ const view=patchCandidatePrompt(packet,{});
+ assert.notStrictEqual(view.patch_packet,packet);
+ assert.equal(view.patch_packet.packet_digest,packet.packet_digest);
+ assert.deepEqual(view.patch_packet.payload.requirement_contract.input.verbatim_request.fields.task,{same_text_as:"verbatim_task"});
+ assert.deepEqual(view.patch_packet.payload.requirement_contract.input.verbatim_context.graph_task.deliverable,{same_text_as:"verbatim_task"});
+});
+
 test("graph patch prompt removes only exactly reconstructable repeated caller text",()=>{
  const {graphPatchPromptView,assertPatchPacket}=require("../control/runtime-packets.js");
  const task="Preserve the exact caller and behavior. Prior failed candidate and evidence: "+"failure details ".repeat(300);
@@ -127,3 +141,22 @@ test("graph patch prompt removes only exactly reconstructable repeated caller te
  const different=makePatchPacket({...opts,developmentRef:"development_other",requirementInput:{verbatim_request:raw+" ",verbatim_task:task,verbatim_context:{graph_task:{deliverable:task+" different"}},specification:null}});
  assert.strictEqual(graphPatchPromptView(different),different);
 });
+
+
+test("graph development prompt supplies mechanical create/replace target boundaries",()=>{
+  const {graphPatchPromptView}=require("../control/runtime-packets.js");
+  const task="Create the missing source and preserve the existing caller";
+  const base=patchInput();delete base.diagnosisRef;delete base.reproductionSummary;
+  const packet=makePatchPacket({...base,developmentRef:"development_new_file_boundary",paths:["src/new.cjs","src/existing.cjs"],sourceExcerpts:[{path:"src/new.cjs",exists:false,excerpt:""},{path:"src/existing.cjs",excerpt:"module.exports=1"}],requirementInput:{verbatim_request:JSON.stringify({task}),verbatim_task:task,verbatim_context:{graph_task:{deliverable:task}},specification:null}});
+  const view=graphPatchPromptView(packet),target=view.prompt_projection.target_contract;
+  assert.deepEqual(target.selected_paths,["src/new.cjs","src/existing.cjs"]);
+  assert.deepEqual(target.create_paths,["src/new.cjs"]);
+  assert.deepEqual(target.replace_paths,["src/existing.cjs"]);
+  assert.deepEqual(target.unknown_paths,[]);
+  assert.equal(target.operation_rule.delete,"forbidden unless explicitly authorized");
+  const restored=structuredClone(view);delete restored.prompt_projection;
+  const actual=restored.payload.requirement_contract.input;actual.verbatim_request=JSON.stringify({...actual.verbatim_request.fields,task:actual.verbatim_task});actual.verbatim_context.graph_task.deliverable=actual.verbatim_task;
+  assert.deepEqual(restored,packet);
+});
+
+test("graph repair prompt omits duplicate catalogs while retaining packet binding",()=>{const task="Create the requested file and its test";const base=patchInput();delete base.diagnosisRef;const packet=makePatchPacket({...base,developmentRef:"development_repair_projection",sourceExcerpts:[{path:"src/a.js",content:"x".repeat(5000)}],testInventory:[{name:"unit",command:"node --test",details:"y".repeat(2000)}],requirementInput:{verbatim_request:JSON.stringify({task}),verbatim_task:task,verbatim_context:{graph_task:{deliverable:task}},specification:null}});const view=graphPatchRepairPromptView(packet);assert.equal(view.packet_digest,packet.packet_digest);assert.equal(view.payload.source_excerpts,undefined);assert.equal(view.payload.precondition_hashes,undefined);assert.equal(view.payload.test_inventory,undefined);assert.equal(view.payload.invariants,undefined);assert.equal(view.payload.evidence_refs,undefined);assert.deepEqual(view.payload.paths,packet.payload.paths);assert.equal(view.payload.requirement_contract.input.verbatim_request,packet.payload.requirement_contract.input.verbatim_request);assert.equal(view.payload.requirement_contract.input.verbatim_task,packet.payload.requirement_contract.input.verbatim_task);assert.deepEqual(view.payload.requirement_contract.input.verbatim_context,packet.payload.requirement_contract.input.verbatim_context);assert.deepEqual(view.payload.requirement_contract.fields,packet.payload.requirement_contract.fields);assert.equal(view.payload.requirement_contract.schema,packet.payload.requirement_contract.schema);assert.ok(Buffer.byteLength(JSON.stringify(view))<Buffer.byteLength(JSON.stringify(packet)));});

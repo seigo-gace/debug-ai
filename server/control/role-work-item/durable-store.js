@@ -57,6 +57,17 @@ function makeRoleWorkItemDurableStore({authority,runId}={}){
         throw new ContinuationError("WORK_ITEM_RECORD_INVALID");
       return record;
     },
+    async seedComplete(key,{inputBinding,result,progress={}}={}){
+      const {index}=locate(key);
+      if(typeof inputBinding!=="string"||!inputBinding.trim())throw new ContinuationError("INPUT_BINDING_REQUIRED");
+      if(!result||typeof result!=="object"||Array.isArray(result))throw new ContinuationError("COMPLETE_RESULT_REQUIRED");
+      const {manifest}=authority.loadDurable(runId),ref=manifest.workflow_input_refs?.[index]??null;
+      if(ref){const existing=authority.readDurableRecord(ref);if(existing?.schema!=="role-work-item-continuation/v1"||existing.key!==key)throw new ContinuationError("WORK_ITEM_RECORD_INVALID");if(existing.input_binding!==inputBinding)throw new ContinuationError("INPUT_BINDING_MISMATCH");if(existing.status!=="COMPLETE")throw new ContinuationError("WORK_ITEM_ALREADY_IN_PROGRESS");return existing;}
+      const next={schema:"role-work-item-continuation/v1",key,input_binding:inputBinding,revision:1,steps:1,status:"COMPLETE",progress,result};
+      const path=locate(key).pathPrefix+"/000001.json";
+      await authority.commitDurable({runId,expectedInputRef:{index,ref:null},manifestPatch:{workflow_input_refs:{[index]:path}},immutableRecords:[{path,record:next}]});
+      return next;
+    },
     async commit(key,revision,nextState){
       const {index,pathPrefix}=locate(key);
       const {manifest,state}=authority.loadDurable(runId);

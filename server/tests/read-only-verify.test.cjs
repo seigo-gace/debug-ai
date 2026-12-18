@@ -110,7 +110,7 @@ test("read-only R7 reviews existing hash-bound candidate and never applies it to
    assert.ifError(actual.error);assert.equal(actual.signal,null);assert.ok(Number.isInteger(actual.status));
    if(req.action==="package.test"){assert.equal(actual.status,1);assert.match(actual.stdout,/ERR_ASSERTION|AssertionError/);}
   // Real Node subprocess; mocked Sidecar transport identity for this regression.
-  return {schema:"debugai.sandbox-result/v1",job_id:jobId,action:req.action,code:actual.status,pass:actual.status===0,timed_out:false,stdout:actual.stdout,stderr:actual.stderr,snapshot:req.source_snapshot,candidate_snapshot:req.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED",snapshot_qualification:"MATERIALIZED_ENTRIES_MATCH",isolation:{backend:"sidecar+landlock+seccomp"}};
+  return {schema:"debugai.sandbox-result/v1",job_id:jobId,action:req.action,code:actual.status,pass:actual.status===0,timed_out:false,stdout:actual.stdout,stderr:actual.stderr,snapshot:req.source_snapshot,candidate_snapshot:req.candidate_snapshot,candidate_construction:"MATERIALIZED_VERIFIED",snapshot_qualification:"MATERIALIZED_ENTRIES_MATCH",candidate_post_execution_snapshot:{status:"PASS",manifest_digest:req.candidate_snapshot?.manifest?.digest},isolation:{backend:"sidecar+landlock+seccomp"}};
  }});
  const workflow=createWorkflow({repoPolicy,patchService,sandboxVerification:lane,aiCore:{call:async(_role,options)=>{
   const packet=JSON.parse(options.user),evidence=packet.verification_evidence,change=evidence.find(x=>x.payload?.kind==="isolated_candidate_change"),scope=evidence.find(x=>x.payload?.kind==="file_change_scope"),failed=evidence.find(x=>x.payload?.status==="FAIL");

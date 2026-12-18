@@ -1,6 +1,7 @@
 "use strict";
 const {contentHash}=require("../../orchestrator/durable-contracts.js");
 const {scrub}=require("../runtime-evidence.js");
+const {selectCandidateEditStrategy}=require("./candidate-edit-strategy.js");
 const path=require("node:path");
 
 const REVIEW_EXCLUDED_FIELDS=Object.freeze(["patch_engineer_raw_reasoning","hidden_chain_of_thought","raw_chain_of_thought","secrets","credentials"]);
@@ -98,17 +99,28 @@ function makePatchPacket({runId,diagnosisRef,developmentRef=null,repositoryRevis
 function patchCandidatePrompt(packet,diagnosis){
   assertPatchPacket(packet);
   if(packet.schema!=="debugai.patch-packet/v2")throw new Error("REQUIREMENT_CONTRACT_REQUIRED");
-  return {patch_packet:packet,diagnosis};
+  return {patch_packet:packet.payload.basis_kind==="DEVELOPMENT_PLAN"?graphPatchPromptView(packet):packet,diagnosis};
 }
 
 // Lossless, prompt-only projection for the graph's repeated caller task.
 // The immutable packet/digest remain authoritative for validation and storage.
+function graphTargetContract(packet){
+  const payload=packet?.payload||{},selected=Array.isArray(payload.paths)?[...payload.paths]:[],entries=Array.isArray(payload.source_excerpts)?payload.source_excerpts:[];
+  if(!entries.length)return null;
+  const byPath=new Map(entries.filter(item=>item&&typeof item.path==="string").map(item=>[item.path,item]));
+  const create_paths=selected.filter(path=>byPath.get(path)?.exists===false);
+  const replace_paths=selected.filter(path=>byPath.get(path)&&byPath.get(path).exists!==false);
+  const unknown_paths=selected.filter(path=>!byPath.has(path));
+  if(!create_paths.length)return null;
+  return {selected_paths:selected,create_paths,replace_paths,unknown_paths,operation_rule:{create:"required for create_paths",replace:"required for replace_paths",delete:"forbidden unless explicitly authorized"},edit_strategy:selectCandidateEditStrategy({selectedPaths:selected,sourceExcerpts:entries})};
+}
+
 function graphPatchPromptView(packet){
   assertPatchPacket(packet);
   const contract=packet.payload.requirement_contract,input=contract?.input;
   if(packet.payload.basis_kind!=="DEVELOPMENT_PLAN"||typeof input?.verbatim_task!=="string"||!input.verbatim_task.length)return packet;
-  const task=input.verbatim_task,alias={same_text_as:"verbatim_task"};
-  let request=input.verbatim_request,context=input.verbatim_context,changed=false;
+  const task=input.verbatim_task,alias={same_text_as:"verbatim_task"},targetContract=graphTargetContract(packet);
+  let request=input.verbatim_request,context=input.verbatim_context,changed=targetContract!==null;
   try{
     const decoded=JSON.parse(request);
     if(decoded&&typeof decoded==="object"&&!Array.isArray(decoded)&&decoded.task===task&&JSON.stringify(decoded)===request){
@@ -119,8 +131,35 @@ function graphPatchPromptView(packet){
     context={...context,graph_task:{...context.graph_task,deliverable:alias}};changed=true;
   }
   if(!changed)return packet;
-  const projected={...packet,prompt_projection:{canonical_packet_digest:packet.packet_digest,rule:"Resolve same_text_as verbatim_task to the exact input.verbatim_task string. For encoding JSON.stringify, reconstruct the original request from fields after alias resolution. This view is not a new packet or evidence."},payload:{...packet.payload,requirement_contract:{...contract,input:{...input,verbatim_request:request,verbatim_context:context}}}};
-  return Buffer.byteLength(JSON.stringify(projected),"utf8")<Buffer.byteLength(JSON.stringify(packet),"utf8")?projected:packet;
+  const projected={...packet,prompt_projection:{canonical_packet_digest:packet.packet_digest,rule:"Resolve same_text_as verbatim_task to the exact input.verbatim_task string. For encoding JSON.stringify, reconstruct the original request from fields after alias resolution. This view is not a new packet or evidence.",...(targetContract?{target_contract:targetContract}: {})},payload:{...packet.payload,requirement_contract:{...contract,input:{...input,verbatim_request:request,verbatim_context:context}}}};
+  return targetContract||Buffer.byteLength(JSON.stringify(projected),"utf8")<Buffer.byteLength(JSON.stringify(packet),"utf8")?projected:packet;
+}
+
+function graphPatchRepairPromptView(packet){
+  const view=graphPatchPromptView(packet);
+  if(view?.payload?.basis_kind!=="DEVELOPMENT_PLAN")return view;
+  const payload=view.payload,contract=payload.requirement_contract,input=contract?.input;
+  const compactPayload={
+    run_id:payload.run_id,
+    development_ref:payload.development_ref,
+    basis_kind:payload.basis_kind,
+    repository_revision:payload.repository_revision,
+    paths:payload.paths,
+    ...(payload.prohibited_paths?.length?{prohibited_paths:payload.prohibited_paths}:{}),
+    ...(contract?{requirement_contract:{
+      schema:contract.schema,
+      origin:contract.origin,
+      input:input?{verbatim_request:input.verbatim_request,verbatim_task:input.verbatim_task,verbatim_context:input.verbatim_context??null}:null,
+      fields:contract.fields,
+      coverage_status:contract.coverage_status,
+      semantic_verification:contract.semantic_verification
+    }}:{})
+  };
+  const compact={...view,
+    prompt_projection:{...(view.prompt_projection||{}),repair_rule:"This minimal repair view omits source excerpts, precondition hashes, reproduction summary, test inventory, invariants and evidence references already supplied as caller_evidence or enforced by the immutable packet. The packet digest, repository revision, selected paths and requirement contract remain authoritative."},
+    payload:compactPayload
+  };
+  return Buffer.byteLength(JSON.stringify(compact),"utf8")<Buffer.byteLength(JSON.stringify(view),"utf8")?compact:view;
 }
 
 function makeReviewPacket({candidateRef,applyReceiptRef,repositoryRevision,changedPaths=[],diff="",prePostHashes={},executedTests=[],testResults=[],invariants=[],evidenceRefs=[]}={}){
@@ -157,4 +196,4 @@ function publicReviewPacketSummary(packet,{localVerdict="UNKNOWN"}={}){
   });
 }
 
-module.exports={REVIEW_EXCLUDED_FIELDS,makePatchPacket,makeReviewPacket,publicReviewPacketSummary,assertPatchPacket,assertPatchRequirements,patchCandidatePrompt,graphPatchPromptView};
+module.exports={REVIEW_EXCLUDED_FIELDS,makePatchPacket,makeReviewPacket,publicReviewPacketSummary,assertPatchPacket,assertPatchRequirements,patchCandidatePrompt,graphPatchPromptView,graphPatchRepairPromptView};

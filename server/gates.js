@@ -1,7 +1,7 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypto");
 const FORBIDDEN_PROD=[/AI_DEV_OLLAMA_URL/i,/127\.0\.0\.1:11434/,/telegram.*(?:redis|meilisearch)|(?:redis|meilisearch).*telegram/i];
-function walk(root,out=[]){for(const e of fs.readdirSync(root,{withFileTypes:true})){if(['.git','node_modules','runtime','legacy'].includes(e.name))continue;const p=path.join(root,e.name);if(e.isDirectory())walk(p,out);else out.push(p);}return out;}
+function walk(root,out=[]){for(const e of fs.readdirSync(root,{withFileTypes:true})){if(['.git','node_modules','runtime','legacy','.debugai-input'].includes(e.name))continue;const p=path.join(root,e.name);if(e.isDirectory())walk(p,out);else out.push(p);}return out;}
 function sourceGate(root){const failures=[];for(const f of walk(root)){const rel=path.relative(root,f).replaceAll('\\','/');if(!/\.(?:js|mjs|cjs|json|ya?ml|md)$/.test(rel))continue;if(rel==='server/gates.js')continue;let s;try{s=fs.readFileSync(f,'utf8')}catch{continue}if(rel.startsWith('server/')||rel.startsWith('orchestrator/'))for(const re of FORBIDDEN_PROD)if(re.test(s))failures.push(`${rel}:${re}`);}return {pass:failures.length===0,failures};}
 function escapeRe(v){return String(v).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');}
 function serviceBlock(s,name){

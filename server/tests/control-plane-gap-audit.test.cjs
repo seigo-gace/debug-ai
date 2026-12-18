@@ -9,13 +9,13 @@ test("control-plane gap audit distinguishes implemented providers from real unre
   const report=auditControlPlaneGaps();
   assert.equal(report.schema,SCHEMA);
   assert.deepEqual(report.summary,{
-    skill_contracts:26,
-    skill_procedures:26,
+    skill_contracts:27,
+    skill_procedures:27,
     skill_procedures_missing:0,
-    declared_tools:20,
-    runtime_tools_available:15,
+    declared_tools:21,
+    runtime_tools_available:16,
     runtime_tools_missing:5,
-    capability_requirements:20,
+    capability_requirements:21,
     capability_requirements_unresolved:0
   });
   assert.deepEqual(report.missing_skill_procedures,[]);

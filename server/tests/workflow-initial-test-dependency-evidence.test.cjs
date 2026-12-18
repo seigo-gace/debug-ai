@@ -103,3 +103,15 @@ test("unread configured callers are explicitly identified without expanding the 
   assert.equal(coverage.coverage,"PARTIAL");
  });
 });
+
+test("configured test globs do not become pseudo caller paths",()=>{
+ fixture(root=>{
+  fs.writeFileSync(path.join(root,"package.json"),JSON.stringify({scripts:{test:"node --test tests/*.test.cjs server/tests/*.test.cjs mcp/tests/*.test.mjs"}}));
+  fs.mkdirSync(path.join(root,"scripts"));
+  fs.writeFileSync(path.join(root,"scripts","new.cjs"),"module.exports=1;\n");
+  const initial=initialInvestigationEvidence(root,{request:"Create a new CLI",candidatePaths:["scripts/new.cjs"]});
+  const coverage=initial.records.find(x=>x.kind==="initial_candidate_caller_coverage");
+  assert.equal(coverage,undefined);
+  assert.deepEqual(initial.scope.unavailable,[]);
+ });
+});

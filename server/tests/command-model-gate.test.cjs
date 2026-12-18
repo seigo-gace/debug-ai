@@ -348,6 +348,10 @@ test("personal Code Scout final grammar excludes further tool requests without d
  const {personalFinalCodeScoutResponseFormat}=require("../adapters/command-model-gate.js");const schema=personalFinalCodeScoutResponseFormat().schema;
  assert.equal(schema.additionalProperties,false);assert.equal(Object.hasOwn(schema.properties,"tool_requests"),false);
  assert.deepEqual(schema.required,["relevant_files","call_path","excluded_files","unknowns","contract_mismatch"]);assert.ok(schema.properties.claims);assert.equal(schema.properties.contract_mismatch.anyOf[0].type,"null");
+ const unknownItem=schema.properties.unknowns.items;assert.equal(unknownItem.minLength,1);assert.equal(unknownItem.maxLength,512);assert.equal(Object.hasOwn(unknownItem,"pattern"),false);
+ const {parseAndValidateRoleOutput}=require("../control/role-output-validator.js");
+ const malformed={relevant_files:[],call_path:[],excluded_files:[],unknowns:[" "],contract_mismatch:null};
+ assert.throws(()=>parseAndValidateRoleOutput("code_scout",JSON.stringify(malformed),{roleSemantics:"enforce"}),/ROLE_SEMANTIC_INVALID:code_scout:ROLE_FIELD_INVALID:unknowns/);
 });
 
 test("personal reviewer grammar permits evidence requests but final output retains all canonical claims",()=>{

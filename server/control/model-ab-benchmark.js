@@ -64,7 +64,7 @@ function makeAiCoreCaller({
   dispatcher=null,
   runtimeContextTokens=process.env.DEBUG_AI_CORE_CONTEXT_TOKENS??null,
   dispatchMode=process.env.DEBUG_AI_CORE_GATE_DISPATCH_MODE||"legacy",
-  modelGateBaseUrls=null
+  modelGateBaseUrls=undefined
 }={}){
   if(!apiKey)throw new Error("AI_CORE_API_KEY_REQUIRED");
   if(!["legacy","model_gates"].includes(dispatchMode))throw new Error("MODEL_AB_DISPATCH_MODE_INVALID");
@@ -76,13 +76,13 @@ function makeAiCoreCaller({
   }
   // Reuse production origin validation and role mapping. In Gate mode the
   // old DEBUG_AI_CORE_URL must never be a fallback for a missing model Gate.
-  const declaredGateUrls=modelGateBaseUrls??{
+  const declaredGateUrls=modelGateBaseUrls===undefined?{
     coder:process.env.DEBUG_AI_CORE_GATE_CODER_URL,
     qwen3:process.env.DEBUG_AI_CORE_GATE_QWEN3_URL,
     granite:process.env.DEBUG_AI_CORE_GATE_GRANITE_URL,
     ministral:process.env.DEBUG_AI_CORE_GATE_MINISTRAL_URL
-  };
-  const gateOrigins=dispatchMode==="model_gates"?normalizeGateUrls(declaredGateUrls):null;
+  } : modelGateBaseUrls;
+  const gateOrigins=dispatchMode==="model_gates"?normalizeGateUrls(declaredGateUrls):null;if(dispatchMode==="model_gates"&&!gateOrigins){const error=new Error("AI_CORE_GATE_CONFIG_INVALID");error.code="AI_CORE_GATE_CONFIG_INVALID";throw error;}
   if(dispatchMode==="legacy"&&!baseUrl)throw new Error("AI_CORE_URL_REQUIRED");
   const legacyEndpoint=dispatchMode==="legacy"?new URL("/v1/chat/completions",baseUrl).toString():null;
   const endpointForRole=role=>{

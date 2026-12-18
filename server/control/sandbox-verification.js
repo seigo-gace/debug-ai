@@ -2,6 +2,7 @@
 const fs=require("node:fs");
 const path=require("node:path");
 const {prepareSandboxJob,waitSandboxResult,snapshotInventory,assertSnapshotManifest}=require("./sandbox-runtime.js");
+const {isDebugAiSelfTestSnapshot}=require("./sandbox-artifact-provision.js");
 
 const {isolatedOperations,preparePatchCandidateSandboxJob}=require("./sandbox-patch-candidate.js");
 
@@ -22,8 +23,9 @@ function configuredChecks(repo){
   const scripts=pkg.scripts||{};
   return CHECKS.filter(c=>typeof scripts[c.script]==="string"&&scripts[c.script].trim());
 }
-function changesVerificationOracle(relative){
-  if(/(^|\/)(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|[^/]*\.(?:test|spec)\.[^/]+)$|(^|\/)(?:tests?|__tests__)(\/|$)/i.test(relative))return true;
+function changesVerificationOracle(relative,operation=null){
+  if(/(^|\/)(?:[^/]*\.(?:test|spec)\.[^/]+|tests?|__tests__)(\/|$)/i.test(relative))return operation?.type!=="create";
+  if(/(^|\/)(?:package(?:-lock)?\.json|npm-shrinkwrap\.json)$/.test(relative))return true;
   // Config edits can disable otherwise unchanged checks. Qualification is held,
   // rather than treating a successful weakened command as candidate evidence.
   const parts=relative.toLowerCase().split("/");
@@ -57,7 +59,7 @@ function toEvidence(result,check){
     snapshot_manifest_digest:result.snapshot?.manifest?.digest||null,
     snapshot_completeness:"NOT_VERIFIED",
     candidate_construction:result.candidate_construction==="MATERIALIZED_VERIFIED"?"MATERIALIZED_VERIFIED":"NOT_CONFIGURED",
-    candidate_manifest_digest:result.candidate_snapshot?.manifest?.digest||null,
+    candidate_manifest_digest:result.candidate_snapshot?.manifest?.digest||null,candidate_post_execution_snapshot:result.candidate_post_execution_snapshot||null,dependency_provisioning:result.dependency_provisioning||null,
     patch_candidate_id:result.candidate_snapshot?.patch_candidate_ref?.id||null,
     patch_candidate_hash:result.candidate_snapshot?.patch_candidate_ref?.candidate_hash||null,
     candidate_changed_paths:Array.isArray(result.candidate_snapshot?.changed_paths)?result.candidate_snapshot.changed_paths.map(x=>x.path):[],
@@ -67,6 +69,10 @@ function toEvidence(result,check){
 function candidateSyntaxChecks(operations){
   const paths=[...new Set(operations.filter(op=>op.type!=="delete"&&/\.[cm]?js$/i.test(op.path)).map(op=>op.path))];
   return paths.map(rel=>({action:"node.check",script:`node --check ${rel}`,check_type:"SYNTAX",timeout_ms:120000,args:{path:rel}}));
+}
+function candidateFocusedTestChecks(operations){
+  const paths=[...new Set(operations.filter(op=>op.type==="create"&&/(^|\/)(?:[^/]*\.(?:test|spec)\.[^/]+|tests?|__tests__)(\/|$)/i.test(op.path)&&/\.[cm]?js$/i.test(op.path)).map(op=>op.path))];
+  return paths.map(rel=>({action:"node.test",script:`node --test ${rel}`,check_type:"UNIT",timeout_ms:240000,args:{path:rel}}));
 }
 function createSandboxVerificationLane({jobRoot=process.env.DEBUG_AI_SANDBOX_JOB_ROOT||"/sandbox-jobs",prepare=prepareSandboxJob,wait=waitSandboxResult}={}){
   async function collect(repo){
@@ -98,13 +104,15 @@ function createSandboxVerificationLane({jobRoot=process.env.DEBUG_AI_SANDBOX_JOB
     const unavailable=reason=>({status:"NOT_CONFIGURED",reason,checks:[],patch_candidate_id:patchCandidate.id,patch_candidate_hash:patchCandidate.candidate_hash});
     // This bounded slice preserves the baseline oracle. Changed tests/configuration
     // need a separately qualified test-strength/dependency admission path.
-    if(operations.some(x=>changesVerificationOracle(x.path)))return unavailable("CANDIDATE_ORACLE_CHANGE_NOT_QUALIFIED");
+    if(operations.some(x=>changesVerificationOracle(x.path,x)))return unavailable("CANDIDATE_ORACLE_CHANGE_NOT_QUALIFIED");
     const pkg=readPackage(patchCandidate.repo);
     if(!pkg)return unavailable("CANDIDATE_PACKAGE_NOT_CONFIGURED");
-    if(["dependencies","devDependencies","optionalDependencies","peerDependencies"].some(key=>Object.keys(pkg[key]||{}).length))return unavailable("CANDIDATE_DEPENDENCIES_NOT_QUALIFIED");
+    const focusedTests=candidateFocusedTestChecks(operations);
+    const hasDeclaredDependencies=["dependencies","devDependencies","optionalDependencies","peerDependencies"].some(key=>Object.keys(pkg[key]||{}).length);
     const packageChecks=configuredChecks(patchCandidate.repo);
-    if(!packageChecks.length)return unavailable("CANDIDATE_CHECKS_NOT_CONFIGURED");
-    const checks=[...candidateSyntaxChecks(operations),...packageChecks];
+    if(hasDeclaredDependencies&&!isDebugAiSelfTestSnapshot(patchCandidate.repo))return unavailable("CANDIDATE_DEPENDENCIES_NOT_QUALIFIED");
+    if(!hasDeclaredDependencies&&!packageChecks.length&&!focusedTests.length)return unavailable("CANDIDATE_CHECKS_NOT_CONFIGURED");
+    const checks=[...candidateSyntaxChecks(operations),...focusedTests,...(focusedTests.length?[]:packageChecks)];
     const out=[];let baselineDigest=null,candidateDigest=null;
     for(const check of checks){
       const {job}=preparePatchCandidateSandboxJob({patchCandidate,jobRoot,action:check.action,args:check.args||{},timeoutMs:check.timeout_ms,requiredPaths:["package.json"]});
@@ -112,7 +120,7 @@ function createSandboxVerificationLane({jobRoot=process.env.DEBUG_AI_SANDBOX_JOB
       if(baselineDigest&& (baselineDigest!==expected.source_snapshot.manifest.digest||candidateDigest!==expected.candidate_snapshot.manifest.digest))throw new Error("SANDBOX_CANDIDATE_SOURCE_CHANGED_BETWEEN_CHECKS");
       baselineDigest=expected.source_snapshot.manifest.digest;candidateDigest=expected.candidate_snapshot.manifest.digest;
       const result=await wait({jobRoot,jobId:job.job_id,timeoutMs:check.timeout_ms+15000});
-      if(result?.schema!=="debugai.sandbox-result/v1"||result.job_id!==job.job_id||result.action!==check.action||result.candidate_construction!=="MATERIALIZED_VERIFIED"||result.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||result.isolation?.backend!=="sidecar+landlock+seccomp"||!Number.isInteger(result.code)||typeof result.timed_out!=="boolean"||result.pass!==(result.code===0&&!result.timed_out)||assertSnapshotManifest(result.snapshot?.manifest).digest!==baselineDigest||assertSnapshotManifest(result.candidate_snapshot?.manifest).digest!==candidateDigest||result.candidate_snapshot?.digest!==expected.candidate_snapshot.digest||JSON.stringify(result.candidate_snapshot?.changed_paths)!==JSON.stringify(expected.candidate_snapshot.changed_paths)||result.candidate_snapshot?.patch_candidate_ref?.id!==patchCandidate.id||result.candidate_snapshot?.patch_candidate_ref?.candidate_hash!==patchCandidate.candidate_hash)throw new Error("SANDBOX_CANDIDATE_RESULT_BINDING_INVALID");
+      if(result?.schema!=="debugai.sandbox-result/v1"||result.job_id!==job.job_id||result.action!==check.action||result.candidate_construction!=="MATERIALIZED_VERIFIED"||result.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||result.isolation?.backend!=="sidecar+landlock+seccomp"||!Number.isInteger(result.code)||typeof result.timed_out!=="boolean"||result.pass!==(result.code===0&&!result.timed_out)||assertSnapshotManifest(result.snapshot?.manifest).digest!==baselineDigest||assertSnapshotManifest(result.candidate_snapshot?.manifest).digest!==candidateDigest||result.candidate_snapshot?.digest!==expected.candidate_snapshot.digest||JSON.stringify(result.candidate_snapshot?.changed_paths)!==JSON.stringify(expected.candidate_snapshot.changed_paths)||result.candidate_snapshot?.patch_candidate_ref?.id!==patchCandidate.id||result.candidate_snapshot?.patch_candidate_ref?.candidate_hash!==patchCandidate.candidate_hash||result.candidate_post_execution_snapshot?.status!=="PASS"||result.candidate_post_execution_snapshot?.manifest_digest!==candidateDigest)throw new Error("SANDBOX_CANDIDATE_RESULT_BINDING_INVALID");
       // Revalidate the owning source after the check; a stale result cannot qualify it.
       isolatedOperations(patchCandidate);
       if(snapshotInventory(patchCandidate.repo,{requiredPaths:["package.json"]}).digest!==baselineDigest)throw new Error("SANDBOX_CANDIDATE_SOURCE_CHANGED_DURING_CHECK");
@@ -122,9 +130,16 @@ function createSandboxVerificationLane({jobRoot=process.env.DEBUG_AI_SANDBOX_JOB
         // Save the remaining inventory as NOT_RUN rather than claiming success.
         return {status:"FINAL_INVALID",checks:out,pending_checks:checks.slice(out.length).map(c=>({name:"sandbox:"+c.script,check_type:c.check_type,status:"NOT_RUN",reason:"SYNTAX_PREREQUISITE_FAILED"})),patch_candidate_id:patchCandidate.id,patch_candidate_hash:patchCandidate.candidate_hash,semantic_verification:"UNKNOWN"};
       }
+      if(evidence.status==="FAIL"){
+        // A real candidate-bound failure is sufficient evidence for the
+        // existing correction loop. Do not spend another expensive check on
+        // the same rejected candidate; retain the unexecuted inventory so
+        // later stages cannot mistake it for a complete verification.
+        return {status:"FINAL_INVALID",checks:out,pending_checks:checks.slice(out.length).map(c=>({name:"sandbox:"+c.script,check_type:c.check_type,status:"NOT_RUN",reason:"PREREQUISITE_FAILED"})),patch_candidate_id:patchCandidate.id,patch_candidate_hash:patchCandidate.candidate_hash,semantic_verification:"UNKNOWN",dependency_qualification:hasDeclaredDependencies?"PROVISIONED_EXACT_SOURCE_BOUND":"NOT_REQUIRED"};
+      }
     }
-    return {status:out.some(x=>x.status!=="PASS")?"FINAL_INVALID":"FINAL_VALID",checks:out,patch_candidate_id:patchCandidate.id,patch_candidate_hash:patchCandidate.candidate_hash,semantic_verification:"UNKNOWN"};
+    return {status:out.some(x=>x.status!=="PASS")?"FINAL_INVALID":"FINAL_VALID",checks:out,patch_candidate_id:patchCandidate.id,patch_candidate_hash:patchCandidate.candidate_hash,semantic_verification:"UNKNOWN",dependency_qualification:hasDeclaredDependencies?"PROVISIONED_EXACT_SOURCE_BOUND":"NOT_REQUIRED"};
   }
   return {collect,collectCandidate};
 }
-module.exports={CHECKS,configuredChecks,candidateSyntaxChecks,toEvidence,createSandboxVerificationLane};
+module.exports={CHECKS,configuredChecks,candidateSyntaxChecks,candidateFocusedTestChecks,toEvidence,createSandboxVerificationLane};

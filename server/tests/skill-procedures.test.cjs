@@ -21,6 +21,10 @@ test("Operational skill procedures are structurally valid",()=>{
   assert.match(compileSkillProcedure("causal-chain-builder"),/unsupported_links/i);
   assert.match(compileSkillProcedure("alternate-hypothesis-seed"),/materially distinct alternative/i);
   assert.match(compileSkillProcedure("evidence-first-research"),/never fill an evidence gap from model memory/i);
+  assert.match(compileSkillProcedure("asset-reuse-research"),/authoritative public-source discovery only/i);
+  assert.match(compileSkillProcedure("asset-reuse-research"),/exact canonical original/i);
+  assert.match(compileSkillProcedure("asset-reuse-research"),/source\.verify/i);
+  assert.match(compileSkillProcedure("asset-reuse-research"),/never grants write/i);
   assert.match(compileSkillProcedure("source-verifier"),/verification is VERIFIED.*target_version/i);
   assert.match(compileSkillProcedure("source-priority-filter"),/Authority priority does not erase a conflict/i);
   assert.match(compileSkillProcedure("version-specific-research"),/Do not merge behavior across versions/i);

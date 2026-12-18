@@ -11,14 +11,15 @@ const {contentHash}=require("../../../orchestrator/durable-contracts.js");
  * or unvalidated "I'm done" claim is persisted as authoritative evidence.
  */
 function makeModelStepExecutor({
-  callModel,buildPrompt,validateIntermediate,validateFinal,maxStepResponseBytes=8192,repairIntermediate=false,repairStalledProgress=repairIntermediate,repairFinal=false
+  callModel,buildPrompt,validateIntermediate,validateFinal,maxStepResponseBytes=8192,repairIntermediate=false,repairStalledProgress=repairIntermediate,repairFinal=false,candidateEditStrategy=null
 }={}){
   if([callModel,buildPrompt,validateIntermediate,validateFinal].some(fn=>typeof fn!=="function"))
     throw new ContinuationError("MODEL_STEP_PORTS_REQUIRED");
   if(maxStepResponseBytes!==null&&(!Number.isSafeInteger(maxStepResponseBytes)||maxStepResponseBytes<1))
     throw new ContinuationError("MODEL_STEP_LIMIT_INVALID");
   return async function executeStep(ctx){
-    const prompt=await buildPrompt(ctx);
+    const builtPrompt=await buildPrompt(ctx);
+    const prompt=candidateEditStrategy===null?builtPrompt:{...builtPrompt,candidateEditStrategy};
     if(!prompt||typeof prompt!=="object")throw new ContinuationError("STEP_PROMPT_REQUIRED");
     // Model layer owns scheduling, timeout and per-role token limits.
     function decode(raw){

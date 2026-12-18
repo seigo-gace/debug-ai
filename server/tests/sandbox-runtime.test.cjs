@@ -78,3 +78,31 @@ test("candidate Node syntax job keeps exact BASELINE digest shared with package 
     assert.throws(()=>prepareSandboxJob({sourceRepo:f.repo,jobRoot:f.jobs,action:"node.check",args:{path:"absent.js"},timeoutMs:5000,requiredPaths:["package.json"],candidate}),/SANDBOX_NODE_CHECK_CANDIDATE_PATH_MISSING/);
   }finally{f.cleanup();}
 });
+
+test("candidate node.test is restricted to an isolated candidate snapshot",()=>{
+  const f=fixture();
+  try{
+    const candidate={operations:[{type:"create",path:"added.test.cjs",content_utf8:"const test=require('node:test');test('ok',()=>{});\n"}]};
+    const job=prepareSandboxJob({sourceRepo:f.repo,jobRoot:f.jobs,action:"node.test",args:{path:"added.test.cjs"},timeoutMs:5000,candidate});
+    assert.equal(readSandboxRequest(job.job_dir).action,"node.test");
+    assert.throws(()=>prepareSandboxJob({sourceRepo:f.repo,jobRoot:f.jobs,action:"node.test",args:{path:"a.test.cjs"},timeoutMs:5000}),/SANDBOX_NODE_TEST_CANDIDATE_REQUIRED/);
+    assert.equal(fs.existsSync(path.join(f.repo,"added.test.cjs")),false);
+  }finally{f.cleanup();}
+});
+
+test("candidate execution records post-run snapshot mutation as a failed result",()=>{
+  const f=fixture();
+  try{
+    const job=prepareSandboxJob({sourceRepo:f.repo,jobRoot:f.jobs,action:"node.test",args:{path:"added.test.cjs"},timeoutMs:5000,candidate:{operations:[{type:"create",path:"added.test.cjs",content_utf8:"const test=require('node:test');test('ok',()=>{});\n"}]}});
+    const fake=(command,args)=>{
+      if(args[0]==="--probe")return{status:0,stdout:"LANDLOCK_ABI=4\n",stderr:""};
+      fs.writeFileSync(path.join(job.job_dir,"repo","added.test.cjs"),"tampered\n");
+      return{status:0,stdout:"ok",stderr:""};
+    };
+    const result=runPreparedSandboxJob({jobDir:job.job_dir,spawnSyncImpl:fake});
+    assert.equal(result.pass,false);
+    assert.equal(result.code,1);
+    assert.equal(result.candidate_post_execution_snapshot.status,"FAIL");
+    assert.equal(readSandboxResult({jobRoot:f.jobs,jobId:job.job_id}).candidate_post_execution_snapshot.status,"FAIL");
+  }finally{f.cleanup();}
+});

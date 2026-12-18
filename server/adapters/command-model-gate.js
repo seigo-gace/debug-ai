@@ -7,7 +7,9 @@ const {performance}=require("node:perf_hooks");
 const {createHash}=require("node:crypto");
 const {readInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,readGateErrorDiagnostics}=require("./chat-model-gate.js");
 const {WORK_ITEM_ENVELOPE,SCOUT_ACQUIRE_ENVELOPE,workItemResponseFormat}=require("../control/invocation-compiler.js");
+const {buildPromptComposition}=require("../control/prompt-composition.js");
 const {workItemStepMaxTokens}=require("../control/role-runtime-budgets.js");
+const {normalizeNativeToolCalls,nativeResearchToolDefinitions}=require("./native-tool-call-compat.js");
 // Character/item limits for work-item JSON. Evidence: r4-97a1ca7 successful
 // researcher completions 116–243 tokens; discarded runaway 4096 tokens.
 // Durable work-item answers max 860 chars (n=41); remaining_work max 40 chars.
@@ -76,6 +78,13 @@ function validateRequirementItemCoverageRows(coverage,{maxRows=null}={}){
 }
 function boundedString(maxLength){return {type:"string",maxLength};}
 function boundedStringList(maxItems,maxItemLength){return {type:"array",items:boundedString(maxItemLength),maxItems};}
+// Code Scout runtime validation accepts only non-blank strings. Use the
+// documented length keywords without a pattern: llama.cpp issue #30749
+// reports that pattern plus min/maxLength can silently discard the length
+// bounds, while #27580 makes regex shorthand classes unsafe for GBNF. The
+// existing post-decode validator remains authoritative for non-blank values.
+function nonBlankBoundedString(maxLength){return {type:"string",minLength:1,maxLength};}
+function nonBlankBoundedStringList(maxItems,maxItemLength){return {type:"array",items:nonBlankBoundedString(maxItemLength),maxItems};}
 function resolveWorkItemStepRole(options={}){
   if(typeof options.workItemRole==="string"&&options.workItemRole.trim())return options.workItemRole.trim();
   if(options.researchSourceTarget!==undefined)return "researcher";
@@ -277,8 +286,8 @@ function reviewerWorkItemResponseFormat(evidenceIds,positiveAllowed=true,negativ
  return workItemResponseFormat({result:{anyOf:results},progress:{type:"object",properties:{completed_claims:stepClaims,evidence_refs:refs,remaining_work:boundedString(WORK_ITEM_RESPONSE_BOUNDS.remaining_work)},required:["completed_claims","evidence_refs","remaining_work"],additionalProperties:true}});
 }
 function personalFinalCodeScoutResponseFormat({workItemBounds=false}={}){
- const pathStrings=workItemBounds?boundedStringList(WORK_ITEM_RESPONSE_BOUNDS.scout_path_entries,WORK_ITEM_RESPONSE_BOUNDS.scout_path_item):{type:"array",items:{type:"string"}};
- const pathField=workItemBounds?boundedString(WORK_ITEM_RESPONSE_BOUNDS.scout_path_item):{type:"string"};
+ const pathStrings=workItemBounds?nonBlankBoundedStringList(WORK_ITEM_RESPONSE_BOUNDS.scout_path_entries,WORK_ITEM_RESPONSE_BOUNDS.scout_path_item):{type:"array",items:nonBlankBoundedString(WORK_ITEM_RESPONSE_BOUNDS.scout_path_item)};
+ const pathField=nonBlankBoundedString(WORK_ITEM_RESPONSE_BOUNDS.scout_path_item);
  const claims=workItemBounds?{type:"array",maxItems:WORK_ITEM_RESPONSE_BOUNDS.scout_claims_per_step,items:{type:"object",additionalProperties:true}}:{type:"array",items:{type:"object",additionalProperties:true}};
  return {type:"json_object",schema:{type:"object",properties:{relevant_files:pathStrings,call_path:pathStrings,excluded_files:pathStrings,unknowns:pathStrings,contract_mismatch:{anyOf:[{type:"null"},{type:"object",properties:{file:pathField,expected:pathField,observed:pathField},required:["file","expected","observed"],additionalProperties:false}]},claims},required:["relevant_files","call_path","excluded_files","unknowns","contract_mismatch"],additionalProperties:false}};
 }
@@ -368,7 +377,7 @@ function scopedPlanningDeliverableFormat(capability,options){
     reject("PERSONAL_PLANNING_REVISION_SCOPE_INVALID");
   return planningDeliverableResponseFormat(capability,scope,{unknowns:prior.unknowns,claims:bindings.map(x=>x?.claim_digest),evidence:packet.task.evidence.map(e=>e?.evidence_id)});
 }
-function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dataClass,thinkingOverride,outputEnvelope,reviewPositiveAllowed,reviewNegativeAllowed,reviewEvidenceIds,reviewCitationTarget,scoutWorkItem,scoutPageFinal,scoutRepairScope,reviewSourceScope,reviewSynthesis,researchAcquisition,researchSourceTarget,researchQuoteLineIndices,researchRequirementItemIds,workItemRole,workItemStepKind,workItemEvidenceTools,promptCache,planningRevisionSections}={},externalQualification){
+function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dataClass,thinkingOverride,outputEnvelope,reviewPositiveAllowed,reviewNegativeAllowed,reviewEvidenceIds,reviewCitationTarget,scoutWorkItem,scoutPageFinal,scoutRepairScope,reviewSourceScope,reviewSynthesis,researchAcquisition,nativeToolCalls,nativeToolNames,researchSourceTarget,researchQuoteLineIndices,researchRequirementItemIds,developmentRequirementIds,workItemRole,workItemStepKind,workItemEvidenceTools,promptCache,planningRevisionSections}={},externalQualification){
   if(!spec)reject("COMMAND_MODEL_NOT_CONFIGURED");
   if(promptCache!==undefined&&(!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||typeof promptCache!=="boolean"))reject("COMMAND_PROMPT_CACHE_INVALID");
   let advisoryCase=false;
@@ -382,9 +391,11 @@ function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dat
   if(researchQuoteLineIndices!==undefined&&(researchSourceTarget===undefined||!Array.isArray(researchQuoteLineIndices)||researchQuoteLineIndices.some(n=>!Number.isSafeInteger(n)||n<1)||new Set(researchQuoteLineIndices).size!==researchQuoteLineIndices.length))reject("COMMAND_GATE_RESEARCH_QUOTE_LINES_INVALID");
   if(researchRequirementItemIds!==undefined&&(!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||outputEnvelope!==WORK_ITEM_ENVELOPE||scoutWorkItem!==undefined||reviewEvidenceIds!==undefined||workItemRole!=="researcher"))reject("COMMAND_GATE_RESEARCH_REQUIREMENT_ITEM_IDS_INVALID");
   if(researchRequirementItemIds!==undefined)normalizeRequirementItemIds(researchRequirementItemIds);
+  if(developmentRequirementIds!==undefined&&(!isPersonalModel(model)||model!==PERSONAL_PLANNER||dataClass!=="LOCAL_ONLY"||outputEnvelope!==PERSONAL_DEVELOPMENT_SELECTION_ENVELOPE||!Array.isArray(developmentRequirementIds)||developmentRequirementIds.some(id=>typeof id!=="string"||!/^(?:r\d+)$/.test(id))||new Set(developmentRequirementIds).size!==developmentRequirementIds.length))reject("COMMAND_DEVELOPMENT_REQUIREMENT_IDS_INVALID");
   if(workItemEvidenceTools!==undefined&&(!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||outputEnvelope!==WORK_ITEM_ENVELOPE||!["causal_scout","diagnoser","patch_engineer","local_reviewer"].includes(workItemRole)||scoutWorkItem!==undefined||(workItemRole==="local_reviewer"?reviewEvidenceIds===undefined||reviewSourceScope===true:reviewEvidenceIds!==undefined)||researchSourceTarget!==undefined||researchRequirementItemIds!==undefined||workItemStepKind!==undefined||!Array.isArray(workItemEvidenceTools)||!workItemEvidenceTools.length||new Set(workItemEvidenceTools).size!==workItemEvidenceTools.length||workItemEvidenceTools.some(t=>typeof t!=="string"||!require("../control/role-contracts.js").getRoleContract(workItemRole).allowed_tools.includes(t))))reject("COMMAND_GATE_WORK_ITEM_EVIDENCE_TOOLS_INVALID");
   if(workItemStepKind!==undefined&&(workItemStepKind!=="synthesis"||outputEnvelope!==WORK_ITEM_ENVELOPE))reject("COMMAND_GATE_WORK_ITEM_STEP_KIND_INVALID");
   if(researchAcquisition!==undefined&&(researchAcquisition!==true||!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||outputEnvelope!==SCOUT_ACQUIRE_ENVELOPE))reject("COMMAND_GATE_RESEARCH_ACQUISITION_INVALID");
+  if(nativeToolCalls!==undefined&&(nativeToolCalls!==true||researchAcquisition!==true||!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||outputEnvelope!==SCOUT_ACQUIRE_ENVELOPE||!Array.isArray(nativeToolNames)||!nativeToolNames.length||nativeToolNames.some(name=>typeof name!=="string"||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(name))))reject("COMMAND_GATE_NATIVE_TOOL_CALLS_INVALID");
   if(scoutWorkItem!==undefined&&(scoutWorkItem!==true||!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||outputEnvelope!==WORK_ITEM_ENVELOPE||reviewEvidenceIds!==undefined))reject("COMMAND_GATE_SCOUT_WORK_ITEM_INVALID");
   if(scoutPageFinal!==undefined&&(scoutPageFinal!==true||scoutWorkItem!==true))reject("COMMAND_GATE_SCOUT_PAGE_PROTOCOL_INVALID");
   if(scoutRepairScope!==undefined&&(scoutPageFinal!==true||scoutWorkItem!==true||!["call_path","quote"].includes(scoutRepairScope)))reject("COMMAND_GATE_SCOUT_REPAIR_SCOPE_INVALID");
@@ -457,12 +468,21 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     const identity=await boundedJson(identityResponse,16384);
     if(identity?.object!=="list"||!Array.isArray(identity.data)||identity.data.length!==1||identity.data[0]?.object!=="model"||identity.data[0]?.id!==spec.model_id)reject("COMMAND_GATE_IDENTITY_MISMATCH");
     if(abort.aborted||Date.now()>=deadlineAt)reject(signal?.aborted?"COMMAND_CANCELLED":"COMMAND_DEADLINE_EXPIRED");
-    const body={model:spec.model_id,messages:[{role:"system",content:system},{role:"user",content:user}],max_tokens:dispatchMaxTokens,temperature:0,stream:false,response_format:options.outputEnvelope===WORK_ITEM_ENVELOPE?selectWorkItemResponseFormat(options):options.outputEnvelope===PERSONAL_ADVISORY_ENVELOPE?personalAdvisoryResponseFormat():options.outputEnvelope===PERSONAL_PLAN_ENVELOPE?personalPlanResponseFormat():options.outputEnvelope===PERSONAL_DEVELOPMENT_SELECTION_ENVELOPE?developmentSelectionResponseFormat():options.outputEnvelope===PERSONAL_PLANNING_SELECTION_ENVELOPE?planningSelectionResponseFormat():options.outputEnvelope===PERSONAL_DESIGN_DELIVERABLE_ENVELOPE?scopedPlanningDeliverableFormat("design",options):options.outputEnvelope===PERSONAL_PLAN_DELIVERABLE_ENVELOPE?scopedPlanningDeliverableFormat("planning",options):options.outputEnvelope===SCOUT_ACQUIRE_ENVELOPE?(options.researchAcquisition===true?researcherAcquisitionResponseFormat():{type:"json_object",schema:personalToolRequestSchema()}):options.outputEnvelope===PERSONAL_FINAL_CODE_SCOUT?personalFinalCodeScoutResponseFormat():options.outputEnvelope===PERSONAL_CODE_SCOUT?personalCodeScoutResponseFormat():options.outputEnvelope===PERSONAL_REVIEWER?personalReviewerResponseFormat(false,options.reviewPositiveAllowed!==false,options.reviewEvidenceIds??null,options.reviewNegativeAllowed!==false):options.outputEnvelope===PERSONAL_FINAL_REVIEWER?personalReviewerResponseFormat(true,options.reviewPositiveAllowed!==false,options.reviewEvidenceIds??null,options.reviewNegativeAllowed!==false,options.reviewCitationTarget??null):options.outputEnvelope===PERSONAL_PATCH_ENGINEER?personalPatchEngineerResponseFormat():options.outputEnvelope===PERSONAL_FINAL_PATCH_ENGINEER?personalPatchEngineerResponseFormat(true):{type:"json_object"}};
+    const body={model:spec.model_id,messages:[{role:"system",content:system},{role:"user",content:user}],max_tokens:dispatchMaxTokens,temperature:0,stream:false,response_format:options.outputEnvelope===WORK_ITEM_ENVELOPE?selectWorkItemResponseFormat(options):options.outputEnvelope===PERSONAL_ADVISORY_ENVELOPE?personalAdvisoryResponseFormat():options.outputEnvelope===PERSONAL_PLAN_ENVELOPE?personalPlanResponseFormat():options.outputEnvelope===PERSONAL_DEVELOPMENT_SELECTION_ENVELOPE?developmentSelectionResponseFormat({requirementIds:options.developmentRequirementIds??[]}):options.outputEnvelope===PERSONAL_PLANNING_SELECTION_ENVELOPE?planningSelectionResponseFormat():options.outputEnvelope===PERSONAL_DESIGN_DELIVERABLE_ENVELOPE?scopedPlanningDeliverableFormat("design",options):options.outputEnvelope===PERSONAL_PLAN_DELIVERABLE_ENVELOPE?scopedPlanningDeliverableFormat("planning",options):options.outputEnvelope===SCOUT_ACQUIRE_ENVELOPE?(options.researchAcquisition===true?researcherAcquisitionResponseFormat():{type:"json_object",schema:personalToolRequestSchema()}):options.outputEnvelope===PERSONAL_FINAL_CODE_SCOUT?personalFinalCodeScoutResponseFormat():options.outputEnvelope===PERSONAL_CODE_SCOUT?personalCodeScoutResponseFormat():options.outputEnvelope===PERSONAL_REVIEWER?personalReviewerResponseFormat(false,options.reviewPositiveAllowed!==false,options.reviewEvidenceIds??null,options.reviewNegativeAllowed!==false):options.outputEnvelope===PERSONAL_FINAL_REVIEWER?personalReviewerResponseFormat(true,options.reviewPositiveAllowed!==false,options.reviewEvidenceIds??null,options.reviewNegativeAllowed!==false,options.reviewCitationTarget??null):options.outputEnvelope===PERSONAL_PATCH_ENGINEER?personalPatchEngineerResponseFormat():options.outputEnvelope===PERSONAL_FINAL_PATCH_ENGINEER?personalPatchEngineerResponseFormat(true):{type:"json_object"}};
+    if(options.nativeToolCalls===true){
+      const nativeFormat=body.response_format;
+      body.tools=nativeResearchToolDefinitions(nativeFormat,options.nativeToolNames);
+      if(!body.tools.length)reject("COMMAND_GATE_NATIVE_TOOL_CALLS_INVALID");
+      delete body.response_format;
+      body.tool_choice="auto";
+    }
     // Qwen candidate template is known from the current GGUF qualification
     // design. Do not assume the external provider accepts llama.cpp settings.
     if(localModel(model)||model==="qwen35_teaching")body.chat_template_kwargs={enable_thinking:options.thinkingOverride===true};
     if(options.promptCache!==undefined)body.cache_prompt=options.promptCache;
     const requestHeaders={...headers,"X-AI-Core-Client":"debug-ai"};
+    const serialized=JSON.stringify(body);
+    const promptComposition=buildPromptComposition({system,user,requestBody:serialized,body,metadata:{...(options.promptComposition||{}),model,source:"command-model-gate",effective_output_tokens:dispatchMaxTokens}});
     // Local inference joins the existing bounded admission queue before dispatch.
     // Keep the original absolute deadline; never replay an ambiguous POST.
     const admissionDeadline=()=>Math.min(hardDeadline,deadlineAt+extraAdmission);
@@ -486,7 +506,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
           const bounded=await executeBoundedReasoningForCommand({model,spec,options,fetchImpl,apiKey,transport,signal:attemptSignal,headersBase:requestHeaders,responseFormat:body.response_format,budgetOverrides:options.boundedReasoning});
           const elapsed=Math.max(0,Math.floor(performance.now()-started));
           const knownPhaseTotal=key=>{const phases=bounded.bounded_reasoning?.phases||[];return phases.length&&phases.every(p=>Number.isFinite(p[key])&&p[key]>=0)?phases.reduce((n,p)=>n+p[key],0):null;};
-          const telemetry={queue_wait_ms:queueWaitMs+confirmedGateWaitMs,upstream_request_wall_ms:Math.max(0,elapsed-confirmedGateWaitMs),role_wall_ms:queueWaitMs+elapsed,prompt_tokens:knownPhaseTotal("prompt_tokens"),completion_tokens:knownPhaseTotal("completion_tokens"),total_tokens:knownPhaseTotal("total_tokens"),...((bounded.bounded_reasoning?.phases||[]).length?{dispatch_phase_receipts:bounded.bounded_reasoning.phases.map(p=>({phase:p.phase,request_body_sha256:p.request_body_sha256,system_prompt_sha256:p.system_prompt_sha256,user_prompt_sha256:p.user_prompt_sha256,prompt_tokens:p.prompt_tokens,completion_tokens:p.completion_tokens,total_tokens:p.total_tokens}))}:{}),prefix_hash:createHash("sha256").update(system).digest("hex"),prompt_cache_requested:options.promptCache??null};
+          const telemetry={queue_wait_ms:queueWaitMs+confirmedGateWaitMs,upstream_request_wall_ms:Math.max(0,elapsed-confirmedGateWaitMs),role_wall_ms:queueWaitMs+elapsed,prompt_tokens:knownPhaseTotal("prompt_tokens"),completion_tokens:knownPhaseTotal("completion_tokens"),total_tokens:knownPhaseTotal("total_tokens"),prompt_composition:promptComposition,...((bounded.bounded_reasoning?.phases||[]).length?{dispatch_phase_receipts:bounded.bounded_reasoning.phases.map(p=>({phase:p.phase,request_body_sha256:p.request_body_sha256,system_prompt_sha256:p.system_prompt_sha256,user_prompt_sha256:p.user_prompt_sha256,prompt_tokens:p.prompt_tokens,completion_tokens:p.completion_tokens,total_tokens:p.total_tokens}))}:{}),prefix_hash:createHash("sha256").update(system).digest("hex"),prompt_cache_requested:options.promptCache??null};
           if(bounded.finish_reason!=="stop"||typeof bounded.content!=="string"||!bounded.content.trim()){
             reject("COMMAND_GATE_INCOMPLETE_RESPONSE",{telemetry,completion_kind:"REASONING_ONLY"});
           }
@@ -528,7 +548,6 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     else if(options.expectedWeightBinding!=null)reject("INFERENCE_WEIGHT_BINDING_INVALID");
     dispatched=true;
     let envelope,weightIdentity=null,localBudget=null,recovered=false;
-    const serialized=JSON.stringify(body);
     try{
       let response;
       for(;;){
@@ -581,12 +600,20 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     if(envelope.model!==spec.model_id)reject("COMMAND_GATE_RESPONSE_MODEL_MISMATCH");
     if(!Array.isArray(envelope.choices)||envelope.choices.length!==1)reject("COMMAND_GATE_RESPONSE_INVALID");
     const teacherReceipt=model==="deepseek"&&options.effectId?validateTeacherReceipt(envelope.teacher_receipt,options.effectId,{generation:envelope.id,requireSettled:true}):null;
-    const choice=envelope.choices[0],content=choice?.message?.content,usage=envelope.usage;
+    const choice=envelope.choices[0],message=choice?.message,usage=envelope.usage;
+    let content=message?.content;
+    let nativeToolContent=null;
+    if(options.nativeToolCalls===true){
+      try{nativeToolContent=normalizeNativeToolCalls(message,{allowedNames:options.nativeToolNames});}
+      catch(error){reject(error.code||"COMMAND_GATE_NATIVE_TOOL_CALLS_INVALID",{native_tool_error:error.meta||null});}
+      if(nativeToolContent!==null)content=nativeToolContent;
+    }
     const elapsed=Math.max(0,Math.floor(performance.now()-started));
-    const telemetry={queue_wait_ms:queueWaitMs+confirmedGateWaitMs,upstream_request_wall_ms:Math.max(0,elapsed-confirmedGateWaitMs),role_wall_ms:queueWaitMs+elapsed,prompt_tokens:number(usage?.prompt_tokens),completion_tokens:number(usage?.completion_tokens),total_tokens:number(usage?.total_tokens),...(localModel(model)?{request_body_sha256:createHash("sha256").update(serialized).digest("hex"),system_prompt_sha256:createHash("sha256").update(system).digest("hex"),user_prompt_sha256:createHash("sha256").update(user).digest("hex"),prefix_hash:createHash("sha256").update(system).digest("hex"),prompt_cache_requested:options.promptCache??null,prompt_eval_ms:number(envelope.timings?.prompt_ms)??number(envelope.timings?.prompt_eval_ms),decode_ms:number(envelope.timings?.predicted_ms)??number(envelope.timings?.decode_ms),cache_hit_tokens:number(envelope.timings?.cache_hit_tokens)??number(envelope.timings?.cached_tokens)??number(envelope.timings?.cache_n)??number(usage?.prompt_tokens_details?.cached_tokens),cache_miss_tokens:number(envelope.timings?.cache_miss_tokens)??number(envelope.timings?.prompt_n)}:{}),cost:teacherReceipt?teacherReceipt.charge_units/1e12:number(usage?.cost)};
+    const telemetry={queue_wait_ms:queueWaitMs+confirmedGateWaitMs,upstream_request_wall_ms:Math.max(0,elapsed-confirmedGateWaitMs),role_wall_ms:queueWaitMs+elapsed,prompt_tokens:number(usage?.prompt_tokens),completion_tokens:number(usage?.completion_tokens),total_tokens:number(usage?.total_tokens),prompt_composition:promptComposition,...(localModel(model)?{request_body_sha256:createHash("sha256").update(serialized).digest("hex"),system_prompt_sha256:createHash("sha256").update(system).digest("hex"),user_prompt_sha256:createHash("sha256").update(user).digest("hex"),prefix_hash:createHash("sha256").update(system).digest("hex"),prompt_cache_requested:options.promptCache??null,prompt_eval_ms:number(envelope.timings?.prompt_ms)??number(envelope.timings?.prompt_eval_ms),decode_ms:number(envelope.timings?.predicted_ms)??number(envelope.timings?.decode_ms),cache_hit_tokens:number(envelope.timings?.cache_hit_tokens)??number(envelope.timings?.cached_tokens)??number(envelope.timings?.cache_n)??number(usage?.prompt_tokens_details?.cached_tokens),cache_miss_tokens:number(envelope.timings?.cache_miss_tokens)??number(envelope.timings?.prompt_n)}:{}),cost:teacherReceipt?teacherReceipt.charge_units/1e12:number(usage?.cost)};
     await options.dispatchBudget?.({kind:"MODEL_USAGE",total_tokens:Number.isSafeInteger(telemetry.total_tokens)?telemetry.total_tokens:null});
-    if(choice?.finish_reason!=="stop"||typeof content!=="string"||!content.trim()||choice?.message?.tool_calls?.length){
-      const completion_kind=choice?.finish_reason==="length"?"OUTPUT_LIMIT":choice?.message?.tool_calls?.length?"UNEXPECTED_TOOL_CALL":typeof content!=="string"||!content.trim()?(typeof choice?.message?.reasoning_content==="string"&&choice.message.reasoning_content.trim()?"REASONING_ONLY":"EMPTY_FINAL"):"OTHER_FINISH";
+    const nativeCompletion=nativeToolContent!==null;
+    if((!nativeCompletion&&choice?.finish_reason!=="stop")||(nativeCompletion&&! ["stop","tool_calls"].includes(choice?.finish_reason))||typeof content!=="string"||!content.trim()||(!nativeCompletion&&message?.tool_calls?.length)){
+      const completion_kind=choice?.finish_reason==="length"?"OUTPUT_LIMIT":message?.tool_calls?.length?"UNEXPECTED_TOOL_CALL":typeof content!=="string"||!content.trim()?(typeof message?.reasoning_content==="string"&&message.reasoning_content.trim()?"REASONING_ONLY":"EMPTY_FINAL"):"OTHER_FINISH";
       reject("COMMAND_GATE_INCOMPLETE_RESPONSE",{telemetry,completion_kind,work_item_step_max_tokens:options.outputEnvelope===WORK_ITEM_ENVELOPE?dispatchMaxTokens:null,...(localBudget?{local_context_budget:localBudget}:{})});
     }
     if(options.outputEnvelope===WORK_ITEM_ENVELOPE){

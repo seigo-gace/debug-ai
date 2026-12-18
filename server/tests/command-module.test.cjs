@@ -2,6 +2,7 @@
 const test=require("node:test"),assert=require("node:assert/strict");
 const {createCommandModule,qualificationPacket,makePacket,validateCandidate}=require("../command-module/index.js");
 const {ROLES}=require("../roles.js");
+const {repairDevelopmentAcceptanceBindings,developmentSelectionResponseFormat}=require("../command-module/work-graph.js");
 const {createWorkflow}=require("../workflow.js");
 const packet=qualificationPacket({id:"synthetic_01",instruction:"Inspect an invalid JSON file without modifying it."});
 function plan(overrides={}){
@@ -277,6 +278,7 @@ test("Lord fixed master policy is shared with personal specialists and absent fr
   for(const outputEnvelope of [null,WORK_ITEM_ENVELOPE,...(["code_scout","researcher"].includes(role)?[SCOUT_ACQUIRE_ENVELOPE]:[])]){
    const x=compileInvocation(role,{task:"Read actual source",extraSystem:"Trusted phase policy",personalDevelopment:true,outputEnvelope});
    assert.ok(x.system.startsWith(PERSONAL_MASTER_PREFIX+"\n"));
+   assert.match(x.system,/INDIVIDUAL_ROLE_LANGUAGE=ENGLISH\./);
    assert.equal(x.system.split(PERSONAL_MASTER_PREFIX).length,2);
    assert.equal(x.master_policy_hash,PERSONAL_MASTER_PROMPT_HASH);
    assert.equal(personalMasterSystem(x.system),x.system);
@@ -522,4 +524,163 @@ test("compact scoped product selection composes only mechanical graph fields fro
  const ai={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async(_,p)=>{calls.push(p);return{content:JSON.stringify(wire)}}};
  const out=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",developmentSelection:true,deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024}});
  assert.equal(calls.length,1);assert.equal(calls[0].outputEnvelope,PERSONAL_DEVELOPMENT_SELECTION_ENVELOPE);assert.deepEqual(out.selected_candidate,plan);assert.ok(developmentSelectionResponseFormat().schema.properties.tasks);assert.deepEqual(JSON.parse(calls[0].user).original_requirement_inventory.map(x=>x.text),["Create a function export;","preserve existing caller;","return candidate only"]);assert.deepEqual(plan.model_selection.acceptance_catalog.map(x=>x.requirement),["Create a function export;","preserve existing caller;","return candidate only"]);const incomplete=structuredClone(selection);incomplete.requirements[2].requirement_indices=[1];assert.throws(()=>buildDevelopmentSelectionCandidate(incomplete,raw),/PERSONAL_PLANNING_SELECTION_INVALID/);
+});
+
+test("compact scoped selection correction states the exact immutable requirement row count",async()=>{
+ const {localTaskPacket}=require("../command-module/index.js");
+ const raw=JSON.stringify({task:"Add a small CLI; add its test; preserve existing behavior",paths:["scripts/cli.cjs","server/tests/cli.test.cjs"]});
+ const valid={disposition:"PLAN",requirements:[
+   {join_previous:false,verification:"CLI exists"},{join_previous:false,verification:"test executes"},{join_previous:false,verification:"existing behavior remains"}
+ ],tasks:[
+   {key:"candidate",capability:"candidate",task:"Add CLI and test",depends_on:[],paths:["scripts/cli.cjs","server/tests/cli.test.cjs"],requirements:["r0","r1","r2"]}
+ ],delivery:{mode:"CANDIDATE_ONLY",requirement_id:"r0"},unknowns:[]};
+ const rejected={...valid,requirements:valid.requirements.slice(0,2),unknowns:["unresolved prerequisite"]},calls=[];
+ const ai={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async(_,opts)=>{calls.push(opts);return{content:JSON.stringify(calls.length===1?rejected:valid),telemetry:{}};}};
+ const packet=localTaskPacket({case_id:"scoped_row_count",instruction:raw,context:"",evidence:[],data_class:"LOCAL_ONLY"});
+ const out=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",developmentSelection:true,deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024}});
+ assert.equal(out.state,"CANDIDATE_ONLY");assert.equal(calls.length,2);const correction=JSON.parse(calls[1].user).graph_revision_control.correction_policy;assert.match(correction,/exactly 3 requirements entries/);assert.match(correction,/do not combine, omit or invent rows/);assert.match(calls[1].system,/exactly 3 requirements entries/);assert.deepEqual(out.selected_candidate.model_selection.delivery_intent,{mode:"CANDIDATE_ONLY",acceptance_id:"req_0"});
+ assert.match(correction,/PLAN requires unknowns=\[\] and at least one task and requirement row/);assert.match(calls[1].system,/NEEDS_EVIDENCE or ABSTAIN requires at least one concrete unknown and no tasks/);
+});
+
+
+test("development selection sends one explicit phase protocol and machine-classified planning context",async()=>{
+ const {localTaskPacket}=require("../command-module/index.js");
+ const raw=JSON.stringify({task:"Create a small CLI and its new test; preserve existing behavior; do not apply",paths:["scripts/cli.cjs","server/tests/cli.test.cjs"]});
+ const wire={disposition:"PLAN",requirements:[
+  {join_previous:false,verification:"CLI exists"},
+  {join_previous:false,verification:"test covers normal and error cases"},
+  {join_previous:false,verification:"existing behavior remains unchanged"}
+ ],tasks:[{key:"candidate",capability:"candidate",task:"Create the CLI and test",depends_on:[],paths:["scripts/cli.cjs","server/tests/cli.test.cjs"],requirements:["r0","r1","r2"]}],delivery:{mode:"CANDIDATE_ONLY",requirement_id:"r0"},unknowns:[]};
+ const scope={repository_revision:"tree_test",configured_checks:{checks:[{name:"test",configured:true}]},execution_capability:"existing_workflow_read_only_tools",source_observations:[],scope:{unavailable:[
+  {path:"scripts/cli.cjs",reason:"READ_FILE_NOT_FOUND"},
+  {path:"server/tests/cli.test.cjs",reason:"READ_FILE_NOT_FOUND"},
+  {path:"server/secret.cjs",reason:"PERMISSION_DENIED"}
+ ]}};
+ const calls=[];
+ const ai={planning_model:"deepseek4b",commandModelStatus:()=>({configured_models:["deepseek4b"]}),callCommandModel:async(_,opts)=>{calls.push(opts);return{content:JSON.stringify(wire),telemetry:{prompt_tokens:120,completion_tokens:80}};}};
+ const packet=localTaskPacket({case_id:"selection_context",instruction:raw,context:"",evidence:[{evidence_id:"repo_planning_scope",observation:JSON.stringify(scope)}],data_class:"LOCAL_ONLY"});
+ const out=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",developmentSelection:true,deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024}});
+ assert.equal(out.state,"CANDIDATE_ONLY");assert.equal(calls.length,1);
+ assert.match(calls[0].system,/PHASE=PERSONAL_DEVELOPMENT_SELECTION/);assert.match(calls[0].system,/DECISION_METHOD=1\)/);assert.match(calls[0].system,/CAPABILITY_BOUNDARY=creating or modifying a requested file is capability candidate/);assert.match(calls[0].system,/do not emit one review task per requirement/);
+ assert.match(calls[0].system,/fixed Master Prompt supplies/);assert.ok(calls[0].system.startsWith("MASTER_POLICY="));
+ const user=JSON.parse(calls[0].user),ctx=user.planning_context;
+ assert.deepEqual(ctx.planned_outputs.map(x=>[x.path,x.kind]),[["scripts/cli.cjs","explicit_new_output"],["server/tests/cli.test.cjs","explicit_new_output"]]);
+ assert.deepEqual(ctx.blocking_prerequisites,[{path:"server/secret.cjs",reason:"PERMISSION_DENIED"}]);
+ assert.deepEqual(ctx.future_verification.map(x=>x.stage),["candidate","sandbox","independent_reviewer","delivery"]);
+ assert.equal(user.original_requirement_inventory.length,3);assert.deepEqual(calls[0].developmentRequirementIds,["r0","r1","r2"]);
+});
+
+test("single immutable requirement combines planner verification clauses",()=>{
+ const {normalizeDevelopmentSelection}=require("../command-module/work-graph.js");
+ const raw=JSON.stringify({task:"Add a scoped CLI and its deterministic test while preserving existing behavior",paths:["scripts/cli.cjs","server/tests/cli.test.cjs"]});
+ const selection={disposition:"PLAN",requirements:[{join_previous:false,verification:"CLI behavior is covered"},{join_previous:false,verification:"existing behavior is preserved"}],tasks:[{key:"candidate",capability:"candidate",task:"Add scoped CLI and test",depends_on:[],paths:["scripts/cli.cjs","server/tests/cli.test.cjs"],requirements:["r0"]}],delivery:{mode:"CANDIDATE_ONLY",requirement_id:"r0"},unknowns:[]};
+ const normalized=normalizeDevelopmentSelection(selection,raw);
+ assert.equal(normalized.requirements.length,1);
+ assert.match(normalized.requirements[0].verification,/CLI behavior is covered/);
+ assert.match(normalized.requirements[0].verification,/existing behavior is preserved/);
+});
+
+test("multiple candidate tasks compose one isolated candidate artifact",()=>{
+ const {buildDevelopmentSelectionCandidate}=require("../command-module/work-graph.js");
+ const raw=JSON.stringify({task:"Add a scoped CLI and its deterministic test",paths:["scripts/cli.cjs","server/tests/cli.test.cjs"]});
+ const selection={disposition:"PLAN",requirements:[{requirement_indices:[0],verification:"CLI and test satisfy the request"}],tasks:[{capability:"candidate",task:"Add CLI",depends_on:[],paths:["scripts/cli.cjs"],requirements:[0]},{capability:"candidate",task:"Add test",depends_on:[0],paths:["server/tests/cli.test.cjs"],requirements:[0]}],delivery:{mode:"CANDIDATE_ONLY",requirement:0},unknowns:[]};
+ const plan=buildDevelopmentSelectionCandidate(selection,raw),graph=plan.model_selection.work_graph,candidates=graph.filter(task=>task.kind==="candidate");
+ assert.equal(candidates.length,2);
+ assert.deepEqual(candidates.map(task=>task.paths),[["scripts/cli.cjs"],["server/tests/cli.test.cjs"]]);
+ assert.deepEqual(graph.find(task=>task.task_id==="candidate_compose").depends_on,candidates.map(task=>task.task_id));
+ assert.deepEqual(graph.find(task=>task.task_id==="candidate_verify").depends_on,["candidate_compose"]);
+});
+
+test("development graph deduplicates shared verification clauses per task",()=>{
+ const {buildDevelopmentSelectionCandidate}=require("../command-module/work-graph.js");
+ const raw=JSON.stringify({task:"Create a CLI; preserve behavior; candidate only",paths:["scripts/cli.cjs"]});
+ const selection={disposition:"PLAN",requirements:[{requirement_indices:[0],verification:"Run the configured candidate checks"},{requirement_indices:[1],verification:"Run the configured candidate checks"},{requirement_indices:[2],verification:"Run the configured candidate checks"}],tasks:[{capability:"candidate",task:"Create the CLI",depends_on:[],paths:["scripts/cli.cjs"],requirements:[0,1,2]}],delivery:{mode:"CANDIDATE_ONLY",requirement:0},unknowns:[]};
+ const graph=buildDevelopmentSelectionCandidate(selection,raw).model_selection.work_graph;
+ for(const task of graph)assert.equal(task.verification,"Run the configured candidate checks",task.task_id);
+});
+
+test("saved planner graph acceptance links are repaired mechanically without changing task meaning",()=>{
+  const catalog=[{acceptance_id:"req_0",requirement:"Create the candidate",verification:"Candidate exists"},{acceptance_id:"req_1",requirement:"Run the checks",verification:"Checks pass"}];
+  const graph=[
+    {task_id:"candidate",kind:"candidate",role:"patch_engineer",depends_on:[],paths:["src/new.cjs"],deliverable:"Create the candidate; Run the checks",verification:"Candidate exists",acceptance_ids:["req_0"]},
+    {task_id:"verify",kind:"verification",role:"tool",depends_on:["candidate"],paths:[],deliverable:"Run the checks",verification:"Checks pass",acceptance_ids:["req_0"]},
+    {task_id:"review",kind:"review",role:"local_reviewer",depends_on:["verify"],paths:[],deliverable:"Review the candidate",verification:"Independent review",acceptance_ids:["req_0"]}
+  ];
+  const candidate={disposition:"PLAN",expected_decision:"Create the candidate",action_plan:["candidate"],model_selection:{roles:["patch_engineer","local_reviewer"],policy:"test",work_graph:graph,acceptance_catalog:catalog},tool_selection:"Sandbox",correction:"No apply",verification:"Checks",completion_criteria:"Candidate reviewed",evidence_refs:[],unknowns:[]};
+  const repaired=repairDevelopmentAcceptanceBindings(candidate);
+  assert.equal(repaired.changed,true);
+  assert.deepEqual(repaired.candidate.model_selection.work_graph.map(t=>t.acceptance_ids),[["req_0","req_1"],["req_0","req_1"],["req_0","req_1"]]);
+  assert.deepEqual(repaired.candidate.model_selection.work_graph.map(t=>[t.task_id,t.depends_on,t.paths]),graph.map(t=>[t.task_id,t.depends_on,t.paths]));
+});
+
+
+test("saved planner graph acceptance repair fails closed when a catalog row has no deterministic task anchor",()=>{
+ const catalog=[{acceptance_id:"req_0",requirement:"Create the candidate",verification:"Candidate exists"},{acceptance_id:"req_1",requirement:"Unrelated semantic obligation",verification:"Unrelated check"}];
+ const graph=[{task_id:"candidate",kind:"candidate",role:"patch_engineer",depends_on:[],paths:["src/new.cjs"],deliverable:"Create the candidate",verification:"Candidate exists",acceptance_ids:["req_0"]},{task_id:"verify",kind:"verification",role:"tool",depends_on:["candidate"],paths:[],deliverable:"Run the checks",verification:"Checks pass",acceptance_ids:["req_0"]},{task_id:"review",kind:"review",role:"local_reviewer",depends_on:["verify"],paths:[],deliverable:"Review the candidate",verification:"Independent review",acceptance_ids:["req_0"]}];
+ const candidate={disposition:"PLAN",model_selection:{work_graph:graph,acceptance_catalog:catalog}};
+ const repaired=repairDevelopmentAcceptanceBindings(candidate);
+ assert.equal(repaired.changed,false);
+ assert.equal(repaired.reason,"catalog_unassigned");
+ assert.strictEqual(repaired.candidate,candidate);
+});
+
+
+test("saved planner graph acceptance repair binds multiple candidate Works before composition",()=>{
+ const catalog=[{acceptance_id:"req_0",requirement:"Create CLI",verification:"CLI exists"},{acceptance_id:"req_1",requirement:"Add test",verification:"test passes"}];
+ const graph=[
+  {task_id:"candidate_cli",kind:"candidate",role:"patch_engineer",depends_on:[],paths:["scripts/cli.cjs"],deliverable:"Create CLI",verification:"CLI exists",acceptance_ids:[]},
+  {task_id:"candidate_test",kind:"candidate",role:"patch_engineer",depends_on:[],paths:["server/tests/cli.cjs"],deliverable:"Add test",verification:"test passes",acceptance_ids:[]},
+  {task_id:"candidate_compose",kind:"tool",role:"tool",depends_on:["candidate_cli","candidate_test"],paths:["scripts/cli.cjs","server/tests/cli.cjs"],deliverable:"Compose candidates",verification:"Candidates are non-conflicting",acceptance_ids:[]},
+  {task_id:"verify",kind:"verification",role:"tool",depends_on:["candidate_compose"],paths:[],deliverable:"Run checks",verification:"Checks pass",acceptance_ids:[]},
+  {task_id:"review",kind:"review",role:"local_reviewer",depends_on:["verify"],paths:[],deliverable:"Review candidate",verification:"Independent review",acceptance_ids:[]}
+ ];
+ const candidate={disposition:"PLAN",model_selection:{work_graph:graph,acceptance_catalog:catalog}};
+ const repaired=repairDevelopmentAcceptanceBindings(candidate);
+ assert.equal(repaired.changed,true);
+ const next=repaired.candidate.model_selection.work_graph;
+ assert.deepEqual(next.filter(t=>t.kind==="candidate").map(t=>t.acceptance_ids),[["req_0"],["req_1"]]);
+ assert.deepEqual(next.find(t=>t.task_id==="candidate_compose").acceptance_ids,["req_0","req_1"]);
+ assert.deepEqual(next.find(t=>t.task_id==="verify").acceptance_ids,["req_0","req_1"]);
+ assert.deepEqual(next.find(t=>t.task_id==="review").acceptance_ids,["req_0","req_1"]);
+});
+
+test("development delivery keeps semantic mode and mechanically binds a unique original boundary",()=>{
+ const {normalizeDevelopmentSelection,scopedDevelopmentRequirementInventory}=require("../command-module/work-graph.js");
+ const raw=JSON.stringify({task:"候補を作成する。候補は適用せず、",paths:["scripts/candidate.cjs"]});
+ const inventory=scopedDevelopmentRequirementInventory(raw);
+ const selection={disposition:"PLAN",requirements:inventory.map((_,i)=>({join_previous:false,verification:"verify "+i})),tasks:[{key:"candidate",capability:"candidate",task:"Create candidate",depends_on:[],paths:["scripts/candidate.cjs"],requirements:inventory.map(row=>row.id)}],delivery:{mode:"CANDIDATE_ONLY",requirement_id:"unknown_original_requirement"},unknowns:[]};
+ const normalized=normalizeDevelopmentSelection(selection,raw);
+ assert.equal(normalized.delivery.mode,"CANDIDATE_ONLY");
+ assert.equal(normalized.delivery.requirement,inventory.findIndex(row=>row.text.includes("候補は適用せず")));
+});
+
+test("empty delivery ID is mechanically bound from a unique explicit boundary",()=>{
+ const {normalizeDevelopmentSelection}=require("../command-module/work-graph.js");
+ const raw=JSON.stringify({task:"Create a candidate and do not apply it",paths:["scripts/candidate.cjs"]});
+ const selection={disposition:"PLAN",requirements:[{join_previous:false,verification:"candidate exists"}],tasks:[{key:"candidate",capability:"candidate",task:"Create candidate",depends_on:[],paths:["scripts/candidate.cjs"],requirements:["r0"]}],delivery:{mode:"CANDIDATE_ONLY",requirement_id:""},unknowns:[]};
+ assert.equal(normalizeDevelopmentSelection(selection,raw).delivery.requirement,0);
+});
+
+test("development selection schema binds delivery IDs to the immutable inventory and orders semantic fields first",()=>{
+ const schema=developmentSelectionResponseFormat({requirementIds:["r0","r1"]}).schema;
+ assert.deepEqual(Object.keys(schema.properties),["requirements","tasks","unknowns","disposition","delivery"]);
+ assert.deepEqual(schema.properties.delivery.properties.requirement_id.enum,[""]);
+ assert.equal(developmentSelectionResponseFormat().schema.properties.delivery.properties.requirement_id.type,"string");
+});
+
+test("development selection accepts compact positional tasks and derives mechanical fields",()=>{
+ const {normalizeDevelopmentSelection,developmentSelectionResponseFormat}=require("../command-module/work-graph.js");
+ const raw=JSON.stringify({task:"Create a function export; preserve existing caller; return candidate only",paths:["scripts/cli.cjs","server/tests/cli.test.cjs"]});
+ const selection={disposition:"PLAN",requirements:[{join_previous:false,verification:"CLI works"},{join_previous:false,verification:"test covers it"},{join_previous:false,verification:"no apply"}],tasks:[
+   {capability:"source",task:"Inspect existing callers",depends_on:[],requirements:[0,1]},
+   {capability:"candidate",task:"Create CLI and test",depends_on:[0],requirements:[0,1,2]}
+ ],delivery:{mode:"CANDIDATE_ONLY",requirement_id:""},unknowns:[]};
+ const normalized=normalizeDevelopmentSelection(selection,raw);
+ assert.deepEqual(normalized.tasks,[
+   {capability:"source",task:"Inspect existing callers",depends_on:[],paths:[],requirements:[0,1]},
+   {capability:"candidate",task:"Create CLI and test",depends_on:[0],paths:["scripts/cli.cjs","server/tests/cli.test.cjs"],requirements:[0,1,2]}
+ ]);
+ const schema=developmentSelectionResponseFormat().schema.properties.tasks.items;
+ assert.deepEqual(schema.required,["capability","task","depends_on"]);
+ assert.equal(Object.hasOwn(schema.properties,"key"),false);
 });

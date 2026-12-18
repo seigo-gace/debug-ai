@@ -106,7 +106,7 @@ test('OSV adapter enforces offline DB and parses scanner result',()=>{
   const fake=()=>({status:0,stdout:'{"results":[]}',stderr:''});
   const a=createOsvAdapter({dbPath:'/db',spawnSync:fake});
   assert.equal(a.scan('/repo').vulnerable,false);
-  assert.throws(()=>createOsvAdapter({spawnSync:fake}).scan('/repo'),/OSV_DB_REQUIRED/);
+  assert.throws(()=>createOsvAdapter({dbPath:null,spawnSync:fake}).scan('/repo'),/OSV_DB_REQUIRED/);
 });
 
 const {createEvidenceSearchAdapter,stableStringify}=require('../adapters/evidence-search.js');

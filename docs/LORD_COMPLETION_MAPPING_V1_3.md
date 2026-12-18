@@ -1,7 +1,7 @@
 # Lord — 統合完成マッピング v1.3 / LORD-ALL-MAPPING-20261212
 
 ## 0. 正本と適用範囲
-製品Source基準 [d48b7fed1d0ed5192506cbaa8624c00c8ef7176b](https://github.com/seigo-gace/debug-ai/tree/d48b7fed1d0ed5192506cbaa8624c00c8ef7176b)。481 blob、tree truncated=false、f5032f1から4 commits/11 paths、CI5/5（48943057080,48943057101,48943057167,48943057153,48943057137）。[Current #41](https://github.com/seigo-gace/debug-ai/issues/41) は取得時f5032f1を指すためSourceと実行状態を混同しない。Current記録0/4、0/7、0/16、1/22(E02限定)、0/7。新規正式受入・正式Runtimeは未確認。今回文書commitと製品実装SHAは別。製品仕様 [設計v1.3](LORD_DESIGN_V1_3.md)、受入 [計画v1.3](LORD_DEVELOPMENT_PLAN_V1_3.md)、現行実行命令 [#7645728612](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7645728612)。旧 [Cursor mapping](LORD_CURSOR_MAPPING_V1_3.md) は既存接点と履歴。旧命令は現行指示ではない。以下は完成のための索引で新規機能ID、管理台帳、工程、試験ではない。
+製品Source基準 [d48b7fed1d0ed5192506cbaa8624c00c8ef7176b](https://github.com/seigo-gace/debug-ai/tree/d48b7fed1d0ed5192506cbaa8624c00c8ef7176b)。481 blob、tree truncated=false、f5032f1から4 commits/11 paths、CI5/5（48943057080,48943057101,48943057167,48943057153,48943057137）。[Current #41](https://github.com/seigo-gace/debug-ai/issues/41) は取得時f5032f1を指すためSourceと実行状態を混同しない。正式受入カウントは E02 限定のまま（0/4、0/7、0/16、1/22、0/7）。**2026-12-18 実行状態（Contabo / isolated harness）**は [#7827926935](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7827926935)（原22 R6/E07/E08/E14・KB・orchestrator 終端）、**E08 再設計 (1)(2) 確定**は [#7828016025](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7828016025)（実装前）。本 mapping 更新時の作業 tree HEAD は `d12ab52c08f428fa7c547acb5e76d3a7a626ec13`（製品基準 SHA とは別）。新規正式受入・正式 Runtime は未確認。製品仕様 [設計v1.3](LORD_DESIGN_V1_3.md)、受入 [計画v1.3](LORD_DEVELOPMENT_PLAN_V1_3.md)、現行実行命令 [#7645728612](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7645728612)。旧 [Cursor mapping](LORD_CURSOR_MAPPING_V1_3.md) は既存接点と履歴。旧命令は現行指示ではない。以下は完成のための索引で新規機能ID、管理台帳、工程、試験ではない。
 
 | 分離対象 | 責務・境界 |
 |---|---|
@@ -186,7 +186,9 @@ CPU6/High34GiB/Max36GiB、4B最大2、各1slot、9B排他。E09原3/4同時条�
 | C | work-graph.js normalizeDevelopmentSelection/join_previous/verification、Command Module新契約 | a205 source25960ffc terminal true exit1 run=null、旧unbound_requirement、原226chars/7区画保持。現行実モデル成功未確認 | 命令§4の限定新UUID条件確認、同原要求→候補/実試験/独立評価/API。失敗原因だけ修正 |
 | A | reviewer adapter bindFocusedComparison/bindSourceScopeComparison/sourceComparisonDiagnostics、review-saved-e03.cjs、directCatalog assignmentGraph | E03元run_mxeht22z_1319cdcffe、patch_728b0f075ee601bc2e2aac4f、旧FACT5、C/D欠落 A/B不十分、C測定確定失敗。W2 run_mxfp4sd7_e3eb4f5eb3/patch_246ce33123870a9b9e0b9082/225試験 | 同候補/原本、不足比較だけ実拒否field診断→独立判定→R7/W2、直接API納品。暫定A1を新受入に流用しない |
 | B | Researcher Adapter狭域比較差分、既存checkpoint/window | R4 req_12dec0449b40000000000008 / 元run_mxgfbuxu_f543e5d844、7区画8旧呼出、05:20:24Z terminal=false/guard OCCUPIED/成功0（現在値不明） | 同ID回収→必要範囲・実token予算で復帰→R2正規MiMo9B。E06は採用/実装/検証まで |
-| 統合 | 既存受付・Work・Role・Sandbox・receipt・入口 | W3旧未決dispatch/設計unknown、E02以外正式未受入 | 成立能力からR1/R3/R5/R6/R7/E04/E05/E07/E12、E08/E14、E00/E09/E13、E10/E11、F2へ |
+| E/W4 | `runtime-packets.js` `makePatchPacket`/reproduction_summary、workflow.js diagnosis collect（`sandboxVerification.collect` L1676–1691）、candidate graph（`DEVELOPMENT_PLAN`）、`CODEGEN_RELIABILITY_DESIGN_DELTA.md` durable continuation / recovery | **E08** `run_mxsar0sn_c76251f9b0`：candidate FAILED `PATCH_CANDIDATE_INSUFFICIENT_EVIDENCE`（preflight 3）、`reproduction_summary=NOT_REQUESTED_NEW_DEVELOPMENT`、verify/review DEPENDENCY_PENDING、orchestrator 02:18:09Z STOP（restart/recovery 未実行）。前回 `run_mxs13cmf_*` は `GRAPH_REVIEW_RECOVERY_EVIDENCE_DENIED` 維持。**原22 subset：** R6 harness のみ／R7 再実行なし／E07 s1/s2 未達／E14 契約 7/7+MCP 1/1（全体合格留保）。fixture `e21d2af4` 不変 | E08：**(1)(2) 設計確定**（Phase A baseline 証拠→patch_packet、Phase B=e08 identity は candidate 後）→承認後 **(3) プロンプト分岐 (4) 早期終了/recovery 分離**→Source 実装。新 isolated Run のみ。容器・PriorityQueue 不操作 |
+| D3/KB | `tgserver.js` / teaching-kb（Lord 知識読取）／MiMo `skill_search`（MiMoCode 専用） | Gserver 正本 **720 KU / 80 Asset**（`F:\G-ACE-KB`、JSONL+投影、SKILL.md 0）。Contabo P014 TG は skill/reusable 0。MiMo 直結不可→**別アダプタ設計のみ**（E08・原22 後） | 設計メモのみ。新 KB 基盤なし |
+| 統合 | 既存受付・Work・Role・Sandbox・receipt・入口 | W3旧未決dispatch/設計unknown、E02以外正式未受入 | 成立能力からR1/R3/R5/R6/R7/E04/E05/E07/E12、E08/E14、E00/E09/E13、E10/E11、F2へ。**直近ブロッカー：E08 Phase A 失敗証拠未配線** |
 
 新CHAT/CodexはCurrent/HEAD/未決の差分だけ確認し対象関数・関連試験へ直接着手。全資料再読/全面再設計/新規台帳/旧資産再評価/CI反復を開始条件にしない。旧a205再送禁止、新UUID一回限定は命令条件内。未知効果/認可拒否の再送や迂回禁止。物理guard、共有writer、既存認可を維持。E09仕様調停・正式配備等の実承認は該当範囲のみ保留。実行可能独立作業は継続。Codex使用量節約のため、既存成果・試験・原本を使い、差分/根因だけ読む。実装結果はCurrentへSHA/Run/モデル/証拠/独立評価/未達/次作業を結合する。
 
@@ -801,3 +803,326 @@ TRUE_NEW_GAPは旧分類名であり現在の未実装数ではない。failure-
 
 ### 9.5 Codex使用量節約の実行入口
 最初に§0/§7/§9.2と現行命令のみ取得し、該当IDの§5/§6・必要関数と試験へ進む。26 Skill表・481ファイル索引・旧資料・外部技術資料を毎回全読込しない。コードの確認は変更に必要な依存へ限定し、実装→必要差分試験→実モデル成果→独立評価→元要求納品へ進む。古い失敗で現行Sourceを誤修正しない。全受入を削らず、正本の状態更新・実証拠をCurrentへ結合する。
+
+### 9.6 2026-12-12 実装・接続・検証・実用・正式受入の分離
+
+今回の追加装備と保存候補再利用は、基準481ファイル索引を上書きせず、以下のdeltaとして管理する。
+
+| ID | 実装 | 接続 | コード検証 | 実用検証 | 正式受入 |
+|---|---|---|---|---|---|
+| C2 | `static-analysis-runtime.js`、固定npm依存、Docker内Ruff、既存role/Skill登録 | 既存read-only Tool runtimeからCode Scout/Patch Engineer/Local Reviewerへadmit。LSP/DebugMCP/DAPは既存経路を維持 | static-analysis 3件＋Sandbox契約を含む33/33、全体focused 204/204 | ESLint/Ruffは実検出、ast-grep/Pyrightは実PASS、4件ともread-only/hash不変 | 7能力/Roleの正式受入は未達。C2 formal UNKNOWN |
+| C3 | 既存のcandidate mechanical repairと固定Tool evidenceを保存候補・失敗証拠へ接続 | 初期調査・候補診断・bounded repairで同じRepo/tool root/source bindingを使用 | 保存候補をモデル再推論なしで新candidateへ正規化、syntax 2/2 PASS | 実候補のfunctional 3 positive/3 error FAILを正しく保持。無意味な再生成なし | E01 recovery/正式受入は未達。C3 formal UNKNOWN |
+| C4 | 生成/Debug/Sandbox/Reviewerの既存責務を変更せず、機械的Node境界修正と静的解析を追加 | PatchService、workflow、Sandbox preflight、既存completion gateを維持 | candidate/sandbox回帰を含む204/204 PASS | 保存E01候補は実Sandboxまで到達したが異常系oracle欠陥で停止。Reviewer/API未到達 | E01・R6/R7正式受入は未達 |
+| D3 | TypeScript7 LSP、source/evidence runtimeに固定静的解析を補完追加 | read-only Toolの証拠hash/role/Skill admissionへ接続 | 4 analyzer smoke、path traversal拒否、前後hash一致 | 実Repoと固定imageの分離cwdでToolが動作 | R2/R4/R7/E06/E13正式受入は未達 |
+| E1 | Sandbox/holdout/strict completionは既存実装を維持 | static findingsは補助証拠に限定し、Sandbox・独立評価・納品ゲートを迂回しない | 204/204 focused回帰、candidate functional failureを保持 | saved candidate: syntax PASS、functional FAIL、未適用 | 原22試験/A-GはE02以外正式未受入 |
+| E2 | 4モデル/7能力の既存契約と固定Tool利用を維持 | Tool追加をモデル能力の正式合格へ自動昇格しない | 既存契約回帰PASS | 今回はTool実用接続を実証したが、実モデル性能比較・7能力成果は未測定 | R1-R7/E01-E07/E12-E14正式未受入 |
+
+固定Source/imageの一致、Docker内Node/Python境界、候補-only、元要求・独立評価条件は維持。追加装備の実用接続は成立したが、Lord全体完成およびE01正式受入を意味しない。
+
+### 9.7 2026-12-13 Planner出力上限の根本修正
+
+| 対象 | 実装 | 接続 | コード検証 | 実用検証 | 正式受入 |
+|---|---|---|---|---|---|
+| C1/C2 | Plannerを意味判断中心のcompact positional task契約へ変更。key/文字列依存ID/候補パスの重複生成を廃止し、legacy保存応答は受理 | developmentSelectionResponseFormat、normalizeDevelopmentSelection、既存Work Graph builderへ接続。candidate scope・依存・要求結合はランタイム検証 | Command Module + Sandbox回帰 修正後79 PASS。Docker再ビルド後に広域回帰を再確認する | OUTPUT_LIMIT実証UUIDは再実行せず、新UUIDで候補→Sandbox→Reviewer→APIを一度だけ検証予定 | E01/C1/C2 formal UNKNOWN |
+| C3/C4 | Node局所機械修正、固定静的解析、AI意味修正の責務分離を維持 | PatchService、workflow、Sandbox preflight、read-only Tool runtime | 保存候補のsyntax PASS/functional FAILを保持。機械修正で意味欠陥を隠さない | 保存候補の実失敗を次のAI修正入力に再利用 | E01・原22試験 formal未受入 |
+| E1/E2 | 記録・実装・接続・コード検証・実用検証・正式受入を分離 | 完成マッピングの既存481件を上書きせずdelta追記 | formal前にSource/image parityと回帰原本を確認 | 成功部分を再生成せず、失敗証拠から再開 | 全体完成未達 |
+
+正式受入はcompact Planner通過だけでは成立しない。実コード候補、Docker Sandbox、独立Reviewer、製品API納品と元要求による一気通貫受入が必要である。
+
+### 9.8 2026-12-13 Common candidate input de-duplication
+
+| Area | Implementation | Connection | Code validation | Practical validation | Formal acceptance |
+|---|---|---|---|---|---|
+| C1/C2 candidate input | Work Graph emits each identical bound verification clause once per task while preserving all acceptance IDs and requirement rows | buildDevelopmentSelectionCandidate -> candidate/verification/review graph and existing acceptance linkage | command-module regression includes shared-clause coverage; host Source is Docker-tested | Prevents repeated machine metadata from consuming Patch Engineer context; no semantic task is guessed | Formal E01 UNKNOWN |
+| A1/A2 caller evidence | Configured test glob fragments are not treated as concrete source paths or caller reads | initialInvestigationEvidence -> candidate caller coverage -> admitted source.read | workflow initial dependency evidence regression includes glob boundary; real explicit caller tests remain PASS | Formal E01 attempt #3 evidence recorded 6,010 prompt tokens and unnecessary pseudo-path reads; corrected path boundary not yet model-proven | Formal E01 UNKNOWN |
+| E1/E2 gates | Safety, immutable packet, Docker boundary, Sandbox and independent Reviewer contracts unchanged | Existing PatchService, Work Graph executor and Sandbox runner | Focused regression remains 0 FAIL on affected tests; image parity/readback required after rebuild | No timeout/model/output-limit widening and no acceptance reduction | Whole product incomplete |
+
+The prior terminal E01 Run is not modified or replayed. The next real-model run is permitted only after exact Source/image parity and the focused regression evidence are read back.
+
+
+### 9.9 2026-12-13 public structural edit integration
+
+| Area | Implementation | Connection | Code validation | Practical validation | Formal acceptance |
+|---|---|---|---|---|---|
+| C3 candidate edit | Pinned ast-grep CLI performs a unique structural rewrite in a mode-0600 temporary candidate file; no repository mutation | Existing candidate-mechanical-repair -> PatchService -> candidate preflight/Sandbox | 36/36 PASS, including mechanism=ast-grep-rewrite, ambiguity boundary and existing Sandbox integrity tests | Small candidate launcher defect is mechanically normalized while preserving target/oracle; AI remains responsible for semantic defects | E01/C3 formal UNKNOWN |
+| A1/A2 Debug and verification | Existing candidate-only loop retains model diagnosis/meaning, deterministic edit, static analysis and isolated verification separation | PatchService, workflow, Sandbox runner and independent review remain the only downstream gates | Existing recovery, candidate, Sandbox and static-analysis tests remain PASS | No direct host write, shell, symlink-following, plugin execution or permission relaxation | Reviewer/API delivery not reached; formal acceptance remains pending |
+| C1/C2 public-method adoption | SWE-agent/Aider edit-loop principles are applied through existing shared mechanisms; no duplicate agent runtime or paid provider | Existing role/Skill admission and Work Graph/RunAuthority are preserved | Tool registration and actual ast-grep execution are separately evidenced | ast-grep is directly executed for the bounded transformation; read-only analysis remains separately admitted | Product and 7-ability acceptance remain incomplete |
+
+The fixed E01 terminal state is retained and not replayed. The next step is one new fixed Source/image small-generation run only after parity and focused evidence readback, followed by actual candidate, Sandbox, independent Reviewer and API delivery.
+
+
+### 9.10 2026-12-13 Mechanical new-file target boundary
+
+| Area | Implementation | Connection | Code validation | Practical validation | Formal acceptance |
+|---|---|---|---|---|---|
+| C1/C3 new-file generation | Development Plan prompt projection derives create/replace/unknown path classes from immutable source excerpts; absent selected files are an allowed create boundary, not a model-only prerequisite | Existing runtime-packets -> workflow graphPatchView -> Patch Engineer candidate contract; no candidate rewriting or second orchestrator | 52/52 Packet+Work Graph tests and 88/88 image-bound focused suite PASS | Terminal Run run_mxl486dl_086683c028 failure is retained as BLOCKED; the same saved boundary is now covered without replay | Formal E01 UNKNOWN |
+| A1/F2 Source/image | Canonical checkout was rebuilt into debug-ai and exact file hashes read back from Host and image | Docker Compose build context and existing health/RunAuthority boundaries | Host/image hashes match; health HTTP 200 | No running Run was changed; future model execution must use the rebuilt fixed image | Formal acceptance pending |
+
+This delta supplies missing machine-owned preconditions without weakening absent-file, authorization, Sandbox, independent-review or delivery gates. Existing-file repair projection behavior is preserved. The next permitted model execution is a single new fixed-source small-generation Run, followed by candidate, Sandbox, independent Reviewer and API delivery; the terminal Run above is never replayed.
+
+
+### 9.11 2026-12-13 Common candidate edit strategy
+### 9.11 2026-12-13 Common candidate edit strategy
+
+| Design item | Source / function | Runtime caller and tool | Code verification | Practical/formal status | Remaining |
+| --- | --- | --- | --- | --- | --- |
+| A/C2: Aider-style generation form | server/control/candidate-edit-strategy.js; runtime-packets.graphTargetContract | workflow graph/direct/recovery, PatchService.create; existing PatchService and Sandbox only | strategy/Packet/Sandbox/Recovery tests: 48/48 PASS | Source/image reflected; no new formal model run | Measure candidate reduction and successful real candidate after a later authorized run |
+| B/C2: common model connection | invocation-compiler, ai-core, role-modules, role-work-item/model-step, role-work-item/adapter | same Patch Engineer route and existing Work Item continuation | Model Step/Work Graph: 62/62 PASS | Connected, not yet real-model qualified | Collect one bounded real small-codegen result without replaying the closed E01 |
+| C/C4: deterministic local normalization | workflow preflight and PatchService.create | Existing candidate receipt, Sandbox materialization, independent review gates | 48/48 plus existing candidate verification tests | Connected; no apply authority added | Demonstrate multi-file non-conflicting accumulation and stale/partial recovery in existing graph tests/runtime |
+
+### 9.12 2026-12-13 Candidate artifact accumulation design and implementation
+
+| Area | Design / Source | Runtime connection | Verification | Status |
+| --- | --- | --- | --- | --- |
+| C3/C4 candidate accumulation | server/control/candidate-artifact-accumulator.js validates repo, pinned revision, selected paths, duplicate reuse, stale revision, overlap conflict and missing task results | Existing PatchService candidate records and graph finalization in server/workflow.js; RunAuthority remains the durable owner | Focused accumulator tests plus existing Work Graph/Sandbox regressions | Implemented as a deterministic evidence projection; multi-artifact materialization is still UNKNOWN |
+| B/C3 correction receipts | Final graph projection now uses the last verification receipt and emits candidate_aggregation | Existing correction chain and candidate verification receipts; no new retry controller | Correction-chain regression required after image rebuild | Prevents stale first-receipt publication; formal E01 remains unaccepted |
+| Safety boundary | READY does not authorize apply; PARTIAL/STALE/CONFLICT cannot pass completion | Existing PatchService approval, Sandbox, independent Reviewer and completion gates remain authoritative | Negative accumulator tests cover stale/overlap/partial | No acceptance or permission reduction |
+
+
+### 9.13 2026-12-13 Capability-gap handoff
+
+| Area | Source / connection | Verification | Status |
+| --- | --- | --- | --- |
+| C2 Skill/Tool separation | server/control/capability-gap.js and invocation-compiler.compileInvocation | capability-gap focused regression and existing compiler/role contract tests | Implemented; missing capability is explicit, never permission |
+| B/C2 parent acquisition | Existing role-work-item/evidence.workItemEvidenceRequests remains the only supplemental evidence path | Work Item continuation regressions remain required | Connected by instruction/metadata; real model handoff remains to be qualified |
+| Safety | No tool allowlist, risk ceiling, RunAuthority or completion gate is relaxed | Existing tool admission and evidence-binding tests | Preserved |
+
+
+### 9.14 2026-12-13 Individual Work candidate composition
+
+- Source: server/command-module/work-graph.js keeps multiple candidate tasks and adds the deterministic candidate_compose node; server/control/candidate-composer.js validates and composes saved PatchService candidates.
+- Runtime connection: server/workflow.js persists each candidate, loads exact dependency results, creates a bound aggregate candidate, then routes only the aggregate through the existing Sandbox verification and independent Reviewer. Application remains a separate approval path.
+- Verification: Docker image regression 121/121 PASS after /app and /workspace hash parity; focused composer tests cover disjoint files, non-overlapping same-file edits, and overlap rejection.
+- Status: implemented and connected; real model multi-Work delivery remains unobserved until a new fixed-source run produces more than one candidate task.
+
+### 9.15 2026-12-13 Capability-gap parent Work handoff
+
+- Source: server/control/capability-gap.js and server/control/invocation-compiler.js calculate only Skill-admitted availability and emit the existing missing_evidence_requests continuation contract.
+- Runtime connection: existing role Work Item adapters validate requests against parent-admitted read-only tools and resume the same Work Item; no new authority or scheduler is introduced.
+- Verification: Docker focused compiler/phase regression 19/19 PASS, including raw-tool-versus-admitted-tool negative coverage.
+- Status: handoff contract implemented; a real missing-capability parent acquisition and resume remains UNKNOWN pending a fixed-source model Work Item execution.
+
+
+### 9.16 2026-12-13 Multi-Work candidate composition runtime integration
+
+| Area | Source / connection | Code verification | Practical status | Formal acceptance |
+| --- | --- | --- | --- | --- |
+| B/C3 individual Work accumulation | \`server/workflow.js\` consumes existing Work Graph \`observation.result\` records and persists each PatchService candidate before composition | Two-candidate Workflow fixture: 1/1; focused acceptance/composer/capability/graph suite: 60/60 | Two independent candidate artifacts were composed, not re-generated | Real-model multi-Work result pending |
+| C3 aggregate candidate | \`candidate-composer.js\` creates a new revision-bound aggregate; aggregate receives existing \`isolated_candidate_change\` evidence | Existing Sandbox and Reviewer path passed in the integration fixture | Aggregate reached Sandbox and independent Reviewer; repository remained unchanged | No apply/production approval |
+| Acceptance binding | \`repairDevelopmentAcceptanceBindings\` now supports multiple candidate tasks and propagates union IDs only to the candidate composition/verification/review chain | Multi-candidate acceptance regression passed | Unanchored rows remain blocked | Formal acceptance pending |
+| Safety and recovery | Existing RunAuthority/graph-stage receipt, PatchService candidate-only identity and approval separation retained | No new authority; no terminal Run replayed | Saved composition is recoverable by existing receipt binding | Product incomplete |
+
+
+### 9.17 2026-12-13 Final parity/readback status
+
+- Docker debug-ai build/recreate completed; runtime health is healthy and sandbox-runner remained running.
+- /app and /workspace/debug-ai SHA-256 matched for Workflow, Work Graph, candidate composer, capability-gap and invocation compiler; representative historical Run run_mxkes7g5_cd4c688c56 remained present.
+- Affected image suite: 140/140 PASS; Tool/ast-grep fixed-image group: 35/35 PASS; Docker check: PASS; pre-server qualification: source_ready=true.
+- Historical pre-final full bind-mounted npm test: 2,052/2,064 PASS with legacy failures; superseded by §9.18 post-rebuild readback.
+- No formal E01 replay, no applied candidate, no acceptance reduction. Formal real-model delivery and product completion remain incomplete.
+
+
+### 9.18 2026-12-13 Fixed-image tool/runtime qualification readback
+
+| Area | Source / connection | Verification | Status / boundary |
+| --- | --- | --- | --- |
+| Fixed runtime test qualification | `Dockerfile` copies `tests/` into the pinned debug-ai image; canonical `npm run check` remains unchanged | Docker image rebuild succeeded; `npm run check` PASS | Implemented; no host Node/Python installation and no new authority |
+| Candidate mechanical repair | `server/control/candidate-mechanical-repair.js` resolves explicit override then image-owned `/app/node_modules/.bin/ast-grep`, otherwise fails closed | Sandbox/static-analysis/ast-grep group 34/34 PASS | Implemented and connected to existing candidate-only repair; no patch apply or permission relaxation |
+| Full source regression | Compose test-only container mounts the current workspace and uses the rebuilt image dependencies | `npm test`: 2,064 total, 2,063 PASS, 0 FAIL, 1 intentional skip | Source regression qualified; skip is existing TS7 native-LSP gate, not product acceptance |
+| Product completion boundary | Existing E01, RunAuthority, Sandbox, independent Reviewer and API delivery gates | No real-model E01 replay or terminal Run mutation performed | Formal E01 delivery, real multi-Work model execution and capability acquisition remain UNKNOWN |
+
+This readback corrects the previous stale 2,052/2,064 and legacy-failure statement. It records only the post-rebuild evidence and does not upgrade formal Lord completion.
+
+### 9.19 2026-12-13 Stage 2 knowledge/asset reuse connection
+
+| Area | Source / connection | Verification | Practical status | Formal acceptance |
+| --- | --- | --- | --- | --- |
+| B: capability discovery | 'server/control/skill-registry.js' adds 'asset-reuse-research'; existing Researcher selection admits only the existing read-only knowledge/public-source/verification tools | Control-plane and skill-procedure suite: 19/19 PASS | Connected to the existing selection path; no second catalog or orchestrator | Real-model capability qualification pending |
+| B: candidate → canonical source | Existing 'knowledge.search' remains discovery-only; existing 'authority.github.read' retrieves fixed public repository/ref/path; existing 'source.verify' binds identity/version/literal source | 'server/tests/asset-reuse-runtime.test.cjs': 1/1 PASS; one discovery, one pinned source retrieval, one verification | Same Work resumes with registered evidence and fixed skills; no write/apply authority | Actual asset adaptation/use in code generation UNKNOWN |
+| B/C boundary | Parent Work decides reuse/adaptation; Patch Engineer, Sandbox, independent Reviewer and delivery gates are unchanged | No mutation or new state owner in diff | Existing 2,063/2,063 source regression baseline retained; this change adds focused coverage | Formal E01, real model, target candidate, API delivery remain UNKNOWN |
+
+
+### 2026-12-13 public implementation partial replacement update
+
+The Stage 2 asset-reuse lane now accepts natural-language read-only public-asset discovery without inventing candidate paths: `server/chat/develop-lane.js` compacts only asset/knowledge/reuse requests to the existing semantic selector with `paths: []`; the immutable raw request, runtime-owned acceptance catalog, evidence receipts and downstream Work gates remain unchanged. Candidate generation remains path-bound and fail-closed. This is an implementation/connection improvement, not formal capability or product acceptance. Focused Docker regression is 72/72 PASS; real retrieval, pinned-source verification, downstream generation, Sandbox, independent review and API delivery remain UNKNOWN.
+
+
+### 9.20 2026-12-13 Qwen-Agent provider-boundary partial replacement and discovery fallback
+
+| Area | Source / connection | Verification | Practical status | Formal acceptance |
+| --- | --- | --- | --- | --- |
+| Native tool-call boundary | `server/adapters/native-tool-call-compat.js`, `command-model-gate.js`, `ai-core.js` | Native adapter/gate tests plus fixed Docker run | Qwen-Agent/OpenAI message conversion is reused without importing the SDK or creating a second loop | Pending real asset qualification |
+| Empty internal discovery | `server/control/tool-loop.js:assetReuseFallbackRequests` | Empty-discovery regression; focused suite 77/77 PASS | Existing admitted `authority.search` is selected once after empty `knowledge.search`; repeated empty query is prevented | Pending real model evidence |
+| Real evidence | `run_mxlnbzzl_0bdd99ff75` | Qwen3.8-4B native `knowledge.search` succeeded; result was empty and final Researcher state was `UNKNOWN/INSUFFICIENT_EVIDENCE` | Boundary works; no verified asset was found and no downstream code generation occurred | Not accepted as product completion |
+
+Rejected: full Qwen-Agent, smolagents, Vercel AI SDK or LLGuidance adoption, because they would duplicate RunAuthority/Tool Loop/evidence ownership or add an unverified runtime dependency. Existing llama.cpp Schema/Grammar and prior Planner changes are retained but are not counted as the new public-asset adoption result.
+
+### 9.21 2026-12-13 Individual-role English boundary
+
+| Area | Source / connection | Verification | Practical status | Formal acceptance |
+| --- | --- | --- | --- | --- |
+| Specialist language scope | `server/control/invocation-compiler.js` shared personal specialist context | Existing command-module prompt regression: 82/82 PASS, including all six specialist roles and acquisition envelopes | Individual role instructions, work records, artifacts and evaluations are English; exact literals remain unchanged; no translation hop | Not a product capability or completion gate |
+| Instruction-role boundary | Existing chat/command instruction entry remains separate and unchanged | No Japanese prompt or model route added to specialist execution | Japanese support is reserved for the instruction-role development phase; current work remains focused on specialist quality and latency | Instruction-role Japanese support remains a later scoped task |
+
+
+### 9.22 2026-12-13 Code Scout initial-wire capacity correction
+
+| Area | Source / connection | Verification | Practical status | Formal acceptance |
+| --- | --- | --- | --- | --- |
+| Initial evidence wire | server/workflow.js codeScoutEvidencePromptView uses existing Evidence Projection for machine-owned inventory and locator records; canonical receipts remain registered | Focused projection 4/4, Docker check PASS, full workspace regression 2070/2070 PASS with 1 intentional skip | Initial 10121 input admission was recorded; same-Run recovery reduced later prompts to 4006 and 4151 tokens. First-wire reduction awaits the next safe real specialist Run | Not accepted until a new fixed-source real run confirms reduced input, quality and total time |
+| Protected Run | Existing RunAuthority/Work Item receipts retain seven page progress records and the final semantic failure | run_mxlp80yi_e8e3c94c03 ended BLOCKED on ROLE_FIELD_INVALID:unknowns; no replay or new UUID | Capacity and semantic-contract failures are separated; saved evidence is reusable | Formal individual capability acceptance remains pending |
+
+
+### 9.23 2026-12-13 llama.cpp Grammar compatibility correction
+
+| Area | Source / connection | Verification | Practical status | Formal acceptance |
+| --- | --- | --- | --- | --- |
+| Code Scout string contract | server/adapters/command-model-gate.js uses minLength/maxLength without pattern; role-output-validator remains semantic authority | Focused Docker command-model-gate suite 48/48 PASS; Docker npm run check PASS | Avoids the #30749 length-loss and #27580 shorthand hazards by not emitting a pattern, without changing evidence, recovery or RunAuthority | Actual llama-server Grammar conversion and real specialist quality remain pending |
+| Runtime boundary | Existing llama.cpp JSON Schema/Grammar path is retained; no SDK, LLGuidance runtime or second validator was added | Container inspection found llama-server but no test-gbnf-validator; no auth bypass or inference probe was used | Non-inference source qualification only; actual provider Grammar result is UNKNOWN | Not accepted as formal capability or product completion |
+| Regression state | Existing Docker full suite was attempted after the correction | Attempt was blocked by REPO_NOT_ALLOWLISTED and environment-gated Compose/DevLog failures; no clean full-regression PASS claimed | Failure is recorded separately from the focused grammar contract result | Formal acceptance remains pending |
+
+The protected real Run was not interrupted, restarted or replayed. Next gate: fixed-source provider-side Grammar confirmation, then measured specialist quality/token/latency comparison; LLGuidance adoption remains deferred pending evidence of an unresolved llama.cpp compatibility gap.
+
+### 9.24 2026-12-13 Code Scout initial Context budget projection
+
+| Area | Source / connection | Verification | Practical status | Formal acceptance |
+| --- | --- | --- | --- | --- |
+| Initial selective Context | `server/workflow.js:codeScoutEvidenceBudgetedPromptView` reuses Code Scout Evidence Projection and the existing role runtime budget; all records remain bound and rereadable | Docker projection/budget 6/6 PASS; `npm run check` PASS | Conservative pre-packing shortens only projected excerpts, records metrics, and preserves all records on over-budget fallback | Actual provider-side input-token reduction, specialist quality and total-time improvement remain pending |
+| Non-inference measurement | Existing `inputTokenShadow` remains optional, exact-envelope and non-blocking | Docker input-token-shadow 10/10 PASS; no protected Run replayed | Provider count is diagnostic only and cannot authorize or reject a Run | Pending fixed-source real specialist evidence |
+| Review integration | DeepSeek①/Gemini② agreements are mapped to C2, C3, D1, D3, E1, E2, R2, R4, R6, R7, E06, E13 and E14 without a new architecture | Focused source and contract tests above | Pattern correction and initial budget projection are implementation progress, not product completion | Not accepted as formal Lord completion |
+
+
+### 9.25 2026-12-13 Native Tool duplicate-representation correction
+
+| Area | Source / connection | Verification | Practical status | Formal acceptance |
+| --- | --- | --- | --- | --- |
+| Provider boundary | `server/adapters/native-tool-call-compat.js` deduplicates semantically identical `tool_calls`/`function_call`/content-block representations before the existing count bound | Docker native Tool suite 6/6 PASS; distinct-call bound remains rejected | Corrects provider representation noise without widening tool authority or accepting malformed calls | New real fixed-source Researcher evidence pending |
+| Saved real evidence | `run_mxlth4r3_12b2f2c9d1` and its durable execution failures | Three bounded same-condition recoveries ended `NATIVE_TOOL_CALL_COUNT_INVALID`; no candidate, apply or asset adoption | Terminal Run retained; no replay or source mutation of the closed Run | Not accepted as asset capability, E01 or product completion |
+| Next gate | Existing API/RunAuthority with fixed Source/image, then `authority.github.read` and `source.verify` | Source-only regression complete; actual model proof not yet run after correction | One bounded new Researcher run only; downstream codegen remains blocked until verified asset evidence exists | Formal E01/R4/E06/C2 remains UNKNOWN |
+
+
+### 9.26 2026-12-13 Same-Run asset fallback after output-limit recovery
+
+| Area | Source / connection | Verification | Practical status | Formal acceptance |
+| --- | --- | --- | --- | --- |
+| Recovery connection | `server/workflow.js` reuses the returned Tool Loop continuation after a recovered empty `knowledge.search` and permits the existing deterministic `authority.search` fallback once | Docker syntax and asset/native focused suite 8/8 PASS | Prevents successful output-limit recovery from terminating before the already-defined fallback; no new state owner or replay | New real model proof pending |
+| Real fixed-source run | `run_mxluw8we_55c35ed758` | Terminal `READ_ONLY_INSUFFICIENT_EVIDENCE`; native `knowledge.search` receipt `TRE_a7bf510492c42c2f44637420`, empty result, no mutation | Tool acquisition and durable evidence worked; no asset was found because fallback was not yet connected in that Run | Not accepted as asset capability, codegen, E01 or product completion |
+| Next gate | Existing Researcher Tool Loop → `authority.search` → `authority.github.read` → `source.verify` | Requires one new bounded fixed-source run after this Source correction | Candidate reuse must be proven by actual evidence before code generation | C2/C3/D1/E1/E2/R4/R6/R7/E06/E13/E14 remain pending where applicable |
+
+
+### 9.27 2026-12-13 Asset-reuse recovery Skill admission correction
+
+| Area | Source / connection | Verification | Practical status | Formal acceptance |
+| --- | --- | --- | --- | --- |
+| Skill admission | `server/control/skill-registry.js` adds existing `authority.search` to `asset-reuse-research.allowed_tools`; role scope/risk/read-only policy unchanged | Docker control-plane + asset-reuse suite 16/16 PASS | Recovery fallback is no longer silently omitted when the runtime-fixed asset Skill is reused | New fixed-source real proof pending |
+| Saved real evidence | `run_mxlwgvbm_92dab3225f` | Native `knowledge.search` receipt exists; no `authority.search` was admitted before this correction; terminal insufficient evidence | Root cause is the Skill admission contract, not model semantic failure; Run is preserved and not replayed | Not accepted as asset capability |
+| Next gate | Existing Researcher Loop with fixed Source/image | One new bounded run must show `knowledge.search` plus `authority.search` receipts, then candidate-specific public read/verify | No new orchestrator, Tool, state owner, or authority bypass | C2/C3/D1/E1/E2/R4/R6/R7/E06/E13/E14 remain pending where applicable |
+
+
+### 9.28 2026-12-13 Explicit fixed-source fallback real-run result
+
+| Area | Source / connection | Verification | Practical status | Formal acceptance |
+| --- | --- | --- | --- | --- |
+| Explicit fixed source routing | server/control/tool-loop.js parses only an explicitly named full commit, repository and file path after prior discovery observations; routes to existing authority.github.read, then existing source.verify | Docker focused suite 22/22 PASS | No host download, new Tool, or authority bypass; original identity remains required | Source retrieval still pending |
+| Final real Run | run_mxlxdcc4_eceb690436 | Terminal READ_ONLY_INSUFFICIENT_EVIDENCE; knowledge.search empty receipt preserved; four bounded TOOL_EXECUTION_ERROR records; no verified public-source receipt | Failure is isolated to the external Tool execution boundary; no asset adoption or mutation | Not accepted as asset capability or product completion |
+| Next gate | Repair/qualify the existing external read-only Tool execution boundary, then resume from saved evidence without replaying successful discovery | No new UUID replay authorized until the boundary issue is corrected | Candidate-specific authority.github.read and source.verify remain required before code generation | C2/C3/D1/E1/E2/R4/R6/R7/E06/E13/E14 remain pending where applicable |
+
+
+### 9.29 2026-12-13 Fixed-source locator false-positive correction
+
+| Area | Source / connection | Verification | Practical status | Formal acceptance |
+| --- | --- | --- | --- | --- |
+| Locator extraction | server/control/tool-loop.js filters explicit fixed-source paths to file-like or crates paths; exact repo/ref and existing GitHub read admission remain required | Docker focused suite 22/22 PASS; syntax/diff clean | Removes the invalid commit/version locator without weakening 404/redaction handling | Not accepted as source retrieval or asset adoption |
+| Saved external boundary evidence | run_mxlxdcc4_eceb690436 Stage source | authority.search NO_EVIDENCE_CANDIDATE; README redacted; lib.rs 404; no source.verify receipt | Correct failure states remain UNKNOWN/INSUFFICIENT_EVIDENCE; no bypass or host download | C2/C3/D1/E1/E2/R4/R6/R7/E06/E13/E14 remain pending |
+
+
+### 9.30 2026-12-14 Current public-asset phase correction
+
+| Area | Source / connection | Verification | Practical status | Formal acceptance |
+| --- | --- | --- | --- | --- |
+| Public-only asset discovery | server/control/skill-registry.js, server/control/skill-procedures.js, server/control/tool-loop.js | Docker public asset fixture and control-plane tests pass; no knowledge.search is used in the public lane | Dev KB and ModuleCatalog are excluded for this phase; authority.search is the first discovery boundary | Not accepted as asset capability until a real public candidate is source-verified |
+| Fixed canonical retrieval | Existing authority.github.read -> source.verify path and explicit fixed-source fallback | Focused fixture passes identity, exact ref/path retrieval and verification | Read-only and evidence-bound; no host download or mutation authority | Actual external Tool result remains pending |
+| Saved Run handling | Existing RunAuthority, receipts and recovery are preserved; closed Runs are not replayed | Existing recovery tests plus 27/27 focused suite | Output-limit recovery uses public search only; incomplete internal catalogs are not fallback inputs | No downstream codegen/Sandbox/review/API delivery claim |
+| Scope boundary | General evidence-first-research may retain knowledge.search for non-asset evidence work | Contract selection tests pass | This correction is limited to the current public asset-reuse phase | C2/C3/D1/E1/E2/R4/R6/R7/E06/E13/E14 remain pending where applicable |
+
+### 9.31 2026-12-16 MiMo standalone development entrypoint and public asset candidate handoff
+
+| Area | Source / connection | Verification | Practical status | Formal acceptance |
+| --- | --- | --- | --- | --- |
+| MiMo single-AI entry | AI Core `codex/main/mimo-harness` commit `c4c56c1e1`, `scripts/run-mimo-development.sh`, existing `compose.mimo-harness.yml` and pinned `mimoagent` loop | Compose CLI help runs in Docker; Compose config and container readback bind the requested repo HEAD to read-only /source and an isolated candidate directory; fixed image passes 75/75 MiMo Harness/RepoMap/LSP/Capability tests, including non-generative MiMoCode recovery; fixed-image comparison records 503-free termination at 620.985s but LimitsExceeded with an empty candidate | MiMo can be invoked without Lord; Context overflow first uses the pinned MiMoCode local history rebuild before model-summary Compact; the existing skill_search/skill_load also exposes five fixed Superpowers Skill bodies on demand; candidate patch and receipt are written to the configured candidate directory; Node/Python remain container-only | Individual MiMo formal qualification still requires real practical completion and independent evidence |
+| Public asset to candidate | DebugAI `server/workflow.js` `verifiedPublicAssetToolEvidence` projects only matching `authority.github.read` + `source.verify` receipts into the existing graph candidate packet | DebugAI Docker focused suite 39/39 and `npm run check` PASS | Verified public source is now available to Patch Engineer as data through the existing evidence IDs; no second loop/catalog/write authority | Real model downstream adaptation, Sandbox, independent review and delivery remain UNKNOWN |
+| Boundary | AI Core owns model/harness/physical execution; DebugAI owns candidate, Sandbox, Reviewer, approval and delivery | Separate commits/worktrees and existing contracts preserved | No ownership inversion or full public-agent replacement | Lord-wide completion remains pending |
+
+
+### 9.32 2026-12-16 MiMo public capability selection contract
+
+| Area | Source / connection | Verification | Practical status | Formal acceptance |
+| --- | --- | --- | --- | --- |
+| MiMo capability visibility | AI Core local commit `e91e7348d` (`runtime/mimo_harness.py`) composes the pinned MiMoCode system template with the existing `skill_search`, `skill_load`, `repo_map`, and `lsp_lookup` metadata; Skill bodies remain revision-bound and on demand | Docker focused MiMo Harness/RepoMap/LSP/Capability suite `76/76 PASS`; existing AI Core Gate `107/107 PASS`; image prompt check confirms all four tool names visible and public Skill body not injected | Fixes the prior contract gap where registered public capabilities were absent from the model-visible system prompt. Native loop, isolation, archive, candidate-only and approval boundaries unchanged | Real-model selection, self-directed editing, practical completion and quality/time effect are still UNKNOWN; no prior Run or candidate was replayed | P1 MiMo individual qualification remains pending; P2-P6 and Lord formal completion unchanged |
+| Publication boundary | Existing `codex/main/mimo-harness` branch retains `c4c56c1e1` and the new local SHA; push was not executed because the environment rejected the unverified remote egress | Local worktree commit and Docker evidence are preserved | No remote or runtime claim is made from the local commit | Remote readback and next fixed-identity model measurement remain required | UNKNOWN |
+
+### 9.33 2026-12-16 MiMo capability-selection practical measurement
+
+| Area | Source / connection | Verification | Practical status | Formal acceptance |
+| --- | --- | --- | --- | --- |
+| Fixed-identity real model run | AI Core local image `ai-core-mimo-harness:local` (image digest `sha256:0d6836a50c6e4fda6044edc353d7f926b04190d95abdb5939d10f81772ff75d2`), AI Core commit `e91e7348d`, source revision `12fc1bb6e76f359a0ac750f0569174caa85fe662` | Receipt `/tmp/mimo-capability-selection-20261216/receipt.json`: 16 model calls, 2 native compactions, 1 observation-paging recovery, 967.971s wall time, 173,231 input / 2,380 output tokens, `LimitsExceeded`, candidate 1,424 bytes; public tool catalogue and on-demand Skill catalogue were visible to the model | MiMo used native `bash`, `read`, and `write`; it produced a two-file isolated candidate through Checkpoints and final candidate output. No automatic retry or product-source mutation occurred | This is practical capability evidence, not formal product acceptance; candidate application, Sandbox, independent review, delivery and Lord-wide completion remain pending | UNKNOWN |
+| Candidate verification boundary | Candidate patch was applied only to `/tmp/mimo-capability-selection-verify-m05bQQ`, a separate copy of the fixed source, and executed in Docker | `node --test server/mimo_practical/non-empty-string.test.cjs`: 5/5 PASS, 0 fail; owning DebugAI source and candidate approval state were unchanged | MiMo-generated code is independently executable and testable in an isolated container; this demonstrates candidate quality for one small task only | Does not establish all 14 MiMo abilities or formal E01/R2/E07 acceptance | UNKNOWN |
+| Measurement interpretation | Existing receipt and Checkpoint evidence retained; no prior successful candidate was replayed | The candidate was not auto-promoted; `LimitsExceeded` and the absence of a full practical completion are preserved as failure/unfinished evidence | The new system-prompt capability visibility is effective enough to permit an actual candidate, while the 16-step/967.971s limit remains a material completion bottleneck for larger work | Next work must improve completion/step-budget efficiency using existing public recovery and budget mechanisms before claiming individual qualification | UNKNOWN |
+
+### 9.34 2026-12-16 MiMo changed-image completion measurement
+
+| Area | Source / connection | Verification | Practical status | Formal acceptance |
+| --- | --- | --- | --- | --- |
+| Changed-image practical run | AI Core commit `ef844d31c`, image `ai-core-mimo-harness:completion-fence` digest `sha256:e400af59a49d60bbf2dd69d585fde704bbc8a04c393a117a07f95602d3dde1e0`, source revision `12fc1bb6e76f359a0ac750f0569174caa85fe662` | Receipt `/tmp/mimo-capability-fence-20261216/receipt.json`: `Idle`, 16 model calls, 2 native compactions, 1,490.740s wall time, 172,955 input / 3,545 output tokens, candidate 1,638 bytes; adaptive step extension 12 to 16; `completion_fence_granted=false` | MiMo produced a candidate and reached the public loop normal Idle handoff. The final candidate was independently applied only to `/tmp/mimo-capability-fence-verify-*` and passed Docker Node test 4/4; no product Source mutation or approval occurred | This is a changed-image practical completion result for a small task. Idle success cannot be attributed specifically to the Fence because the Fence did not fire; the Fence remains covered by deterministic regression only. Larger-task quality, speed, and all 14 abilities remain unqualified | UNKNOWN |
+| Comparison interpretation | Compared with the preceding capability-selection run on the prior local image: `LimitsExceeded`, 967.971s, 1,424-byte candidate; both runs used fixed source and 16K context | Receipts and isolated verification are retained separately; the changed-image run is not treated as a replay of a successful prior candidate | The new capability contract plus unchanged public loop can complete this small task, while the 16-call/24-minute wall time remains a material performance issue; no automatic candidate promotion is allowed | MiMo individual qualification, E01/R2/E07 and Lord acceptance remain pending | UNKNOWN |
+
+### 9.35 2026-12-16 MiMo public wrap-up guidance
+
+| Area | Source / connection | Verification | Practical status | Formal acceptance |
+| --- | --- | --- | --- | --- |
+| Public wrap-up connection | AI Core commit `f77baad99`, existing pinned `mimoagent` `DefaultAgent._maybe_nudge_wrap_up`, `wrap_up_hint=True`, fraction `0.9`, fixed context window passed through | Docker image `ai-core-mimo-harness:wrap-up` digest `sha256:d49b6a1939c6e4b2cc48a7f3c1662e60874835abed2e8bd1a7cb0248049c114c`; `tests.test_mimo_harness` 52/52 and all `test_mimo*.py` 77/77 PASS | Reuses the public context-pressure guidance without a second loop, candidate inspection, auto-promotion, or new state owner; receipt records `capability_profile.public_wrap_up` | Real quality, useful-work density, and wall-time effect are not yet measured; the prior Idle run used the preceding image without this setting | UNKNOWN |
+| Scope and rollback | AI Core only; DebugAI product Source and live runtime unchanged | Existing completion fence, checkpoint, candidate, independent Docker verification and approval contracts remain intact | This is a reasoning-efficiency support change, not MiMo individual qualification or Lord completion | A changed-image practical run is required before claiming speed/completion benefit | UNKNOWN |
+
+
+### 9.36 2026-12-16 MiMo stable-candidate completion guidance
+
+| Area | Source / connection | Verification | Practical status | Formal acceptance |
+| --- | --- | --- | --- | --- |
+| Stable candidate signal | AI Core local commit `af49d826e` (`runtime/mimo_harness.py`) reuses non-mutating `candidate_checkpoints`; one nudge is emitted only after two consecutive non-empty checkpoints with the same patch hash, successful tools, and no failed tools | Docker image `ai-core-mimo-harness:stable-nudge-v2` digest `sha256:892dcd45a470128cf14acbaf0b7fa16e8bc8ed15b1a0b17f221dbcee5db7d5d0`; MiMo Harness `53/53 PASS`; related `test_mimo*.py` `78/78 PASS`; diff check PASS | The existing native loop receives one bounded completion-or-correction guidance turn; the event and hash are recorded in the existing adaptive receipt. No candidate promotion, apply, second loop, or new state owner is introduced | Changed-image practical effect on Idle completion, candidate quality, wall time, token use, and 0-byte prevention is not yet measured; no prior result is reclassified | UNKNOWN |
+| Design and ownership | AI Core owns the model loop and inference policy; DebugAI/Lord retains candidate, Sandbox, independent review, approval and delivery ownership | Design delta recorded in `docs/MIMO_HARNESS_DESIGN.md`; only the three AI Core files were committed; remote publication/readback was not attempted after prior egress rejection | Reuses the public MiMoCode wrap-up and existing checkpoints instead of adding a no-progress manager or ledger | P1 MiMo individual qualification and Lord-wide completion remain pending | UNKNOWN |
+
+
+### 9.37 2026-12-16 MiMo stable-nudge practical measurement
+
+| Area | Source / connection | Verification | Practical status | Formal acceptance |
+| --- | --- | --- | --- | --- |
+| Distinct practical Run | AI Core `af49d826e`, image `ai-core-mimo-harness:stable-nudge-v2`, source `8d3aa55ad4a4b7faf32b772c212d8417e5af21f2` (`mimo-new-slug-20261216`) | Receipt `/tmp/mimo-stable-nudge-slug-20261216/receipt.json`: `Idle`, 8 model calls, 8 steps, 211.590s, 72,460 input / 1,397 output tokens, 0 compactions, candidate 336 bytes SHA `8ae5952785843a6b1c788cf040219c10e13d878bda3e72be951420e63d6f5c66` | MiMo inspected the source/test, corrected only the whitespace regex in `src/slug.cjs`, and reported `npm test` success. The stable-candidate nudge fired once after step 7; no step extension or implicit model retry occurred | Independent candidate copy `/tmp/mimo-stable-nudge-verify.2x9cPV/repo` passed Docker Node test `1/1`, with one-file diff; original fixture and product Source were not mutated | This is one practical self-directed completion result and validates the nudge receipt path. It does not prove causal speed gain, all 14 abilities, formal MiMo acceptance, or Lord completion | UNKNOWN |
+| Adaptive evidence | Existing public `mimoagent` loop, MiMoCode Skills/catalogue, native tools, adaptive output budget and non-mutating checkpoints were used together | Receipt records one failure-driven budget change `640 -> 1280` at step 5 and stable hash at steps 6/7; TTFT/prefill/decode remain unavailable from the Gate contract | The result demonstrates a bounded public-component composition can produce a candidate and normal Idle completion on a distinct defect without candidate auto-apply | A fixed-vs-adaptive control comparison remains required before attributing quality or time improvement to any one component | UNKNOWN |
+
+### 9.38 2026-12-18 mapping Current readback（§7 追補）
+
+| Area | Source / connection | Verification | Practical status | Formal acceptance |
+| --- | --- | --- | --- | --- |
+| E08 failure evidence gap | `workflow.js` diagnosis-style `sandboxVerification.collect` → `deterministic_sandbox_check`; `runtime-packets.js` `reproduction_summary` / `evidence_refs` | Host `node --test` on pinned snapshot（fixture 不変）で boundary/public FAIL は観測済み。graph 自動 collect **なし** | Design (1)(2) records Phase A vs Phase B split and pre-candidate baseline collect wiring; **implementation pending approval** | E08 remains 未受入 |
+| Orchestrator early stop | `e08-orchestrate.sh` + durable status poll | 2026-12-18T02:18:09Z `STOP: candidate never reached RESULT`; no docker restart/recovery | Separates terminal FAILED from `PERSONAL_GRAPH_REVIEW_CONTEXT_RECOVERY` (candidate RESULT prerequisite); **design step (4)** | UNKNOWN until next run |
+| KB formal vs MiMo | Gserver `F:\G-ACE-KB` JSONL+projection; Contabo `gace-dev-kb` checkout | 720/80 on formal runtime per Gserver readback; MCP E2E **未検証** | Adapter design only after E08/原22; no new platform | 知識活用（Phase A 外）未接続 |
+
+## 10. v1.5.1 の14能力と Phase A 正式合格（2026-12-17）
+
+Master は引継ぎコメント 7739743733 の14項を v1.5.1 正本と確定した。名前付きリストは次のとおり。
+
+要求理解、内部調査、技術判断、設計理解、実装計画、コード生成、Debug、テスト、品質改善、性能改善、自己検証、知識活用、推論効率、継続判断。
+
+Phase A の小型ゲートが測定したのは5能力である。要求理解、Debug、コード生成、テスト、推論効率。測定上の合格は温度 0.4 が目標合格、採用温度 0.4。Master はこの測定をもって Phase A を正式合格とした。正式合格が接続するのは、測定した5能力である。残る9能力（内部調査、技術判断、設計理解、実装計画、品質改善、性能改善、自己検証、知識活用、継続判断）は Phase A の合格対象に入っていない。Phase B は未完了。推論関連ツールの追加実装は 24 run の結果を見てから判断する。
+
+### 10.1 2026-12-18 Lord 原22 isolated subset（Contabo / debug-ai-mimo-import / Current 同期）
+
+| 試験 | マッピング上の接点 | 実用状態（2026-12-18） | 正式受入 |
+| --- | --- | --- | --- |
+| R6 | C3,C4,E1,E2 / `patch-engineer-work-item-adapter.js` / `sandbox-patch-candidate.js` / M10 | MiMo harness のみ。Reviewer qualified PASS 等 **未達** | 未受入 |
+| R7 | C4,E1,E2 / `local-reviewer-work-item-adapter.js` / M11 | `READ_ONLY_INSUFFICIENT_EVIDENCE` 終端。**再実行しない**（維持） | 未受入 |
+| E07 | C3,C4 / same-run repair / M05,M09,M10 | s1/s2 Interrupted・600s・候補質オフライン確認。判定 **未達** | 未受入 |
+| E08 | A1,C3,F2 / `workflow.js`+orchestrator / M05,M12,M13 | `run_mxsar0sn_c76251f9b0` candidate FAILED。再設計 **(1)(2) 確定** [#7828016025](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7828016025)、**(3)(4)→実装** | 未受入 |
+| E14 | A1,C3,E1,F2 / API+MCP 契約 / M02 | 契約 **7/7**、stdio MCP **1/1**。実務全体合格は **留保** | 未受入 |
+
+原22全体の合格カウントは **1/22（E02）のまま**。上表は Phase B の **優先 isolated 5** の実行索引であり、新規正式受入ではない。

@@ -546,7 +546,7 @@ test("independent mutation recovers one explicitly named, diagnosed source witho
    externalReview:{hypothesis:async()=>({provider:"fixture",json:{verdict:"PASS"}})},
    sandboxVerification:{collect:async()=>({status:"FINAL_INVALID",checks:[]}),collectCandidate:async candidate=>{
     checked.push(candidate.id);
-    return {status:"FINAL_VALID",checks:[],patch_candidate_id:candidate.id,patch_candidate_hash:candidate.candidate_hash};
+    return {status:"FINAL_VALID",dependency_qualification:"NOT_REQUIRED",checks:[{kind:"deterministic_sandbox_check",status:"PASS",executed:true,timed_out:false,exit_code:0,patch_candidate_id:candidate.id,patch_candidate_hash:candidate.candidate_hash}],patch_candidate_id:candidate.id,patch_candidate_hash:candidate.candidate_hash};
    }}});
  const fullRoles=["code_scout","causal_scout","researcher","diagnoser","local_reviewer","patch_engineer"];
  for(const [scenario,rawRequest,roles=fullRoles] of [["supported","Correct a.js to export 43"],["supported","Correct a.js to export 43",["code_scout","diagnoser","local_reviewer","patch_engineer"]],["ambiguous","Correct a.js or b.js to export 43"],["unsupported","Correct a.js to export 43"],["excluded","Correct a.js to export 43"]]){
@@ -778,8 +778,8 @@ test("personal reviewer output boundary continues the same durable work item rat
  assert.equal(st.read_only_research.mission_complete,false);
  const refs=authority.loadDurable(accepted.run_id).manifest.workflow_input_refs;
  assert.equal(Object.keys(refs).filter(k=>k.startsWith("role_limit_")).length,1);
- const work=Object.entries(refs).find(([k])=>k.startsWith("role_work_item_"));assert.ok(work);
- const saved=authority.readDurableRecord(work[1]);assert.equal(saved.steps,2);assert.equal(saved.status,"COMPLETE");assert.deepEqual(saved.result.claims,[{type:"UNKNOWN",statement:"Inspected source report lacks sufficient evidence"}]);
+ const works=Object.entries(refs).filter(([k])=>k.startsWith("role_work_item_"));assert.ok(works.length>=1);
+ const saved=works.map(([,ref])=>authority.readDurableRecord(ref)).find(record=>record.result?.claims?.some(claim=>claim.statement==="Inspected source report lacks sufficient evidence"));assert.ok(saved);assert.equal(saved.steps,2);assert.equal(saved.status,"COMPLETE");assert.deepEqual(saved.result.claims,[{type:"UNKNOWN",statement:"Inspected source report lacks sufficient evidence"}]);
 });
 
 test("actual rejected reviewer artifact is carried to the same Work Item without granting evidence membership",async t=>{
@@ -814,8 +814,8 @@ test("actual rejected reviewer artifact is carried to the same Work Item without
  const refs=authority.loadDurable(accepted.run_id).manifest.workflow_input_refs;
  assert.equal(Object.keys(refs).filter(k=>k.startsWith("role_limit_")).length,1);
  const rejectionRef=Object.entries(refs).find(([k])=>k.startsWith("role_limit_"));const rejection=authority.readDurableRecord(rejectionRef[1]).payload;assert.equal(rejection.reason,"RESULT_VALIDATION");assert.equal(rejection.rejected_artifact_data_only.result.claims,"incorrect claim array");assert.equal(rejection.rejected_artifact_data_only.result.password,"[REDACTED]");
- const work=Object.entries(refs).find(([k])=>k.startsWith("role_work_item_"));assert.ok(work);
- const saved=authority.readDurableRecord(work[1]);assert.equal(saved.steps,2);assert.equal(saved.status,"COMPLETE");assert.deepEqual(saved.result.claims,[{type:"UNKNOWN",statement:"Inspected source report lacks sufficient evidence"}]);
+ const works=Object.entries(refs).filter(([k])=>k.startsWith("role_work_item_"));assert.ok(works.length>=1);
+ const saved=works.map(([,ref])=>authority.readDurableRecord(ref)).find(record=>record.result?.claims?.some(claim=>claim.statement==="Inspected source report lacks sufficient evidence"));assert.ok(saved);assert.equal(saved.steps,2);assert.equal(saved.status,"COMPLETE");assert.deepEqual(saved.result.claims,[{type:"UNKNOWN",statement:"Inspected source report lacks sufficient evidence"}]);
 });
 
 test("lost research child completion response is reconciled by the same graph without model replay",async t=>{
@@ -847,8 +847,8 @@ test("lost research child completion response is reconciled by the same graph wi
  assert.equal(st.read_only_research.mission_complete,false);
  const refs=authority.loadDurable(accepted.run_id).manifest.workflow_input_refs;
  assert.equal(Object.keys(refs).filter(k=>k.startsWith("role_limit_")).length,1);
- const work=Object.entries(refs).find(([k])=>k.startsWith("role_work_item_"));assert.ok(work);
- const saved=authority.readDurableRecord(work[1]);assert.equal(saved.steps,1);assert.equal(saved.status,"COMPLETE");assert.deepEqual(saved.result.relevant_files,["a.js"]);assert.equal(st.read_only_research.graph_results[0].status,"RESULT");assert.equal(st.read_only_research.pending_reconciliation,false);
+ const works=Object.entries(refs).filter(([k])=>k.startsWith("role_work_item_"));assert.ok(works.length>=1);
+ const saved=works.map(([,ref])=>authority.readDurableRecord(ref)).find(record=>Array.isArray(record.result?.relevant_files));assert.ok(saved);assert.equal(saved.steps,1);assert.equal(saved.status,"COMPLETE");assert.deepEqual(saved.result.relevant_files,["a.js"]);assert.equal(st.read_only_research.graph_results[0].status,"RESULT");assert.equal(st.read_only_research.pending_reconciliation,false);
 });
 
 test("lost committed CONTINUE is recovered by advancing to the next step, not replaying the first",async t=>{
@@ -915,8 +915,8 @@ test("generic Causal Scout Work Item acquires an admitted missing record through
  assert.equal(st.read_only_research.mission_complete,false);
  const refs=authority.loadDurable(accepted.run_id).manifest.workflow_input_refs;
  assert.equal(Object.keys(refs).filter(k=>k.startsWith("role_limit_")).length,1);
- const work=Object.entries(refs).find(([k])=>k.startsWith("role_work_item_"));assert.ok(work);
- const saved=authority.readDurableRecord(work[1]);assert.equal(saved.steps,2);assert.equal(saved.status,"COMPLETE");assert.equal(saved.result.claims[0].type,"INFERENCE");const supplemental=Object.entries(refs).find(([k])=>k.startsWith("role_supplement_"));assert.ok(supplemental);const observed=authority.readDurableRecord(supplemental[1]).payload;assert.equal(observed.status,"OBSERVED");assert.equal(observed.state.observations.flatMap(o=>o.results).filter(r=>r.result.tool==="evidence.read"&&r.result.status==="OK").length,1);assert.ok(observed.state.observations.flatMap(o=>o.results).some(r=>r.result.evidence_id===saved.result.claims[0].evidence_refs[0]));assert.equal(st.read_only_research.graph_results[0].status,"RESULT");assert.equal(st.read_only_research.pending_reconciliation,false);
+ const works=Object.entries(refs).filter(([k])=>k.startsWith("role_work_item_"));assert.ok(works.length>=1);
+ const saved=works.map(([,ref])=>authority.readDurableRecord(ref)).find(record=>record.result?.claims?.[0]?.type==="INFERENCE");assert.ok(saved);assert.equal(saved.steps,2);assert.equal(saved.status,"COMPLETE");assert.equal(saved.result.claims[0].type,"INFERENCE");const supplemental=Object.entries(refs).find(([k])=>k.startsWith("role_supplement_"));assert.ok(supplemental);const observed=authority.readDurableRecord(supplemental[1]).payload;assert.equal(observed.status,"OBSERVED");assert.equal(observed.state.observations.flatMap(o=>o.results).filter(r=>r.result.tool==="evidence.read"&&r.result.status==="OK").length,1);assert.ok(observed.state.observations.flatMap(o=>o.results).some(r=>r.result.evidence_id===saved.result.claims[0].evidence_refs[0]));assert.equal(st.read_only_research.graph_results[0].status,"RESULT");assert.equal(st.read_only_research.pending_reconciliation,false);
 });
 
 test("direct personal reviewer admission uses actual durable identity and never calls the planner",async t=>{
@@ -1311,7 +1311,7 @@ for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false,planning
   };
  }
  let lostGraph=0;
- if(lostGraphResult){const commit=authority.commitDurable.bind(authority),{contentHash}=require("../../orchestrator/durable-contracts.js");authority.commitDurable=async args=>{const target=args.immutableRecords?.find(r=>r.record?.payload?.status==="RESULT"&&(lostGraphResult==="source"?r.record?.refs?.stage==="graph_task_"+contentHash("source").slice(0,32):lostGraphResult==="verification"?r.record?.refs?.stage==="graph_task_"+contentHash("verify_a").slice(0,32):r.record?.refs?.stage?.startsWith("graph_review_cycle_")&&r.record?.payload?.observation?.result?.verification));if(target&&!lostGraph){lostGraph++;throw Object.assign(Error("NETWORK_TIMEOUT"),{outcome_unknown:true});}return commit(args);};}
+ if(lostGraphResult){const commit=authority.commitDurable.bind(authority),{contentHash}=require("../../orchestrator/durable-contracts.js");authority.commitDurable=async args=>{const target=args.immutableRecords?.find(r=>lostGraphResult==="source"?r.record?.payload?.status==="RESULT"&&r.record?.refs?.stage==="graph_task_"+contentHash("source").slice(0,32):lostGraphResult==="verification"?r.record?.payload?.status==="RESULT"&&r.record?.refs?.stage==="graph_task_"+contentHash("verify_a").slice(0,32):r.record?.refs?.stage?.startsWith("graph_repair_"));const result=await commit(args);if(target&&!lostGraph){lostGraph++;throw Object.assign(Error("NETWORK_TIMEOUT"),{outcome_unknown:true});}return result;};}
  let lostCandidate=0;
  if(lostCandidateReceipt){const persist=patchService.persistCandidate.bind(patchService);patchService.persistCandidate=candidate=>{const actual=persist(candidate);if(lostCandidate++===0)throw Object.assign(Error("CANDIDATE_PERSIST_OUTCOME_UNKNOWN"),{outcome_unknown:true});return actual;};}
  const directTask="Create b.js exporting 43, test without applying. Use exactly one export assignment.";
@@ -1391,7 +1391,8 @@ for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false,planning
     if(p.previous_candidate){assert.equal(p.diagnosis.hypotheses[0].id,"H1");assert.equal(p.diagnosis_review.verdict,"PASS");if(!simple){assert.ok(p.upstream_evidence.some(e=>e.source_type==="OFFICIAL_EXTERNAL"));assert.ok(p.upstream_tool_evidence.some(e=>e.tool==="source.read"||e.evidence_id?.startsWith("TRE_")));}}
     const context=p.patch_packet.payload.requirement_contract.input.verbatim_context;
     if(!simple)assert.deepEqual(context.planning_deliverables.map(a=>a.capability).sort(),["design","planning"]);else assert.equal(context.planning_deliverables,undefined);
-    assert.equal(p.patch_packet.payload.requirement_contract.input.verbatim_request,rawRequest);
+    const projectedRequest=p.patch_packet.payload.requirement_contract.input.verbatim_request;
+    assert.equal(projectedRequest?.encoding==="JSON.stringify"?JSON.stringify({...projectedRequest.fields,task:p.patch_packet.payload.requirement_contract.input.verbatim_task}):projectedRequest,rawRequest);
     if(explicitDiagnosis){assert.ok(p.diagnosis);assert.ok(p.patch_packet.payload.requirement_contract.input.verbatim_context.independent_hypothesis_review);return {content:JSON.stringify({operations:[{type:"replace",path:"a.js",old:"42",new:"43"}],summary:"Correct actual wrong export"})};}
     return {content:JSON.stringify({operations:[{type:"create",path:"b.js",content:"module.exports="+(redFirst&&!p.previous_candidate?"42":"43")+";\n"+(reviewFirst&&!p.previous_candidate?"module.exports=43; /* redundant */\n":"")}],summary:"Create isolated module"})};
    }

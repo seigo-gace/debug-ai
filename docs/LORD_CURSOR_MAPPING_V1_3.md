@@ -2,7 +2,25 @@
 
 この文書は必要なSource・保存成果を探すための参考索引であり、全項目を順に実装・再調査する指示ではない。基準SHA時点の実装・試験対応を保持する。製品仕様・受入は現行の設計と開発計画、実装状態はCurrentに従う。
 対象: seigo-gace/debug-ai PR #115（Draft）/ Current #41。基準コード f6780c23ba0568c88ea5e10e2553e89d5676b619。Core PR12 477e5f8d8366b416ba49a2a055bb0face13aaa45（Draft、共有提供元への変更許可ではない）。
-設計・計画: [設計全文](LORD_DESIGN_V1_3.md)・[計画全文](LORD_DEVELOPMENT_PLAN_V1_3.md)。両原本のv1.3を優先し、旧順序・旧ターン期限・旧IDE先行は履歴。原試験の詳細は計画§4、設計§9/§5.3を読むこと。資料の再作成・全マッピングの再調査を作業にしない。変更されたHEAD・対象関数・未確定証拠だけ更新する。
+設計・計画: [設計全文](LORD_DESIGN_V1_3.md)・[計画全文](LORD_DEVELOPMENT_PLAN_V1_3.md)。両原本のv1.3を優先し、旧順序・旧ターン期限・旧IDE先行は履歴。原試験の詳細は計画§4、設計§9/§5.3を読むこと。資料の再作成・全マッピングの再調査を作業にしない。変更されたHEAD・対象関数・未確定証拠だけ更新する。**統合索引の最新 Current 追補**は [統合完成マッピング §7/§9.38/§10.1](LORD_COMPLETION_MAPPING_V1_3.md) を優先。
+
+## 2026-12-18 Current 差分（Contabo / Lord 原22 subset・E08 再設計）
+
+Current [#7827926935](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7827926935)・E08 再設計 (1)(2) [#7828016025](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7828016025)。作業 tree HEAD `d12ab52c08f428fa7c547acb5e76d3a7a626ec13`（製品基準 f6780c2/d48b7fed とは別。混同しない）。
+
+| 試験 | 状態（mapping） | 主要 run / 証拠 |
+|---|---|---|
+| R6 | Harness のみ・正式未達 | `original-r6-intermediate-s1` receipt（MiMo isolated） |
+| R7 | 終端維持・**再実行なし** | `READ_ONLY_INSUFFICIENT_EVIDENCE` |
+| E07 | 未達 | s1/s2、600s Interrupted；snapshot registry 行 git 未コミット（Master 確認待ち） |
+| E08 | isolated **FAILED**・再設計中 | `run_mxsar0sn_c76251f9b0`：`PATCH_CANDIDATE_INSUFFICIENT_EVIDENCE`、orchestrator 02:18:09Z STOP。前回 `run_mxs13cmf_*`：`GRAPH_REVIEW_RECOVERY_EVIDENCE_DENIED` |
+| E14 | 契約 7/7 + MCP stdio 1/1・全体合格留保 | モデル推論不要の契約範囲 |
+
+E08 設計：**Phase A**＝候補前 baseline FAIL→`reproduction_summary`/`deterministic_sandbox_check`（diagnosis 同型）。**Phase B**＝acceptance `e08`＝candidate receipt 後の restart+recovery。接続 Source 候補：`workflow.js` L1676–1691、`runtime-packets.js`、`patch-engineer` caller_evidence。実装は Master 承認後。(3) プロンプト分岐、(4) FAILED と recovery 分離が後続。
+
+KB：Gserver 正本 720 KU / 80 Asset（JSONL+投影、SKILL.md 0）。MiMo `skill_search`/`skill_load` は gace-dev-kb 非直結→**アダプタ設計のみ**（E08・原22 後）。容器不操作・候補非マージ・fixture `e21d2af4` 不変・PriorityQueue 未実行。
+
+正式受入は引き続き **1/22（E02）**、A〜G 未達。
 
 ## 2026-12-10 GPT_CHAT再開差分（旧Cursor実行許可に優先）
 
@@ -89,7 +107,7 @@ Masterの今回の明示許可: Cursor主担当は利用可能なClaude Opus 5.5
 | E05 | W2/W3 | C1,C4,E1,E2 | 原責務分離・機能互換・実試験 | 未受入 |
 | E06 | W1b/W2/W3 | C2,D3,C4,E1,E2 | 公開技術の版/根拠/互換/ライセンス・実採用と実装 | 未受入 |
 | E07 | W2 | C3,C4,E1 | 同一Run失敗修正・独立検証 | 未受入 |
-| E08 | W4 | A1,B1,C3,F2 | 切断/失敗/再起動から同一Run復帰・重複効果なし | 未受入 |
+| E08 | W4 | A1,B1,C3,F2 | 切断/失敗/再起動から同一Run復帰・重複効果なし | 未受入（2026-12-18 isolated `run_mxsar0sn_*` candidate FAILED；再設計 (1)(2) 確定・(3)(4) 待ち） |
 | E09 | W4/P0 | A3,C2,C3,D1 | 複数依頼、1〜4モデルの許可範囲での実並列・資源 | 未受入 |
 | E10 | W4 | A2,B2,E3 | 実Cursor/VS Code、既存MCPで原要求→成果 | 未受入 |
 | E11 | W4 | B1,B2,E3 | 実GPT/GitHub委任、受付回収・継続 | 未受入 |

@@ -28,8 +28,9 @@ test("mandatory UNKNOWN blocks completion even when all boolean gates pass",()=>
 });
 
 test("general development candidate observation cannot hide a failed required research branch",()=>{
-  const ok={candidate:{candidate_id:"c"},evidenceGap:false,checks:[{status:"FINAL_VALID",checks:[{executed:true,status:"PASS",timed_out:false}]}],reviews:[{verdict:"PASS",decision:"DONE",claims:[{type:"FACT"}]}]};
+  const ok={candidate:{candidate_id:"c"},evidenceGap:false,checks:[{status:"FINAL_VALID",patch_candidate_id:"c",dependency_qualification:"NOT_REQUIRED",checks:[{executed:true,status:"PASS",timed_out:false,candidate_manifest_digest:"d",candidate_post_execution_snapshot:{status:"PASS",manifest_digest:"d"}}]}],reviews:[{verdict:"PASS",decision:"DONE",claims:[{type:"FACT"}]}]};
   assert.equal(developmentGraphCandidateObserved(ok),true);
+  assert.equal(developmentGraphCandidateObserved({...ok,checks:[{...ok.checks[0],dependency_qualification:"NOT_CONFIGURED"}]}),false);
   for(const evidenceGap of [true,undefined])assert.equal(developmentGraphCandidateObserved({...ok,evidenceGap}),false);
   assert.equal(developmentGraphCandidateObserved({...ok,checks:[{status:"FINAL_VALID",checks:[{executed:false,status:"PASS"}]}]}),false);
   assert.equal(developmentGraphCandidateObserved({...ok,reviews:[{verdict:"PASS",decision:"DONE",claims:[]}]}),false);

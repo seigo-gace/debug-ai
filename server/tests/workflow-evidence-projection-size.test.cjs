@@ -3,7 +3,7 @@ const test=require("node:test");
 const assert=require("node:assert/strict");
 const {makeEvidenceRecord}=require("../control/evidence-registry.js");
 const {makeToolResult,evidenceProjection,readText}=require("../control/read-only-tool-runtime.js");
-const {evidencePromptView,causalEvidencePromptView,codeScoutEvidencePromptView,downstreamToolEvidenceView,localEvidenceProjectionShadow}=require("../workflow.js");
+const {evidencePromptView,causalEvidencePromptView,causalEvidenceBudgetedPromptView,codeScoutEvidencePromptView,codeScoutEvidenceBudgetedPromptView,downstreamToolEvidenceView,localEvidenceProjectionShadow}=require("../workflow.js");
 const bytes=x=>Buffer.byteLength(JSON.stringify(x),"utf8");
 test("projection selects the smaller wire representation without changing canonical evidence",()=>{
   const records=[makeEvidenceRecord("LOCAL_RUNTIME",{content:"small"}),makeEvidenceRecord("LOCAL_RUNTIME",{content:"あ".repeat(8000)+"TAIL"}),makeEvidenceRecord("LOCAL_RUNTIME",{content:"x".repeat(1401)})];
@@ -51,7 +51,7 @@ test("independent Coder source projection preserves reread authority and all non
   const records=[
     makeEvidenceRecord("LOCAL_RUNTIME",{kind:"initial_source",value:source}),
     makeEvidenceRecord("LOCAL_RUNTIME",{kind:"initial_dependency_candidate",value:dependency,from_test:"source.test.cjs",edge_status:"LEXICAL_SINGLE_CANDIDATE"}),
-    makeEvidenceRecord("LOCAL_RUNTIME",{status:"FAIL",stderr:{excerpt:"unchanged failure evidence ".repeat(150)}}),
+    makeEvidenceRecord("LOCAL_RUNTIME",{kind:"initial_test_inventory",value:{checks:[{name:"test",command:"npm test",status:"CONFIGURED"}],stderr:"unchanged failure evidence ".repeat(150)}}),
     makeEvidenceRecord("LOCAL_RUNTIME",{kind:"initial_source",value:{...source,sha256:"0".repeat(64)}})
   ];
   const before=JSON.stringify(records),full=evidencePromptView(records),projected=codeScoutEvidencePromptView(records,repo,"fixture_revision");
@@ -67,9 +67,103 @@ test("independent Coder source projection preserves reread authority and all non
   }
   assert.ok(projected[1].excerpt.includes("source.test.cjs"));
   assert.ok(projected[1].excerpt.includes("LEXICAL_SINGLE_CANDIDATE"));
-  assert.deepEqual(projected.slice(2),full.slice(2));
+  assert.ok(bytes(projected[2])<=bytes(full[2]));
+  assert.equal(projected[2].parent_evidence_id,records[2].evidence_id);
+  assert.equal(projected[2].parent_digest,records[2].integrity.content_sha256);
+  assert.deepEqual(projected[3],full[3]);
   assert.equal(JSON.stringify(records),before);
   assert.ok(readText(repo,projected[0].source).content.includes("const tail = 42;"));
   fs.appendFileSync(path.join(repo,"source.js"),"// new revision");
-  assert.deepEqual(codeScoutEvidencePromptView(records,repo,"fixture_revision"),full);
+  const afterRevision=codeScoutEvidencePromptView(records,repo,"fixture_revision");
+  assert.deepEqual(afterRevision.slice(0,2),full.slice(0,2));
+  assert.deepEqual(afterRevision[2],projected[2]);
+  assert.deepEqual(afterRevision[3],full[3]);
+});
+
+test("Code Scout initial evidence uses the existing projection with a conservative input budget",t=>{
+  const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
+  const repo=fs.mkdtempSync(path.join(os.tmpdir(),"dq-code-scout-budget-"));
+  t.after(()=>fs.rmSync(repo,{recursive:true,force:true}));
+  const records=[];
+  for(let i=0;i<8;i++){
+    const name=`source-${i}.js`,content=`export function target${i}(){ return ${i}; }\n`+"// retained source context\n".repeat(180);
+    fs.writeFileSync(path.join(repo,name),content);
+    records.push(makeEvidenceRecord("LOCAL_RUNTIME",{kind:"initial_source",value:readText(repo,name,{maxChars:3000})}));
+  }
+  records.push(makeEvidenceRecord("LOCAL_RUNTIME",{kind:"initial_test_inventory",value:{checks:[{name:"test",command:"npm test",status:"CONFIGURED"}],stderr:"inventory detail ".repeat(800)}}));
+  const before=JSON.stringify(records);
+  const full=codeScoutEvidencePromptView(records,repo,"fixture_revision");
+  const packed=codeScoutEvidenceBudgetedPromptView(records,repo,"fixture_revision",{contextTokens:8192,outputTokens:2048,fixedPrompt:{task:"fixed request ".repeat(1200),failure:{message:"bounded failure"},initial_scope:{repository_revision:"fixture_revision"}}});
+  assert.equal(packed.metrics.mode,"SHADOW_ONLY");
+  assert.ok(packed.metrics.saved_bytes>0);
+  assert.ok(packed.metrics.candidate_bytes<packed.metrics.baseline_bytes);
+  assert.ok(packed.metrics.projection_limit<700);
+  assert.equal(packed.records.length,records.length);
+  assert.deepEqual(packed.records.map(x=>x.parent_evidence_id).filter(Boolean),records.map(x=>x.evidence_id));
+  assert.equal(JSON.stringify(records),before);
+  assert.equal(full.length,packed.records.length);
+});
+
+test("Code Scout budget fallback preserves all evidence when the conservative estimate cannot fit",t=>{
+  const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
+  const repo=fs.mkdtempSync(path.join(os.tmpdir(),"dq-code-scout-budget-over-"));
+  t.after(()=>fs.rmSync(repo,{recursive:true,force:true}));
+  fs.writeFileSync(path.join(repo,"source.js"),"export const value = true;\n"+"// source\n".repeat(500));
+  const source=readText(repo,"source.js",{maxChars:3000});
+  const records=[makeEvidenceRecord("LOCAL_RUNTIME",{kind:"initial_source",value:source})];
+  const packed=codeScoutEvidenceBudgetedPromptView(records,repo,"fixture_revision",{contextTokens:256,outputTokens:128,fixedPrompt:{task:"x".repeat(20000)}});
+  assert.equal(packed.records.length,1);
+  assert.equal(packed.metrics.budget_status,"OVER_CONSERVATIVE_ESTIMATE_PRESERVED_ALL_RECORDS");
+  assert.equal(packed.records[0].parent_evidence_id,records[0].evidence_id);
+});
+
+test("Code Scout projection honors the capability envelope without dropping evidence",t=>{
+  const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
+  const {makeCapabilityEnvelope}=require("../control/capability-envelope.js");
+  const repo=fs.mkdtempSync(path.join(os.tmpdir(),"dq-code-scout-envelope-"));
+  t.after(()=>fs.rmSync(repo,{recursive:true,force:true}));
+  fs.writeFileSync(path.join(repo,"source.js"),"export const value = true;\n"+"// source context\n".repeat(500));
+  const records=[makeEvidenceRecord("LOCAL_RUNTIME",{kind:"initial_source",value:readText(repo,"source.js",{maxChars:3000})})];
+  const envelope=makeCapabilityEnvelope({model:"mimo9b",role:"code_scout",runtimeContextTokens:8192,effectiveOutputTokens:2048,stats:{pathCount:1,evidenceCount:1,dependencyHops:0,toolCalls:0,outputFields:5}});
+  const packed=codeScoutEvidenceBudgetedPromptView(records,repo,"fixture_revision",{contextTokens:8192,outputTokens:envelope.packing_output_tokens,fixedPrompt:{task:"fixed request ".repeat(1800)},capabilityEnvelope:envelope});
+  assert.equal(envelope.work_unit_mode,"MICRO");
+  assert.ok(packed.metrics.projection_limit<=700);
+  assert.equal(packed.records.length,records.length);
+  assert.equal(packed.records[0].parent_evidence_id,records[0].evidence_id);
+});
+
+test("composite capability packing reduces projectable excerpts without dropping records",t=>{
+  const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
+  const {makeCapabilityEnvelope}=require("../control/capability-envelope.js");
+  const repo=fs.mkdtempSync(path.join(os.tmpdir(),"dq-code-scout-composite-"));
+  t.after(()=>fs.rmSync(repo,{recursive:true,force:true}));
+  const records=[];
+  for(let i=0;i<5;i++){
+    const name=`source-${i}.js`;
+    fs.writeFileSync(path.join(repo,name),`export const value${i} = ${i};\n`+"// source context\n".repeat(150));
+    records.push(makeEvidenceRecord("LOCAL_RUNTIME",{kind:"initial_source",value:readText(repo,name,{maxChars:3000})}));
+  }
+  const fixedPrompt={task:"fixed request ".repeat(400),initial_scope:{repository_revision:"fixture_revision"}};
+  const envelope=makeCapabilityEnvelope({model:"mimo9b",role:"code_scout",runtimeContextTokens:8192,effectiveOutputTokens:2048,stats:{pathCount:5,evidenceCount:5,dependencyHops:3,toolCalls:0,outputFields:5}});
+  const baseline=codeScoutEvidenceBudgetedPromptView(records,repo,"fixture_revision",{contextTokens:8192,outputTokens:2048,fixedPrompt});
+  const packed=codeScoutEvidenceBudgetedPromptView(records,repo,"fixture_revision",{contextTokens:8192,outputTokens:envelope.packing_output_tokens,fixedPrompt,capabilityEnvelope:envelope});
+  assert.equal(envelope.work_unit_mode,"COMPOSITE");
+  assert.ok(packed.metrics.candidate_bytes<=baseline.metrics.candidate_bytes);
+  assert.ok(packed.metrics.projection_limit<=baseline.metrics.projection_limit);
+  assert.equal(packed.records.length,records.length);
+  assert.deepEqual(packed.records.map(record=>record.parent_evidence_id),records.map(record=>record.evidence_id));
+});
+
+test("Causal Scout composite packing reuses the common envelope without dropping evidence",()=>{
+  const {makeCapabilityEnvelope}=require("../control/capability-envelope.js");
+  const records=Array.from({length:6},(_,i)=>makeEvidenceRecord("LOCAL_RUNTIME",{kind:"initial_source",value:{path:`source-${i}.js`,content:"causal evidence ".repeat(220)}}));
+  const envelope=makeCapabilityEnvelope({model:"deepseek4b",role:"causal_scout",runtimeContextTokens:8192,effectiveOutputTokens:2048,stats:{pathCount:6,evidenceCount:6,dependencyHops:3,toolCalls:0,outputFields:6}});
+  const fixedPrompt={task:"fixed causal request ".repeat(500),initial_scope:{mode:"LOCAL_REPRODUCTION"}};
+  const baseline=causalEvidenceBudgetedPromptView(records,{contextTokens:8192,outputTokens:2048,fixedPrompt});
+  const packed=causalEvidenceBudgetedPromptView(records,{contextTokens:8192,outputTokens:envelope.packing_output_tokens,fixedPrompt,capabilityEnvelope:envelope});
+  assert.equal(envelope.work_unit_mode,"COMPOSITE");
+  assert.ok(packed.metrics.candidate_bytes<=baseline.metrics.candidate_bytes);
+  assert.ok(packed.metrics.projection_limit<=baseline.metrics.projection_limit);
+  assert.equal(packed.records.length,records.length);
+  assert.deepEqual(packed.records.map(record=>record.parent_evidence_id),records.map(record=>record.evidence_id));
 });

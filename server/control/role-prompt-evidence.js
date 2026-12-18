@@ -42,6 +42,8 @@ function projectRolePrompt({task,step,previousProgress,evidence,views,structured
     typeof rejected.artifact_omitted==="boolean");
   const knownWrapper=required.every(k=>actual.includes(k))&&actual.every(k=>required.includes(k)||allowedOptional.includes(k))&&
     (!Object.hasOwn(obj,"unresolved_source_proof_issues")||Array.isArray(obj.unresolved_source_proof_issues))&&rejectedValid;
+  let originalUser=null;
+  try{originalUser=JSON.parse(obj.original_user);}catch{originalUser=null;}
   if(knownWrapper&&typeof obj.original_user==="string"){
     // Full observations and registered tool records can contain the same
     // authenticated result. Preserve the observation ordering, provenance and
@@ -65,13 +67,20 @@ function projectRolePrompt({task,step,previousProgress,evidence,views,structured
         refs.push("registered_tool_evidence");return pointer;
       });
     }
-    let nested;try{nested=JSON.parse(obj.original_user);}catch{}
+    const nested=originalUser&&typeof originalUser==="object"&&!Array.isArray(originalUser)?structuredClone(originalUser):null;
     if(nested&&typeof nested==="object"&&!Array.isArray(nested)){
       // Evidence views omit transport integrity metadata; project only exact matching full views.
       // Keep the original durable input unchanged. Nonmatching or unknown user fields remain literal.
       const before=refs.length;project(nested,"original_user.");if(refs.length>before)obj.original_user=nested;
     }
   }
+  // A resumed diagnostic/repair Work Item keeps the durable wrapper as the
+  // canonical binding, but the model must still receive the original role
+  // fields at the same level as the first invocation. Project the nested
+  // original input once; large evidence arrays are reduced to registered
+  // references inside the wrapper, while the top-level role view preserves
+  // the exact records needed by role adapters that consume those fields.
+  if(knownWrapper&&originalUser)for(const [key,value] of Object.entries(originalUser))if(key!=="task"&&!(key in out))out[key]=value;
   out.task=obj;
   if(refs.includes("registered_tool_evidence"))out.completed_observation_reference_policy="A completed_observation_evidence_ref denotes the identical complete result in completed_tool_observations, by evidence_id. Its full source, provenance and result remain available; do not treat the pointer itself as an additional observation.";
   if(refs.length)out.evidence_reference_policy="Each task field containing registered_evidence_refs denotes exactly those complete records in registered_evidence, in the listed order. The records are supplied once; use their full contents and IDs. This is lossless deduplication, not missing evidence.";

@@ -104,10 +104,9 @@ function assertCompletionGate(input={}){
   return result;
 }
 
-// Candidate-only observation; never grants apply or mission completion.
-function developmentGraphCandidateObserved({candidate,evidenceGap,checks,reviews}={}){
-  return Boolean(candidate&&evidenceGap===false&&Array.isArray(checks)&&checks.length>0&&checks.every(v=>v?.status==="FINAL_VALID"&&Array.isArray(v.checks)&&v.checks.length>0&&v.checks.every(c=>c?.executed===true&&c.status==="PASS"&&!c.timed_out))&&Array.isArray(reviews)&&reviews.length>0&&reviews.every(r=>r?.verdict==="PASS"&&r.decision==="DONE"&&Array.isArray(r.claims)&&r.claims.length>0));
-}
+// Candidate verification must be a complete, candidate-bound proof before any path can advertise delivery.
+function candidateVerificationQualified(value={}){const checks=Array.isArray(value.checks)?value.checks:[],candidate=nonEmptyString(value.patch_candidate_id)||nonEmptyString(value.patch_candidate_hash);if(value.status!=="FINAL_VALID"||!checks.length||value.dependency_qualification==="NOT_CONFIGURED"||Array.isArray(value.unconfigured_checks)&&value.unconfigured_checks.some(c=>c?.status==="NOT_RUN"))return false;return checks.every(check=>check?.executed===true&&check.status==="PASS"&&!check.timed_out);}
+function developmentGraphCandidateObserved({candidate,evidenceGap,checks,reviews}={}){return Boolean(candidate&&evidenceGap===false&&Array.isArray(checks)&&checks.length>0&&checks.every(candidateVerificationQualified)&&Array.isArray(reviews)&&reviews.length>0&&reviews.every(r=>r?.verdict==="PASS"&&r.decision==="DONE"&&Array.isArray(r.claims)&&r.claims.length>0));}
 
 // Both candidate delivery and the explicit approval boundary consume the
 // same admitted graph proof. This function never grants mutation authority.
@@ -209,4 +208,4 @@ function evaluatePlanningCompletion({capability,deliverable,reviews,allTasksObse
   const failed=Object.keys(checks).filter(k=>!checks[k]);
   return Object.freeze({schema:"debugai.planning-completion/v1",capability,complete:failed.length===0,checks:Object.freeze(checks),section_review_coverage:Object.freeze(coverage),unresolved_research:Object.freeze(Array.isArray(unresolvedResearch)?[...unresolvedResearch]:[]),failed_requirements:Object.freeze(failed)});
 }
-module.exports={mergeAcceptanceReviewCorrection,evaluateAcceptanceReview,developmentAcceptanceReviewCoverage,qualifyDevelopmentGraphDelivery,evaluatePlanningCompletion,REQUIRED_TRUE,reviewVerdict,completionChecksPass,completionGatesPass,buildCompletionGateInput,evaluateCompletionGate,assertCompletionGate,developmentGraphCandidateObserved};
+module.exports={mergeAcceptanceReviewCorrection,evaluateAcceptanceReview,developmentAcceptanceReviewCoverage,qualifyDevelopmentGraphDelivery,evaluatePlanningCompletion,REQUIRED_TRUE,reviewVerdict,completionChecksPass,completionGatesPass,buildCompletionGateInput,evaluateCompletionGate,assertCompletionGate,candidateVerificationQualified,developmentGraphCandidateObserved};

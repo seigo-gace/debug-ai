@@ -12,12 +12,13 @@ const {assertToolAdmission}=require("./tool-risk.js");
 const {makeEvidenceRecord,assertEvidenceRecord}=require("./evidence-registry.js");
 const {makeEvidenceProjection}=require("./evidence-projection.js");
 const {PARENT_OWNED_SOURCE_ROOTS,isParentOwnedSourcePath}=require("../../orchestrator/source-scope.js");
+const {runStaticAnalysis}=require("./static-analysis-runtime.js");
 
 const SEARCH_EXT=/\.(?:[cm]?[jt]sx?|json|md|py|go|rs|java|kt|kts|cs|cpp|cc|c|h|hpp|rb|php|swift|vue|svelte|toml|ya?ml|css|scss|html)$/i;
 const TS_JS_EXT=/\.(?:[cm]?[jt]sx?)$/i;
 const SKIP_DIRS=new Set([".git","node_modules","dist","build","coverage",".next",".cache","runtime"]);
 const {readPublicGitHubSource}=require("../adapters/public-github-source.js");
-const AVAILABLE_TOOLS=Object.freeze(["source.read","source.search","symbol.lookup","dependency.map","test.inventory","evidence.read","knowledge.search","authority.search","authority.github.read"]);
+const AVAILABLE_TOOLS=Object.freeze(["source.read","source.search","symbol.lookup","dependency.map","test.inventory","evidence.read","static.analysis","knowledge.search","authority.search","authority.github.read"]);
 const EVIDENCE_CONTEXT=Symbol("debugai.evidence-read-context");
 
 function sha256(v){return crypto.createHash("sha256").update(v).digest("hex");}
@@ -258,7 +259,8 @@ function initialInvestigationEvidence(repo,{request="",failure=null,checks=[],pr
   try{inventory=testInventory(repo);records.push({kind:"initial_test_inventory",value:inventory});}
   catch(error){if(!String(error?.message||"").startsWith("READ_FILE_NOT_FOUND:"))throw error;}
   const configuredTest=inventory?.checks?.find(item=>item.name==="test"&&item.configured);
-  const testPaths=String(configuredTest?.command||"").match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py)\b/g)||[];
+  // Do not turn glob suffixes such as *.test.cjs into the pseudo-path .test.cjs.
+  const testPaths=String(configuredTest?.command||"").match(/(?<![A-Za-z0-9_.*?])[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py)\b/g)||[];
   // For candidate work, the declared targets and actual configured caller take
   // priority over path-like strings in untrusted historical failure logs.
   // Keep the existing read bound and normal investigation behavior.
@@ -452,16 +454,17 @@ function createEvidenceContext({user="",baseEvidenceIds=[],observations=[]}={}){
   addEvidenceToContext(context,observed);
   return context;
 }
-function createReadOnlyToolRuntime({repo,repoPolicy=new RepoPolicy(),tgserver=null,evidenceSearch=null,lspFactory,publicGitHubFetch=globalThis.fetch}={}){
+function createReadOnlyToolRuntime({repo,repoPolicy=new RepoPolicy(),tgserver=null,evidenceSearch=null,lspFactory,publicGitHubFetch=globalThis.fetch,allowMissingSourceReads=false}={}){
   const root=repoPolicy.assertRepo(repo);
   async function execute({role,selectedSkillIds,tool,arguments:args={},evidenceContext=null}={}){
     if(!AVAILABLE_TOOLS.includes(tool))throw new Error(`TOOL_IMPLEMENTATION_UNAVAILABLE:${tool}`);admit({role,selectedSkillIds,tool});
     let data,searchCoverage=null;
-    if(tool==="source.read")data=readText(root,args.path,{maxChars:Math.max(500,Math.min(20000,Number(args.max_chars)||12000)),offsetChars:args.offset_chars??0});
+    if(tool==="source.read"){try{data=readText(root,args.path,{maxChars:Math.max(500,Math.min(20000,Number(args.max_chars)||12000)),offsetChars:args.offset_chars??0});}catch(error){if(!allowMissingSourceReads||role!=="patch_engineer"||!String(error?.message||error).startsWith("READ_FILE_NOT_FOUND:"))throw error;data={path:String(args.path||""),exists:false,content:"",sha256:null,truncated:false};}}
     else if(tool==="source.search"){if(args.all_matches!==undefined&&typeof args.all_matches!=="boolean")throw Error("SOURCE_SEARCH_MODE_INVALID");searchCoverage={};data=searchSource(root,args.query,{limit:Math.max(1,Math.min(20,Number(args.limit)||12)),maxFiles:Math.max(50,Math.min(1000,Number(args.max_files)||500)),coverage:searchCoverage,allMatches:args.all_matches===true});}
     else if(tool==="symbol.lookup")data=await symbolLookup(root,args,{lspFactory:lspFactory||((options)=>new TypeScript7LspClient(options))});
     else if(tool==="dependency.map")data=localDependencyMap(root,args.path);
     else if(tool==="test.inventory")data=testInventory(root);
+    else if(tool==="static.analysis")data=runStaticAnalysis({repo:root,analyzer:args.analyzer,paths:args.paths??args.path,language:args.language,pattern:args.pattern,timeoutMs:Math.max(1000,Math.min(120000,Number(args.timeout_ms)||120000))});
     else if(tool==="evidence.read"){
       const id=String(args.evidence_id||"").trim();if(!id)throw new Error("EVIDENCE_READ_ID_REQUIRED");
       if(!evidenceContext||evidenceContext[EVIDENCE_CONTEXT]!==true)throw new Error("EVIDENCE_READ_CONTEXT_REQUIRED");

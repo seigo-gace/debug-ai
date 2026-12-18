@@ -4,7 +4,7 @@
 // not infer that simulated or actual candidate tests establish semantic quality.
 const fs=require("node:fs"),path=require("node:path");
 const {assertCandidateIntegrity,revalidatePatchCandidate,candidateExpectedState,renderExistingText}=require("../../orchestrator/patch-core.js");
-const {prepareSandboxJob}=require("./sandbox-runtime.js");
+const {prepareSandboxJob}=require("./sandbox-runtime.js");const {detectNewNodeTestLaunchers}=require("./candidate-mechanical-repair.js");
 
 function isolatedOperations(patchCandidate){
  assertCandidateIntegrity(patchCandidate);
@@ -29,7 +29,7 @@ function isolatedOperations(patchCandidate){
   operations.push({type:pre.exists?"replace":"create",path:rel,...(pre.exists?{expected_sha256:pre.sha256}:{}),content_utf8:after});
  }
  if(!operations.length)throw new Error("SANDBOX_PATCH_NO_EFFECT");
- return {operations};
+ const nodeLauncherRepairs=detectNewNodeTestLaunchers({operations:patchCandidate.operations,selectedPaths:patchCandidate.files}); if(nodeLauncherRepairs.length)throw Error("PATCH_CANDIDATE_NODE_EXECUTION_BOUNDARY"); return {operations};
 }
 function preparePatchCandidateSandboxJob({patchCandidate,jobRoot,action,args={},timeoutMs=120000,requiredPaths=[]}={}){
  const candidate=isolatedOperations(patchCandidate);

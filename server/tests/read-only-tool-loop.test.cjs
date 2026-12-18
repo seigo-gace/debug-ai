@@ -1219,3 +1219,12 @@ test("Scout claim cannot combine source receipts from conflicting file versions"
  const issues=scoutSourceIssues(v,[{results:[{result:a},{result:b}]}]);
  assert.ok(issues.some(i=>i.reason==="CLAIM_SOURCE_REVISION_CONFLICT"&&i.path==="a.js"));
 });
+
+test("patch engineer may bind an admitted absent candidate path without weakening other source reads",async()=>{
+ const f=fixture();try{
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace}),allowMissingSourceReads:true});
+  const read=await runtime.execute({role:"patch_engineer",selectedSkillIds:["minimal-diff-planner"],tool:"source.read",arguments:{path:"new.cjs"}});
+  assert.equal(read.status,"OK");assert.equal(read.data.path,"new.cjs");assert.equal(read.data.exists,false);assert.equal(read.data.content,"");
+  await assert.rejects(()=>runtime.execute({role:"code_scout",selectedSkillIds:["failure-scope-reduction"],tool:"source.read",arguments:{path:"new.cjs"}}),/READ_FILE_NOT_FOUND/);
+ }finally{f.cleanup();}
+});
