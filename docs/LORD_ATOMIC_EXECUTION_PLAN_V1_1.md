@@ -1,6 +1,8 @@
 # Lord 単発実行計画 v1.1 — 2026-12-19
 
-本書は、既存正式設計を維持したまま、達成目標付きの単発実行単位を固定する下位計画の現行正本である。新規製品機能 ID ではない。正式受入条件は変更しない。本書単独では合格としない。文書改訂を製品開発成果や能力完成として計上しない。
+**履歴版。現行正本ではない。** 現行正本は [v1.2](./LORD_ATOMIC_EXECUTION_PLAN_V1_2.md)。本ファイルは commit [`d3a237d78e9f9a9651981c189eb5d03e1d71e43c`](https://github.com/seigo-gace/debug-ai/blob/d3a237d78e9f9a9651981c189eb5d03e1d71e43c/docs/LORD_ATOMIC_EXECUTION_PLAN_V1_1.md) の内容を履歴として保持する。以下の本文は v1.1 登録時の記録であり、現行実行計画ではない。
+
+本書は、既存正式設計を維持したまま、達成目標付きの単発実行単位を固定する下位計画である。新規製品機能 ID ではない。正式受入条件は変更しない。本書単独では合格としない。文書改訂を製品開発成果や能力完成として計上しない。
 
 現行順序は [v1.6](./LORD_DEVELOPMENT_ORDER_V1_6.md)。完成索引は [mapping v1.3](./LORD_COMPLETION_MAPPING_V1_3.md)。推論支援は [v1.5.1](./LORD_REASONING_SUPPORT_V1_5.md)。棚卸し基準は commit [`17983807ca6493baba6280072ebbba8d462267aa`](https://github.com/seigo-gace/debug-ai/commit/17983807ca6493baba6280072ebbba8d462267aa)。前版は [v1.0](./LORD_ATOMIC_EXECUTION_PLAN_V1_0.md) 固定 commit [`25055cab9666441c226c6248ff85ee0eab0bb7fc`](https://github.com/seigo-gace/debug-ai/blob/25055cab9666441c226c6248ff85ee0eab0bb7fc/docs/LORD_ATOMIC_EXECUTION_PLAN_V1_0.md) を履歴として保持する。v1.0 は現行正本ではない。
 
