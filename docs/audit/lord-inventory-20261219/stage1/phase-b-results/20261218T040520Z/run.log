@@ -1,0 +1,7 @@
+[2026-12-18T04:05:20Z] bench start results=/home/admin1/mimo-phase-b-20261217/bench/results/20261218T040520Z
+[2026-12-18T04:05:20Z] preflight start (allowed cpuset 0-7)
+[2026-12-18T04:05:20Z] WARN: E08 success line absent; recent log has no RUNNING polls (idle assumption)
+[2026-12-18T04:05:21Z] WARN: could not query http://127.0.0.1:18189/slots
+[2026-12-18T04:05:21Z] preflight ok (ai-mimo9b CPU=0.01%)
+[2026-12-18T04:05:21Z] SMOKE_ONLY: tiny llama-bench on cpuset 0-1
+[2026-12-18T04:05:37Z] smoke complete

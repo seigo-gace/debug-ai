@@ -1,0 +1,25 @@
+[2026-12-19T09:27:13Z] harness_wrapper_start outer_timeout=none kill_after=none
+[2026-12-19T09:27:13Z] time="2026-12-19T10:27:13+01:00" level=warning msg="Found orphan containers ([lord-e01-mimo-native-20261215]) for this project. If you removed or renamed this service in your compose file, you can run this command with the --remove-orphans flag to clean it up."
+[2026-12-19T09:27:13Z]  Container ai-core-mimo-harness-mimo-harness-run-0ba040edd586 Creating 
+[2026-12-19T09:27:13Z]  Container ai-core-mimo-harness-mimo-harness-run-0ba040edd586 Created 
+[2026-12-19T09:27:14Z] Traceback (most recent call last):
+[2026-12-19T09:27:14Z]   File "/app/runtime/mimo_harness.py", line 46, in <module>
+[2026-12-19T09:27:14Z]     from runtime.mimo_public_inference import (
+[2026-12-19T09:27:14Z] ModuleNotFoundError: No module named 'runtime'
+[2026-12-19T09:27:14Z] 
+[2026-12-19T09:27:14Z] During handling of the above exception, another exception occurred:
+[2026-12-19T09:27:14Z] 
+[2026-12-19T09:27:14Z] Traceback (most recent call last):
+[2026-12-19T09:27:14Z]   File "/app/runtime/mimo_public_inference.py", line 10, in <module>
+[2026-12-19T09:27:14Z]     from runtime.mimo_given_input_difficulty import (
+[2026-12-19T09:27:14Z] ModuleNotFoundError: No module named 'runtime'
+[2026-12-19T09:27:14Z] 
+[2026-12-19T09:27:14Z] During handling of the above exception, another exception occurred:
+[2026-12-19T09:27:14Z] 
+[2026-12-19T09:27:14Z] Traceback (most recent call last):
+[2026-12-19T09:27:14Z]   File "/app/runtime/mimo_harness.py", line 52, in <module>
+[2026-12-19T09:27:14Z]     from mimo_public_inference import (
+[2026-12-19T09:27:14Z]   File "/app/runtime/mimo_public_inference.py", line 16, in <module>
+[2026-12-19T09:27:14Z]     from mimo_given_input_difficulty import (  # type: ignore[no-redef]
+[2026-12-19T09:27:14Z] ModuleNotFoundError: No module named 'mimo_given_input_difficulty'
+[2026-12-19T09:27:14Z] 

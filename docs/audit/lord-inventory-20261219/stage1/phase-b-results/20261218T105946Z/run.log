@@ -1,0 +1,4 @@
+[2026-12-18T10:59:46Z] t6 cpuset 0-7 threads-vs-cores split start results=/home/admin1/mimo-phase-b-20261217/bench/results/20261218T105946Z
+[2026-12-18T10:59:46Z] image=ghcr.io/ggml-org/llama.cpp:server-b13409@sha256:bb30a85b3f1963cb1b731c0dc989a6762a5e9cfbb19005796aa0ee9cd8e01ba1
+[2026-12-18T10:59:46Z] RUN mimo_t6_0-7_smoke cpuset=0-7 t=6 (short smoke max_tokens=16)
+[2026-12-18T10:59:46Z] server mimo_t6_0-7_smoke port=18410 cpuset=0-7 t=6 model=/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf

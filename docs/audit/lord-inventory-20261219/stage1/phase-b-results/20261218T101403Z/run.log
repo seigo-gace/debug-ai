@@ -1,0 +1,29 @@
+[2026-12-18T10:14:03Z] phase-b preprod measure start results=/home/admin1/mimo-phase-b-20261217/bench/results/20261218T101403Z
+[2026-12-18T10:14:03Z] image=ghcr.io/ggml-org/llama.cpp:server-b13409@sha256:bb30a85b3f1963cb1b731c0dc989a6762a5e9cfbb19005796aa0ee9cd8e01ba1
+[2026-12-18T10:14:03Z] payloads copied from fixtures (smoke max_tokens=16)
+[2026-12-18T10:14:03Z] RUN mimo_t8_0-7_smoke cpuset=0-7 t=8
+[2026-12-18T10:14:03Z] server mimo_t8_0-7_smoke port=18410 cpuset=0-7 t=8 model=/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf
+recorded mimo_t8_0-7_smoke wall_ms~ 263995.0
+[2026-12-18T10:18:39Z] RUN mimo_t8_0-7_candidate_t04 cpuset=0-7 t=8
+[2026-12-18T10:18:39Z] server mimo_t8_0-7_candidate_t04 port=18410 cpuset=0-7 t=8 model=/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf
+recorded mimo_t8_0-7_candidate_t04 wall_ms~ 363568.0
+[2026-12-18T10:24:52Z] RUN mimo_t6_0-5_smoke cpuset=0-5 t=6
+[2026-12-18T10:24:52Z] server mimo_t6_0-5_smoke port=18410 cpuset=0-5 t=6 model=/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf
+recorded mimo_t6_0-5_smoke wall_ms~ 3561.0
+[2026-12-18T10:25:08Z] RUN mimo_t6_0-5_candidate_t04 cpuset=0-5 t=6
+[2026-12-18T10:25:08Z] server mimo_t6_0-5_candidate_t04 port=18410 cpuset=0-5 t=6 model=/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf
+recorded mimo_t6_0-5_candidate_t04 wall_ms~ 257938.0
+[2026-12-18T10:29:33Z] RUN qwen38_t2_6-7_smoke cpuset=6-7 t=2
+[2026-12-18T10:29:33Z] server qwen38_t2_6-7_smoke port=18411 cpuset=6-7 t=2 model=/models/base/Qwen3.8-4B-Q4_K_M.gguf
+recorded qwen38_t2_6-7_smoke wall_ms~ 3034.0
+[2026-12-18T10:29:46Z] RUN qwen38_t2_6-7_review_t04 cpuset=6-7 t=2
+[2026-12-18T10:29:46Z] server qwen38_t2_6-7_review_t04 port=18411 cpuset=6-7 t=2 model=/models/base/Qwen3.8-4B-Q4_K_M.gguf
+recorded qwen38_t2_6-7_review_t04 wall_ms~ 148342.0
+[2026-12-18T10:32:20Z] RUN deepseek4b_t2_6-7_smoke cpuset=6-7 t=2
+[2026-12-18T10:32:20Z] server deepseek4b_t2_6-7_smoke port=18411 cpuset=6-7 t=2 model=/models/base/DeepSeek-V4-Pro-Qwen3.5-4B.Q4_K_M.gguf
+recorded deepseek4b_t2_6-7_smoke wall_ms~ 2785.0
+[2026-12-18T10:32:32Z] RUN deepseek4b_t2_6-7_review_t04 cpuset=6-7 t=2
+[2026-12-18T10:32:32Z] server deepseek4b_t2_6-7_review_t04 port=18411 cpuset=6-7 t=2 model=/models/base/DeepSeek-V4-Pro-Qwen3.5-4B.Q4_K_M.gguf
+recorded deepseek4b_t2_6-7_review_t04 wall_ms~ 259709.0
+[2026-12-18T10:36:57Z] phase-b preprod measure complete
+[2026-12-18T10:38:26Z] mimo_t6_0-5_smoke_rerun (payload restore)

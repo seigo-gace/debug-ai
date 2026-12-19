@@ -1,0 +1,6 @@
+[2026-12-18T10:09:26Z] phase-b preprod measure start results=/home/admin1/mimo-phase-b-20261217/bench/results/20261218T100926Z
+[2026-12-18T10:09:26Z] image=ghcr.io/ggml-org/llama.cpp:server-b13409@sha256:bb30a85b3f1963cb1b731c0dc989a6762a5e9cfbb19005796aa0ee9cd8e01ba1
+[2026-12-18T10:09:26Z] payloads copied from fixtures (smoke max_tokens=16)
+[2026-12-18T10:09:26Z] RUN mimo_t8_0-7_smoke cpuset=0-7 t=8
+[2026-12-18T10:09:26Z] server mimo_t8_0-7_smoke port=18299 cpuset=0-7 t=8 model=/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf
+[2026-12-18T10:13:50Z] STOP_AFTER=mimo_smoke — short validation ok

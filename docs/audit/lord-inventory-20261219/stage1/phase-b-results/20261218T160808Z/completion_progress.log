@@ -1,0 +1,16 @@
+1/16 arxiv2305.04091v3:A1.T17:e1 wall_s=29.8 pass=True tokens=346 reasoning_chars=89
+2/16 arxiv2305.04091v3:A1.T17:e2 wall_s=27.7 pass=True tokens=321 reasoning_chars=0
+3/16 arxiv2305.04091v3:A1.T18:e1 wall_s=4.4 pass=True tokens=40 reasoning_chars=0
+4/16 arxiv2305.04091v3:A1.T18:e2 wall_s=11.2 pass=True tokens=124 reasoning_chars=123
+5/16 arxiv2305.04091v3:A1.T19:e1 wall_s=8.0 pass=True tokens=88 reasoning_chars=102
+6/16 arxiv2305.04091v3:A1.T19:e2 wall_s=11.3 pass=True tokens=99 reasoning_chars=106
+7/16 arxiv2305.04091v3:A1.T20:e1 wall_s=5.7 pass=True tokens=55 reasoning_chars=111
+8/16 arxiv2305.04091v3:A1.T20:e2 wall_s=4.8 pass=True tokens=40 reasoning_chars=0
+9/16 arxiv2305.04091v3:A1.T21:e1 wall_s=6.7 pass=True tokens=64 reasoning_chars=79
+10/16 arxiv2305.04091v3:A1.T21:e2 wall_s=6.1 pass=True tokens=65 reasoning_chars=131
+11/16 arxiv2305.04091v3:A1.T22:e1 wall_s=2.9 pass=True tokens=20 reasoning_chars=0
+12/16 arxiv2305.04091v3:A1.T22:e2 wall_s=3.8 pass=True tokens=32 reasoning_chars=63
+13/16 arxiv2305.04091v3:A1.T25:e1 wall_s=7.9 pass=True tokens=83 reasoning_chars=100
+14/16 arxiv2305.04091v3:A1.T25:e2 wall_s=6.9 pass=False tokens=83 reasoning_chars=91
+15/16 arxiv2305.04091v3:A1.T26:e1 wall_s=9.1 pass=True tokens=91 reasoning_chars=130
+16/16 arxiv2305.04091v3:A1.T26:e2 wall_s=5.4 pass=True tokens=43 reasoning_chars=0

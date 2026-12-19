@@ -1,0 +1,21 @@
+e6cdb79efab7ca7ffb11ec13d4cc8db655c9c130be0ce37f85d69798227c3547
+--- docker logs mimo_t6_0-7_smoke ---
+warn: LLAMA_ARG_HOST environment variable is set, but will be overwritten by command line argument --host
+warn: LLAMA_ARG_PORT environment variable is set, but will be overwritten by command line argument --port
+0.00.002.558 I srv  llama_server: initializing ...
+0.00.023.052 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.025.317 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.028.241 I srv    load_model: loading model '/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf'
+0.04.935.060 I cmn          init: llama threadpool init, n_threads = 6
+0.05.516.096 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 16384, kv_unified = 'false'
+0.05.525.501 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+0.05.525.620 I srv  server_run_i: model loaded
+0.05.525.887 I srv  server_on_li: listening on http://0.0.0.0:8080
+0.06.092.148 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+0.06.092.263 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0
+0.08.796.075 I slot print_timing: id  0 | task 0 | prompt eval time =    1499.11 ms /    20 tokens (   74.96 ms per token,    13.34 tokens per second)
+0.08.796.092 I slot print_timing: id  0 | task 0 |        eval time =    1204.60 ms /    13 tokens (  100.38 ms per token,     9.96 tokens per second)
+0.08.796.093 I slot print_timing: id  0 | task 0 |       total time =    2703.71 ms /    33 tokens
+0.08.796.104 I slot print_timing: id  0 | task 0 |    graphs reused =         12
+0.08.796.105 I slot print_timing: id  0 | task 0 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.08.796.189 I slot      release: id  0 | task 0 | stop processing: n_tokens = 32, truncated = 0

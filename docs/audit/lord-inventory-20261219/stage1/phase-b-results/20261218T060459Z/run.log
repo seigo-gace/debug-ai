@@ -1,0 +1,2 @@
+[2026-12-18T06:04:59Z] server qwen38_review_t8 port=18300 cpuset=0-7 t=8 model=/models/base/Qwen3.8-4B-Q4_K_M.gguf
+[2026-12-18T06:09:31Z] server deepseek4b_review_t8 port=18301 cpuset=0-7 t=8 model=/models/base/DeepSeek-V4-Pro-Qwen3.5-4B.Q4_K_M.gguf

@@ -1,0 +1,6 @@
+[2026-12-18T04:09:28Z] REDUCED bench start results=/home/admin1/mimo-phase-b-20261217/bench/results/20261218T040928Z
+[2026-12-18T04:09:28Z] preflight start (allowed cpuset 0-7)
+[2026-12-18T04:09:28Z] WARN: E08 success line absent; recent log has no RUNNING polls (idle assumption)
+[2026-12-18T04:09:29Z] WARN: could not query http://127.0.0.1:18189/slots
+[2026-12-18T04:09:29Z] preflight ok (ai-mimo9b CPU=0.01%)
+[2026-12-18T04:09:30Z] mimo-reduced base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf t=6 fa=on ub=512 kv=q8_0 r=2

@@ -1,0 +1,18 @@
+[2026-12-18T11:00:11Z] t6 cpuset 0-7 threads-vs-cores split start results=/home/admin1/mimo-phase-b-20261217/bench/results/20261218T105835Z
+[2026-12-18T11:00:11Z] image=ghcr.io/ggml-org/llama.cpp:server-b13409@sha256:bb30a85b3f1963cb1b731c0dc989a6762a5e9cfbb19005796aa0ee9cd8e01ba1
+[2026-12-18T11:00:11Z] RUN mimo_t6_0-7_smoke cpuset=0-7 t=6 (short smoke max_tokens=16)
+[2026-12-18T11:00:11Z] server mimo_t6_0-7_smoke port=18410 cpuset=0-7 t=6 model=/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf
+[2026-12-18T11:00:22Z] smoke ok, port free
+[2026-12-18T11:00:22Z] RUN mimo_t6_0-7_candidate_t04 cpuset=0-7 t=6 (long)
+loadavg_before_long=6.83 7.04 8.27 6/1699 2112845
+[2026-12-18T11:00:22Z] server mimo_t6_0-7_candidate_t04 port=18410 cpuset=0-7 t=6 model=/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf
+loadavg_after_long=10.85 9.24 8.90 5/1738 2124379
+{
+  "variant": "mimo_t6_0-7_candidate_t04",
+  "prompt_tokens": 7613,
+  "completion_tokens": 103,
+  "prompt_per_second": 33.25521219647248,
+  "predicted_per_second": 6.749018365203809,
+  "wall_ms": "244086"
+}
+[2026-12-18T11:04:34Z] t6 cpuset 0-7 long complete — bench container stopped

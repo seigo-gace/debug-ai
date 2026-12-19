@@ -1,0 +1,38 @@
+[2026-12-18T10:46:24Z] t8 long remeasure start results=/home/admin1/mimo-phase-b-20261217/bench/results/20261218T104356Z
+[2026-12-18T10:46:24Z] t8 long remeasure start results=/home/admin1/mimo-phase-b-20261217/bench/results/20261218T104356Z
+[2026-12-18T10:46:24Z] image=ghcr.io/ggml-org/llama.cpp:server-b13409@sha256:bb30a85b3f1963cb1b731c0dc989a6762a5e9cfbb19005796aa0ee9cd8e01ba1
+[2026-12-18T10:46:24Z] image=ghcr.io/ggml-org/llama.cpp:server-b13409@sha256:bb30a85b3f1963cb1b731c0dc989a6762a5e9cfbb19005796aa0ee9cd8e01ba1
+[2026-12-18T10:46:24Z] RUN mimo_t8_0-7_smoke_remeasure cpuset=0-7 t=8 (short smoke max_tokens=16)
+[2026-12-18T10:46:24Z] RUN mimo_t8_0-7_smoke_remeasure cpuset=0-7 t=8 (short smoke max_tokens=16)
+[2026-12-18T10:46:24Z] server mimo_t8_0-7_smoke_remeasure port=18410 cpuset=0-7 t=8 model=/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf
+[2026-12-18T10:46:24Z] server mimo_t8_0-7_smoke_remeasure port=18410 cpuset=0-7 t=8 model=/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf
+[2026-12-18T10:46:43Z] smoke ok, port free
+[2026-12-18T10:46:43Z] smoke ok, port free
+[2026-12-18T10:46:43Z] RUN mimo_t8_0-7_candidate_t04_remeasure cpuset=0-7 t=8 (long)
+[2026-12-18T10:46:43Z] RUN mimo_t8_0-7_candidate_t04_remeasure cpuset=0-7 t=8 (long)
+[2026-12-18T10:46:43Z] server mimo_t8_0-7_candidate_t04_remeasure port=18410 cpuset=0-7 t=8 model=/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf
+[2026-12-18T10:46:43Z] server mimo_t8_0-7_candidate_t04_remeasure port=18410 cpuset=0-7 t=8 model=/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf
+timestamp_utc=2026-12-18T10:46:57Z
+loadavg=7.75 7.53 8.40 5/1703 2074349
+NAME            CPU %     MEM USAGE / LIMIT
+ai-mimo9b       2.73%     3.33GiB / 9GiB
+ai-qwen38       0.01%     2.621GiB / 6GiB
+ai-deepseek4b   0.03%     2.436GiB / 6GiB
+timestamp_utc=2026-12-18T10:52:41Z
+loadavg=13.14 11.62 10.02 5/1748 2091225
+NAME            CPU %     MEM USAGE / LIMIT
+ai-mimo9b       0.01%     3.33GiB / 9GiB
+ai-qwen38       0.01%     2.621GiB / 6GiB
+ai-deepseek4b   0.00%     2.436GiB / 6GiB
+{
+  "variant": "mimo_t8_0-7_candidate_t04_remeasure",
+  "prompt_tokens": 7613,
+  "completion_tokens": 103,
+  "prompt_per_second": 29.788539519713503,
+  "predicted_per_second": 1.192635977952557,
+  "wall_ms": "341127"
+}
+[2026-12-18T10:52:44Z] t8 long remeasure complete
+[2026-12-18T10:52:44Z] t8 long remeasure complete
+[2026-12-18T10:52:44Z] bench container stopped
+[2026-12-18T10:52:44Z] bench container stopped

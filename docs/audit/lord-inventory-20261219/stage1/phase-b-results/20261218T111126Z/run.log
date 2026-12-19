@@ -1,0 +1,10 @@
+[2026-12-18T11:11:26Z] reviewer t6 0-7 start results=/home/admin1/mimo-phase-b-20261217/bench/results/20261218T111126Z
+[2026-12-18T11:11:26Z] RUN qwen38_t6_0-7_smoke cpuset=0-7 t=6 smoke
+[2026-12-18T11:11:26Z] server qwen38_t6_0-7_smoke port=18411 cpuset=0-7 t=6 model=/models/base/Qwen3.8-4B-Q4_K_M.gguf
+[2026-12-18T11:11:33Z] RUN qwen38_t6_0-7_review_t04 cpuset=0-7 t=6 review_t04
+[2026-12-18T11:11:33Z] server qwen38_t6_0-7_review_t04 port=18411 cpuset=0-7 t=6 model=/models/base/Qwen3.8-4B-Q4_K_M.gguf
+[2026-12-18T11:12:41Z] RUN deepseek4b_t6_0-7_smoke cpuset=0-7 t=6 smoke
+[2026-12-18T11:12:41Z] server deepseek4b_t6_0-7_smoke port=18411 cpuset=0-7 t=6 model=/models/base/DeepSeek-V4-Pro-Qwen3.5-4B.Q4_K_M.gguf
+[2026-12-18T11:12:48Z] RUN deepseek4b_t6_0-7_review_t04 cpuset=0-7 t=6 review_t04
+[2026-12-18T11:12:48Z] server deepseek4b_t6_0-7_review_t04 port=18411 cpuset=0-7 t=6 model=/models/base/DeepSeek-V4-Pro-Qwen3.5-4B.Q4_K_M.gguf
+[2026-12-18T11:14:53Z] reviewer t6 0-7 complete
