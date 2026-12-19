@@ -1,0 +1,13 @@
+{
+  "messages": [
+    {
+      "role": "user",
+      "content": "Q: Carol and her mom were picking carrots from their garden. Carol picked 29 and her mother picked 16. If only 38 of the carrots were good, how many bad carrots did they have?. A: Let’s think step by step."
+    }
+  ],
+  "temperature": 0.4,
+  "seed": 1,
+  "max_tokens": 1024,
+  "stream": false,
+  "model": "bench"
+}

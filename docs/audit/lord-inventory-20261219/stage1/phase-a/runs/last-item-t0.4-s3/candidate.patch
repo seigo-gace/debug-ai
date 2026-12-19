@@ -1,0 +1,11 @@
+diff --git a/src/score.cjs b/src/score.cjs
+index d9d60c6..f4dd1ef 100644
+--- a/src/score.cjs
++++ b/src/score.cjs
+@@ -1,5 +1,5 @@
+ function lastItem(values) {
+-  return values[values.length];
++  return values[values.length - 1];
+ }
+ 
+ module.exports = { lastItem };

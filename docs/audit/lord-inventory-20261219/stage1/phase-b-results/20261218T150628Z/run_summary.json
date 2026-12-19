@@ -1,0 +1,35 @@
+{
+  "task": "S1-2_Q4_K_M_direct_appendix16",
+  "second_9b_started": true,
+  "preflight_MemAvailable_kB": 29912056,
+  "condition": {
+    "image": "ghcr.io/ggml-org/llama.cpp:server-b13409@sha256:bb30a85b3f1963cb1b731c0dc989a6762a5e9cfbb19005796aa0ee9cd8e01ba1",
+    "model": "MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+    "bind": "127.0.0.1:18420",
+    "cpuset": "0-7",
+    "threads": 6,
+    "ctx": 16384,
+    "kv": "q8_0",
+    "cache_ram_mb": 2048,
+    "fa": "on",
+    "ubatch": 512,
+    "temperature": 0.4,
+    "seed": 1,
+    "max_tokens": 1024
+  },
+  "grading": "independent_vs_gold_lock",
+  "pass_count": 16,
+  "fail_count": 0,
+  "total": 16,
+  "axes_graded": ["複数条件の整合 (gold match)"],
+  "axes_not_graded": ["反証", "given_input_自己修正"],
+  "thinking_observations": {
+    "finish_reason_length_count": 0,
+    "content_empty_count": 0,
+    "reasoning_content_present_count": 11,
+    "think_tag_leaked_in_content_count": 0,
+    "all_finish_reason": "stop"
+  },
+  "disposable_container_removed": true,
+  "production_ai_mimo9b_untouched": true
+}

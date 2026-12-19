@@ -1,0 +1,20 @@
+{
+  "argv": [
+    "/usr/bin/python3",
+    "-m",
+    "runtime.mimo_stage2_disposable_gate",
+    "--serve",
+    "--listen-host",
+    "127.0.0.1",
+    "--listen-port",
+    "18425",
+    "--upstream-root",
+    "http://127.0.0.1:18424"
+  ],
+  "listen_host": "127.0.0.1",
+  "listen_port": 18425,
+  "upstream_root": "http://127.0.0.1:18424",
+  "pid": 191873,
+  "health_wait_seconds": 1.0027653998695314,
+  "not_production_model_gate_serve": true
+}

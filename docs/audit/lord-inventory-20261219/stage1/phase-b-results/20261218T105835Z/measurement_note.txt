@@ -1,0 +1,4 @@
+measurement=mimo_t6_0-7_candidate_t04
+hypothesis=threads_vs_cores_on_same_cpuset_0-7
+cpuset=0-7 threads=6 fa=on ub=512 kv=q8_0 ctx=16384
+payload=/home/admin1/mimo-phase-b-20261217/bench/results/20261218T105835Z/payload_candidate_t04.json

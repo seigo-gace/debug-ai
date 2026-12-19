@@ -1,0 +1,36 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Carol picked 29 carrots, and her mom picked 16.\n\n29 + 16 = 45 carrots total.\n\nIf only 38 were good, then:\n\n45 - 38 = 7 bad carrots.\n\nThey had **7 bad carrots**."
+      }
+    }
+  ],
+  "created": 1797608252,
+  "model": "/models/quants/MiMo-V2.6-Distill-Qwen-9B-Q4_0.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 64,
+    "prompt_tokens": 50,
+    "total_tokens": 114,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-D6i9fxmuzL7WUAUfg1QPBrMk0lcCCm68",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 50,
+    "prompt_ms": 1414.782,
+    "prompt_per_token_ms": 28.29564,
+    "prompt_per_second": 35.34113382839193,
+    "predicted_n": 64,
+    "predicted_ms": 4418.653,
+    "predicted_per_token_ms": 70.13734920634921,
+    "predicted_per_second": 14.257738727164137
+  }
+}

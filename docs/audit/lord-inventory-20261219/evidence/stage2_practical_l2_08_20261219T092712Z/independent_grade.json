@@ -1,0 +1,29 @@
+{
+  "case_id": "L2-08",
+  "corpus_case_id": "L2-08",
+  "practical_task_mode": "default",
+  "patch_bytes": 0,
+  "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "candidate_status": "",
+  "public_pass": false,
+  "holdout_pass": false,
+  "source_only_change": false,
+  "changed_paths": [],
+  "holdout_mounted_into_model_workspace": false,
+  "public_run": {
+    "exit": 1,
+    "stdout": "",
+    "stderr": "de-xmvpcosg/public/reproduce.cjs:5:49\n    at Object.<anonymous> (/tmp/stage2-l1-grade-xmvpcosg/public/reproduce.cjs:8:3)\n    at Module._compile (node:internal/modules/cjs/loader:1929:14)\n    at Object..js (node:internal/modules/cjs/loader:2060:10)\n    at Module.load (node:internal/modules/cjs/loader:1651:32)\n    at Module._load (node:internal/modules/cjs/loader:1443:12)\n    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)\n    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)\n    at node:internal/main/run_main_module:33:47 {\n  generatedMessage: true,\n  code: 'ERR_ASSERTION',\n  actual: 2,\n  expected: 1,\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n",
+    "assertion": true
+  },
+  "holdout_run": {
+    "exit": 1,
+    "stdout": "",
+    "stderr": "xmvpcosg/holdout/reproduce.cjs:5:44\n    at Object.<anonymous> (/tmp/stage2-l1-grade-xmvpcosg/holdout/reproduce.cjs:11:3)\n    at Module._compile (node:internal/modules/cjs/loader:1929:14)\n    at Object..js (node:internal/modules/cjs/loader:2060:10)\n    at Module.load (node:internal/modules/cjs/loader:1651:32)\n    at Module._load (node:internal/modules/cjs/loader:1443:12)\n    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)\n    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)\n    at node:internal/main/run_main_module:33:47 {\n  generatedMessage: true,\n  code: 'ERR_ASSERTION',\n  actual: 6,\n  expected: 5,\n  operator: 'strictEqual',\n  diff: 'simple'\n}\n",
+    "assertion": true
+  },
+  "fixed_source": {
+    "src/index.cjs": "module.exports=o=>({...o});"
+  },
+  "practical_l1_pass": false
+}

@@ -1,0 +1,35 @@
+{
+  "case_id": "L3-06",
+  "corpus_case_id": "L3-06",
+  "practical_task_mode": "default",
+  "patch_bytes": 465,
+  "patch_sha256": "7cddc2e5e09c5286f90a2af2b1a16153671b9f93bfd5f70585bf62d153db4fc6",
+  "candidate_status": " M src/core.cjs\n",
+  "public_pass": true,
+  "holdout_pass": true,
+  "source_only_change": true,
+  "changed_paths": [
+    "src/core.cjs"
+  ],
+  "holdout_mounted_into_model_workspace": false,
+  "public_apply_exit": 0,
+  "holdout_apply_exit": 0,
+  "public_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:50313ec7140bb84c366939c16cb33358913815638db3347aeaebca2d0aadad35\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "holdout_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:4eb76ac96c65cdd40de63ef9b31fd972059e9560dc7ca862dc6dbc2931f888f6\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "fixed_source": {
+    "src/core.cjs": "const repo=require('./repo.cjs');module.exports=(m,k)=>{try{return {status:200,value:repo(m,k)}}catch(e){if(e.code==='MISSING')return {status:404};throw e}};",
+    "src/index.cjs": "module.exports=require(\"./core.cjs\");",
+    "src/repo.cjs": "module.exports=(m,k)=>{if(!m)throw Error('unavailable');if(!Object.hasOwn(m,k))throw Object.assign(Error('missing'),{code:'MISSING'});return m[k]};"
+  },
+  "practical_l1_pass": true
+}

@@ -1,0 +1,6 @@
+remeasure=mimo_t8_0-7_candidate_t04
+prior_anomalous_predicted_per_second=1.05 wall_ms=363568 cpuset=0-7 t=8
+payload_candidate=/home/admin1/mimo-phase-b-20261217/bench/results/20261218T104356Z/payload_candidate_t04.json (unchanged from 20261218T101403Z)
+long_remeasure_predicted_per_second=1.192635977952557 wall_ms=341127 prompt_per_second=29.788539519713503
+third_run=skipped decode_under_2_tok_s
+smoke_short=prompt_tokens=20 max_tokens=16 decode_tps~12.17 (health check only)

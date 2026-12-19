@@ -1,0 +1,36 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "To figure out how many more cups of flour Mary needs to add, we can follow these steps:\n\n1. **Identify the total amount of flour needed:** The recipe calls for 8 cups of flour.\n2. **Identify the amount already added:** Mary has already put in 2 cups.\n3. **Subtract the amount already added from the total needed:**\n\n   $$ 8 \\text{ cups} - 2 \\text{ cups} = 6 \\text{ cups} $$\n\n**Answer:** Mary needs to add **6 more cups** of flour."
+      }
+    }
+  ],
+  "created": 1797607578,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 124,
+    "prompt_tokens": 74,
+    "total_tokens": 198,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-wUlBMp9S69KDGUDyrflgu2Kuj0kwarqA",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 74,
+    "prompt_ms": 2481.982,
+    "prompt_per_token_ms": 33.5402972972973,
+    "prompt_per_second": 29.814881816225906,
+    "predicted_n": 124,
+    "predicted_ms": 9834.7,
+    "predicted_per_token_ms": 79.9569105691057,
+    "predicted_per_second": 12.506736351896855
+  }
+}

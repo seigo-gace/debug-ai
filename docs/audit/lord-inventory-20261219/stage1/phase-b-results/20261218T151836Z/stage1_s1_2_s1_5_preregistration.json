@@ -1,0 +1,142 @@
+{
+  "schema": "mimo-phase-b.stage1-s1-2-s1-5-preregistration/v1",
+  "utc_written": "20261218T150255Z",
+  "lead_review": "APPROVE_WITH_CHANGES",
+  "gold_lock_path": "/home/admin1/mimo-phase-b-20261217/bench/stage1_published_appendix_gold_lock.json",
+  "item_count": 16,
+  "prompt_wrapper": "Q: {verbatim_q}. A: {trigger_or_empty_for_direct}",
+  "s1_2": {
+    "label": "direct_Q_only",
+    "description": "Single-pass completion: verbatim Q from gold lock only; no appended CoT/PS/PS+ trigger.",
+    "inference": {
+      "model_quant": "Q4_K_M",
+      "model_file": "MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+      "threads": "t6",
+      "cpuset": "0-7",
+      "context_tokens": 16384,
+      "kv_cache_dtype": "q8_0",
+      "temperature": 0.4,
+      "seed": 1,
+      "max_tokens": 1024
+    },
+    "speed_evidence_note": "Wall-clock elapsed during S1-2 is operational metadata only; not new Stage 1 speed evidence.",
+    "resource_note": "RAM/PSI/swap/RSS sampled only for this disposable run when executed; prior success dirs remain UNKNOWN."
+  },
+  "s1_5": {
+    "description": "Closed comparison methods over the same 16 items; direct path reuses S1-2 completions without rerun.",
+    "methods_closed_list": [
+      {
+        "id": "direct",
+        "reuse": "s1_2_completions",
+        "rerun_direct": false
+      },
+      {
+        "id": "zero_shot_cot",
+        "citation": "arXiv:2305.04091 Sec. 1 / Kojima et al. baseline",
+        "step1_trigger_verbatim": "Let’s think step by step."
+      },
+      {
+        "id": "zero_shot_ps",
+        "citation": "arXiv:2305.04091 Sec. 1 para 4; Fig. 2(b)",
+        "step1_trigger_verbatim": "Let’s first understand the problem and devise a plan to solve the problem. Then, let’s carry out the plan and solve the problem step by step"
+      },
+      {
+        "id": "zero_shot_ps_plus",
+        "citation": "Appendix A.2 per-table example A: trigger verbatim (typos preserved)",
+        "per_table_step1_triggers": {
+          "17": "Let’s first understand the problem, extract relevant variables and their corresponding numerals, and make a complete plan.Then, let’s carry out the plan, calculate intermediate variables (pay attention to correct numerical calculation and commonsense), solve the problem step by step, and show the answer.",
+          "18": "Let’s first understand the problem, extract relevant variables and their corresponding numerals, and make a complete plan.Then, let’s carry out the plan, calculate intermediate variables (pay attention to correct numerical calculation and commonsense), solve the problem step by step, and show the answer.",
+          "19": "Let’s first understand the problem, extract relevant variables and their corresponding numerals, and devise a complete plan.Then, let’s carry out the plan, calculate intermediate variables (pay attention to correct numerical calculation and commonsense), solve the problem step by step, and show the answer.",
+          "20": "Let’s first understand the problem, extract relevant variables and their corresponding numerals, and make and device a complete plan.Then, let’s carry out the plan, calculate intermediate variables (pay attention to correct numerical calculation and commonsense), solve the problem step by step, and show the answer.",
+          "21": "Let’s first understand the problem, extract relevant variables and their corresponding numerals, and devise a plan. Then, let’s carry out the plan, calculate intermediate variables (pay attention to correct numeral calculation and commonsense), solve the problem step by step, and show the answer.",
+          "22": "Let’s first understand the problem, extract relevant variables and their corresponding numerals, and devise a plan. Then, let’s carry out the plan, calculate intermediate variables (pay attention to correct numeral calculation and commonsense), solve the problem step by step, and show the answer.",
+          "25": "Let’s devise a plan and solve the problem step by step.",
+          "26": "Let’s first understand the problem and devise a complete plan. Then, let’s carry out the plan and reason problem step by step. Every step answer the subquestion, \"does the person flip and what is the coin’s current state?\". According to the coin’s last state, give the final answer (pay attention to every flip and the coin’s turning state)."
+        }
+      }
+    ],
+    "inference": "Same locked hardware/context/temp/seed/max_tokens as s1_2 unless a future lead amendment; only step1 trigger differs by method."
+  },
+  "answer_extraction": {
+    "numeric_types": {
+      "gold_types": ["number", "percentage"],
+      "optional_step2_suffix_verbatim": "Therefore, the answer (arabic numerals) is",
+      "primary": "Parse final numeric from full completion (and optional step2 continuation when used); do not invent new benchmark items."
+    },
+    "multiple_choice_letter": {
+      "gold_type": "multiple_choice_letter",
+      "accept": ["D", "(D)", "$97", "97 for T17:e1 display per normalization"],
+      "rule": "Last well-formed choice letter or normalized display token after trim; match gold.value or gold.display per normalization."
+    },
+    "string": {
+      "gold_type": "string",
+      "rule": "Exact match after ASCII trim on extracted final token/string segment."
+    },
+    "yes_no": {
+      "gold_type": "yes_no",
+      "rule": "Case-insensitive Yes/No on extracted final answer."
+    },
+    "locked_in_this_file": true,
+    "no_new_problems": true
+  },
+  "normalization": {
+    "percentage": "60% == 60 (strip percent sign; compare numeric string)",
+    "t17_e1": "$97 or (D) or D accepted against gold D / display $97",
+    "yes_no": "case-insensitive Yes/No",
+    "string": "exact after trim"
+  },
+  "multi_constraint_flags": {
+    "multi": [
+      "arxiv2305.04091v3:A1.T17:e1",
+      "arxiv2305.04091v3:A1.T17:e2",
+      "arxiv2305.04091v3:A1.T18:e1",
+      "arxiv2305.04091v3:A1.T18:e2",
+      "arxiv2305.04091v3:A1.T19:e1",
+      "arxiv2305.04091v3:A1.T19:e2",
+      "arxiv2305.04091v3:A1.T20:e2",
+      "arxiv2305.04091v3:A1.T25:e1",
+      "arxiv2305.04091v3:A1.T25:e2"
+    ],
+    "single_step": [
+      "arxiv2305.04091v3:A1.T20:e1",
+      "arxiv2305.04091v3:A1.T21:e1",
+      "arxiv2305.04091v3:A1.T21:e2",
+      "arxiv2305.04091v3:A1.T22:e1",
+      "arxiv2305.04091v3:A1.T22:e2"
+    ],
+    "t26_distractor_no_flip": [
+      "arxiv2305.04091v3:A1.T26:e1",
+      "arxiv2305.04091v3:A1.T26:e2"
+    ],
+    "note": "T26 items are distractor/no-flip; not flip-tracking axis evidence."
+  },
+  "gold_assumptions": {
+    "arxiv2305.04091v3:A1.T19:e1": "Gold 40 assumes one apple per student who wanted fruit; gold value unchanged in lock."
+  },
+  "stage1_axis_labels": {
+    "複数条件の整合": {
+      "max_from_16_item_set": "PARTIAL",
+      "note": "Coin-flip distractors and multi-step math support partial multi-constraint closure only."
+    },
+    "反証": "NOT_EVIDENCED",
+    "自己修正": "NOT_EVIDENCED",
+    "stage1_complete": false
+  },
+  "thinking_leak": {
+    "detector": "If literal </think> appears in model content field, mark THINKING_ANSWER_SEPARATION_FAIL.",
+    "grading": "Still independently grade extracted final answer against gold.",
+    "thinking_efficiency": "Leak instances do not count as clean thinking-efficiency success."
+  },
+  "contamination_caveat": "Published appendix benchmark example texts may appear in model training data; interpret accuracy accordingly.",
+  "llama_perplexity": {
+    "status": "deferred",
+    "reason": "No eval text corpus locked for Stage 1."
+  },
+  "forbidden": [
+    "phase_a_remeasure",
+    "phase_b_fixture_remeasure_for_oracle",
+    "rerun_direct_for_s1_5_when_s1_2_present",
+    "invent_new_benchmark_items",
+    "treat_s1_2_elapsed_as_new_speed_evidence"
+  ]
+}

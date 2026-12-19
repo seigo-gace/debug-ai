@@ -1,0 +1,36 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Let me work through this step by step.\n\n**Understanding the problem:**\n- Total working days in a fortnight: 15 days\n- Average wage over 15 days: $90/day\n- Average wage for first 7 days: $87/day\n- Average wage for last 7 days: $92/day\n- We need to find the wage on the 8th day\n\n**Plan:**\n1. Calculate total wages for all 15 days\n2. Calculate total wages for first 7 days\n3. Calculate total wages for last 7 days\n4. The 8th day wage = total (15 days) - total (first 7) - total (last 7)\n\n**Calculation:**\n\nTotal wages for 15 days = 15 × $90 = $1,350\n\nTotal wages for first 7 days = 7 × $87 = $609\n\nTotal wages for last 7 days = 7 × $92 = $644\n\nWage on 8th day = $1,350 - $609 - $644 = $1,350 - $1,253 = $97\n\n**Answer:** $97\n\nThe correct answer is **(D) $97**."
+      }
+    }
+  ],
+  "created": 1797607658,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 286,
+    "prompt_tokens": 171,
+    "total_tokens": 457,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-5gB21hyt9bCu8V0ijofUGJvZmytkK5g9",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 171,
+    "prompt_ms": 4610.112,
+    "prompt_per_token_ms": 26.959719298245613,
+    "prompt_per_second": 37.092374328432804,
+    "predicted_n": 286,
+    "predicted_ms": 24074.072,
+    "predicted_per_token_ms": 84.47042807017544,
+    "predicted_per_second": 11.83846255839062
+  }
+}

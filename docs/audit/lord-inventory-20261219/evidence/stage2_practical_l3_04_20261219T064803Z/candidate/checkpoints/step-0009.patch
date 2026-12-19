@@ -1,0 +1,7 @@
+diff --git a/src/core.cjs b/src/core.cjs
+index ca4dd3e..1c80e4d 100644
+--- a/src/core.cjs
++++ b/src/core.cjs
+@@ -1 +1 @@
+-const lookup=require('./repo.cjs');module.exports=(map,k)=>lookup(map,k.toLowerCase());
++const lookup=require('./repo.cjs');module.exports=(map,k)=>lookup(map,k.trim().toLowerCase());

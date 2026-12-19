@@ -1,0 +1,16 @@
+{
+  "messages": [
+    {
+      "role": "user",
+      "content": "There were 6 roses in the vase. Mary cut some roses from her flower garden. There are now 16 roses in the vase. How many roses did she cut ?"
+    }
+  ],
+  "temperature": 0.4,
+  "seed": 1,
+  "max_tokens": 1024,
+  "stream": false,
+  "model": "bench",
+  "chat_template_kwargs": {
+    "enable_thinking": true
+  }
+}

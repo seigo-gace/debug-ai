@@ -1,0 +1,5 @@
+version: 1.2.0-dev (build 13409, commit e2dd959de)
+built with GNU 15.2.0 for Linux x86_64
+load_backend: loaded CPU backend from /app/libggml-cpu-haswell.so
+version: 1.2.0-dev (build 13409, commit e2dd959de)
+built with GNU 15.2.0 for Linux x86_64

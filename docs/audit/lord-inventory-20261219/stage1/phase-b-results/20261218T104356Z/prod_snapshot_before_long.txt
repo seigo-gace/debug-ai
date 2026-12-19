@@ -1,0 +1,6 @@
+timestamp_utc=2026-12-18T10:46:57Z
+loadavg=7.75 7.53 8.40 5/1703 2074349
+NAME            CPU %     MEM USAGE / LIMIT
+ai-mimo9b       2.73%     3.33GiB / 9GiB
+ai-qwen38       0.01%     2.621GiB / 6GiB
+ai-deepseek4b   0.03%     2.436GiB / 6GiB

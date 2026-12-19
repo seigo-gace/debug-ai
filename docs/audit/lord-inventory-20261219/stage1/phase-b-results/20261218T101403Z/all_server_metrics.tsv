@@ -1,0 +1,9 @@
+variant	model_path	cpuset	threads	prompt_tokens	completion_tokens	prompt_per_second	predicted_per_second	wall_ms
+mimo_t8_0-7_smoke	/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf	0-7	8	7613	16	30.600292198423954	0.9892557591502531	263995.0
+mimo_t8_0-7_candidate_t04	/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf	0-7	8	7613	103	28.578763131252813	1.0500074813033045	363568.0
+mimo_t6_0-5_smoke	/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf	0-5	6	20	13	7.912397104220908	11.838335687846765	3561.0
+mimo_t6_0-5_candidate_t04	/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf	0-5	6	7613	103	31.490027048870193	6.317636257632959	257938.0
+qwen38_t2_6-7_smoke	/models/base/Qwen3.8-4B-Q4_K_M.gguf	6-7	2	24	16	15.082321194369015	10.547180703440702	3034.0
+qwen38_t2_6-7_review_t04	/models/base/Qwen3.8-4B-Q4_K_M.gguf	6-7	2	2612	319	25.28376354047418	7.065045631196843	148342.0
+deepseek4b_t2_6-7_smoke	/models/base/DeepSeek-V4-Pro-Qwen3.5-4B.Q4_K_M.gguf	6-7	2	24	16	18.00005850019013	10.476330825765348	2785.0
+deepseek4b_t2_6-7_review_t04	/models/base/DeepSeek-V4-Pro-Qwen3.5-4B.Q4_K_M.gguf	6-7	2	2612	1024	24.540776722535863	6.675327278474354	259709.0

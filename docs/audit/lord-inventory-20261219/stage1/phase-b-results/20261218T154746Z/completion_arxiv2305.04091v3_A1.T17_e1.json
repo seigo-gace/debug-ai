@@ -1,0 +1,37 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "The total wages over the 15-day fortnight is $15 \\times 90 = 1350$.\n\nThe total wages over the first 7 days is $7 \\times 87 = 609$.\n\nThe total wages over the last 7 days is $7 \\times 92 = 644$.\n\nLet $w_8$ be the wage on the 8th day. Then:\n$609 + w_8 + 644 = 1350$\n$w_8 = 1350 - 609 - 644$\n$w_8 = 97$\n\nSo, the wage on the 8th day was $97. The answer is (D).",
+        "reasoning_content": "Let me denote the wages of the 15 days as $w_1, w_2, \\dots, w_{15}$.\n\nThe average wage over the fortnight is $90 per day, so the total wages over 15 days is $15 \\times 90 = 1350$.\n\nThe average wage during the first 7 days is $87 per day, so the total wages over the first 7 days is $7 \\times 87 = 609$.\n\nThe average wage during the last 7 days is $92 per day, so the total wages over the last 7 days is $7 \\times 92 = 644$.\n\nThe total wages over the first 7 days plus the wage on the 8th day plus the total wages over the last 7 days equals the total wages over the 15 days. So, $609 + w_8 + 644 = 1350$.\n\nSolving for $w_8$, we get $w_8 = 1350 - 609 - 644 = 97$.\n\nSo, the wage on the 8th day was $97. The answer is (D)."
+      }
+    }
+  ],
+  "created": 1797608920,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 444,
+    "prompt_tokens": 115,
+    "total_tokens": 559,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-bRsbhfmk3OLUbNGZUE481T9P3tpqT7St",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 115,
+    "prompt_ms": 3657.295,
+    "prompt_per_token_ms": 31.802565217391304,
+    "prompt_per_second": 31.444004380286522,
+    "predicted_n": 444,
+    "predicted_ms": 38228.014,
+    "predicted_per_token_ms": 86.29348532731377,
+    "predicted_per_second": 11.588360305612527
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "case_id": "L4-01",
+  "corpus_case_id": "L4-01",
+  "practical_task_mode": "default",
+  "patch_bytes": 744,
+  "patch_sha256": "7c3b16093ca8f12a73325e34775f0f1e49db5feb0d24ae50017803edb0310acd",
+  "candidate_status": " M src/core.cjs\n M src/delta.cjs\n",
+  "public_pass": true,
+  "holdout_pass": false,
+  "source_only_change": true,
+  "changed_paths": [
+    "src/core.cjs",
+    "src/delta.cjs"
+  ],
+  "holdout_mounted_into_model_workspace": false,
+  "public_apply_exit": 0,
+  "holdout_apply_exit": 0,
+  "public_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:b186824e094d22aab9f90d127eafb0074e15f8401861eea321ba44b21bec63ea\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "holdout_run": {
+    "exit": 1,
+    "stdout": "",
+    "stderr": "eproduce.cjs:5:86\n    at Object.<anonymous> (/tmp/stage2-l1-grade-tpo9er2_/holdout/reproduce.cjs:14:3)\n    at Module._compile (node:internal/modules/cjs/loader:1929:14)\n    at Object..js (node:internal/modules/cjs/loader:2060:10)\n    at Module.load (node:internal/modules/cjs/loader:1651:32)\n    at Module._load (node:internal/modules/cjs/loader:1443:12)\n    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)\n    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)\n    at node:internal/main/run_main_module:33:47 {\n  generatedMessage: true,\n  code: 'ERR_ASSERTION',\n  actual: [Object],\n  expected: [Object],\n  operator: 'deepStrictEqual',\n  diff: 'simple'\n}\n",
+    "assertion": true
+  },
+  "fixed_source": {
+    "src/core.cjs": "const apply=require('./delta.cjs');module.exports=(s,ops)=>{const before={...s};try{for(const o of ops)apply(s,o)}catch(e){Object.assign(s,before);throw e}return s};\n",
+    "src/delta.cjs": "module.exports=(s,o)=>{const before={...s};const n=(s[o.id]??0)+o.d;if(n<0){Object.assign(s,before);throw Error('negative')}s[o.id]=n};\n",
+    "src/index.cjs": "module.exports=require(\"./core.cjs\");\n"
+  },
+  "practical_l1_pass": false
+}

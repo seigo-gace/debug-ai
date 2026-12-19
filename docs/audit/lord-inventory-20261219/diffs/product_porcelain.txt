@@ -1,0 +1,81 @@
+ M Dockerfile
+ M docs/CODEGEN_RELIABILITY_DESIGN_DELTA.md
+ M docs/CODEGEN_SANDBOX_SNAPSHOT_DESIGN_DELTA.md
+ M docs/LORD_COMPLETION_MAPPING_V1_3.md
+ M docs/LORD_CURSOR_MAPPING_V1_3.md
+ M package.json
+ M server/adapters/ai-core.js
+ M server/adapters/command-model-gate.js
+ M server/adapters/osv.js
+ M server/chat/develop-lane.js
+ M server/command-module/index.js
+ M server/command-module/work-graph.js
+ M server/control/completion-gate.js
+ M server/control/invocation-compiler.js
+ M server/control/model-ab-benchmark.js
+ M server/control/read-only-tool-runtime-base.js
+ M server/control/role-contracts.js
+ M server/control/role-prompt-evidence.js
+ M server/control/role-work-item/adapter.js
+ M server/control/role-work-item/durable-store.js
+ M server/control/role-work-item/model-step.js
+ M server/control/runtime-packets.js
+ M server/control/sandbox-patch-candidate.js
+ M server/control/sandbox-runtime.js
+ M server/control/sandbox-sidecar.js
+ M server/control/sandbox-verification.js
+ M server/control/skill-procedures.js
+ M server/control/skill-registry.js
+ M server/control/tool-loop.js
+ M server/control/work-graph-execution.js
+ M server/gates.js
+ M server/http.js
+ M server/patch-service.js
+ M server/role-modules/index.js
+ M server/tests/command-model-gate.test.cjs
+ M server/tests/command-module.test.cjs
+ M server/tests/completion-gate.test.cjs
+ M server/tests/control-plane-gap-audit.test.cjs
+ M server/tests/control-plane.test.cjs
+ M server/tests/personal-work-graph.test.cjs
+ M server/tests/read-only-tool-loop.test.cjs
+ M server/tests/read-only-verify.test.cjs
+ M server/tests/role-work-item-durable-store.test.cjs
+ M server/tests/runtime-packets.test.cjs
+ M server/tests/sandbox-candidate-verification.test.cjs
+ M server/tests/sandbox-runtime.test.cjs
+ M server/tests/server.test.cjs
+ M server/tests/skill-procedures.test.cjs
+ M server/tests/work-graph-execution.test.cjs
+ M server/tests/workflow-evidence-projection-size.test.cjs
+ M server/tests/workflow-initial-test-dependency-evidence.test.cjs
+ M server/tests/workflow-startup-recovery.test.cjs
+ M server/workflow.js
+?? .codex-mimo-edit/
+?? package-lock.json
+?? server/adapters/native-tool-call-compat.js
+?? server/control/candidate-artifact-accumulator.js
+?? server/control/candidate-composer.js
+?? server/control/candidate-composer.js.orig
+?? server/control/candidate-edit-strategy.js
+?? server/control/candidate-mechanical-repair.js
+?? server/control/candidate-recovery-projection.js
+?? server/control/capability-envelope.js
+?? server/control/capability-gap.js
+?? server/control/mimo-harness-receipt.js
+?? server/control/prompt-composition.js
+?? server/control/static-analysis-runtime.js
+?? server/tests/asset-reuse-runtime.test.cjs
+?? server/tests/candidate-artifact-accumulator.test.cjs
+?? server/tests/candidate-composer.test.cjs
+?? server/tests/candidate-edit-strategy.test.cjs
+?? server/tests/candidate-recovery-projection.test.cjs
+?? server/tests/capability-envelope.test.cjs
+?? server/tests/capability-gap.test.cjs
+?? server/tests/mimo-harness-receipt.test.cjs
+?? server/tests/native-tool-call-compat.test.cjs
+?? server/tests/prompt-composition.test.cjs
+?? server/tests/static-analysis-runtime.test.cjs
+?? server/tests/workflow-candidate-composition.test.cjs
+?? server/tests/workflow-development-baseline-evidence.test.cjs
+?? server/workflow.js.orig

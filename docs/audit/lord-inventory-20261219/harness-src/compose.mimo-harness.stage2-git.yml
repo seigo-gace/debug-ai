@@ -1,0 +1,28 @@
+# Stage 2 only: live source is a standalone checkout (.git directory); copytree writes under /workspace.
+services:
+  mimo-harness:
+    image: ai-core-mimo-harness:phase-b-20261217
+  # Host runner (admin1) reads /candidate/receipt.json; harness runs as root and may write 0600.
+    volumes:
+      - ./runtime/mimo_public_context.py:/app/runtime/mimo_public_context.py:ro
+      - ./runtime/mimo_public_inference.py:/app/runtime/mimo_public_inference.py:ro
+      - ./runtime/mimo_given_input_difficulty.py:/app/runtime/mimo_given_input_difficulty.py:ro
+      - ./runtime/mimo_capabilities.py:/app/runtime/mimo_capabilities.py:ro
+      - ./runtime/mimo_lord_skill_bridge.py:/app/runtime/mimo_lord_skill_bridge.py:ro
+      - ./runtime/mimo_lord_skill_bridge.js:/app/runtime/mimo_lord_skill_bridge.js:ro
+      - ./runtime/vendor/lord-8f20d33f:/opt/lord-8f20d33f:ro
+      - /home/admin1/projects/debug-ai/node_modules:/opt/lord-node_modules:ro
+      - ./runtime/mimo_harness.stage2-preflight.py:/app/runtime/mimo_harness.py:ro
+      - ./scripts/mimo-harness-stage2-entrypoint.sh:/opt/stage2/mimo-harness-entrypoint.sh:ro
+    entrypoint: ["/bin/sh", "/opt/stage2/mimo-harness-entrypoint.sh"]
+    environment:
+      PYTHONPATH: /app/runtime
+      MIMO_LORD_ROOT: /opt/lord-8f20d33f
+      NODE_PATH: /opt/lord-node_modules
+      GIT_CONFIG_COUNT: "3"
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: /source
+      GIT_CONFIG_KEY_1: safe.directory
+      GIT_CONFIG_VALUE_1: /source/.git
+      GIT_CONFIG_KEY_2: safe.directory
+      GIT_CONFIG_VALUE_2: /workspace

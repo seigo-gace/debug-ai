@@ -1,0 +1,186 @@
+{
+  "schema": "mimo-phase-b.stage1-published-given-input-inventory/v1",
+  "utc_written": "20261218T145200Z",
+  "measurement_performed": false,
+  "measurement_note": "No MiMo/Qwen inference, no Phase A remeasure, no bench re-run. Paper read + gold lock from Q text only; disposable image inspect only.",
+  "phase_b_local_fixtures": {
+    "stage1_reuse": false,
+    "rejection_basis": "Prior local search classified Phase B bench/fixtures as Stage 2 repair/review; unchanged."
+  },
+  "source": {
+    "title": "Plan-and-Solve Prompting: Improving Zero-Shot Chain-of-Thought Reasoning by Large Language Models",
+    "arxiv_id": "2305.04091",
+    "version": "v3",
+    "url_abs": "https://arxiv.org/abs/2305.04091v3",
+    "url_pdf": "https://arxiv.org/pdf/2305.04091.pdf",
+    "url_html": "https://arxiv.org/html/2305.04091v3",
+    "github_code_url": "https://github.com/AGI-Edgerunners/Plan-and-Solve-Prompting",
+    "local_citation_copies": [
+      "/home/admin1/mimo-phase-b-20261217/bench/arxiv_2305.04091.pdf",
+      "/home/admin1/mimo-phase-b-20261217/bench/arxiv_2305.04091.html"
+    ]
+  },
+  "closed_given_input_oracle_ids": {
+    "found": true,
+    "paper_assigned_benchmark_ids": false,
+    "locked_locator_ids": true,
+    "gold_lock_path": "/home/admin1/mimo-phase-b-20261217/bench/stage1_published_appendix_gold_lock.json",
+    "included_count": 16,
+    "id_convention": "arxiv2305.04091v3:A1.T{table}:e{example_index}",
+    "gold_source": "independently_computed_from_verbatim_q_only_not_paper_output",
+    "excluded_from_closed_set": {
+      "tables": ["23", "24"],
+      "table_item_ids": [
+        "arxiv2305.04091v3:A1.T23:e1",
+        "arxiv2305.04091v3:A1.T23:e2",
+        "arxiv2305.04091v3:A1.T24:e1",
+        "arxiv2305.04091v3:A1.T24:e2"
+      ],
+      "reason": "CSQA and StrategyQA: no independent gold from Q text alone (external commonsense/world knowledge required)."
+    },
+    "GAP_STOP": false,
+    "summary": "Lead decision: Appendix A.2 verbatim Q texts are existing given-input items; Table+example locators lock as IDs with independently computed gold (16 items, Tables 17–22, 25, 26). External benchmark corpora (full GSM8K etc.) not required for this closed set."
+  },
+  "appendix_a2_locators": {
+    "section_intro_states": "Tables 17 to 25 (HTML A1.SS2.p1.1)",
+    "tables_present_in_html": ["17", "18", "19", "20", "21", "22", "23", "24", "25", "26"],
+    "note": "Intro text ends at 25; Coin Flip examples also published as Table 26."
+  },
+  "verbatim_prompt_templates": {
+    "availability": "COMPLETE_FROM_PUBLISHED_TEXT",
+    "wrapper_step1": "Q: [X]. A: [T]",
+    "templates": [
+      {
+        "id": "zero_shot_cot_trigger",
+        "role": "step1_trigger_baseline",
+        "citation": "Sec. 1 / Table 5 No.1 (*1); Kojima et al. 2022 baseline",
+        "verbatim": "Let’s think step by step."
+      },
+      {
+        "id": "zero_shot_ps_trigger",
+        "role": "step1_trigger_plan_and_solve",
+        "citation": "Sec. 1 para 4; Sec. 2.1; Figure 2(b)",
+        "verbatim": "Let’s first understand the problem and devise a plan to solve the problem. Then, let’s carry out the plan and solve the problem step by step"
+      },
+      {
+        "id": "zero_shot_ps_plus_table5_no6",
+        "role": "step1_trigger_ps_plus_gsm8k_svamp_table5_best",
+        "citation": "Table 5 No.6 (GSM8K 59.3 / SVAMP 75.7 in main analysis)",
+        "verbatim": "Let’s first understand the problem, extract relevant variables and their corresponding numerals, and make a plan. Then, let’s carry out the plan, calculate intermediate variables (pay attention to correct numerical calculation and commonsense), solve the problem step by step, and show the answer."
+      },
+      {
+        "id": "zero_shot_ps_plus_appendix_table8_no3",
+        "role": "step1_trigger_ps_plus_gsm8k_appendix_best",
+        "citation": "Appendix Table 8 No.3 (GSM8K accuracy 59.3)",
+        "verbatim": "Let’s first understand the problem, extract relevant variables and their corresponding numerals, and make a complete plan.Then, let’s carry out the plan, calculate intermediate variables (pay attention to correct numerical calculation and commonsense), solve the problem step by step, and show the answer."
+      },
+      {
+        "id": "zero_shot_ps_plus_aqua_table17_trigger",
+        "role": "step1_trigger_ps_plus_aqua_example",
+        "citation": "Appendix Table 17 example A: trigger (same wording as Table 8 No.3)",
+        "verbatim": "Let’s first understand the problem, extract relevant variables and their corresponding numerals, and make a complete plan.Then, let’s carry out the plan, calculate intermediate variables (pay attention to correct numerical calculation and commonsense), solve the problem step by step, and show the answer."
+      },
+      {
+        "id": "step2_answer_extraction_instruction",
+        "role": "step2_answer_extraction",
+        "citation": "Sec. 2 Overview; Sec. 2.2",
+        "verbatim": "Therefore, the answer (arabic numerals) is"
+      },
+      {
+        "id": "csqa_ps_plus_best",
+        "role": "step1_trigger_domain_csqa",
+        "citation": "Appendix Table 13 No.2",
+        "verbatim": "Let’s first understand the problem, extract relevant variables and their corresponding numerals, and devise a complete plan.Then, let’s carry out the plan, calculate intermediate variables (pay attention to correct numerical calculation and commonsense), solve the problem step by step, and show the answer."
+      },
+      {
+        "id": "strategyqa_ps_plus_best",
+        "role": "step1_trigger_domain_strategyqa",
+        "citation": "Appendix Table 14 No.3",
+        "verbatim": "Let’s first prepare relevant information and make a plan. Then, let’s answer the question step by step (pay attention to commonsense and logical coherence)."
+      },
+      {
+        "id": "last_letters_ps_plus_best",
+        "role": "step1_trigger_domain_last_letters",
+        "citation": "Appendix Table 15 No.1",
+        "verbatim": "Let’s devise a plan and solve the problem step by step."
+      },
+      {
+        "id": "coin_flip_ps_plus_best",
+        "role": "step1_trigger_domain_coin_flip",
+        "citation": "Appendix Table 16 No.6",
+        "verbatim": "Let’s first understand the problem and devise a complete plan. Then, let’s carry out the plan and reason problem step by step. Every step answer the subquestion, \"does the person flip and what is the coin’s current state?\". According to the coin’s last state, give the final answer (pay attention to every flip and the coin’s turning state)."
+      }
+    ],
+    "composed_step1_example": "Q: [X]. A: {trigger}",
+    "composed_step2_example": "Q: [X]. A: {step1_reasoning_text} Therefore, the answer (arabic numerals) is"
+  },
+  "worked_examples_with_derivable_answers": {
+    "present_in_paper": true,
+    "paper_output_is_model_text_not_gold": true,
+    "independent_gold": "see stage1_published_appendix_gold_lock.json",
+    "representative_samples": [
+      {
+        "locator": "Appendix Table 17:e1 (AQuA)",
+        "independent_gold": "D / $97",
+        "paper_model_output_excerpt": "Answer: (D) $97 (GPT-3 illustration only)"
+      },
+      {
+        "locator": "Appendix Table 25:e1 (Last Letters)",
+        "verbatim_q_names": "Lino Mariel Aditya Elisabeth",
+        "independent_gold": "olah",
+        "paper_model_output_excerpt": "Answer: olah (GPT-3 illustration only)"
+      },
+      {
+        "locator": "Appendix Table 25:e2 (Last Letters)",
+        "verbatim_q_names": "Jacky Socorro Mark Wanda",
+        "independent_gold": "yoka",
+        "paper_model_output_excerpt": "Answer: yoka (GPT-3 illustration only)"
+      },
+      {
+        "locator": "Appendix Table 26:e1 (Coin Flip)",
+        "independent_gold": "Yes",
+        "paper_model_output_excerpt": "Answer: Yes, the coin is still heads up. (GPT-3 illustration only)"
+      }
+    ]
+  },
+  "stage1_missing_axes_grading_potential": {
+    "反証": {
+      "can_grade_from_closed_appendix_set": false,
+      "basis": "Closed set has numeric/symbolic oracles only; no counterexample-rejection protocol items."
+    },
+    "複数条件の整合": {
+      "can_grade_from_closed_appendix_set": true,
+      "partial": true,
+      "basis": "Coin Flip and multi-step math items encode multiple constraints; 16-item lock enables independent answer check against given Q."
+    },
+    "given_input_自己修正": {
+      "can_grade_from_closed_appendix_set": false,
+      "basis": "Published prompts are single-pass reason + optional extract; no revise-on-error item definition."
+    },
+    "success_side_回答切断": {
+      "can_grade_from_closed_appendix_set": false,
+      "partial_support": "step2_extraction_prompt_only",
+      "basis": "Gold lock is final-answer oriented; does not close thinking_tokens / success-side cutoff metrics."
+    }
+  },
+  "bench_image_llama_perplexity": {
+    "image": "ghcr.io/ggml-org/llama.cpp:server-b13409@sha256:bb30a85b3f1963cb1b731c0dc989a6762a5e9cfbb19005796aa0ee9cd8e01ba1",
+    "inspect_stdout_path": "/home/admin1/mimo-phase-b-20261217/bench/stage1_llama_perplexity_inspect.txt",
+    "inspect_method": "disposable docker run --rm --entrypoint (no model mount, no production containers)",
+    "llama_perplexity_binary": "ABSENT",
+    "llama_perplexity_equivalent": {
+      "status": "PRESENT_AS_CLI_SUBCOMMAND",
+      "invocation": "/app/llama perplexity",
+      "standalone_binary_equivalent": true,
+      "note": "help all lists perplexity; perplexity --help prints full CLI. Legacy /app/llama-perplexity path absent; libllama-perplexity-impl.so present."
+    },
+    "phase_b_prior_note": "bench/results/20261218T042253Z/prod_server_bench_note.txt reports llama-bench also absent on this server image"
+  },
+  "forbidden_skipped": [
+    "GSM8K/full benchmark download",
+    "new corpus or grading platform",
+    "lm_eval/evalplus install",
+    "Phase A fixture remeasure",
+    "production/Gate/quota changes"
+  ]
+}

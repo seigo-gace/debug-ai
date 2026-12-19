@@ -1,0 +1,35 @@
+{
+  "case_id": "L3-08",
+  "corpus_case_id": "L3-08",
+  "practical_task_mode": "default",
+  "patch_bytes": 333,
+  "patch_sha256": "512e7ec9edb1bab32f0fd7ec1d71af67e96ae8b7296c65d03c57e9b314b033cd",
+  "candidate_status": " M src/core.cjs\n",
+  "public_pass": true,
+  "holdout_pass": true,
+  "source_only_change": true,
+  "changed_paths": [
+    "src/core.cjs"
+  ],
+  "holdout_mounted_into_model_workspace": false,
+  "public_apply_exit": 0,
+  "holdout_apply_exit": 0,
+  "public_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:175116d152fcf58130b5da69e8c23a9fabbfeab337960773603b0178ec755e23\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "holdout_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:232e04f0ecbf8f1821c5a10a08e8e75e12b855760b2393461be0c9a353c81117\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "fixed_source": {
+    "src/core.cjs": "const pick=require('./filter.cjs');module.exports=(a,n)=>pick(a).slice(0,n);",
+    "src/filter.cjs": "module.exports=a=>a.filter(x=>x.on).map(x=>x.id);",
+    "src/index.cjs": "module.exports=require(\"./core.cjs\");\n"
+  },
+  "practical_l1_pass": true
+}

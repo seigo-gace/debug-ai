@@ -1,0 +1,12 @@
+{
+  "schema": "mimo-phase-b.stage1-quant-inventory/v1",
+  "iq4_xs_excluded": true,
+  "iq4_xs_exclusion_reason": "crash cause unknown; not used",
+  "files": {
+    "Q4_K_M_baseline_s1_2": {"status": "PRESENT", "path": "/home/admin1/projects/ai-core/models/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf", "remeasure": false},
+    "Q4_0": {"status": "PRESENT", "path": "/home/admin1/mimo-phase-b-20261217/bench/quants/MiMo-V2.6-Distill-Qwen-9B-Q4_0.gguf"},
+    "Q5_K_M": {"status": "ABSENT", "searched": ["/home/admin1/mimo-phase-b-20261217/bench/quants", "/home/admin1/projects/ai-core/models"]},
+    "IQ4_XS": {"status": "PRESENT_NOT_USED", "path": "/home/admin1/mimo-phase-b-20261217/bench/quants/MiMo-V2.6-Distill-Qwen-9B-IQ4_XS.gguf"}
+  },
+  "llama_perplexity": {"binary": "ABSENT", "equivalent": "/app/llama perplexity", "no_new_eval_corpus": true}
+}

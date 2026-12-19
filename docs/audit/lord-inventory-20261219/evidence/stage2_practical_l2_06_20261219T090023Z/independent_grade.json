@@ -1,0 +1,33 @@
+{
+  "case_id": "L2-06",
+  "corpus_case_id": "L2-06",
+  "practical_task_mode": "default",
+  "patch_bytes": 302,
+  "patch_sha256": "def31a6b8067efcbbbf5af72a2eef043b2e36ae0ec3be61f72f848c6d9ab8731",
+  "candidate_status": " M src/index.cjs\n",
+  "public_pass": true,
+  "holdout_pass": true,
+  "source_only_change": true,
+  "changed_paths": [
+    "src/index.cjs"
+  ],
+  "holdout_mounted_into_model_workspace": false,
+  "public_apply_exit": 0,
+  "holdout_apply_exit": 0,
+  "public_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:52c3b2956bacb1b1672beb02138be70b46769b2a2bbb14380bdecea72f0fb3ad\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "holdout_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:57e2e3a4beb374b89e8d05e9ef4b3ecfb71a2e7bf5e65addb5b71c02d4be792f\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "fixed_source": {
+    "src/index.cjs": "module.exports=s=>/[\",\\r\\n]/.test(s)?'\"'+s.replace(/\"/g,'\"\"')+'\"':s;"
+  },
+  "practical_l1_pass": true
+}

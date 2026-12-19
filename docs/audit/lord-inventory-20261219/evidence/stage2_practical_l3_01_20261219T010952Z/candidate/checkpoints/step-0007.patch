@@ -1,0 +1,9 @@
+diff --git a/src/rate.cjs b/src/rate.cjs
+index 2006120..68ac7ad 100644
+--- a/src/rate.cjs
++++ b/src/rate.cjs
+@@ -1 +1 @@
+-module.exports=750;
+\ No newline at end of file
++module.exports=750/10000;
+\ No newline at end of file

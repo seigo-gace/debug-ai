@@ -1,0 +1,9 @@
+diff --git a/src/core.cjs b/src/core.cjs
+index b54a78c..550f782 100644
+--- a/src/core.cjs
++++ b/src/core.cjs
+@@ -1 +1 @@
+-const repo=require('./repo.cjs');module.exports=(m,k)=>{try{return {status:200,value:repo(m,k)}}catch(e){return {status:404}}};
+\ No newline at end of file
++const repo=require('./repo.cjs');module.exports=(m,k)=>{try{return {status:200,value:repo(m,k)}}catch(e){if(e.code==='MISSING')return {status:404};throw e}};
+\ No newline at end of file

@@ -1,0 +1,36 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "19 × 18 = 342 sq ft per room. 342 × 20 = 6,840 sq ft of carpet needed."
+      }
+    }
+  ],
+  "created": 1797610219,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 40,
+    "prompt_tokens": 48,
+    "total_tokens": 88,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-U4ciglynHi1BV0UkFDwZAExOmzo1xZPw",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 48,
+    "prompt_ms": 1803.633,
+    "prompt_per_token_ms": 37.5756875,
+    "prompt_per_second": 26.612952856817323,
+    "predicted_n": 40,
+    "predicted_ms": 2909.783,
+    "predicted_per_token_ms": 74.6098205128205,
+    "predicted_per_second": 13.40306132794095
+  }
+}

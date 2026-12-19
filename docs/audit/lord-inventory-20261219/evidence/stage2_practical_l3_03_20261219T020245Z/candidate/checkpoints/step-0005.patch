@@ -1,0 +1,9 @@
+diff --git a/src/core.cjs b/src/core.cjs
+index d93ac81..6d6b4dc 100644
+--- a/src/core.cjs
++++ b/src/core.cjs
+@@ -1 +1 @@
+-const list=require('./repo.cjs');module.exports=(a,p,s)=>list(a,p*s,s);
+\ No newline at end of file
++const list=require('./repo.cjs');module.exports=(a,p,s)=>list(a,p-1,s);
+\ No newline at end of file

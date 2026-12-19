@@ -1,0 +1,5 @@
+measurement=reviewer_t6_cpuset_0-7
+image=ghcr.io/ggml-org/llama.cpp:server-b13409@sha256:bb30a85b3f1963cb1b731c0dc989a6762a5e9cfbb19005796aa0ee9cd8e01ba1
+server_flags=ctx16384 cache_ram2048 ctk_q8_0 ctv_q8_0 np1 no_fa (match 060459Z t8 server)
+payload_review=/home/admin1/mimo-phase-b-20261217/bench/results/20261218T111126Z/payload_review_t04.json (unchanged from 101403Z)
+port=18411

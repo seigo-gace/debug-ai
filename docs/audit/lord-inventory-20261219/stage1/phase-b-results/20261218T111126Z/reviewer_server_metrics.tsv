@@ -1,0 +1,5 @@
+variant	model_path	cpuset	threads	prompt_tokens	completion_tokens	finish_reason	prompt_per_second	predicted_per_second	wall_ms
+qwen38_t6_0-7_smoke	/models/base/Qwen3.8-4B-Q4_K_M.gguf	0-7	6	24	16	length	28.878955063142634	20.302342484275833	1586
+qwen38_t6_0-7_review_t04	/models/base/Qwen3.8-4B-Q4_K_M.gguf	0-7	6	2612	319	stop	65.1042299529258	14.108908617796807	62682
+deepseek4b_t6_0-7_smoke	/models/base/DeepSeek-V4-Pro-Qwen3.5-4B.Q4_K_M.gguf	0-7	6	24	16	length	33.671970469681895	21.115102647552337	1446
+deepseek4b_t6_0-7_review_t04	/models/base/DeepSeek-V4-Pro-Qwen3.5-4B.Q4_K_M.gguf	0-7	6	2612	1024	length	65.44246661375648	12.856932901866564	119505

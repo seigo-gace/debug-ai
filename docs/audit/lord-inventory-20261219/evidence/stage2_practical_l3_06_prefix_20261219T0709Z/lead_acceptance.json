@@ -1,0 +1,16 @@
+{
+  "schema": "ai-core.stage2-live-lead-acceptance/v1",
+  "case_id": "L3-06",
+  "lead_internal_gates": {
+    "LEAD_AUTHORIZATION_REQUIRED": "RESOLVED_BY_LEAD_AFTER_ORIGINAL_INSPECTION"
+  },
+  "originals_inspected": {
+    "fixture": "/home/admin1/projects/debug-ai/.worktrees/mimo-stage2-l3-06-20261219",
+    "fixture_head": "db3197f7c226088ac2c640981aa22e48acb3deaf",
+    "fixture_clean": true,
+    "public_reproduce_exit": 1,
+    "resident_cursor_lord_18426_18427": true,
+    "holdout_or_oracle_leaked": false
+  },
+  "stage2_complete": false
+}

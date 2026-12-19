@@ -1,0 +1,37 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "She needs to add **6 more cups** of flour.",
+        "reasoning_content": "We need answer. Simple subtraction 8-2=6. Need perhaps concise."
+      }
+    }
+  ],
+  "created": 1797609389,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 32,
+    "prompt_tokens": 40,
+    "total_tokens": 72,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-UWu2BTPGMzeM1jZG9U8iX0GDgKL76fIV",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 40,
+    "prompt_ms": 1279.522,
+    "prompt_per_token_ms": 31.988049999999998,
+    "prompt_per_second": 31.261674281489494,
+    "predicted_n": 32,
+    "predicted_ms": 3393.753,
+    "predicted_per_token_ms": 109.47590322580646,
+    "predicted_per_second": 9.134430231074564
+  }
+}

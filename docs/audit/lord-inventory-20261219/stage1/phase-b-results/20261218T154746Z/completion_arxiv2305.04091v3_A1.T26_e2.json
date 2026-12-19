@@ -1,0 +1,37 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Yes, the coin is still heads up.\n\nSince \"flip\" means \"reverse,\" and none of the four people (Lorena, Shana, Priscilla, and Summer) flipped the coin, nothing reversed it. The coin started heads up and remained unchanged, so it is still heads up.",
+        "reasoning_content": "Let me analyze this.\n\nThe coin starts heads up. Lorena, Shana, Priscilla, and Summer all do not flip the coin. \"Flip\" here means \"reverse.\" So none of them reverse the coin. Since the coin started heads up and nothing reversed it, it remains heads up.\n\nThe answer is yes."
+      }
+    }
+  ],
+  "created": 1797609089,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 135,
+    "prompt_tokens": 67,
+    "total_tokens": 202,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-kJDFHKwK0aBWJ1zLpEi8ONWCqY3v9WJ9",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 67,
+    "prompt_ms": 2214.68,
+    "prompt_per_token_ms": 33.054925373134324,
+    "prompt_per_second": 30.252677587732766,
+    "predicted_n": 135,
+    "predicted_ms": 12038.961,
+    "predicted_per_token_ms": 89.84299253731342,
+    "predicted_per_second": 11.130528622860394
+  }
+}

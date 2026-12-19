@@ -1,0 +1,9 @@
+diff --git a/src/index.cjs b/src/index.cjs
+index 75312a9..70eebbd 100644
+--- a/src/index.cjs
++++ b/src/index.cjs
+@@ -1 +1 @@
+-module.exports=s=>{const n=parseInt(s,10);return Number.isNaN(n)?null:n};
+\ No newline at end of file
++module.exports=s=>{if(typeof s!=="string")return null;s=s.trim();if(!/^[+-]?[0-9]+$/.test(s))return null;const n=parseInt(s,10);return Number.isNaN(n)?null:n};
+\ No newline at end of file

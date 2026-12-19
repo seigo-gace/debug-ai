@@ -1,0 +1,13 @@
+{
+  "messages": [
+    {
+      "role": "user",
+      "content": "Q: Mom buys 70 white t - shirts in total. If white t - shirts can be purchased in packages and mom buys 14 packages. How many white t - shirts does each package have?. A: Let’s think step by step."
+    }
+  ],
+  "temperature": 0.4,
+  "seed": 1,
+  "max_tokens": 1024,
+  "stream": false,
+  "model": "bench"
+}

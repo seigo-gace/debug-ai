@@ -1,0 +1,37 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Each room is 19 ft × 18 ft = **342 sq ft**.\n\nFor 20 rooms: 342 × 20 = **6,840 sq ft** of carpet.\n\nThat’s equivalent to **760 sq yards** (since 1 sq yard = 9 sq ft).",
+        "reasoning_content": "We need to compute total carpet area for 20 rooms, each 19 ft long × 18 ft wide. Area per room = 19*18 = 342 sq ft. Times 20 = 6840 sq ft. Could also convert to sq yards (1 sq yard = 9 sq ft): 6840/9 = 760 sq yards. The question asks \"how much carpet\" — probably answer in square feet, maybe mention square yards too.\n\nLet me verify: 19*18 = 342. 342*20 = 6840. Yes.\n\n6840 sq ft = 760 sq yards.\n\nAnswer concisely."
+      }
+    }
+  ],
+  "created": 1797608285,
+  "model": "/models/quants/MiMo-V2.6-Distill-Qwen-9B-Q4_0.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 238,
+    "prompt_tokens": 48,
+    "total_tokens": 286,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-VKJJu0yKGWXGxZdUOkf9KQbfZ6NyILOz",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 48,
+    "prompt_ms": 1463.145,
+    "prompt_per_token_ms": 30.4821875,
+    "prompt_per_second": 32.80604451370165,
+    "predicted_n": 238,
+    "predicted_ms": 18057.583,
+    "predicted_per_token_ms": 76.19233333333332,
+    "predicted_per_second": 13.124680085922908
+  }
+}

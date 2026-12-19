@@ -1,0 +1,2 @@
+loadavg_before_long=6.83 7.04 8.27 6/1699 2112845
+loadavg_after_long=10.85 9.24 8.90 5/1738 2124379

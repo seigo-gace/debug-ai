@@ -1,0 +1,32 @@
+{
+  "task": "S1_reasoning_format_direct_appendix16",
+  "baseline_dir": "/home/admin1/mimo-phase-b-20261217/bench/results/20261218T150628Z",
+  "baseline_format": "default_no_explicit_reasoning_format_flag",
+  "baseline_pass": 16,
+  "candidate_pass": 14,
+  "fail_count": 2,
+  "fail_ids": [
+    "arxiv2305.04091v3:A1.T25:e1",
+    "arxiv2305.04091v3:A1.T25:e2"
+  ],
+  "reasoning_format_flag": "deepseek",
+  "thinking_observations": {
+    "finish_reason_length": 0,
+    "content_empty": 0,
+    "reasoning_present": 12,
+    "think_leak": 0
+  },
+  "baseline_thinking_observations": {
+    "finish_reason_length": 0,
+    "content_empty": 0,
+    "reasoning_present": 11,
+    "think_leak": 0
+  },
+  "reasoning_content_present_vs_s1_2": "12/16 vs 11/16",
+  "adoption_decision": "NOT_ADOPTED_accuracy_regression_vs_s1_2_default_format",
+  "not_adopted_if_accuracy_drops": true,
+  "elapsed_not_speed_evidence": true,
+  "thinking_tokens_inferred": false,
+  "stage1_complete": false,
+  "production_ai_mimo9b_untouched": true
+}

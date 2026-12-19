@@ -1,0 +1,2 @@
+variant	model_path	cpuset	threads	prompt_tokens	completion_tokens	prompt_per_second	predicted_per_second	wall_ms
+mimo_t8_0-7_smoke	/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf	0-7	8	7613	16	31.818495698258918	2.1671543486335874	246225.0

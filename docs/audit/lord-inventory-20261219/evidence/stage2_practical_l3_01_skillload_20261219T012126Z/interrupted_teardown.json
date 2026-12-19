@@ -1,0 +1,26 @@
+{
+  "schema": "ai-core.mimo-harness-interrupted-teardown/v1",
+  "timestamp_utc": "2026-12-19T01:33:00+00:00",
+  "action": "stopped_leftover_disposable_llama_only",
+  "container_removed": "mimo-bench-stage2-dev-tools",
+  "container_image_prefix": "b13409",
+  "container_cpuset": "0-7",
+  "ports_before": {
+    "18424": "127.0.0.1:18424->8080/tcp (bench llama)",
+    "18425": "free (gate pid 339184 gone)"
+  },
+  "ports_after": {
+    "18424": "free",
+    "18425": "free"
+  },
+  "production": {
+    "container": "ai-mimo9b",
+    "status": "Up (healthy)",
+    "health_http": "200",
+    "untouched": true
+  },
+  "preserved_evidence_dir": "/tmp/ai-core-mimo-harness/evidence/stage2_practical_l3_01_skillload_20261219T012126Z",
+  "preserved_files_note": "evidence dir not deleted or remeasured",
+  "harness_run_container": "gone",
+  "live_9b_in_task": false
+}

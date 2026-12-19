@@ -1,0 +1,37 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Let’s first understand the problem and devise a plan to solve the problem. Then, let’s carry out the plan and solve the problem step by step.\n\n**Understanding the problem:**\n- Three people (Sally, Sam, and Alyssa) split the bill evenly.\n- Each person paid $45.\n- We need to find the total bill.\n\n**Plan:**\nMultiply the amount each person paid by the number of people.\n\n**Solving:**\n- Number of people = 3\n- Amount each paid = $45\n- Total bill = 3 × 45 = $135\n\n**Answer:** The total of the bill was $135.",
+        "reasoning_content": "Let me understand the problem. Three people: Sally, Sam, and Alyssa. They divided the bill evenly. Each paid $45. Total = 3 × 45 = $135.\n\nLet me write the answer following the requested format."
+      }
+    }
+  ],
+  "created": 1797607566,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 202,
+    "prompt_tokens": 78,
+    "total_tokens": 280,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-6PzPdE4Yq7zzo3j7PDsfYpHuUHKIgX5Z",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 78,
+    "prompt_ms": 2201.887,
+    "prompt_per_token_ms": 28.229320512820514,
+    "prompt_per_second": 35.42416118538326,
+    "predicted_n": 202,
+    "predicted_ms": 17388.469,
+    "predicted_per_token_ms": 86.5097960199005,
+    "predicted_per_second": 11.559384555362522
+  }
+}

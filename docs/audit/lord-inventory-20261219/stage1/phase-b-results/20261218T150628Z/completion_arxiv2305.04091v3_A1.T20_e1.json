@@ -1,0 +1,37 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "70 ÷ 14 = 5\n\nEach package contains **5 white t-shirts**.",
+        "reasoning_content": "The user is asking a simple math problem. Let me check: 70 white t-shirts, 14 packages, how many per package? 70/14 = 5.\n\nWait, the user wrote \"t - shirts\" with hyphens. This is a math question. Let me just answer directly.\n\nActually, let me reconsider — is there something hidden here? The phrasing \"If white t - shirts can be purchased in packages\" is a bit odd. But it's a straightforward division problem. 70 ÷ 14 = 5.\n\nLet me just give the answer."
+      }
+    }
+  ],
+  "created": 1797606548,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 152,
+    "prompt_tokens": 48,
+    "total_tokens": 200,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-27XRUrXxWUKK7nvq9PjqMIWy7pX8Bz7u",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 48,
+    "prompt_ms": 1738.722,
+    "prompt_per_token_ms": 36.223375,
+    "prompt_per_second": 27.606483382622407,
+    "predicted_n": 152,
+    "predicted_ms": 13678.207,
+    "predicted_per_token_ms": 90.5841523178808,
+    "predicted_per_second": 11.039458607403734
+  }
+}

@@ -1,0 +1,12 @@
+task=S1-5_inference_support_public_prompts
+s1_2_reuse_dir=/home/admin1/mimo-phase-b-20261217/bench/results/20261218T150628Z
+prereg=/home/admin1/mimo-phase-b-20261217/bench/stage1_s1_2_s1_5_preregistration.json
+image=ghcr.io/ggml-org/llama.cpp:server-b13409@sha256:bb30a85b3f1963cb1b731c0dc989a6762a5e9cfbb19005796aa0ee9cd8e01ba1
+model=MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf
+bind=127.0.0.1:18421
+cpuset=0-7 threads=6 ctx=16384 kv=q8_0 cache_ram=2048 fa=on ub=512
+temperature=0.4 seed=1 max_tokens=1024
+methods_run=zero_shot_cot,zero_shot_ps,zero_shot_ps_plus
+direct_not_rerun=reuse_s1_2
+ps_plus_step2=arabic_suffix_only_number_percentage_10_items
+elapsed_not_speed_evidence=true

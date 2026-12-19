@@ -1,0 +1,9 @@
+diff --git a/src/core.cjs b/src/core.cjs
+index b33daec..4dc576f 100644
+--- a/src/core.cjs
++++ b/src/core.cjs
+@@ -1 +1 @@
+-const pick=require('./filter.cjs');module.exports=(a,n)=>pick(a.slice(0,n));
+\ No newline at end of file
++const pick=require('./filter.cjs');module.exports=(a,n)=>pick(a).slice(0,n);
+\ No newline at end of file

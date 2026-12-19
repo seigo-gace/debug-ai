@@ -1,0 +1,240 @@
+{
+  "schema": "mimo-phase-b.stage1-remaining-gap-inventory/v1",
+  "utc_written": "20261218T154500Z",
+  "measurement_performed_this_task": false,
+  "stage1_complete": false,
+  "lead_verified_baseline": {
+    "Q4_K_M_direct_s1_2": "16/16 retained",
+    "S1_5_inference_support": "CoT 16/16 not adopted; PS/PS+ 15/16 not adopted",
+    "Q4_0_quant": "14/16; Q4_K_M retained",
+    "Q5_K_M": "ABSENT not measured"
+  },
+  "authoritative_saved_run_dirs": {
+    "S1_2_Q4_K_M": "/home/admin1/mimo-phase-b-20261217/bench/results/20261218T150628Z",
+    "S1_5": "/home/admin1/mimo-phase-b-20261217/bench/results/20261218T151836Z",
+    "Q4_0": "/home/admin1/mimo-phase-b-20261217/bench/results/20261218T153516Z",
+    "historical_speed_llama_bench": "/home/admin1/mimo-phase-b-20261217/bench/results/20261218T042253Z"
+  },
+  "thinking_tokens": {
+    "saved_completion_inspection": {
+      "S1_2_Q4_K_M": {
+        "completion_files": 16,
+        "usage_key": "PRESENT",
+        "usage_fields_observed": ["completion_tokens", "prompt_tokens", "total_tokens", "prompt_tokens_details"],
+        "thinking_tokens_in_usage": "ABSENT",
+        "timings_key": "PRESENT",
+        "timings_fields_observed": ["cache_n", "prompt_n", "prompt_ms", "prompt_per_token_ms", "prompt_per_second", "predicted_n", "predicted_ms", "predicted_per_token_ms", "predicted_per_second"],
+        "reasoning_content_in_message": "PRESENT_IN_SUBSET",
+        "reasoning_content_present_count": 11,
+        "thinking_tokens_top_level": "ABSENT",
+        "infer_thinking_token_counts": "FORBIDDEN_NOT_DONE"
+      },
+      "S1_5": {
+        "completion_files": 58,
+        "usage_key": "PRESENT",
+        "thinking_tokens_in_usage": "ABSENT",
+        "timings_key": "PRESENT",
+        "timings_present_count": 58,
+        "reasoning_content_present_count": 9,
+        "thinking_tokens_top_level": "ABSENT",
+        "infer_thinking_token_counts": "FORBIDDEN_NOT_DONE"
+      },
+      "Q4_0": {
+        "completion_files": 16,
+        "usage_key": "PRESENT",
+        "thinking_tokens_in_usage": "ABSENT",
+        "timings_key": "PRESENT",
+        "timings_present_count": 16,
+        "reasoning_content_present_count": 9,
+        "thinking_tokens_top_level": "ABSENT",
+        "infer_thinking_token_counts": "FORBIDDEN_NOT_DONE"
+      }
+    },
+    "phase_a_debug_jsonl": {
+      "status": "FACT_from_stage1_evidence_lock",
+      "thinking_tokens_field": "null_in_samples"
+    },
+    "success_side_answer_cutoff_observed": {
+      "finish_reason_length_S1_2": 0,
+      "finish_reason_length_S1_5_methods": 0,
+      "finish_reason_length_Q4_0": 0,
+      "content_empty_all_runs": 0,
+      "think_tag_leak_all_runs": 0,
+      "source": "graded_items.json / run_summary.json in each run dir"
+    },
+    "gap_status": "thinking_tokens_numeric_field_still_ABSENT; reasoning_content_inconsistent_subset_only"
+  },
+  "反証": {
+    "status": "NOT_EVIDENCED",
+    "closed_given_input_set_with_independent_gold": false,
+    "local_assets_researched": [
+      "/home/admin1/mimo-phase-b-20261217/bench/stage1_published_given_input_inventory.json",
+      "/home/admin1/mimo-phase-b-20261217/bench/stage1_published_appendix_gold_lock.json",
+      "/home/admin1/mimo-phase-b-20261217/bench/stage1_inference_support_connection_prep.json",
+      "/home/admin1/mimo-phase-b-20261217/bench/stage1_evidence_lock.json",
+      "/home/admin1/mimo-phase-b-20261217/bench/stage1_s1_3_saved_thinking.json",
+      "/home/admin1/mimo-phase-a-20261217/ (no counterevidence axis artifacts)"
+    ],
+    "harness_public_cues": {
+      "path": "/tmp/ai-core-mimo-harness/runtime/mimo_public_inference.py",
+      "graded_given_input_counterevidence_items": false,
+      "note": "failure_recovery_guidance is tool-loop cue only; not closed oracle"
+    },
+    "fact": "16-item appendix gold lock is numeric/symbolic answer oracles only; no falsification-protocol items."
+  },
+  "given_input_自己修正": {
+    "status": "NOT_EVIDENCED",
+    "closed_given_input_set_with_independent_gold": false,
+    "local_assets_researched": [
+      "/home/admin1/mimo-phase-b-20261217/bench/stage1_inference_support_connection_prep.json (self_debug Stage 2; superpowers_not_graded)",
+      "/home/admin1/mimo-phase-b-20261217/bench/stage1_evidence_lock.json (harness repair Stage 2 mixed)",
+      "/home/admin1/mimo-phase-b-20261217/bench/stage1_published_given_input_inventory.json (single-pass PS prompts only)",
+      "Plan-and-Solve appendix items: no revise-on-error oracle IDs"
+    ],
+    "fact": "No bounded self-correction given-input items with independent post-correction gold in local public Stage 1 corpus."
+  },
+  "複数条件の整合": {
+    "max_from_16_item_appendix_set": "PARTIAL",
+    "gold_lock_item_count": 16,
+    "accuracy_measured": {
+      "Q4_K_M_direct": "16/16",
+      "Q4_0_direct": "14/16"
+    },
+    "t26_distractor_no_flip": {
+      "fact": "Both T26 items: all persons do not flip coin; gold Yes; never exercises flip-tracking constraint.",
+      "item_ids": ["arxiv2305.04091v3:A1.T26:e1", "arxiv2305.04091v3:A1.T26:e2"],
+      "source": "stage1_s1_2_s1_5_preregistration.json multi_constraint_flags"
+    },
+    "multi_constraint_item_ids": "See prereg multi[] list (9 items); not full 16 flip/multi-axis closure"
+  },
+  "resources": {
+    "per_run_dir_capture": {
+      "20261218T150628Z_S1_2": {
+        "RAM_MemAvailable": "PRESENT resources_before.txt",
+        "PSI_memory_cpu": "PRESENT resources_before.txt",
+        "swap": "PRESENT resources_before.txt (0B swap)",
+        "loadavg": "PRESENT",
+        "bench_docker_RSS": "PRESENT resources_server_up.txt",
+        "docker_inspect": "PRESENT",
+        "after_teardown": "PRESENT resources_after_teardown.txt"
+      },
+      "20261218T151836Z_S1_5": {
+        "RAM_MemAvailable": "PRESENT resources_before.txt",
+        "PSI_memory_cpu": "PRESENT resources_before.txt",
+        "swap": "PRESENT",
+        "loadavg": "PRESENT",
+        "bench_docker_RSS": "PRESENT resources_server_up.txt",
+        "docker_inspect": "PRESENT",
+        "after_completions": "PRESENT resources_after_completions.txt",
+        "after_teardown": "UNKNOWN_not_separate_file"
+      },
+      "20261218T153516Z_Q4_0": {
+        "RAM_MemAvailable": "PRESENT resources_before.txt",
+        "PSI_memory_cpu": "PRESENT resources_before.txt",
+        "swap": "PRESENT",
+        "loadavg": "PRESENT",
+        "bench_docker_RSS": "PRESENT resources_server_up.txt",
+        "docker_inspect": "PRESENT",
+        "after_completions": "PRESENT",
+        "after_teardown": "PRESENT resources_after_teardown.txt"
+      },
+      "20261218T042253Z_speed_historical": {
+        "RAM_PSI_swap_RSS_for_that_run": "UNKNOWN",
+        "fact": "No resources_*.txt in speed results dir; do not remeasure speed suites",
+        "note": "POLICY-LOCK references llama-bench metrics only for 042253Z"
+      }
+    }
+  },
+  "dynamic_thinking_budget": {
+    "disposable_b13409_cli": {
+      "reasoning_budget_flag": "PRESENT",
+      "evidence": "stage1_inference_support_connection_prep.json --reasoning-budget N (inspect prior, no server start this task)"
+    },
+    "gate_harness_send_budget": "ABSENT",
+    "evidence": "connection_prep production_gate_harness_contract; enable_thinking only",
+    "saved_runs_budget_applied": false,
+    "length_cutoff_in_S1_2_S1_5_Q4_0": 0,
+    "stage1_closed_candidate_list_budget_comparison": {
+      "measured": false,
+      "still_required_for_thinking_closure_axis": "UNKNOWN",
+      "rationale_FACT": "thinking_tokens field absent in all saved completions; reasoning_budget never applied in saved runs; no length cutoff observed — budget A/B unmeasured remains a gap if success-side thinking metrics are required for closure",
+      "run_without_measurement_this_task": true
+    }
+  },
+  "stage1_public_connections_measurement_matrix": {
+    "source": "stage1_inference_support_connection_prep.json + saved run dirs",
+    "already_measured_on_16_appendix_items": [
+      {"id": "direct_verbatim_Q", "run": "S1_2 Q4_K_M", "pass": "16/16"},
+      {"id": "zero_shot_cot", "run": "S1_5", "pass": "16/16", "adopted": false},
+      {"id": "zero_shot_ps", "run": "S1_5", "pass": "15/16", "adopted": false},
+      {"id": "zero_shot_ps_plus_per_table", "run": "S1_5", "pass": "15/16", "adopted": false},
+      {"id": "ps_step2_arabic_extract", "run": "S1_5 PS+ numeric subset only", "pass": "bundled_in_PS+_graded"},
+      {"id": "Q4_0_direct_same_prompt", "run": "quant dir 153516Z", "pass": "14/16"}
+    ],
+    "ready_but_unmeasured_as_connection_experiment": [
+      {"id": "chat_template_thinking_format", "status": "UNMEASURED", "note": "Default server path only; no deliberate --jinja/--chat-template-kwargs sweep"},
+      {"id": "thinking_answer_separation", "status": "PARTIALLY_OBSERVED", "note": "reasoning_content presence counted; --reasoning-format not varied"},
+      {"id": "sampling_preserves_required_thinking", "status": "UNMEASURED", "note": "Single locked temp 0.4 seed 1; no sampler sweep"},
+      {"id": "context_token_cache", "status": "UNMEASURED", "note": "cached_tokens in usage always 0 in saved runs; no cache experiment"},
+      {"id": "reasoning_thinking_budget", "status": "UNMEASURED", "note": "CLI exists; not applied in saved runs"},
+      {"id": "self_consistency", "status": "UNMEASURED_BLOCKED", "note": "No local voter preregistered"}
+    ],
+    "blocked_stage2_not_stage1_given_input": [
+      "self_debug",
+      "checkpoint_compaction_continuation_long_thinking",
+      "superpowers_self_correction_cues",
+      "harness_tool_loop_repair"
+    ]
+  },
+  "llama_perplexity": {
+    "binary_absent": "FACT",
+    "cli_subcommand_present": "FACT",
+    "eval_corpus_for_stage1": "deferred per prereg; no new corpus invented"
+  },
+  "unknowns": [
+    "Whether reasoning-budget A/B is mandatory for Stage 1 closed candidate list (Lead decision pending; thinking_tokens gap persists)",
+    "Historical speed-dir 042253Z PSI/swap/RSS at time of bench",
+    "Per-request API reasoning_budget field on disposable /v1/chat/completions without live server inspect"
+  ],
+  "forbidden_this_task": [
+    "start_9B",
+    "remeasure_S1_2_S1_5_Q4_0",
+    "speed_suite_remeasure",
+    "download_models",
+    "new_eval_items",
+    "stage2_start"
+  ],
+  "lead_correction": {
+    "utc_corrected": "20261218T163000Z",
+    "append_only": true,
+    "historical_fields_preserved": true,
+    "lead_verified_unchanged": {
+      "thinking_tokens_field": "ABSENT",
+      "反証": "NOT_EVIDENCED",
+      "given_input_自己修正": "NOT_EVIDENCED",
+      "複数条件の整合_max_16_item": "PARTIAL",
+      "quant_adoption": "Q4_K_M retained",
+      "stage1_complete": false
+    },
+    "s1_5_reasoning_content": {
+      "fact_aggregate_scope": "reasoning_content_present_count 9 は S1-5 の 58 completion ファイル全体での出現数",
+      "not_comparable_to": "S1-2 の 11/16（16 件・1 completion/件）と同尺度で比較しない",
+      "step1_per_method_16_items": {
+        "zero_shot_cot": "7/16",
+        "zero_shot_ps": "2/16",
+        "zero_shot_ps_plus": "0/16"
+      },
+      "note": "PS+ は step1/step2 を含む 58 ファイル構成; 上記 step1 は各手法 16 件に対する reasoning_content 出現"
+    },
+    "checkpoint_compaction_continuation_long_thinking": {
+      "correct_stage_classification": "Stage_1",
+      "axis": "long_thinking_inference_support",
+      "authority": "connection_prep / plan v1.6",
+      "distinct_from": "Stage_4_Agent_Loop",
+      "agent_loop_wiring": "later; not reclassified as Stage 1 closure blocker here",
+      "supersedes_prior_listing": "stage1_public_connections_measurement_matrix.blocked_stage2_not_stage1_given_input に含まれていた checkpoint_compaction_continuation_long_thinking は Stage 2 のみ扱いとして不適切",
+      "measurement_status": "UNMEASURED",
+      "historical_blocked_array_entry_retained": true
+    }
+  }
+}

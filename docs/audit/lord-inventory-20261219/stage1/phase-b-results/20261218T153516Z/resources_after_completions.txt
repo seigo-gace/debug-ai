@@ -1,0 +1,11 @@
+label=after_completions
+2026-12-18T15:39:01Z
+               total        used        free      shared  buff/cache   available
+Mem:            47Gi        24Gi       496Mi       107Mi        23Gi        22Gi
+Swap:             0B          0B          0B
+MemAvailable:   23917308 kB
+some avg10=0.09 avg60=0.17 avg300=0.06 total=28399077
+full avg10=0.09 avg60=0.16 avg300=0.05 total=26375424
+10.54 9.71 8.95 6/1722 2875225
+CONTAINER ID   NAME                       CPU %     MEM USAGE / LIMIT     MEM %     NET I/O         BLOCK I/O     PIDS
+16be2545ada9   mimo-bench-s1_quant_q4_0   0.00%     6.637GiB / 47.05GiB   14.11%    19.3kB / 31kB   5.48GB / 0B   22

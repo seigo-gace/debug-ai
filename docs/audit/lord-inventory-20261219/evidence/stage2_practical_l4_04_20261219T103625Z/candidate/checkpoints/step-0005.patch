@@ -1,0 +1,9 @@
+diff --git a/src/core.cjs b/src/core.cjs
+index a51bb39..6d0c6ca 100644
+--- a/src/core.cjs
++++ b/src/core.cjs
+@@ -1 +1 @@
+-const invoke=require('./invoke.cjs');module.exports=async(fn,r)=>{let last;for(let i=0;i<r;i++){try{return await invoke(fn)}catch(e){last=e}}throw last};
+\ No newline at end of file
++const invoke=require('./invoke.cjs');module.exports=async(fn,r)=>{let last;for(let i=0;i<=r;i++){try{return await invoke(fn)}catch(e){last=e}}throw last};
+\ No newline at end of file

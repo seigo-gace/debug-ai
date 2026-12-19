@@ -1,0 +1,13 @@
+{
+  "messages": [
+    {
+      "role": "user",
+      "content": "Q: Mom buys 70 white t - shirts in total. If white t - shirts can be purchased in packages and mom buys 14 packages. How many white t - shirts does each package have?. A: Let’s first understand the problem, extract relevant variables and their corresponding numerals, and make and device a complete plan.Then, let’s carry out the plan, calculate intermediate variables (pay attention to correct numerical calculation and commonsense), solve the problem step by step, and show the answer."
+    }
+  ],
+  "temperature": 0.4,
+  "seed": 1,
+  "max_tokens": 1024,
+  "stream": false,
+  "model": "bench"
+}

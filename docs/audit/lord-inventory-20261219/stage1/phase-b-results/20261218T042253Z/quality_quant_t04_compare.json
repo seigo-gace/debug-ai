@@ -1,0 +1,12 @@
+[
+  {
+    "variant": "quant_q4_0",
+    "same_as_baseline": true,
+    "len_baseline": 578,
+    "len_variant": 578
+  },
+  {
+    "variant": "quant_iq4_xs",
+    "error": "curl empty reply / server crash"
+  }
+]

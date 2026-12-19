@@ -1,0 +1,37 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Each bottle costs A/27 cents. So B bottles cost (A/27)·B = AB/27 cents. Since 100 cents = $1, the cost in dollars is AB/2700.\n\nAnswer: (A) AB/2700",
+        "reasoning_content": "Let me reason through this.\n\nCost of 27 bottles = A cents. So cost per bottle = A/27 cents.\n\nB bottles cost = B × (A/27) = AB/27 cents.\n\nConvert cents to dollars: divide by 100. So AB/2700 dollars.\n\nAnswer: (A) AB/2700.\n\nLet me verify with a concrete example. 27 bottles cost 2700 cents = $27. So A = 2700. B = 1 bottle. Cost = 100 cents = $1. Formula AB/2700 = 2700×1/2700 = 1. ✓\n\nAnother: 27 bottles cost 5400 cents ($54). A = 5400. B = 2. Cost = 200 cents = $2. Formula = 5400×2/2700 = 2. ✓\n\nGreat, answer is A."
+      }
+    }
+  ],
+  "created": 1797607171,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 292,
+    "prompt_tokens": 88,
+    "total_tokens": 380,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-Fz93Z3YZ7gUvRqFoAvm1qI6N4OZRrIPg",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 88,
+    "prompt_ms": 2840.19,
+    "prompt_per_token_ms": 32.27488636363636,
+    "prompt_per_second": 30.983842630246567,
+    "predicted_n": 292,
+    "predicted_ms": 24406.733,
+    "predicted_per_token_ms": 83.87193470790378,
+    "predicted_per_second": 11.922939461008568
+  }
+}

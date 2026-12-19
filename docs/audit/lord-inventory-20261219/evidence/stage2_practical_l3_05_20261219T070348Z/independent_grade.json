@@ -1,0 +1,35 @@
+{
+  "case_id": "L3-05",
+  "corpus_case_id": "L3-05",
+  "practical_task_mode": "default",
+  "patch_bytes": 264,
+  "patch_sha256": "6fff89addbc3354415a9f27dbd6c8d81e0b3f3bcf8322dc45d76f1a285991fd2",
+  "candidate_status": " M src/project.cjs\n",
+  "public_pass": true,
+  "holdout_pass": true,
+  "source_only_change": true,
+  "changed_paths": [
+    "src/project.cjs"
+  ],
+  "holdout_mounted_into_model_workspace": false,
+  "public_apply_exit": 0,
+  "holdout_apply_exit": 0,
+  "public_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:95bd4b83055ab8f7e98b8e4a49cf5c2378f279bd5576c01fbfd6fea64c6d829c\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "holdout_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:363db25f7bcb0db997fb85b352a84562b7cb189af236fbb1e8366c0041aa33e4\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "fixed_source": {
+    "src/core.cjs": "const project=require('./project.cjs');module.exports=rows=>Object.fromEntries(rows.map(r=>[r.id,project(r)]));",
+    "src/index.cjs": "module.exports=require(\"./core.cjs\");",
+    "src/project.cjs": "module.exports=r=>r.qty==null?null:r.qty;"
+  },
+  "practical_l1_pass": true
+}

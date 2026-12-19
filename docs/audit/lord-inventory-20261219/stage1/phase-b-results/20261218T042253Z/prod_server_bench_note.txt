@@ -1,0 +1,5 @@
+prod_server_bench=skipped
+ghcr.io/ggml-org/llama.cpp:server には /app/llama-bench が存在しない (docker run ... /app/llama-bench → stat: no such file or directory)
+同一設定の micro-bench 比較は不可。runtime のみ canary が必要。
+
+b13409 llama-bench 注意: KV q8_0 は -fa on 必須。現行 production (q8_0, fa なし, build b11151) とは条件が一致しない。

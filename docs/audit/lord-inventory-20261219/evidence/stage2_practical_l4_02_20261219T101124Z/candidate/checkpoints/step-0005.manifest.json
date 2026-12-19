@@ -1,0 +1,13 @@
+{
+  "schema": "ai-core.mimo-checkpoint-manifest/v1",
+  "generation": 1,
+  "step": 5,
+  "step_index": 5,
+  "bytes": 516,
+  "patch_sha256": "5bb66e928d54ed2e975684182a20ce1b17cc15916b7bab20bd6bcf77d602df81",
+  "written_at": "2026-12-19T10:15:11.989605+00:00",
+  "patch": "step-0005.patch",
+  "status": "step-0005.status",
+  "receipt_digest": null,
+  "verification_status": "unverified"
+}

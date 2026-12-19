@@ -1,0 +1,11 @@
+diff --git a/src/slug.cjs b/src/slug.cjs
+index 957a076..909b2eb 100644
+--- a/src/slug.cjs
++++ b/src/slug.cjs
+@@ -1,5 +1,5 @@
+ "use strict";
+ function slugify(value) {
+-  return String(value).trim().toLowerCase().replace(/\\s+/g, "-");
++  return String(value).trim().toLowerCase().replace(/\s+/g, "-");
+ }
+ module.exports = { slugify };

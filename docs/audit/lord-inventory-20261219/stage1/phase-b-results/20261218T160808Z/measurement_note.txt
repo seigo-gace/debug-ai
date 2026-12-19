@@ -1,0 +1,11 @@
+task=S1_cli_reasoning_budget32_effect_appendix16
+baseline_reuse_s1_2_no_rerun=/home/admin1/mimo-phase-b-20261217/bench/results/20261218T150628Z
+payload_verbatim_Q_source=/home/admin1/mimo-phase-b-20261217/bench/results/20261218T153516Z
+server_cli_flag=--reasoning-budget 32
+per_request_reasoning_budget=false
+temperature=0.4 seed=1 max_tokens=1024 enable_thinking=true
+cpuset=0-7 threads=6 ctx=16384 kv=q8_0 cache_ram=2048 fa=on ub=512
+bind=127.0.0.1:18427
+banned_reruns=S1-2_20261218T150628Z S1-5 Q4_0 154746Z 155330Z
+stage1_complete=false
+production_untouched=true

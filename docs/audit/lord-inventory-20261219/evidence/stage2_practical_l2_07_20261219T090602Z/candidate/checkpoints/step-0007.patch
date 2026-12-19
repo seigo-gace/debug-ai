@@ -1,0 +1,9 @@
+diff --git a/src/index.cjs b/src/index.cjs
+index 89f7b06..bbddfff 100644
+--- a/src/index.cjs
++++ b/src/index.cjs
+@@ -1 +1 @@
+-module.exports=(a,now,w)=>a.filter(t=>t>=now-w&&t<=now).length;
+\ No newline at end of file
++module.exports=(a,now,w)=>a.filter(t=>t>now-w&&t<=now).length;
+\ No newline at end of file

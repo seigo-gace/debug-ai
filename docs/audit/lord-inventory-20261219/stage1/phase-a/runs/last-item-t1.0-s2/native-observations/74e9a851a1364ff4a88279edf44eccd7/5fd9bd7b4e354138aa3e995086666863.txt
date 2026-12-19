@@ -1,0 +1,10 @@
+total 12
+drwxrwxr-x 5 root root  140 Dec 15 01:57 .
+drwxr-xr-x 1 root root 4096 Dec 17 07:11 ..
+drwxrwxr-x 8 root root  260 Dec 17 06:49 .git
+-rw-rw-r-- 1 root root  164 Dec 15 01:57 README.md
+-rw-rw-r-- 1 root root  126 Dec 14 14:53 package.json
+drwxrwxr-x 2 root root   60 Dec 15 01:57 src
+drwxrwxr-x 2 root root   60 Dec 15 01:57 test
+stat: cannot statx '/workspace/score.cjs': No such file or directory
+/bin/sh: 1: file: not found

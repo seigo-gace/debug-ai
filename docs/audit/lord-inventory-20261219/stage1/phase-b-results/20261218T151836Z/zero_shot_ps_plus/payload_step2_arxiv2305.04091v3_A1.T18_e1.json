@@ -1,0 +1,13 @@
+{
+  "messages": [
+    {
+      "role": "user",
+      "content": "Q: James decides to run 3 sprints 3 times a week. He runs 60 meters each sprint. How many total meters does he run a week?. A: James runs 3 sprints each time, and he does this 3 times per week. Each sprint is 60 meters.\n\nFirst, calculate the distance per session:\n3 sprints × 60 meters = 180 meters per session\n\nThen, calculate the weekly distance:\n180 meters × 3 sessions per week = 540 meters\n\nSo, James runs a total of 540 meters in a week.\n\nAnswer: 540 meters. Therefore, the answer (arabic numerals) is"
+    }
+  ],
+  "temperature": 0.4,
+  "seed": 1,
+  "max_tokens": 1024,
+  "stream": false,
+  "model": "bench"
+}

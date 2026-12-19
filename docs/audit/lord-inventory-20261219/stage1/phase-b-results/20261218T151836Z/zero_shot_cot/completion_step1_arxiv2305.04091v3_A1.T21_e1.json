@@ -1,0 +1,36 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "To find out how many bales Tim stored, we need to calculate the difference between the current number of bales and the original number.\n\n**Step 1:** Identify the original number of bales.\n- There were 28 bales of hay in the barn.\n\n**Step 2:** Identify the current number of bales.\n- There are now 54 bales of hay in the barn.\n\n**Step 3:** Calculate the difference.\n- 54 - 28 = 26\n\n**Answer:** Tim stored 26 bales of hay in the barn."
+      }
+    }
+  ],
+  "created": 1797607285,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 130,
+    "prompt_tokens": 65,
+    "total_tokens": 195,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-P5e04O8OsL2tD5CRFJVQbYj1ANpd4Li6",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 65,
+    "prompt_ms": 2085.827,
+    "prompt_per_token_ms": 32.08964615384616,
+    "prompt_per_second": 31.162699495212205,
+    "predicted_n": 130,
+    "predicted_ms": 11248.104,
+    "predicted_per_token_ms": 87.19460465116279,
+    "predicted_per_second": 11.46859950797041
+  }
+}

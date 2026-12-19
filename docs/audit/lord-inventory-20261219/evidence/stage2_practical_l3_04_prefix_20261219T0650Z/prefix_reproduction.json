@@ -1,0 +1,15 @@
+{
+  "case_id": "L3-04",
+  "purpose": "preserve pre-fix public reproduction EXIT:1",
+  "fixture": "/home/admin1/projects/debug-ai/.worktrees/mimo-stage2-l3-04-20261219",
+  "head": "c2011ef617f99e09a4c290387dc796424cceef6d",
+  "porcelain": 0,
+  "dotgit_is_directory": true,
+  "reproduce_exit": 1,
+  "assertion": "undefined !== 9",
+  "public_contract": "Repository is keyed by lowercase trimmed code; service accepts mixed-case padded code.",
+  "holdout_mounted": false,
+  "oracle_mounted": false,
+  "aborted_incomplete_live_dir": "/tmp/ai-core-mimo-harness/evidence/stage2_practical_l3_04_20261219T064245Z",
+  "aborted_incomplete_is_not_finished_grade": true
+}

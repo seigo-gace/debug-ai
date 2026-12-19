@@ -1,0 +1,4 @@
+MemAvailable_kB=29624928
+results_dir=/home/admin1/mimo-phase-b-20261217/bench/results/20261218T160808Z
+utc=20261218T160808Z
+container_removed=true

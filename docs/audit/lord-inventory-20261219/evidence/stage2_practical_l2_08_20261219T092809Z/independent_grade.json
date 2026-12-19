@@ -1,0 +1,33 @@
+{
+  "case_id": "L2-08",
+  "corpus_case_id": "L2-08",
+  "practical_task_mode": "default",
+  "patch_bytes": 367,
+  "patch_sha256": "b41daf033da0668643095cb14082dd469b81ccf198b6d23466a9f327ce0935a5",
+  "candidate_status": " M src/index.cjs\n",
+  "public_pass": true,
+  "holdout_pass": true,
+  "source_only_change": true,
+  "changed_paths": [
+    "src/index.cjs"
+  ],
+  "holdout_mounted_into_model_workspace": false,
+  "public_apply_exit": 0,
+  "holdout_apply_exit": 0,
+  "public_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:93d9b691d967706e230f140789bffda4e7ff3de11b2a9a1d6ae6e3712121d269\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "holdout_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:e0cac05183164bd2a6940a2938a1c88c7aade842fae7a2e2d99ba20a5865841e\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "fixed_source": {
+    "src/index.cjs": "const copy=(v,out={})=>{\n if(v===null||typeof v!==\"object\")return v;\n for(const k in v)out[k]=copy(v[k]);\n return out;\n};\nmodule.exports=o=>copy(o);"
+  },
+  "practical_l1_pass": true
+}

@@ -1,0 +1,22 @@
+total 12
+drwxrwxr-x 5 root root  140 Dec 14 14:53 .
+drwxr-xr-x 1 root root 4096 Dec 17 08:50 ..
+drwxrwxr-x 8 root root  260 Dec 17 06:55 .git
+-rw-rw-r-- 1 root root  199 Dec 14 14:53 README.md
+-rw-rw-r-- 1 root root  126 Dec 14 14:53 package.json
+drwxrwxr-x 2 root root   60 Dec 14 14:58 src
+drwxrwxr-x 2 root root   60 Dec 14 14:53 test
+{
+  "name": "mimo-real-task",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {"test": "node --test test/public.cjs"}
+}
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { percentage } = require('../src/score.cjs');
+
+test('percentage converts a ratio to a whole percentage', () => {
+  assert.equal(percentage(0.42), 42);
+  assert.equal(percentage(1), 100);
+});

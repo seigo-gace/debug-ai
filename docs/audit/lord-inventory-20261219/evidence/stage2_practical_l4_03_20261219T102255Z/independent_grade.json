@@ -1,0 +1,35 @@
+{
+  "case_id": "L4-03",
+  "corpus_case_id": "L4-03",
+  "practical_task_mode": "default",
+  "patch_bytes": 539,
+  "patch_sha256": "432c56cb6eb87e3090e2f57c7298ea27850f3cf2c75e3a335d431c45a1adb128",
+  "candidate_status": " M src/core.cjs\n",
+  "public_pass": true,
+  "holdout_pass": true,
+  "source_only_change": true,
+  "changed_paths": [
+    "src/core.cjs"
+  ],
+  "holdout_mounted_into_model_workspace": false,
+  "public_apply_exit": 0,
+  "holdout_apply_exit": 0,
+  "public_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:07d5e241cfb5f2bb8ede1652cbab93a076e714de919b27a8c1212e25ae0c07b4\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "holdout_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:a65833728721a1566ad86857fc8f8a61c9974f0bdc6613c11cef841efa4fff97\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "fixed_source": {
+    "src/core.cjs": "const neighbors=require('./graph.cjs');module.exports=(g,s)=>{const q=[s],out=[];while(q.length){const x=q.shift();out.push(x);for(const y of neighbors(g,x))if(!out.includes(y)&&!q.includes(y))q.push(y)}return out};\n",
+    "src/graph.cjs": "module.exports=(g,x)=>g[x]||[];\n",
+    "src/index.cjs": "module.exports=require(\"./core.cjs\");\n"
+  },
+  "practical_l1_pass": true
+}

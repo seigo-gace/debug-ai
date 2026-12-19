@@ -1,0 +1,54 @@
+{
+  "schema": "ai-core.mimo-stage2-development-tool-runner/v1",
+  "mode": "live",
+  "equipment_class": "STAGE2_DEVELOPMENT_EQUIPMENT",
+  "stage1_inference_support": false,
+  "stage2_complete": false,
+  "live_9b_inference": true,
+  "mimo_invoked_tools": true,
+  "invoked_tool_names": [
+    "skill_search",
+    "repo_map",
+    "read",
+    "bash",
+    "edit",
+    "skill_load"
+  ],
+  "production_ai_mimo9b_touched": false,
+  "launch_performed": true,
+  "docker_invoked": false,
+  "host_run_task_invoked": false,
+  "harness_container_launched": true,
+  "omit_skill_tools": false,
+  "planned_tools": [
+    "skill_search",
+    "skill_load",
+    "repo_map",
+    "read_budgeted",
+    "lsp_lookup"
+  ],
+  "planned_repo": "/workspace",
+  "planned_live_mimo_source_host": "/home/admin1/projects/debug-ai/.worktrees/mimo-stage2-l3-06-20261219",
+  "ai_core_base_url": "http://127.0.0.1:18426/v1",
+  "disposable_gate_started": false,
+  "disposable_gate_listen_port": 18426,
+  "resident_cursor_lord_backend": true,
+  "evidence_dir": "/tmp/ai-core-mimo-harness/evidence/stage2_practical_l3_06_20261219T070908Z",
+  "harness_status": "Idle",
+  "harness_wrapper_returncode": 0,
+  "wall_time_seconds": 444.766785,
+  "lead_authorization_required_env": "MIMO_STAGE2_DEV_TOOLS_LEAD_AUTHORIZED",
+  "lead_authorization_present": true,
+  "practical_case_id": "L3-06",
+  "practical_task_mode": "default",
+  "corpus_case_id": "L3-06",
+  "independent_grade": {
+    "practical_l1_pass": true,
+    "public_pass": true,
+    "holdout_pass": true,
+    "source_only_change": true,
+    "changed_paths": [
+      "src/core.cjs"
+    ]
+  }
+}

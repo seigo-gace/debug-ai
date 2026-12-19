@@ -1,0 +1,37 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "To find the total bill, multiply what each person paid by the number of people:\n\n3 people × $45 each = $135\n\n**The total bill was $135.**",
+        "reasoning_content": "The user is asking a simple math question. Three people, each paid $45, divide bill evenly. Total = 3 × 45 = $135.\n\nThe instruction says \"Let's think step by step\" — I should give a step-by-step reasoning. This is a simple question, not a coding task. I should just answer concisely."
+      }
+    }
+  ],
+  "created": 1797607303,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 121,
+    "prompt_tokens": 55,
+    "total_tokens": 176,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-iqlSyA3giq2Vqz2XUM9B2zHMK1ESsauJ",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 55,
+    "prompt_ms": 1716.846,
+    "prompt_per_token_ms": 31.215381818181818,
+    "prompt_per_second": 32.03548833151022,
+    "predicted_n": 121,
+    "predicted_ms": 9517.394,
+    "predicted_per_token_ms": 79.31161666666667,
+    "predicted_per_second": 12.608493459449088
+  }
+}

@@ -1,0 +1,19 @@
+services:
+  mimo9b:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    container_name: ai-mimo9b
+    cgroup_parent: ai-core.slice
+    working_dir: /app
+    command: ["-m","/models/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf","-c","16384","-t","5","--cache-ram","2048","-np","1","--host","/run/ai-core-backend/mimo9b.sock","--port","8080"]
+    volumes:
+      - /home/admin1/projects/ai-core/models:/models:ro
+      - ai-core-backend-bus:/run/ai-core-backend
+    cpus: 5
+    cpuset: 0-5
+    mem_limit: 9216m
+    memswap_limit: 9216m
+    restart: "no"
+volumes:
+  ai-core-backend-bus:
+    external: true
+    name: ai-core-backend-bus

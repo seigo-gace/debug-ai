@@ -1,0 +1,10 @@
+{
+  "invoked_tool_names": [
+    "skill_search",
+    "skill_load",
+    "read",
+    "bash",
+    "edit"
+  ],
+  "source": "assistant_tool_calls_in_messages"
+}

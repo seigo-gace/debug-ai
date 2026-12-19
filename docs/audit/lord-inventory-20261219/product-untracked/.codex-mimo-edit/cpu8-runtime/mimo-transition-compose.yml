@@ -1,0 +1,173 @@
+services:
+  coder:
+    cgroup_parent: ai-core.slice
+    command:
+    - -m
+    - /models/qwen2.5-coder-7b-instruct-q4_k_m.gguf
+    - -c
+    - '8192'
+    - -t
+    - '3'
+    - --cache-ram
+    - '4096'
+    - -np
+    - '1'
+    - --host
+    - /run/ai-core-backend/coder.sock
+    - --port
+    - '8080'
+    container_name: ai-coder
+    cpus: 3
+    cpuset: 0-5
+    image: ghcr.io/ggml-org/llama.cpp:server
+    mem_limit: 9216m
+    memswap_limit: 14336m
+    restart: 'no'
+    volumes:
+    - ./models:/models:ro
+    - ai-core-backend-bus:/run/ai-core-backend
+    working_dir: /app
+  dasd4b:
+    cgroup_parent: ai-core.slice
+    command:
+    - -m
+    - /models/DASD-4B-Thinking.Q4_K_M.gguf
+    - -c
+    - '8192'
+    - -t
+    - '3'
+    - --cache-ram
+    - '1024'
+    - -np
+    - '1'
+    - --host
+    - /run/ai-core-backend/dasd4b.sock
+    - --port
+    - '8080'
+    container_name: ai-dasd4b
+    cpus: 3
+    cpuset: 0-5
+    image: ghcr.io/ggml-org/llama.cpp:server
+    mem_limit: 6144m
+    memswap_limit: 6144m
+    restart: 'no'
+    volumes:
+    - ./models:/models:ro
+    - ai-core-backend-bus:/run/ai-core-backend
+    working_dir: /app
+  deepseek4b:
+    cgroup_parent: ai-core.slice
+    command:
+    - -m
+    - /models/DeepSeek-V4-Pro-Qwen3.5-4B.Q4_K_M.gguf
+    - -c
+    - '8192'
+    - -t
+    - '3'
+    - --cache-ram
+    - '1024'
+    - -np
+    - '1'
+    - --host
+    - /run/ai-core-backend/deepseek4b.sock
+    - --port
+    - '8080'
+    container_name: ai-deepseek4b
+    cpus: 3
+    cpuset: 0-5
+    image: ghcr.io/ggml-org/llama.cpp:server
+    mem_limit: 6144m
+    memswap_limit: 6144m
+    restart: 'no'
+    volumes:
+    - ./models:/models:ro
+    - ai-core-backend-bus:/run/ai-core-backend
+    working_dir: /app
+  mimo9b:
+    cgroup_parent: ai-core.slice
+    command:
+    - -m
+    - /models/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf
+    - -c
+    - '8192'
+    - -t
+    - '5'
+    - --cache-ram
+    - '2048'
+    - -np
+    - '1'
+    - --host
+    - /run/ai-core-backend/mimo9b.sock
+    - --port
+    - '8080'
+    container_name: ai-mimo9b
+    cpus: 5
+    cpuset: 0-5
+    image: ghcr.io/ggml-org/llama.cpp:server
+    mem_limit: 9216m
+    memswap_limit: 9216m
+    restart: 'no'
+    volumes:
+    - ./models:/models:ro
+    - ai-core-backend-bus:/run/ai-core-backend
+    working_dir: /app
+  qwen35:
+    cgroup_parent: ai-core.slice
+    command:
+    - -m
+    - /models/Qwen3.5-4B-Q4_K_M.gguf
+    - -c
+    - '8192'
+    - -t
+    - '3'
+    - --cache-ram
+    - '4096'
+    - -np
+    - '1'
+    - --host
+    - /run/ai-core-backend/qwen35.sock
+    - --port
+    - '8080'
+    container_name: ai-qwen35
+    cpus: 3
+    cpuset: 0-5
+    image: ghcr.io/ggml-org/llama.cpp:server
+    mem_limit: 9216m
+    memswap_limit: 14336m
+    restart: 'no'
+    volumes:
+    - ./models:/models:ro
+    - ai-core-backend-bus:/run/ai-core-backend
+    working_dir: /app
+  qwen38:
+    cgroup_parent: ai-core.slice
+    command:
+    - -m
+    - /models/Qwen3.8-4B-Q4_K_M.gguf
+    - -c
+    - '8192'
+    - -t
+    - '3'
+    - --cache-ram
+    - '1024'
+    - -np
+    - '1'
+    - --host
+    - /run/ai-core-backend/qwen38.sock
+    - --port
+    - '8080'
+    container_name: ai-qwen38
+    cpus: 3
+    cpuset: 0-5
+    image: ghcr.io/ggml-org/llama.cpp:server
+    mem_limit: 6144m
+    memswap_limit: 6144m
+    restart: 'no'
+    volumes:
+    - ./models:/models:ro
+    - ai-core-backend-bus:/run/ai-core-backend
+    working_dir: /app
+volumes:
+  ai-core-backend-bus:
+    external: true
+    name: ai-core-backend-bus

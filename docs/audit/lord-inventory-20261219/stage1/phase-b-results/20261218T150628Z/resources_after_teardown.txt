@@ -1,0 +1,7 @@
+label=after_teardown
+2026-12-18T15:10:41Z
+               total        used        free      shared  buff/cache   available
+Mem:            47Gi        18Gi       9.8Gi       107Mi        19Gi        28Gi
+Swap:             0B          0B          0B
+MemAvailable:   29718880 kB
+9.45 8.24 6.40 5/1684 2793775

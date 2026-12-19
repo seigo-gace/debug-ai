@@ -1,0 +1,5 @@
+[2026-12-19T11:39:09Z] harness_wrapper_start outer_timeout=none kill_after=none
+[2026-12-19T11:39:09Z] time="2026-12-19T12:39:09+01:00" level=warning msg="Found orphan containers ([lord-e01-mimo-native-20261215]) for this project. If you removed or renamed this service in your compose file, you can run this command with the --remove-orphans flag to clean it up."
+[2026-12-19T11:39:09Z]  Container ai-core-mimo-harness-mimo-harness-run-61db8c028f07 Creating 
+[2026-12-19T11:39:09Z]  Container ai-core-mimo-harness-mimo-harness-run-61db8c028f07 Created 
+[2026-12-19T11:48:38Z] 

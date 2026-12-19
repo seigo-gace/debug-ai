@@ -1,0 +1,4 @@
+label=server_up
+2026-12-18T15:35:33Z
+CONTAINER ID   NAME                       CPU %     MEM USAGE / LIMIT     MEM %     NET I/O          BLOCK I/O     PIDS
+16be2545ada9   mimo-bench-s1_quant_q4_0   0.00%     8.898GiB / 47.05GiB   18.91%    4.7kB / 5.23kB   5.48GB / 0B   22

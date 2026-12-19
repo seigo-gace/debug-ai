@@ -1,0 +1,23 @@
+{
+  "argv": [
+    "docker",
+    "compose",
+    "-f",
+    "/tmp/ai-core-mimo-harness/compose.mimo-harness.yml",
+    "-f",
+    "/tmp/ai-core-mimo-harness/compose.mimo-harness.stage2-git.yml",
+    "--profile",
+    "mimo-harness",
+    "rm",
+    "-f",
+    "-s",
+    "mimo-harness"
+  ],
+  "returncode": 0,
+  "stdout": "",
+  "stderr": "No stopped containers",
+  "cleanup_scope": "mimo-harness compose service only",
+  "resident_cursor_lord_preserved": true,
+  "cursor_lord_compose_targeted": false,
+  "ai_core_api_key_resolved_for_compose_interpolation": true
+}

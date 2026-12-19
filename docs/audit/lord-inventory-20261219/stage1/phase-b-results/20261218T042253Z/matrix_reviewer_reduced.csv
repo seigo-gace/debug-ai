@@ -1,0 +1,5 @@
+threads,cpuset,pp512_tps,tg128_tps,model_file,scenario
+2,0-1,20.39584,20.39584,Qwen3.8-4B-Q4_K_M.gguf,dedicated
+8,0-7,51.006241,51.006241,Qwen3.8-4B-Q4_K_M.gguf,dedicated
+2,0-1,18.497028,18.497028,DeepSeek-V4-Pro-Qwen3.5-4B.Q4_K_M.gguf,dedicated
+8,0-7,48.754786,48.754786,DeepSeek-V4-Pro-Qwen3.5-4B.Q4_K_M.gguf,dedicated

@@ -1,0 +1,37 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "The cafeteria ordered 42 + 7 = 49 apples total. With 9 students taking one apple each, the extra apples are 49 − 9 = 40.\n\n**Answer: 40 extra apples**",
+        "reasoning_content": "Let me compute.\n\nTotal apples ordered: 42 red + 7 green = 49 apples.\n\nOnly 9 students wanted fruit, so 9 apples are used.\n\nExtra = 49 - 9 = 40.\n\nThe question says \"how many extra did the cafeteria end up with?\" — assuming each student takes one apple. So 40 extra apples.\n\nLet me write the answer."
+      }
+    }
+  ],
+  "created": 1797609328,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 142,
+    "prompt_tokens": 45,
+    "total_tokens": 187,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-QdkUNkhwTHv9dH3VlYPVI1SVXN55plxu",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 45,
+    "prompt_ms": 1494.002,
+    "prompt_per_token_ms": 33.200044444444444,
+    "prompt_per_second": 30.12044160583453,
+    "predicted_n": 142,
+    "predicted_ms": 12017.141,
+    "predicted_per_token_ms": 85.22795035460993,
+    "predicted_per_second": 11.733240044366626
+  }
+}

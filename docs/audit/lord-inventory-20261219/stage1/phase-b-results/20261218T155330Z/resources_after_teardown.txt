@@ -1,0 +1,54 @@
+label=after_teardown
+2026-12-18T15:57:10Z
+               total        used        free      shared  buff/cache   available
+Mem:            47Gi        19Gi       5.5Gi       107Mi        23Gi        27Gi
+Swap:             0B          0B          0B
+MemAvailable:   29115580 kB
+SwapCached:            0 kB
+SwapTotal:             0 kB
+SwapFree:              0 kB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=28439342
+full avg10=0.00 avg60=0.00 avg300=0.00 total=26414629
+some avg10=5.08 avg60=5.52 avg300=3.78 total=58916533133
+full avg10=0.00 avg60=0.00 avg300=0.00 total=0
+ 16:57:10 up 38 days, 17:56,  7 users,  load average: 10.96, 9.26, 8.39
+CONTAINER ID   NAME                                         CPU %     MEM USAGE / LIMIT     NET I/O           BLOCK I/O         PIDS
+9a9273a01243   ai-mimo9b                                    0.01%     3.316GiB / 9GiB       1.78kB / 126B     122MB / 0B        20
+099b36352b46   debugai-mimo-import-debug-ai-1               11.24%    56.56MiB / 47.05GiB   0B / 0B           24.8MB / 24.6kB   7
+87daccfa91ff   debugai-mimo-import-sandbox-runner-1         0.13%     17.06MiB / 512MiB     0B / 0B           5.28MB / 36.9kB   7
+480bde7be692   ai-qwen38                                    0.03%     2.621GiB / 6GiB       5.98kB / 126B     2.94GB / 0B       16
+6c1c0f023dfe   ai-deepseek4b                                0.01%     2.424GiB / 6GiB       6.23kB / 126B     3GB / 0B          16
+fb2e1923abae   debug-ai-debug-ai-run-0c41d4fd7600           0.00%     88.35MiB / 47.05GiB   0B / 0B           302MB / 1.68MB    7
+59232e56b3df   lord-dev-debug-ai-1                          0.00%     227.4MiB / 47.05GiB   0B / 0B           5.67GB / 2.2GB    26
+10713c5cdd44   lord-dev-sandbox-runner-1                    0.13%     17.95MiB / 512MiB     0B / 0B           12.5MB / 32.8kB   7
+14b50dd887fb   astera-v8-evidence-search                    0.00%     113.2MiB / 47.05GiB   0B / 0B           2.58GB / 10.7MB   11
+0a5edc4799e9   zen_satoshi                                  102.05%   556.2MiB / 47.05GiB   0B / 0B           303MB / 0B        7
+daf420af45c8   webhook-gateway-api-1                        0.96%     54.16MiB / 768MiB     8.28MB / 18.9MB   328MB / 0B        12
+51310442596e   independent-chat-20261128-debug-ai-1         0.00%     110MiB / 47.05GiB     0B / 0B           1.45GB / 92.2MB   16
+f532a1ef417c   independent-chat-20261128-sandbox-runner-1   0.16%     25.13MiB / 512MiB     0B / 0B           61.6MB / 193MB    25
+9b41588b3544   server-core-bounded-host                     0.16%     22MiB / 192MiB        3.95kB / 1.32kB   53.2MB / 0B       3
+09d2aba24330   debug-ai-debug-ai-1                          0.02%     143.9MiB / 47.05GiB   0B / 0B           2.75GB / 10.4MB   26
+b019c658230a   debug-ai-sandbox-runner-1                    0.13%     15.56MiB / 512MiB     0B / 0B           3.99MB / 0B       7
+b9161b077100   libral-vault-libral-vault-1                  0.01%     40.25MiB / 512MiB     1.63MB / 2.11MB   10.3GB / 4.1kB    13
+0ff4969d145b   webhook-gateway-gserver-events-tunnel        0.52%     21.9MiB / 128MiB      1.03GB / 1.32GB   33.6MB / 0B       16
+7a501eb0d6c7   webhook-gateway-worker-1                     1.14%     71.11MiB / 1GiB       1.13GB / 4.67GB   63.4MB / 0B       12
+6330329d4c71   server-core-gserver-result-tunnel            0.64%     21.68MiB / 128MiB     1.06GB / 1.35GB   25.5MB / 0B       16
+e875c3d5180f   tgserver-tgs-1                               0.02%     83.45MiB / 47.05GiB   0B / 0B           12.3GB / 321MB    11
+d6bfc4e9315b   tgserver-conversation-collector-1            101.49%   455.6MiB / 47.05GiB   0B / 0B           1.64TB / 1.17TB   1
+d08a93170d1a   server-core-gateway-tunnel                   0.72%     22.42MiB / 192MiB     0B / 0B           97.2MB / 0B       16
+fc4dfc776568   astera-v8                                    0.00%     92.89MiB / 47.05GiB   0B / 0B           11.5GB / 69.6kB   7
+bb308ab076fe   astera-v8-evaluator                          0.01%     75.82MiB / 47.05GiB   0B / 0B           11.3GB / 4.1kB    7
+0ddb973f426a   astera-app-api                               0.00%     20.73MiB / 47.05GiB   0B / 0B           1.46GB / 0B       11
+6394bc2c5c93   djpmcp-http                                  0.26%     704.5MiB / 47.05GiB   195kB / 126B      95.9MB / 0B       1
+d79ac8f6e5e8   astera-billing-billing-api-1                 7.31%     61.73MiB / 512MiB     657kB / 485kB     4.69GB / 0B       12
+9b73a04584fa   webhook-gateway-redis-1                      0.52%     8.566MiB / 47.05GiB   728MB / 177MB     3.6GB / 1.3GB     7
+57eb95759816   astera-app-api-step6                         0.00%     38.49MiB / 47.05GiB   327kB / 34.7kB    2.06GB / 0B       11
+565cddcdf193   astera-app-staging                           0.00%     11.27MiB / 47.05GiB   8.47MB / 34.1MB   366MB / 4.1kB     13
+a71e9842b1e1   astera-app-step6                             0.00%     11.2MiB / 47.05GiB    478kB / 614kB     310MB / 4.1kB     13
+3e9315fc0c11   astera-app-api-staging                       0.01%     19.89MiB / 47.05GiB   926kB / 377kB     1.39GB / 0B       11
+4b840cb10cf9   astera-nginx-personal                        0.00%     10.26MiB / 47.05GiB   0B / 0B           7.64MB / 4.1kB    13
+8521837482c4   webhook-gateway-postgres-1                   0.26%     101.3MiB / 47.05GiB   6.1GB / 1.42GB    4.44GB / 3.16GB   7
+08f133302602   astera-app                                   0.00%     11.32MiB / 47.05GiB   0B / 0B           42.3MB / 4.1kB    13
+d6a90b989fa7   tgserver-meilisearch-1                       101.95%   4.643GiB / 47.05GiB   1.74GB / 277MB    40.9GB / 20.5TB   35
+6ea982df6bf3   tgserver-redis-1                             0.50%     4.051MiB / 47.05GiB   22.1MB / 21.9MB   13.7MB / 53.2kB   6
+c54c728a3fb0   astera-app-pages-e2e-live                    139.68%   257.2MiB / 47.05GiB   0B / 0B           0B / 32.8kB       56

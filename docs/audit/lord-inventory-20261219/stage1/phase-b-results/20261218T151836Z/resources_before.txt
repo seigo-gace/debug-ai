@@ -1,0 +1,9 @@
+task=S1-5_inference_support
+2026-12-18T15:18:36Z
+               total        used        free      shared  buff/cache   available
+Mem:            47Gi        18Gi        10Gi       107Mi        19Gi        28Gi
+Swap:             0B          0B          0B
+MemAvailable:   29897496 kB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=28050694
+full avg10=0.00 avg60=0.00 avg300=0.00 total=26048148
+5.01 5.65 5.83 11/1694 2816375

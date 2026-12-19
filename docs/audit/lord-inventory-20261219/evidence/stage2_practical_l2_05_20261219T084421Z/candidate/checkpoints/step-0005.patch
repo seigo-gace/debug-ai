@@ -1,0 +1,9 @@
+diff --git a/src/index.cjs b/src/index.cjs
+index af7d05c..977758b 100644
+--- a/src/index.cjs
++++ b/src/index.cjs
+@@ -1 +1 @@
+-module.exports=(a,b)=>{a.push(...b);return a.sort((x,y)=>x-y)};
+\ No newline at end of file
++module.exports=(a,b)=>[...a,...b].sort((x,y)=>x-y);
+\ No newline at end of file

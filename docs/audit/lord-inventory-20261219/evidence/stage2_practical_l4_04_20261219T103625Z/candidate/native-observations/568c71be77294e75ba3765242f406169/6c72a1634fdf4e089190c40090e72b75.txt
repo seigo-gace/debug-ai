@@ -1,0 +1,23 @@
+total 16
+drwxr-xr-x 4 root root  140 Dec 19 10:36 .
+drwxr-xr-x 1 root root 4096 Dec 19 10:36 ..
+drwxrwxr-x 8 root root  260 Dec 19 10:36 .git
+-rw-r--r-- 1 root root   99 Dec 19 10:35 README.md
+-rw-r--r-- 1 root root   95 Dec 19 10:35 package.json
+-rw-r--r-- 1 root root  401 Dec 19 10:35 reproduce.cjs
+drwxrwxr-x 2 root root  100 Dec 19 10:35 src
+AssertionError [ERR_ASSERTION]: Got unwanted rejection.
+Actual message: "x"
+    at async /workspace/reproduce.cjs:5:11 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: Error: x
+      at /workspace/reproduce.cjs:5:82
+      at async module.exports (/workspace/src/core.cjs:1:108)
+      at async /workspace/reproduce.cjs:5:50
+      at async waitForActual (node:assert:533:5)
+      at async Function.doesNotReject (node:assert:674:33)
+      at async /workspace/reproduce.cjs:5:11,
+  expected: undefined,
+  operator: 'doesNotReject'
+}

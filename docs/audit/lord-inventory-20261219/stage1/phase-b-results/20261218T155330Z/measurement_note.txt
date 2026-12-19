@@ -1,0 +1,14 @@
+task=S1_reasoning_format_verbatim_Q_appendix16
+baseline_reuse_s1_2_default_format=/home/admin1/mimo-phase-b-20261217/bench/results/20261218T150628Z
+payload_source_identical_Q4_0_dir=/home/admin1/mimo-phase-b-20261217/bench/results/20261218T153516Z
+confounded_prior_dir_do_not_use=20261218T154746Z
+image=ghcr.io/ggml-org/llama.cpp:server-b13409@sha256:bb30a85b3f1963cb1b731c0dc989a6762a5e9cfbb19005796aa0ee9cd8e01ba1
+model_in_container=/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf
+bind=127.0.0.1:18424
+cpuset=0-7 threads=6 ctx=16384 kv=q8_0 cache_ram=2048 fa=on ub=512
+reasoning_format_flag=deepseek
+temperature=0.4 seed=1 max_tokens=1024
+prompt=verbatim_Q_only_no_Q_A_prefix_suffix
+s1_2_not_rerun=true
+disposable_9b_started=true
+disposable_container_removed=true

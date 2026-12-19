@@ -1,0 +1,7 @@
+diff --git a/src/delta.cjs b/src/delta.cjs
+index c6e74ea..fdf6c71 100644
+--- a/src/delta.cjs
++++ b/src/delta.cjs
+@@ -1 +1 @@
+-module.exports=(s,o)=>{const n=(s[o.id]??0)+o.d;if(n<0)throw Error('negative');s[o.id]=n};
++module.exports=(s,o)=>{const t={...s};const n=(t[o.id]??0)+o.d;if(n<0)throw Error('negative');t[o.id]=n;Object.assign(s,t);return s};

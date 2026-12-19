@@ -1,0 +1,4 @@
+label=after_teardown
+2026-12-18T15:39:05Z
+NO_MIMO_BENCH
+status=running cpuset=0-4

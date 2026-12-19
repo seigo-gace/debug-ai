@@ -1,0 +1,35 @@
+{
+  "case_id": "L3-03",
+  "corpus_case_id": "L3-03",
+  "practical_task_mode": "default",
+  "patch_bytes": 323,
+  "patch_sha256": "4eaebf94a18e6a7e720438304d2d61de2a6323934da98423f48f209f8944899d",
+  "candidate_status": " M src/core.cjs\n",
+  "public_pass": true,
+  "holdout_pass": false,
+  "source_only_change": true,
+  "changed_paths": [
+    "src/core.cjs"
+  ],
+  "holdout_mounted_into_model_workspace": false,
+  "public_apply_exit": 0,
+  "holdout_apply_exit": 0,
+  "public_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:a66bac856856ea5539fa2e35340bce77dda41cd3a18f084f9a29afc257b608b1\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "holdout_run": {
+    "exit": 1,
+    "stdout": "",
+    "stderr": "t/reproduce.cjs:5:8\n    at Object.<anonymous> (/tmp/stage2-l1-grade-zp5pb40v/holdout/reproduce.cjs:11:3)\n    at Module._compile (node:internal/modules/cjs/loader:1929:14)\n    at Object..js (node:internal/modules/cjs/loader:2060:10)\n    at Module.load (node:internal/modules/cjs/loader:1651:32)\n    at Module._load (node:internal/modules/cjs/loader:1443:12)\n    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)\n    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)\n    at node:internal/main/run_main_module:33:47 {\n  generatedMessage: true,\n  code: 'ERR_ASSERTION',\n  actual: [Array],\n  expected: [Array],\n  operator: 'deepStrictEqual',\n  diff: 'simple'\n}\n",
+    "assertion": true
+  },
+  "fixed_source": {
+    "src/core.cjs": "const list=require('./repo.cjs');module.exports=(a,p,s)=>list(a,p-1,s);",
+    "src/index.cjs": "module.exports=require(\"./core.cjs\");",
+    "src/repo.cjs": "module.exports=(a,o,s)=>a.slice(o,o+s);"
+  },
+  "practical_l1_pass": false
+}

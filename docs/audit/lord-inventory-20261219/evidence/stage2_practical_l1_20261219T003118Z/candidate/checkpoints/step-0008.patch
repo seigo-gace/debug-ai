@@ -1,0 +1,9 @@
+diff --git a/src/index.cjs b/src/index.cjs
+index 34415b7..c4682c4 100644
+--- a/src/index.cjs
++++ b/src/index.cjs
+@@ -1 +1 @@
+-module.exports=(v,n)=>v>n;
+\ No newline at end of file
++module.exports=(v,n)=>v>=n;
+\ No newline at end of file

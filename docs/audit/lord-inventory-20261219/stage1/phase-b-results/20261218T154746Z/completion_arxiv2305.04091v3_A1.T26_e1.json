@@ -1,0 +1,36 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Yes. Since nobody flipped the coin (meaning reversed it), it remains heads up."
+      }
+    }
+  ],
+  "created": 1797609075,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 20,
+    "prompt_tokens": 65,
+    "total_tokens": 85,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-jPbw6R27O9jldhaMerFfRHZPLVvAnWmR",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 65,
+    "prompt_ms": 2243.685,
+    "prompt_per_token_ms": 34.51823076923077,
+    "prompt_per_second": 28.97019857956888,
+    "predicted_n": 20,
+    "predicted_ms": 1520.95,
+    "predicted_per_token_ms": 80.05,
+    "predicted_per_second": 12.492192379762647
+  }
+}

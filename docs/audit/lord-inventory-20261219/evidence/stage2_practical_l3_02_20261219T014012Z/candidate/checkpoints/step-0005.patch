@@ -1,0 +1,9 @@
+diff --git a/src/core.cjs b/src/core.cjs
+index e3dd0d8..6b2719c 100644
+--- a/src/core.cjs
++++ b/src/core.cjs
+@@ -1 +1 @@
+-module.exports=store=>{const m=new Map();return(t,id)=>{if(!m.has(id))m.set(id,store(t,id));return m.get(id)}};
+\ No newline at end of file
++module.exports=store=>{const m=new Map();return(t,id)=>{if(!m.has(t))m.set(t,new Map());const n=m.get(t);if(!n.has(id))n.set(id,store(t,id));return n.get(id)}};
+\ No newline at end of file

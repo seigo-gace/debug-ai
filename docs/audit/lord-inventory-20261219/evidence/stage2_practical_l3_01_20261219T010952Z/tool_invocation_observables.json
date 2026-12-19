@@ -1,0 +1,10 @@
+{
+  "invoked_tool_names": [
+    "bash",
+    "skill_search",
+    "read",
+    "grep",
+    "edit"
+  ],
+  "source": "assistant_tool_calls_in_messages"
+}

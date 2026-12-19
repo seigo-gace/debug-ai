@@ -1,0 +1,12 @@
+{
+  "case_id": "L3-05",
+  "purpose": "preserve pre-fix public reproduction EXIT:1",
+  "fixture": "/home/admin1/projects/debug-ai/.worktrees/mimo-stage2-l3-05-20261219",
+  "head": "5e212519c024022df9d4df5766b04cff8b20073a",
+  "porcelain": 0,
+  "dotgit_is_directory": true,
+  "reproduce_exit": 1,
+  "public_contract": "Repository rows carry quantity=0 legitimately. Output maps id to quantity or null if missing.",
+  "holdout_mounted": false,
+  "oracle_mounted": false
+}

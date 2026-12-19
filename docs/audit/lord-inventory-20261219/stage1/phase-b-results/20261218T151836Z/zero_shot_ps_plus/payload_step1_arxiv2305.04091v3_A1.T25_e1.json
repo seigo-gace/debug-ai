@@ -1,0 +1,13 @@
+{
+  "messages": [
+    {
+      "role": "user",
+      "content": "Q: Take the last letters of each words in \"Lino Mariel Aditya Elisabeth\" and concatenate them. A: Let’s devise a plan and solve the problem step by step."
+    }
+  ],
+  "temperature": 0.4,
+  "seed": 1,
+  "max_tokens": 1024,
+  "stream": false,
+  "model": "bench"
+}

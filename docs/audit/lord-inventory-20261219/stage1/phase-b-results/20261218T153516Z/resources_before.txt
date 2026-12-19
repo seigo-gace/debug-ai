@@ -1,0 +1,9 @@
+task=stage1_quant_accuracy_direct_Q4_0
+2026-12-18T15:35:16Z
+               total        used        free      shared  buff/cache   available
+Mem:            47Gi        18Gi       9.8Gi       107Mi        19Gi        28Gi
+Swap:             0B          0B          0B
+MemAvailable:   29751496 kB
+some avg10=0.00 avg60=0.00 avg300=0.00 total=28050715
+full avg10=0.00 avg60=0.00 avg300=0.00 total=26048167
+5.02 8.49 8.46 5/1680 2864520

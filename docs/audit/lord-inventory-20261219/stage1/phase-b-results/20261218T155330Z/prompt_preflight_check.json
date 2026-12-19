@@ -1,0 +1,13 @@
+{
+  "verbatim_q_only": true,
+  "starts_with_Q_colon": false,
+  "has_A_suffix": false,
+  "content_length_chars": 317,
+  "payload_identical_to_Q4_0_source": true,
+  "payload_source_dir": "/home/admin1/mimo-phase-b-20261217/bench/results/20261218T153516Z",
+  "first_item_id": "arxiv2305.04091v3:A1.T17:e1",
+  "prompt_tokens_first_completion": 110,
+  "expected_prompt_tokens_s1_2_T17_e1": 110,
+  "prompt_tokens_match_s1_2": true,
+  "preflight_pass": true
+}

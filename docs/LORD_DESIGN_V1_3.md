@@ -1,5 +1,7 @@
 # Lord — 製品設計 v1.3
 
+**現行開発順序は [v1.6](./LORD_DEVELOPMENT_ORDER_V1_6.md)（2026-12-18 Master再確認）が優先する。** 本書は履歴と非競合仕様・原受入の継承用である。旧役割分担や構造の再現を現行目的にしない。
+
 関連文書：[開発計画・受入試験](./LORD_DEVELOPMENT_PLAN_V1_3.md) / [API・MCP契約](./PERSONAL_DEVELOPMENT_API.md) / [既存実装・試験マッピング](./LORD_CURSOR_MAPPING_V1_3.md)。製品の仕様は本書、作業と検証は開発計画、実行状態・認可・証拠は[Current #41](https://github.com/seigo-gace/debug-ai/issues/41)と[PR #115](https://github.com/seigo-gace/debug-ai/pull/115)を参照する。
 
 ## 1. 製品目的と範囲

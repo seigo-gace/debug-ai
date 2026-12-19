@@ -1,0 +1,7 @@
+diff --git a/src/core.cjs b/src/core.cjs
+index 7d2927f..33ab2cd 100644
+--- a/src/core.cjs
++++ b/src/core.cjs
+@@ -1 +1 @@
+-const neighbors=require('./graph.cjs');module.exports=(g,s)=>{const q=[s],out=[];while(q.length){const x=q.shift();out.push(x);for(const y of neighbors(g,x))if(!out.includes(y))q.push(y)}return out};
++const neighbors=require('./graph.cjs');module.exports=(g,s)=>{const q=[s],out=[];while(q.length){const x=q.shift();out.push(x);for(const y of neighbors(g,x))if(!out.includes(y)&&!q.includes(y))q.push(y)}return out};

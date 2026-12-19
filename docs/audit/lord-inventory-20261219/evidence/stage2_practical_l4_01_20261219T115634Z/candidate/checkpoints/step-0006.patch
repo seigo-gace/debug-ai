@@ -1,0 +1,7 @@
+diff --git a/src/core.cjs b/src/core.cjs
+index 6c5c86d..f5658c5 100644
+--- a/src/core.cjs
++++ b/src/core.cjs
+@@ -1 +1 @@
+-const apply=require('./delta.cjs');module.exports=(s,ops)=>{for(const o of ops)apply(s,o);return s};
++const apply=require('./delta.cjs');module.exports=(s,ops)=>{const copy={...s};for(const o of ops)apply(copy,o);return copy};

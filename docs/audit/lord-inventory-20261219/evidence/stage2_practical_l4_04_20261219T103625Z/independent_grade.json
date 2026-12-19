@@ -1,0 +1,35 @@
+{
+  "case_id": "L4-04",
+  "corpus_case_id": "L4-04",
+  "practical_task_mode": "default",
+  "patch_bytes": 488,
+  "patch_sha256": "18ff76c5a264200c38c3aae0411bbcdbe226ef307a95e5ffc1f02f2025c9c9bc",
+  "candidate_status": " M src/core.cjs\n",
+  "public_pass": true,
+  "holdout_pass": true,
+  "source_only_change": true,
+  "changed_paths": [
+    "src/core.cjs"
+  ],
+  "holdout_mounted_into_model_workspace": false,
+  "public_apply_exit": 0,
+  "holdout_apply_exit": 0,
+  "public_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:e3bf3bec1ea8fc27c4e9d8407c125b8b9116e9420e2435f0aaa52f4cee759cd9\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "holdout_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:f6ee19ff6d8ccb648e12c1ef4d4415b4a83da82b62633f498e3373512c7f4a51\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "fixed_source": {
+    "src/core.cjs": "const invoke=require('./invoke.cjs');module.exports=async(fn,r)=>{let last;for(let i=0;i<=r;i++){try{return await invoke(fn)}catch(e){last=e}}throw last};",
+    "src/index.cjs": "module.exports=require(\"./core.cjs\");",
+    "src/invoke.cjs": "module.exports=fn=>Promise.resolve().then(fn);"
+  },
+  "practical_l1_pass": true
+}

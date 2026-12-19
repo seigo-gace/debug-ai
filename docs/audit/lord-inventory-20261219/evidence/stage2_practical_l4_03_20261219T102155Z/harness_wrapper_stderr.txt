@@ -1,0 +1,16 @@
+[2026-12-19T10:21:55Z] harness_wrapper_start outer_timeout=none kill_after=none
+[2026-12-19T10:21:56Z] time="2026-12-19T11:21:56+01:00" level=warning msg="Found orphan containers ([lord-e01-mimo-native-20261215]) for this project. If you removed or renamed this service in your compose file, you can run this command with the --remove-orphans flag to clean it up."
+[2026-12-19T10:21:56Z]  Container ai-core-mimo-harness-mimo-harness-run-a545895a3890 Creating 
+[2026-12-19T10:21:56Z]  Container ai-core-mimo-harness-mimo-harness-run-a545895a3890 Created 
+[2026-12-19T10:21:59Z] Traceback (most recent call last):
+[2026-12-19T10:21:59Z]   File "/app/runtime/mimo_harness.py", line 3739, in <module>
+[2026-12-19T10:21:59Z]     raise SystemExit(main())
+[2026-12-19T10:21:59Z]                      ^^^^^^
+[2026-12-19T10:21:59Z]   File "/app/runtime/mimo_harness.py", line 3718, in main
+[2026-12-19T10:21:59Z]     receipt = run_task(
+[2026-12-19T10:21:59Z]               ^^^^^^^^^
+[2026-12-19T10:21:59Z]   File "/app/runtime/mimo_harness.py", line 3285, in run_task
+[2026-12-19T10:21:59Z]     "public_source_read_gate": public_source_read_gate,
+[2026-12-19T10:21:59Z]                                ^^^^^^^^^^^^^^^^^^^^^^^
+[2026-12-19T10:21:59Z] UnboundLocalError: cannot access local variable 'public_source_read_gate' where it is not associated with a value
+[2026-12-19T10:22:00Z] 

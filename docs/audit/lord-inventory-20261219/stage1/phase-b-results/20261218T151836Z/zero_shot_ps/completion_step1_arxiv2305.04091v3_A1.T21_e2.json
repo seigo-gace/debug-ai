@@ -1,0 +1,36 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Let me analyze this problem carefully.\n\n**Understanding the problem:**\n- Mary starts with 6 roses in the vase\n- She cuts some roses from her garden and adds them to the vase\n- After cutting, there are now 16 roses in the vase\n- We need to find how many roses she cut\n\n**Plan:**\nThe number of roses she cut is the difference between the final number of roses and the initial number of roses.\n\n**Solution:**\n- Initial roses in vase = 6\n- Final roses in vase = 16\n- Roses cut = Final - Initial = 16 - 6 = 10\n\n**Answer:** Mary cut 10 roses."
+      }
+    }
+  ],
+  "created": 1797607546,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 148,
+    "prompt_tokens": 77,
+    "total_tokens": 225,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-NY17tUPji6slFsbNnzHWRtC05LF1kIV0",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 77,
+    "prompt_ms": 2311.073,
+    "prompt_per_token_ms": 30.013935064935062,
+    "prompt_per_second": 33.317857116586104,
+    "predicted_n": 148,
+    "predicted_ms": 12414.563,
+    "predicted_per_token_ms": 84.45280952380952,
+    "predicted_per_second": 11.840932298623802
+  }
+}

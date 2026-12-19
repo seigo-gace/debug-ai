@@ -1,0 +1,35 @@
+{
+  "case_id": "L3-04",
+  "corpus_case_id": "L3-04",
+  "practical_task_mode": "default",
+  "patch_bytes": 306,
+  "patch_sha256": "8fdcc3507bc9801a2f67816d999e99c02a1866e1cb9b534c6fa711cb1096f55c",
+  "candidate_status": " M src/core.cjs\n",
+  "public_pass": true,
+  "holdout_pass": true,
+  "source_only_change": true,
+  "changed_paths": [
+    "src/core.cjs"
+  ],
+  "holdout_mounted_into_model_workspace": false,
+  "public_apply_exit": 0,
+  "holdout_apply_exit": 0,
+  "public_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:a70673aa5da4e4d42e86b7170aaeded666c249cd7a35be7b57b8094010309a1c\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "holdout_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:aafb3307aa419230eea065ca7ab4ad0611d724631704d939e806a6cdd60a64c6\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "fixed_source": {
+    "src/core.cjs": "const lookup=require('./repo.cjs');module.exports=(map,k)=>lookup(map,k.trim().toLowerCase());\n",
+    "src/index.cjs": "module.exports=require(\"./core.cjs\");\n",
+    "src/repo.cjs": "module.exports=(map,k)=>map[k];\n"
+  },
+  "practical_l1_pass": true
+}

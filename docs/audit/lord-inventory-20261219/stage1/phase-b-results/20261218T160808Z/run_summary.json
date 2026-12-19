@@ -1,0 +1,35 @@
+{
+  "task": "S1_cli_reasoning_budget32_effect_appendix16",
+  "results_dir": "/home/admin1/mimo-phase-b-20261217/bench/results/20261218T160808Z",
+  "baseline_dir": "/home/admin1/mimo-phase-b-20261217/bench/results/20261218T150628Z",
+  "server_cli": {
+    "reasoning_budget": 32
+  },
+  "per_request_reasoning_budget": false,
+  "baseline_pass": 16,
+  "candidate_pass": 15,
+  "fail_ids": [
+    "arxiv2305.04091v3:A1.T25:e2"
+  ],
+  "thinking_observations": {
+    "finish_reason_length": 0,
+    "content_empty": 0,
+    "reasoning_present": 11,
+    "think_leak": 0,
+    "completion_tokens_sum": 1594,
+    "reasoning_chars_sum": 1125,
+    "completion_tokens_max": 346
+  },
+  "baseline_thinking_observations": {
+    "finish_reason_length": 0,
+    "content_empty": 0,
+    "reasoning_present": 11,
+    "think_leak": 0,
+    "completion_tokens_sum": 2035,
+    "reasoning_chars_sum": 2633,
+    "completion_tokens_max": 430
+  },
+  "adoption_recommendation": "NOT_ADOPTED_accuracy_regression_vs_s1_2",
+  "stage1_complete": false,
+  "production_ai_mimo9b_untouched": true
+}

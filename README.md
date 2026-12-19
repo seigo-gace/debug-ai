@@ -8,10 +8,18 @@ Lordは、開発要求を理解し、必要な専門能力を選択して、調�
 
 ## 現行の正本
 
+現行の開発目的と開発順序は [v1.6](docs/LORD_DEVELOPMENT_ORDER_V1_6.md) である。公開資産を最大限再利用し、第1段階でMiMoの精度・速度・思考効率・資源効率を最大化し、第2段階で開発能力を装備し、第3段階でCursor等からの実用完成を証明し、第4段階で自律開発特化Lordを完成させる。旧役割分担の再現、速度測定、障害対応、基盤開発を現行目的にしない。
+
 | 文書 | 責務 |
 |---|---|
-| [製品設計 v1.3](docs/LORD_DESIGN_V1_3.md) | 正式目的・機能・AI構造・安全・完成条件 |
-| [開発計画 v1.3](docs/LORD_DEVELOPMENT_PLAN_V1_3.md) | 全17開発ID・本体16・原22試験・A〜G |
+| [開発目的・開発順序 v1.6](docs/LORD_DEVELOPMENT_ORDER_V1_6.md) | 現行の開発目的・4段階順序・完成条件 |
+| [実行役割固定 2026-12-18](docs/LORD_ROLE_LOCK_20261218.md) | Lead / Composer / Opus の実行分担固定 |
+| [第1段階実装計画](docs/LORD_STAGE1_IMPLEMENTATION_PLAN_20261218.md) | MiMo最大性能化の作業順・完成条件 |
+| [製品設計 v1.5.1](docs/LORD_DESIGN_V1_4.md) | 推論支援・安全・原受入の継承仕様。実行順序はv1.6が優先 |
+| [開発計画 v1.5.1](docs/LORD_DEVELOPMENT_PLAN_V1_4.md) | 原16ID・原22試験・A〜Gの追跡。実行順序はv1.6が優先 |
+| [推論支援 v1.5.1](docs/LORD_REASONING_SUPPORT_V1_5.md) | 継承仕様・部品索引。Stage 1/2 境界は v1.6 |
+| [製品設計 v1.3](docs/LORD_DESIGN_V1_3.md) | 履歴と非競合仕様 |
+| [開発計画 v1.3](docs/LORD_DEVELOPMENT_PLAN_V1_3.md) | 履歴と原受入詳細 |
 | [統合完成マッピング](docs/LORD_COMPLETION_MAPPING_V1_3.md) | 全機能・制御・Skill・Tool・Source・依存・試験・残作業の対応 |
 | [Current #41](https://github.com/seigo-gace/debug-ai/issues/41) | 唯一の最新実装状態・実行原本・正式受入・現行命令 |
 | [PR #115](https://github.com/seigo-gace/debug-ai/pull/115) | 現行開発ブランチ・Source・CI |
@@ -20,7 +28,9 @@ Lordは、開発要求を理解し、必要な専門能力を選択して、調�
 
 Notion正本：[統合設計 v1.3](https://app.notion.com/p/42fcdcf128e4812eb168e2027b2a90f2) / [並列開発計画 v1.3](https://app.notion.com/p/42fcdcf128e4818c9e92d5e0f2273584)。
 
-## 4主要責務・7専門能力
+## 4主要責務・7専門能力（継承する原受入契約）
+
+> 下表は**継承する原受入・能力契約**の索引であり、**現行の実行順序（v1.6 の4段階）ではない**。
 
 | 主要責務 | 専門能力 | 成果 |
 |---|---|---|
@@ -35,6 +45,8 @@ Notion正本：[統合設計 v1.3](https://app.notion.com/p/42fcdcf128e4812eb168
 調査・設計・計画・診断・レビューのみの依頼は、それぞれの成果を返します。不要な変更や全専門役の固定通過は行いません。変更候補と適用済み成果は別です。
 
 ## アーキテクチャ
+
+> **注記**：下図は継承した構造・第4段階（自律 Loop）の目標像である。**現行の実行順序は [v1.6](docs/LORD_DEVELOPMENT_ORDER_V1_6.md) の4段階**であり、本図が現在の作業順を表すものではない。
 
 ```text
 API / CLI / MCP / GPT・GitHub Host
@@ -59,16 +71,15 @@ API / CLI / MCP / GPT・GitHub Host
 
 AIには意味理解・設計・生成・診断・反証・評価を担当させ、原文・識別子・hash・実観測・型・権限・決定的検証は既存プログラムで扱います。難問相談は必要時のみ行い、裁定後は通常のWork Graphに復帰します。全体と個別のWork、Agent Loop、物理推論資源、外部開発実行基盤は別責務です。
 
-## 物理モデル（正式設計上の構成）
+## 物理モデル（参照）
 
-| ID | モデル | 優先責務 |
-|---|---|---|
-| deepseek4b | DeepSeek-V4-Pro-Qwen3.5-4B | 指示役・因果探索・診断 |
-| qwen38 | Qwen3.8-4B-Distill | 外部調査・独立レビュー |
-| mimo9b | MiMo-V2.6-Distill-Qwen-9B | 内部調査・コード生成 |
-| dasd4b | DASD-4B | 高難度指示役判断（必要時） |
+| 方針 | 内容 |
+|---|---|
+| 開発中核 | **MiMo 9B** が開発の中心 |
+| 補助 | qwen38 / deepseek4b / dasd4b 等の 4B は必要に応じて補助 |
+| 独立レビュー | **MiMo 以外**のモデル |
 
-3常駐＋DASD必要時。親CPU6コア、MemoryHigh 34GiB、MemoryMax 36GiB、各モデル1slot、4B最大2並列、9B排他。実モデルidentity・weight・Runtimeの一致は実機readbackで確認します。新規学習・蒸留・有料教師・追加モデルは本体対象外です。既存Jev/fern・cache・Thinking・生成高速化は互換性と独立品質を維持した実測で採用します。
+旧設計の固定役割表（DeepSeek=設計、Qwen=調査など）の再現は現行目的ではない。AI 使用 CPU は **0-7**。親 quota の実値はホストで read-only 確認し、**承認なしに変更しない**。実モデル identity・weight・Runtime は実機 readback で確認する。
 
 ## 利用入口
 
@@ -81,7 +92,7 @@ AIには意味理解・設計・生成・診断・反証・評価を担当させ
 | MCP | `bin/debugai-mcp.mjs`、`debugai_develop` と既存13 Tool |
 | IDE | Cursor / VS Codeの認可済みRemote-SSH・stdio接続 |
 | GPT/GitHub | 既存server-core Host Request・private Artifact・同一ID回収 |
-| 専用アプリ | F1として本体完成後に共通APIへ接続 |
+| 専用アプリ | F1 専用アプリは**廃止済み**（再作成・「本体完成後接続」は現行方針ではない） |
 
 startはUUID、対象Repo、原要求、任意roleを受け付け、同じ入力でlookupします。PLANNING、PLAN_ONLY、PLANNING_FAILED_OR_UNCERTAIN、候補観測、正式完成を混同しません。未知応答を別UUIDで再送しません。既存適用承認、Repo/scope・revision制約、非公開接続を保持します。PERSONAL_DEVELOPMENTの有効化・Runtime反映・実入口は既存認可と実機証拠が必要です。具体的なAPI/MCP設定は[既存契約](docs/PERSONAL_DEVELOPMENT_API.md)を参照してください。
 
@@ -89,7 +100,7 @@ startはUUID、対象Repo、原要求、任意roleを受け付け、同じ入力
 
 既存Node環境と依存を使用します（package.jsonのNode 24.20.0）。Source/CI検証は既存 `npm run verify` / `npm run verify:core` を使用し、実モデル、実候補、独立holdout、実Runtime、実入口の検証を別に扱います。承認前に本番や保護設定を変更しません。
 
-正式完成は4/4主要責務、7/7専門能力、本体16/16、原22/22、A〜G本体、難問相談、既存高速化、全利用入口、正式採用・Runtime反映・readback・安全復帰が成立した時点です。F1だけ後続です。E09の原3/4モデル同時条件と固定排他制約の競合は正式計画の未決として保持します。
+正式完成は **[v1.6](docs/LORD_DEVELOPMENT_ORDER_V1_6.md) の4段階**の各実用完成に加え、継承する原受入（原16ID・原22試験・A〜G 等）を満たした時点で判定する。旧「4/4 主要責務・7/7 専門能力を直列の開発順序とする」表現は現行の開発順序ではない。E09 の原3/4 同時条件は未決として保持する。
 
 最新状態は常に[Current #41](https://github.com/seigo-gace/debug-ai/issues/41)に従います。統合マッピングの製品Source基準 d48b7fed はCI5/5ですが、取得時の正式受入記録はE02限定1/22です。最新実装・Runtime・実モデル成果は別証拠で判定し、この文書の変更を製品機能の完成とみなしません。
 

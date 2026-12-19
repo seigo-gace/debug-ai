@@ -1,0 +1,462 @@
+diff --git a/README.md b/README.md
+index 98fe8dc9..a0b64c50 100644
+--- a/README.md
++++ b/README.md
+@@ -8,10 +8,18 @@ Lordは、開発要求を理解し、必要な専門能力を選択して、調
+ 
+ ## 現行の正本
+ 
++現行の開発目的と開発順序は [v1.6](docs/LORD_DEVELOPMENT_ORDER_V1_6.md) である。公開資産を最大限再利用し、第1段階でMiMoの精度・速度・思考効率・資源効率を最大化し、第2段階で開発能力を装備し、第3段階でCursor等からの実用完成を証明し、第4段階で自律開発特化Lordを完成させる。旧役割分担の再現、速度測定、障害対応、基盤開発を現行目的にしない。
++
+ | 文書 | 責務 |
+ |---|---|
+-| [製品設計 v1.3](docs/LORD_DESIGN_V1_3.md) | 正式目的・機能・AI構造・安全・完成条件 |
+-| [開発計画 v1.3](docs/LORD_DEVELOPMENT_PLAN_V1_3.md) | 全17開発ID・本体16・原22試験・A〜G |
++| [開発目的・開発順序 v1.6](docs/LORD_DEVELOPMENT_ORDER_V1_6.md) | 現行の開発目的・4段階順序・完成条件 |
++| [実行役割固定 2026-12-18](docs/LORD_ROLE_LOCK_20261218.md) | Lead / Composer / Opus の実行分担固定 |
++| [第1段階実装計画](docs/LORD_STAGE1_IMPLEMENTATION_PLAN_20261218.md) | MiMo最大性能化の作業順・完成条件 |
++| [製品設計 v1.5.1](docs/LORD_DESIGN_V1_4.md) | 推論支援・安全・原受入の継承仕様。実行順序はv1.6が優先 |
++| [開発計画 v1.5.1](docs/LORD_DEVELOPMENT_PLAN_V1_4.md) | 原16ID・原22試験・A〜Gの追跡。実行順序はv1.6が優先 |
++| [推論支援 v1.5.1](docs/LORD_REASONING_SUPPORT_V1_5.md) | 継承仕様・部品索引。Stage 1/2 境界は v1.6 |
++| [製品設計 v1.3](docs/LORD_DESIGN_V1_3.md) | 履歴と非競合仕様 |
++| [開発計画 v1.3](docs/LORD_DEVELOPMENT_PLAN_V1_3.md) | 履歴と原受入詳細 |
+ | [統合完成マッピング](docs/LORD_COMPLETION_MAPPING_V1_3.md) | 全機能・制御・Skill・Tool・Source・依存・試験・残作業の対応 |
+ | [Current #41](https://github.com/seigo-gace/debug-ai/issues/41) | 唯一の最新実装状態・実行原本・正式受入・現行命令 |
+ | [PR #115](https://github.com/seigo-gace/debug-ai/pull/115) | 現行開発ブランチ・Source・CI |
+@@ -20,7 +28,9 @@ Lordは、開発要求を理解し、必要な専門能力を選択して、調
+ 
+ Notion正本：[統合設計 v1.3](https://app.notion.com/p/42fcdcf128e4812eb168e2027b2a90f2) / [並列開発計画 v1.3](https://app.notion.com/p/42fcdcf128e4818c9e92d5e0f2273584)。
+ 
+-## 4主要責務・7専門能力
++## 4主要責務・7専門能力（継承する原受入契約）
++
++> 下表は**継承する原受入・能力契約**の索引であり、**現行の実行順序（v1.6 の4段階）ではない**。
+ 
+ | 主要責務 | 専門能力 | 成果 |
+ |---|---|---|
+@@ -36,6 +46,8 @@ Notion正本：[統合設計 v1.3](https://app.notion.com/p/42fcdcf128e4812eb168
+ 
+ ## アーキテクチャ
+ 
++> **注記**：下図は継承した構造・第4段階（自律 Loop）の目標像である。**現行の実行順序は [v1.6](docs/LORD_DEVELOPMENT_ORDER_V1_6.md) の4段階**であり、本図が現在の作業順を表すものではない。
++
+ ```text
+ API / CLI / MCP / GPT・GitHub Host
+              |
+@@ -59,16 +71,15 @@ API / CLI / MCP / GPT・GitHub Host
+ 
+ AIには意味理解・設計・生成・診断・反証・評価を担当させ、原文・識別子・hash・実観測・型・権限・決定的検証は既存プログラムで扱います。難問相談は必要時のみ行い、裁定後は通常のWork Graphに復帰します。全体と個別のWork、Agent Loop、物理推論資源、外部開発実行基盤は別責務です。
+ 
+-## 物理モデル（正式設計上の構成）
++## 物理モデル（参照）
+ 
+-| ID | モデル | 優先責務 |
+-|---|---|---|
+-| deepseek4b | DeepSeek-V4-Pro-Qwen3.5-4B | 指示役・因果探索・診断 |
+-| qwen38 | Qwen3.8-4B-Distill | 外部調査・独立レビュー |
+-| mimo9b | MiMo-V2.6-Distill-Qwen-9B | 内部調査・コード生成 |
+-| dasd4b | DASD-4B | 高難度指示役判断（必要時） |
++| 方針 | 内容 |
++|---|---|
++| 開発中核 | **MiMo 9B** が開発の中心 |
++| 補助 | qwen38 / deepseek4b / dasd4b 等の 4B は必要に応じて補助 |
++| 独立レビュー | **MiMo 以外**のモデル |
+ 
+-3常駐＋DASD必要時。親CPU6コア、MemoryHigh 34GiB、MemoryMax 36GiB、各モデル1slot、4B最大2並列、9B排他。実モデルidentity・weight・Runtimeの一致は実機readbackで確認します。新規学習・蒸留・有料教師・追加モデルは本体対象外です。既存Jev/fern・cache・Thinking・生成高速化は互換性と独立品質を維持した実測で採用します。
++旧設計の固定役割表（DeepSeek=設計、Qwen=調査など）の再現は現行目的ではない。AI 使用 CPU は **0-7**。親 quota の実値はホストで read-only 確認し、**承認なしに変更しない**。実モデル identity・weight・Runtime は実機 readback で確認する。
+ 
+ ## 利用入口
+ 
+@@ -81,7 +92,7 @@ AIには意味理解・設計・生成・診断・反証・評価を担当させ
+ | MCP | `bin/debugai-mcp.mjs`、`debugai_develop` と既存13 Tool |
+ | IDE | Cursor / VS Codeの認可済みRemote-SSH・stdio接続 |
+ | GPT/GitHub | 既存server-core Host Request・private Artifact・同一ID回収 |
+-| 専用アプリ | F1として本体完成後に共通APIへ接続 |
++| 専用アプリ | F1 専用アプリは**廃止済み**（再作成・「本体完成後接続」は現行方針ではない） |
+ 
+ startはUUID、対象Repo、原要求、任意roleを受け付け、同じ入力でlookupします。PLANNING、PLAN_ONLY、PLANNING_FAILED_OR_UNCERTAIN、候補観測、正式完成を混同しません。未知応答を別UUIDで再送しません。既存適用承認、Repo/scope・revision制約、非公開接続を保持します。PERSONAL_DEVELOPMENTの有効化・Runtime反映・実入口は既存認可と実機証拠が必要です。具体的なAPI/MCP設定は[既存契約](docs/PERSONAL_DEVELOPMENT_API.md)を参照してください。
+ 
+@@ -89,7 +100,7 @@ startはUUID、対象Repo、原要求、任意roleを受け付け、同じ入力
+ 
+ 既存Node環境と依存を使用します（package.jsonのNode 24.20.0）。Source/CI検証は既存 `npm run verify` / `npm run verify:core` を使用し、実モデル、実候補、独立holdout、実Runtime、実入口の検証を別に扱います。承認前に本番や保護設定を変更しません。
+ 
+-正式完成は4/4主要責務、7/7専門能力、本体16/16、原22/22、A〜G本体、難問相談、既存高速化、全利用入口、正式採用・Runtime反映・readback・安全復帰が成立した時点です。F1だけ後続です。E09の原3/4モデル同時条件と固定排他制約の競合は正式計画の未決として保持します。
++正式完成は **[v1.6](docs/LORD_DEVELOPMENT_ORDER_V1_6.md) の4段階**の各実用完成に加え、継承する原受入（原16ID・原22試験・A〜G 等）を満たした時点で判定する。旧「4/4 主要責務・7/7 専門能力を直列の開発順序とする」表現は現行の開発順序ではない。E09 の原3/4 同時条件は未決として保持する。
+ 
+ 最新状態は常に[Current #41](https://github.com/seigo-gace/debug-ai/issues/41)に従います。統合マッピングの製品Source基準 d48b7fed はCI5/5ですが、取得時の正式受入記録はE02限定1/22です。最新実装・Runtime・実モデル成果は別証拠で判定し、この文書の変更を製品機能の完成とみなしません。
+ 
+diff --git a/docs/LORD_COMPLETION_MAPPING_V1_3.md b/docs/LORD_COMPLETION_MAPPING_V1_3.md
+index 5302c267..f7194470 100644
+--- a/docs/LORD_COMPLETION_MAPPING_V1_3.md
++++ b/docs/LORD_COMPLETION_MAPPING_V1_3.md
+@@ -1,7 +1,9 @@
+ # Lord — 統合完成マッピング v1.3 / LORD-ALL-MAPPING-20261212
+ 
++**現行開発順序は [v1.6](./LORD_DEVELOPMENT_ORDER_V1_6.md)（2026-12-18 Master再確認）が優先する。** 本書は完成索引であり、旧役割分担の再現や速度測定を現行目的にしない。
++
+ ## 0. 正本と適用範囲
+-製品Source基準 [d48b7fed1d0ed5192506cbaa8624c00c8ef7176b](https://github.com/seigo-gace/debug-ai/tree/d48b7fed1d0ed5192506cbaa8624c00c8ef7176b)。481 blob、tree truncated=false、f5032f1から4 commits/11 paths、CI5/5（48943057080,48943057101,48943057167,48943057153,48943057137）。[Current #41](https://github.com/seigo-gace/debug-ai/issues/41) は取得時f5032f1を指すためSourceと実行状態を混同しない。正式受入カウントは E02 限定のまま（0/4、0/7、0/16、1/22、0/7）。**2026-12-18 実行状態（Contabo / isolated harness）**は [#7827926935](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7827926935)（原22 R6/E07/E08/E14・KB・orchestrator 終端）、**E08 再設計 (1)(2) 確定**は [#7828016025](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7828016025)（実装前）。本 mapping 更新時の作業 tree HEAD は `d12ab52c08f428fa7c547acb5e76d3a7a626ec13`（製品基準 SHA とは別）。新規正式受入・正式 Runtime は未確認。製品仕様 [設計v1.3](LORD_DESIGN_V1_3.md)、受入 [計画v1.3](LORD_DEVELOPMENT_PLAN_V1_3.md)、現行実行命令 [#7645728612](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7645728612)。旧 [Cursor mapping](LORD_CURSOR_MAPPING_V1_3.md) は既存接点と履歴。旧命令は現行指示ではない。以下は完成のための索引で新規機能ID、管理台帳、工程、試験ではない。
++製品Source基準 [d48b7fed1d0ed5192506cbaa8624c00c8ef7176b](https://github.com/seigo-gace/debug-ai/tree/d48b7fed1d0ed5192506cbaa8624c00c8ef7176b)。481 blob、tree truncated=false、f5032f1から4 commits/11 paths、CI5/5（48943057080,48943057101,48943057167,48943057153,48943057137）。[Current #41](https://github.com/seigo-gace/debug-ai/issues/41) は取得時f5032f1を指すためSourceと実行状態を混同しない。正式受入カウントは E02 限定のまま（0/4、0/7、0/16、1/22、0/7）。**2026-12-18 実行状態（Contabo / isolated harness）**は [#7827926935](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7827926935)（原22 R6/E07/E08/E14・KB・orchestrator 終端）、**E08 再設計 (1)(2) 確定**は [#7828016025](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7828016025)（実装前）。本 mapping 更新時の作業 tree HEAD は `d12ab52c08f428fa7c547acb5e76d3a7a626ec13`（製品基準 SHA とは別）。新規正式受入・正式 Runtime は未確認。製品仕様 [設計v1.3](LORD_DESIGN_V1_3.md)、受入 [計画v1.3](LORD_DEVELOPMENT_PLAN_V1_3.md)。**現行の開発順序・命令は [v1.6](./LORD_DEVELOPMENT_ORDER_V1_6.md)。** [#7645728612](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7645728612) は**履歴命令**（現行ではない）。**E08 再設計・recovery は第1段階（MiMo 最大性能化）の作業ではない。**旧 [Cursor mapping](LORD_CURSOR_MAPPING_V1_3.md) は既存接点と履歴。以下は完成のための索引で新規機能ID、管理台帳、工程、試験ではない。
+ 
+ | 分離対象 | 責務・境界 |
+ |---|---|
+@@ -1109,6 +1111,8 @@ The protected real Run was not interrupted, restarted or replayed. Next gate: fi
+ 
+ ## 10. v1.5.1 の14能力と Phase A 正式合格（2026-12-17）
+ 
++**Phase A 5/14 正式合格は第1段階完了証拠ではない**（[v1.6](./LORD_DEVELOPMENT_ORDER_V1_6.md)）。**混合エビデンス**：原本 `PHASE_A_36_DONE`（36 run・Q4_K_M・last-item/slug/percentage）は既存基礎測定で**再測定禁止**。**要求理解・推論効率**は第1段階でも再利用する証拠；**Debug・コード生成・テスト**は第2段階；**残り9能力**（内部調査・技術判断・設計理解・実装計画・品質改善・性能改善・自己検証・知識活用・継続判断）は**第2段階以降**の対象であり、第1段階完了のチェックリスト項目ではない（Phase A 正式合格外）。第1段階は未完了。残ギャップ正本：**`/home/admin1/mimo-phase-b-20261217/bench/stage1_remaining_gap_inventory.json`**（§10.2.5）。**`thinking_tokens` usage に ABSENT**（usage/timings は **PRESENT**；件数推定禁止）・**反証/与件済み自己修正 NOT_EVIDENCED**（closed set なし）・**複数条件の整合 PARTIAL 上限**（T26 は **no-flip 両件**）・**公開接続 UNMEASURED**（template / sampling / cache 等）；**`--reasoning-format deepseek`** は dir **`154746Z`** で **confounded**（§10.2.6）。clean verbatim Q 比較 **`155330Z` 16/16** は記録済み・**NOT ADOPTED**。CLI **`--reasoning-budget 32`** は **15/16 NOT ADOPTED**。**checkpoint/compaction/continuation** は **`013700Z` 比較済み**（§10.2.7）だが実用接続は未完成。履歴 speed **`042253Z` PSI/swap/RSS UNKNOWN**（**速度再測定禁止**）。**S1-2/S1-5/Q4_0 採点済み**；**Q4_K_M 採用維持**；S1-5 CoT/PS/PS+ **全 NOT ADOPTED**。
++
+ Master は引継ぎコメント 7739743733 の14項を v1.5.1 正本と確定した。名前付きリストは次のとおり。
+ 
+ 要求理解、内部調査、技術判断、設計理解、実装計画、コード生成、Debug、テスト、品質改善、性能改善、自己検証、知識活用、推論効率、継続判断。
+@@ -1126,3 +1130,326 @@ Phase A の小型ゲートが測定したのは5能力である。要求理解
+ | E14 | A1,C3,E1,F2 / API+MCP 契約 / M02 | 契約 **7/7**、stdio MCP **1/1**。実務全体合格は **留保** | 未受入 |
+ 
+ 原22全体の合格カウントは **1/22（E02）のまま**。上表は Phase B の **優先 isolated 5** の実行索引であり、新規正式受入ではない。
++
++## 10.2 Stage 1 current mapping（2026-12-19 03:20 JST Lead 更新）
++
++**段階状態**：Master 03:00 の最小証明により、第1段階は**区切り**。完成条件は「3系列が実 live で1件ずつ動いたこと」。精度・速度・思考効率・資源効率の本格測定は第2段階へ回す。4点最大化の旧完了条件は本区切りでは使わない。第3〜第4段階は未着手。**E08 / R6 / R7 / 原22 isolated subset は第1段階の目的ではない**（§10.1・§7 の Lord 製品受入・復帰証拠。MiMo 最大性能化の4点完了条件に含めない）。
++
++第1段階の目的は [v1.6](./LORD_DEVELOPMENT_ORDER_V1_6.md) のとおり **MiMo の精度・速度・思考効率・資源効率**の4点最大化（速度のみでは完了しない）。以下は **目的 → 証拠 → 残ギャップ** の Master 確認用索引。採点は決定論 oracle / 既存 public ツールに限定し、MiMo 自己採点は使わない。
++
++| 第1段階目的 | 再利用証拠（再測定禁止 unless 候補設定変更） | 残ギャップ |
++| --- | --- | --- |
++| **精度（MiMo Q4_K_M）** | Phase A 36 — §10 混合エビデンスのとおり再測定禁止。Appendix **16 items**（gold lock baseline `20261218T150628Z`）。**S1-2 direct** **16/16**・**S1-5**（CoT/PS/PS+）・**Q4_0 appendix direct** **14/16**（`bench/results/20261218T153516Z/`）— いずれも **VERIFIED**・**再測定禁止**（§10.2.2–10.2.4）。**採用**：**Q4_K_M 維持**（Q4_0 は **16→14** 精度低下；速度のみは採用根拠にしない）。prereg **`stage1_s1_2_s1_5_preregistration.json`** | **複数条件の整合**：**PARTIAL 上限**。**反証**・**与件済み自己修正**：**NOT_EVIDENCED**。推論支援 **全 NOT ADOPTED**。**Q5_K_M ABSENT**。**IQ4_XS** は present だが本 Stage 1 では未使用 |
++| **速度** | Phase B `bench/results/` の **success**  dir（実装計画索引）：`20261218T042253Z`、`20261218T060459Z`、`20261218T101403Z`、`20261218T104356Z`、`20261218T105835Z`、`20261218T111126Z`（親 quota・共存 cpuset・quant/image は各 dir 記録が正本） | 条件付き観測の恒久最適主張はしない。S1-5 **elapsed は新規速度証拠にしない**。候補設定変更時のみ再測定可 |
++| **思考効率** | Gap 索引＋**`154746Z`** confounded（§10.2.6）。clean **`155330Z`** 16/16 **NOT ADOPTED**。CLI budget 32 **15/16 NOT ADOPTED**。budget 32 の不採用は動的思考予算全体の不採用根拠にしない。local compaction **`011800Z`** 7715→763 保全。**`013700Z`** 無圧縮継続 **6/6**。修正後 native 再確認 **`165737Z`**：意味保持 PASS、独立 gold **6/6**、制約 PASS。ただし tokens 3128→3223、要約 2048 切断、総時間は compact 費用込み。**thinking_tokens ABSENT**。A skip-when-fits は無圧縮 6/6 と同一メッセージ。B planner は locked 16 で low1/medium9/high6、予算 128/320/512。C 監査修正後、保存 S1-2 正解 16 件は未フラグ | 実用 Checkpoint/Compaction/Continuation は未完成。無圧縮 6/6 が現行の正答基準。B disposable 接続は **CONNECTED_NOT_MEASURED**。mixed-set 既定は 16 問を CLI 512 に潰す。argv は Stage 1 固定条件未充足。C は T17e1/T18e2/T22e1 制約未抽出。反証・自己修正は **NOT_EVIDENCED** |
++| **資源効率** | 使い捨て run：**`150628Z`**・**`151836Z`**・**`153516Z`** で RAM/PSI/swap/RSS（＋docker inspect 等）**記録済み**（§10.2.5）。Phase B speed success dir と `ledger.tsv` の threads/cpuset/Context/KV 索引 | **`151836Z`** に **`resources_after_teardown.txt` なし**（`after_completions` のみ）。履歴 **`20261218T042253Z`** の当時 PSI/swap/RSS **UNKNOWN** — **速度 suite 再測定禁止** |
++
++### 10.2.1 名称付き第1段階軸（精度まわり）
++
++| 軸 | 採点根拠 | 状態（Lead 再読確認） |
++| --- | --- | --- |
++| 複数条件の整合 | gold lock 16 件＋S1-2/Q4_0 採点；`stage1_remaining_gap_inventory.json` | **PARTIAL 上限**（S1-2 **16/16** でも）。**T26 e1/e2 は no-flip 両件**（flip 追跡は未 exercize） |
++| 反証 | 本 appendix closed set に反証プロトコル項目なし | **NOT_EVIDENCED** |
++| 与件済み自己修正 | 単回推論のみ；修正-on-error 与件なし | **NOT_EVIDENCED** |
++| 回答切断（success-side cutoff） | S1-2 dir **`bench/results/20261218T150628Z/`** の 16 応答 | **当 Run では切断系失敗なし**（`finish_reason` 全 **stop**；length cutoff **0**；empty content **0**；`</think>` leak **0**）。`reasoning_content` **11/16**（欠落：T17 e2・T18 e1・T20 e2・T22 e1・T26 e2）— thinking token 効率軸は S1-3/S1-5 側の残ギャップと併記 |
++
++### 10.2.2 S1-2 計測状態
++
++| 項目 | 値 |
++| --- | --- |
++| Gold lock | `/home/admin1/mimo-phase-b-20261217/bench/stage1_published_appendix_gold_lock.json`（16 items；`measurement_performed=true`；`s1_2_direct_baseline_results_dir`=`…/20261218T150628Z`） |
++| Preregistration | `/home/admin1/mimo-phase-b-20261217/bench/stage1_s1_2_s1_5_preregistration.json`（S1-2/S1-5 手法・抽出・正規化ロック） |
++| Phase A / Phase B / S1-2 / S1-5 / Q4_0 dir 再測定 | **禁止**（**`150628Z`**・**`151836Z`**・**`153516Z`** 確定証拠）。**`20261218T154746Z`**（confounded deepseek 試行）も **当 dir 再測定禁止** — clean 比較は**別 run 設計** |
++| S1-2 結果 dir | `/home/admin1/mimo-phase-b-20261217/bench/results/20261218T150628Z/` |
++| S1-2 検証（Lead 再読） | 独立 gold **16/16**；`finish_reason` 全 **stop**；length cutoff **0**；empty content **0**；`</think>` leak **0**；`reasoning_content` **11/16**（欠落 5 件は上表） |
++| 実行条件 | prereg に加え **`-fa` on `-ub 512`**；使い捨て容器 **撤去済み**；**本番未変更**；**request payload ファイルは当 dir に未保存** |
++| プロンプト形式（証拠） | **verbatim Q 送信** — Q4_0 `153516Z` と **prompt_tokens 16/16 一致**（`154746Z` の `Q:\\nA:` は **+5/+4** で非一致） |
++| S1-2 全体 | **VERIFIED_COMPLETE**（direct Q・16 件；再測定禁止） |
++| 推論支援接続準備 | `/home/admin1/mimo-phase-b-20261217/bench/stage1_inference_support_connection_prep.json`（公開技法×既存実装×使い捨て b13409 可否；S1-5 テンプレは `bench/s1_5_payload_templates/`） |
++| 独立レビュー（本時点以降） | Master：**Opus quota 枯渇**のため追加 Opus レビューなし。外部統合レビュー以降の独立確認は **Lead による原本再読**に限定 |
++
++### 10.2.3 S1-5 計測状態（Lead 再読検証済み）
++
++| 項目 | 値 |
++| --- | --- |
++| S1-5 全体 | **VERIFIED_COMPLETE**（計測として完了；**当 dir 再測定禁止**） |
++| 結果 dir | `/home/admin1/mimo-phase-b-20261217/bench/results/20261218T151836Z/` |
++| 画像 | `ghcr.io/ggml-org/llama.cpp:server-b13409` digest **`sha256:bb30a85b…`** |
++| モデル・実行 | **Q4_K_M**；cpuset **0-7**；**t6**；ctx **16384**；KV **q8_0**；**`-fa` on**；**`-ub 512`**；bind **`127.0.0.1:18421`** |
++| サンプリング（保存 step1 payload） | **temperature 0.4** / **seed 1** / **max_tokens 1024**（全保存 step1 で一致） |
++| プロンプト | **`Q: {verbatim_q}. A: {trigger}`**；**payload ファイル保存済み** |
++| Direct | S1-2 **`20261218T150628Z`** **16/16** を **再利用**（再実行なし） |
++| 容器・本番 | 使い捨て容器 **撤去済み**；本番 **`ai-mimo9b` 未変更**（cpuset **0-4** のまま） |
++| 独立 gold（Lead） | **zero_shot_cot** **16/16** — vs direct **効果未確認** — **NOT ADOPTED** |
++| | **zero_shot_ps** **15/16** — FAIL **`arxiv2305.04091v3:A1.T18:e1`** 抽出 **180**（gold **540**）— **accuracy_regression** — **NOT ADOPTED** |
++| | **zero_shot_ps_plus** **15/16** — FAIL **`arxiv2305.04091v3:A1.T25:e2`** 最終 **yok**（gold **yoka**）— **accuracy_regression** — **NOT ADOPTED** |
++| 応答品質（3 手法共通） | `finish_reason` **length 0**；empty content **0**；`</think>` leak **0** |
++| `reasoning_content`（step1） | CoT **7/16**；PS **2/16**；PS+ **0/16**（S1-2 direct **11/16**） |
++| `thinking_tokens` | usage に **依然 absent** |
++| PS+ step2 | **number/percentage 10 件のみ**実行；T20 トリガーは論文 typo **「make and device a complete plan」** を維持 |
++| 速度 | **elapsed は新規 Stage 1 速度証拠にしない** |
++
++### 10.2.4 Q4_0 appendix direct 精度（Lead 再読検証済み）
++
++| 項目 | 値 |
++| --- | --- |
++| 全体 | **VERIFIED_COMPLETE**（appendix 16 件・verbatim Q only direct；**当 dir 再測定禁止**） |
++| 結果 dir | `/home/admin1/mimo-phase-b-20261217/bench/results/20261218T153516Z/` |
++| 画像 | **b13409** digest **`sha256:bb30a85b…`** |
++| モデル | **`/models/quants/MiMo-V2.6-Distill-Qwen-9B-Q4_0.gguf`** |
++| 実行 | cpuset **0-7**；**t6**；ctx **16384**；KV **q8_0**；**`-fa` on**；**`-ub 512`**；bind **`127.0.0.1:18422`** |
++| サンプリング（保存 payload 16 件） | **temperature 0.4** / **seed 1** / **max_tokens 1024** / **verbatim Q only**；**payload 保存済み** |
++| Baseline | S1-2 **Q4_K_M** **`20261218T150628Z`** **16/16** **再利用**（再実行なし） |
++| 容器・本番 | 使い捨て容器 **撤去済み**；**`ai-mimo9b` 未変更**（cpuset **0-4**） |
++| Lead 独立 gold | **14/16** — FAIL **`A1.T25:e1`** content **`L M A E`**（first letters；gold **olah**）— FAIL **`A1.T25:e2`** content `J + S + M + W = JSMW`（first letters；gold **yoka**）— 他 **14 PASS** |
++| 応答品質 | `finish_reason` **length 0**；empty **0**；`</think>` leak **0** |
++| `reasoning_content` | **9/16**（S1-2 Q4_K_M direct **11/16**） |
++| `thinking_tokens` | usage に **依然 absent** |
++| 他量子化 | **Q5_K_M ABSENT**（未測定・未ダウンロード）。**IQ4_XS present** だが **未使用** |
++| 採用判定 | **Q4_K_M 維持**（Q4_0 accuracy **16→14**）。**速度のみは採用理由にしない** |
++
++### 10.2.5 Stage 1 残ギャップ索引（Lead 検証）
++
++正本：**`/home/admin1/mimo-phase-b-20261217/bench/stage1_remaining_gap_inventory.json`**（`utc_written=20261218T154500Z`）。**`stage1_complete=false`**。
++
++| 領域 | 状態（FACT） |
++| --- | --- |
++| `thinking_tokens` | S1-2/S1-5/Q4_0 の **usage に ABSENT**；usage・timings は **PRESENT**。**件数推定禁止** |
++| `reasoning_content` | S1-2 **11/16**；Q4_0 **9/16**；S1-5 step1 CoT **7/16**・PS **2/16**・PS+ **0/16**（全体 **9/58** は per-method 比率と**非比較**） |
++| 切断系 | 上記 run 群で length/empty/`</think>` leak **0** |
++| 反証 | **NOT_EVIDENCED** — 閉じた given-input＋独立 gold **なし**（与件 invent 禁止） |
++| 与件済み自己修正 | **NOT_EVIDENCED** — revise-on-error 与件 **なし** |
++| 複数条件の整合 | **PARTIAL 上限**；**T26 e1/e2 とも no-flip**（flip 追跡軸は未 exercize） |
++| 資源 | S1-2/S1-5/Q4_0 run で RAM/PSI/swap/RSS **取得済み**；S1-5 **teardown 後ファイルなし**；**`042253Z` speed** の PSI/swap/RSS **UNKNOWN**（**再測定禁止**） |
++| 動的予算 | per-request `reasoning_budget` は HTTP 200 でも **未適用**。CLI **`--reasoning-budget 32`** は適用確認済みだが **15/16 NOT ADOPTED** |
++| 未測定接続 | chat template / sampling / cache sweep の一部 **UNMEASURED**。**reasoning-format**：**`154746Z`** confounded **NOT ADOPTED**。clean **`155330Z`** 16/16 **NOT ADOPTED** |
++| 長思考支援 | **checkpoint / compaction / continuation** — **`013700Z` 比較済み**、修正後 native **`165737Z`** は 6/6 だが効率未達。実用接続は未完成（§10.2.7）。開発装備のみに降格しない |
++| 採用 | **Q4_K_M 維持**；S1-5 全手法 **NOT ADOPTED** |
++
++### 10.2.6 Q4_K_M reasoning-format 試行（Lead 再読・confounded）
++
++| 項目 | 値 |
++| --- | --- |
++| 結果 dir | `/home/admin1/mimo-phase-b-20261217/bench/results/20261218T154746Z/` |
++| 状態 | **記録済み・confounded** — **当 dir 再測定禁止**；**NOT ADOPTED**（S1-2 置換不可） |
++| 容器 | 使い捨て **Q4_K_M server 起動済み**（dir 内 `measurement_note` の **`second_9b_started=false` は誤り**）；撤去済み・**`ai-mimo9b` 未変更** |
++| CLI | inspect に **`--reasoning-format deepseek`**。help 値：**none / deepseek / deepseek-legacy / default（auto）** |
++| サンプリング | payload **16 件保存**；**0.4 / seed 1 / max_tokens 1024** |
++| プロンプト（FACT） | **verbatim Q only ではない** — 全 16 件 **`Q: {verbatim_q}\nA:`**（S1-2 との **二重差分**） |
++| prompt_tokens 差分 | vs S1-2：**15/16 で +5**、**T20 e2 +4**。S1-2 と Q4_0 **`153516Z`** は **16/16 一致** → S1-2 送信形式は **verbatim Q** が強い証拠 |
++| Lead gold | **14/16** — FAIL **T25 e1** 末尾 **`ohlа`≠`olah`**（文字列誤結合）— FAIL **T25 e2** **`Jckyocrrkwd`≠`yoka`** — 他 **14 PASS**（例：T22 e2 **`6` PASS**） |
++| 応答品質 | length/empty/leak **0**；**reasoning_content 12/16**（S1-2 **11/16**） |
++| 解釈 | **`--reasoning-format deepseek` と wrapper 変更が同時** — **16→14 を clean reasoning-format accuracy regression と扱わない**。**verbatim Q ＋ deepseek only** の比較は **Stage 1 で未了** |
++| 採用 | **Q4_K_M 維持** |
++
++**Master 向け一行**：S1-2 16/16 は上限であり完了証拠ではない。修正後 native **`165737Z`** は 6/6 だが効率で無圧縮に劣り、**Stage 1 complete と宣言しない**。budget 32 不採用は動的予算全体の否定ではない。
++
++### 10.2.7 Stage 1 長思考支援（2026-12-19 Lead 原本再読）
++
++| 項目 | 状態 |
++| --- | --- |
++| 段階 | **第1段階未完成**。第2段階未開始。本番 `ai-mimo9b` healthy / cpuset 0-4 未変更 |
++| 保全 | `011800Z` local compaction **7715→763**、継続文重複修正、元 5 試験。glue sha `fffa347d…`。usable=false / `tool_call_only`。原因は compaction 単独と断定しない |
++| 5 試験 hash | 旧 lock は 7 試験時点。現行 5 試験ファイルへ戻したため不一致。旧 lock は上書きせず調査ファイルを分離 |
++| 意味保持 | 保存済み S1-2 回答を再利用。gold は採点側のみ。構造 handoff `013400Z` で未解決逐語 Q 6/6・確定回答 10/10 |
++| 比較 `013700Z` | 無圧縮 **6/6**。local 4096 **3/6**・tokens 3094→3260。native 旧接続 **0/6**（先頭 user が vault、metadata 残存、要約 2048 切断）。local 1170 **4/6 非採用** |
++| native 構造修正 | 先頭 user を保護対象へ変更し metadata 除去。Lead fake compact 受理後、限定再確認 `165737Z` を実施 |
++| native 再確認 `165737Z` | Lead 原本再採点：**6/6**、意味保持 PASS、制約 PASS。要約は 2048 で切断し「14 件解決」と誤記。正答は original issue anchor が未解決 Q を保持したため。tokens 増加、chars 7538→7742。総時間 519.95s（compact 402.93s）。無圧縮 `013700Z` 6/6・3125 tokens・248s より効率は劣る。**完成扱いしない**。当 dir 再測定禁止 |
++| 再測定禁止 | `013700Z` A/B/D、失敗した旧 native C、`165737Z`、repair prompt、budget 32、clean reasoning-format、B live `172628Z`/`172726Z` |
++| A 実用経路 | skip-when-fits 既定。checkpoint 常時保存。無圧縮 6/6 基準を再利用。compact 経路の効率は未達。完成扱いしない |
++| llama.cpp 版 | Stage 1 disposable は **b13409 / e2dd959de**。本番 `ai-mimo9b` は **b11151 / bd4f514db**。本番未変更 |
++| B 予算制御 | Lead 再確認: 循環 import 解消。遅延 Composer 申告の 49 試験を Lead 再実行し **49/49 PASS**。dry-run は CLI `--reasoning-budget` 省略、`reasoning_budget_tokens` 1024/128、digest pin、cpuset 0-7、`127.0.0.1:18710:8080`、`-a bench --host 0.0.0.0 --port 8080`。未認可 execute は拒否。fake 実行は 1024/128 を POST。`claimed_applied=false`。**CONNECTED_NOT_MEASURED**。ライブ未実施 |
++| C HTTP adapter | Lead 再確認: 試験 36/36。既定 `127.0.0.1:18420`、timeout 7200s。8080 拒否。fake 改稿は `(B)$97`→`(D)$97`。ライブ POST なし。**CONNECTED_NOT_MEASURED**。反証・自己修正 **NOT_EVIDENCED** |
++| C skip | Lead 再確認: 試験 42/42。`(D) $97` は generate 1 回で self-check 省略。`(B) $97` は generate 3 回で改稿。省略条件は決定論 issue 0 のみ。NO_CONTRADICTION は省略時に評価されない。S1-2 保存回答は 16/16 省略対象。誤答 `The answer is (B) 27/AB` と T25e2 `yo ka` は決定論 0 のまま省略されうる。決定論 0 のみでは不足。単純回答限定でも T25e2 誤答は残る。自信だけを終了根拠にしない。反証・自己修正 **NOT_EVIDENCED** |
++| C ライセンス | Superpowers MIT、Self-Refine Apache-2.0、CoVe 論文実在を採用根拠として維持。LangChain CoVe は license なしで枠組み不採用 |
++| B+C live `174213Z` | Lead 原本再採点: T17e1 gold D PASS。決定論 0。`self_check_skipped=true`、generate 1。POST は `reasoning_budget_tokens=1024`、CLI 省略。`finish_reason=stop`、`completion_tokens=107`。原本 `message` キーは `role`/`content` のみ。`reasoning_content` は **フィールド不在**であり空文字ではない。Source 定義でも両キー欠落時だけ present=False。S1-2 同問はキーあり・514 chars / 430 tokens。S1-2 16問は present 11 / absent 5 / empty 0。514→0 は強いシグナル。原因は **UNKNOWN**。予算適用は **未証明**。当 dir 再測定禁止 |
++| 予算意味 b13409 | 使用中 e2dd959de Source: `--reasoning-budget` / `reasoning_budget_tokens` は **-1 無制限、0 即終了、N>0 は思考トークン最大予算**。予算枯渇時に終了タグを強制する。1024 は思考 0 への抑制設定ではない。T17e1 の thinking フィールド不在は **想定外**。予算値を 1024 から下げる根拠にはしない。Issue 41 に記録 |
++| C skip 再設計 | Master 03:00: 省略は決定論 0 かつ thinking 実施。thinking 不在は fail-closed で省略しない。完璧な条件設計は第2段階 |
++| B+C live `174213Z` | T17e1 を「1024 送信と省略分岐が実 live で動いた1例」として受理。thinking は ABSENT。予算挙動確認は後続 |
++| B+C live `180437Z` | T19e1 gold 40 PASS。thinking ABSENT。skip せず generate 2。当 dir 再測定禁止 |
++| B+C live `180823Z` | Lead 原本再採点: T17e2。初回は選択肢なしの不十分回答。決定論 `multiple_choice_letter_missing`。skip せず generate **3**。改稿後 `(A) AB/2700`、gold A PASS。3 POST とも 1024 送信、reasoning_content フィールド不在。当 dir 再測定禁止 |
++| Track A | 既存の情報保持改善は構造として維持。実推論測定は第2段階 |
++| 3系列 | 共通制御点は `reasoning_budget_tokens=1024`。A `165737Z`、B `174213Z`、C `180823Z` が各1件 live |
++| 現行作業 | 第1段階は最小証明で区切り。第2段階 live `000242Z` は Tool 使用と関数名回答まで到達。`read_budgeted` は登録箇所を特定していない。実装・Debug・検証の完遂証拠は無い。完成宣言はしない。本番未反映 |
++| GitHub | Stage 1 区切りと Stage 2 現行を Issue 41 に記録する |
++| 第2段階へ回す | 予算適用の本確認。thinking 実施時の省略 live。`(B) 27/AB` / `yo ka` の完全な省略条件。4点の本格測定。最適構成の本番反映 |
++| Stage 2 装備在庫 | Lead 再実行: 既存 Tool 5/5 と vendored Skill 6/6 は PRESENT。在庫のみ。`stage2_complete false` |
++| Stage 2 ローカル接続 | Lead 再実行 `python3 -m runtime.mimo_stage2_local_connection`: `connection_ok true`。`systematic-debugging` 検索/読込 9512 chars、page 8000。`repo_map` file_count 449 / edge_count 452。`read_budgeted` は harness 本文を truncated で返す。`lsp_lookup` は host で `LSP_ADAPTER_UNAVAILABLE`。`mimo_invoked_tools false`。live 9B なし。これはローカル接続であり Stage 2 完成ではない |
++| Stage 2 tool runner dry-run | Lead 再実行: dirty 44 / HEAD `87e0bb52`。計画 snapshot `/tmp/ai-core-mimo-harness-stage2-clean` は未作成。harness URL は disposable Gate 18425、llama 18424。native 応答は `input_tokens` のみ。live_execution_blocked true。未認可 execute 拒否。Stage 2 未完了 |
++| Stage 2 snapshot/proxy | Composer 実装後、Lead 再確認: disposable Gate offline self-check PASS。proxy 未起動。`/tmp/ai-core-mimo-harness-stage2-clean` は存在するが `.git` なし。`git init` は hook 拒否 `PERSISTENT_CHECKOUT_OUTSIDE_PARENT`。dry-run は `SNAPSHOT_GIT_REPO_NOT_INITIALIZED`。live 9B なし |
++| 無断 HEAD 移動 | Composer の snapshot 試行が元 worktree の `.git` を共有し、`/tmp/ai-core-mimo-harness` HEAD が `87e0bb52` から `a53a4dee` へ移動。commit 296 files。reset は未実施。承認なしに戻さない |
++| Stage 2 nested clean source | Lead 再確認: nested `/home/admin1/projects/ai-core/.worktrees/mimo-stage2-clean-20261219` branch `stage2-clean-20261219` HEAD `19d188941` porcelain 0。host dry-run の planned live source は nested。CREATED_NEW_TOP_LEVEL_SIBLING=NO。host 上の clean は受理。live 未許可 |
++| Stage 2 container git | Lead 再確認: source のみ mount は exit 128。git common dir 同一 path mount で nested HEAD `76975745` と porcelain 0。compose override 結合後も同一 mount と safe.directory を確認。host/container git は受理 |
++| Stage 2 disposable Gate | Lead 再確認: offline self-check PASS。llama なしで `--serve` し `/health` 200 を確認後停止。18425 解放。live orchestrator は 18424 健全性後に Gate 起動、teardown で停止する計画。live 9B は未実施 |
++| Stage 2 live 経路 | Lead 再確認: nested HEAD `9385fe786` porcelain 0。未認可 dry-run は blocked、未認可 execute は exit 1 で実理由を返す。認可 dry-run は blockers 空、`live_execution_blocked false`、docker/gate/9B なし。Stage 2 未完了 |
++| Stage 2 live `183637Z` | Lead 原本再読: llama 18424 / Gate 18425 は起動後 teardown。wrapper returncode 2。`mimo_invoked_tools false`。candidate `receipt.json` なし。runner は wrapper stdout を保存していない。当 dir 再測定禁止。Stage 2 未完了 |
++| Stage 2 live 失敗原因 | Lead 再現: 9B なしの同一 harness で `MIMO_CANDIDATE_COLLECTION_FAILED`。`/workspace` へ copy した gitfile は RO の worktree gitdir を指す。`safe.directory=/workspace` でも `git add --intent-to-add` は `index.lock` が Read-only で失敗。live source は実 `.git` ディレクトリを持つ独立 clone が必要 |
++| Stage 2 standalone source | Lead 再確認: `/home/admin1/projects/ai-core/.worktrees/mimo-stage2-standalone-20261219` は `.git` 実ディレクトリ、HEAD `609cce9d`、porcelain 0。container 内 copytree 後の `git add --intent-to-add` は成功。dry-run の live source は standalone。無断 harness HEAD は `a53a4dee` のまま |
++| Stage 2 no-9B collection | Lead 再現: standalone source で harness を起動し、`receipt.json` と `candidate.patch` が生成された。`MIMO_CANDIDATE_COLLECTION_FAILED` は再発していない。失敗は Gate 未起動による preflight `URLError`。9B なし |
++| Stage 2 receipt 権限 | Lead 確認: container は root で動き、`receipt.json` は `0600 root`。host の runner は読めない。このまま live すると Tool 使用を原本から判定できない |
++| Stage 2 receipt 読取 | Lead 再確認: standalone HEAD `fce4ce79` porcelain 0 のあと、9B なし harness が新 dir `stage2_receipt_recheck_20261218T185100Z` に `receipt.json` を再書き込み。mode `0644 root`。admin1 が JSON を読め、runner collection も成功。失敗は Gate 未起動の `ModelQueryError` / `MIMO_PREFLIGHT_UNAVAILABLE`。`183637Z` は再測定していない |
++| Stage 2 standalone clean | Lead 確認: standalone `.git` 実ディレクトリ、HEAD `fce4ce79974d1783aab5bbeb8d17826564208080`、porcelain 0。commit は Stage 2 の 2 files のみ。dry-run の live source は standalone、clean true。blockers は未認可と Lead 受理待ちのみ。元 harness HEAD は無断 `a53a4dee` のまま |
++| Stage 2 live `185138Z` | Lead 原本再判定: llama 18424 / Gate 18425 起動後 teardown。receipt は `0644 root` で読めた。wrapper returncode 1。status `ModelQueryError`。steps 0、model_calls 0。HTTP 422 `MIMO_HARNESS_PREFLIGHT_INVALID`。messages に assistant tool_calls なし。`mimo_invoked_tools false`。当 dir 再測定禁止。Stage 2 未完了 |
++| Stage 2 preflight 422 | Lead Source 確認: 実行 image の `preflight_budget` は `setdefault(\"stream\", False)`。既定 stream true を上書きしない。disposable Gate と本番 Gate は preflight の stream が False でないと 422。生成 stream 既定は維持し、preflight だけ False を強制する |
++| Stage 2 preflight 修正 | Lead 再確認: host/standalone harness は `payload[\"stream\"] = False`。compose は `/tmp/.../runtime/mimo_harness.py` を `/app/runtime/mimo_harness.py` へ ro mount。container 内実ファイルも force false。standalone HEAD `2784d518` porcelain 0。Gate は stream true で 422。診断 Gate の残留は Lead が停止。live 未実施 |
++| Stage 2 live `185511Z` | Lead 原本再判定: llama/Gate 起動後 teardown。wrapper returncode 1。stdout 空。candidate `receipt.json` なし。mounted harness が import で即死。`mimo_invoked_tools false`。当 dir 再測定禁止。Stage 2 未完了 |
++| Stage 2 harness mount 不整合 | Lead 再現: dirty host `mimo_harness.py` を pinned image に mount すると、image 側 `mimo_public_inference.py` に無い `build_stage1_inference_support_wire` を import して `--help` が失敗。unmounted image `--help` は成功。mount 対象は image 由来の preflight 修正ファイルに限る |
++| Stage 2 image 互換 mount | Lead 再確認: `mimo_harness.stage2-preflight.py` は pinned image harness との差分が preflight 1 行のみ。compose はそのファイルを `/app/runtime/mimo_harness.py` へ mount。Stage 2 entrypoint `--help` は exit 0。container 内は force false、Stage 1 import なし。standalone HEAD `4a79317c5` porcelain 0。live 未実施 |
++| Stage 2 live `185908Z` | Lead 原本再判定: llama 18424 / Gate 18425 起動後 teardown。wrapper returncode 1。stdout 空。candidate `receipt.json` なし。`/app/runtime/mimo_harness.py` 32/39 行で `runtime` 次いで `mimo_supervision` の ModuleNotFoundError。`mimo_invoked_tools false`。当 dir 再測定禁止。Stage 2 未完了 |
++| Stage 2 import 再現 | Lead 再現: 現行 image 互換 mount の exact wrapper は import に成功し、Gate 未起動の `MIMO_PREFLIGHT_UNAVAILABLE` まで進む。container `PYTHONSAFEPATH=1` は `185908Z` と同一 traceback を再現する。host `PYTHONSAFEPATH` は container に入らない。live container の `PYTHONSAFEPATH` は UNKNOWN。`PYTHONPATH=/app/runtime` を足すと `PYTHONSAFEPATH=1` でも `--help` は exit 0 |
++| Stage 2 同一失敗 | `185511Z` と `185908Z` はどちらも sibling import 失敗。同一 live 再試行はしない。次工程は Stage 2 の import path を固定し、Lead が 9B なしで再確認する。完成宣言はしない |
++| Stage 2 import path 固定 | Lead 再確認: compose `PYTHONPATH=/app/runtime`、entrypoint も同値を export。default `--help` と `PYTHONSAFEPATH=1` `--help` はともに exit 0。mount は image 互換 preflight のまま。exact wrapper は import 成功し Gate 未起動の `MIMO_PREFLIGHT_UNAVAILABLE`。receipt `0644 root`、source `e0fc7ac31`。standalone porcelain 0。live 9B なし。この固定は受理 |
++| Stage 2 live `190624Z` | Lead 原本再判定: llama 18424 / Gate 18425 起動後 teardown。wrapper returncode 1。stdout 空。candidate `receipt.json` なし。`/app/runtime/mimo_harness.py` 32/39 行で `runtime` 次いで `mimo_supervision` の ModuleNotFoundError。`mimo_invoked_tools false`。当 dir 再測定禁止。Stage 2 未完了 |
++| Stage 2 live 後再現 | Lead 再現: `190624Z` 後の同一 wrapper は 9B なし、Gate のみ、llama のみ、llama+Gate のいずれでも import に成功する。llama+Gate 診断は import 後に推論へ進んだため Lead が停止。現行 Lead 経路では `190624Z` の import 失敗を再現できない。live 当時の container env は UNKNOWN |
++| Stage 2 同一失敗停止 | `185511Z` `185908Z` `190624Z` はいずれも sibling import 失敗。追加 live はしない。完成宣言はしない |
++| Stage 2 Composer env | Composer 診断: `PYTHONPATH`/`PYTHONSAFEPATH`/`PYTHONHOME` と `MIMO_*` は UNSET。Lead 再確認: Compose v5.1.4、現行 container `PYTHONPATH=/app/runtime`、`--help` exit 0。これだけでは `190624Z` の import 失敗原因は閉じない。live 当時の Composer env は UNKNOWN |
++| Stage 2 Composer no-9B wrapper | Lead 原本再確認: receipt task は `composer no-9B import diagnostic`。status `ModelQueryError`、`MIMO_PREFLIGHT_UNAVAILABLE`。`No module named` なし。source `e0fc7ac31`。この診断は `MIMO_HARNESS_IMAGE=phase-b` を明示していた |
++| Stage 2 import 失敗原因 | Lead 再現: `:local` image には `/app/runtime/mimo_supervision.py` が無い。Stage 2 は phase-b 由来 harness を mount するため、image が `:local` だと line 32/39 の同一 traceback になる。runner `_harness_launch_env` は計画上の `MIMO_HARNESS_IMAGE=phase-b` を launch env に載せていない。env 未設定の dry-run は `ai-core-mimo-harness:local` を返す。env 未設定の runner-like wrapper は `190624Z` と同一 import 失敗を再現した。Lead/Composer の成功診断は phase-b を明示していた |
++| Stage 2 次工程 | runner と Stage 2 compose で harness image を `phase-b-20261217` に固定する。Lead が 9B なしで受理するまで live しない。完成宣言はしない |
++| Stage 2 image 固定の差戻し | Composer は standalone 側だけを更新した。live 起動正本は `/tmp/ai-core-mimo-harness`。Lead 再確認: `/tmp` runner dry-run はなお `resolved_image=ai-core-mimo-harness:local`、launch env に `MIMO_HARNESS_IMAGE` なし、`/tmp` compose override に image 固定なし。standalone HEAD `611aca456` の変更は live 経路に未反映。この固定は不受理。live しない |
++| Stage 2 image 固定 | Lead 再確認: `/tmp` runner と compose override は standalone と同一 hash。`MIMO_HARNESS_IMAGE` 未設定でも dry-run は phase-b、launch env も phase-b。compose 実コンテナ image は `phase-b-20261217`、id `sha256:3ce13203...`。`mimo_supervision.py` あり。runner 相当 wrapper は import 成功し `MIMO_PREFLIGHT_UNAVAILABLE`。receipt の harness image/digest も phase-b。standalone HEAD `611aca456` porcelain 0。この固定は受理。live 9B なし |
++| Stage 2 次工程 | image 固定後の経路で 1 回の認可 live。原本から Tool 使用を判定する。完成宣言はしない |
++| Stage 2 live `192011Z` | Lead 原本再判定: llama 18424 / Gate 18425 起動後 teardown。ports 空き。本番 `ai-mimo9b` healthy 未変更。wrapper returncode 1。status `ModelQueryError`。steps 3、model_calls 3。receipt harness image は `phase-b-20261217`。messages から抽出した tool は `skill_search` `repo_map` `skill_load` `glob` `read_budgeted`。`lsp_lookup` 未使用。最終関数名の回答なし。成功 preflight は 6605 / 8519 / 10897。4 回目は `token_preflight` HTTP 422 `MIMO_CONTEXT_INSUFFICIENT`。`read_budgeted` は budget 16000 指定で text 166931 chars / total_tokens 41697 / truncated true。当 dir 再測定禁止。Stage 2 未完了 |
++| Stage 2 context 不足原因 | Lead 再現: `runtime/mimo_harness.py` に `## ` 見出しは 0。`section_aware=true` の `read_budgeted` は budget 16000 でも 2000 でも約 41748 tokens を返す。`section_aware=false` budget 16000 は約 15262 tokens。原因は markdown 節が無い Python ファイルで `_section_projection` が全文を返すこと。image 内 module hash は host と同じ `0ff756ff…`。live 反映には Stage 2 mount が必要 |
++| Stage 2 次工程 | `read_budgeted` が指定予算を守るよう修正し、Stage 2 compose でその module を mount する。Lead が 9B なしで受理するまで live しない。完成宣言はしない |
++| Stage 2 budget 修正 | Lead 再確認: `/tmp` と standalone の `mimo_public_context.py` hash `55eca042…`、preflight harness `848c9c08…`、compose `71dd1f6f…` は一致。standalone HEAD `11bc9c6f` porcelain 0。節なし Python は `_plain_projection` へ落ち、budget 2000 で host 約 1967 / container 約 1934 tokens。budget 16000 は上限 2048 で拒否。compose は修正 module を `/app/runtime/mimo_public_context.py` へ mount。image 内未 mount は旧 hash `0ff756ff…`。`--help` exit 0。認可 dry-run の blockers は空。小さい budget では hint 分だけ返却が予算を超える残差あり。live 9B なし。この修正は受理 |
++| Stage 2 次工程 | 受理後の経路で 1 回の認可 live。原本から課題完了と Tool 使用を判定する。`192011Z` は再測定しない。完成宣言はしない |
++| Stage 2 live `193125Z` | Lead 原本再判定: llama 18424 / Gate 18425 起動後 teardown。ports 空き。本番 `ai-mimo9b` healthy。wrapper returncode 1。status `ModelQueryError`。steps 11、model_calls 11。source `11bc9c6f`。messages から抽出した tool は `skill_search` `repo_map` `skill_load` `grep`。`read_budgeted` は最終 messages に無い。最終関数名の回答なし。auto compact 2 回。compact 後入力は 6739。要約文は「summary request was not admitted or the upstream inference transport failed」。2 回目 compact 後、`skill_load` 8754 chars と workspace 全体 `grep` 15049 chars のあと 4 回目相当の preflight が HTTP 422 `MIMO_CONTEXT_INSUFFICIENT`。当 dir 再測定禁止。Stage 2 未完了 |
++| Stage 2 同一失敗停止 | `192011Z` と `193125Z` はどちらも `token_preflight` の `MIMO_CONTEXT_INSUFFICIENT`。追加 live はしない。完成宣言はしない |
++| Stage 2 `193125Z` 原因 | Lead Source/原本: disposable Gate は超過時 `MIMO_CONTEXT_INSUFFICIENT` を返す。mounted harness の compact retry 対象は `MIMO_CONTEXT_BUDGET_EXCEEDED` と `LOCAL_CHAT_CONTEXT_INSUFFICIENT` のみ。最終失敗の `admission` は空、`recovery` なし。request_metrics に `phase=compaction` は無い。auto compact 2 回は閾値到達時の非生成 local rebuild。要約欠落文はその fallback。最終成功入力 10049 のあと `skill_load`+`grep` で超過し、retry されず終了。compact 前の tool 履歴は messages から落ちており UNKNOWN |
++| Stage 2 次工程 | Stage 2 harness で `MIMO_CONTEXT_INSUFFICIENT` を compact retry 対象にし、`skill_load`/`grep` の観測を有界化する。Lead が 9B なしで受理するまで live しない。完成宣言はしない |
++| Stage 2 overflow 修正 | Lead 再確認: `/tmp` と standalone の preflight harness `aeed5721…`、capabilities `8ce7ad7b…`、compose `69471c13…` は一致。standalone HEAD `6814642b` porcelain 0。container 内も同 hash。`COMPACTION_RETRY_CODES` に `MIMO_CONTEXT_INSUFFICIENT` あり。`systematic-debugging` 初回 page は content 3200 / JSON 3766 B / next_offset 3200。22817 B の grep 相当出力は 4536 B に縮小し archive 1 件。standalone 試験 4/4。`--help` exit 0。認可 dry-run blockers 空。live 9B なし。残差: `repo_map` 既定 `max_chars` は 12000。この修正は受理 |
++| Stage 2 次工程 | 受理後の経路で 1 回の認可 live。原本から課題完了と Tool 使用を判定する。`193125Z` は再測定しない。完成宣言はしない |
++| Stage 2 live `000242Z` | Lead 原本再判定: llama 18424 / Gate 18425 起動後 teardown。ports 空き。本番 `ai-mimo9b` healthy。wrapper returncode 0。status `Idle`。steps 7、model_calls 7、compactions 0。source `6814642b`。messages から抽出した tool は `skill_search` `repo_map` `skill_load` `glob` `read_budgeted` `grep` `read`。`lsp_lookup` 未使用。`skill_load` は content 3200 / next 3200 / 3967 B。`grep` は 2599 B。`read_budgeted` は budget_tokens 5 で text 174 chars、登録関数を含まない。登録箇所の確認は native `read` offset 1858 で `_register_capability_tools` を観測。最終回答は正しい関数名を含むが「関数名のみ」ではない。`MIMO_CONTEXT_INSUFFICIENT` なし。当 dir 再測定禁止。Stage 2 未完了 |
++| Stage 2 次工程 | 調査から実装・Debug・検証までの開発作業完遂を、既存 Tool/Skill で確認する。完成宣言はしない。Stage 3/4 は開始しない |
++| Stage 2 `stage2_complete false` | runner live receipt は `stage2_complete` を常に `False` で書く。最終回答形式、`lsp_lookup`、compact、Lead 受理待ちは receipt 判定に使っていない。候補 (a)(b)(c) は receipt が false の理由ではない。Lead 再採点: `000242Z` は Stage 2 live 1 件として受理。v1.6 実用完成は調査から実装・Debug・検証の完遂であり、この 1 件では未達 |
++| Stage 2 skill 呼び出し理由 | `000242Z` の task 文が `skill_search`/`skill_load` を明示。system prompt に Additional development capabilities と catalogue がある。tool catalogue に両 tool があり `omit_skill_tools false`。Phase B `20261218T101403Z` 通常 payload は tools 配列なし、system は `You are a careful software repair agent`。user は skill_search を指示したが completion は bash。提示方法・system・tool 一覧の差はある。どれが単独原因かは同一条件 2 件目なしでは UNKNOWN。2 件目は未実施 |
++| Stage 2 lsp_lookup | `000242Z` 未使用。Lead 9B なし probe: standalone に `server/adapters/typescript-lsp.js` と `tsc` がなく `LSP_ADAPTER_UNAVAILABLE`。この live 課題の完了条件に `lsp_lookup` 呼び出しは含まれない。未使用は記録のみ。v1.6 装備には LSP 調査があるが、この 1 件の完成判定条件ではない |
++| Stage 2 compact | v1.6 実用完成条件に compact 観測は含まれない。`000242Z` の最大 preflight は 14497、threshold 15360、compactions 0。コンテキスト不足が起きなかったため retry 未観測。長い会話の別件は Stage 2 完成条件としては不要 |
++| Stage 2 `000242Z` 保全 | 本番 `ai-mimo9b` healthy。18424/18425 空き。teardown 正常。live は 1 回のみ。`000242Z` 再測定なし。Stage 2 完成宣言なし |
++| Stage 2 practical L1-01 `003118Z` | Lead 原本再判定: 公開 fixture のみ。holdout/oracle は model workspace に未搭載。status `Idle`。steps 9。tools `bash` `skill_search` `read` `edit`。`skill_load` と `repo_map` は課題文で要求したが未使用。patch は `src/index.cjs` のみ `v>n` → `v>=n`。Lead 独立採点: public PASS、holdout PASS、source-only。fixture HEAD `41d01b3e` porcelain 0 のまま。最大 preflight 8860、compactions 0。本番 healthy。ports 空き。teardown 正常。当 dir 再測定禁止。L1-01 修理は受理。Stage 2 完成宣言なし |
++| Stage 2 次工程 | L1-01 は 1 件の実用修理証拠。`skill_load`/`repo_map` 未使用と、調査から実装・Debug・検証の実用完遂全体は未達。完成宣言はしない。Stage 3/4 は開始しない |
++| Stage 2 practical L1-02 `003938Z` | Lead 原本再判定: 公開 fixture のみ。holdout/oracle 未搭載。status `Idle`。steps 8。tools `bash` `skill_search` `read` `edit`。`skill_load` と `repo_map` は未使用。patch は `src/index.cjs` のみ `a[a.length]` → `a[a.length-1]`。Lead 独立採点: public PASS、holdout PASS、source-only。fixture HEAD `711f4f3b` porcelain 0。最大 preflight 8826、compactions 0。本番 healthy。ports 空き。teardown 正常。当 dir 再測定禁止。L1-02 修理は受理。Stage 2 完成宣言なし |
++| Stage 2 次工程 | L1-01 と L1-02 は実用修理証拠。`skill_load`/`repo_map` 未使用は継続。完成宣言はしない。Stage 3/4 は開始しない |
++| Stage 2 practical L1-03 `005804Z` | Composer 実装・測定。Lead 原本再判定: 公開 fixture のみ。holdout/oracle 未搭載。status `Idle`。steps 8。tools `bash` `skill_search` `read` `edit`。`skill_load` と `repo_map` は未使用。patch は `src/index.cjs` のみ `v\|\|d` → `v==null?d:v`。Lead 独立採点: public PASS、holdout PASS、source-only。oracle の `v??d` とは表記が違うが holdout は通過。fixture HEAD `b8bb3f81` porcelain 0。最大 preflight 8356、compactions 0。runner CLI は live 後の host `node` 不在で一度 exit 1。再 live なし。事後採点で grade を保存。本番 healthy。ports 空き。teardown 正常。当 dir 再測定禁止。L1-03 修理は受理。Stage 2 完成宣言なし |
++| Stage 2 次工程 | L1-01〜L1-03 は実用修理証拠。`skill_load`/`repo_map` 未使用は継続。完成宣言はしない。Stage 3/4 は開始しない。実装は Composer |
++| Stage 2 L1-03 受理確認 | patch は `src/index.cjs` のみ。`v\|\|d` → `v==null?d:v`。public PASS、独立 holdout PASS。steps 8、compactions 0。Stage 2 実用完成ではない。Stage 3/4 は開始しない。`005804Z` 再測定禁止 |
++| Stage 2 skill_load/repo_map 未使用 | L1-03 課題文は両 tool を要求し、system prompt も提示した。`skill_search` は `systematic-debugging` を loadable として返したが、次は `read` で `skill_load` 未呼び出し。`repo_map` も未呼び出し。修理は bash/read/edit で完遂。`000242Z` は同系 prompt で skill_load/repo_map を使用。差は prompt 欠落より課題依存。L1-03 では完遂に両 tool は不要だった。指示だけでは呼ばれない。提示方法の単独原因は UNKNOWN |
++| Stage 2 次工程 | 複数 source の L3-01 実用修理を 1 件。`repo_map` が有用になる課題。L1-03 再測定なし。実装は Composer。完成宣言はしない |
++| Stage 2 practical L3-01 `010952Z` | Composer 実装・測定。Lead 原本再判定: 公開 fixture のみ。holdout/oracle 未搭載。status `Idle`。steps 8。tools `bash` `skill_search` `read` `grep` `edit`。`skill_load` と `repo_map` は未使用。patch は `src/rate.cjs` のみ `750` → `750/10000`。Lead 独立採点: public PASS、独立 holdout FAIL（`rate.cjs` が 750 のままであることを要求）。正しくは `src/core.cjs` 側の basis points 換算。fixture HEAD `8fc6f7bc` porcelain 0。最大 preflight 8653、compactions 0。本番 healthy。ports 空き。teardown 正常。当 dir 再測定禁止。L3-01 は不受理。Stage 2 完成宣言なし |
++| Stage 2 現在地 | L1-01〜L1-03 は実用修理受理。L3-01 は public のみ通過し holdout 不合格。`skill_load`/`repo_map` は L3-01 でも未使用。実用修理の完遂は未達。完成宣言はしない。Stage 3/4 は開始しない |
++| Stage 2 L3-01 失敗維持 | 不受理維持。patch は `src/rate.cjs` のみ。public PASS、holdout FAIL（`rate.cjs===750`、actual 0.075）。正しい位置は `src/core.cjs`。`skill_load`/`repo_map` 未使用。`skill_search` 戻り値に `recommended_load` なし。live harness は `capability_search_payload()` 未使用。症状側修正。課題追加で同じになりやすい（INFERENCE）。Phase B 閉集合証明は未再測定で UNKNOWN。`005804Z`/`010952Z` 再測定禁止 |
++| Stage 2 次工程 | 複数 source 課題は増やさない。L3-01 同一 fixture で skill_search→skill_load 接続断を 1 件切り分ける。repo_map 明示条件は別件設計のみ。同時に混ぜない。完成宣言はしない |
++| Stage 2 Master 統合監修 10:31 | 実用完成 REJECT。構造改善 APPROVE WITH CHANGES。目的は L3-01 通過や Tool 使用率ではない。RepoMap は条件付き接続。Skill は配線修復が先。全課題強制注入と全 Skill 自動ロードは不採用。退行は原本監査前に断定しない。Stage 3/4 開始しない。Issue [#7858481730](https://github.com/seigo-gace/debug-ai/issues/41#issuecomment-7858481730) |
++| Stage 2 原本確認 | `capability_search_payload()` は未削除。live mount の preflight `CapabilitySearchTool.execute` が未呼び出し。L3-01 `010952Z` skill_search に `recommended_load` なし。R2/E07 可視化 UI は debug-ai 内 NOT_FOUND。過去 RepoMap 必須は課題文 `Use repo_map first` の `/tmp/mimo-repomap-candidate-20261214/receipt.json`。後続実証は force していない |
++| Stage 2 中断 live `012126Z` | L3-01-SKILLLOAD 切り分けは開始後に Gate/harness 消失。証拠保全。再測定禁止。Composer が disposable llama のみ teardown。本番 healthy。ports 空き |
++| Stage 2 次工程 | Composer が B 配線修復、A 複数 source 限定調査接続、C post-edit impact 観測を実装。Lead が非推論検証後に接続確認 live を判断。完成宣言はしない |
++| Stage 2 配線・条件付き調査 Lead 受理 | preflight SHA256 `76e7e716f4c817bc2f3f5b854dd4482c76da651206585256cd40d88e074d0730`。`skill_search` は `capability_search_payload()` 経由で `recommended_load` を返す。`skill_load` で原文取得可。L1-01〜L1-03 は RepoMap 非注入。L3-01 は query 空で `core→rate` / `index→core` を注入。試験 21/21。live 9B 未実施。完成宣言はしない |
++| Stage 2 次工程 | 未実施コーパス L3-02 を 1 件。公開 fixture のみ。holdout/oracle は model に渡さない。L3-01 再測定なし。完成宣言はしない |
++| Stage 2 practical L3-02 `014012Z` | Composer 実装・測定。Lead 原本再判定: 公開 fixture のみ。holdout/oracle 未搭載。status `Idle`。steps 6。tools `skill_search` `read` `skill_load` `bash` `edit`。`skill_search` 戻り値に `recommended_load` あり。`skill_load` は `test-and-verify`。条件付き RepoMap 注入あり。`repo_map` tool 自体は未呼び出し。patch は `src/core.cjs` のみ。Lead 独立採点: public PASS、独立 holdout PASS、source-only。fixture HEAD `d93630a1` porcelain 0。最大 preflight 10567、compactions 0。本番 healthy。ports 空き。teardown 正常。当 dir 再測定禁止。L3-02 修理は受理。Stage 2 完成宣言なし |
++| Stage 2 次工程 | L3-02 は複数 source 実用修理の 1 件。LSP 未接続、独立 4B レビュー未使用、未実施コーパス残。完成宣言はしない。Stage 3/4 開始しない |
++| Stage 2 practical L3-03 `015135Z` | Composer 実装・測定。Lead 原本再判定: 公開 fixture のみ。status `ModelQueryError` / `MIMO_STREAM_LENGTH_EXHAUSTED`。steps 2。tools `skill_search` `read` `skill_load`。`recommended_load` は `repository-debug`。条件付き RepoMap 注入あり。patch 0 byte。Lead 採点: public FAIL、holdout FAIL。第3生成は finish_reason `length`、output 768、reasoning_chars 1845、content_chars 0、tool_calls 0。既存 length retry は tool_calls>0 のみ。context は 8452/16384。fixture HEAD `861c261` porcelain 0。本番 healthy。ports 空き。teardown 正常。当条件の再測定禁止。不受理。Stage 2 完成宣言なし |
++| Stage 2 次工程 | 思考だけで 768 を使い切る length を、既存 adaptive output budget の 1 回再試行に接続する。非推論試験後に Lead が判断するまで L3-03 は再 live しない |
++| Stage 2 length retry Lead 受理 | preflight SHA256 `6918d22c0f3f88d03f59cdea08917ea8c1b668d9cbee360b2975a35f4ff12fb9`。両 copy 一致。`_length_budget_retry_allowed` は tool_calls>0 の length、および tool_calls==0 かつ reasoning_chars>0 かつ content_chars==0 の length を許可。本文のみ length は拒否。L3-03 `015135Z` 保存 account に対し retry_allowed True、next_budget 1536。試験 22/22。live 9B 未実施。完成宣言はしない |
++| Stage 2 次工程 | L3-03 を変更済み製品の接続確認として 1 回だけ live。`015135Z` 同一条件の再測定ではない。holdout/oracle は model に渡さない。完成宣言はしない |
++| 緊急 Cursor 直接利用 開始 | Master 11:04。Stage 2 成果は保全。Lord を Cursor カスタムモデルとして直接使う。MCP 代替は不可。FACT: `cursor-ai.asterav8.jp` DNS はあるが HTTPS 404。`ai-chat.asterav8.jp` は Access ログインへ 302。本番 Gate `ai-core-model-gate` は `SHARED_PARENT_BUDGET_INVALID` で Restarting。18189 非 listen。Chat Gate `readStream` は tool_calls 拒否。Personal Development API は Cursor モデル API ではない。L3-03 接続確認 live `020245Z` 実行中のため 9B 追加起動禁止。Cloudflare Tunnel/DNS 変更は未実施 |
++| Stage 2 practical L3-03 `020245Z` | 変更済み製品の接続確認。Composer 測定。Lead 原本再判定: Idle、steps 8、wall 639.6s。tools `skill_search` `read` `skill_load` `bash` `edit`。`recommended_load=repository-debug`。条件付き RepoMap 注入あり。patch は `src/core.cjs` の `p*s`→`p-1`。Lead 独立採点: public PASS、holdout FAIL（page2 size2 で actual `[2,3]` expected `[3,4]`）。正しいファイルだが offset 契約 `(p-1)*s` を満たさない。length_budget 再試行はこの live では未発生。fixture HEAD `861c261` porcelain 0。本番 healthy。teardown 正常。当 dir 再測定禁止。不受理。Stage 2 完成宣言なし |
++| Stage 2 次工程 | L3-03 は public PASS だけでは不合格。同一課題の再測定はしない。緊急 Cursor 直接利用を優先。Stage 3/4 開始しない |
++| Cursor Lord 隔離 Gate 非推論 | Composer 実装。Lead 再検証: 指定 worktree は未作成。実装は standalone `6814642` 上。契約試験 6/6 を Lead 再実行 PASS。未認証 `/v1/models` は 401。alias `lord` 受理。tools/stream 転送。isolated parent budget PASS。9B live 未実施。loopback 18426/18427 未 listen。HTTPS 未変更。Cursor 登録未達 |
++| Cursor Lord 次工程 | 本番 `ai-mimo9b` 稼働は隔離 9B 起動の拒否理由にしない。digest pin と Stage 2 llama 引数を揃え、loopback で stream/tools を実測する。公開 HTTPS は承認待ち |
++| Cursor Lord loopback Lead 再実測 | 隔離 backend `cursor-lord-mimo9b-dev` healthy、cpuset 0-7、digest pin 済み。Gate PID 504893 が `127.0.0.1:18426`。Lead 再probe: 未認証 models 401、auth models に `lord`、stream 200 SSE `[DONE]`、tools は `finish_reason=tool_calls` で `probe`。`input` のみは live 400 `'messages' is required`。本番 `ai-mimo9b` / `debug-ai-debug-ai-1` healthy。`cursor-ai.asterav8.jp` は HTTPS 404。Cursor チャット登録・実作業は未達 |
++| Cursor Lord 次工程 | loopback は受理。Cursor 公式は BYOK を製品サーバー経由で送るため、公開 HTTPS が必要。既存 hostname `cursor-ai.asterav8.jp` の origin 復旧は Cloudflare Tunnel 変更であり、Master 承認待ち |
++| Cursor Lord HTTPS 承認 | Master 11:21。`cursor-ai.asterav8.jp` の origin を `http://127.0.0.1:18426` へ。Bearer 維持。FACT: DNS は tunnel `cursor-ai-local` を指すが、その connector はこの Contabo Host ではない。ingress は `gserver-terminal` → `8790` と 404。`gserver-terminal` は変更しない。Lord Gate へ届けるには Contabo 常駐 `astera-v8-prod` へ hostname 規則を追加し、DNS CNAME だけを切り替える必要がある。Composer 実装中 |
++| Cursor Lord HTTPS Lead 再実測 | Composer 実装。Lead 再検証: DNS CNAME は `astera-v8-prod`。prod ingress v17 で `cursor-ai.asterav8.jp` → `http://127.0.0.1:18426`。既存 hostname 規則は追加以外不変。`cursor-ai-local` / `gserver-terminal` 不変。HTTPS GET 未認証 401、auth models に `lord`、stream 200 SSE `[DONE]`、tools `finish_reason=tool_calls` / `probe`。応答 `model` は GGUF id。backend が当該要求を処理。Python urllib 既定 UA は Cloudflare 1010/403、`Cursor/1.0` と curl は 401。`ai-chat` は Access 302 のまま。Composer の ai-chat 200 は不採用。永続化: backend `unless-stopped`、user systemd `cursor-lord-gate.service` active、Linger=yes。本番 healthy。Cursor クライアント登録・実チャットは未達。この Host に Cursor `settings.json` は無い |
++| Cursor Lord 次工程 | HTTPS API は受理。Master が Cursor で Base URL `https://cursor-ai.asterav8.jp/v1` と model `lord` を登録し、実チャット・Agent を確認する。登録前に Cursor 実利用完了とはしない |
++| Cursor Lord 12:38 修復後 | 隔離 backend `-c 32768`。Cursor 実チャット・Agent の初回成功は既存 evidence。未認証 401、認証 alias `lord`。本番 Gate `SHARED_PARENT_BUDGET_INVALID` は未変更。Issue 41 Current は 03:19Z の 401 診断のまま stale |
++| Stage 2 常駐 Harness 再利用 | resident 時は 18426/18427 を再利用。Stage 2 runner は Cursor Gate / `cursor-lord-mimo9b-dev` を start/stop/delete しない。cleanup は `mimo-harness` compose service のみ。使い捨て 18424/18425 は Cursor 常駐中起動禁止。契約試験 resident ownership PASS |
++| Stage 2 practical L3-04 修正前 | 公開 fixture `/home/admin1/projects/debug-ai/.worktrees/mimo-stage2-l3-04-20261219` HEAD `c2011ef` porcelain 0。公開再現 EXIT:1、`undefined !== 9`。holdout/oracle 未搭載。中断 dir `064245Z` は receipt/grade なしの未完了原本。再測定対象ではない |
++| Stage 2 practical L3-04 `064803Z` | 常駐 Cursor Lord 再利用。Idle、steps 12、wall 871.7s。tools `skill_search` `repo_map` `skill_load` `read` `bash` `edit`。`recommended_load=repository-debug`。patch は `src/core.cjs` の `toLowerCase`→`trim().toLowerCase`。Lead 独立再採点: public PASS、holdout PASS、source-only。fixture は EXIT:1 のまま。teardown は resident 保全、cleanup は mimo-harness のみ。本番 healthy。当 dir 再測定禁止。L3-04 修理は受理。Stage 2 完成宣言なし |
++| Stage 2 次工程 | L3-04 個別合格だけでは Stage 2 完成ではない。未実施 L3-05 公開 fixture HEAD `5e21251` を次の実務とする。holdout/oracle は model に渡さない。完成宣言はしない |
++| Stage 2 practical L3-05 `070348Z` | 常駐 Cursor Lord 再利用。Idle、steps 6、wall 289.8s。tools `read` `bash` `edit`。課題文は skill_search/skill_load/repo_map を要求したが tool 呼び出しはなし。条件付き RepoMap 注入あり。patch は `src/project.cjs` の `r.qty\|\|null`→`r.qty==null?null:r.qty`。Lead 独立再採点: public PASS、holdout PASS、source-only。fixture HEAD `5e21251` は EXIT:1 のまま。resident 保全。当 dir 再測定禁止。L3-05 修理は受理。skill/repo_map tool 未使用は残課題。Stage 2 完成宣言なし |
++| Stage 2 次工程 | 未実施 L3-06 公開 fixture を次の実務とする。個別合格の連続だけでは Stage 2 完成ではない |
++| Stage 2 practical L3-06 `070908Z` | 常駐 Cursor Lord 再利用。Idle、steps 10、wall 444.8s。tools `skill_search` `repo_map` `read` `bash` `edit` `skill_load`。patch は `src/core.cjs` で `MISSING` のみ 404、他 error は再送出。Lead 独立再採点: public PASS、holdout PASS、source-only。fixture HEAD `db3197f` は EXIT:1 のまま。resident 保全。当 dir 再測定禁止。L3-06 修理は受理。Stage 2 完成宣言なし |
++| Stage 2 次工程 | 未実施 L3-07 公開 fixture を次の実務とする。個別合格の連続だけでは Stage 2 完成ではない |
++| Stage 2 L3-06/07 ブロッカー照合 | 指示の `/home/admin1/projects/ai-core/runtime/` と `cursor-lord-policy.yaml` 本番相当パスは不在。実体は live harness `/tmp/ai-core-mimo-harness/runtime/mimo_stage2_practical_l1_runner.py` SHA `12b58581` と standalone Gate `model_gate.py` SHA `3470eca6`。`LEAD_AUTHORIZATION_REQUIRED` は dry-run の Lead env 未設定であり、`MIMO_STAGE2_DEV_TOOLS_LEAD_AUTHORIZED=1` で L3-06 dry-run は blocked False。fixture の公開 EXIT:1 は修理前保全であり live 失敗ではない。L3-06 `070908Z` は既に public/holdout PASS かつ `skill_search`/`repo_map`/`skill_load` 使用。当 dir 再測定なし。Gate `/v1/models` は認証後 `lord` 登録。`/v1/models/lord/tools` は 404。tool 登録は harness preflight。AUTO_APPROVE フラグ不在。yaml への allowed_tools 追加は未適用 |
++| Stage 2 practical L3-07 `071657Z` | 常駐 Cursor Lord 再利用。Idle、steps 11、wall 539.8s。tools `read` `bash` `skill_search` `skill_load` `edit`。`repo_map` tool 呼び出しなし、条件付き RepoMap 注入あり。patch は `src/repo.cjs` で `Math.floor(t/1000)`。Lead 独立再採点: public PASS、holdout PASS、source-only。fixture HEAD `1690dcd` は EXIT:1 のまま。resident 保全。当 dir 再測定禁止。L3-07 修理は受理。Stage 2 完成宣言なし |
++| Stage 2 次工程 | 未実施 L3-08 公開 fixture。git 初期化は hook で未完了なら live しない。個別合格の連続だけでは Stage 2 完成ではない |
++| Stage 2 L3-08..10 公開 fixture | 公開 source と公開 reproduce は作成済み。公開試験はいずれも EXIT:1。holdout/oracle は未搭載。L3-08/09/10 の `.git` 初期化は hook `WORKSPACE_MUTATION_WITHOUT_RESOLVED_PATH` で未完了。dry-run は `L1_FIXTURE_DOTGIT_NOT_DIRECTORY`。live 未実施 |
++| Stage 2 L3-10 leak 検出 | 公開 check と holdout check が1件重複するため、旧 detector は公開 reproduce を leak と誤判定した。detector は public_checks と重複する holdout marker を除外。修正後 L3-10 dry-run leak False。所有権契約試験 8/8 OK。live は git 未完了のため未実施 |
++| Stage 2 次工程 | L3-08 fixture の独立 `.git` が揃い次第 live。LSP は L3-07 fixture で `LSP_ADAPTER_UNAVAILABLE`。Stage 2 完成宣言なし |
++| Stage 2 L3-08 `.git` 診断 | L3-08 は debug-ai worktree 未登録。公開ファイルのみで `.git` 欠落。受理済み L3-07 の `.git` は directory。runner は `.git` directory を要求し gitfile を拒否する。`git worktree add` は live 契約違反になるため未適用。L3-08 での `git init` は hook `WORKSPACE_MUTATION_WITHOUT_RESOLVED_PATH`。認可 dry-run は `blocked True` / `L1_FIXTURE_DOTGIT_NOT_DIRECTORY`。live 未実施 |
++| Stage 1 `thinking_tokens` 経路 | 常駐 llama.cpp b13409 は `--reasoning-budget` 対応、compose は 1024。Gate は lord 要求へ `reasoning_budget_tokens` を付与。保存 S1-2 usage と Cursor Lord probe に `thinking_tokens` なし。harness は `completion_tokens_details.reasoning_tokens/thinking_tokens` だけを読む。L3-07 receipt に `thinking_tokens` なし。ABSENT 理由は仕様上未取得。件数推定禁止。代替は usage キー有無と `reasoning_content` 有無。claimed_applied は false のまま |
++| Stage 2 次工程 | L3-08 独立 `.git` directory が hook 許可されるまで live しない。Stage 2 完成宣言なし |
++| Stage 2 L3-08 fixture 初期化 | guard は command 内の絶対 path を解決する。`RESOLVED_PATH` env は未参照。選択肢Aの `export RESOLVED_PATH` + path なし `git init` は `WORKSPACE_MUTATION_WITHOUT_RESOLVED_PATH`。絶対 path 付き `git init` で `.git` directory を作成。fixture HEAD `7c2f4e9` porcelain 0。認可 dry-run は blocked False。B の `.git` 複製と C の hook 無効化は未実施 |
++| Stage 2 practical L3-08 `074113Z` | 常駐 Cursor Lord 再利用。Idle、steps 7、wall 343.9s。tools `skill_search` `repo_map` `skill_load` `read` `bash` `edit`。patch は `src/core.cjs` で filter 後に cap。Lead 独立再採点: public PASS、holdout PASS、source-only。fixture HEAD `7c2f4e9` は EXIT:1 のまま。resident 保全。当 dir 再測定禁止。L3-08 修理は受理。Stage 2 完成宣言なし |
++| Stage 1 thinking_tokens 代替 | Master 採用判断は未取得。候補 A reasoning_content / B claimed_applied / C S1-2 正答率 / D deepseek 再検証。現行 FACT は usage ABSENT、probe の reasoning_content なし、claimed_applied false。件数推定禁止 |
++| Stage 2 次工程 | 未実施 L3-09。個別合格の連続だけでは Stage 2 完成ではない |
++| Stage 2 practical L3-09 `075117Z` | 常駐 Cursor Lord 再利用。Idle、steps 6、wall 171.9s。tools `bash` `read` `edit`。条件付き RepoMap 注入あり。patch は `src/core.cjs` で合計後に割引1回。Lead 独立再採点: public PASS、holdout PASS、source-only。fixture HEAD `5f3f2b0` は EXIT:1 のまま。holdout/oracle 非搭載。resident 保全。当 dir 再測定禁止。L3-09 修理は受理。Stage 2 完成宣言なし |
++| Stage 2 practical L3-10 `075513Z` | 常駐 Cursor Lord 再利用。Idle、steps 9、wall 428.3s。tools `skill_search` `skill_load` `read` `bash` `edit`。`repo_map` tool 呼び出しなし、条件付き RepoMap 注入あり。patch は `src/core.cjs` で `??10`。Lead 独立再採点: public PASS、holdout PASS、source-only。fixture HEAD `877ab20` は EXIT:1 のまま。resident 保全。当 dir 再測定禁止。L3-10 修理は受理。L3-10 までの合格だけでは Stage 2 完成ではない |
++| Stage 2 L3-06..10 能力対応 | L3-06/07/08/09/10 は Debug・コード生成・テストの個別実務証拠を追加した。内部調査は条件付き RepoMap 注入と一部 `repo_map` 使用。知識活用は Skill 使用が case 依存。自己検証は公開試験後の追加確認が一部 case で観測。設計理解・実装計画・品質改善・性能改善・継続判断は未完成。残9能力・14能力・4責務・7能力・17項目・22試験・A〜G は削減しない |
++| Stage 1 b13409 予算経路 | 固定ソース `e2dd959de`。CLI `--reasoning-budget` は `sampling.reasoning_budget_tokens`。HTTP は `reasoning_budget_tokens` 別名 `thinking_budget_tokens`。`thinking_end_tags` が空でないときだけ sampling へ転送。sampler は start/end tag があり budget>=0 のとき作成。usage に `thinking_tokens`/`reasoning_tokens` なし。live `/slots` params に budget 欄なし。HTTP200 と CLI だけでは claimed_applied を true にしない。thinking_tokens は ABSENT のまま |
++| Stage 2 次工程 | 未実施 L2-01。個別合格の連続だけでは Stage 2 完成ではない |
++| Stage 2 practical L2-01 `080333Z` | 常駐 Cursor Lord 再利用。Idle、steps 8、wall 415.3s。tools `bash` `skill_search` `skill_load` `repo_map` `read` `edit`。patch は `src/index.cjs` で `n===0?[]:a.slice(-n)`。Lead 独立再採点: public PASS、holdout PASS、source-only。fixture HEAD `4640c0f` は EXIT:1 のまま。resident 保全。当 dir 再測定禁止。L2-01 修理は受理。Stage 2 完成宣言なし |
++| Stage 2 practical L2-02 `081114Z` | 常駐 Cursor Lord 再利用。Idle、steps 8、wall 321.2s。tools `bash` `skill_search` `skill_load` `read` `edit`。単一 source のため条件付き RepoMap 注入なし。patch は key ごとの新規配列。Lead 独立再採点: public PASS、holdout PASS、source-only。fixture HEAD `38fe20c` は EXIT:1 のまま。当 dir 再測定禁止。L2-02 修理は受理。Stage 2 完成宣言なし |
++| Stage 1 設定差の照合 | harness 既定 `requested_max_tokens=512` は effort tier 2 で `initial_max_tokens=768`（512×1.5）。これは意図された変換。compose の `--temp 0.4` `--seed 1` は server 既定。harness 要求は temperature 1.0、seed 未送信のため slot は seed 1 を維持。live slot の `reasoning_format=deepseek` は観測保全。これは予算適用成功ではない。thinking_tokens ABSENT を 0 としない。reasoning_content の有無だけで思考量を判定しない |
++| Stage 2 次工程 | 未実施 L2-03。個別合格の連続だけでは Stage 2 完成ではない |
++| Stage 2 practical L2-03 `081710Z` | 常駐 Cursor Lord 再利用。Idle、steps 10、wall 600.4s。tools `bash` `skill_search` `skill_load` `repo_map` `read` `edit`。step 7 の失敗観測後に max_tokens 768→1536 は意図された適応。patch は `[...s].reverse().join('')`。Lead 独立再採点: public PASS、holdout PASS、source-only。fixture HEAD `a6f09b5` は EXIT:1 のまま。当 dir 再測定禁止。L2-03 修理は受理。Stage 2 完成宣言なし |
++| Stage 1 reasoning_format 既定 | `/props` idle は task_params 既定 `none`。live request は schema が `params_base.reasoning_format` を複写し、common_params 既定は `deepseek`。harness/Gate は `reasoning_format` を送らない。slot の deepseek は server 既定の要求単位観測であり、予算適用成功ではない。交絡した format 変更は採用しない |
++| Stage 2 次工程 | 未実施 L2-04。個別合格の連続だけでは Stage 2 完成ではない |
++| Stage 2 practical L2-04 `082742Z` | 常駐 Cursor Lord 再利用。Idle、steps 14、wall 919.8s。tools `bash` `skill_search` `skill_load` `repo_map` `read` `edit` `write`。単一 source のため条件付き RepoMap 注入なし。`write` は sandbox 内 `/tmp/holdout.cjs` の自己検証用で、候補変更は `src/index.cjs` のみ。patch は先頭 id を残す filter。Lead 独立再採点: public PASS、holdout PASS、source-only。fixture HEAD `7dbc398` は EXIT:1 のまま。当 run の max_tokens は 768 のまま。当 dir 再測定禁止。L2-04 修理は受理。Stage 2 完成宣言なし |
++| Stage 2 出力予算責務 | `requested_max_tokens=512` から `768` は Harness の effort tier 2。L2-03 `081710Z` の 768→1536 は MiMo が予算値を指定したのではなく、Harness が step 7 の失敗 tool 観測（failed_tools 1、new_observations 2）で `_adaptive_failure_output_budget` を適用した制御。L2-04 では同適応イベントなし |
++| Stage 1 thinking_end_tags | 生成元は chat template の autoparser。抽出条件は `supports_thinking` かつ end tag 非空。現行 MiMo template は `<think>` `</think>` を含む。`/tokenize` で各 tag は 1 token。`enable_thinking=true` の `/apply-template` 生成 prompt は think tag を前置しない。`false` のときは空の `<think></think>` を前置する。session の実行時 tag 値そのものは HTTP に出ない。sampler は start/end tag token 列が揃い budget>=0 または grammar_lazy または reasoning_control のとき作成。claimed_applied は false |
++| Stage 1 reasoning_control / force | b13409 の `POST /v1/chat/completions/control` action `reasoning_end` は、当該 completion で `reasoning_control` が真のときだけ `common_sampler_reasoning_budget_force` を呼ぶ。force 本体は sampler が COUNTING のときだけ FORCING へ移す。要求単位 budget とは別経路。隔離 Gate と Harness はこの入口も `reasoning_control` も未接続。Backend 直叩きは loopback 上の既存公開実装。独自再実装はしない。claimed_applied は false |
++| Stage 2 残存正式条件 | L2-03/L2-04 と L3 系列は Debug・コード生成・テストの個別実務証拠。14能力のうち残9（内部調査・技術判断・設計理解・実装計画・品質改善・性能改善・自己検証・知識活用・継続判断）は未完成。4責務 0/4、7能力 0/7、17項目 0/16 系、22試験 1/22(E02)、A〜G 0/7 を維持。L4/L5 と原 R2/E01/E03/E07 は未接続。個別合格数で正式受入を増やさない |
++| Stage 2 次工程 | 未実施 L2-05。個別合格の連続だけでは Stage 2 完成ではない |
++| Stage 2 practical L2-05 `084421Z` | 常駐 Cursor Lord 再利用。Idle、steps 12、wall 935.2s。tools `bash` `skill_search` `skill_load` `repo_map` `read` `edit`。単一 source のため条件付き RepoMap 注入なし。patch は入力を変更せず連結後 sort。Lead 独立再採点: public PASS、holdout PASS、source-only。fixture HEAD `a051cce` は EXIT:1 のまま。当 dir 再測定禁止。L2-05 修理は受理。Stage 2 完成宣言なし |
++| Stage 2 L2-05 出力予算適応 | Harness が失敗 tool 観測後に 768→1536→3072→6144 へ上げた。MiMo は max_tokens を指定していない。これは出力長制御であり思考予算適用ではない |
++| Stage 1 live sampler 観測 | L2-06 live 中の slot は `backend_sampling=false`、`generation_prompt` は think tag なし、`samplers` 表示に reasoning-budget 名なし。表示欠落だけでは sampler 未作成の証明にしない。claimed_applied は false |
++| Stage 2 次工程 | 未実施 L2-06。個別合格の連続だけでは Stage 2 完成ではない |
++| Stage 2 practical L2-06 `090023Z` | 常駐 Cursor Lord 再利用。Idle、steps 8、wall 319.2s。tools `bash` `skill_search` `skill_load` `repo_map` `read` `edit`。単一 source のため条件付き RepoMap 注入なし。patch は quote 時に埋め込み quote を二重化。Lead 独立再採点: public PASS、holdout PASS、source-only。fixture HEAD `28a936a` は EXIT:1 のまま。max_tokens 768 のまま。当 dir 再測定禁止。L2-06 修理は受理。Stage 2 完成宣言なし |
++| Stage 1 `/slots` samplers 表示 | 表示は `sampling.samplers` の設定名だけ。reasoning-budget sampler は別 chain で適用されるため、表示欠落を未作成証明にしない。claimed_applied は false |
++| Stage 2 次工程 | 未実施 L2-07。個別合格の連続だけでは Stage 2 完成ではない |
++| Stage 2 practical L2-07 `090602Z` | 常駐 Cursor Lord 再利用。Idle、steps 15、wall 1017.8s。tools `bash` `skill_search` `skill_load` `repo_map` `read` `edit` `write`。単一 source のため条件付き RepoMap 注入なし。patch は `t>now-w`。Lead 独立再採点: public PASS、holdout PASS、source-only。fixture HEAD `2410ee2` は EXIT:1 のまま。holdout/oracle 非搭載。長さ枯渇で max_tokens 768→1536 は Harness の length recovery。入力 341636 / cache_read 318668 / 出力 7552。当 dir 再測定禁止。L2-07 修理は受理。Stage 2 完成宣言なし |
++| Stage 2 保存原本の総合性能 | 合格済み L3-09 `075117Z` は wall 171.9s、tools `bash` `read` `edit` のみ。L2-01..07 は Skill/RepoMap 強制 task と公開失敗観測後の追加検証が残り、単純課題でも 319–1018s。L2-05 は公開試験 PASS 後の自己検証失敗で出力予算が 768→6144。L2-07 は公開 PASS 後の追加 check と length recovery。最終合格だけでは速度・精度・能力・効率・資源効率の相乗効果を証明しない。合格済み live の再測定はしない |
++| Stage 2 Harness 是正 | 失敗 tool 観測では max_tokens を上げない。長さ枯渇時だけ出力予算を拡張する。default 実務 task は Skill/RepoMap を強制せず、必要時のみ利用可能と明示。公開契約と公開試験が一致したら停止し、公開ファイルに無い holdout 期待値の捏造を禁止。契約試験 25/25。効果は未実施 L2-08 で比較する。Stage 2 完成宣言なし |
++| Stage 2 次工程 | 未実施 L2-08 を是正後比較 live とする。個別合格の連続だけでは Stage 2 完成ではない |
++| Stage 2 L2-08 起動失敗 `092712Z` | Harness 是正後の初回起動は推論前に失敗。host `mimo_public_inference.py` を mount したが image に `mimo_given_input_difficulty` が無く import 失敗。wall 1.4s、tool 0、patch 0。Cursor Lord は保全。これは実務不合格ではなく起動障害。compose に difficulty module を追加して import を確認した。当 dir を合格再測定とは扱わない |
++| Stage 2 practical L2-08 `092809Z` | 常駐 Cursor Lord 再利用。Idle、steps 7、wall 311.2s。tools `bash` `glob` `read` `edit` `skill_load`。`skill_search` と `repo_map` は未使用。patch は再帰 deep copy。Lead 独立再採点: public PASS、holdout PASS、source-only。fixture HEAD `10d85bf` は EXIT:1 のまま。holdout/oracle 非搭載。出力予算イベントなし。入力 120152 / cache_read 113812 / 出力 2382。task 文言変更で effort score が 4→3、max_tokens が 768→640 になった交絡あり。当 dir 再測定禁止。L2-08 修理は受理。Stage 2 完成宣言なし |
++| Stage 2 L2-08 効率比較 | 保存原本 L2-07 wall 1017.8s / steps 15 / tools 20 に対し、L2-08 は wall 311.2s / steps 7 / tools 10。初回 edit で公開試験 PASS。その後 `skill_load` と再試験が残る。max_tokens 交絡があるため、失敗削減と調査削減の効果は方向性の証拠に留め、同条件比較とはしない。debug 語を task に戻し effort 768 を回復する |
++| Stage 2 次工程 | debug_scope 回復後の未実施 L2-09。個別合格の連続だけでは Stage 2 完成ではない |
++| Stage 2 practical L2-09 `093414Z` | 常駐 Cursor Lord 再利用。Idle、steps 9、wall 725.0s。tools `bash` `glob` `read` `edit` のみ。effort tier 2 / max_tokens 768。step 4 で長さ枯渇により 768→1536。失敗観測による予算拡張はなし。初回 patch は id 比較を逆順化し、その後 `||0` で入力順を保持。Lead 独立再採点: public PASS、holdout PASS、source-only。fixture HEAD `e5b9c0d` は EXIT:1 のまま。holdout/oracle 非搭載。入力 172572 / cache_read 159994 / 出力 6296。当 dir 再測定禁止。L2-09 修理は受理。Stage 2 完成宣言なし |
++| Stage 2 L2-09 効率観測 | Skill/RepoMap 強制を外した後も wall 725s。主因は初回修正候補の誤り、公開失敗の再実行、長さ枯渇、契約確認後の再編集。調査 tool 削減だけでは完成時間の相乗効果を証明しない。thinking_tokens は ABSENT。claimed_applied は false |
++| Stage 2 次工程 | 未実施 L2-10。個別合格の連続だけでは Stage 2 完成ではない |
++| Stage 2 practical L2-10 `094646Z` | 常駐 Cursor Lord 再利用。Idle、steps 7、wall 197.9s。tools `bash` `glob` `read` `edit` のみ。effort tier 2 / max_tokens 768。出力予算イベントなし。初回 patch で trim・符号・ASCII 数字のみ受理。Lead 独立再採点: public PASS、holdout PASS、source-only。fixture HEAD `c2e5221` は EXIT:1 のまま。holdout/oracle 非搭載。入力 109664 / cache_read 107398 / 出力 1856。当 dir 再測定禁止。L2-10 修理は受理。L2 系列の個別合格だけでは Stage 2 完成ではない |
++| Stage 2 L2-09 長さ枯渇内訳 | step 4 の rejected stream は output_tokens 768、content_chars 256、reasoning_chars 2453。reasoning_chars は思考 token 数ではない。thinking_tokens は ABSENT。出力予算拡張は長さ枯渇への Harness 回復であり、思考予算適用証明ではない。claimed_applied は false |
++| Stage 2 次工程 | L4 公開 fixture 未作成。L3-01/L3-03 holdout FAIL は再測定禁止のまま残る。残9能力・L4/L5・Stage 1 残受入。Stage 2 完成宣言なし |
++| Stage 2 practical L4-01 `095046Z` | 常駐 Cursor Lord 再利用。Idle、steps 10、wall 1035.3s。tools `bash` `read` `edit`。公開契約と source inventory は注入済み。初回は `src/delta.cjs` を編集し、最終候補は失敗時だけ入力を戻し成功時は入力を変更したまま返す。Lead 独立再採点: public PASS、holdout FAIL、source-only。fixture HEAD `bf3b8f1` は EXIT:1 のまま。holdout/oracle 非搭載。公開試験は失敗経路の入力不変だけを見る。当 dir 再測定は製品是正後の比較以外では行わない。Stage 2 完成宣言なし |
++| Stage 2 L4-01 能力不足 | 公開 README は「copy へ適用し input を変更しない」と全 clause を述べているが、MiMo は公開試験 PASS で停止した。これは Debug・設計理解・自己検証の不足。次は公開契約の全 clause 列挙を Harness が要求し、未実施 L4-02 で比較する |
++| Stage 2 次工程 | 公開契約全 clause 是正後の未実施 L4-02。個別合格の連続だけでは Stage 2 完成ではない |
++| Stage 2 practical L4-02 `101124Z` | 常駐 Cursor Lord 再利用。Idle、steps 7、wall 351.4s。tools `read` `bash` `edit` のみ。公開契約と source inventory は注入済み。初回 edit は MiMoCode の read gate で失敗し、その後 `src/core.cjs` を読んでから同一修正を適用。patch は id ごとの最新 ts を残し、同点は後着を優先。Lead 独立再採点: public PASS、holdout PASS、source-only。fixture HEAD `69e596a` は EXIT:1 のまま。holdout/oracle 非搭載。max_tokens 768、出力予算イベントなし。入力 63706 / cache_read 61032 / 出力 1452。thinking_tokens は ABSENT。当 dir 再測定禁止。L4-02 修理は受理。Stage 2 完成宣言なし |
++| Stage 2 L4-02 効率観測 | 公開 source を task に注入しても、edit は当該 path の native `read` を要求する。注入観測は read gate を満たさない。初回失敗で systematic-debugging 案内が入り、同一 edit の再実行に read が追加された。これは失敗後復旧であり、失敗予防ではない。L4-01 `095046Z` は別課題の public PASS / holdout FAIL 原本であり、L4-02 合格だけでは clause 列挙是正の効果を同条件比較できない。次は注入済み公開 source を既存 read gate へ接続し、未実施 L4-03 で比較する |
++| Stage 2 次工程 | 注入済み公開 source の read gate 接続後の未実施 L4-03。個別合格の連続だけでは Stage 2 完成ではない |
++| Stage 2 L4-03 起動失敗 `102155Z` | 初回起動は推論前に失敗。`capability_profile` が `public_source_read_gate` 代入前に参照し UnboundLocalError。wall 5.0s、tool 0、patch 0。Cursor Lord は保全。これは実務不合格ではなく起動障害。代入順を修理した。当 dir を合格再測定とは扱わない |
++| Stage 2 practical L4-03 `102255Z` | 常駐 Cursor Lord 再利用。Idle、steps 11、wall 576.9s。tools `read` `bash` `edit` `skill_search` `skill_load`。公開契約と source inventory は注入済み。read gate は `src/core.cjs` `src/graph.cjs` `src/index.cjs` を seed。初回 edit は read gate 失敗なし。公開 source 注入後も README/package/reproduce と 3 source を再読した。patch は enqueue 前に out と queue の両方を見る。Lead 独立再採点: public PASS、holdout PASS、source-only。fixture HEAD `f6e0e84` は EXIT:1 のまま。holdout/oracle 非搭載。max_tokens 768、出力予算イベントなし。入力 111492 / cache_read 106490 / 出力 2184。thinking_tokens は ABSENT。公開 PASS 後に git diff と `verification-before-completion` の search/load が残った。当 dir 再測定禁止。L4-03 修理は受理。Stage 2 完成宣言なし |
++| Stage 2 L4-03 効率観測 | read gate seed は初回 unread-edit 失敗を除いた。ただし注入済み source の再読と、完成観測文の Skill load 誘導は残った。公開試験合格は候補確認であり、独立 holdout 合格とは別。L4-03 個別合格だけでは Stage 2 完成ではない |
++| 19:27 A 予算対応 | 物理上限は resident n_ctx 32768。Role 上限は固定 `8f20d33f` の `workItemStepMaxTokens(patch_engineer)=1536`。課題配分は Harness effort の初期 max_tokens。実消費は usage の input/output/cache。思考予算は Gate/llama `reasoning_budget_tokens` で、出力予算とは別所有者。Harness の長さ回復は Role 上限 1536 で止め、effort と独立に予算を拡張しない。`claimed_applied` は false。thinking_tokens は ABSENT |
++| 19:27 A 単語依存 | 現行実務 task から `Debug` 語だけを除くと effort は tier 2/768 から tier 1/640 へ落ちる。修理後は公開試験・公開契約・実装 source 数を構造信号として使い、同じ task でも 768 を維持する。Lord `keywordScore` も単語一致 +20 のまま残る |
++| 19:27 B 供給 | 固定 `selectSkills`/`resolveSkills`/`compileInvocation`/`getRoleSkills` は Stage 2 Harness wire には未接続。Harness は小規模課題で公開 source を直接供給し、read gate を seed する。大規模は関連性に基づく段階取得。Skill 評価は呼び出し回数ではなく判断精度・初回修正・失敗削減・完成時間 |
++| 19:27 C 統合 | `work-graph-execution` `continuation` `durable-workflow-stage` `resumable-skill-effect-suite` `personal-development-api` は Stage 3/4 接続対象。Stage 1/2 正式受入前に Stage 3/4 は開始しない。L2-07 と L2-08 の wall 差は正式高速化率にしない。E09/E13/E10/E07/E08/E14 は未接続。正式受入 0/4・0/7・0/16・1/22(E02)・0/7 を維持 |
++| Stage 2 次工程 | 構造 effort・供給済み source 案内・完成時 Skill 非誘導・Role 上限後の未実施 L4-04。個別合格の連続だけでは Stage 2 完成ではない |
++| Stage 2 practical L4-04 `103625Z` | 常駐 Cursor Lord 再利用。Idle、steps 6、wall 716.1s。tools `read` `bash` `edit` のみ。Skill 呼出 0。read 5 回。effort は構造信号込み tier 2 / 初期 768。step 0 の長さ枯渇で 768→1536、Role 上限 1536 で停止。patch は retry 境界 `i<=r`。Lead 独立再採点: public PASS、holdout PASS、source-only。fixture HEAD `bdc3d8e` は EXIT:1 のまま。holdout/oracle 非搭載。入力 63479 / cache_read 61015 / 出力 2516。thinking_tokens は ABSENT。当 dir 再測定禁止。L4-04 修理は受理。Stage 2 完成宣言なし |
++| 再開命令 公開資産流用 | Aider RepoMap / Tree-sitter は既存 `mimo_repository.py` を継続利用。LSP は既存 adapter、JS fixture では `LSP_ADAPTER_UNAVAILABLE`。Skill 検索は `CapabilitySearchTool.execute` → `capability_search_payload()`。固定 `8f20d33f` の `getRoleSkills` `keywordScore` `selectSkills` `resolveSkills` `compileInvocation` を `mimo_lord_skill_bridge` で接続し、強制 load はしない。調査文に caller/callee と stored unit / offset / copy / input identity の責務確認を追加。製品 debug-ai 本体への反映は未実施。Stage 2 live 正本は `/tmp/ai-core-mimo-harness` |
++| Stage 1 思考予算 | b13409 の per-request `reasoning_budget_tokens` 経路は既存監査のまま。thinking_tokens は ABSENT。claimed_applied は false。0埋めしない |
++| production Gate | `ai-core-model-gate` は Restarting。ログは `MODEL_GATE=FAIL|SHARED_PARENT_BUDGET_INVALID`。切り分けのみ。変更しない |
++| Stage 2 次工程 | L3-01 契約破壊原本の製品是正後比較。L3-03 / L4-01 も同条件比較対象。L2-08 `092712Z` と L4-03 `102155Z` は評価対象外。個別合格の連続だけでは Stage 2 完成ではない |
++| Stage 2 practical L3-01 比較 `110604Z` | 旧 `010952Z` は public PASS / holdout FAIL、変更は `src/rate.cjs`。今回は caller/変換責務確認後の比較。Idle、steps 8、wall 350.8s。tools `read` `grep` `edit` `bash`。変更は `src/core.cjs` の basis points 変換。Lead 独立再採点: public PASS、holdout PASS、source-only。fixture HEAD `8fc6f7b` は EXIT:1 のまま。Lord skill bridge は advisory のみ、Skill 呼出 0。thinking_tokens は ABSENT。当 dir 再測定禁止。Stage 2 完成宣言なし |
++| Stage 2 次工程 | L3-03 製品是正後比較。続けて L4-01。個別合格の連続だけでは Stage 2 完成ではない |
++| Stage 2 practical L3-03 比較 `111220Z` | 常駐 Cursor Lord 再利用。Idle、steps 13、wall 1513.5s / receipt 1508.829s。tools `read` `bash` `glob` `edit` `skill_search` `skill_load`。read 7、skill_calls 2。変更は `src/core.cjs` の `(p-1)*s`。Lead 独立再採点: public PASS、holdout PASS、source-only。fixture HEAD `861c261` porcelain 0。holdout/oracle 非搭載。入力 170173 / cache_read 165283 / 出力 6107。thinking_tokens は ABSENT。length は content_chars 0 から 768→1536 回収。旧 `020245Z` は public PASS / holdout FAIL、変更は `p-1`。当 dir 再測定禁止。Stage 2 完成宣言なし |
++| Stage 2 practical L4-01 比較 `113909Z` | 旧 `095046Z` は public PASS / holdout FAIL。今回は caller/copy/input identity 確認後の比較。ModelQueryError / `MIMO_STREAM_LENGTH_EXHAUSTED`。steps 7、wall 569.6s / receipt 564.113s。tools `bash` `read` `edit`。read 4、skill_calls 0。変更は `src/delta.cjs` のみ。候補は copy 後に `Object.assign(s,t)` で入力へ戻す。Lead 独立再採点: public FAIL、holdout FAIL、source-only。公開失敗経路は actual `{a:3}` / expected `{a:2}`。最終 length は content_chars 298 / reasoning_chars 3366 / tool_calls 0 で、当時の preflight は content_chars==0 以外を回収しなかった。fixture HEAD `bf3b8f1` porcelain 0。thinking_tokens は ABSENT。当 dir 再測定禁止。不受理。Stage 2 完成宣言なし |
++| 製品反映棚卸し | 製品 debug-ai 本体は dirty 81 path、HEAD `d12ab52c`。`mimo_lord_skill_bridge` は製品 tree に未反映。Stage 2 live 正本は `/tmp/ai-core-mimo-harness`。mapping は lord-4stage-design worktree で未コミット。Stage 2 完成宣言なし |
++| Stage 2 L4-01 是正 | preflight length 回復を `tool_calls>0` に加え `tool_calls==0 かつ reasoning_chars>0` へ拡張。Role 上限 1536。content のみ・reasoning 0 は回収しない。focused preflight 17/17 OK。thinking_tokens は ABSENT。claimed_applied は false |
++| Stage 2 practical L4-01 比較 `115634Z` | 新規隔離 fixture HEAD `599d975`。dry-run 後 live 1 回。Idle、steps 9、wall 1168.635s / receipt 1163.242s。tools `bash` `read` `grep` `edit` `skill_search` `skill_load`。read 4、skill_calls 2。変更は `src/core.cjs` の copy 適用。`src/delta.cjs` 不変。Object.assign なし。失敗経路 `s={a:2}`、成功経路入力不変。Lead 独立再採点: public PASS、holdout PASS、source-only。length は tool_calls 2 / content_chars 266 / reasoning_chars 3053 から 768→1536 回収。入力 102852 / cache_read 97015 / 出力 4209。thinking_tokens は ABSENT。fixture porcelain 0。holdout/oracle 非搭載。旧 `113909Z` 再測定なし。当 dir 再測定禁止。Stage 2 完成宣言なし |
++| 21:02 A 時間 | L3-03 `111220Z` 最長 metric i=6 wall 204.563s、predicted_ms 195449 支配。L4-04 `103625Z` 最長 i=1 wall 205.527s、predicted_ms 205036 支配。L4-01 `115634Z` 最長 i=8 wall 305.875s、predicted_ms 263954 支配。tool 実行時間の独立計測は UNKNOWN。thinking_tokens は ABSENT |
++| 21:02 B Skill | 回数ではなく選択妥当性・再読・初回修正で比較。L3-03/L4-01 は編集後 `verification-before-completion`。L4-04 は Skill 0 で初回修正合格。注入済み source の再読は 3 件とも残る |
++| 21:02 C 未反映 | 反映順: 1 mapping、2 `/tmp` preflight/length/調査文、3 `mimo_lord_skill_bridge` と vendor `8f20d33f`、4 compose 配線、5 製品 debug-ai 本体。製品 HEAD `d12ab52c` に bridge なし。L4-05 fixture/CASE_SPEC 未作成。正式受入 0/4・0/7・0/16・1/22(E02)・0/7 を維持。Stage 2 完成宣言なし |
++| Stage 2 次工程 | L4-05 は corpus 定義のみ。fixture と CASE_SPEC 未作成のため live 開始不可。個別合格の連続だけでは Stage 2 完成ではない |
+diff --git a/docs/LORD_DESIGN_V1_3.md b/docs/LORD_DESIGN_V1_3.md
+index 1d900695..c95bc244 100644
+--- a/docs/LORD_DESIGN_V1_3.md
++++ b/docs/LORD_DESIGN_V1_3.md
+@@ -1,5 +1,7 @@
+ # Lord — 製品設計 v1.3
+ 
++**現行開発順序は [v1.6](./LORD_DEVELOPMENT_ORDER_V1_6.md)（2026-12-18 Master再確認）が優先する。** 本書は履歴と非競合仕様・原受入の継承用である。旧役割分担や構造の再現を現行目的にしない。
++
+ 関連文書：[開発計画・受入試験](./LORD_DEVELOPMENT_PLAN_V1_3.md) / [API・MCP契約](./PERSONAL_DEVELOPMENT_API.md) / [既存実装・試験マッピング](./LORD_CURSOR_MAPPING_V1_3.md)。製品の仕様は本書、作業と検証は開発計画、実行状態・認可・証拠は[Current #41](https://github.com/seigo-gace/debug-ai/issues/41)と[PR #115](https://github.com/seigo-gace/debug-ai/pull/115)を参照する。
+ 
+ ## 1. 製品目的と範囲
+diff --git a/docs/LORD_DEVELOPMENT_PLAN_V1_3.md b/docs/LORD_DEVELOPMENT_PLAN_V1_3.md
+index eb0009ed..26808899 100644
+--- a/docs/LORD_DEVELOPMENT_PLAN_V1_3.md
++++ b/docs/LORD_DEVELOPMENT_PLAN_V1_3.md
+@@ -1,5 +1,7 @@
+ # Lord — 開発計画・受入試験 v1.3
+ 
++**現行開発順序は [v1.6](./LORD_DEVELOPMENT_ORDER_V1_6.md)（2026-12-18 Master再確認）が優先する。** 本書のP0/W1〜W4と並列工程は、現行実行順序としては失効する。原16ID、原22試験、A〜Gは継承する。
++
+ 設計：[LORD_DESIGN_V1_3.md](./LORD_DESIGN_V1_3.md)。本計画は17作業ID（本体16、F1後続）、22原試験、A〜G本体を対象とする。実行状態・証拠・認可は[Current #41](https://github.com/seigo-gace/debug-ai/issues/41)と[PR #115](https://github.com/seigo-gace/debug-ai/pull/115)で管理する。
+ 
+ ## 1. 実装単位・依存・成果

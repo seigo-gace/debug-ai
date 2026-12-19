@@ -1,0 +1,174 @@
+{
+  "method": "zero_shot_cot",
+  "pass_count": 16,
+  "fail_count": 0,
+  "total": 16,
+  "thinking_observations": {
+    "finish_reason_length": 0,
+    "content_empty": 0,
+    "reasoning_present": 7,
+    "think_leak": 0
+  },
+  "items": [
+    {
+      "id": "arxiv2305.04091v3:A1.T17:e1",
+      "pass": true,
+      "graded_from": "step1",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": false,
+      "completion_tokens": 132,
+      "think_tag_leaked_in_content": false
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T17:e2",
+      "pass": true,
+      "graded_from": "step1",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": true,
+      "completion_tokens": 292,
+      "think_tag_leaked_in_content": false
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T18:e1",
+      "pass": true,
+      "graded_from": "step1",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": false,
+      "completion_tokens": 70,
+      "think_tag_leaked_in_content": false
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T18:e2",
+      "pass": true,
+      "graded_from": "step1",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": true,
+      "completion_tokens": 200,
+      "think_tag_leaked_in_content": false
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T19:e1",
+      "pass": true,
+      "graded_from": "step1",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": true,
+      "completion_tokens": 173,
+      "think_tag_leaked_in_content": false
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T19:e2",
+      "pass": true,
+      "graded_from": "step1",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": true,
+      "completion_tokens": 100,
+      "think_tag_leaked_in_content": false
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T20:e1",
+      "pass": true,
+      "graded_from": "step1",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": true,
+      "completion_tokens": 155,
+      "think_tag_leaked_in_content": false
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T20:e2",
+      "pass": true,
+      "graded_from": "step1",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": true,
+      "completion_tokens": 249,
+      "think_tag_leaked_in_content": false
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T21:e1",
+      "pass": true,
+      "graded_from": "step1",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": false,
+      "completion_tokens": 130,
+      "think_tag_leaked_in_content": false
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T21:e2",
+      "pass": true,
+      "graded_from": "step1",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": false,
+      "completion_tokens": 59,
+      "think_tag_leaked_in_content": false
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T22:e1",
+      "pass": true,
+      "graded_from": "step1",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": true,
+      "completion_tokens": 121,
+      "think_tag_leaked_in_content": false
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T22:e2",
+      "pass": true,
+      "graded_from": "step1",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": false,
+      "completion_tokens": 37,
+      "think_tag_leaked_in_content": false
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T25:e1",
+      "pass": true,
+      "graded_from": "step1",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": false,
+      "completion_tokens": 98,
+      "think_tag_leaked_in_content": false
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T25:e2",
+      "pass": true,
+      "graded_from": "step1",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": false,
+      "completion_tokens": 90,
+      "think_tag_leaked_in_content": false
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T26:e1",
+      "pass": true,
+      "graded_from": "step1",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": false,
+      "completion_tokens": 85,
+      "think_tag_leaked_in_content": false
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T26:e2",
+      "pass": true,
+      "graded_from": "step1",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": false,
+      "completion_tokens": 147,
+      "think_tag_leaked_in_content": false
+    }
+  ]
+}

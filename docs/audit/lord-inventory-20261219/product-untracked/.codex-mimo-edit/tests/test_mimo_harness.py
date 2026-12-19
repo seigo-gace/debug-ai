@@ -1,0 +1,131 @@
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+import os
+from unittest.mock import patch
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from runtime.mimo_harness import (HarnessError, _collect_candidate, _prepare_workspace, _request_kwargs,
+                                 build_receipt, preflight_budget, _safe_messages)
+
+
+class FakeResponse:
+    def __init__(self, value):
+        self.value = value
+    def __enter__(self):
+        return self
+    def __exit__(self, *args):
+        return False
+    def read(self):
+        return json.dumps(self.value).encode()
+    def __iter__(self):
+        return iter(())
+
+
+def fake_json_load(response):
+    return response.value
+
+
+class MimoHarnessTests(unittest.TestCase):
+    def test_request_body_drops_client_only_options(self):
+        result = _request_kwargs(
+            {"base_url": "http://gate/v1", "api_key": "secret", "max_tokens": 512,
+             "extra_headers": {"X-AI-Core-Client": "mimo-harness"}},
+            {"tools": [{"type": "function"}]},
+        )
+        self.assertEqual(result, {"max_tokens": 512, "tools": [{"type": "function"}]})
+
+    def test_preflight_uses_native_budget_and_does_not_clamp(self):
+        with patch("runtime.mimo_harness.urllib.request.urlopen", return_value=FakeResponse({
+            "context_tokens": 8192, "input_tokens": 4000,
+            "output_tokens_available": 4160, "requested_max_tokens": 512,
+            "effective_max_tokens": 512, "margin_tokens": 32,
+        })) as opened, patch("runtime.mimo_harness.json.load", side_effect=fake_json_load):
+            result = preflight_budget(
+                base_url="http://127.0.0.1:18189/v1", api_key="x",
+                model="/models/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+                messages=[{"role": "user", "content": "task"}],
+                request_kwargs={"max_tokens": 512},
+            )
+        self.assertEqual(result["input_tokens"], 4000)
+        request = opened.call_args.args[0]
+        self.assertEqual(request.full_url, "http://127.0.0.1:18189/v1/chat/completions/input_tokens")
+        self.assertEqual(request.headers["X-ai-core-client"], "mimo-harness")
+
+    def test_preflight_rejects_insufficient_output_instead_of_shortening(self):
+        with patch("runtime.mimo_harness.urllib.request.urlopen", return_value=FakeResponse({
+            "context_tokens": 8192, "input_tokens": 7900,
+            "output_tokens_available": 260, "requested_max_tokens": 512,
+            "effective_max_tokens": 0, "margin_tokens": 32,
+        })) as opened, patch("runtime.mimo_harness.json.load", side_effect=fake_json_load):
+            with self.assertRaisesRegex(HarnessError, "MIMO_CONTEXT_BUDGET_EXCEEDED"):
+                preflight_budget(
+                    base_url="http://gate/v1", api_key="x", model="mimo",
+                    messages=[], request_kwargs={"max_tokens": 512},
+                )
+        self.assertEqual(opened.call_count, 1)
+
+    def test_clean_source_is_cloned_and_candidate_is_saved_separately(self):
+        with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as work_dir, tempfile.TemporaryDirectory() as candidate_dir:
+            source = Path(source_dir)
+            work = Path(work_dir) / "workspace"
+            candidate = Path(candidate_dir)
+            subprocess.run(["git", "init", "-q", str(source)], check=True)
+            subprocess.run(["git", "-C", str(source), "config", "user.email", "test@example.invalid"], check=True)
+            subprocess.run(["git", "-C", str(source), "config", "user.name", "test"], check=True)
+            (source / "main.py").write_text("value = 1\n", encoding="utf-8")
+            (source / "run.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+            os.chmod(source / "run.sh", 0o755)
+            subprocess.run(["git", "-C", str(source), "add", "main.py", "run.sh"], check=True)
+            subprocess.run(["git", "-C", str(source), "commit", "-qm", "fixture"], check=True)
+            revision = _prepare_workspace(source, work)
+            self.assertEqual(revision, subprocess.check_output(["git", "-C", str(work), "rev-parse", "HEAD"], text=True).strip())
+            self.assertEqual((work / "run.sh").stat().st_mode & 0o777, 0o755)
+            (work / "main.py").write_text("value = 2\n", encoding="utf-8")
+            result = _collect_candidate(work, candidate, revision)
+            self.assertTrue(Path(result["patch"]).read_bytes())
+            self.assertEqual((source / "main.py").read_text(encoding="utf-8"), "value = 1\n")
+
+    def test_dirty_source_is_rejected(self):
+        with tempfile.TemporaryDirectory() as source_dir, tempfile.TemporaryDirectory() as work_dir:
+            source = Path(source_dir)
+            subprocess.run(["git", "init", "-q", str(source)], check=True)
+            subprocess.run(["git", "-C", str(source), "config", "user.email", "test@example.invalid"], check=True)
+            subprocess.run(["git", "-C", str(source), "config", "user.name", "test"], check=True)
+            (source / "main.py").write_text("value = 1\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(source), "add", "main.py"], check=True)
+            subprocess.run(["git", "-C", str(source), "commit", "-qm", "fixture"], check=True)
+            (source / "main.py").write_text("value = 2\n", encoding="utf-8")
+            with self.assertRaisesRegex(HarnessError, "MIMO_SOURCE_NOT_CLEAN"):
+                _prepare_workspace(source, Path(work_dir) / "workspace")
+
+    def test_receipt_removes_reasoning_fields_only(self):
+        result = _safe_messages([{
+            "role": "assistant", "content": "answer",
+            "reasoning_content": "hidden",
+            "tool_calls": [{"id": "call-1"}],
+        }])
+        self.assertEqual(result, [{"role": "assistant", "content": "answer", "tool_calls": [{"id": "call-1"}]}])
+
+    def test_receipt_records_effective_generation_settings(self):
+        class FakeModel:
+            token_stats = None
+            config = type("Config", (), {"model_name": "mimo"})()
+
+        receipt = build_receipt(
+            type("Agent", (), {"model": FakeModel(), "messages": []})(),
+            "DONE",
+            "ok",
+            task="task",
+            preflight=[],
+            generation={"temperature": 1.0, "max_tokens": 512, "stream": False},
+        )
+        self.assertEqual(receipt["generation"]["temperature"], 1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

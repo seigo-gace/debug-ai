@@ -1,0 +1,171 @@
+{
+  "schema": "mimo-phase-b.stage1-s1-3-saved-thinking/v1",
+  "utc_written": "20261218T131500Z",
+  "source": "saved_files_only_no_remeasure",
+  "phase_a_failure_receipts": [
+    {
+      "path": "/home/admin1/mimo-phase-a-20261217/runs/percentage-t0.2-s1/receipt.json",
+      "model": "/models/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+      "status": "ModelQueryError",
+      "message_indicator": "MIMO_STREAM_LENGTH_EXHAUSTED",
+      "completion_tokens": 312,
+      "thinking_tokens_phase_a_debug": null
+    },
+    {
+      "path": "/home/admin1/mimo-phase-a-20261217/runs/slug-t0.2-s3/receipt.json",
+      "model": "/models/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+      "status": "Interrupted",
+      "message_indicator": "sigterm",
+      "completion_tokens": 2906,
+      "thinking_tokens_phase_a_debug": null
+    }
+  ],
+  "llama_cpp_saved_completions": [
+    {
+      "path": "/home/admin1/mimo-phase-b-20261217/bench/results/20261218T101403Z/completion_mimo_t8_0-7_candidate_t04.json",
+      "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": true,
+      "completion_tokens": 103,
+      "prompt_tokens": 7613,
+      "note": "long synthetic harness payload; reasoning+tool-call style content"
+    },
+    {
+      "path": "/home/admin1/mimo-phase-b-20261217/bench/results/20261218T101403Z/completion_mimo_t6_0-5_candidate_t04.json",
+      "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": true,
+      "completion_tokens": 103,
+      "prompt_tokens": 7613
+    },
+    {
+      "path": "/home/admin1/mimo-phase-b-20261217/bench/results/20261218T104356Z/completion_mimo_t8_0-7_candidate_t04_remeasure.json",
+      "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": true,
+      "completion_tokens": 103,
+      "prompt_tokens": 7613
+    },
+    {
+      "path": "/home/admin1/mimo-phase-b-20261217/bench/results/20261218T105835Z/completion_mimo_t6_0-7_candidate_t04.json",
+      "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": true,
+      "completion_tokens": 103,
+      "prompt_tokens": 7613
+    },
+    {
+      "path": "/home/admin1/mimo-phase-b-20261217/bench/results/20261218T101403Z/completion_mimo_t8_0-7_smoke.json",
+      "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+      "finish_reason": "length",
+      "content_empty": true,
+      "reasoning_content_present": true,
+      "completion_tokens": 16,
+      "prompt_tokens": 7613,
+      "classification": "MAX_TOKENS_SMOKE_CUTOFF",
+      "note": "Long candidate prompt with max_tokens=16 smoke per run.log; not Stage 1 thinking-efficiency completion"
+    },
+    {
+      "path": "/home/admin1/mimo-phase-b-20261217/bench/results/20261218T101403Z/completion_mimo_t6_0-5_smoke_rerun.json",
+      "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+      "finish_reason": "length",
+      "content_empty": true,
+      "reasoning_content_present": true,
+      "completion_tokens": 16,
+      "prompt_tokens": 7613,
+      "classification": "MAX_TOKENS_SMOKE_CUTOFF",
+      "note": "Long prompt smoke rerun with max_tokens=16; not Stage 1 thinking-efficiency completion"
+    },
+    {
+      "path": "/home/admin1/mimo-phase-b-20261217/bench/results/20261218T105835Z/completion_mimo_t6_0-7_smoke.json",
+      "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": false,
+      "completion_tokens": 13,
+      "prompt_tokens": 20,
+      "content_literal": "Ready should be one short sentence.</think>Ready.",
+      "classification": "THINKING_ANSWER_SEPARATION_FAIL",
+      "note": "reasoning_content field absent but </think> leaked into content; absence of field does not imply separation"
+    },
+    {
+      "path": "/home/admin1/mimo-phase-b-20261217/bench/results/20261218T042253Z/completion_baseline_greedy.json",
+      "model": "/models/quants/MiMo-V2.6-Distill-Qwen-9B-Q4_0.gguf",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": true,
+      "completion_tokens": 163,
+      "prompt_tokens": 7613,
+      "note": "Q4_0 not Q4_K_M; greedy quality compare evidence"
+    },
+    {
+      "path": "/home/admin1/mimo-phase-b-20261217/bench/results/20261218T042253Z/completion_baseline_t04.json",
+      "model": "/models/quants/MiMo-V2.6-Distill-Qwen-9B-Q4_0.gguf",
+      "finish_reason": "stop",
+      "content_empty": false,
+      "reasoning_content_present": false,
+      "completion_tokens": 143,
+      "prompt_tokens": 7613,
+      "note": "Q4_0 greedy path artifact"
+    }
+  ],
+  "quality_artifacts_not_completions": [
+    "/home/admin1/mimo-phase-b-20261217/bench/results/20261218T042253Z/quality_greedy_compare.json",
+    "/home/admin1/mimo-phase-b-20261217/bench/results/20261218T042253Z/quality_quant_t04_compare.json"
+  ],
+  "thinking_efficiency_findings": {
+    "phase_a": "thinking_tokens null in phase-a-debug.jsonl; failure receipts show stream exhaustion and sigterm interruption",
+    "q4_km_long_completions": "All four long Q4_K_M candidate_t04 files: finish_reason stop, reasoning_content present, content non-empty, 103 completion_tokens; tool-call dominated content",
+    "max_tokens_smoke_cutoffs": [
+      "20261218T101403Z/completion_mimo_t8_0-7_smoke.json",
+      "20261218T101403Z/completion_mimo_t6_0-5_smoke_rerun.json"
+    ],
+    "thinking_answer_separation_fail": [
+      "20261218T105835Z/completion_mimo_t6_0-7_smoke.json"
+    ],
+    "stage1_thinking_efficiency_conclusion": "deferred; 16-token long smokes are instrumentation cutoffs, not normal answer-cutoff evidence"
+  },
+  "given_input_oracle_inventory_missing_axes": {
+    "axes_sought": ["反証", "複数条件の整合"],
+    "searched": [
+      "/home/admin1/mimo-phase-a-20261217/bench/fixtures/ (path absent)",
+      "/home/admin1/mimo-phase-b-20261217/bench/fixtures/",
+      "/home/admin1/projects/debug-ai/.worktrees/lord-4stage-design-20261218/scripts/"
+    ],
+    "candidates_rejected": [
+      {
+        "path": "/home/admin1/mimo-phase-b-20261217/bench/fixtures/synthetic-harness-task.txt",
+        "reason": "Stage 2 repair; requires skill_search and repo edit"
+      },
+      {
+        "path": "/home/admin1/mimo-phase-b-20261217/bench/fixtures/synthetic-review-task.txt",
+        "reason": "Stage 2 independent reviewer task"
+      },
+      {
+        "path": "/home/admin1/mimo-phase-b-20261217/bench/fixtures/replay-label-explicit-s2.json",
+        "reason": "Stage 2 repair replay with skill_search"
+      },
+      {
+        "path": "/home/admin1/projects/debug-ai/.worktrees/lord-4stage-design-20261218/scripts/codegen-benchmark-suite.js",
+        "reason": "codegen specs require file writes; oracle in product harness not a locked given-input ID set here"
+      },
+      {
+        "path": "/home/admin1/projects/debug-ai/.worktrees/lord-4stage-design-20261218/scripts/real-debug-corpus.json",
+        "reason": "L1+ repair corpus excluded from Stage 1"
+      }
+    ],
+    "deterministic_oracle_ids_found": [],
+    "decision": "GAP_STOP"
+  },
+  "gap_stop_supersession": {
+    "previous_decision": "GAP_STOP",
+    "scope": "local_fixtures_and_pre_appendix_lock_search",
+    "note": "GAP_STOP applied to local fixtures; published appendix gold lock later created a closed set.",
+    "superseded_for_s1_2_closed_set": "/home/admin1/mimo-phase-b-20261217/bench/stage1_published_appendix_gold_lock.json",
+    "utc": "20261218T150255Z"
+  }
+}

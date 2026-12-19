@@ -1,0 +1,36 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Let me analyze this step by step.\n\n**Understanding the problem:**\n- A coin starts heads up.\n- Four people (Walter, Mikayla, Larry, Ryan) each \"do not flip the coin.\"\n- \"Flip\" here means \"reverse\" — so flipping would reverse the coin from heads to tails.\n- The question is whether the coin is still heads up.\n\n**Reasoning:**\n- The coin starts heads up.\n- Nobody flipped it, so nothing reversed it.\n- Since no reversal occurred, the coin remains in its original state.\n\n**Conclusion:**\nYes, the coin is still heads up.\n\n**Answer:** Yes, the coin is still heads up."
+      }
+    }
+  ],
+  "created": 1797607610,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 150,
+    "prompt_tokens": 94,
+    "total_tokens": 244,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-o3oFiVaEE4IjfDtY6Hcg3lQnL2MUf4is",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 94,
+    "prompt_ms": 2698.383,
+    "prompt_per_token_ms": 28.706202127659573,
+    "prompt_per_second": 34.835677515015476,
+    "predicted_n": 150,
+    "predicted_ms": 11182.415,
+    "predicted_per_token_ms": 75.04976510067115,
+    "predicted_per_second": 13.32449207080939
+  }
+}

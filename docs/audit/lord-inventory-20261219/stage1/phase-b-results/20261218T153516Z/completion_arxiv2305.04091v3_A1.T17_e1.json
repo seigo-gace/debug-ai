@@ -1,0 +1,37 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "The total wages over the 15 days:\n$15 \\times 90 = 1350$\n\nTotal wages for the first 7 days:\n$7 \\times 87 = 609$\n\nTotal wages for the last 7 days:\n$7 \\times 92 = 644$\n\nThe 8th day's wage is the remainder:\n$1350 - 609 - 644 = 97$\n\n**Answer: (D) $97**",
+        "reasoning_content": "Let me check the reasoning.\n\nThe user asks a math problem. Let me solve it.\n\nTotal wages over 15 days = 15 × 90 = 1350.\nFirst 7 days total = 7 × 87 = 609.\nLast 7 days total = 7 × 92 = 644.\nMiddle day (8th) = 1350 - 609 - 644 = 97.\n\nAnswer: $97, option (D).\n\nLet me double check: 1350 - 609 = 741. 741 - 644 = 97. Yes.\n\nNow let me present the answer."
+      }
+    }
+  ],
+  "created": 1797608173,
+  "model": "/models/quants/MiMo-V2.6-Distill-Qwen-9B-Q4_0.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 286,
+    "prompt_tokens": 110,
+    "total_tokens": 396,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-7BsfZhyv0Go3RqAetZIg7oiN6jWtGKrU",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 110,
+    "prompt_ms": 3210.942,
+    "prompt_per_token_ms": 29.19038181818182,
+    "prompt_per_second": 34.25785953156426,
+    "predicted_n": 286,
+    "predicted_ms": 21683.659,
+    "predicted_per_token_ms": 76.08301403508771,
+    "predicted_per_second": 13.143538182370419
+  }
+}

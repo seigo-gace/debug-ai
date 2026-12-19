@@ -1,0 +1,9 @@
+diff --git a/src/index.cjs b/src/index.cjs
+index e3121db..8029ae7 100644
+--- a/src/index.cjs
++++ b/src/index.cjs
+@@ -1 +1 @@
+-module.exports=a=>a[a.length];
+\ No newline at end of file
++module.exports=a=>a[a.length-1];
+\ No newline at end of file

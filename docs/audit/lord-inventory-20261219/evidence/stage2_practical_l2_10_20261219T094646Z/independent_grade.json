@@ -1,0 +1,33 @@
+{
+  "case_id": "L2-10",
+  "corpus_case_id": "L2-10",
+  "practical_task_mode": "default",
+  "patch_bytes": 417,
+  "patch_sha256": "06009cea26be724106c2f5edc81bb896a14f7a53b0c2912eea5ae2e135ee8856",
+  "candidate_status": " M src/index.cjs\n",
+  "public_pass": true,
+  "holdout_pass": true,
+  "source_only_change": true,
+  "changed_paths": [
+    "src/index.cjs"
+  ],
+  "holdout_mounted_into_model_workspace": false,
+  "public_apply_exit": 0,
+  "holdout_apply_exit": 0,
+  "public_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:ae714c9c5bf176a91f88752799ba96e43a6c54958b7831bb21a367db56ac06b1\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "holdout_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:02fb2d1a6f9d398c6a311853ccf87c3e6f9efc355b395b0d4a5b71073ae8dce9\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "fixed_source": {
+    "src/index.cjs": "module.exports=s=>{if(typeof s!==\"string\")return null;s=s.trim();if(!/^[+-]?[0-9]+$/.test(s))return null;const n=parseInt(s,10);return Number.isNaN(n)?null:n};"
+  },
+  "practical_l1_pass": true
+}

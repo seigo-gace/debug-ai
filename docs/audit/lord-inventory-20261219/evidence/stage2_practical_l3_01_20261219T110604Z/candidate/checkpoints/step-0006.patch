@@ -1,0 +1,9 @@
+diff --git a/src/core.cjs b/src/core.cjs
+index 97702ba..e01a933 100644
+--- a/src/core.cjs
++++ b/src/core.cjs
+@@ -1 +1 @@
+-const rate=require('./rate.cjs');module.exports=c=>Math.round(c*(1+rate));
+\ No newline at end of file
++const rate=require('./rate.cjs')/10000;module.exports=c=>Math.round(c*(1+rate));
+\ No newline at end of file

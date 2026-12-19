@@ -1,0 +1,37 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "The last letters of each word are:\n\n- Jacky → **y**\n- Socorro → **o**\n- Mark → **k**\n- Wanda → **a**\n\nConcatenated: **yoka**",
+        "reasoning_content": "We need: \"Jacky Socorro Mark Wanda\" — last letters of each word:\n- Jacky → y\n- Socorro → o\n- Mark → k\n- Wanda → a\n\nConcatenated: \"yoka\"\n\nSimple."
+      }
+    }
+  ],
+  "created": 1797606598,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 105,
+    "prompt_tokens": 27,
+    "total_tokens": 132,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-JPm0YbmGaTLs0uWyMqhl0eidYDMAOnXi",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 27,
+    "prompt_ms": 1085.098,
+    "prompt_per_token_ms": 40.18881481481481,
+    "prompt_per_second": 24.882545171035243,
+    "predicted_n": 105,
+    "predicted_ms": 9198.793,
+    "predicted_per_token_ms": 88.44993269230768,
+    "predicted_per_second": 11.305831101971748
+  }
+}

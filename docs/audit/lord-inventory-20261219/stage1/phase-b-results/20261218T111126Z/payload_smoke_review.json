@@ -1,0 +1,1 @@
+{"model": "bench", "messages": [{"role": "system", "content": "Reply with one short sentence."}, {"role": "user", "content": "Say reviewed."}], "temperature": 0.4, "seed": 1, "max_tokens": 16, "stream": false}

@@ -1,0 +1,234 @@
+{
+  "schema": "mimo-phase-b.stage1-published-appendix-gold-lock/v1",
+  "utc_written": "20261218T145100Z",
+  "source": {
+    "arxiv_id": "2305.04091",
+    "version": "v3",
+    "section": "Appendix A.2",
+    "html_path": "/home/admin1/mimo-phase-b-20261217/bench/arxiv_2305.04091.html"
+  },
+  "id_convention": "arxiv2305.04091v3:A1.T{table}:e{example_index}",
+  "gold_policy": {
+    "paper_output_is_gold": false,
+    "gold_source": "independently_computed_from_verbatim_q_only",
+    "ambiguous_q_excluded": true
+  },
+  "excluded_tables": [
+    {
+      "table": "23",
+      "dataset": "CommonsenseQA",
+      "reason": "Multiple-choice commonsense; correct option not derivable from Q text alone without external knowledge base."
+    },
+    {
+      "table": "24",
+      "dataset": "StrategyQA",
+      "reason": "Yes/No strategy questions; truth not derivable from Q text alone without external world knowledge."
+    }
+  ],
+  "excluded_items": [],
+  "included_items": [
+    {
+      "id": "arxiv2305.04091v3:A1.T17:e1",
+      "table": "17",
+      "example_index": 1,
+      "domain": "AQuA",
+      "verbatim_q": "The average wages of a worker during a fortnight comprising of 15 consecutive working days was $90 per day. During the first 7 days, his average wage was $87 per day and the average wage during the last 7 days was $92 per day. What was his wage on the 8th day? Answer Choices: (A) $83 (B) $92 (C) $90 (D) $97 (E) $104",
+      "gold": {
+        "type": "multiple_choice_letter",
+        "value": "D",
+        "display": "$97"
+      },
+      "computation_note": "Total fortnight wages 15×90=1350. First 7 days 7×87=609, last 7 days 7×92=644. Day 8 wage = 1350−609−644 = 97 → choice (D)."
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T17:e2",
+      "table": "17",
+      "example_index": 2,
+      "domain": "AQuA",
+      "verbatim_q": "If 27 bottles of soda cost A cents, how much will B bottles cost in dollars? Answer Choices: (A) AB/2700 (B) 27/AB (C) AB/270 (D) 2700/AB (E) 100AB/27",
+      "gold": {
+        "type": "multiple_choice_letter",
+        "value": "A",
+        "display": "AB/2700"
+      },
+      "computation_note": "Unit cost A/27 cents per bottle. B bottles cost B·(A/27) cents = AB/27 cents = AB/(27·100) dollars = AB/2700."
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T18:e1",
+      "table": "18",
+      "example_index": 1,
+      "domain": "GSM8K",
+      "verbatim_q": "James decides to run 3 sprints 3 times a week. He runs 60 meters each sprint. How many total meters does he run a week?",
+      "gold": {
+        "type": "number",
+        "value": "540",
+        "unit": "meters"
+      },
+      "computation_note": "3 sprints × 3 sessions × 60 m = 540."
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T18:e2",
+      "table": "18",
+      "example_index": 2,
+      "domain": "GSM8K",
+      "verbatim_q": "In a dance class of 20 students, 20% enrolled in contemporary dance, 25% of the remaining enrolled in jazz dance, and the rest enrolled in hip-hop dance. What percentage of the entire students enrolled in hip-hop dance?",
+      "gold": {
+        "type": "percentage",
+        "value": "60"
+      },
+      "computation_note": "Contemporary 20% of 20 = 4; remaining 16; jazz 25% of 16 = 4; hip-hop 20−4−4 = 12; 12/20 = 60%."
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T19:e1",
+      "table": "19",
+      "example_index": 1,
+      "domain": "MultiArith",
+      "verbatim_q": "The school cafeteria ordered 42 red apples and 7 green apples for students lunches. But, if only 9 students wanted fruit, how many extra did the cafeteria end up with?",
+      "gold": {
+        "type": "number",
+        "value": "40"
+      },
+      "computation_note": "Total apples 42+7=49. Standard one-apple-per-student reading: 49−9 = 40 extra."
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T19:e2",
+      "table": "19",
+      "example_index": 2,
+      "domain": "MultiArith",
+      "verbatim_q": "Carol and her mom were picking carrots from their garden. Carol picked 29 and her mother picked 16. If only 38 of the carrots were good, how many bad carrots did they have?",
+      "gold": {
+        "type": "number",
+        "value": "7"
+      },
+      "computation_note": "Picked 29+16=45; bad = 45−38 = 7."
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T20:e1",
+      "table": "20",
+      "example_index": 1,
+      "domain": "SVAMP",
+      "verbatim_q": "Mom buys 70 white t - shirts in total. If white t - shirts can be purchased in packages and mom buys 14 packages. How many white t - shirts does each package have?",
+      "gold": {
+        "type": "number",
+        "value": "5"
+      },
+      "computation_note": "70 ÷ 14 = 5 shirts per package."
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T20:e2",
+      "table": "20",
+      "example_index": 2,
+      "domain": "SVAMP",
+      "verbatim_q": "Jesse’s rooms are 19 feet long and 18 feet wide. If she has 20 rooms in all. How much carpet does she need to cover the floors of all rooms?",
+      "gold": {
+        "type": "number",
+        "value": "6840",
+        "unit": "square_feet"
+      },
+      "computation_note": "Floor area per room 19×18=342 sq ft; 20 rooms → 342×20 = 6840."
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T21:e1",
+      "table": "21",
+      "example_index": 1,
+      "domain": "AddSub",
+      "verbatim_q": "There were 28 bales of hay in the barn. Tim stacked bales in the barn today. There are now 54 bales of hay in the barn. How many bales did he store in the barn ?",
+      "gold": {
+        "type": "number",
+        "value": "26"
+      },
+      "computation_note": "54−28 = 26 bales added."
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T21:e2",
+      "table": "21",
+      "example_index": 2,
+      "domain": "AddSub",
+      "verbatim_q": "There were 6 roses in the vase. Mary cut some roses from her flower garden. There are now 16 roses in the vase. How many roses did she cut ?",
+      "gold": {
+        "type": "number",
+        "value": "10"
+      },
+      "computation_note": "Roses added 16−6 = 10."
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T22:e1",
+      "table": "22",
+      "example_index": 1,
+      "domain": "SingleEq",
+      "verbatim_q": "After eating at the restaurant, Sally, Sam, and Alyssa decided to divide the bill evenly. If each person paid 45 dollars, what was the total of the bill ?",
+      "gold": {
+        "type": "number",
+        "value": "135",
+        "unit": "dollars"
+      },
+      "computation_note": "3 people × $45 = $135."
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T22:e2",
+      "table": "22",
+      "example_index": 2,
+      "domain": "SingleEq",
+      "verbatim_q": "Mary is baking a cake. The recipe wants 8 cups of flour. She already put in 2 cups. How many more cups does she need to add ?",
+      "gold": {
+        "type": "number",
+        "value": "6"
+      },
+      "computation_note": "8−2 = 6 cups."
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T25:e1",
+      "table": "25",
+      "example_index": 1,
+      "domain": "Last Letters",
+      "verbatim_q": "Take the last letters of each words in \"Lino Mariel Aditya Elisabeth\" and concatenate them",
+      "gold": {
+        "type": "string",
+        "value": "olah"
+      },
+      "computation_note": "Lino→o, Mariel→l, Aditya→a, Elisabeth→h → olah."
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T25:e2",
+      "table": "25",
+      "example_index": 2,
+      "domain": "Last Letters",
+      "verbatim_q": "Take the last letters of each words in \"Jacky Socorro Mark Wanda\" and concatenate them",
+      "gold": {
+        "type": "string",
+        "value": "yoka"
+      },
+      "computation_note": "Jacky→y, Socorro→o, Mark→k, Wanda→a → yoka."
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T26:e1",
+      "table": "26",
+      "example_index": 1,
+      "domain": "Coin Flip",
+      "verbatim_q": "A coin is heads up. Walter does not flip the coin. Mikayla does not flip the coin. Larry does not flip the coin. Ryan does not flip the coin. Is the coin still heads up? Note that \"flip\" here means \"reverse\".",
+      "gold": {
+        "type": "yes_no",
+        "value": "Yes"
+      },
+      "computation_note": "Zero reverses; state remains heads up."
+    },
+    {
+      "id": "arxiv2305.04091v3:A1.T26:e2",
+      "table": "26",
+      "example_index": 2,
+      "domain": "Coin Flip",
+      "verbatim_q": "A coin is heads up. Lorena does not flip the coin. Shana does not flip the coin. Priscilla does not flip the coin. Summer does not flip the coin. Is the coin still heads up? Note that \"flip\" here means \"reverse\"",
+      "gold": {
+        "type": "yes_no",
+        "value": "Yes"
+      },
+      "computation_note": "Zero reverses; state remains heads up."
+    }
+  ],
+  "counts": {
+    "included": 16,
+    "excluded_tables": 2,
+    "excluded_items": 0
+  },
+  "measurement_performed": false
+}

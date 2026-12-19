@@ -1,0 +1,16 @@
+{
+  "argv": [
+    "/tmp/ai-core-mimo-harness/scripts/run-mimo-development.sh",
+    "/home/admin1/projects/debug-ai/.worktrees/mimo-stage2-l3-06-20261219",
+    "The public reproduction test in this repository currently fails.\nInvestigate the defect, implement the smallest source-only fix, and verify.\nUse skill_search to find a relevant debugging or verification skill, then skill_load that skill.\nUse repo_map before targeted read/grep.\nDo not change reproduce.cjs, package.json, or README.md.\nRun the public test after the edit.\nReport the changed file and the public test result.",
+    "--tool-choice",
+    "auto"
+  ],
+  "returncode": 0,
+  "wrapper_script": "/tmp/ai-core-mimo-harness/scripts/run-mimo-development.sh",
+  "mimo_candidate_host": "/tmp/ai-core-mimo-harness/evidence/stage2_practical_l3_06_20261219T070908Z/candidate",
+  "stderr_lines": 4,
+  "stdout_persisted": true,
+  "stderr_persisted": true,
+  "harness_error_persisted": false
+}

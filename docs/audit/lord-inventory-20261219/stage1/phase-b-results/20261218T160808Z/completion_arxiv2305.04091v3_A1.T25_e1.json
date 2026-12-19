@@ -1,0 +1,37 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "The last letters of each word are:\n\n- Lino → **o**\n- Mariel → **l**\n- Aditya → **a**\n- Elisabeth → **h**\n\nConcatenated: **olah**",
+        "reasoning_content": "We need: \"Lino Mariel Aditya Elisabeth\" — take last letters of each word.\n\nWords: Lino → o; Mariel →"
+      }
+    }
+  ],
+  "created": 1797610246,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 83,
+    "prompt_tokens": 28,
+    "total_tokens": 111,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-WG5L2nynqQlnhoxTyPFfkCBo64hsk9Qg",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 28,
+    "prompt_ms": 1580.791,
+    "prompt_per_token_ms": 56.45682142857142,
+    "prompt_per_second": 17.71265145107734,
+    "predicted_n": 83,
+    "predicted_ms": 6325.045,
+    "predicted_per_token_ms": 77.13469512195122,
+    "predicted_per_second": 12.964334641097416
+  }
+}

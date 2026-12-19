@@ -1,0 +1,8 @@
+{
+  "invoked_tool_names": [
+    "read",
+    "bash",
+    "edit"
+  ],
+  "source": "assistant_tool_calls_in_messages"
+}

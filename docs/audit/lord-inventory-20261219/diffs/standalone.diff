@@ -1,0 +1,1504 @@
+diff --git a/runtime/mimo_capabilities.py b/runtime/mimo_capabilities.py
+index e37b0691c..318527bd2 100644
+--- a/runtime/mimo_capabilities.py
++++ b/runtime/mimo_capabilities.py
+@@ -326,6 +326,58 @@ class CapabilityCatalog:
+                           version, str(resolved), len(content), end if end < len(content) else None,
+                           tuple(skill_files))
+ 
++    def describe_load_failure(
++        self,
++        name: str,
++        offset: int = 0,
++        revision: str | None = None,
++    ) -> dict[str, Any]:
++        """Explain a failed load without substituting another skill body."""
++        self._discover_local()
++        item = self._entries.get(name)
++        if item is None:
++            return {
++                "schema": "ai-core.mimo-capability-load-failure/v1",
++                "status": "not_found",
++                "name": name,
++                "requested_revision": revision,
++            }
++        available: list[str] = []
++        if item.path is None:
++            available.append(item.revision)
++        else:
++            available.append(item.revision)
++            try:
++                resolved = Path(item.path).resolve(strict=True)
++                raw = resolved.read_bytes()
++                content_revision = "sha256:" + hashlib.sha256(raw).hexdigest()
++                if content_revision not in available:
++                    available.append(content_revision)
++            except (OSError, ValueError):
++                pass
++        mismatch = revision is not None and revision not in available
++        paging_mismatch = bool(offset) and revision not in available[1:] and revision != (
++            available[1] if len(available) > 1 else available[0]
++        )
++        status = "revision_mismatch" if mismatch or paging_mismatch else "unavailable"
++        retry_revision = available[-1] if offset and len(available) > 1 else available[0]
++        return {
++            "schema": "ai-core.mimo-capability-load-failure/v1",
++            "status": status,
++            "name": name,
++            "requested_revision": revision,
++            "available_revisions": available,
++            "retry": {
++                "tool": "skill_load",
++                "name": name,
++                "revision": retry_revision,
++                "instruction": (
++                    "Retry skill_load with this exact name and one available revision. "
++                    "Do not guess another skill family's revision."
++                ),
++            },
++        }
++
+ 
+ def capability_search_payload(results: list[dict[str, Any]]) -> dict[str, Any]:
+     """Build the bounded public search response with a load handoff.
+diff --git a/runtime/mimo_harness.stage2-preflight.py b/runtime/mimo_harness.stage2-preflight.py
+index dcea7f83d..fca83bc5f 100644
+--- a/runtime/mimo_harness.stage2-preflight.py
++++ b/runtime/mimo_harness.stage2-preflight.py
+@@ -272,7 +272,372 @@ def _select_post_edit_validation_command(workspace: Path, task: str) -> str | No
+     return _declared_npm_validation_command(workspace, "npm test")
+ 
+ 
+-def _with_post_edit_validation(outcome: Any, validation: Any, command: str) -> Any:
++_CONDITIONAL_REPO_MAP_MAX_CHARS = 4000
++_POST_EDIT_IMPACT_MAX_CHARS = 4000
++_REPO_MAP_PROBE_MAX_CHARS = 24_000
++_IMPLEMENTATION_SOURCE_ROOTS = ("src/", "lib/")
++
++
++def _repository_source_extensions() -> set[str]:
++    try:
++        from mimo_repository import _SOURCE_EXTENSIONS
++    except ModuleNotFoundError:
++        from runtime.mimo_repository import _SOURCE_EXTENSIONS
++    return _SOURCE_EXTENSIONS
++
++
++def _repository_git(workspace: Path, *args: str) -> list[str]:
++    try:
++        from mimo_repository import _git
++    except ModuleNotFoundError:
++        from runtime.mimo_repository import _git
++    return _git(workspace, *args)
++
++
++def _is_tracked_source_relative(relative: str) -> bool:
++    return Path(relative).suffix.casefold() in _repository_source_extensions()
++
++
++def _is_excluded_repo_map_path(relative: str) -> bool:
++    name = Path(relative).name.casefold()
++    if name in {"reproduce.cjs", "readme.md", "package.json"}:
++        return True
++    parts = [part.casefold() for part in Path(relative.replace("\\", "/")).parts]
++    if any(part in {"test", "tests", "__tests__"} for part in parts):
++        return True
++    if ".test." in name or name.startswith("test.") or name.endswith("_test.py"):
++        return True
++    return False
++
++
++def _is_implementation_source_relative(relative: str) -> bool:
++    if not _is_tracked_source_relative(relative):
++        return False
++    if _is_excluded_repo_map_path(relative):
++        return False
++    normalized = relative.replace("\\", "/")
++    return normalized.startswith(_IMPLEMENTATION_SOURCE_ROOTS)
++
++
++def _list_implementation_source_files(workspace: Path) -> list[str]:
++    try:
++        paths = _repository_git(workspace, "ls-files", "-co", "--exclude-standard")
++    except (OSError, subprocess.CalledProcessError):
++        return []
++    return sorted(
++        relative for relative in paths
++        if _is_implementation_source_relative(relative) and (workspace / relative).is_file()
++    )
++
++
++def _count_implementation_source_files(workspace: Path) -> int:
++    return len(_list_implementation_source_files(workspace))
++
++
++def _changed_tracked_source_files(workspace: Path) -> list[str]:
++    try:
++        paths = _repository_git(workspace, "diff", "--name-only")
++    except (OSError, subprocess.CalledProcessError):
++        return []
++    return [relative for relative in paths if _is_tracked_source_relative(relative)]
++
++
++def _changed_implementation_source_files(workspace: Path) -> list[str]:
++    return [relative for relative in _changed_tracked_source_files(workspace) if _is_implementation_source_relative(relative)]
++
++
++def _bounded_repo_map_payload(workspace: Path, query: str, max_chars: int) -> dict[str, Any]:
++    try:
++        from mimo_repository import build_repo_map
++    except ModuleNotFoundError:
++        from runtime.mimo_repository import build_repo_map
++    return build_repo_map(workspace, query=query, max_chars=max_chars)
++
++
++def _repo_map_observation_body(payload: dict[str, Any]) -> dict[str, Any]:
++    return {
++        "schema": payload.get("schema"),
++        "revision": payload.get("revision"),
++        "files": payload.get("files"),
++        "edges": payload.get("edges"),
++        "impact": payload.get("impact"),
++        "analysis": payload.get("analysis"),
++        "truncated": payload.get("truncated"),
++    }
++
++
++def _repo_map_observation_json_len(payload: dict[str, Any]) -> int:
++    return len(json.dumps(_repo_map_observation_body(payload), ensure_ascii=False, separators=(",", ":")))
++
++
++def _repo_map_has_usable_content(payload: dict[str, Any]) -> bool:
++    return bool(payload.get("files") or payload.get("edges"))
++
++
++def _short_repo_map_query_from_implementation_paths(paths: list[str]) -> str:
++    if not paths:
++        return ""
++    return sorted(paths)[0]
++
++
++def _select_investigation_repo_map_query(
++    workspace: Path,
++    implementation_paths: list[str],
++    max_chars: int,
++) -> str:
++    try:
++        full_payload = _bounded_repo_map_payload(workspace, "", _REPO_MAP_PROBE_MAX_CHARS)
++    except ValueError:
++        return _short_repo_map_query_from_implementation_paths(implementation_paths)
++    if _repo_map_observation_json_len(full_payload) <= max_chars:
++        return ""
++    return _short_repo_map_query_from_implementation_paths(implementation_paths)
++
++
++def _resolve_post_edit_repo_map_payload(
++    workspace: Path,
++    changed_paths: list[str],
++    max_chars: int,
++) -> tuple[str, dict[str, Any] | None]:
++    candidates: list[str] = []
++    for path in changed_paths:
++        if path not in candidates:
++            candidates.append(path)
++    joined = " ".join(changed_paths)
++    if joined and joined not in candidates:
++        candidates.append(joined)
++    if "" not in candidates:
++        candidates.append("")
++    for query in candidates:
++        try:
++            payload = _bounded_repo_map_payload(workspace, query, max_chars)
++        except ValueError:
++            continue
++        if _repo_map_has_usable_content(payload):
++            return query, payload
++    return (changed_paths[0] if changed_paths else ""), None
++
++
++def _investigation_repo_map_observation(payload: dict[str, Any]) -> str:
++    bounded = _repo_map_observation_body(payload)
++    return (
++        "\n\n[AST_STATIC_INVESTIGATION]\n"
++        "Bounded repository map for task investigation (static import/symbol index; "
++        "not semantic LSP truth). Use native read/grep on selected files.\n"
++        + json.dumps(bounded, ensure_ascii=False, separators=(",", ":"))
++    )
++
++
++def apply_conditional_repo_map_injection(
++    workspace: Path,
++    task: str,
++    *,
++    max_chars: int = _CONDITIONAL_REPO_MAP_MAX_CHARS,
++) -> tuple[str, dict[str, Any]]:
++    implementation_paths = _list_implementation_source_files(workspace)
++    implementation_source_file_count = len(implementation_paths)
++    record: dict[str, Any] = {
++        "conditional_repo_map_injected": False,
++        "implementation_source_file_count": implementation_source_file_count,
++        "source_file_count": implementation_source_file_count,
++        "max_chars": max_chars,
++        "query": "",
++    }
++    if implementation_source_file_count < 2:
++        return task, record
++    query = _select_investigation_repo_map_query(workspace, implementation_paths, max_chars)
++    record["query"] = query
++    try:
++        payload = _bounded_repo_map_payload(workspace, query, max_chars)
++    except ValueError as error:
++        record["error"] = str(error)
++        return task, record
++    if not _repo_map_has_usable_content(payload) and query:
++        query = ""
++        record["query"] = query
++        record["query_fallback"] = "empty_after_nonempty_miss"
++        payload = _bounded_repo_map_payload(workspace, query, max_chars)
++    if not _repo_map_has_usable_content(payload):
++        record["skipped_empty_map"] = True
++        return task, record
++    record["conditional_repo_map_injected"] = True
++    record["truncated"] = payload.get("truncated")
++    record["edge_count"] = len(payload.get("edges") or [])
++    record["file_count"] = len(payload.get("files") or [])
++    return task + _investigation_repo_map_observation(payload), record
++
++
++_PUBLIC_CONTRACT_MAX_CHARS = 800
++_PUBLIC_SOURCE_INVENTORY_MAX_CHARS = 2400
++
++
++def _read_public_readme_contract(workspace: Path) -> str:
++    readme = workspace / "README.md"
++    if not readme.is_file():
++        return ""
++    try:
++        text = readme.read_text(encoding="utf-8", errors="replace").strip()
++    except OSError:
++        return ""
++    if len(text) > _PUBLIC_CONTRACT_MAX_CHARS:
++        return text[:_PUBLIC_CONTRACT_MAX_CHARS]
++    return text
++
++
++def _bounded_public_source_inventory(workspace: Path) -> str:
++    """Return public implementation source only; never holdout or oracle files."""
++    rows: list[str] = []
++    used = 0
++    for relative in _list_implementation_source_files(workspace):
++        path = workspace / relative
++        try:
++            text = path.read_text(encoding="utf-8", errors="replace").strip()
++        except OSError:
++            continue
++        chunk = f"{relative}:\n{text}"
++        if used and used + len(chunk) + 2 > _PUBLIC_SOURCE_INVENTORY_MAX_CHARS:
++            rows.append(f"{relative}: [omitted: public source inventory budget]")
++            break
++        if len(chunk) > _PUBLIC_SOURCE_INVENTORY_MAX_CHARS:
++            chunk = chunk[:_PUBLIC_SOURCE_INVENTORY_MAX_CHARS] + "\n[truncated]"
++        rows.append(chunk)
++        used += len(chunk) + 2
++    return "\n\n".join(rows)
++
++
++def apply_public_contract_investigation(
++    workspace: Path,
++    task: str,
++) -> tuple[str, dict[str, Any]]:
++    """Attach the public README contract for multi-file responsibility judgment.
++
++    Single-implementation L1 repairs stay unchanged. This observation does not
++    include holdout or oracle material.
++    """
++    implementation_source_file_count = _count_implementation_source_files(workspace)
++    record: dict[str, Any] = {
++        "public_contract_injected": False,
++        "implementation_source_file_count": implementation_source_file_count,
++        "public_source_inventory_injected": False,
++    }
++    if implementation_source_file_count < 2:
++        return task, record
++    contract = _read_public_readme_contract(workspace)
++    record["readme_present"] = bool(contract)
++    if not contract:
++        record["reason"] = "public_readme_absent"
++        return task, record
++    record["public_contract_injected"] = True
++    inventory = _bounded_public_source_inventory(workspace)
++    record["public_source_inventory_injected"] = bool(inventory)
++    suffix = (
++        "\n\n[PUBLIC_CONTRACT_INVESTIGATION]\n"
++        "Use this public repository contract before the first edit. Identify which "
++        "module owns the documented units or stored values, and change the module "
++        "that violates that contract. Do not rewrite a stored value whose documented "
++        "unit is already stated unless that stored value itself contradicts the public "
++        "contract. Trace caller/callee edges from the static map, then read only the "
++        "selected source. Holdout and oracle files are not available.\n"
++        + contract
++    )
++    if inventory:
++        suffix += (
++            "\n\n[PUBLIC_SOURCE_RESPONSIBILITY]\n"
++            "Public implementation source for pre-edit responsibility judgment. "
++            "Compare each stored value and conversion against the contract above "
++            "before choosing the edit location.\n"
++            + inventory
++        )
++    return task + suffix, record
++
++
++def build_completion_contract_observation(workspace: Path) -> str:
++    contract = _read_public_readme_contract(workspace)
++    body = contract if contract else "UNKNOWN: public README contract is absent."
++    return (
++        "\n\n[PUBLIC_CONTRACT_VERIFICATION]\n"
++        "A public test PASS is not completion. If you ran any extra check, derive "
++        "the expected result from the public contract and public source, then compare "
++        "it with the actual output. Actual-only prints are incomplete verification. "
++        "Preserve UNKNOWN when the expected result cannot be derived from public files.\n"
++        "Load verification-before-completion with revision "
++        "522986dabe61efd8bee711a6ffe30df679cf6195 if that Skill is needed.\n"
++        + body
++    )
++
++
++def build_post_edit_impact_observation(
++    workspace: Path,
++    changed_files: list[str],
++    *,
++    max_chars: int = _POST_EDIT_IMPACT_MAX_CHARS,
++) -> tuple[str, dict[str, Any]]:
++    implementation_source_file_count = _count_implementation_source_files(workspace)
++    changed_impl_paths = [path for path in changed_files if _is_implementation_source_relative(path)]
++    event: dict[str, Any] = {
++        "changed_files": list(changed_files),
++        "changed_implementation_files": changed_impl_paths,
++        "implementation_source_file_count": implementation_source_file_count,
++        "source_file_count": implementation_source_file_count,
++        "impact_attached": False,
++    }
++    if not changed_impl_paths or implementation_source_file_count < 2:
++        return "", event
++    query, payload = _resolve_post_edit_repo_map_payload(workspace, changed_impl_paths, max_chars)
++    event["query"] = query
++    event["max_chars"] = max_chars
++    if payload is None:
++        event["error"] = "repo_map_empty"
++        return "", event
++    event["impact_attached"] = True
++    event["truncated"] = payload.get("truncated")
++    bounded = {
++        "files": payload.get("files"),
++        "edges": payload.get("edges"),
++        "impact": payload.get("impact"),
++        "analysis": payload.get("analysis"),
++        "truncated": payload.get("truncated"),
++    }
++    suffix = (
++        "\n\n[POST_EDIT_IMPACT_OBSERVATION]\n"
++        "Static change-impact index for edited files (not holdout/oracle; not semantic LSP truth).\n"
++        + json.dumps(bounded, ensure_ascii=False, separators=(",", ":"))
++    )
++    return suffix, event
++
++
++def _append_tool_observation_suffix(
++    outcome: Any,
++    suffix: str,
++    metadata_patch: dict[str, Any] | None = None,
++) -> Any:
++    from mimoagent.tools.base import ToolOutput
++
++    original_output = str(
++        outcome.get("output", "") if isinstance(outcome, dict)
++        else getattr(outcome, "output", "") or ""
++    )
++    original_metadata = (
++        outcome.get("metadata", {}) if isinstance(outcome, dict)
++        else getattr(outcome, "metadata", {}) or {}
++    )
++    if not isinstance(original_metadata, dict):
++        original_metadata = {}
++    metadata = {**original_metadata, **(metadata_patch or {})}
++    success = (
++        outcome.get("success", True) if isinstance(outcome, dict)
++        else getattr(outcome, "success", True)
++    )
++    return ToolOutput(output=(original_output + suffix).strip(), success=success, metadata=metadata)
++
++
++def _with_post_edit_validation(
++    outcome: Any,
++    validation: Any,
++    command: str,
++    *,
++    extra_suffix: str = "",
++) -> Any:
+     """Attach Aider-style test feedback to the edited ToolOutput.
+ 
+     The test is executed after all edits in one native tool turn and the
+@@ -345,7 +710,7 @@ def _with_post_edit_validation(outcome: Any, validation: Any, command: str) -> A
+         "post_edit_validation": event,
+     }
+     return ToolOutput(
+-        output=(original_output + suffix).strip(),
++        output=(original_output + extra_suffix + suffix).strip(),
+         success=passed,
+         metadata=metadata,
+     )
+@@ -753,11 +1118,26 @@ def _stream_generation_account(token_count, payload, finish_reason) -> dict[str,
+ 
+ 
+ def _length_budget_retry_allowed(error: BaseException) -> bool:
+-    """Raise the output budget only for a length-ended tool call, not plain text."""
++    """Raise the output budget for length-ended tool or reasoning-only turns, not plain text."""
+     details = getattr(error, "details", None)
+     if not isinstance(details, dict):
+         return False
+-    return details.get("finish_reason") == "length" and type(details.get("tool_calls")) is int and details["tool_calls"] > 0
++    if details.get("finish_reason") != "length":
++        return False
++    tool_calls = details.get("tool_calls")
++    if type(tool_calls) is int and tool_calls > 0:
++        return True
++    if type(tool_calls) is int and tool_calls == 0:
++        reasoning_chars = details.get("reasoning_chars")
++        content_chars = details.get("content_chars")
++        if (
++            type(reasoning_chars) is int
++            and reasoning_chars > 0
++            and type(content_chars) is int
++            and content_chars == 0
++        ):
++            return True
++    return False
+ 
+ 
+ def _validate_native_stream_result(token_count, payload, finish_reason):
+@@ -1865,6 +2245,10 @@ def _register_capability_tools() -> tuple[str, ...]:
+         from mimo_capabilities import CapabilityCatalog
+     except ModuleNotFoundError:
+         from runtime.mimo_capabilities import CapabilityCatalog
++    try:
++        from mimo_capabilities import capability_search_payload
++    except ModuleNotFoundError:
++        from runtime.mimo_capabilities import capability_search_payload
+     try:
+         from mimo_repository import build_repo_map
+     except ModuleNotFoundError:
+@@ -1908,11 +2292,7 @@ def _register_capability_tools() -> tuple[str, ...]:
+             if not isinstance(params, dict) or not str(params.get("query", "")).strip():
+                 raise ToolException("skill_search requires a non-empty query")
+             results = catalog.search(str(params["query"]))
+-            payload = {
+-                "schema": "ai-core.mimo-capability-search/v1",
+-                "status": "matched" if results else "no_match",
+-                "results": results,
+-            }
++            payload = capability_search_payload(results)
+             return ToolOutput(
+                 output=json.dumps(payload, ensure_ascii=False),
+                 metadata={"capability_search": True, "result_count": len(results)},
+@@ -1952,7 +2332,16 @@ def _register_capability_tools() -> tuple[str, ...]:
+                 max_content_chars=STAGE2_SKILL_LOAD_PAGE_CHARS,
+             )
+             if item is None:
+-                return ToolOutput(output="Capability not found", success=False, metadata={"capability_load": True})
++                failure = catalog.describe_load_failure(
++                    str(params["name"]),
++                    params.get("offset", 0),
++                    params.get("revision"),
++                )
++                return ToolOutput(
++                    output=json.dumps(failure, ensure_ascii=False, separators=(",", ":")),
++                    success=False,
++                    metadata={"capability_load": True, "load_failure": failure.get("status")},
++                )
+             skill_files = list(item.skill_files)
+             if len(skill_files) > 5:
+                 skill_files = [*skill_files[:5], f"... {len(item.skill_files) - 5} more related files omitted; page content first"]
+@@ -2195,8 +2584,12 @@ def _mimocode_capability_system_template(base_template: str, tool_names: tuple[s
+         if not isinstance(item, dict):
+             continue
+         name, description = item.get("name"), item.get("description")
++        revision = item.get("revision")
+         if isinstance(name, str) and name and isinstance(description, str) and description:
+-            rows.append(f"- {name}: {description[:240]}")
++            if isinstance(revision, str) and revision:
++                rows.append(f"- {name} revision={revision}: {description[:240]}")
++            else:
++                rows.append(f"- {name}: {description[:240]}")
+     catalogue = "\n".join(rows) if rows else "- No additional capability body is currently mounted."
+     tools = ", ".join(tool_names)
+     return base_template + (
+@@ -2748,6 +3141,9 @@ def run_task(
+         effective_task=task+prior_context
+     resume_baseline_pending = _resume_baseline_validation_needed(
+         resume_binding, post_edit_validation_command)
++    effective_task, conditional_repo_map_record = apply_conditional_repo_map_injection(work, effective_task)
++    effective_task, public_contract_record = apply_public_contract_investigation(work, effective_task)
++    post_edit_impact_events: list[dict[str, Any]] = []
+     preflights: list[dict[str, Any]] = []
+     capability_tools = _register_capability_tools()
+     if omit_skill_tools:
+@@ -2802,6 +3198,8 @@ def run_task(
+             "public_basis": {"name": "MiMoCode LSP tool and Aider RepoMap principles", "revision": "044040f973cdcfbc0dc56ca89e68e1930e305ddc / 5dc9490bb35f9729ef2c95d00a19ccd30c26339c"},
+             "follow_up": "targeted native read/grep after map selection",
+         },
++        "conditional_investigation": conditional_repo_map_record,
++        "post_edit_impact_observation": {"events": post_edit_impact_events},
+         "native_tool_loop": True,
+         "retry_policy": {
+             "public_model_retry": False,
+@@ -2957,13 +3355,18 @@ def run_task(
+ 
+     def tracked_run_tool_calls(tool_calls: list[dict[str, Any]]) -> list[Any]:
+         outcomes = original_run_tool_calls(tool_calls)
+-        if post_edit_validation_command:
+-            edit_indexes = [
+-                index for index, call in enumerate(tool_calls)
+-                if ((call.get("function") or {}).get("name") in ("edit", "write")
+-                    and _tool_outcome_succeeded(outcomes[index]))
+-            ]
+-            if edit_indexes:
++        edit_indexes = [
++            index for index, call in enumerate(tool_calls)
++            if ((call.get("function") or {}).get("name") in ("edit", "write")
++                and _tool_outcome_succeeded(outcomes[index]))
++        ]
++        if edit_indexes:
++            changed_files = _changed_implementation_source_files(work)
++            impact_suffix, impact_event = build_post_edit_impact_observation(work, changed_files)
++            impact_event["step"] = getattr(agent, "_steps_taken", None)
++            impact_event["edited_tool_calls"] = len(edit_indexes)
++            post_edit_impact_events.append(impact_event)
++            if post_edit_validation_command:
+                 # Run once after the complete native edit turn, matching
+                 # Aider's edited-file batch semantics instead of executing a
+                 # test after every individual file operation. The existing
+@@ -2977,7 +3380,17 @@ def run_task(
+                     edited_tool_calls=len(edit_indexes),
+                 ))
+                 outcomes[edit_indexes[-1]] = _with_post_edit_validation(
+-                    outcomes[edit_indexes[-1]], validation, post_edit_validation_command)
++                    outcomes[edit_indexes[-1]],
++                    validation,
++                    post_edit_validation_command,
++                    extra_suffix=impact_suffix,
++                )
++            elif impact_suffix:
++                outcomes[edit_indexes[-1]] = _append_tool_observation_suffix(
++                    outcomes[edit_indexes[-1]],
++                    impact_suffix,
++                    {"post_edit_impact_observation": impact_event},
++                )
+         tool_turn_progress.append({
+             "tool_count": len(outcomes),
+             "successful_tools": sum(_tool_outcome_succeeded(outcome) for outcome in outcomes),
+@@ -3032,11 +3445,15 @@ def run_task(
+         ):
+             candidate_stability_nudged = True
+             guidance = completion_verification_guidance()
+-            agent.add_message("user", guidance["message"])
++            agent.add_message(
++                "user",
++                guidance["message"] + build_completion_contract_observation(work),
++            )
+             candidate_stability_events.append(dict(
+                 after_step=current, patch_sha256=candidate_checkpoints[-1]["patch_sha256"],
+                 reason="stable_candidate_completion_nudge",
+-                public_asset=guidance["public_asset"]))
++                public_asset=guidance["public_asset"],
++                public_contract_verification=True))
+         if (latest and latest["failed_tools"] > 0 and latest["new_observations"] > 0
+                 and budget_observation_step != current):
+             current_budget = int(agent.model.config.model_kwargs.get("max_tokens", max_tokens))
+diff --git a/runtime/mimo_stage2_development_tool_runner.py b/runtime/mimo_stage2_development_tool_runner.py
+index 4037616c8..1841eec47 100644
+--- a/runtime/mimo_stage2_development_tool_runner.py
++++ b/runtime/mimo_stage2_development_tool_runner.py
+@@ -9,6 +9,7 @@ from __future__ import annotations
+ import argparse
+ import json
+ import os
++import socket
+ import subprocess
+ import sys
+ import time
+@@ -85,6 +86,17 @@ _PLANNED_TOOLS: tuple[str, ...] = (
+ )
+ _PLANNED_LLAMA_HOST_PORT = 18424
+ _PLANNED_GATE_HOST_PORT = 18425
++_CURSOR_LORD_GATE_HOST_PORT = 18426
++_CURSOR_LORD_LLAMA_HOST_PORT = 18427
++_CURSOR_LORD_MODEL = "lord"
++_CURSOR_LORD_CONTEXT_WINDOW = 32768
++_CURSOR_LORD_CONTAINER = "cursor-lord-mimo9b-dev"
++_CURSOR_LORD_COMPOSE_MARKERS = ("compose.cursor-lord.yml", "cursor-lord")
++_FORBIDDEN_STOP_DELETE_CONTAINERS = (
++    _CURSOR_LORD_CONTAINER,
++    "ai-mimo9b",
++    "ai-core-model-gate",
++)
+ _PLANNED_CONTAINER = "mimo-bench-stage2-dev-tools"
+ _PLANNED_DISPOSABLE_GATE_CONTAINER = "mimo-bench-stage2-disposable-gate"
+ _DISPOSABLE_GATE_MODULE = "runtime/mimo_stage2_disposable_gate.py"
+@@ -92,7 +104,6 @@ _PLANNED_CLEAN_SOURCE_HOST = (
+     "/home/admin1/projects/ai-core/.worktrees/mimo-stage2-standalone-20261219"
+ )
+ _COMPOSE_HARNESS_IMAGE_DEFAULT = "ai-core-mimo-harness:local"
+-_STAGE2_PINNED_HARNESS_IMAGE = "ai-core-mimo-harness:phase-b-20261217"
+ _PRODUCTION_IMAGE_DIGEST_FORBIDDEN = "sha256:fffcc1af"
+ _PRODUCTION_GATE_CONTAINER = "ai-core-model-gate"
+ _FORBIDDEN_PRODUCTION_GATE_PORTS: tuple[int, ...] = (18189, 18184, 18185)
+@@ -151,6 +162,72 @@ def _planned_disposable_gate_base_url(
+     return f"http://127.0.0.1:{host_port}/v1"
+ 
+ 
++def _cursor_lord_resident_ports() -> list[int]:
++    return [
++        port for port in (_CURSOR_LORD_GATE_HOST_PORT, _CURSOR_LORD_LLAMA_HOST_PORT)
++        if _loopback_port_listening(port)
++    ]
++
++
++def cursor_lord_resident_backend_ready() -> bool:
++    ports = set(_cursor_lord_resident_ports())
++    return ports == {_CURSOR_LORD_GATE_HOST_PORT, _CURSOR_LORD_LLAMA_HOST_PORT}
++
++
++def resident_cursor_lord_ownership_record() -> dict[str, Any]:
++    """Resident Cursor Lord is reused, never started/stopped/deleted by Stage 2."""
++    return {
++        "backend_owner": "resident_cursor_lord",
++        "owned_by_stage2_runner": False,
++        "start_allowed": False,
++        "stop_allowed": False,
++        "delete_allowed": False,
++        "gate_host_port": _CURSOR_LORD_GATE_HOST_PORT,
++        "llama_host_port": _CURSOR_LORD_LLAMA_HOST_PORT,
++        "container_name": _CURSOR_LORD_CONTAINER,
++        "compose_project": "cursor-lord-direct",
++        "harness_may_reuse": True,
++        "harness_cleanup_scope": "mimo-harness compose service only",
++        "forbidden_cleanup": [
++            "docker rm cursor-lord-mimo9b-dev",
++            "compose.cursor-lord.yml down/rm",
++            "systemctl stop cursor-lord-gate.service",
++            "stop/delete production ai-mimo9b",
++        ],
++    }
++
++
++def disposable_stage2_ownership_record() -> dict[str, Any]:
++    return {
++        "backend_owner": "disposable_stage2",
++        "owned_by_stage2_runner": True,
++        "start_allowed": True,
++        "stop_allowed": True,
++        "delete_allowed": True,
++        "gate_host_port": _PLANNED_GATE_HOST_PORT,
++        "llama_host_port": _PLANNED_LLAMA_HOST_PORT,
++        "container_name": _PLANNED_CONTAINER,
++        "forbidden_while_cursor_lord_resident": True,
++    }
++
++
++def _assert_container_stop_delete_allowed(container_name: str) -> None:
++    lowered = str(container_name).lower()
++    if any(token in lowered for token in ("cursor-lord", "ai-mimo9b", "ai-core-model-gate")):
++        raise Stage2DevToolsRefusedError(
++            f"refused: Stage 2 must not stop or delete resident/production container {container_name}"
++        )
++    if container_name in _FORBIDDEN_STOP_DELETE_CONTAINERS:
++        raise Stage2DevToolsRefusedError(
++            f"refused: Stage 2 must not stop or delete resident/production container {container_name}"
++        )
++
++
++def _stage2_docker_rm(container_name: str, docker_cmd_runner: DockerCmdRunner | None) -> None:
++    _assert_container_stop_delete_allowed(container_name)
++    _docker_rm(container_name, docker_cmd_runner)
++
++
+ def _inspect_source_repository(repo_path: Path) -> dict[str, Any]:
+     try:
+         head = subprocess.check_output(
+@@ -187,19 +264,12 @@ def _inspect_source_repository(repo_path: Path) -> dict[str, Any]:
+ 
+ def _resolve_planned_harness_image(env: Mapping[str, str]) -> dict[str, Any]:
+     env_image = env.get("MIMO_HARNESS_IMAGE")
+-    env_present = isinstance(env_image, str) and bool(env_image.strip())
+-    if env_present:
+-        resolved = str(env_image).strip()
+-        source = "MIMO_HARNESS_IMAGE"
+-    else:
+-        resolved = _STAGE2_PINNED_HARNESS_IMAGE
+-        source = "stage2_runner_pinned_default"
++    resolved = env_image if isinstance(env_image, str) and env_image.strip() else _COMPOSE_HARNESS_IMAGE_DEFAULT
+     return {
+         "resolved_image": resolved,
+-        "source": source,
++        "source": "MIMO_HARNESS_IMAGE" if env_image else "compose.mimo-harness.yml_default",
+         "compose_default": _COMPOSE_HARNESS_IMAGE_DEFAULT,
+-        "stage2_pinned_default": _STAGE2_PINNED_HARNESS_IMAGE,
+-        "mimo_harness_image_env_present": env_present,
++        "mimo_harness_image_env_present": bool(env_image),
+     }
+ 
+ 
+@@ -403,9 +473,31 @@ def _live_execution_blockers(
+                 ),
+             }
+         )
++    busy_lord_ports = _cursor_lord_resident_ports()
++    if busy_lord_ports and not cursor_lord_resident_backend_ready():
++        blockers.append(
++            {
++                "code": "CURSOR_LORD_9B_PARTIAL_RESIDENT",
++                "ports": busy_lord_ports,
++                "resolution": (
++                    "Cursor Lord Gate and backend must both be resident before isolated live"
++                ),
++            }
++        )
+     return blockers
+ 
+ 
++def _loopback_port_listening(port: int) -> bool:
++    sock = socket.socket()
++    try:
++        sock.settimeout(0.2)
++        return sock.connect_ex(("127.0.0.1", int(port))) == 0
++    except OSError:
++        return False
++    finally:
++        sock.close()
++
++
+ def _planned_stage2_git_container_visibility() -> dict[str, Any]:
+     return {
+         "compose_stage2_git_override": _COMPOSE_STAGE2_GIT_OVERRIDE,
+@@ -424,8 +516,17 @@ def _planned_containerized_harness_launch(
+     mimo_source_host: str,
+     gate_host_port: int = _PLANNED_GATE_HOST_PORT,
+     harness_image: str,
++    model_name: str = STAGE1_HTTP_MODEL,
++    context_window: int | None = None,
+ ) -> dict[str, Any]:
+     base_url = _planned_disposable_gate_base_url(host_port=gate_host_port)
++    overrides = {
++            "AI_CORE_BASE_URL": base_url,
++            "MIMO_MODEL": model_name,
++            "MIMO_HARNESS_IMAGE": harness_image,
++        }
++    if type(context_window) is int:
++        overrides["MIMO_CONTEXT_WINDOW"] = str(context_window)
+     return {
+         "wrapper_script": _WRAPPER_SCRIPT,
+         "compose_file": _COMPOSE_FILE,
+@@ -434,11 +535,7 @@ def _planned_containerized_harness_launch(
+         "mimo_source_host": mimo_source_host,
+         "harness_repo_arg": _CONTAINER_WORKSPACE,
+         "receipt_in_container": _RECEIPT_IN_CONTAINER,
+-        "compose_env_overrides": {
+-            "AI_CORE_BASE_URL": base_url,
+-            "MIMO_MODEL": STAGE1_HTTP_MODEL,
+-            "MIMO_HARNESS_IMAGE": harness_image,
+-        },
++        "compose_env_overrides": overrides,
+         "wrapper_invocation_preview": {
+             "argv0": _WRAPPER_SCRIPT,
+             "argv1_source_repo": mimo_source_host,
+@@ -570,20 +667,41 @@ def prepare_stage2_development_tool_runner_dry_run(
+     planned_live_source = str(snapshot["planned_path"])
+     llama_argv = _disposable_llama_argv(env=source)
+     task_text = build_stage2_development_task_text()
+-    docker_preview = _preview_docker_run_argv(
+-        container_name=_PLANNED_CONTAINER,
+-        host_port=llama_host_port,
+-        llama_server_argv=llama_argv,
++    resident = cursor_lord_resident_backend_ready()
++    planned_gate_port = _CURSOR_LORD_GATE_HOST_PORT if resident else gate_host_port
++    planned_llama_port = _CURSOR_LORD_LLAMA_HOST_PORT if resident else llama_host_port
++    docker_preview = (
++        []
++        if resident
++        else _preview_docker_run_argv(
++            container_name=_PLANNED_CONTAINER,
++            host_port=planned_llama_port,
++            llama_server_argv=llama_argv,
++        )
+     )
+     disposable_gate = _planned_disposable_gate_launch(
+-        llama_host_port=llama_host_port,
+-        gate_host_port=gate_host_port,
++        llama_host_port=planned_llama_port,
++        gate_host_port=planned_gate_port,
+         gate_self_check=gate_self_check,
+     )
++    if resident:
++        disposable_gate = dict(disposable_gate)
++        disposable_gate["resident_gate_reused"] = True
++        disposable_gate["disposable_gate_started"] = False
++        disposable_gate["backend_owner"] = "resident_cursor_lord"
++        disposable_gate["implementation_module"] = "runtime/model_gate.py"
++        disposable_gate["planned_container_name"] = _CURSOR_LORD_CONTAINER
++        disposable_gate["backend_upstream"] = {
++            "host": "127.0.0.1",
++            "port": planned_llama_port,
++            "model_alias": _CURSOR_LORD_MODEL,
++        }
+     containerized = _planned_containerized_harness_launch(
+         mimo_source_host=planned_live_source,
+-        gate_host_port=gate_host_port,
++        gate_host_port=planned_gate_port,
+         harness_image=str(harness_image["resolved_image"]),
++        model_name=_CURSOR_LORD_MODEL if resident else STAGE1_HTTP_MODEL,
++        context_window=_CURSOR_LORD_CONTEXT_WINDOW if resident else None,
+     )
+     harness_base_url = containerized["compose_env_overrides"]["AI_CORE_BASE_URL"]
+     return {
+@@ -623,8 +741,15 @@ def prepare_stage2_development_tool_runner_dry_run(
+         "planned_tools": list(_PLANNED_TOOLS),
+         "working_tree_host": _PLANNED_SOURCE_HOST,
+         "planned_repo": _PLANNED_REPO,
+-        "planned_disposable_llama_host_port": llama_host_port,
+-        "planned_disposable_gate_host_port": gate_host_port,
++        "planned_disposable_llama_host_port": planned_llama_port,
++        "planned_disposable_gate_host_port": planned_gate_port,
++        "resident_cursor_lord_backend": resident,
++        "disposable_9b_forbidden_while_cursor_lord_resident": True,
++        "backend_ownership": (
++            resident_cursor_lord_ownership_record()
++            if resident
++            else disposable_stage2_ownership_record()
++        ),
+         "planned_container_name": _PLANNED_CONTAINER,
+         "planned_image_digest_pin": _B13409_IMAGE_DIGEST,
+         "planned_image_pinned": _DISPOSABLE_IMAGE_PINNED,
+@@ -635,7 +760,7 @@ def prepare_stage2_development_tool_runner_dry_run(
+         "planned_in_container_run_task": {
+             "base_url": harness_base_url,
+             "repo": _CONTAINER_WORKSPACE,
+-            "model_name": STAGE1_HTTP_MODEL,
++            "model_name": containerized["compose_env_overrides"]["MIMO_MODEL"],
+             "omit_skill_tools": False,
+             "tool_choice": "auto",
+             "receipt_path": _RECEIPT_IN_CONTAINER,
+@@ -779,9 +904,8 @@ def _harness_launch_env(
+     base["MIMO_SOURCE_HOST"] = str(launch["mimo_source_host"])
+     base["AI_CORE_BASE_URL"] = str(overrides["AI_CORE_BASE_URL"])
+     base["MIMO_MODEL"] = str(overrides["MIMO_MODEL"])
+-    harness_image = overrides.get("MIMO_HARNESS_IMAGE")
+-    if isinstance(harness_image, str) and harness_image.strip():
+-        base["MIMO_HARNESS_IMAGE"] = harness_image.strip()
++    if overrides.get("MIMO_CONTEXT_WINDOW"):
++        base["MIMO_CONTEXT_WINDOW"] = str(overrides["MIMO_CONTEXT_WINDOW"])
+     base["MIMO_CANDIDATE_HOST"] = str(candidate_host.resolve())
+     base["MIMO_COMPOSE_FILE"] = str(launch["compose_file"])
+     compose_override = launch.get("mimo_compose_override")
+@@ -817,10 +941,16 @@ def _cleanup_leftover_harness_compose(
+     docker_cmd_runner: DockerCmdRunner | None,
+     source_env: Mapping[str, str] | None = None,
+ ) -> dict[str, Any]:
++    compose_argv = _compose_file_argv_for_plan(plan)
++    joined = " ".join(compose_argv).lower()
++    if any(marker in joined for marker in _CURSOR_LORD_COMPOSE_MARKERS):
++        raise Stage2DevToolsRefusedError(
++            "refused: harness cleanup must not target Cursor Lord compose"
++        )
+     argv = [
+         "docker",
+         "compose",
+-        *_compose_file_argv_for_plan(plan),
++        *compose_argv,
+         "--profile",
+         "mimo-harness",
+         "rm",
+@@ -838,6 +968,9 @@ def _cleanup_leftover_harness_compose(
+         "returncode": proc.returncode,
+         "stdout": (proc.stdout or "").strip(),
+         "stderr": (proc.stderr or "").strip(),
++        "cleanup_scope": "mimo-harness compose service only",
++        "resident_cursor_lord_preserved": True,
++        "cursor_lord_compose_targeted": False,
+         "ai_core_api_key_resolved_for_compose_interpolation": bool(
+             (cleanup_env.get("AI_CORE_API_KEY") or "").strip()
+         ),
+@@ -948,7 +1081,9 @@ def orchestrate_live_stage2_development_tool_run(
+         "schema": "ai-core.mimo-stage2-development-tool-live/v1",
+         "image_digest": _B13409_IMAGE_DIGEST,
+         "image_pinned": _DISPOSABLE_IMAGE_PINNED,
+-        "container_name": container_name,
++        "container_name": (
++            _CURSOR_LORD_CONTAINER if plan.get("resident_cursor_lord_backend") is True else container_name
++        ),
+         "host_port": host_port,
+         "cpuset_cpus": _HOST_CPUS_ALLOWED,
+         "planned_repo": _CONTAINER_WORKSPACE,
+@@ -957,6 +1092,13 @@ def orchestrate_live_stage2_development_tool_run(
+         "production_ai_mimo9b_touched": False,
+         "host_run_task_forbidden": True,
+         "stage2_complete": False,
++        "backend_ownership": plan.get("backend_ownership")
++        or (
++            resident_cursor_lord_ownership_record()
++            if plan.get("resident_cursor_lord_backend") is True
++            else disposable_stage2_ownership_record()
++        ),
++        "resident_cursor_lord_preserved": plan.get("resident_cursor_lord_backend") is True,
+     }
+     _write_json(out_dir / "run_conditions.json", run_conditions)
+ 
+@@ -969,47 +1111,78 @@ def orchestrate_live_stage2_development_tool_run(
+     gate_root = f"http://{gate_listen_host}:{gate_host_port}"
+     upstream_root = f"http://127.0.0.1:{host_port}"
+     started = time.monotonic()
++    resident = plan.get("resident_cursor_lord_backend") is True
++    docker_started = False
+     try:
+-        _docker_rm(container_name, docker_cmd_runner)
+-        docker_meta = _docker_run_disposable(
+-            container_name=container_name,
+-            host_port=host_port,
+-            server_argv=llama_argv,
+-            docker_cmd_runner=docker_cmd_runner,
+-        )
+-        if docker_meta["returncode"] != 0:
+-            raise RuntimeError(f"docker run failed: {docker_meta['stderr']}")
+-        host_root = f"http://127.0.0.1:{host_port}"
+-        llama_health_wait_s = _wait_server_healthy(host_root, http_get_fn=http_get_fn)
+-        _write_json(out_dir / "docker_meta.json", docker_meta)
+-        _write_json(
+-            out_dir / "llama_health_wait_seconds.json",
+-            {"seconds": llama_health_wait_s},
+-        )
++        if resident:
++            if host_port != _CURSOR_LORD_LLAMA_HOST_PORT or gate_host_port != _CURSOR_LORD_GATE_HOST_PORT:
++                raise Stage2DevToolsRefusedError(
++                    "refused: resident Cursor Lord live must use 18426/18427"
++                )
++            if not cursor_lord_resident_backend_ready():
++                raise Stage2DevToolsRefusedError(
++                    "refused: Cursor Lord resident backend is not ready"
++                )
++            llama_health_wait_s = _wait_server_healthy(upstream_root, http_get_fn=http_get_fn)
++            gate_health_wait_s = _wait_server_healthy(gate_root, http_get_fn=http_get_fn)
++            _write_json(
++                out_dir / "resident_cursor_lord_meta.json",
++                {
++                    "resident_cursor_lord_backend": True,
++                    "gate_host_port": gate_host_port,
++                    "llama_host_port": host_port,
++                    "llama_health_wait_seconds": llama_health_wait_s,
++                    "gate_health_wait_seconds": gate_health_wait_s,
++                    "disposable_9b_started": False,
++                    "production_ai_mimo9b_touched": False,
++                },
++            )
++        else:
++            if _cursor_lord_resident_ports():
++                raise Stage2DevToolsRefusedError(
++                    "refused: do not start a second disposable 9B while Cursor Lord is resident"
++                )
++            _stage2_docker_rm(container_name, docker_cmd_runner)
++            docker_meta = _docker_run_disposable(
++                container_name=container_name,
++                host_port=host_port,
++                server_argv=llama_argv,
++                docker_cmd_runner=docker_cmd_runner,
++            )
++            docker_started = True
++            if docker_meta["returncode"] != 0:
++                raise RuntimeError(f"docker run failed: {docker_meta['stderr']}")
++            host_root = f"http://127.0.0.1:{host_port}"
++            llama_health_wait_s = _wait_server_healthy(host_root, http_get_fn=http_get_fn)
++            _write_json(out_dir / "docker_meta.json", docker_meta)
++            _write_json(
++                out_dir / "llama_health_wait_seconds.json",
++                {"seconds": llama_health_wait_s},
++            )
+ 
+-        gate_proc = _start_disposable_gate_process(
+-            listen_host=gate_listen_host,
+-            listen_port=gate_host_port,
+-            upstream_root=upstream_root,
+-            subprocess_runner=subprocess_runner,
+-        )
+-        gate_health_wait_s = _wait_server_healthy(gate_root, http_get_fn=http_get_fn)
+-        _write_json(
+-            out_dir / "disposable_gate_meta.json",
+-            {
+-                "argv": _disposable_gate_serve_argv(
+-                    listen_host=gate_listen_host,
+-                    listen_port=gate_host_port,
+-                    upstream_root=upstream_root,
+-                ),
+-                "listen_host": gate_listen_host,
+-                "listen_port": gate_host_port,
+-                "upstream_root": upstream_root,
+-                "pid": gate_proc.pid,
+-                "health_wait_seconds": gate_health_wait_s,
+-                "not_production_model_gate_serve": True,
+-            },
+-        )
++            gate_proc = _start_disposable_gate_process(
++                listen_host=gate_listen_host,
++                listen_port=gate_host_port,
++                upstream_root=upstream_root,
++                subprocess_runner=subprocess_runner,
++            )
++            gate_health_wait_s = _wait_server_healthy(gate_root, http_get_fn=http_get_fn)
++            _write_json(
++                out_dir / "disposable_gate_meta.json",
++                {
++                    "argv": _disposable_gate_serve_argv(
++                        listen_host=gate_listen_host,
++                        listen_port=gate_host_port,
++                        upstream_root=upstream_root,
++                    ),
++                    "listen_host": gate_listen_host,
++                    "listen_port": gate_host_port,
++                    "upstream_root": upstream_root,
++                    "pid": gate_proc.pid,
++                    "health_wait_seconds": gate_health_wait_s,
++                    "not_production_model_gate_serve": True,
++                },
++            )
+ 
+         harness_env = _harness_launch_env(plan, candidate_host=candidate_host)
+         harness_launch_env_for_cleanup = harness_env
+@@ -1068,7 +1241,7 @@ def orchestrate_live_stage2_development_tool_run(
+             "invoked_tool_names": invoked,
+             "production_ai_mimo9b_touched": False,
+             "launch_performed": True,
+-            "docker_invoked": True,
++            "docker_invoked": docker_started,
+             "host_run_task_invoked": False,
+             "harness_container_launched": True,
+             "omit_skill_tools": False,
+@@ -1076,8 +1249,9 @@ def orchestrate_live_stage2_development_tool_run(
+             "planned_repo": _CONTAINER_WORKSPACE,
+             "planned_live_mimo_source_host": plan.get("planned_live_mimo_source_host"),
+             "ai_core_base_url": base_url,
+-            "disposable_gate_started": True,
++            "disposable_gate_started": not resident,
+             "disposable_gate_listen_port": gate_host_port,
++            "resident_cursor_lord_backend": resident,
+             "evidence_dir": str(out_dir),
+             "harness_status": harness_receipt.get("status"),
+             "harness_wrapper_returncode": wrapper_proc.returncode,
+@@ -1088,9 +1262,22 @@ def orchestrate_live_stage2_development_tool_run(
+         _write_json(out_dir / "stage2_dev_tools_receipt.json", receipt)
+         return receipt
+     finally:
+-        gate_stop = _stop_disposable_gate_process(gate_proc)
+-        _write_json(out_dir / "disposable_gate_teardown.json", gate_stop)
+-        _docker_rm(container_name, docker_cmd_runner)
++        if resident:
++            _write_json(
++                out_dir / "disposable_gate_teardown.json",
++                {
++                    "stopped": False,
++                    "deleted": False,
++                    "resident_cursor_lord_preserved": True,
++                    "ownership": resident_cursor_lord_ownership_record(),
++                    "harness_cleanup_only": True,
++                },
++            )
++        else:
++            gate_stop = _stop_disposable_gate_process(gate_proc)
++            _write_json(out_dir / "disposable_gate_teardown.json", gate_stop)
++            if docker_started:
++                _stage2_docker_rm(container_name, docker_cmd_runner)
+         cleanup = _cleanup_leftover_harness_compose(
+             plan=plan,
+             docker_cmd_runner=docker_cmd_runner,
+@@ -1161,11 +1348,18 @@ def _assert_harness_base_url_is_disposable_gate_not_native_llama(base_url: str)
+         f":{_PLANNED_LLAMA_HOST_PORT}/v1"
+     ):
+         raise ValueError("harness must not target native disposable llama without Gate preflight fields")
+-    if not (
+-        f":{_PLANNED_GATE_HOST_PORT}/" in base_url
+-        or base_url.rstrip("/").endswith(f":{_PLANNED_GATE_HOST_PORT}/v1")
++    if f":{_CURSOR_LORD_LLAMA_HOST_PORT}/" in base_url or base_url.rstrip("/").endswith(
++        f":{_CURSOR_LORD_LLAMA_HOST_PORT}/v1"
+     ):
+-        raise ValueError("harness base URL must target planned disposable Gate port 18425")
++        raise ValueError("harness must not target native Cursor Lord llama without Gate preflight fields")
++    allowed_gate_ports = (_PLANNED_GATE_HOST_PORT, _CURSOR_LORD_GATE_HOST_PORT)
++    if not any(
++        f":{port}/" in base_url or base_url.rstrip("/").endswith(f":{port}/v1")
++        for port in allowed_gate_ports
++    ):
++        raise ValueError(
++            "harness base URL must target disposable Gate 18425 or resident Cursor Lord Gate 18426"
++        )
+ 
+ 
+ def _dry_run_self_check(receipt: Mapping[str, Any]) -> None:
+@@ -1190,9 +1384,13 @@ def _dry_run_self_check(receipt: Mapping[str, Any]) -> None:
+     tools = receipt.get("planned_tools")
+     if list(_PLANNED_TOOLS) != tools:
+         raise RuntimeError("dry-run self-check failed: planned_tools")
+-    if receipt.get("planned_disposable_llama_host_port") != _PLANNED_LLAMA_HOST_PORT:
++    resident = receipt.get("resident_cursor_lord_backend") is True
++    expected_llama_port = _CURSOR_LORD_LLAMA_HOST_PORT if resident else _PLANNED_LLAMA_HOST_PORT
++    expected_gate_port = _CURSOR_LORD_GATE_HOST_PORT if resident else _PLANNED_GATE_HOST_PORT
++    expected_model = _CURSOR_LORD_MODEL if resident else STAGE1_HTTP_MODEL
++    if receipt.get("planned_disposable_llama_host_port") != expected_llama_port:
+         raise RuntimeError("dry-run self-check failed: llama host port")
+-    if receipt.get("planned_disposable_gate_host_port") != _PLANNED_GATE_HOST_PORT:
++    if receipt.get("planned_disposable_gate_host_port") != expected_gate_port:
+         raise RuntimeError("dry-run self-check failed: gate host port")
+     blocker_codes = [
+         str(row.get("code") or "")
+@@ -1262,13 +1460,15 @@ def _dry_run_self_check(receipt: Mapping[str, Any]) -> None:
+     harness_url = str(overrides.get("AI_CORE_BASE_URL") or "")
+     _assert_harness_base_url_is_disposable_gate_not_native_llama(harness_url)
+     _assert_not_production_gate_url(harness_url)
+-    if overrides.get("MIMO_MODEL") != STAGE1_HTTP_MODEL:
+-        raise RuntimeError("dry-run self-check failed: MIMO_MODEL must be bench")
++    if overrides.get("MIMO_MODEL") != expected_model:
++        raise RuntimeError("dry-run self-check failed: MIMO_MODEL mismatch")
++    if resident and overrides.get("MIMO_CONTEXT_WINDOW") != str(_CURSOR_LORD_CONTEXT_WINDOW):
++        raise RuntimeError("dry-run self-check failed: Cursor Lord context window")
+     image_plan = receipt.get("planned_harness_image") or {}
+     if not image_plan.get("resolved_image"):
+         raise RuntimeError("dry-run self-check failed: planned harness image")
+     gate_plan = receipt.get("planned_disposable_gate") or {}
+-    if gate_plan.get("host_port") != _PLANNED_GATE_HOST_PORT:
++    if gate_plan.get("host_port") != expected_gate_port:
+         raise RuntimeError("dry-run self-check failed: disposable gate port")
+     if gate_plan.get("disposable_gate_started") is not False:
+         raise RuntimeError("dry-run self-check failed: disposable gate must not start in dry-run")
+@@ -1279,6 +1479,19 @@ def _dry_run_self_check(receipt: Mapping[str, Any]) -> None:
+         raise RuntimeError("dry-run self-check failed: disposable gate offline self-check")
+     if receipt.get("disposable_gate_started") is not False:
+         raise RuntimeError("dry-run self-check failed: disposable_gate_started")
++    ownership = receipt.get("backend_ownership") or {}
++    if resident:
++        if ownership.get("backend_owner") != "resident_cursor_lord":
++            raise RuntimeError("dry-run self-check failed: resident backend owner")
++        if ownership.get("stop_allowed") is not False or ownership.get("delete_allowed") is not False:
++            raise RuntimeError("dry-run self-check failed: resident stop/delete must be forbidden")
++        if ownership.get("start_allowed") is not False:
++            raise RuntimeError("dry-run self-check failed: resident start must be forbidden")
++        preview = receipt.get("docker_run_argv_preview")
++        if preview not in (None, []):
++            raise RuntimeError("dry-run self-check failed: resident must not preview disposable docker run")
++    elif ownership.get("backend_owner") != "disposable_stage2":
++        raise RuntimeError("dry-run self-check failed: disposable backend owner")
+     preflight = receipt.get("native_llama_harness_preflight") or {}
+     if preflight.get("direct_disposable_llama_insufficient_for_harness_preflight") is not True:
+         raise RuntimeError("dry-run self-check failed: native llama preflight insufficiency")
+diff --git a/runtime/model_gate.py b/runtime/model_gate.py
+index 38012b90d..e3427b644 100644
+--- a/runtime/model_gate.py
++++ b/runtime/model_gate.py
+@@ -174,6 +174,10 @@ def load_policy(path):
+         port = item.get('gate_port')
+         if type(port) is not int or not (1024 <= port <= 65535):
+             raise ValueError('INVALID_GATE_PORT:' + model)
++        alias = item.get('cursor_alias')
++        if alias is not None and (not isinstance(alias, str)
++                or not re.fullmatch(r'[a-z][a-z0-9_-]{0,40}', alias)):
++            raise ValueError('INVALID_CURSOR_ALIAS:' + model)
+     ports = [item['gate_port'] for item in models.values()]
+     if len(set(ports)) != len(ports):
+         raise ValueError('DUPLICATE_GATE_PORT')
+@@ -246,6 +250,9 @@ def model_specs_from_compose(path, policy):
+         specs[model] = {'model_id':cmd[idx+1], 'gate_port':item['gate_port'],
+                         'service':model, 'memory_limit_bytes':limit_bytes,
+                         'cpu_limit':cpus, 'warm':item['warm']}
++        alias = item.get('cursor_alias')
++        if isinstance(alias, str):
++            specs[model]['cursor_alias'] = alias
+         if unix:
+             specs[model]['backend_socket'] = expected_socket
+         else:
+@@ -304,6 +311,71 @@ def verify_parent_budget(specs, policy, *, cgroup_root=Path('/sys/fs/cgroup'),
+             'selected_cpu_ceiling':maximum_cpu}
+ 
+ 
++_LORD_STAGE2_LIVE_PORTS = (18424, 18425)
++_LORD_CURSOR_DEFAULT_REASONING_BUDGET = 1024
++
++
++def _tcp_port_listening(port, host='127.0.0.1', timeout=0.2):
++    sock = socket.socket()
++    try:
++        sock.settimeout(timeout)
++        return sock.connect_ex((host, int(port))) == 0
++    except OSError:
++        return False
++    finally:
++        sock.close()
++
++
++def lord_exclusive_conflict_ports():
++    """Stage 2 disposable 9B ports must not overlap Cursor Lord heavy inference."""
++    return [port for port in _LORD_STAGE2_LIVE_PORTS if _tcp_port_listening(port)]
++
++
++def apply_lord_reasoning_budget(obj):
++    """Attach per-request reasoning_budget_tokens for isolated Lord traffic.
++
++    Cursor Agent / tool-calling requests keep the preserved CLI default 1024.
++    Short given-input requests reuse the existing difficulty planner. Explicit
++    client budget fields are left unchanged. claimed_applied stays false until
++    a live thinking probe exists.
++    """
++    if not isinstance(obj, dict):
++        return obj
++    if 'reasoning_budget_tokens' in obj or 'thinking_budget_tokens' in obj:
++        return obj
++    tools = obj.get('tools')
++    messages = obj.get('messages')
++    long_or_tool = bool(tools) or (isinstance(messages, list) and len(messages) > 2)
++    user_text = ''
++    if isinstance(messages, list):
++        for message in messages:
++            if not isinstance(message, dict) or message.get('role') != 'user':
++                continue
++            content = message.get('content')
++            if isinstance(content, str) and content.strip():
++                user_text = content.strip()
++    budget = _LORD_CURSOR_DEFAULT_REASONING_BUDGET
++    if (not long_or_tool) and user_text and len(user_text) <= 4000:
++        try:
++            if __package__:
++                from .mimo_given_input_difficulty import plan_given_input_thinking_budget
++            else:
++                from mimo_given_input_difficulty import plan_given_input_thinking_budget
++            max_tokens = obj.get('max_tokens')
++            completion = max_tokens if type(max_tokens) is int and max_tokens >= 2 else 1024
++            plan = plan_given_input_thinking_budget(
++                question_text=user_text,
++                completion_max_tokens=completion,
++            )
++            planned = plan.get('server_cli_reasoning_budget_intent')
++            if type(planned) is int and planned > 0:
++                budget = planned
++        except (ImportError, ValueError, TypeError):
++            budget = _LORD_CURSOR_DEFAULT_REASONING_BUDGET
++    obj['reasoning_budget_tokens'] = budget
++    return obj
++
++
+ 
+ def read_adapter_route(folder,model):
+     if model not in ("qwen35","coder"):return None
+@@ -653,6 +725,39 @@ class ExistingContainerDriver:
+             return False
+ 
+ 
++class LoopbackBackendDriver:
++    """Use externally managed loopback TCP llama-server backends without Docker."""
++    def __init__(self):
++        self.adapter_boots = {}
++        self.adapter_folder = None
++
++    def assert_retired_backends_stopped(self, specs):
++        return
++
++    def running(self, spec):
++        if spec.get('backend_socket'):
++            return False
++        return self.healthy(spec)
++
++    def start(self, spec):
++        if not self.running(spec):
++            raise AdmissionError(503, 'LOOPBACK_BACKEND_UNAVAILABLE')
++
++    def stop(self, spec):
++        return
++
++    def healthy(self, spec):
++        try:
++            conn = backend_http_connection(spec, timeout=2, upstream=True)
++            conn.request('GET', '/props')
++            response = conn.getresponse()
++            response.read(4096)
++            conn.close()
++            return response.status == 200
++        except OSError:
++            return False
++
++
+ # Keep the existing common lock inode for lifecycle/adapter operations and
+ # old checkpoints. Scope execution only for the registered two-model pair.
+ TRAINING_LOCK_SCOPES = ("writer", "coder", "qwen35")
+@@ -1942,13 +2047,30 @@ class Coordinator:
+         raise AdmissionError(503, 'REAPER_TRANSITION_LIMIT')
+ 
+ 
++def accepted_client_model_ids(coordinator, model):
++    target_id = coordinator.specs[model]['model_id']
++    allowed = {target_id, model + '/' + target_id}
++    alias = coordinator.specs[model].get('cursor_alias')
++    if isinstance(alias, str):
++        allowed.add(alias)
++    return target_id, allowed
++
++
+ def make_handler(coordinator, model, api_key, *, training_owner=None):
+     class Handler(BaseHTTPRequestHandler):
+         server_version = 'AICoreModelGate/1'
+         def log_message(self, fmt, *args):
+             return
+         def _auth(self):
+-            return hmac.compare_digest(self.headers.get('Authorization',''),'Bearer '+api_key)
++            authorization = self.headers.get('Authorization', '')
++            if not isinstance(authorization, str):
++                return False
++            scheme, separator, credential = authorization.partition(' ')
++            if separator != ' ' or scheme.lower() != 'bearer':
++                return False
++            if len(credential) != len(api_key):
++                return False
++            return hmac.compare_digest(credential, api_key)
+         def _send(self, status, payload):
+             raw = json.dumps(payload,ensure_ascii=False).encode('utf-8')
+             self.send_response(status)
+@@ -1960,7 +2082,8 @@ def make_handler(coordinator, model, api_key, *, training_owner=None):
+             if self.path == '/health':
+                 self._send(200,{'status':'ok','gate_model':model})
+                 return
+-            if not self._auth():
++            authed = self._auth()
++            if not authed:
+                 self._send(401,{'error':{'code':'UNAUTHORIZED'}})
+                 return
+             if self.path == '/internal/source/status':
+@@ -2061,7 +2184,11 @@ def make_handler(coordinator, model, api_key, *, training_owner=None):
+                 return
+             if self.path == '/v1/models':
+                 mid = coordinator.specs[model]['model_id']
+-                self._send(200,{'object':'list','data':[{'id':mid,'object':'model'}]})
++                entries = [{'id': mid, 'object': 'model'}]
++                alias = coordinator.specs[model].get('cursor_alias')
++                if isinstance(alias, str) and alias != mid:
++                    entries.append({'id': alias, 'object': 'model'})
++                self._send(200, {'object': 'list', 'data': entries})
+                 return
+             self._send(404,{'error':{'code':'NOT_FOUND'}})
+         def do_POST(self):
+@@ -2084,8 +2211,8 @@ def make_handler(coordinator, model, api_key, *, training_owner=None):
+                     obj = json.loads(self.rfile.read(length).decode('utf-8'))
+                     if not isinstance(obj, dict) or obj.get('stream', False) is not False:
+                         raise AdmissionError(422, 'MIMO_HARNESS_PREFLIGHT_INVALID')
+-                    target_id = coordinator.specs[model]['model_id']
+-                    if obj.get('model') not in (target_id, model + '/' + target_id):
++                    target_id, allowed_models = accepted_client_model_ids(coordinator, model)
++                    if obj.get('model') not in allowed_models:
+                         raise AdmissionError(422, 'WRONG_MODEL_FOR_ENDPOINT')
+                     wait_raw = self.headers.get('X-AI-Core-Wait-Ms', '0')
+                     if not re.fullmatch(r'[0-9]{1,5}', wait_raw) or int(wait_raw) > 30000:
+@@ -2216,12 +2343,17 @@ def make_handler(coordinator, model, api_key, *, training_owner=None):
+                 obj = json.loads(self.rfile.read(length).decode('utf-8'))
+                 if not isinstance(obj,dict) or not isinstance(obj.get('stream',False),bool):
+                     raise AdmissionError(422,'INVALID_STREAM_FLAG')
+-                target_id = coordinator.specs[model]['model_id']
+-                if obj.get('model') not in (target_id,model+'/'+target_id):
++                target_id, allowed_models = accepted_client_model_ids(coordinator, model)
++                if obj.get('model') not in allowed_models:
+                     raise AdmissionError(422,'WRONG_MODEL_FOR_ENDPOINT')
+                 if model in ('qwen35','coder') and 'lora' in obj:
+                     raise AdmissionError(422,'ADAPTER_OVERRIDE_NOT_AUTHORIZED')
+                 obj['model'] = target_id
++                if model == 'lord':
++                    busy = lord_exclusive_conflict_ports()
++                    if busy:
++                        raise AdmissionError(503, 'MIMO_9B_EXCLUSIVE_BUSY')
++                    apply_lord_reasoning_budget(obj)
+                 metric_model = model
+                 body = json.dumps(obj,ensure_ascii=False).encode('utf-8')
+                 stream_headers_sent = False
+@@ -2481,7 +2613,8 @@ def run_servers(coordinator, token, state_dir, *, training_owner=None, teacher_p
+         try:
+             for model,spec in coordinator.specs.items():
+                 server = ThreadingHTTPServer(('127.0.0.1',spec['gate_port']),
+-                                             make_handler(coordinator,model,token,training_owner=training_owner))
++                                             make_handler(coordinator,model,token,
++                                                          training_owner=training_owner))
+                 server.daemon_threads = True
+                 servers.append(server)
+             # External inference does not own a Docker lease or resident slot.
+@@ -2572,6 +2705,8 @@ def main(argv=None, *, training_owner=None, teacher_paid_owner=None):
+     parser.add_argument('--preflight',action='store_true')
+     parser.add_argument('--serve',action='store_true')
+     parser.add_argument('--exclusive-traffic',action='store_true')
++    parser.add_argument('--loopback-backend-only',action='store_true',
++                        help='Use external loopback TCP backends; skip Docker lifecycle.')
+     parser.add_argument('--state-dir',default='/home/admin1/projects/ai-core/.ai-core')
+     args = parser.parse_args(argv)
+     if args.preflight == args.serve:
+@@ -2590,7 +2725,11 @@ def main(argv=None, *, training_owner=None, teacher_paid_owner=None):
+     budget = verify_parent_budget(specs,policy)
+     print('MODEL_GATE_PARENT_BUDGET=PASS CPU_CORES='+str(budget['parent_cpu_cores'])+
+           ' MAX_BYTES='+str(budget['parent_memory_max']))
+-    driver = ExistingContainerDriver(args.compose)
++    if args.loopback_backend_only:
++        driver = LoopbackBackendDriver()
++        print('MODEL_GATE_MODE=LOOPBACK_BACKEND_ONLY')
++    else:
++        driver = ExistingContainerDriver(args.compose)
+     driver.assert_retired_backends_stopped(specs)
+     coordinator = Coordinator(specs,driver,max_loaded=policy['max_resident'],
+                               max_active=policy['max_active'],
+diff --git a/scripts/mimo-harness-stage2-entrypoint.sh b/scripts/mimo-harness-stage2-entrypoint.sh
+index fe7da9ace..a29b3f6a0 100644
+--- a/scripts/mimo-harness-stage2-entrypoint.sh
++++ b/scripts/mimo-harness-stage2-entrypoint.sh
+@@ -1,7 +1,11 @@
+ #!/bin/sh
+ # Stage 2 only: run the pinned harness image entrypoint, then publish /candidate for the host runner.
+ export PYTHONPATH=/app/runtime${PYTHONPATH:+:$PYTHONPATH}
++publish_candidate() {
++  chmod -R a+rX /candidate 2>/dev/null || true
++}
++trap publish_candidate EXIT INT TERM
+ python3 /app/runtime/mimo_harness.py "$@"
+ rc=$?
+-chmod -R a+rX /candidate 2>/dev/null || true
++publish_candidate
+ exit "$rc"
+\ No newline at end of file
+diff --git a/tests/test_mimo_capabilities.py b/tests/test_mimo_capabilities.py
+index 4c62ccd31..6fe535e9d 100644
+--- a/tests/test_mimo_capabilities.py
++++ b/tests/test_mimo_capabilities.py
+@@ -127,6 +127,29 @@ class CapabilityCatalogTests(unittest.TestCase):
+             self.assertTrue(item.revision.startswith("sha256:"))
+             self.assertEqual(item.skill_files, ())
+ 
++    def test_wrong_family_revision_reports_available_revision_without_loading(self):
++        with tempfile.TemporaryDirectory() as root:
++            public_root = Path(__file__).parents[1] / "runtime" / "vendor" / "skills"
++            catalog = CapabilityCatalog(root, public_roots=(public_root,))
++            self.assertIsNone(
++                catalog.load(
++                    "verification-before-completion",
++                    revision=MIMOCODE_REVISION,
++                )
++            )
++            failure = catalog.describe_load_failure(
++                "verification-before-completion",
++                revision=MIMOCODE_REVISION,
++            )
++            self.assertEqual(failure["status"], "revision_mismatch")
++            self.assertIn(SUPERPOWERS_REVISION, failure["available_revisions"])
++            self.assertEqual(failure["retry"]["name"], "verification-before-completion")
++            loaded = catalog.load(
++                "verification-before-completion",
++                revision=failure["retry"]["revision"],
++            )
++            self.assertIsNotNone(loaded)
++
+     def test_search_revision_is_accepted_for_first_public_load(self):
+         with tempfile.TemporaryDirectory() as root:
+             public_root = Path(__file__).parents[1] / "runtime" / "vendor" / "skills"

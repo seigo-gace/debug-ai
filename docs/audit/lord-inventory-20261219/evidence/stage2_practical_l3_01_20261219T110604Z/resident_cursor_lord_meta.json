@@ -1,0 +1,9 @@
+{
+  "resident_cursor_lord_backend": true,
+  "gate_host_port": 18426,
+  "llama_host_port": 18427,
+  "llama_health_wait_seconds": 0.045236439909785986,
+  "gate_health_wait_seconds": 0.0023068981245160103,
+  "disposable_9b_started": false,
+  "production_ai_mimo9b_touched": false
+}

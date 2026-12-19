@@ -1,0 +1,9 @@
+diff --git a/src/index.cjs b/src/index.cjs
+index fa336e8..2359348 100644
+--- a/src/index.cjs
++++ b/src/index.cjs
+@@ -1 +1 @@
+-module.exports=a=>{const o={},g=[];for(const x of a){(o[x.k]??=g).push(x.v)}return o};
+\ No newline at end of file
++module.exports=a=>{const o={};for(const x of a){(o[x.k]??=[]).push(x.v)}return o};
+\ No newline at end of file

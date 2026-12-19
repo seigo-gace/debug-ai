@@ -1,0 +1,33 @@
+{
+  "case_id": "L2-02",
+  "corpus_case_id": "L2-02",
+  "practical_task_mode": "default",
+  "patch_bytes": 353,
+  "patch_sha256": "08447396be77bb300c4c503c6010f15703f59eb5e7e528341787022b7c698b01",
+  "candidate_status": " M src/index.cjs\n",
+  "public_pass": true,
+  "holdout_pass": true,
+  "source_only_change": true,
+  "changed_paths": [
+    "src/index.cjs"
+  ],
+  "holdout_mounted_into_model_workspace": false,
+  "public_apply_exit": 0,
+  "holdout_apply_exit": 0,
+  "public_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:04e654ff3480e1ad4cfd8ff5f06e8de7f63e806abe33766a6969db9bd3d896e7\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "holdout_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:ef1675b6dd47add3303a25dba3f3040c93fb1c480135664fbf293f1a11870c06\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "fixed_source": {
+    "src/index.cjs": "module.exports=a=>{const o={};for(const x of a){(o[x.k]??=[]).push(x.v)}return o};"
+  },
+  "practical_l1_pass": true
+}

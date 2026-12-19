@@ -1,0 +1,83 @@
+ M evidence/stage1_preservation_lock_20261219T012500Z.json
+ M runtime/mimo_capabilities.py
+ M runtime/mimo_harness.py
+ M runtime/mimo_public_context.py
+ M runtime/mimo_public_inference.py
+ M runtime/mimo_stage1_b13409_reasoning_budget_wire.py
+ M runtime/mimo_stage1_dynamic_budget_measurement_runner.py
+ M runtime/mimo_stage1_given_input_accuracy_support_runner.py
+ M runtime/mimo_stage1_gold_lock_given_input.py
+ M runtime/mimo_stage1_s12_gold_comparison_runner.py
+ M runtime/mimo_stage2_development_tool_runner.py
+ M tests/test_mimo_capabilities.py
+ M tests/test_mimo_harness.py
+ M tests/test_mimo_public_inference.py
+ M tests/test_mimo_stage1_b13409_reasoning_budget_wire.py
+ M tests/test_mimo_stage1_dynamic_budget_measurement_runner.py
+ M tests/test_mimo_stage1_given_input_accuracy_support_http.py
+ M tests/test_mimo_stage1_given_input_accuracy_support_runner.py
+ M tests/test_mimo_stage1_given_input_continuation.py
+?? compose.mimo-harness.stage2-git.yml
+?? evidence/composer_l1_03_live_last.json
+?? evidence/composer_l3_01_live_last.json
+?? evidence/composer_l3_01_skillload_live_last.json
+?? evidence/composer_l3_02_dry_last.json
+?? evidence/composer_l3_02_live_last.json
+?? evidence/stage1_cursor_lord_budget_probe_20261219.json
+?? evidence/stage2_dev_tools_20261218T183637Z/
+?? evidence/stage2_dev_tools_20261218T185138Z/
+?? evidence/stage2_dev_tools_20261218T185511Z/
+?? evidence/stage2_dev_tools_20261218T185908Z/
+?? evidence/stage2_dev_tools_20261218T190624Z/
+?? evidence/stage2_dev_tools_20261218T192011Z/
+?? evidence/stage2_dev_tools_20261218T193125Z/
+?? evidence/stage2_dev_tools_20261219T000242Z/
+?? evidence/stage2_practical_l1_02_20261219T003938Z/
+?? evidence/stage2_practical_l1_03_20261219T005804Z/
+?? evidence/stage2_practical_l1_20261219T003118Z/
+?? evidence/stage2_practical_l2_01_20261219T080333Z/
+?? evidence/stage2_practical_l2_02_20261219T081114Z/
+?? evidence/stage2_practical_l2_03_20261219T081710Z/
+?? evidence/stage2_practical_l2_04_20261219T082742Z/
+?? evidence/stage2_practical_l2_05_20261219T084421Z/
+?? evidence/stage2_practical_l2_06_20261219T090023Z/
+?? evidence/stage2_practical_l2_07_20261219T090602Z/
+?? evidence/stage2_practical_l2_08_20261219T092712Z/
+?? evidence/stage2_practical_l2_08_20261219T092809Z/
+?? evidence/stage2_practical_l2_09_20261219T093414Z/
+?? evidence/stage2_practical_l2_10_20261219T094646Z/
+?? evidence/stage2_practical_l3_01_20261219T010952Z/
+?? evidence/stage2_practical_l3_01_20261219T110604Z/
+?? evidence/stage2_practical_l3_01_skillload_20261219T012126Z/
+?? evidence/stage2_practical_l3_02_20261219T014012Z/
+?? evidence/stage2_practical_l3_03_20261219T015135Z/
+?? evidence/stage2_practical_l3_03_20261219T020245Z/
+?? evidence/stage2_practical_l3_03_20261219T111220Z/
+?? evidence/stage2_practical_l3_04_20261219T064245Z/
+?? evidence/stage2_practical_l3_04_20261219T064803Z/
+?? evidence/stage2_practical_l3_04_prefix_20261219T0650Z/
+?? evidence/stage2_practical_l3_05_20261219T070348Z/
+?? evidence/stage2_practical_l3_05_prefix_20261219T0703Z/
+?? evidence/stage2_practical_l3_06_20261219T070908Z/
+?? evidence/stage2_practical_l3_06_prefix_20261219T0709Z/
+?? evidence/stage2_practical_l3_07_20261219T071657Z/
+?? evidence/stage2_practical_l3_08_20261219T074113Z/
+?? evidence/stage2_practical_l3_09_20261219T075117Z/
+?? evidence/stage2_practical_l3_10_20261219T075513Z/
+?? evidence/stage2_practical_l4_01_20261219T095046Z/
+?? evidence/stage2_practical_l4_01_20261219T113909Z/
+?? evidence/stage2_practical_l4_01_20261219T115634Z/
+?? evidence/stage2_practical_l4_02_20261219T101124Z/
+?? evidence/stage2_practical_l4_03_20261219T102155Z/
+?? evidence/stage2_practical_l4_03_20261219T102255Z/
+?? evidence/stage2_practical_l4_04_20261219T103625Z/
+?? evidence/stage2_receipt_recheck_20261218T185100Z/
+?? runtime/mimo_harness.stage2-preflight.py
+?? runtime/mimo_lord_skill_bridge.js
+?? runtime/mimo_lord_skill_bridge.py
+?? runtime/mimo_stage2_practical_l1_runner.py
+?? runtime/vendor/lord-8f20d33f/
+?? scripts/mimo-harness-stage2-entrypoint.sh
+?? tests/test_mimo_lord_skill_bridge.py
+?? tests/test_stage2_preflight_harness.py
+?? tests/test_stage2_resident_ownership.py

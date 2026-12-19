@@ -1,0 +1,34 @@
+{
+  "schema": "ai-core.mimo-stage2-development-tool-live/v1",
+  "image_digest": "sha256:bb30a85b3f1963cb1b731c0dc989a6762a5e9cfbb19005796aa0ee9cd8e01ba1",
+  "image_pinned": "ghcr.io/ggml-org/llama.cpp:server-b13409@sha256:bb30a85b3f1963cb1b731c0dc989a6762a5e9cfbb19005796aa0ee9cd8e01ba1",
+  "container_name": "cursor-lord-mimo9b-dev",
+  "host_port": 18427,
+  "cpuset_cpus": "0-7",
+  "planned_repo": "/workspace",
+  "planned_live_mimo_source_host": "/home/admin1/projects/debug-ai/.worktrees/mimo-stage2-l2-01-20261219",
+  "ai_core_base_url": "http://127.0.0.1:18426/v1",
+  "production_ai_mimo9b_touched": false,
+  "host_run_task_forbidden": true,
+  "stage2_complete": false,
+  "backend_ownership": {
+    "backend_owner": "resident_cursor_lord",
+    "owned_by_stage2_runner": false,
+    "start_allowed": false,
+    "stop_allowed": false,
+    "delete_allowed": false,
+    "gate_host_port": 18426,
+    "llama_host_port": 18427,
+    "container_name": "cursor-lord-mimo9b-dev",
+    "compose_project": "cursor-lord-direct",
+    "harness_may_reuse": true,
+    "harness_cleanup_scope": "mimo-harness compose service only",
+    "forbidden_cleanup": [
+      "docker rm cursor-lord-mimo9b-dev",
+      "compose.cursor-lord.yml down/rm",
+      "systemctl stop cursor-lord-gate.service",
+      "stop/delete production ai-mimo9b"
+    ]
+  },
+  "resident_cursor_lord_preserved": true
+}

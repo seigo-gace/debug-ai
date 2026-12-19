@@ -1,0 +1,6 @@
+PASS  "A😀" -> "😀A" (expect "😀A")
+PASS  "B😀C" -> "C😀B" (expect "C😀B")
+PASS  "é" -> "é" (expect "é")
+PASS  "zéa" -> "aéz" (expect "aéz")
+PASS  "😀" -> "😀" (expect "😀")
+FAIL  "日本語" -> "語本日" (expect "語文日")

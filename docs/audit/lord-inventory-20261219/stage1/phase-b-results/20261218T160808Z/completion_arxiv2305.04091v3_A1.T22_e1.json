@@ -1,0 +1,36 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "3 persons × $45 each = **$135** total bill."
+      }
+    }
+  ],
+  "created": 1797610234,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 20,
+    "prompt_tokens": 44,
+    "total_tokens": 64,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-g1axDNEnzEn2VT3GYJ9kzOq8r3PLBmiT",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 44,
+    "prompt_ms": 1366.871,
+    "prompt_per_token_ms": 31.065250000000002,
+    "prompt_per_second": 32.190309107443206,
+    "predicted_n": 20,
+    "predicted_ms": 1459.511,
+    "predicted_per_token_ms": 76.81636842105263,
+    "predicted_per_second": 13.018058788183167
+  }
+}

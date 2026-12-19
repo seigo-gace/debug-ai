@@ -1,0 +1,146 @@
+{
+  "schema": "mimo-phase-b.stage1-evidence-lock/v1",
+  "utc_written": "20261218T120000Z",
+  "s1_package": "S1-1",
+  "s1_2_status": "BLOCKED_NO_EXISTING_GIVEN_INPUT_ORACLE_IDS",
+  "s1_3_path": "/home/admin1/mimo-phase-b-20261217/bench/stage1_s1_3_saved_thinking.json",
+  "remeasure_ban": {
+    "phase_a_fixtures_last_item_slug_percentage": true,
+    "phase_b_ledger_and_bench_results": true,
+    "success_dir_count_lead_fact": 6
+  },
+  "bench_results_classification": [
+    {"id": "20261218T040455Z", "status": "partial", "subtype": "smoke"},
+    {"id": "20261218T040520Z", "status": "partial", "subtype": "smoke"},
+    {"id": "20261218T040902Z", "status": "superseded", "note": "replaced by 042253Z"},
+    {"id": "20261218T040928Z", "status": "superseded", "note": "replaced by 042253Z"},
+    {"id": "20261218T041733Z", "status": "superseded", "note": "replaced by 042253Z"},
+    {"id": "20261218T042253Z", "status": "success", "note": "llama-bench Q4_K_M; quality compares; server Q4_0 completions not Q4_K_M long-decode"},
+    {"id": "20261218T043837Z", "status": "empty"},
+    {"id": "20261218T044901Z", "status": "empty"},
+    {"id": "20261218T050423Z", "status": "empty"},
+    {"id": "20261218T060459Z", "status": "success", "note": "reviewer t8 matrix"},
+    {"id": "20261218T100926Z", "status": "partial", "subtype": "smoke", "note": "t8 smoke only"},
+    {"id": "20261218T101403Z", "status": "success", "note": "Q4_K_M server long"},
+    {"id": "20261218T103826Z", "status": "partial", "note": "run.log only"},
+    {"id": "20261218T104356Z", "status": "success", "note": "t8 long remeasure"},
+    {"id": "20261218T104624Z", "status": "empty"},
+    {"id": "20261218T105835Z", "status": "success", "note": "t6 0-7 long"},
+    {"id": "20261218T105946Z", "status": "partial", "subtype": "smoke"},
+    {"id": "20261218T110011Z", "status": "empty"},
+    {"id": "20261218T111015Z", "status": "partial", "subtype": "script_only"},
+    {"id": "20261218T111126Z", "status": "success", "note": "reviewer t6 0-7"},
+    {"id": "20261218T114416Z", "status": "empty", "subtype": "aborted"}
+  ],
+  "phase_a_36": {
+    "ledger_path": "/home/admin1/mimo-phase-a-20261217/ledger.tsv",
+    "marker": "PHASE_A_36_DONE",
+    "model": "MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+    "fixtures": ["last-item", "slug", "percentage"],
+    "temperatures": [0.2, 0.4, 0.6, 1.0],
+    "seeds": [1, 2, 3],
+    "runs": 36,
+    "exit0_count": 33,
+    "temperature_0_4_exit0": "9/9",
+    "nonzero_exits": [
+      {"fixture": "slug", "temperature": 0.2, "seed": 3, "exit": 124},
+      {"fixture": "slug", "temperature": 1.0, "seed": 2, "exit": 124},
+      {"fixture": "percentage", "temperature": 0.2, "seed": 1, "exit": 1}
+    ]
+  },
+  "phase_b_ledger": {
+    "path": "/home/admin1/mimo-phase-b-20261217/ledger.tsv",
+    "data_rows": 27,
+    "summary": "24-run label/percentage matrix + D-present-plain (2) + present-explicit-rerun (1); formal Phase B incomplete"
+  },
+  "mixed_evidence_phase_a_formal_5_of_14": {
+    "not_stage1_completion": true,
+    "abilities": [
+      {"ability": "要求理解", "stage1_reuse": true, "stage2_only": false},
+      {"ability": "Debug", "stage1_reuse": false, "stage2_only": true},
+      {"ability": "コード生成", "stage1_reuse": false, "stage2_only": true},
+      {"ability": "テスト", "stage1_reuse": false, "stage2_only": true},
+      {"ability": "推論効率", "stage1_reuse": true, "stage2_only": false}
+    ],
+    "remaining_9_abilities": "mostly Stage 2 / later; not Stage 1 completion checklist items"
+  },
+  "stage1_axes_from_phase_a_receipts_only": {
+    "要求理解": {
+      "evidenced": true,
+      "basis": [
+        "Phase A receipts: status Idle across last-item/slug/percentage matrix (36-run ledger locked; no remeasure)",
+        "Representative post_edit_validation PASS in receipt payload (e.g. percentage-t0.4-s1 receipt.json; last-item and slug runs with npm test PASS in tool metadata)",
+        "Task text encodes defect and fix scope; outcome not inferred from exit code alone"
+      ],
+      "not_inferred_from_exit_code_alone": true
+    },
+    "複数条件の整合": {
+      "evidenced": "false_independent",
+      "basis": [
+        "slug-t0.4-s1/receipt.json: status Idle; message text claims holdout coverage — model self-report in message only, not an independent oracle artifact"
+      ],
+      "gap_note": "No deterministic given-input oracle ID set for multi-constraint closure; S1-2 blocked"
+    },
+    "反証": {
+      "evidenced": false,
+      "basis": [],
+      "gap_note": "Receipts do not document explicit counterexample-driven hypothesis rejection as a Stage 1 axis outcome"
+    },
+    "自己修正": {
+      "evidenced": false,
+      "basis": [],
+      "gap_note": "Harness multi-step repair (tool loop + post_edit_validation) is mixed Stage 2 evidence; not an isolated Stage 1 given-input axis"
+    },
+    "回答切断": {
+      "evidenced": "failure_mode_only",
+      "basis": [
+        "/home/admin1/mimo-phase-a-20261217/runs/percentage-t0.2-s1/receipt.json: status ModelQueryError; message contains MIMO_STREAM_LENGTH_EXHAUSTED",
+        "/home/admin1/mimo-phase-a-20261217/runs/slug-t0.2-s3/receipt.json: status Interrupted; message sigterm (ledger exit 124)"
+      ],
+      "gap_note": "Documents cutoff/timeout failures; not a complete thinking-efficiency success metric"
+    }
+  },
+  "thinking_tokens": {
+    "field_in_phase_a_debug_jsonl": "null",
+    "representative": [
+      {
+        "path": "/home/admin1/mimo-phase-a-20261217/runs/last-item-t0.4-s1/phase-a-debug.jsonl",
+        "sample": {"thinking_tokens": null, "thinking_finished": true}
+      },
+      {
+        "path": "/home/admin1/mimo-phase-a-20261217/runs/percentage-t0.4-s1/phase-a-debug.jsonl",
+        "sample": {"thinking_tokens": null, "thinking_finished": true}
+      }
+    ],
+    "saved_llama_cpp_completions": "See stage1_s1_3_saved_thinking.json: reasoning_content and finish_reason from bench/results; no speed remeasure",
+    "status": "success_side_thinking_closure_incomplete"
+  },
+  "lead_named_missing_stage1_axes": [
+    "反証",
+    "複数条件の整合",
+    "自己修正 (given-input isolation)",
+    "回答切断 (success-side / thinking_tokens)"
+  ],
+  "missing_axes_and_gaps": [
+    "反証 (no Stage 1 receipt axis)",
+    "複数条件の整合 (no independent oracle; slug message is self-report only)",
+    "自己修正 (given-input isolation; harness repair is Stage 2 mixed)",
+    "回答切断 (failure modes evidenced; success-side / thinking_tokens gap)",
+    "thinking_tokens in Phase A debug (null); S1-3 uses saved completion fields only",
+    "inference-support effect vs disposable baseline",
+    "Q4_K_M quant accuracy beyond existing Phase B Q4_0 greedy compare",
+    "resource efficiency RAM/KV/CPU/PSI/swap gaps"
+  ],
+  "excluded": {
+    "real_debug_L1_plus": "Stage 2",
+    "phase_a_fixture_remeasure": "forbidden",
+    "new_corpus_or_grading_platform": "forbidden",
+    "lm_eval_evalplus_install": "forbidden"
+  },
+  "s1_2_status_supersession": {
+    "previous": "BLOCKED_NO_EXISTING_GIVEN_INPUT_ORACLE_IDS",
+    "superseded_by": "stage1_published_appendix_gold_lock.json",
+    "lead_decision": "16 published appendix items unblocked S1-2 for named axes only",
+    "utc": "20261218T150255Z"
+  }
+}

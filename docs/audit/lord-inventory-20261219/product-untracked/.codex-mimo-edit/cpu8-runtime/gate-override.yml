@@ -1,0 +1,3 @@
+services:
+  gate:
+    image: ai-core-model-gate:mimo-cpu5-v1

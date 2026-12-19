@@ -1,0 +1,29 @@
+{
+  "baseline_sha256": "8968b660887f7a658a97f6f9ecc4018991b631a7a3cc4e977905ad5e6571bb3d",
+  "variants": [
+    {
+      "variant": "draft_qwen35_08b_d16",
+      "greedy_matches_baseline": false,
+      "sha256": "9f3f3b4ba221c1c313428019b64efebf39178f39e8b9b2bb454741f5ba39783f",
+      "changes_model_or_quant": true
+    },
+    {
+      "variant": "draft_qwen35_08b_d8",
+      "greedy_matches_baseline": false,
+      "sha256": "9f3f3b4ba221c1c313428019b64efebf39178f39e8b9b2bb454741f5ba39783f",
+      "changes_model_or_quant": true
+    },
+    {
+      "variant": "ngram_cache",
+      "greedy_matches_baseline": false,
+      "sha256": "9f3f3b4ba221c1c313428019b64efebf39178f39e8b9b2bb454741f5ba39783f",
+      "changes_model_or_quant": true
+    },
+    {
+      "variant": "ngram_mod",
+      "greedy_matches_baseline": false,
+      "sha256": "dabbaa10629820aad2c9833aae92ac1f1afe3bc8a4820b667164661adf53707d",
+      "changes_model_or_quant": true
+    }
+  ]
+}

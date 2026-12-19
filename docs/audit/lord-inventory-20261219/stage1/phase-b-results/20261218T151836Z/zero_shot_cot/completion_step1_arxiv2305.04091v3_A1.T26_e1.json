@@ -1,0 +1,36 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "The coin starts heads up. Walter does not flip it, so it remains heads up. Mikayla does not flip it, so it remains heads up. Larry does not flip it, so it remains heads up. Ryan does not flip it, so it remains heads up.\n\nSince nobody flipped the coin, it is still heads up.\n\n**Answer: Yes, the coin is still heads up.**"
+      }
+    }
+  ],
+  "created": 1797607336,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 85,
+    "prompt_tokens": 71,
+    "total_tokens": 156,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-pAHXeaFgqlxBppf3gUabY4S5ZSuUmXMX",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 71,
+    "prompt_ms": 2094.085,
+    "prompt_per_token_ms": 29.494154929577466,
+    "prompt_per_second": 33.90502295752083,
+    "predicted_n": 85,
+    "predicted_ms": 6543.076,
+    "predicted_per_token_ms": 77.8937619047619,
+    "predicted_per_second": 12.837998519350837
+  }
+}

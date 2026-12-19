@@ -1,0 +1,11 @@
+diff --git a/src/score.cjs b/src/score.cjs
+index 0e44380..86de572 100644
+--- a/src/score.cjs
++++ b/src/score.cjs
+@@ -1,5 +1,5 @@
+ function percentage(value) {
+-  return Math.round(value * 100) / 100;
++  return Math.round(value * 100);
+ }
+ 
+ module.exports = { percentage };

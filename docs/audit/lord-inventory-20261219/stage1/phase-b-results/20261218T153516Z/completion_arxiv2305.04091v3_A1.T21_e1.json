@@ -1,0 +1,37 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Tim stored **26 bales** of hay in the barn.\n\n**Calculation:**\n- Bales at the start: 28\n- Bales at the end: 54\n- Bales stored: 54 − 28 = **26**\n\n*(Assuming no bales were removed from the barn during the day.)*",
+        "reasoning_content": "Let me check the reasoning.\n\nInitial bales: 28. Final bales: 54. Tim stored some bales today. Assuming no bales were removed, the number stored is 54 - 28 = 26.\n\nLet me double-check: 54 - 28 = 26. Yes.\n\nAnswer: 26 bales."
+      }
+    }
+  ],
+  "created": 1797608298,
+  "model": "/models/quants/MiMo-V2.6-Distill-Qwen-9B-Q4_0.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 161,
+    "prompt_tokens": 54,
+    "total_tokens": 215,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-8NMirSA9fHLMzsjLObfIMMGL7OddDOoj",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 54,
+    "prompt_ms": 1603.902,
+    "prompt_per_token_ms": 29.701888888888888,
+    "prompt_per_second": 33.667892427342814,
+    "predicted_n": 161,
+    "predicted_ms": 11994.002,
+    "predicted_per_token_ms": 74.9625125,
+    "predicted_per_second": 13.340001110555093
+  }
+}

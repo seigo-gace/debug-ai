@@ -1,0 +1,26 @@
+node:assert:90
+  throw new AssertionError(obj);
+  ^
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
++ actual - expected
+
+  [
+    2,
+-   1
+  ]
+    at [eval]:9:10
+    at runScriptInThisContext (node:internal/vm:209:10)
+    at node:internal/process/execution:118:14
+    at [eval]-wrapper:6:24
+    at runScript (node:internal/process/execution:101:62)
+    at evalScript (node:internal/process/execution:133:3)
+    at node:internal/main/eval_string:51:3 {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: [ 2 ],
+  expected: [ 2, 1 ],
+  operator: 'deepStrictEqual'
+}
+
+Node.js v20.19.2

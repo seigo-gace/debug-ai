@@ -1,0 +1,37 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Mary cut 10 roses.\n\n16 − 6 = 10",
+        "reasoning_content": "The user is asking a simple arithmetic word problem. There were 6 roses in the vase, Mary cut some roses, now there are 16 roses in the vase. How many did she cut? 16 - 6 = 10.\n\nThis is a simple question, no need for extensive reasoning. Just answer."
+      }
+    }
+  ],
+  "created": 1797609381,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 88,
+    "prompt_tokens": 43,
+    "total_tokens": 131,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-x2sOmhW87P3oRw5KVnauvvhpg8MaEg1L",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 43,
+    "prompt_ms": 1554.661,
+    "prompt_per_token_ms": 36.154906976744186,
+    "prompt_per_second": 27.658762907154678,
+    "predicted_n": 88,
+    "predicted_ms": 7671.759,
+    "predicted_per_token_ms": 88.18113793103448,
+    "predicted_per_second": 11.340293666680614
+  }
+}

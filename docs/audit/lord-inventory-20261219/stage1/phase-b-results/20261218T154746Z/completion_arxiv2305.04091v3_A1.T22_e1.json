@@ -1,0 +1,37 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "$135",
+        "reasoning_content": "Let me look at this question.\n\nThree people: Sally, Sam, Alyssa. Each paid $45. Divided evenly. Total = 3 × 45 = $135.\n\nSimple. Answer: $135."
+      }
+    }
+  ],
+  "created": 1797609059,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 59,
+    "prompt_tokens": 49,
+    "total_tokens": 108,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-SL9yrA4OSUDu5wGZNcVXAXfEsTDdYKus",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 49,
+    "prompt_ms": 1655.147,
+    "prompt_per_token_ms": 33.778510204081634,
+    "prompt_per_second": 29.604621220954996,
+    "predicted_n": 59,
+    "predicted_ms": 4383.597,
+    "predicted_per_token_ms": 75.57925862068966,
+    "predicted_per_second": 13.231143282559962
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "James runs 3 sprints, each 60 meters, so per session he runs:\n\n3 × 60 = 180 meters\n\nHe does this 3 times a week, so:\n\n180 × 3 = 540 meters\n\nJames runs 540 meters per week."
+      }
+    }
+  ],
+  "created": 1797607178,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 70,
+    "prompt_tokens": 51,
+    "total_tokens": 121,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-sl47H97iz9CVcBtvjrFXCBX19aC0Mqoe",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 51,
+    "prompt_ms": 1769.098,
+    "prompt_per_token_ms": 34.688196078431375,
+    "prompt_per_second": 28.82825032869858,
+    "predicted_n": 70,
+    "predicted_ms": 5540.077,
+    "predicted_per_token_ms": 80.29097101449275,
+    "predicted_per_second": 12.454700539360735
+  }
+}

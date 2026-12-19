@@ -1,0 +1,162 @@
+[
+  {
+    "id": "arxiv2305.04091v3:A1.T17:e1",
+    "pass_candidate": true,
+    "pass_s1_2": true,
+    "completion_tokens_candidate": 346,
+    "completion_tokens_s1_2": 430,
+    "reasoning_chars_candidate": 89,
+    "reasoning_present_candidate": true,
+    "reasoning_present_s1_2": true
+  },
+  {
+    "id": "arxiv2305.04091v3:A1.T17:e2",
+    "pass_candidate": true,
+    "pass_s1_2": true,
+    "completion_tokens_candidate": 321,
+    "completion_tokens_s1_2": 321,
+    "reasoning_chars_candidate": 0,
+    "reasoning_present_candidate": false,
+    "reasoning_present_s1_2": false
+  },
+  {
+    "id": "arxiv2305.04091v3:A1.T18:e1",
+    "pass_candidate": true,
+    "pass_s1_2": true,
+    "completion_tokens_candidate": 40,
+    "completion_tokens_s1_2": 40,
+    "reasoning_chars_candidate": 0,
+    "reasoning_present_candidate": false,
+    "reasoning_present_s1_2": false
+  },
+  {
+    "id": "arxiv2305.04091v3:A1.T18:e2",
+    "pass_candidate": true,
+    "pass_s1_2": true,
+    "completion_tokens_candidate": 124,
+    "completion_tokens_s1_2": 202,
+    "reasoning_chars_candidate": 123,
+    "reasoning_present_candidate": true,
+    "reasoning_present_s1_2": true
+  },
+  {
+    "id": "arxiv2305.04091v3:A1.T19:e1",
+    "pass_candidate": true,
+    "pass_s1_2": true,
+    "completion_tokens_candidate": 88,
+    "completion_tokens_s1_2": 142,
+    "reasoning_chars_candidate": 102,
+    "reasoning_present_candidate": true,
+    "reasoning_present_s1_2": true
+  },
+  {
+    "id": "arxiv2305.04091v3:A1.T19:e2",
+    "pass_candidate": true,
+    "pass_s1_2": true,
+    "completion_tokens_candidate": 99,
+    "completion_tokens_s1_2": 157,
+    "reasoning_chars_candidate": 106,
+    "reasoning_present_candidate": true,
+    "reasoning_present_s1_2": true
+  },
+  {
+    "id": "arxiv2305.04091v3:A1.T20:e1",
+    "pass_candidate": true,
+    "pass_s1_2": true,
+    "completion_tokens_candidate": 55,
+    "completion_tokens_s1_2": 152,
+    "reasoning_chars_candidate": 111,
+    "reasoning_present_candidate": true,
+    "reasoning_present_s1_2": true
+  },
+  {
+    "id": "arxiv2305.04091v3:A1.T20:e2",
+    "pass_candidate": true,
+    "pass_s1_2": true,
+    "completion_tokens_candidate": 40,
+    "completion_tokens_s1_2": 40,
+    "reasoning_chars_candidate": 0,
+    "reasoning_present_candidate": false,
+    "reasoning_present_s1_2": false
+  },
+  {
+    "id": "arxiv2305.04091v3:A1.T21:e1",
+    "pass_candidate": true,
+    "pass_s1_2": true,
+    "completion_tokens_candidate": 64,
+    "completion_tokens_s1_2": 65,
+    "reasoning_chars_candidate": 79,
+    "reasoning_present_candidate": true,
+    "reasoning_present_s1_2": true
+  },
+  {
+    "id": "arxiv2305.04091v3:A1.T21:e2",
+    "pass_candidate": true,
+    "pass_s1_2": true,
+    "completion_tokens_candidate": 65,
+    "completion_tokens_s1_2": 88,
+    "reasoning_chars_candidate": 131,
+    "reasoning_present_candidate": true,
+    "reasoning_present_s1_2": true
+  },
+  {
+    "id": "arxiv2305.04091v3:A1.T22:e1",
+    "pass_candidate": true,
+    "pass_s1_2": true,
+    "completion_tokens_candidate": 20,
+    "completion_tokens_s1_2": 20,
+    "reasoning_chars_candidate": 0,
+    "reasoning_present_candidate": false,
+    "reasoning_present_s1_2": false
+  },
+  {
+    "id": "arxiv2305.04091v3:A1.T22:e2",
+    "pass_candidate": true,
+    "pass_s1_2": true,
+    "completion_tokens_candidate": 32,
+    "completion_tokens_s1_2": 32,
+    "reasoning_chars_candidate": 63,
+    "reasoning_present_candidate": true,
+    "reasoning_present_s1_2": true
+  },
+  {
+    "id": "arxiv2305.04091v3:A1.T25:e1",
+    "pass_candidate": true,
+    "pass_s1_2": true,
+    "completion_tokens_candidate": 83,
+    "completion_tokens_s1_2": 110,
+    "reasoning_chars_candidate": 100,
+    "reasoning_present_candidate": true,
+    "reasoning_present_s1_2": true
+  },
+  {
+    "id": "arxiv2305.04091v3:A1.T25:e2",
+    "pass_candidate": false,
+    "pass_s1_2": true,
+    "completion_tokens_candidate": 83,
+    "completion_tokens_s1_2": 105,
+    "reasoning_chars_candidate": 91,
+    "reasoning_present_candidate": true,
+    "reasoning_present_s1_2": true
+  },
+  {
+    "id": "arxiv2305.04091v3:A1.T26:e1",
+    "pass_candidate": true,
+    "pass_s1_2": true,
+    "completion_tokens_candidate": 91,
+    "completion_tokens_s1_2": 88,
+    "reasoning_chars_candidate": 130,
+    "reasoning_present_candidate": true,
+    "reasoning_present_s1_2": true
+  },
+  {
+    "id": "arxiv2305.04091v3:A1.T26:e2",
+    "pass_candidate": true,
+    "pass_s1_2": true,
+    "completion_tokens_candidate": 43,
+    "completion_tokens_s1_2": 43,
+    "reasoning_chars_candidate": 0,
+    "reasoning_present_candidate": false,
+    "reasoning_present_s1_2": false
+  }
+]

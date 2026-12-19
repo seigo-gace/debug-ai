@@ -1,0 +1,7 @@
+diff --git a/src/core.cjs b/src/core.cjs
+index 4128f26..4fd9bcc 100644
+--- a/src/core.cjs
++++ b/src/core.cjs
+@@ -1 +1 @@
+-const key=require('./key.cjs');module.exports=a=>{const m=new Map();for(const e of a)m.set(key(e),e);return [...m.values()].sort((a,b)=>a.ts-b.ts||a.id.localeCompare(b.id))};
++const key=require('./key.cjs');module.exports=a=>{const m=new Map();for(const e of a){const k=key(e);if(!m.has(k)||e.ts>=m.get(k).ts)m.set(k,e)}return [...m.values()].sort((a,b)=>a.ts-b.ts||a.id.localeCompare(b.id))};

@@ -1,0 +1,4 @@
+loadavg_before_qwen38_long=5.33 5.97 7.45 7/1680 2144170
+loadavg_after_qwen38_long=9.35 6.98 7.70 5/1717 2147487
+loadavg_before_deepseek4b_long=9.16 7.02 7.70 5/1684 2148140
+loadavg_after_deepseek4b_long=11.26 8.46 8.14 6/1720 2153819

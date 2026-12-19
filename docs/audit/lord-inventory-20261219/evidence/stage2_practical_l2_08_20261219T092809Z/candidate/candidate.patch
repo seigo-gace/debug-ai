@@ -1,0 +1,14 @@
+diff --git a/src/index.cjs b/src/index.cjs
+index 88320b1..6888fcd 100644
+--- a/src/index.cjs
++++ b/src/index.cjs
+@@ -1 +1,6 @@
+-module.exports=o=>({...o});
+\ No newline at end of file
++const copy=(v,out={})=>{
++ if(v===null||typeof v!=="object")return v;
++ for(const k in v)out[k]=copy(v[k]);
++ return out;
++};
++module.exports=o=>copy(o);
+\ No newline at end of file

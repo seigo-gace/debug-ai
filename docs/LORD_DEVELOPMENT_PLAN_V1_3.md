@@ -1,5 +1,7 @@
 # Lord — 開発計画・受入試験 v1.3
 
+**現行開発順序は [v1.6](./LORD_DEVELOPMENT_ORDER_V1_6.md)（2026-12-18 Master再確認）が優先する。** 本書のP0/W1〜W4と並列工程は、現行実行順序としては失効する。原16ID、原22試験、A〜Gは継承する。
+
 設計：[LORD_DESIGN_V1_3.md](./LORD_DESIGN_V1_3.md)。本計画は17作業ID（本体16、F1後続）、22原試験、A〜G本体を対象とする。実行状態・証拠・認可は[Current #41](https://github.com/seigo-gace/debug-ai/issues/41)と[PR #115](https://github.com/seigo-gace/debug-ai/pull/115)で管理する。
 
 ## 1. 実装単位・依存・成果

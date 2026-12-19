@@ -1,0 +1,25 @@
+{
+  "schema": "ai-core.stage2-live-lead-acceptance/v1",
+  "case_id": "L3-05",
+  "lead_internal_gates": {
+    "LEAD_AUTHORIZATION_REQUIRED": "RESOLVED_BY_LEAD_AFTER_ORIGINAL_INSPECTION",
+    "STAGE2_LIVE_LEAD_ACCEPTANCE_PENDING": "RESOLVED_BY_LEAD_FOR_ISOLATED_PRACTICAL_LIVE"
+  },
+  "master_protected_untouched": [
+    "production ai-core-model-gate",
+    "production ai-mimo9b",
+    "quota",
+    "Cloudflare",
+    "auth disable or key reissue"
+  ],
+  "originals_inspected": {
+    "fixture_head": "5e212519c024022df9d4df5766b04cff8b20073a",
+    "fixture_clean": true,
+    "public_reproduce_exit": 1,
+    "resident_cursor_lord_18426_18427": true,
+    "holdout_or_oracle_leaked": false,
+    "l3_04_064803Z_independent_pass": true
+  },
+  "live_path": "reuse resident Cursor Lord Gate 18426 / backend 18427; do not start disposable 18424/18425",
+  "stage2_complete": false
+}

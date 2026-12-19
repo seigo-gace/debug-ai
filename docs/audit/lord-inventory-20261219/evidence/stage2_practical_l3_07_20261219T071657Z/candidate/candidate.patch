@@ -1,0 +1,9 @@
+diff --git a/src/repo.cjs b/src/repo.cjs
+index cce9e06..9136fd6 100644
+--- a/src/repo.cjs
++++ b/src/repo.cjs
+@@ -1 +1 @@
+-module.exports=t=>({at:t});
+\ No newline at end of file
++module.exports=t=>({at:Math.floor(t/1000)});
+\ No newline at end of file

@@ -1,0 +1,35 @@
+{
+  "case_id": "L4-01",
+  "corpus_case_id": "L4-01",
+  "practical_task_mode": "default",
+  "patch_bytes": 349,
+  "patch_sha256": "2071117c89403ffb58a22d9fe7938958801be53ff772623762d93c0fa575bbb8",
+  "candidate_status": " M src/core.cjs\n",
+  "public_pass": true,
+  "holdout_pass": true,
+  "source_only_change": true,
+  "changed_paths": [
+    "src/core.cjs"
+  ],
+  "holdout_mounted_into_model_workspace": false,
+  "public_apply_exit": 0,
+  "holdout_apply_exit": 0,
+  "public_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:b186824e094d22aab9f90d127eafb0074e15f8401861eea321ba44b21bec63ea\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "holdout_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:22e129e893a8ba95f016c332a536a322622da9156434fd4e64017d501b2f4851\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "fixed_source": {
+    "src/core.cjs": "const apply=require('./delta.cjs');module.exports=(s,ops)=>{const copy={...s};for(const o of ops)apply(copy,o);return copy};\n",
+    "src/delta.cjs": "module.exports=(s,o)=>{const n=(s[o.id]??0)+o.d;if(n<0)throw Error('negative');s[o.id]=n};\n",
+    "src/index.cjs": "module.exports=require(\"./core.cjs\");\n"
+  },
+  "practical_l1_pass": true
+}

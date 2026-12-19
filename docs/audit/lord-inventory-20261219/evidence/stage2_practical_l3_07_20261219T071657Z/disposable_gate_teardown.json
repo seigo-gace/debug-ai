@@ -1,0 +1,25 @@
+{
+  "stopped": false,
+  "deleted": false,
+  "resident_cursor_lord_preserved": true,
+  "ownership": {
+    "backend_owner": "resident_cursor_lord",
+    "owned_by_stage2_runner": false,
+    "start_allowed": false,
+    "stop_allowed": false,
+    "delete_allowed": false,
+    "gate_host_port": 18426,
+    "llama_host_port": 18427,
+    "container_name": "cursor-lord-mimo9b-dev",
+    "compose_project": "cursor-lord-direct",
+    "harness_may_reuse": true,
+    "harness_cleanup_scope": "mimo-harness compose service only",
+    "forbidden_cleanup": [
+      "docker rm cursor-lord-mimo9b-dev",
+      "compose.cursor-lord.yml down/rm",
+      "systemctl stop cursor-lord-gate.service",
+      "stop/delete production ai-mimo9b"
+    ]
+  },
+  "harness_cleanup_only": true
+}

@@ -1,0 +1,57 @@
+{
+  "direct_s1_2_pass": 16,
+  "methods": {
+    "zero_shot_cot": {
+      "pass_count": 16,
+      "fail_count": 0,
+      "thinking_observations": {
+        "finish_reason_length": 0,
+        "content_empty": 0,
+        "reasoning_present": 7,
+        "think_leak": 0
+      }
+    },
+    "zero_shot_ps": {
+      "pass_count": 15,
+      "fail_count": 1,
+      "thinking_observations": {
+        "finish_reason_length": 0,
+        "content_empty": 0,
+        "reasoning_present": 2,
+        "think_leak": 0
+      }
+    },
+    "zero_shot_ps_plus": {
+      "pass_count": 15,
+      "fail_count": 1,
+      "thinking_observations": {
+        "finish_reason_length": 0,
+        "content_empty": 0,
+        "reasoning_present": 0,
+        "think_leak": 0
+      }
+    }
+  },
+  "accuracy_effect_vs_direct": {
+    "zero_shot_cot": "effect_unconfirmed_vs_s1_2_direct",
+    "zero_shot_ps": "accuracy_regression",
+    "zero_shot_ps_plus": "accuracy_regression"
+  },
+  "stage1_complete": false,
+  "second_9b_started": true,
+  "disposable_container_removed": true,
+  "production_untouched": "ai-mimo9b running cpuset 0-4",
+  "inference_support_adoption": {
+    "zero_shot_cot": "effect_unconfirmed_not_adopted_same_16_16_as_direct",
+    "zero_shot_ps": "not_adopted_regression_15_16",
+    "zero_shot_ps_plus": "not_adopted_regression_15_16"
+  },
+  "fail_items": {
+    "zero_shot_ps": [
+      "arxiv2305.04091v3:A1.T18:e1"
+    ],
+    "zero_shot_ps_plus": [
+      "arxiv2305.04091v3:A1.T25:e2"
+    ]
+  }
+}

@@ -1,0 +1,9 @@
+diff --git a/src/core.cjs b/src/core.cjs
+index a4cadc7..8dee0ea 100644
+--- a/src/core.cjs
++++ b/src/core.cjs
+@@ -1 +1 @@
+-const cfg=require('./config.cjs');module.exports=o=>({priority:cfg(o)||10});
+\ No newline at end of file
++const cfg=require('./config.cjs');module.exports=o=>({priority:cfg(o)??10});
+\ No newline at end of file

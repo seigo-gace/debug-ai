@@ -1,0 +1,3 @@
+variant	prompt_tokens	completion_tokens	prompt_per_second	predicted_per_second	wall_ms
+qwen38_review_t8_t04	2612	319	42.703370551533325	1.665896687122411	252082
+deepseek4b_review_t8_t04	2612	1024	45.024089956614844	2.717594338524707	434475

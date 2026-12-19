@@ -1,0 +1,36 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Let me solve this step by step.\n\n**Step 1: Find the total number of apples ordered.**\nThe cafeteria ordered 42 red apples and 7 green apples.\n42 + 7 = 49 apples total.\n\n**Step 2: Find out how many apples were actually used.**\nOnly 9 students wanted fruit, so 9 apples were used.\n\n**Step 3: Calculate the extra apples left over.**\n49 - 9 = 40 extra apples.\n\n**Answer:** The cafeteria ended up with 40 extra apples."
+      }
+    }
+  ],
+  "created": 1797607473,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 124,
+    "prompt_tokens": 79,
+    "total_tokens": 203,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-onEnWAmo6KnrWaYs1vtJ3VxcMuup0tpq",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 79,
+    "prompt_ms": 2463.577,
+    "prompt_per_token_ms": 31.184518987341775,
+    "prompt_per_second": 32.06719335340441,
+    "predicted_n": 124,
+    "predicted_ms": 9812.927,
+    "predicted_per_token_ms": 79.77989430894308,
+    "predicted_per_second": 12.53448639738174
+  }
+}

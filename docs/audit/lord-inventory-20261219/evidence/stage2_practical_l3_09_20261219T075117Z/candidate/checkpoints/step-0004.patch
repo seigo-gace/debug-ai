@@ -1,0 +1,9 @@
+diff --git a/src/core.cjs b/src/core.cjs
+index 1cf98ef..7ac15e2 100644
+--- a/src/core.cjs
++++ b/src/core.cjs
+@@ -1 +1 @@
+-const total=require('./total.cjs');module.exports=(a,d)=>total(a.map(x=>x-d));
+\ No newline at end of file
++const total=require('./total.cjs');module.exports=(a,d)=>total(a)-d;
+\ No newline at end of file

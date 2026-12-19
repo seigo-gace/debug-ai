@@ -1,0 +1,7 @@
+task=S1-2_Q4_K_M_direct_appendix16
+image=ghcr.io/ggml-org/llama.cpp:server-b13409@sha256:bb30a85b3f1963cb1b731c0dc989a6762a5e9cfbb19005796aa0ee9cd8e01ba1
+model=/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf
+bind=127.0.0.1:18420
+cpuset=0-7 threads=6 ctx=16384 kv=q8_0 cache_ram=2048
+temperature=0.4 seed=1 max_tokens=1024
+prompt=direct_verbatim_q_only

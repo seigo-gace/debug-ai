@@ -1,0 +1,37 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Yes, the coin is still heads up.\n\nSince none of the four people flipped the coin (and \"flip\" here means \"reverse\"), nothing changed its orientation. The coin started heads up and stayed heads up.",
+        "reasoning_content": "The user gives a logic puzzle. Four people do not flip the coin. \"Flip\" means \"reverse\". So the coin remains heads up. Answer: yes.\n\nLet me write a concise answer."
+      }
+    }
+  ],
+  "created": 1797609420,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 88,
+    "prompt_tokens": 60,
+    "total_tokens": 148,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-t0RZfzCbpKUAlxD9QLODzVZDCdABrL2m",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 60,
+    "prompt_ms": 1893.808,
+    "prompt_per_token_ms": 31.563466666666667,
+    "prompt_per_second": 31.68219798416735,
+    "predicted_n": 88,
+    "predicted_ms": 6817.816,
+    "predicted_per_token_ms": 78.36570114942529,
+    "predicted_per_second": 12.760684653267264
+  }
+}

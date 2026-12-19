@@ -1,0 +1,144 @@
+{
+  "schema": "mimo-phase-b.stage1-s1-4-saved-resources/v1",
+  "utc_written": "20261218T144500Z",
+  "source": "saved_files_only_no_remeasure",
+  "field_definitions": {
+    "ram_docker_prod": "Production ai-* container MEM USAGE / LIMIT from saved docker stats snapshots",
+    "kv_ctx": "KV cache type and slot context (n_ctx_slot or measurement_note ctx/kv)",
+    "cpu_cpuset_threads": "cpuset and thread counts from run.log / measurement_note",
+    "loadavg": "/proc/loadavg captured in saved loadavg.txt or prod_snapshot",
+    "psi": "Linux pressure stall information",
+    "swap": "Swap usage snapshots",
+    "bench_rss": "Bench/disposable container RSS or memory accounting"
+  },
+  "phase_a_receipts": {
+    "note": "Representative failure receipts only; no host RAM/KV/cpuset/swap/PSI fields in receipt schema",
+    "paths_sampled": [
+      "/home/admin1/mimo-phase-a-20261217/runs/percentage-t0.2-s1/receipt.json",
+      "/home/admin1/mimo-phase-a-20261217/runs/slug-t0.2-s3/receipt.json"
+    ],
+    "present": ["token_usage.input_tokens", "token_usage.output_tokens", "generation.temperature", "generation.max_tokens"],
+    "missing": ["ram", "kv_ctx", "cpuset", "host_threads", "loadavg", "psi", "swap", "bench_rss"]
+  },
+  "success_dirs": {
+    "20261218T042253Z": {
+      "ram_docker_prod": "MISSING",
+      "kv_ctx": "PARTIAL",
+      "kv_ctx_sources": [
+        "run.log: fa=on ub=512 kv=q8_0 on mimo-reduced runs",
+        "mimo_red_*_Q4_K_M.json: type_k/type_v q8_0, n_ubatch 512 (llama-bench; not server n_ctx_slot)"
+      ],
+      "cpu_cpuset_threads": "PRESENT",
+      "cpu_cpuset_threads_sources": [
+        "run.log: cpuset 0-7 preflight; per-variant t=6|8; reviewer cpuset 0-1|0-7",
+        "best_mimo_config.env: intermediate Q4_0 t6 cpuset 0-5 pick (not adopted Q4_K_M production config)"
+      ],
+      "loadavg": "MISSING",
+      "psi": "MISSING",
+      "swap": "MISSING",
+      "bench_rss": "MISSING",
+      "notes": "server_*.log files are single-line container refs only; prod_server_bench_note.txt llama-bench skipped"
+    },
+    "20261218T060459Z": {
+      "ram_docker_prod": "MISSING",
+      "kv_ctx": "MISSING",
+      "cpu_cpuset_threads": "PRESENT",
+      "cpu_cpuset_threads_sources": [
+        "run.log: qwen38_review_t8 cpuset=0-7 t=8; deepseek4b_review_t8 cpuset=0-7 t=8"
+      ],
+      "loadavg": "MISSING",
+      "psi": "MISSING",
+      "swap": "MISSING",
+      "bench_rss": "MISSING",
+      "notes": "server_*.log are container-id hashes only; server_metrics.tsv is decode timing only"
+    },
+    "20261218T101403Z": {
+      "ram_docker_prod": "MISSING",
+      "kv_ctx": "MISSING",
+      "cpu_cpuset_threads": "PRESENT",
+      "cpu_cpuset_threads_sources": [
+        "run.log: mimo cpuset=0-7 t=8 / 0-5 t=6; reviewers cpuset=6-7 t=2",
+        "measurement_note.txt: measurement_plan=ABCD"
+      ],
+      "loadavg": "MISSING",
+      "psi": "MISSING",
+      "swap": "MISSING",
+      "bench_rss": "MISSING",
+      "notes": "server_*.log are container-id hashes only; all_server_metrics.tsv is tokens/speed not memory"
+    },
+    "20261218T104356Z": {
+      "ram_docker_prod": "PRESENT",
+      "ram_docker_prod_sources": [
+        "prod_snapshot_before_long.txt: ai-mimo9b 3.33GiB/9GiB; ai-qwen38 2.621GiB/6GiB; ai-deepseek4b 2.436GiB/6GiB",
+        "prod_snapshot_after_long.txt: same MEM USAGE lines"
+      ],
+      "kv_ctx": "MISSING",
+      "cpu_cpuset_threads": "PRESENT",
+      "cpu_cpuset_threads_sources": [
+        "run.log: cpuset=0-7 t=8 smoke and long remeasure",
+        "measurement_note.txt: prior_anomalous wall_ms cpuset=0-7 t=8 (no ctx/kv fields)"
+      ],
+      "loadavg": "PRESENT",
+      "loadavg_sources": [
+        "prod_snapshot_before_long.txt: 7.75 7.53 8.40",
+        "prod_snapshot_after_long.txt: 13.14 11.62 10.02"
+      ],
+      "psi": "MISSING",
+      "swap": "MISSING",
+      "bench_rss": "MISSING",
+      "notes": "server_mimo_*_remeasure.log and smoke log are container-id hashes only (same as 060459Z/101403Z); measurement_note.txt does not record ctx/kv"
+    },
+    "20261218T105835Z": {
+      "ram_docker_prod": "MISSING",
+      "kv_ctx": "PRESENT",
+      "kv_ctx_sources": [
+        "measurement_note.txt: cpuset=0-7 threads=6 fa=on ub=512 kv=q8_0 ctx=16384",
+        "server_mimo_t6_0-7_candidate_t04.log: n_ctx_slot=16384, n_threads=6"
+      ],
+      "cpu_cpuset_threads": "PRESENT",
+      "cpu_cpuset_threads_sources": [
+        "run.log: cpuset=0-7 t=6 smoke max_tokens=16 and long",
+        "measurement_note.txt: hypothesis threads_vs_cores_on_same_cpuset_0-7"
+      ],
+      "loadavg": "PRESENT",
+      "loadavg_sources": [
+        "loadavg.txt: before_long 6.83 7.04 8.27; after_long 10.85 9.24 8.90",
+        "run.log duplicates same loadavg lines"
+      ],
+      "psi": "MISSING",
+      "swap": "MISSING",
+      "bench_rss": "MISSING"
+    },
+    "20261218T111126Z": {
+      "ram_docker_prod": "MISSING",
+      "kv_ctx": "PRESENT",
+      "kv_ctx_sources": [
+        "server_qwen38_t6_0-7_review_t04.log: n_ctx_slot=16384, n_threads=6",
+        "server_deepseek4b_t6_0-7_review_t04.log: n_ctx_slot=16384, n_threads=6"
+      ],
+      "cpu_cpuset_threads": "PRESENT",
+      "cpu_cpuset_threads_sources": [
+        "run.log: reviewers cpuset=0-7 t=6",
+        "measurement_note.txt: measurement=reviewer_t6_cpuset_0-7"
+      ],
+      "loadavg": "PRESENT",
+      "loadavg_sources": [
+        "loadavg.txt: before/after qwen38 and deepseek4b long runs"
+      ],
+      "psi": "MISSING",
+      "swap": "MISSING",
+      "bench_rss": "MISSING"
+    }
+  },
+  "aggregate_gaps": {
+    "psi": "MISSING_all_success_dirs",
+    "swap": "MISSING_all_success_dirs",
+    "bench_rss": "MISSING_all_success_dirs",
+    "ram_docker_prod": "PRESENT_only_20261218T104356Z",
+    "kv_ctx_server_n_ctx_slot": "PRESENT_only_20261218T105835Z_and_20261218T111126Z"
+  },
+  "historical_recovery_policy": {
+    "psi_swap_bench_rss_for_completed_benches": "UNKNOWN",
+    "must_not_recover_by": "remeasuring speed or restarting benches/containers; only accept newly saved artifacts if Lead authorizes separate capture"
+  }
+}

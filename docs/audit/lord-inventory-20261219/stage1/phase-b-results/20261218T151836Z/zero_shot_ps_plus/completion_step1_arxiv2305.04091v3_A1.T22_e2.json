@@ -1,0 +1,36 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Let me work through this step by step.\n\n**Understanding the problem:**\n- The recipe requires a total of 8 cups of flour.\n- Mary has already added 2 cups.\n- We need to find how many more cups she needs to add.\n\n**Extracting the variables:**\n- Total flour needed = 8 cups\n- Flour already added = 2 cups\n- Flour still needed = ?\n\n**Plan:**\nTo find how many more cups are needed, subtract the amount already added from the total amount required.\n\n**Calculation:**\n8 - 2 = 6\n\n**Answer:**\nMary needs to add 6 more cups of flour."
+      }
+    }
+  ],
+  "created": 1797607902,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 143,
+    "prompt_tokens": 100,
+    "total_tokens": 243,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-IWFfarhiDD0sy37MSxMJcnVS175C7WOl",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 100,
+    "prompt_ms": 3775.246,
+    "prompt_per_token_ms": 37.75246,
+    "prompt_per_second": 26.48834009757245,
+    "predicted_n": 143,
+    "predicted_ms": 11767.685,
+    "predicted_per_token_ms": 82.87102112676055,
+    "predicted_per_second": 12.066944348017474
+  }
+}

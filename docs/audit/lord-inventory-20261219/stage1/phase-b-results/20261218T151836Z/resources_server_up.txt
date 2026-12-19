@@ -1,0 +1,2 @@
+CONTAINER ID   NAME                        CPU %     MEM USAGE / LIMIT     MEM %     NET I/O          BLOCK I/O     PIDS
+69c014bda57b   mimo-bench-s1_5_inference   0.01%     3.371GiB / 47.05GiB   7.17%     2.52kB / 2.3kB   71.6MB / 0B   22

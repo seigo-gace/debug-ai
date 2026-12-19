@@ -1,0 +1,3 @@
+time="2026-12-17T09:32:45+01:00" level=warning msg="Found orphan containers ([lord-e01-mimo-native-20261215]) for this project. If you removed or renamed this service in your compose file, you can run this command with the --remove-orphans flag to clean it up."
+ Container ai-core-mimo-harness-mimo-harness-run-e84f2eb6d5df Creating 
+ Container ai-core-mimo-harness-mimo-harness-run-e84f2eb6d5df Created 

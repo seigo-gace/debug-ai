@@ -1,0 +1,255 @@
+{
+  "schema": "mimo-phase-b.stage1-inference-support-connection-prep/v1",
+  "utc_written": "20261218T151000Z",
+  "measurement_performed": false,
+  "measurement_note": "Collated saved investigation + existing implementations only. Disposable llama-server --help inspect (b13409). Harness grep under /tmp/ai-core-mimo-harness. No 9B/llama-server start, no production container changes, no S1-2/S1-5 model calls.",
+  "purpose": "MiMo Stage 1 max performance: connect public inference-support pieces with minimal glue after S1-2 baseline.",
+  "authoritative_docs": [
+    "/home/admin1/projects/debug-ai/.worktrees/lord-4stage-design-20261218/docs/LORD_DEVELOPMENT_ORDER_V1_6.md",
+    "/home/admin1/projects/debug-ai/.worktrees/lord-4stage-design-20261218/docs/LORD_STAGE1_IMPLEMENTATION_PLAN_20261218.md",
+    "/home/admin1/projects/debug-ai/.worktrees/lord-4stage-design-20261218/docs/LORD_REASONING_SUPPORT_V1_5.md",
+    "/home/admin1/mimo-phase-b-20261217/POLICY-LOCK-20261218.md"
+  ],
+  "given_input_assets": {
+    "inventory": "/home/admin1/mimo-phase-b-20261217/bench/stage1_published_given_input_inventory.json",
+    "gold_lock_16": "/home/admin1/mimo-phase-b-20261217/bench/stage1_published_appendix_gold_lock.json",
+    "s1_3_saved_thinking": "/home/admin1/mimo-phase-b-20261217/bench/stage1_s1_3_saved_thinking.json",
+    "s1_5_payload_templates_dir": "/home/admin1/mimo-phase-b-20261217/bench/s1_5_payload_templates/"
+  },
+  "s1_5_s1_2_handoff": {
+    "rule": "After S1-2 completes, S1-5 MUST reuse S1-2 direct-answer completions per item_id; do not rerun direct baseline in S1-5.",
+    "direct_template_file": "/home/admin1/mimo-phase-b-20261217/bench/s1_5_payload_templates/direct.json",
+    "supported_technique_runs_in_s1_5": [
+      "zero_shot_cot",
+      "plan_and_solve",
+      "ps_plus_table_trigger",
+      "ps_plus_step2_extraction"
+    ]
+  },
+  "disposable_llama_server_b13409": {
+    "image": "ghcr.io/ggml-org/llama.cpp:server-b13409",
+    "image_digest": "sha256:bb30a85b3f1963cb1b731c0dc989a6762a5e9cfbb19005796aa0ee9cd8e01ba1",
+    "inspect_method": "docker run --rm --entrypoint /app/llama-server IMAGE --help (2026-12-18; no model mount)"
+  },
+  "production_gate_harness_contract": {
+    "harness_path": "/tmp/ai-core-mimo-harness/runtime/mimo_public_inference.py",
+    "reasoning_field_sent": false,
+    "reasoning_field_record": "not_sent; unsupported by the local llama.cpp/Gate contract",
+    "enable_thinking_path": "/tmp/ai-core-mimo-harness/runtime/mimo_harness.py (chat_template_kwargs.enable_thinking)",
+    "gate_enable_thinking_false_path": "/tmp/ai-core-mimo-harness/runtime/model_gate.py",
+    "note": "R6 reasoning_field not_sent confirmed on harness adapter text; production Gate not mutated in this task."
+  },
+  "dynamic_thinking_budget": {
+    "disposable_server_cli_reasoning_budget": {
+      "status": "FACT",
+      "flag": "--reasoning-budget N",
+      "meaning": "token budget for thinking: -1 unrestricted, 0 immediate end, N>0 budget (default -1)",
+      "related_flags": [
+        "--reasoning [on|off|auto]",
+        "--reasoning-effort LEVEL",
+        "--reasoning-budget-message MESSAGE",
+        "--reasoning-format FORMAT",
+        "--reasoning-preserve"
+      ],
+      "env_alias": "LLAMA_ARG_THINK_BUDGET"
+    },
+    "gate_or_harness_sends_budget_today": {
+      "status": "FACT",
+      "sent": false,
+      "evidence": "No reasoning_budget / reasoning-budget in /tmp/ai-core-mimo-harness; only chat_template_kwargs.enable_thinking"
+    },
+    "per_request_api_field_verified": "UNKNOWN",
+    "per_request_api_note": "Not confirmed from --help alone; verify on first disposable /v1/chat/completions against b13409 server README if needed.",
+    "smallest_connection_if_s1_2_cutoff_or_thinking_leak": [
+      "Route S1-5 disposable URL only (not production Gate).",
+      "Keep enable_thinking=true via existing chat_template_kwargs.",
+      "If thinking leak/cutoff: start disposable server with --reasoning-budget N and/or --reasoning-format deepseek (CLI FACT available).",
+      "If per-request control exists on disposable API: add single optional field in thin completion client (minimal glue; do not change Gate without Master approval).",
+      "Raise max_tokens / adaptive_compaction output reserve before lowering temperature (harness already separates thinking budget from answer budget in compaction math)."
+    ]
+  },
+  "counterevidence_反証": {
+    "closed_given_input_set_with_independent_gold": false,
+    "status": "NOT_EVIDENCED",
+    "searched_assets": [
+      "/home/admin1/mimo-phase-b-20261217/bench/stage1_published_given_input_inventory.json (stage1_missing_axes_grading_potential.反証)",
+      "/home/admin1/mimo-phase-b-20261217/bench/stage1_published_appendix_gold_lock.json (16 numeric/symbolic oracles only)",
+      "/home/admin1/mimo-phase-b-20261217/bench/stage1_s1_3_saved_thinking.json (given_input_oracle_inventory_missing_axes GAP_STOP)",
+      "/home/admin1/mimo-phase-a-20261217/ (no 反証/counterevidence grep hits)"
+    ],
+    "missing_given_input_requirement": "Closed item IDs with verbatim prompts that require explicit counterexample rejection or hypothesis falsification, plus independent deterministic gold (not model self-report); must not reuse L1 debug-corpus or open-ended Phase A slug self-claims."
+  },
+  "given_input_self_correction_自己修正": {
+    "closed_given_input_set_with_independent_gold": false,
+    "status": "NOT_EVIDENCED",
+    "searched_assets": [
+      "stage1_published_given_input_inventory.json (given_input_自己修正: single-pass only)",
+      "stage1_evidence_lock.json (harness repair = Stage 2 mixed)",
+      "/tmp/ai-core-mimo-harness/runtime/mimo_public_inference.py failure_recovery_guidance (tool-loop cue, not graded given-input item)"
+    ],
+    "missing_given_input_requirement": "Closed items defining an initial wrong intermediate state or explicit revise-on-error instruction with oracle for corrected final answer after bounded self-correction turns (given-input isolation; not Self-Debug code execution suite)."
+  },
+  "stage1_public_techniques": [
+    {
+      "id": "chat_template_thinking_format",
+      "public_source": "https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md ; MiMo model chat template in GGUF",
+      "local_implementation": "/tmp/ai-core-mimo-harness/runtime/mimo_harness.py (MIMO_CHAT_TEMPLATE_REVISION, chat_template_kwargs)",
+      "disposable_b13409_applicable_now": true,
+      "disposable_controls": ["--jinja", "--chat-template", "--chat-template-kwargs", "--reasoning on|off|auto"],
+      "stage": "Stage 1",
+      "non_ps_accuracy_connection": "N/A",
+      "connection_status": "READY_TO_CONNECT"
+    },
+    {
+      "id": "thinking_answer_separation",
+      "public_source": "llama.cpp server --reasoning-format (deepseek / deepseek-legacy)",
+      "local_implementation": "Observed in saved completions: /home/admin1/mimo-phase-b-20261217/bench/stage1_s1_3_saved_thinking.json",
+      "disposable_b13409_applicable_now": true,
+      "disposable_controls": ["--reasoning-format FORMAT"],
+      "stage": "Stage 1",
+      "connection_status": "READY_TO_CONNECT",
+      "notes": "One smoke completion shows </think> leak when reasoning_content absent; separation is runtime-dependent."
+    },
+    {
+      "id": "zero_shot_cot",
+      "public_source": "Kojima et al. 2022 (cited in arXiv:2305.04091v3); trigger in inventory",
+      "local_implementation": "/home/admin1/mimo-phase-b-20261217/bench/stage1_published_given_input_inventory.json ; s1_5_payload_templates/zero_shot_cot.json",
+      "disposable_b13409_applicable_now": true,
+      "stage": "Stage 1",
+      "non_ps_accuracy_connection": "READY_TO_CONNECT",
+      "connection_status": "READY_TO_CONNECT"
+    },
+    {
+      "id": "plan_and_solve",
+      "public_source": "https://arxiv.org/abs/2305.04091",
+      "local_implementation": "inventory + gold_lock + s1_5_payload_templates/plan_and_solve.json",
+      "disposable_b13409_applicable_now": true,
+      "stage": "Stage 1",
+      "connection_status": "READY_TO_CONNECT"
+    },
+    {
+      "id": "ps_plus",
+      "public_source": "https://arxiv.org/abs/2305.04091 Appendix A.2 per-table triggers",
+      "local_implementation": "s1_5_payload_templates/ps_plus_table_trigger.json (T19 devise / T20 device / T21-T22 numeral typos preserved)",
+      "disposable_b13409_applicable_now": true,
+      "stage": "Stage 1",
+      "connection_status": "READY_TO_CONNECT"
+    },
+    {
+      "id": "ps_step2_answer_extraction",
+      "public_source": "arXiv:2305.04091v3 Sec. 2.2",
+      "local_implementation": "s1_5_payload_templates/ps_plus_step2_extraction.json",
+      "disposable_b13409_applicable_now": true,
+      "stage": "Stage 1",
+      "non_ps_accuracy_connection": "READY_TO_CONNECT",
+      "connection_status": "READY_TO_CONNECT"
+    },
+    {
+      "id": "reasoning_thinking_budget",
+      "public_source": "llama.cpp server b13409 --reasoning-budget",
+      "local_implementation": "ABSENT in Gate/harness wire (enable_thinking only)",
+      "disposable_b13409_applicable_now": true,
+      "stage": "Stage 1",
+      "connection_status": "BLOCKED_WITH_REASON",
+      "block_reason": "Production Gate path does not send budget; disposable needs thin CLI and/or completion-field glue (see dynamic_thinking_budget.smallest_connection)."
+    },
+    {
+      "id": "sampling_preserves_required_thinking",
+      "public_source": "Lord v1.6 / implementation plan (do not cut required thinking for speed)",
+      "local_implementation": "/tmp/ai-core-mimo-harness/runtime/mimo_harness.py (_explicit_sampler_fields, max_tokens, adaptive_compaction_input_threshold)",
+      "disposable_b13409_applicable_now": true,
+      "stage": "Stage 1",
+      "connection_status": "READY_TO_CONNECT",
+      "notes": "Avoid max_tokens smoke (16) for thinking-efficiency claims; see stage1_s1_3_saved_thinking.json."
+    },
+    {
+      "id": "context_token_cache",
+      "public_source": "llama.cpp server prompt cache / usage fields",
+      "local_implementation": "/tmp/ai-core-mimo-harness/runtime/mimo_harness.py (cache_prompt, timings_per_token); mimoagent openai_chat usage aggregation cited in LORD_REASONING_SUPPORT_V1_5 §11.1",
+      "disposable_b13409_applicable_now": true,
+      "stage": "Stage 1",
+      "connection_status": "READY_TO_CONNECT"
+    },
+    {
+      "id": "checkpoint_compaction_continuation_long_thinking",
+      "public_source": "mimoagent compaction.surgery; MiMo-Code compaction.ts / checkpoint.ts (public URLs in LORD_REASONING_SUPPORT_V1_5 §6-7)",
+      "local_implementation": "/tmp/ai-core-mimo-harness/runtime/mimo_harness.py (_mimoagent_compaction_slice, _mimocode_local_compaction_projection, native _do_compact); MiMo-Code TS checkpoint: ABSENT as ported module",
+      "disposable_b13409_applicable_now": "partial",
+      "stage": "Stage 1 long-thinking via multi-turn PS step2: Stage 1; full agent compaction loop: Stage 2",
+      "connection_status": "BLOCKED_WITH_REASON",
+      "block_reason": "Compaction/checkpoint wiring targets tool-loop agent (Stage 2). Stage 1 given-input path can use two-turn PS extraction only."
+    },
+    {
+      "id": "self_consistency",
+      "public_source": "Discussed in arXiv:2305.04091v3 §4.2 (Self-Consistency analysis); not a PS prompt replacement",
+      "local_implementation": "ABSENT",
+      "disposable_b13409_applicable_now": true,
+      "stage": "Stage 1 optional accuracy enhancer",
+      "non_ps_accuracy_connection": "BLOCKED_WITH_REASON",
+      "block_reason": "No local multi-sample voter or S1-5 preregistered sample count; would be new glue beyond prompt templates."
+    },
+    {
+      "id": "self_debug",
+      "public_source": "https://arxiv.org/abs/2304.05128 (LORD_REASONING_SUPPORT_V1_5 §6)",
+      "local_implementation": "ABSENT as Stage 1 given-input suite; harness tool-loop repair is Stage 2 mixed",
+      "disposable_b13409_applicable_now": false,
+      "stage": "Stage 2",
+      "connection_status": "BLOCKED_WITH_REASON",
+      "block_reason": "No closed given-input oracle set; requires execution observations."
+    },
+    {
+      "id": "mimocode_effort_level_adapter",
+      "public_source": "MiMo-Code provider/transform.ts effort (revision in mimo_public_inference.py)",
+      "local_implementation": "/tmp/ai-core-mimo-harness/runtime/mimo_public_inference.py select_effort_profile",
+      "disposable_b13409_applicable_now": "partial",
+      "stage": "Stage 1",
+      "non_ps_accuracy_connection": "BLOCKED_WITH_REASON",
+      "block_reason": "Maps to native_loop_step_limit and max_tokens only; not wired to 16-item prompt bench without new runner."
+    },
+    {
+      "id": "superpowers_self_correction_cues",
+      "public_source": "https://github.com/obra/superpowers (systematic-debugging, verification-before-completion)",
+      "local_implementation": "/tmp/ai-core-mimo-harness/runtime/mimo_public_inference.py failure_recovery_guidance / completion_verification_guidance",
+      "disposable_b13409_applicable_now": false,
+      "stage": "Stage 2",
+      "connection_status": "BLOCKED_WITH_REASON",
+      "block_reason": "Not a graded given-input self-correction axis; no closed oracle set."
+    }
+  ],
+  "summary_ready_vs_blocked": {
+    "READY_TO_CONNECT_stage1": [
+      "chat_template_thinking_format",
+      "thinking_answer_separation",
+      "zero_shot_cot",
+      "plan_and_solve",
+      "ps_plus",
+      "ps_step2_answer_extraction",
+      "sampling_preserves_required_thinking",
+      "context_token_cache"
+    ],
+    "BLOCKED_WITH_REASON": [
+      "reasoning_thinking_budget (Gate/harness wire)",
+      "checkpoint_compaction_continuation_long_thinking (agent-loop scope)",
+      "self_consistency (no local voter)",
+      "self_debug (Stage 2; no closed set)",
+      "mimocode_effort_level_adapter (not wired to appendix bench)",
+      "superpowers_self_correction_cues (not given-input graded)"
+    ]
+  },
+  "files_written": [
+    "/home/admin1/mimo-phase-b-20261217/bench/stage1_inference_support_connection_prep.json",
+    "/home/admin1/mimo-phase-b-20261217/bench/s1_5_payload_templates/manifest.json",
+    "/home/admin1/mimo-phase-b-20261217/bench/s1_5_payload_templates/direct.json",
+    "/home/admin1/mimo-phase-b-20261217/bench/s1_5_payload_templates/zero_shot_cot.json",
+    "/home/admin1/mimo-phase-b-20261217/bench/s1_5_payload_templates/plan_and_solve.json",
+    "/home/admin1/mimo-phase-b-20261217/bench/s1_5_payload_templates/ps_plus_table_trigger.json",
+    "/home/admin1/mimo-phase-b-20261217/bench/s1_5_payload_templates/ps_plus_step2_extraction.json"
+  ],
+  "safety_confirmations": {
+    "started_9b_or_llama_server": false,
+    "production_containers_stopped_or_recreated": false,
+    "phase_a_b_remeasure": false,
+    "git_commit_or_github_post": false,
+    "cpu_8_11_used": false
+  }
+}

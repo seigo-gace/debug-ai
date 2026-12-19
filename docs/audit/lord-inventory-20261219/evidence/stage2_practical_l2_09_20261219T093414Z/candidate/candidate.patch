@@ -1,0 +1,9 @@
+diff --git a/src/index.cjs b/src/index.cjs
+index bd44e00..980624e 100644
+--- a/src/index.cjs
++++ b/src/index.cjs
+@@ -1 +1 @@
+-module.exports=a=>[...a].sort((x,y)=>y.score-x.score||x.id.localeCompare(y.id));
+\ No newline at end of file
++module.exports=a=>[...a].sort((x,y)=>y.score-x.score||0);
+\ No newline at end of file

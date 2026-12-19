@@ -1,0 +1,35 @@
+{
+  "case_id": "L3-09",
+  "corpus_case_id": "L3-09",
+  "practical_task_mode": "default",
+  "patch_bytes": 327,
+  "patch_sha256": "852c66582d82615c13b0b71d1ed80e63b712ad760656eab9acd8edad7a00a0b6",
+  "candidate_status": " M src/core.cjs\n",
+  "public_pass": true,
+  "holdout_pass": true,
+  "source_only_change": true,
+  "changed_paths": [
+    "src/core.cjs"
+  ],
+  "holdout_mounted_into_model_workspace": false,
+  "public_apply_exit": 0,
+  "holdout_apply_exit": 0,
+  "public_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:548e1ba3f2945b4b4e0c3b8ee55b25cfdd2ff9cf414493b35af82e0596d60722\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "holdout_run": {
+    "exit": 0,
+    "stdout": "DEBUGAI_ORACLE_COMPLETE:c7672b7a7955642db4e87c8fe1f0134af9aee3dd78dcf66ddc820ffc998bb7d6\n",
+    "stderr": "",
+    "assertion": false
+  },
+  "fixed_source": {
+    "src/core.cjs": "const total=require('./total.cjs');module.exports=(a,d)=>total(a)-d;",
+    "src/index.cjs": "module.exports=require(\"./core.cjs\");",
+    "src/total.cjs": "module.exports=a=>a.reduce((s,x)=>s+x,0);"
+  },
+  "practical_l1_pass": true
+}

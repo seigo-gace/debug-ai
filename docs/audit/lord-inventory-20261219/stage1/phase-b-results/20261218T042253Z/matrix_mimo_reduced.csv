@@ -1,0 +1,10 @@
+threads,cpuset,fa,ubatch,kv_type,pp512_tps,tg128_tps,model_relpath
+6,0-5,on,512,q8_0,37.523596,11.002011,base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf
+8,0-7,on,512,q8_0,42.745085,12.515098,base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf
+6,0-5,on,512,q8_0,34.825374,13.327709,quants/MiMo-V2.6-Distill-Qwen-9B-Q4_0.gguf
+8,0-7,on,512,q8_0,39.436904,13.012007,quants/MiMo-V2.6-Distill-Qwen-9B-Q4_0.gguf
+6,0-5,on,512,q8_0,46.360162,11.666011,quants/MiMo-V2.6-Distill-Qwen-9B-IQ4_XS.gguf
+8,0-7,on,512,q8_0,40.225484,11.161249,quants/MiMo-V2.6-Distill-Qwen-9B-IQ4_XS.gguf
+5,0-4,off,256,f16,33.489499,12.77196,base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf
+5,0-4,off,256,f16,33.528547,10.491241,base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf
+5,0-4,off,256,f16,30.193151,10.440256,base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf

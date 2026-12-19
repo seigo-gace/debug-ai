@@ -1,0 +1,37 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "The total bill was **$135**.\n\nSince there were 3 people and each paid $45:\n\n$$3 \\times 45 = 135$$",
+        "reasoning_content": "We need answer. 3*45=135. Simple. Need perhaps mention each paid 45, total 135. No need extra."
+      }
+    }
+  ],
+  "created": 1797608314,
+  "model": "/models/quants/MiMo-V2.6-Distill-Qwen-9B-Q4_0.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 76,
+    "prompt_tokens": 44,
+    "total_tokens": 120,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-kk5oQNZugs28Axcb7QNtYdYoR8eEkNZ0",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 44,
+    "prompt_ms": 1372.049,
+    "prompt_per_token_ms": 31.182931818181817,
+    "prompt_per_second": 32.06882553028354,
+    "predicted_n": 76,
+    "predicted_ms": 5554.044,
+    "predicted_per_token_ms": 74.05392,
+    "predicted_per_second": 13.50367407964359
+  }
+}

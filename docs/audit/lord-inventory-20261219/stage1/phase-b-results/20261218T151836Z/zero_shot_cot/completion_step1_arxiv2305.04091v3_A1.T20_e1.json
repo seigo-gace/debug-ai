@@ -1,0 +1,37 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "To find how many t-shirts are in each package, divide the total number of t-shirts by the number of packages:\n\n**70 ÷ 14 = 5**\n\nSo, each package contains **5 white t-shirts**.",
+        "reasoning_content": "Let me analyze this problem.\n\n**Given:**\n- Mom buys 70 white t-shirts in total\n- They come in packages\n- Mom buys 14 packages\n\n**Question:** How many t-shirts are in each package?\n\n**Calculation:**\n70 ÷ 14 = 5\n\nSo each package has 5 t-shirts.\n\nLet me verify: 14 × 5 = 70. ✓\n\nThe answer is 5 t-shirts per package."
+      }
+    }
+  ],
+  "created": 1797607247,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 155,
+    "prompt_tokens": 59,
+    "total_tokens": 214,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-xAlBMIWyxZcj1r3C7Wp2ZaVfwgBw1Nc5",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 59,
+    "prompt_ms": 1850.299,
+    "prompt_per_token_ms": 31.361,
+    "prompt_per_second": 31.886738305538728,
+    "predicted_n": 155,
+    "predicted_ms": 13034.631,
+    "predicted_per_token_ms": 84.64046103896104,
+    "predicted_per_second": 11.814680446266564
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "Let’s think step by step.\n\n1. Total students: 20.\n2. Contemporary dance: 20% of 20 = 4 students. Remaining: 20 − 4 = 16 students.\n3. Jazz dance: 25% of the remaining 16 = 4 students. Remaining: 16 − 4 = 12 students.\n4. Hip-hop dance: 12 students.\n5. Percentage of entire class: 12 ÷ 20 = 60%.\n\nAnswer: 60% of the entire class enrolled in hip-hop dance.",
+        "reasoning_content": "Let me parse this. 20 students. 20% enrolled in contemporary dance = 4 students. Remaining = 16. 25% of remaining = 4 students in jazz. Rest = 12 in hip-hop. 12/20 = 60%."
+      }
+    }
+  ],
+  "created": 1797607196,
+  "model": "/models/base/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf",
+  "system_fingerprint": "b13409-e2dd959de",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 200,
+    "prompt_tokens": 70,
+    "total_tokens": 270,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    }
+  },
+  "id": "chatcmpl-85IYmvnxAGidWuv92fsXoIlLIRFVs5xh",
+  "timings": {
+    "cache_n": 0,
+    "prompt_n": 70,
+    "prompt_ms": 2104.524,
+    "prompt_per_token_ms": 30.06462857142857,
+    "prompt_per_second": 33.261678175207315,
+    "predicted_n": 200,
+    "predicted_ms": 16049.713,
+    "predicted_per_token_ms": 80.65182412060301,
+    "predicted_per_second": 12.398975607850433
+  }
+}
