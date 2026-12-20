@@ -490,8 +490,9 @@
 - 入力資料・固定SHA: W1。計画正本は v1.2。棚卸し基準 `17983807`。
 - 対象Repository・ファイル・関数: 比較計画
 - 再利用: Gate native tokenizer
-- 実装処理の流れ: 比較は無圧縮/圧縮、cold/warm、安定 prefix 維持/変更、現行 KV と必要な代替。総当たり禁止
-- 変更許可範囲・保全条件: 計画のみ。Q4_K_M維持。16/16と27 PASS再測定禁止。CPU 8-11禁止。9B排他。raw CoT永続保存禁止。本番無断変更禁止。dirty 81/83一括commit禁止。
+- 実装処理の流れ: 比較は無圧縮/圧縮、cold/warm、安定 prefix 維持/変更、現行 KV と必要な代替。総当たり禁止。既存の Planner の任意 `prompt_cache` 選択を Workflow execution binding → Role Module → Tool Loop 初回/継続 → AI Core → Model Gate の `cache_prompt` へ転送し、未指定時は既定値を維持する。
+- 具体的接続・検証: `node --test server/tests/prompt-cache-runtime.test.cjs server/tests/stage1-reasoning-budget-path.test.cjs server/tests/personal-development-profile.test.cjs` と `npm run check` をcontainer内で実行する。期待値は、明示 `prompt_cache:false` が送信body/telemetryへ反映され、未指定時は既存値のまま、Tool継続でも値が変わらないこと。実モデル比較は同一model/GGUF/image/source/payload/seed/temperature/context/reasoning budgetでtrue/falseだけを変え、`cache_n`/`prompt_n`/TTFT/prefill/decode/wall/品質を記録する。欠測時はUNKNOWNとし、prefix hashだけでKV再利用を証明しない。
+- 変更許可範囲・保全条件: 既存経路の接続と契約テストのみ。新Controller/Loop/DB、モデル容器変更、Q4_K_M変更は不可。16/16と27 PASS再測定禁止。CPU 8-11禁止。9B排他。raw CoT永続保存禁止。本番無断変更禁止。dirty 81/83一括commit禁止。
 - 先行依存・後続接続: S1-B7-W1
 - 実行入口: 比較条件表
 - 試験条件・期待結果: 比較が限定されている
