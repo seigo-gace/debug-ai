@@ -608,7 +608,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
         reject("COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE",{telemetry,...(localBudget?{local_context_budget:localBudget}:{})});
       }
     }
-    return {content,model_id:spec.model_id,telemetry,...(localBudget?{local_context_budget:localBudget}:{}),...(model==="deepseek"&&options.effectId?{effect_id:options.effectId,provider_generation:typeof envelope.id==="string"?envelope.id:null,teacher_receipt:teacherReceipt}:{}),...(weightIdentity?{weight_identity:weightIdentity}:{})};
+    return {content,finish_reason:choice?.finish_reason??null,model_id:spec.model_id,telemetry,...(localBudget?{local_context_budget:localBudget}:{}),...(model==="deepseek"&&options.effectId?{effect_id:options.effectId,provider_generation:typeof envelope.id==="string"?envelope.id:null,teacher_receipt:teacherReceipt}:{}),...(weightIdentity?{weight_identity:weightIdentity}:{})};
   }catch(error){
     // No automatic retry after a paid/ambiguous request, and no upstream
     // response body, credentials or raw reasoning exposed to the caller.
