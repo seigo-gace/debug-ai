@@ -28,12 +28,15 @@ test("Command Gate preserves truthful local thinking telemetry and explicit budg
     user:"Synthetic prompt",
     maxTokens:512,
     reasoningBudgetTokens:256,
+    thinkingOverride:true,
     dataClass:"LOCAL_ONLY",
     deadlineAt:Date.now()+10000
   });
   assert.equal(result.telemetry.thinking_tokens,37);
   assert.equal(result.telemetry.claimed_applied,true);
   assert.equal(sent[0].reasoning_budget_tokens,256);
-  const invalid=ai.callCommandModel("qwen35",{system:"x",user:"y",maxTokens:512,reasoningBudgetTokens:0,dataClass:"LOCAL_ONLY",deadlineAt:Date.now()+10000});
+  const missingThinking=ai.callCommandModel("qwen35",{system:"x",user:"y",maxTokens:512,reasoningBudgetTokens:256,dataClass:"LOCAL_ONLY",deadlineAt:Date.now()+10000});
+  await assert.rejects(missingThinking,error=>error.code==="COMMAND_REASONING_BUDGET_REQUIRES_THINKING");
+  const invalid=ai.callCommandModel("qwen35",{system:"x",user:"y",maxTokens:512,reasoningBudgetTokens:0,thinkingOverride:true,dataClass:"LOCAL_ONLY",deadlineAt:Date.now()+10000});
   await assert.rejects(invalid,error=>error.code==="COMMAND_REASONING_BUDGET_INVALID");
 });

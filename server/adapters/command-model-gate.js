@@ -410,6 +410,7 @@ function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dat
   if(model==="deepseek"&&(!externalQualification||dataClass!=="SYNTHETIC_QUALIFICATION"))reject("COMMAND_EXTERNAL_DATA_NOT_ADMITTED");
   if(thinkingOverride!==undefined&&(typeof thinkingOverride!=="boolean"||model==="deepseek"))reject("COMMAND_THINKING_OPTION_INVALID");
   if(reasoningBudgetTokens!==undefined&&(!localModel(model)||dataClass!=="LOCAL_ONLY"||!Number.isSafeInteger(reasoningBudgetTokens)||reasoningBudgetTokens<1||reasoningBudgetTokens>spec.runtime_context_tokens))reject("COMMAND_REASONING_BUDGET_INVALID");
+  if(reasoningBudgetTokens!==undefined&&thinkingOverride!==true)reject("COMMAND_REASONING_BUDGET_REQUIRES_THINKING");
   if(!["LOCAL_ONLY","SYNTHETIC_QUALIFICATION"].includes(dataClass))reject("COMMAND_DATA_CLASS_INVALID");
   if(typeof system!=="string"||!system.trim()||typeof user!=="string"||!user.trim())reject("COMMAND_GATE_INPUT_INVALID");
   if(!Number.isSafeInteger(maxTokens)||maxTokens<1||maxTokens>spec.max_output_tokens)reject("COMMAND_GATE_BUDGET_INVALID");
