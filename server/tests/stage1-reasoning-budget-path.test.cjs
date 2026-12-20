@@ -12,3 +12,13 @@ test("read-only role loop forwards explicit planner budget on the no-tool path",
   assert.equal(captured[0].reasoningBudgetTokens,256);
   assert.equal(captured[0].thinkingOverride,true);
 });
+
+
+test("direct role module forwards the same explicit planner budget",async()=>{
+  const {getRoleModule}=require("../role-modules/index.js");
+  const captured=[];
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",callRoleModel:async(_role,_model,opts)=>{captured.push(opts);return {content:"{}"};}};
+  await getRoleModule("code_scout").execution.invokeDirect({aiCore,executionModel:"mimo9b",system:"Inspect",user:"Inspect src/index.cjs",reasoningBudgetTokens:320});
+  assert.equal(captured.length,1);
+  assert.equal(captured[0].reasoningBudgetTokens,320);
+});
