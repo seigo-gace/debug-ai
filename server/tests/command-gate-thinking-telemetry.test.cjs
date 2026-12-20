@@ -5,7 +5,8 @@ const {createAiCoreAdapter}=require("../adapters/ai-core.js");
 const {QWEN_MODEL}=require("../adapters/command-model-gate.js");
 const gate={origin:"http://127.0.0.1:18185",model_id:QWEN_MODEL,runtime_context_tokens:8192,max_output_tokens:2048};
 const identity=()=>({ok:true,status:200,text:async()=>JSON.stringify({object:"list",data:[{object:"model",id:QWEN_MODEL}]})});
-test("Command Gate preserves truthful local thinking telemetry",async()=>{
+test("Command Gate preserves truthful local thinking telemetry and explicit budget",async()=>{
+  const sent=[];
   const ai=createAiCoreAdapter({
     baseUrl:"http://127.0.0.1:18080",
     apiKey:"synthetic-auth-example",
@@ -14,6 +15,7 @@ test("Command Gate preserves truthful local thinking telemetry",async()=>{
     commandModelGates:{qwen35:gate},
     fetchImpl:async(_,options)=>{
       if(options.method==="GET")return identity();
+      sent.push(JSON.parse(options.body));
       return {ok:true,status:200,text:async()=>JSON.stringify({
         model:QWEN_MODEL,
         choices:[{finish_reason:"stop",message:{content:'{"candidate":true}'}}],
@@ -25,9 +27,13 @@ test("Command Gate preserves truthful local thinking telemetry",async()=>{
     system:"Qualification only",
     user:"Synthetic prompt",
     maxTokens:512,
-    dataClass:"SYNTHETIC_QUALIFICATION",
+    reasoningBudgetTokens:256,
+    dataClass:"LOCAL_ONLY",
     deadlineAt:Date.now()+10000
   });
   assert.equal(result.telemetry.thinking_tokens,37);
   assert.equal(result.telemetry.claimed_applied,true);
+  assert.equal(sent[0].reasoning_budget_tokens,256);
+  const invalid=ai.callCommandModel("qwen35",{system:"x",user:"y",maxTokens:512,reasoningBudgetTokens:0,dataClass:"LOCAL_ONLY",deadlineAt:Date.now()+10000});
+  await assert.rejects(invalid,error=>error.code==="COMMAND_REASONING_BUDGET_INVALID");
 });
