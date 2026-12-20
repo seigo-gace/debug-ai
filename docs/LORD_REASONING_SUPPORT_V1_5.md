@@ -1,8 +1,14 @@
 # Lord v1.5.1 — 推論支援・公開資産再利用・実装詳細（外部レビュー統合版）
-2026-12-14。Master採用の2ターン方針を[統合設計](LORD_DESIGN_V1_4.md)・[開発計画](LORD_DEVELOPMENT_PLAN_V1_4.md)に反映する規範的補足。旧v1.4.1は[固定設計](https://github.com/seigo-gace/debug-ai/blob/3945a39d9ad3db1a5281e20992c62f17d7189c05/docs/LORD_DESIGN_V1_4.md)・[固定計画](https://github.com/seigo-gace/debug-ai/blob/3945a39d9ad3db1a5281e20992c62f17d7189c05/docs/LORD_DEVELOPMENT_PLAN_V1_4.md)で保全。3件のレビューを§12に採否記録として統合。Masterが実装再開を指示するまで製品変更を再開しない。現行はv1.5.1の3文書、旧版は履歴・原受入継承のみ。公開文書に秘密・私有原本・認証情報・raw CoT・未公開のholdout回答を含めない。
+
+**現行開発順序は [v1.6](./LORD_DEVELOPMENT_ORDER_V1_6.md)（2026-12-18 Master再確認）が優先する。** 本書の推論支援部品と公開資産一覧は第1段階で再利用する。実装時期のP0/P1〜P4および4モデル別適用は、現行実行順序としては失効する。推論支援と第2段階の開発能力装備を混同しない。
+
+2026-12-14。Master採用の2ターン方針を[統合設計](LORD_DESIGN_V1_4.md)・[開発計画](LORD_DEVELOPMENT_PLAN_V1_4.md)に反映する規範的補足。旧v1.4.1は[固定設計](https://github.com/seigo-gace/debug-ai/blob/3945a39d9ad3db1a5281e20992c62f17d7189c05/docs/LORD_DESIGN_V1_4.md)・[固定計画](https://github.com/seigo-gace/debug-ai/blob/3945a39d9ad3db1a5281e20992c62f17d7189c05/docs/LORD_DEVELOPMENT_PLAN_V1_4.md)で保全。3件のレビューを§12に採否記録として統合。Masterが実装再開を指示するまで製品変更を再開しない。**本書は v1.5.1 継承仕様。現行の実行順序は [v1.6](./LORD_DEVELOPMENT_ORDER_V1_6.md) が優先。**公開文書に秘密・私有原本・認証情報・raw CoT・未公開のholdout回答を含めない。
 
 ## 1. 採用決定と再検討
-目的：4モデルそれぞれの知識・理解・推論・発想・判断・問題解決・自己修正を最大限に発揮させ、品質を維持した実務完成速度を上げる。担当責務とモデルが保有する知的能力は別。MiMoは単なるコード生成ではなく開発全般の推論能力を持つ総合開発特化AIとする。正式主担当は内部調査・コード生成・Debug・修正のまま。他モデルの正式担当・独立性・実操作権限は変えない。
+
+> **§1 以下の「正式主担当」「4モデル正式責務維持」は v1.5.1 当時の記述。** [v1.6](./LORD_DEVELOPMENT_ORDER_V1_6.md) では MiMo 9B を開発中核とし、4B は補助。固定役割再現は目的としない。
+
+目的：4モデルそれぞれの知識・理解・推論・発想・判断・問題解決・自己修正を最大限に発揮させ、品質を維持した実務完成速度を上げる。担当責務とモデルが保有する知的能力は別。MiMoは単なるコード生成ではなく開発全般の推論能力を持つ総合開発特化AIとする。（履歴）正式主担当は内部調査・コード生成・Debug・修正のまま、とされていた。他モデルの正式担当・独立性・実操作権限は変えない、とされていた。
 
 | 区分 | 実装時期と範囲 |
 |---|---|
@@ -10,8 +16,10 @@
 | 実務実証に不可欠な操作 | P1〜P4で最小限先行。隔離Read/Search/Edit/Test/Diff/Debug、必要な実行環境・独立oracle。正式Repo書換えと区別 |
 | 製品固有の実作業装備 | P5/P6で残りを追加。正式適用、Git/PR、業務MCP、配備、親Run/Work、役割分担・独立Reviewer・正式納品 |
 
+> **v1.6 Stage 境界**：上表「固有推論・推論支援」行の Skill/Tool・構造解析は**第2段階**（実装向け Skill/Tool 検索、RepoMap/LSP/Tree-sitter 等）として読み替える。**第1段階**は与件済み入力に対する template/思考分離/予算/Plan-and-Solve/Context/checkpoint 等（[v1.6](./LORD_DEVELOPMENT_ORDER_V1_6.md)）。
+
 広く利用可能にすることと全Skill本文/全Tool schemaを毎回送ることを区別。段階取得は手段であり常時検索を強制しない。単純課題に直接Tool・短いpromptが有利なら維持。検索追加turn、索引、schema変化によるcache失効、追加Judge/圧縮も全費用。累積入力が遅延の主因とはまだ断定できない。品質維持・向上と実総時間の比較で選択。追加基盤を作ることを目的化しない。
-GPT独自のstep/time/固定Skill数・Context・量子化・資源設定は実用性向上に必要なら変更・撤廃可能。4モデル、4責務、7能力、16ID、22原試験、A〜G、F1廃止、原要求、安全・認可・秘密・費用境界は維持。外部AI推論/Agent委任、追加学習・蒸留、新管理DB・別状態正本は前提にしない。Codex逐次開発（独立調査準備のみ並行可）。
+GPT独自のstep/time/固定Skill数・Context・量子化・資源設定は実用性向上に必要なら変更・撤廃可能。4責務、7能力、16ID、22原試験、A〜G、F1廃止、原要求、安全・認可・秘密・費用境界は維持。旧4モデル固定担当は現行目的ではない。外部AI推論/Agent委任、追加学習・蒸留、新管理DB・別状態正本は前提にしない。Codex逐次開発（独立調査準備のみ並行可）。
 
 ## 2. 現状・証拠・性能課題
 公開済みLord PR115 3945a39d/CI6/6、AI Core PR12 477e5f8d。Codex報告：新Gate4e6db450d、Harness de77c0bfd、設計6a3fdd34b、候補df61bff、最新358d53a91。16K・同一GGUF・Node24評価、UDS health/Gate healthy/OOMなし。L3-01/02/L4-03 Idle、9/8/8step、701.878/205.818/464.072秒、合計1371.768秒、累積207997入力/3751出力、公開3/holdout7全PASS報告、各1ファイル修正・元fixture不変。固定Corpusの期待値と報告は整合。ただし最新Source/実patch/receipt/Hostは独立未確認、GitHub取得422。旧thresholdはP0部分成果。3件は小規模多ファイル調査であり、実Repoの大規模開発や原E03全条件を代表しない。正式受入0/4、0/7、0/16、1/22(E02既存限定)、0/7維持。
@@ -108,6 +116,9 @@ IdleはLoop終端であって原要求完成保証でない。実test/観測・�
 最新ローカルHarness/実Sourceは実装再開時に既存経路で取得し、同等部品が既に成立していれば再実装しない。
 
 ## 9. 4モデル別の適用
+
+> **§9 は v1.5.1 の P1〜P4 適用メモ。** 現行 Stage 1/2 境界は [v1.6](./LORD_DEVELOPMENT_ORDER_V1_6.md) と [第1段階実装計画](./LORD_STAGE1_IMPLEMENTATION_PLAN_20261218.md) を正とする。
+
 MiMo P1：§3全能力、既存MimocodeAgentと段階Skill/Tool・RepoMap/LSP・Context・自己修正・実成果。深い設計理解や技術判断を支援し、正式司令塔/外部調査/独立Reviewerを置換しない。
 DeepSeek P2：要求/設計/計画/因果推論・反証・再計画、必要Source/ログ/依存/過去成果。現設計Plan-and-Solve、smolagents、LLMCompiler独立読取部。単純課題に分解強制なし、native Tool不適合時は資料供給、書込権限追加なし。
 Qwen P3：検索/一次資料/版/根拠比較/矛盾/独立判断、Qwen-Agent・SkimSearch・masking、Astera/authority/evidence。調査とレビューfresh context分離、生成側結論を独立根拠としない。
@@ -144,7 +155,7 @@ A 現成功版・不足・既存資産を照合し保存→B 必要なSkill/Tool
 | 能力目録/段階取得、検索の追加費用 | 採用・既存方針具体化。§5.1〜5.3。512〜1024は初期候補。BM25/exact優先、埋め込み常駐・固定検索強制なし |
 | RepoMap、LSP、逆依存、ログ/bisect、テスト選択・差分監査 | 採用、§5.3/11。既存必要資産優先。履歴bisectは必要時、保護原本・実契約保持 |
 | Superpowersを強制状態遷移、bash-onlyへ戻す | 不採用。知識・必要な検証規律を抽出、既存成功MimocodeAgentと隔離native Toolを維持、固定手続・二重Loopなし |
-| 4Bを分類/要約/ドラフト限定、重複能力削除、新queue | 不採用。Master確定の正式責務/能力を維持。常駐と推論を分け既存Leaseを改善、DASD必要時。E09原3/4を削らず未達管理 |
+| 4Bを分類/要約/ドラフト限定、重複能力削除、新queue | 不採用（当時）。「正式責務/能力を維持」は** [v1.6](./LORD_DEVELOPMENT_ORDER_V1_6.md) により失効**—4B は補助、固定正式役割再現はしない。常駐と推論を分け既存Leaseを改善、DASD必要時。E09原3/4を削らず未達管理 |
 | Qwen presence/反復、出力制約 | 条件採用。§5.5/11.1B、P3で実採用蒸留を比較。0.5〜1.0を固定採用しない。誤合格/切断/品質・wallを評価。構造化は必要部分 |
 | smolagents並列/LLMCompiler | 条件採用・既存方針具体化。§11.1C。OpenAIModel実構造化callと逐次対照。利益なしならDAG不要 |
 | DASD短時間反証/思考予算/資源優先 | 採用・条件化。§11.1D、P4入口で測る。長考能力を削らず未資格DASDをP3前提にしない。GPU費用未承認 |
@@ -155,3 +166,45 @@ A 現成功版・不足・既存資産を照合し保存→B 必要なSkill/Tool
 | P5入口で装備なし版freeze | 推論支援込み資格済み版をfreeze、製品固有追加装備のみ差分比較。先行推論装備を取り外さない |
 | A〜G/16ID/22/E09/安全/独立/権利 | 維持。実行未達は未達。レビュー統合で合格加算なし |
 外部レビュー原文の一部に記載された第三者の反復率、Unloop、openclaw issue、kvguard等は今回独立検証なし、設計採用の根拠にしない。実Host/最新Harness/現GGUFとruntimeの効果は未検証。レビュー再提示は必要な範囲のみ、追加実装はMaster再開指示後。
+
+## 9.1 Stage 1 A-group/B-group classification and public-asset mapping
+
+Stage 1 adopts and validates A-group only. B-group remains Stage 2+ and is not Stage 1 completion evidence.
+
+| Unmet ability | Group/Stage | Public asset/fixed source | Harness connection | Minimal change | Verification | Adopt/reject reason |
+|---|---|---|---|---|---|---|
+| Observable reasoning budget | A/Stage 1 | llama.cpp b13409 sampler/reasoning-budget | Existing inference boundary/Gate telemetry | Read existing state only | budget/remaining/state/finish/quality/wall | Adopt only with internal evidence |
+| Context/KV efficiency | A/Stage 1 | MiMo Code 044040f973cdcfbc0dc56ca89e68e1930e305ddc; mimoagent c3df8469f250b15e7906487a6d52be4c1827a509 | Existing AI Core Harness | Reversible adapter/native tokenizer-cache | prompt_n/cache_n/TTFT/prefill/decode, semantic preservation, quality, wall | Reuse mature parts |
+| Difficulty-aware budget | A/Stage 1 | Existing closed-set planner/Plan-and-Solve | Existing inference entry | Budget selection only; no second loop | budget difference and non-regressing quality/time | Reject without internal evidence |
+| RepoMap/LSP/Tree-sitter | B/Stage 2 | Aider RepoMap 5dc9490bb35f9729ef2c95d00a19ccd30c26339 and existing LSP/Tree-sitter | Existing read-only tools | Stage 2 adapter | real dependency/impact analysis | Excluded from Stage 1 |
+| Skill/Tool/MCP | B/Stage 2 | Existing registry/public Skill parts | Existing authorized path | Existing Native Loop connection | call, result use, re-test, quality | Excluded from Stage 1 |
+
+## 9.2 8t/6t performance-difference matrix
+
+Reuse saved t8/CPU 0-7, t6/CPU 0-5 and t6/CPU 0-7 evidence; do not rerun successful directories. If needed, compare only threads with model, GGUF, image, source, payload, seed, temperature, context and budget fixed; use a separate pair for batch/ubatch.
+
+Read-only preflight:
+docker inspect --format='image={{.Config.Image}} cpuset={{.HostConfig.CpusetCpus}} nano={{.HostConfig.NanoCpus}} cmd={{json .Config.Cmd}}' cursor-lord-mimo9b-dev
+lscpu -e=CPU,NODE,ONLINE
+numactl -H
+docker stats --no-stream cursor-lord-mimo9b-dev
+
+Record prompt_n/cache_n, TTFT, prefill/decode, wall, CPU, RSS/pressure and completion quality. Do not assume 6t always wins; adopt only if quality is non-regressing and total problem-solving time improves. Separate NUMA, cpuset, quota, batch and KV effects.
+
+## 9.3 thinking_tokens alternative verification protocol
+
+If thinking_tokens is unavailable, preserve ABSENT and never convert reasoning_chars to tokens. Compare budget A/B with requested budget, claimed_applied, provider thinking_tokens presence, usage completion, finish_reason, reasoning_content presence/length, final answer, accuracy, wall, prefill/decode and CPU/RSS. Set claimed_applied=true only with existing telemetry or internal runtime state. A reflected request is not proof; raw hidden reasoning is not persisted.
+
+## 9.4 Context-compression semantic-preservation checklist
+
+Before experiment, verify user-supplied glue with git rev-parse --verify fffa347d^{commit}; if unresolved, record UNKNOWN and stop, never substitute another SHA. Preserve requirement/source hashes, constraints, evidence refs, recent tool pairings, candidate/test refs, unfinished work, request/run identity, and profile/template/sampling metadata.
+
+Use native apply-template and tokenize; compare prompt_n/cache_n/TTFT/prefill/decode. Check non-enumerable metadata loss, empty-summary success, next-round reset, stale RepoMap, original/projection confusion and reversible failure recovery. Do not claim improvement if any item is unknown.
+
+## 9.5 Minimum public-asset adoption report
+
+| Unmet ability | Public asset/fixed version/license/deps | Existing connection | Minimal change | Expected/measured result | Adopt/reject reason | Rollback | UNKNOWN |
+|---|---|---|---|---|---|---|---|
+|  |  |  |  |  |  |  |  |
+
+Names, searches or regression passes alone do not establish adoption.
