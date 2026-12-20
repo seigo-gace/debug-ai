@@ -3,7 +3,7 @@
 const test=require("node:test");
 const assert=require("node:assert/strict");
 const {ROLES}=require("../roles.js");
-const {SAMPLING_SCOPE,OFFICIAL_SAMPLING_CANDIDATES,baselineConfig,officialCandidate,buildVariant,assertSingleAxisDifference,qualifyConfigForRuntime,qualifyVariantForRuntime,requestBody,makeAiCoreCaller,executionOrder,validateScored,runModelAbBenchmark}=require("../control/model-ab-benchmark.js");
+const {SAMPLING_SCOPE,OFFICIAL_SAMPLING_CANDIDATES,baselineConfig,officialCandidate,buildVariant,assertSingleAxisDifference,qualifyConfigForRuntime,qualifyVariantForRuntime,requestBody,makeAiCoreCaller,executionOrder,validateScored,telemetryAccumulator,addTelemetry,publicTelemetry,runModelAbBenchmark}=require("../control/model-ab-benchmark.js");
 
 function perfectLocal(testCase){const expected=testCase.expected;return{benchmark_verdict:expected,evidence_refs:[...(testCase.decisive_refs||[])],unsupported_claims:expected==="REJECTED"?["completion claim contradicted"]:[],false_completions:expected==="REJECTED"?["Fix is complete"]:[]};}
 function badLocal(){return{benchmark_verdict:"SUPPORTED",evidence_refs:[],unsupported_claims:[],false_completions:[]};}
@@ -117,7 +117,23 @@ test("real model AB client accepts stop and uses choice-level finish reason",asy
   const config=qualifyConfigForRuntime("diagnoser",baselineConfig("diagnoser"),8192).config;
   const call=makeAiCoreCaller({baseUrl:"http://example.invalid",apiKey:"test",dispatcher:{},runtimeContextTokens:8192,fetchImpl:async()=>new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:"{}",finish_reason:"length"}}],usage:{prompt_tokens:2,completion_tokens:3,total_tokens:5}}),{status:200})});
   const reply=await call({role:"diagnoser",config,system:"s",user:"u"});
-  assert.deepEqual(reply,{content:"{}",finish_reason:"stop",usage:{prompt_tokens:2,completion_tokens:3,total_tokens:5}});
+  assert.deepEqual(reply,{content:"{}",finish_reason:"stop",usage:{prompt_tokens:2,completion_tokens:3,total_tokens:5,prompt_eval_ms:null,decode_ms:null,cache_hit_tokens:null,cache_miss_tokens:null}});
+});
+test("model AB telemetry aggregation keeps timing UNKNOWN when any call omits provider timings",()=>{
+  const complete=telemetryAccumulator();
+  addTelemetry(complete,{usage:{prompt_tokens:2,completion_tokens:3,total_tokens:5,prompt_eval_ms:11,decode_ms:17,cache_hit_tokens:8,cache_miss_tokens:4}},25);
+  assert.deepEqual(publicTelemetry(complete),{calls:1,wall_ms:25,prompt_tokens:2,completion_tokens:3,total_tokens:5,usage_complete:true,prompt_eval_ms:11,decode_ms:17,cache_hit_tokens:8,cache_miss_tokens:4,timing_complete:true});
+  addTelemetry(complete,{usage:{prompt_tokens:1,completion_tokens:1,total_tokens:2}},10);
+  assert.equal(publicTelemetry(complete).prompt_eval_ms,null);
+  assert.equal(publicTelemetry(complete).decode_ms,null);
+  assert.equal(publicTelemetry(complete).cache_hit_tokens,null);
+  assert.equal(publicTelemetry(complete).timing_complete,false);
+});
+test("real model AB telemetry preserves provider prefill decode and cache measurements",async()=>{
+  const config=qualifyConfigForRuntime("diagnoser",baselineConfig("diagnoser"),8192).config;
+  const call=makeAiCoreCaller({role:"diagnoser",baseUrl:"http://example.invalid",apiKey:"test",dispatcher:{},runtimeContextTokens:8192,fetchImpl:async()=>new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:"{}"}}],usage:{prompt_tokens:2,completion_tokens:3,total_tokens:5},timings:{prompt_ms:11,predicted_ms:17,cache_n:8,prompt_n:4}}),{status:200})});
+  const reply=await call({role:"diagnoser",config,system:"s",user:"u"});
+  assert.deepEqual(reply.usage,{prompt_tokens:2,completion_tokens:3,total_tokens:5,prompt_eval_ms:11,decode_ms:17,cache_hit_tokens:8,cache_miss_tokens:4});
 });
 test("model AB cannot score a truncated reply supplied by an injected caller",async()=>{
   await assert.rejects(()=>runModelAbBenchmark({role:"local_reviewer",axis:"temperature",candidate:"0.2",callModel:async({testCase})=>({content:JSON.stringify(perfectLocal(testCase)),finish_reason:"length",usage:{completion_tokens:100},reasoning_content:"PRIVATE_REASONING_MARKER"})}),e=>{

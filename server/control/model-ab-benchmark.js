@@ -51,9 +51,9 @@ function moduleForRole(role){const mod=MODULES[role];if(!mod)throw new Error(`MO
 function systemsFor(mod,testCase){if(typeof mod.buildSystemsForCase==="function")return mod.buildSystemsForCase(testCase);if(typeof mod.buildSystems==="function")return mod.buildSystems();throw new Error("MODEL_AB_SYSTEM_BUILDER_MISSING");}
 function benchmarkCases(role){const cases=moduleForRole(role).CASES;if(!Array.isArray(cases)||cases.length===0)throw new Error(`MODEL_AB_CASES_MISSING:${role}`);return cases;}
 function benchmarkUser(testCase){return JSON.stringify({benchmark_case:testCase.id,...testCase.input});}
-function telemetryAccumulator(){return{calls:0,prompt_tokens:0,completion_tokens:0,total_tokens:0,usage_complete:true,wall_ms:0};}
-function addTelemetry(target,result,elapsed){target.calls++;target.wall_ms+=elapsed;const usage=result?.usage||{};for(const key of ["prompt_tokens","completion_tokens","total_tokens"]){if(Number.isFinite(usage[key]))target[key]+=usage[key];else target.usage_complete=false;}}
-function publicTelemetry(value){return Object.freeze({calls:value.calls,wall_ms:value.wall_ms,prompt_tokens:value.usage_complete?value.prompt_tokens:null,completion_tokens:value.usage_complete?value.completion_tokens:null,total_tokens:value.usage_complete?value.total_tokens:null,usage_complete:value.usage_complete});}
+function telemetryAccumulator(){return{calls:0,prompt_tokens:0,completion_tokens:0,total_tokens:0,usage_complete:true,prompt_eval_ms:0,decode_ms:0,cache_hit_tokens:0,cache_miss_tokens:0,timing_complete:true,wall_ms:0};}
+function addTelemetry(target,result,elapsed){target.calls++;target.wall_ms+=elapsed;const usage=result?.usage||{};for(const key of ["prompt_tokens","completion_tokens","total_tokens"]){if(Number.isFinite(usage[key]))target[key]+=usage[key];else target.usage_complete=false;}for(const key of ["prompt_eval_ms","decode_ms","cache_hit_tokens","cache_miss_tokens"]){if(Number.isFinite(usage[key]))target[key]+=usage[key];else target.timing_complete=false;}}
+function publicTelemetry(value){return Object.freeze({calls:value.calls,wall_ms:value.wall_ms,prompt_tokens:value.usage_complete?value.prompt_tokens:null,completion_tokens:value.usage_complete?value.completion_tokens:null,total_tokens:value.usage_complete?value.total_tokens:null,usage_complete:value.usage_complete,prompt_eval_ms:value.timing_complete?value.prompt_eval_ms:null,decode_ms:value.timing_complete?value.decode_ms:null,cache_hit_tokens:value.timing_complete?value.cache_hit_tokens:null,cache_miss_tokens:value.timing_complete?value.cache_miss_tokens:null,timing_complete:value.timing_complete});}
 function requestBody(config,system,user){const body={model:config.model,messages:[{role:"system",content:system},{role:"user",content:user}],max_tokens:config.max_tokens,temperature:config.temperature,stream:false,response_format:{type:"json_object"}};if(Number.isFinite(config.top_p))body.top_p=config.top_p;if(Number.isInteger(config.top_k))body.top_k=config.top_k;if(typeof config.thinking==="boolean")body.chat_template_kwargs={enable_thinking:config.thinking};return body;}
 function assertCompleteReply(role,config,reply){if(reply?.finish_reason==="length"){const error=new Error("AI_CORE_OUTPUT_TRUNCATED");error.code="AI_CORE_OUTPUT_TRUNCATED";error.benchmark_metadata=Object.freeze({role:ROLE_ORDER.includes(role)?role:null,max_tokens:Number.isFinite(config?.max_tokens)?config.max_tokens:null,finish_reason:"length",completion_tokens:Number.isFinite(reply?.usage?.completion_tokens)?reply.usage.completion_tokens:null,content_chars:typeof reply?.content==="string"?reply.content.length:null});throw error;}return reply;}
 function makeAiCoreCaller({
@@ -64,7 +64,7 @@ function makeAiCoreCaller({
   dispatcher=null,
   runtimeContextTokens=process.env.DEBUG_AI_CORE_CONTEXT_TOKENS??null,
   dispatchMode=process.env.DEBUG_AI_CORE_GATE_DISPATCH_MODE||"legacy",
-  modelGateBaseUrls=null
+  modelGateBaseUrls=undefined
 }={}){
   if(!apiKey)throw new Error("AI_CORE_API_KEY_REQUIRED");
   if(!["legacy","model_gates"].includes(dispatchMode))throw new Error("MODEL_AB_DISPATCH_MODE_INVALID");
@@ -76,13 +76,13 @@ function makeAiCoreCaller({
   }
   // Reuse production origin validation and role mapping. In Gate mode the
   // old DEBUG_AI_CORE_URL must never be a fallback for a missing model Gate.
-  const declaredGateUrls=modelGateBaseUrls??{
+  const declaredGateUrls=modelGateBaseUrls===undefined?{
     coder:process.env.DEBUG_AI_CORE_GATE_CODER_URL,
     qwen3:process.env.DEBUG_AI_CORE_GATE_QWEN3_URL,
     granite:process.env.DEBUG_AI_CORE_GATE_GRANITE_URL,
     ministral:process.env.DEBUG_AI_CORE_GATE_MINISTRAL_URL
-  };
-  const gateOrigins=dispatchMode==="model_gates"?normalizeGateUrls(declaredGateUrls):null;
+  } : modelGateBaseUrls;
+  const gateOrigins=dispatchMode==="model_gates"?normalizeGateUrls(declaredGateUrls):null;if(dispatchMode==="model_gates"&&!gateOrigins){const error=new Error("AI_CORE_GATE_CONFIG_INVALID");error.code="AI_CORE_GATE_CONFIG_INVALID";throw error;}
   if(dispatchMode==="legacy"&&!baseUrl)throw new Error("AI_CORE_URL_REQUIRED");
   const legacyEndpoint=dispatchMode==="legacy"?new URL("/v1/chat/completions",baseUrl).toString():null;
   const endpointForRole=role=>{
@@ -110,10 +110,15 @@ function makeAiCoreCaller({
       assertCompleteReply(role,config,{content,finish_reason:choice?.finish_reason??null,usage:envelope?.usage});
       if(typeof content!=="string"||!content.trim())throw new Error("AI_CORE_EMPTY");
       const usage=envelope?.usage||{};
+      const timings=envelope?.timings||{};
       return{content,finish_reason:choice?.finish_reason??null,usage:{
         prompt_tokens:Number.isFinite(usage.prompt_tokens)?usage.prompt_tokens:null,
         completion_tokens:Number.isFinite(usage.completion_tokens)?usage.completion_tokens:null,
-        total_tokens:Number.isFinite(usage.total_tokens)?usage.total_tokens:null
+        total_tokens:Number.isFinite(usage.total_tokens)?usage.total_tokens:null,
+        prompt_eval_ms:Number.isFinite(timings.prompt_ms)?timings.prompt_ms:(Number.isFinite(timings.prompt_eval_ms)?timings.prompt_eval_ms:null),
+        decode_ms:Number.isFinite(timings.predicted_ms)?timings.predicted_ms:(Number.isFinite(timings.decode_ms)?timings.decode_ms:null),
+        cache_hit_tokens:Number.isFinite(timings.cache_n)?timings.cache_n:(Number.isFinite(timings.cache_hit_tokens)?timings.cache_hit_tokens:null),
+        cache_miss_tokens:Number.isFinite(timings.prompt_n)?timings.prompt_n:(Number.isFinite(timings.cache_miss_tokens)?timings.cache_miss_tokens:null)
       }};
     }finally{clearTimeout(timer);}
   };
