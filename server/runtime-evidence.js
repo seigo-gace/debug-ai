@@ -36,7 +36,9 @@ function scrub(value) {
       if (Array.isArray(current)) return current.map(visit);
       const out = {};
       for (const [key, item] of Object.entries(current)) {
-        const sensitive = (SECRET_FIELD.test(key) && !isPublicTelemetryMetric(current, key, item)) || PRIVATE_REASONING_FIELD.test(key);
+        const reasoningBudget = key === "reasoning_budget_tokens" &&
+          Number.isSafeInteger(item) && item >= 1 && item <= 8192;
+        const sensitive = (SECRET_FIELD.test(key) && !isPublicTelemetryMetric(current, key, item) && !reasoningBudget) || PRIVATE_REASONING_FIELD.test(key);
         // Only a schema-bound, validated numeric local capacity envelope is
         // public telemetry. Keep arbitrary token-named values redacted.
         const budget = key === "upstream_token_budget" &&
