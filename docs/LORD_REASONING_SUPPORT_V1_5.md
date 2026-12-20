@@ -208,3 +208,34 @@ Use native apply-template and tokenize; compare prompt_n/cache_n/TTFT/prefill/de
 |  |  |  |  |  |  |  |  |
 
 Names, searches or regression passes alone do not establish adoption.
+
+## 9.6 Stage 1 per-call benchmark observation evidence
+
+The model A/B benchmark retains the existing aggregate telemetry and additionally
+records an `observation` object on every baseline/candidate case. It contains the
+effective `max_tokens`, observed prompt/completion/total tokens, and the existing
+provider timing fields (`prompt_eval_ms`, `decode_ms`, `cache_hit_tokens`,
+`cache_miss_tokens`). Missing provider fields remain `null`; no value is inferred
+from reasoning text or elapsed wall time.
+
+This is a measurement-only adapter at the existing DebugAI benchmark boundary. It
+does not add a controller, loop, database, model-container change, B-group Tool,
+or production-profile mutation. The requested variant remains the source of the
+requested budget, while the per-case observation is the only evidence for what
+the provider returned.
+
+Verification:
+
+```text
+docker exec lord-dev-debug-ai-1 sh -lc \
+  'cd /workspace/debug-ai && node --test server/tests/model-ab-benchmark.test.cjs'
+# expected: 38 tests, 38 pass, 0 fail, 0 skipped
+```
+
+Before this delta, the benchmark exposed timing only after aggregation, so a
+long or truncated individual case could not be separated from the pair total.
+After this delta, each case has independently inspectable budget/token/timing
+evidence while aggregate output remains unchanged. This does not prove that a
+requested thinking or cache setting was applied; provider absence remains
+`UNKNOWN`. Rollback is limited to the benchmark source/test change and has no
+runtime effect.

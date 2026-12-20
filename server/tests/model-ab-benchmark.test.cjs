@@ -3,7 +3,7 @@
 const test=require("node:test");
 const assert=require("node:assert/strict");
 const {ROLES}=require("../roles.js");
-const {SAMPLING_SCOPE,OFFICIAL_SAMPLING_CANDIDATES,baselineConfig,officialCandidate,buildVariant,assertSingleAxisDifference,qualifyConfigForRuntime,qualifyVariantForRuntime,requestBody,makeAiCoreCaller,executionOrder,validateScored,telemetryAccumulator,addTelemetry,publicTelemetry,runModelAbBenchmark}=require("../control/model-ab-benchmark.js");
+const {SAMPLING_SCOPE,OFFICIAL_SAMPLING_CANDIDATES,baselineConfig,officialCandidate,buildVariant,assertSingleAxisDifference,qualifyConfigForRuntime,qualifyVariantForRuntime,requestBody,makeAiCoreCaller,executionOrder,validateScored,telemetryAccumulator,addTelemetry,publicTelemetry,providerTiming,benchmarkObservation,runModelAbBenchmark}=require("../control/model-ab-benchmark.js");
 
 function perfectLocal(testCase){const expected=testCase.expected;return{benchmark_verdict:expected,evidence_refs:[...(testCase.decisive_refs||[])],unsupported_claims:expected==="REJECTED"?["completion claim contradicted"]:[],false_completions:expected==="REJECTED"?["Fix is complete"]:[]};}
 function badLocal(){return{benchmark_verdict:"SUPPORTED",evidence_refs:[],unsupported_claims:[],false_completions:[]};}
@@ -118,6 +118,13 @@ test("real model AB client accepts stop and uses choice-level finish reason",asy
   const call=makeAiCoreCaller({baseUrl:"http://example.invalid",apiKey:"test",dispatcher:{},runtimeContextTokens:8192,fetchImpl:async()=>new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:"{}",finish_reason:"length"}}],usage:{prompt_tokens:2,completion_tokens:3,total_tokens:5}}),{status:200})});
   const reply=await call({role:"diagnoser",config,system:"s",user:"u"});
   assert.deepEqual(reply,{content:"{}",finish_reason:"stop",usage:{prompt_tokens:2,completion_tokens:3,total_tokens:5,prompt_eval_ms:null,decode_ms:null,cache_hit_tokens:null,cache_miss_tokens:null}});
+});
+test("provider timing evidence is preserved per benchmark call",async()=>{
+  const result=await runModelAbBenchmark({role:"local_reviewer",axis:"temperature",candidate:"0.2",callModel:async({testCase})=>({content:JSON.stringify(perfectLocal(testCase)),finish_reason:"stop",usage:{prompt_tokens:10,completion_tokens:5,total_tokens:15,prompt_eval_ms:11,decode_ms:17,cache_hit_tokens:8,cache_miss_tokens:4}})});
+  assert.equal(result.cases[0].baseline.observation.effective_max_tokens,result.baseline.max_tokens);
+  assert.deepEqual(result.cases[0].baseline.observation,{effective_max_tokens:result.baseline.max_tokens,observed_prompt_tokens:10,observed_completion_tokens:5,observed_total_tokens:15,prompt_eval_ms:11,decode_ms:17,cache_hit_tokens:8,cache_miss_tokens:4});
+  assert.deepEqual(providerTiming({prompt_eval_ms:"11",decode_ms:null}),{prompt_eval_ms:null,decode_ms:null,cache_hit_tokens:null,cache_miss_tokens:null});
+  assert.deepEqual(benchmarkObservation({max_tokens:512},{prompt_tokens:10}),{effective_max_tokens:512,observed_prompt_tokens:10,observed_completion_tokens:null,observed_total_tokens:null,prompt_eval_ms:null,decode_ms:null,cache_hit_tokens:null,cache_miss_tokens:null});
 });
 test("model AB telemetry aggregation keeps timing UNKNOWN when any call omits provider timings",()=>{
   const complete=telemetryAccumulator();
