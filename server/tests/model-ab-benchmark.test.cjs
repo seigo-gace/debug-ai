@@ -123,10 +123,11 @@ test("model AB telemetry aggregation keeps timing UNKNOWN when any call omits pr
   const complete=telemetryAccumulator();
   addTelemetry(complete,{usage:{prompt_tokens:2,completion_tokens:3,total_tokens:5,prompt_eval_ms:11,decode_ms:17,cache_hit_tokens:8,cache_miss_tokens:4}},25);
   assert.deepEqual(publicTelemetry(complete),{calls:1,wall_ms:25,prompt_tokens:2,completion_tokens:3,total_tokens:5,usage_complete:true,prompt_eval_ms:11,decode_ms:17,cache_hit_tokens:8,cache_miss_tokens:4,timing_complete:true});
-  addTelemetry(complete,{usage:{prompt_tokens:1,completion_tokens:1,total_tokens:2}},10);
-  assert.equal(publicTelemetry(complete).prompt_eval_ms,null);
-  assert.equal(publicTelemetry(complete).decode_ms,null);
+  addTelemetry(complete,{usage:{prompt_tokens:1,completion_tokens:1,total_tokens:2,prompt_eval_ms:13,decode_ms:19}},10);
+  assert.equal(publicTelemetry(complete).prompt_eval_ms,24);
+  assert.equal(publicTelemetry(complete).decode_ms,36);
   assert.equal(publicTelemetry(complete).cache_hit_tokens,null);
+  assert.equal(publicTelemetry(complete).cache_miss_tokens,null);
   assert.equal(publicTelemetry(complete).timing_complete,false);
 });
 test("real model AB telemetry preserves provider prefill decode and cache measurements",async()=>{
