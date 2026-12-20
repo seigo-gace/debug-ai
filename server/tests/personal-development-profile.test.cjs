@@ -150,8 +150,9 @@ test("personal plan pins an explicit resident role-model selection and rejects i
  const {validateCandidate}=require("../command-module/index.js"),{personalRoleModelForPlan}=require("../roles.js"),{getRoleModule}=require("../role-modules/index.js");
  const {makeDurableAnalysisInput,loadDurableAnalysisInput}=require("../control/durable-workflow-input.js");
  const {randomUUID}=require("node:crypto"),packet={evidence:[]};
- const plan={disposition:"PLAN",expected_decision:"inspect source",action_plan:["read"],model_selection:{roles:["code_scout"],policy:"explicit resident alternate",role_models:[{role:"code_scout",model:"qwen38",reasoning_budget_tokens:320}]},tool_selection:"source.read",correction:"none",verification:"actual source",completion_criteria:"evidence",evidence_refs:[],unknowns:[]};
+ const plan={disposition:"PLAN",expected_decision:"inspect source",action_plan:["read"],model_selection:{roles:["code_scout"],policy:"explicit resident alternate",role_models:[{role:"code_scout",model:"qwen38",reasoning_budget_tokens:320,prompt_cache:false}]},tool_selection:"source.read",correction:"none",verification:"actual source",completion_criteria:"evidence",evidence_refs:[],unknowns:[]};
  assert.deepEqual(validateCandidate(JSON.stringify(plan),packet,{personal:true}),plan);
+ assert.throws(()=>validateCandidate(JSON.stringify({...plan,model_selection:{...plan.model_selection,role_models:[{role:"code_scout",model:"qwen38",prompt_cache:"false"}]}}),packet,{personal:true}),/PERSONAL_ROLE_MODEL_SELECTION_INVALID/);
  assert.throws(()=>validateCandidate(JSON.stringify({...plan,model_selection:{...plan.model_selection,role_models:[{role:"code_scout",model:"qwen38",reasoning_budget_tokens:0}]}}),packet,{personal:true}),/PERSONAL_ROLE_MODEL_SELECTION_INVALID/);
  assert.throws(()=>validateCandidate(JSON.stringify(plan),packet),/COMMAND_MODEL_SELECTION_INVALID/);
  for(const entries of [[{role:"code_scout",model:"coder"}],[{role:"code_scout",model:"dasd4b"}],[{role:"researcher",model:"qwen38"}],[{role:"code_scout",model:"qwen38"},{role:"code_scout",model:"deepseek4b"}]])assert.throws(()=>validateCandidate(JSON.stringify({...plan,model_selection:{...plan.model_selection,role_models:entries}}),packet,{personal:true}),/PERSONAL_ROLE_MODEL_SELECTION_INVALID/);
@@ -163,6 +164,16 @@ test("personal plan pins an explicit resident role-model selection and rejects i
  assert.throws(()=>getRoleModule("code_scout").execution.invokeDirect(opts),/ROLE_MODEL_NOT_ADMITTED/);
  await getRoleModule("code_scout").execution.invokeDirect({...opts,personalModelOverride:model});assert.deepEqual(calls,[["code_scout","qwen38"]]);
  assert.throws(()=>getRoleModule("code_scout").execution.invokeDirect({...opts,executionModel:"dasd4b",personalModelOverride:"dasd4b"}),/ROLE_MODEL_NOT_ADMITTED/);
+});
+
+test("personal role accepts a call-scoped prompt cache override without changing the adapter default",async()=>{
+ const {createAiCoreAdapter}=require("../adapters/ai-core.js");
+ const commandModelGates=Object.fromEntries(Object.entries(PERSONAL_MODEL_IDS).map(([k,model_id])=>[k,{model_id,origin:"http://127.0.0.1:"+PERSONAL_MODEL_PORTS[k],runtime_context_tokens:8192,max_output_tokens:2048}]));
+ const sent=[];
+ const fetchImpl=async(url,o)=>{const spec=Object.values(commandModelGates).find(s=>url.startsWith(s.origin+"/"));if(o.method==="GET")return new Response(JSON.stringify({object:"list",data:[{object:"model",id:spec.model_id}]}));sent.push(JSON.parse(o.body));return new Response(JSON.stringify({model:spec.model_id,choices:[{message:{content:"{}"},finish_reason:"stop"}]}));};
+ const a=createAiCoreAdapter({baseUrl:"http://127.0.0.1:18187",apiKey:"test",dispatchMode:"model_gates",personalDevelopment:true,commandModelGates,fetchImpl,promptCache:true,runtimeContextTokens:8192,dispatcher:{}});
+ const out=await a.callRoleModel("researcher","qwen38",{system:"test",user:"test",maxTokens:64,deadlineAt:Date.now()+10000,promptCache:false});
+ assert.equal(sent.at(-1).cache_prompt,false);assert.equal(out.control_plane.prompt_cache_requested,false);assert.equal(out.telemetry.prompt_cache_requested,false);
 });
 
 test("personal command gate forwards existing cache setting for both planner and specialist",async()=>{

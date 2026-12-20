@@ -201,6 +201,14 @@ Before experiment, verify user-supplied glue with git rev-parse --verify fffa347
 
 Use native apply-template and tokenize; compare prompt_n/cache_n/TTFT/prefill/decode. Check non-enumerable metadata loss, empty-summary success, next-round reset, stale RepoMap, original/projection confusion and reversible failure recovery. Do not claim improvement if any item is unknown.
 
+### 9.4.1 呼出し単位のPrompt/KV比較接続（Stage 1 A群）
+
+`prompt_cache`は推論品質を保証する制御値ではなく、既存Model Gateの`cache_prompt`へ到達するための測定用選択値として扱う。既定値は既存Adapter設定（現在は有効）を維持し、Plannerの`model_selection.role_models[]`に明示された場合だけ、対象Roleの当該呼出しへbooleanを渡す。Workflowが選択値を読み、既存のRole Module→Tool Loopの初回・継続呼出し→AI Core→Model Gateへ同じ値を転送する。新Controller、再実行Loop、DB、常時送信schemaは追加しない。
+
+実装接点：`server/workflow.js`の既存execution binding、`server/role-modules/index.js`、`server/control/tool-loop.js`、`server/adapters/ai-core.js`、`server/adapters/command-model-gate.js`。未指定時は既存挙動と同一で、`true/false`の比較は同一model/GGUF/image/source/payload/seed/temperature/context/reasoning budgetで1軸だけ変更する。
+
+検証：送信bodyの`cache_prompt`、Gateの`prompt_cache_requested`、`cache_n`/`prompt_n`、TTFT/prefill/decode、総wall、品質を同時に記録する。`cache_n`等が欠落する場合は効果をUNKNOWNとし、prefix hashだけでKV再利用を主張しない。false側の品質低下、証拠欠落、Context再計算増加があれば採用せず、既定trueへ戻す。モデル容器を変更・再起動せず、保存済み成功実測を再実行しない。
+
 ## 9.5 Minimum public-asset adoption report
 
 | Unmet ability | Public asset/fixed version/license/deps | Existing connection | Minimal change | Expected/measured result | Adopt/reject reason | Rollback | UNKNOWN |

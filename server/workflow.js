@@ -555,10 +555,11 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const executionModel=personalRoleModelForPlan(role,payload.execution_profile,plan?.candidate);
     const selectedRole=plan?.candidate?.model_selection?.role_models?.find(item=>item.role===role);
     const reasoningBudgetTokens=Number.isSafeInteger(selectedRole?.reasoning_budget_tokens)?selectedRole.reasoning_budget_tokens:null;
+    const promptCache=typeof selectedRole?.prompt_cache==="boolean"?selectedRole.prompt_cache:null;
     const preferredModel=executionModelForRole(role,payload.execution_profile);
     if(executionModel==="legacy"&&["QWEN_CODER","PERSONAL_DEVELOPMENT"].includes(aiCore.active_role_profile))throw Object.assign(new Error("LEGACY_ROLE_PROFILE_RETIRED"),{code:"LEGACY_ROLE_PROFILE_RETIRED"});
     const identity=payload.command_plan?.planning_weight_identity;
-    return {executionModel,...(reasoningBudgetTokens===null?{}:{reasoningBudgetTokens}),...(payload.execution_profile==="PERSONAL_DEVELOPMENT"&&executionModel!==preferredModel?{personalModelOverride:executionModel}:{}),...(executionModel==="qwen35"&&identity!=null?{expectedWeightIdentity:identity}:{}),
+    return {executionModel,...(reasoningBudgetTokens===null?{}:{reasoningBudgetTokens}),...(promptCache===null?{}:{promptCache}),...(payload.execution_profile==="PERSONAL_DEVELOPMENT"&&executionModel!==preferredModel?{personalModelOverride:executionModel}:{}),...(executionModel==="qwen35"&&identity!=null?{expectedWeightIdentity:identity}:{}),
       ...(executionModel==="coder"&&Object.hasOwn(payload.command_plan||{},"coder_weight_binding")?{expectedCoderBinding:payload.command_plan.coder_weight_binding}:{})};
   }
   function executionModelForRun(role,runId){return executionBindingForRun(role,runId).executionModel;}
