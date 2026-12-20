@@ -117,6 +117,8 @@ function makeAiCoreCaller({
         prompt_tokens:Number.isFinite(usage.prompt_tokens)?usage.prompt_tokens:null,
         completion_tokens:Number.isFinite(usage.completion_tokens)?usage.completion_tokens:null,
         total_tokens:Number.isFinite(usage.total_tokens)?usage.total_tokens:null,
+        thinking_tokens:Number.isFinite(usage.thinking_tokens)?usage.thinking_tokens:null,
+        claimed_applied:typeof usage.claimed_applied==="boolean"?usage.claimed_applied:null,
         prompt_eval_ms:Number.isFinite(timings.prompt_ms)?timings.prompt_ms:(Number.isFinite(timings.prompt_eval_ms)?timings.prompt_eval_ms:null),
         decode_ms:Number.isFinite(timings.predicted_ms)?timings.predicted_ms:(Number.isFinite(timings.decode_ms)?timings.decode_ms:null),
         cache_hit_tokens:Number.isFinite(timings.cache_n)?timings.cache_n:(Number.isFinite(timings.cache_hit_tokens)?timings.cache_hit_tokens:null),

@@ -117,13 +117,15 @@ test("real model AB client accepts stop and uses choice-level finish reason",asy
   const config=qualifyConfigForRuntime("diagnoser",baselineConfig("diagnoser"),8192).config;
   const call=makeAiCoreCaller({baseUrl:"http://example.invalid",apiKey:"test",dispatcher:{},runtimeContextTokens:8192,fetchImpl:async()=>new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:"{}",finish_reason:"length"}}],usage:{prompt_tokens:2,completion_tokens:3,total_tokens:5}}),{status:200})});
   const reply=await call({role:"diagnoser",config,system:"s",user:"u"});
-  assert.deepEqual(reply,{content:"{}",finish_reason:"stop",reasoning_observation:{present:null,chars:null},usage:{prompt_tokens:2,completion_tokens:3,total_tokens:5,prompt_eval_ms:null,decode_ms:null,cache_hit_tokens:null,cache_miss_tokens:null}});
+  assert.deepEqual(reply,{content:"{}",finish_reason:"stop",reasoning_observation:{present:null,chars:null},usage:{prompt_tokens:2,completion_tokens:3,total_tokens:5,thinking_tokens:null,claimed_applied:null,prompt_eval_ms:null,decode_ms:null,cache_hit_tokens:null,cache_miss_tokens:null}});
 });
 test("real model AB client keeps reasoning body private while exposing bounded observation",async()=>{
   const config=qualifyConfigForRuntime("diagnoser",baselineConfig("diagnoser"),8192).config;
-  const call=makeAiCoreCaller({baseUrl:"http://example.invalid",apiKey:"test",dispatcher:{},runtimeContextTokens:8192,fetchImpl:async()=>new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:"{}",reasoning_content:"PRIVATE_REASONING_MARKER"}}],usage:{prompt_tokens:2,completion_tokens:3,total_tokens:5}}),{status:200})});
+  const call=makeAiCoreCaller({baseUrl:"http://example.invalid",apiKey:"test",dispatcher:{},runtimeContextTokens:8192,fetchImpl:async()=>new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:"{}",reasoning_content:"PRIVATE_REASONING_MARKER"}}],usage:{prompt_tokens:2,completion_tokens:3,total_tokens:5,thinking_tokens:37,claimed_applied:true}}),{status:200})});
   const reply=await call({role:"diagnoser",config,system:"s",user:"u"});
   assert.deepEqual(reply.reasoning_observation,{present:true,chars:24});
+  assert.equal(reply.usage.thinking_tokens,37);
+  assert.equal(reply.usage.claimed_applied,true);
   assert.equal(JSON.stringify(reply).includes("PRIVATE_REASONING_MARKER"),false);
 });
 
@@ -154,7 +156,7 @@ test("real model AB telemetry preserves provider prefill decode and cache measur
   const config=qualifyConfigForRuntime("diagnoser",baselineConfig("diagnoser"),8192).config;
   const call=makeAiCoreCaller({role:"diagnoser",baseUrl:"http://example.invalid",apiKey:"test",dispatcher:{},runtimeContextTokens:8192,fetchImpl:async()=>new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:"{}"}}],usage:{prompt_tokens:2,completion_tokens:3,total_tokens:5},timings:{prompt_ms:11,predicted_ms:17,cache_n:8,prompt_n:4}}),{status:200})});
   const reply=await call({role:"diagnoser",config,system:"s",user:"u"});
-  assert.deepEqual(reply.usage,{prompt_tokens:2,completion_tokens:3,total_tokens:5,prompt_eval_ms:11,decode_ms:17,cache_hit_tokens:8,cache_miss_tokens:4});
+  assert.deepEqual(reply.usage,{prompt_tokens:2,completion_tokens:3,total_tokens:5,thinking_tokens:null,claimed_applied:null,prompt_eval_ms:11,decode_ms:17,cache_hit_tokens:8,cache_miss_tokens:4});
 });
 test("model AB cannot score a truncated reply supplied by an injected caller",async()=>{
   await assert.rejects(()=>runModelAbBenchmark({role:"local_reviewer",axis:"temperature",candidate:"0.2",callModel:async({testCase})=>({content:JSON.stringify(perfectLocal(testCase)),finish_reason:"length",usage:{completion_tokens:100},reasoning_content:"PRIVATE_REASONING_MARKER"})}),e=>{
