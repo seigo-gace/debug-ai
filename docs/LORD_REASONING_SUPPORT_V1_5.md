@@ -209,6 +209,8 @@ Use native apply-template and tokenize; compare prompt_n/cache_n/TTFT/prefill/de
 
 検証：送信bodyの`cache_prompt`、Gateの`prompt_cache_requested`、`cache_n`/`prompt_n`、TTFT/prefill/decode、総wall、品質を同時に記録する。`cache_n`等が欠落する場合は効果をUNKNOWNとし、prefix hashだけでKV再利用を主張しない。false側の品質低下、証拠欠落、Context再計算増加があれば採用せず、既定trueへ戻す。モデル容器を変更・再起動せず、保存済み成功実測を再実行しない。
 
+測定入口は既存Adapterの直接呼出しに限定する。`server/control/personal-prompt-cache-benchmark.js`の`runPersonalPromptCachePair`は同一Role/model/system/user/max_tokens/reasoning budgetを2回送信し、変更軸を`prompt_cache`だけに固定する。これは新しいLoop・Controller・DBではなく、既存の`callRoleModel`→AI Core→Model Gate経路を比較用に呼ぶ薄い測定部品である。品質採点関数を与えない場合は品質をUNKNOWNとし、`cache_n`、`prompt_n`、prefill/decode、wall、完遂・失敗を独立原本から確認するまで採用判断を行わない。focused testは送信契約と1軸不変条件だけを検証し、実モデル効果の証明には使わない。
+
 ## 9.5 Minimum public-asset adoption report
 
 | Unmet ability | Public asset/fixed version/license/deps | Existing connection | Minimal change | Expected/measured result | Adopt/reject reason | Rollback | UNKNOWN |
