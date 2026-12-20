@@ -218,6 +218,13 @@ provider timing fields (`prompt_eval_ms`, `decode_ms`, `cache_hit_tokens`,
 `cache_miss_tokens`). Missing provider fields remain `null`; no value is inferred
 from reasoning text or elapsed wall time.
 
+The observation also records the requested thinking flag and, only when the
+provider supplies them, `thinking_tokens` and `claimed_applied`; otherwise these
+fields remain `null`. It records only `reasoning_content_present` and
+`reasoning_chars` per call; the reasoning body is discarded and never persisted.
+A requested flag is not evidence that the backend applied it, and reasoning
+characters are not converted to tokens.
+
 This is a measurement-only adapter at the existing DebugAI benchmark boundary. It
 does not add a controller, loop, database, model-container change, B-group Tool,
 or production-profile mutation. The requested variant remains the source of the

@@ -117,14 +117,19 @@ test("real model AB client accepts stop and uses choice-level finish reason",asy
   const config=qualifyConfigForRuntime("diagnoser",baselineConfig("diagnoser"),8192).config;
   const call=makeAiCoreCaller({baseUrl:"http://example.invalid",apiKey:"test",dispatcher:{},runtimeContextTokens:8192,fetchImpl:async()=>new Response(JSON.stringify({choices:[{finish_reason:"stop",message:{content:"{}",finish_reason:"length"}}],usage:{prompt_tokens:2,completion_tokens:3,total_tokens:5}}),{status:200})});
   const reply=await call({role:"diagnoser",config,system:"s",user:"u"});
-  assert.deepEqual(reply,{content:"{}",finish_reason:"stop",usage:{prompt_tokens:2,completion_tokens:3,total_tokens:5,prompt_eval_ms:null,decode_ms:null,cache_hit_tokens:null,cache_miss_tokens:null}});
+  assert.deepEqual(reply,{content:"{}",finish_reason:"stop",reasoning_observation:{present:null,chars:null},usage:{prompt_tokens:2,completion_tokens:3,total_tokens:5,prompt_eval_ms:null,decode_ms:null,cache_hit_tokens:null,cache_miss_tokens:null}});
 });
 test("provider timing evidence is preserved per benchmark call",async()=>{
   const result=await runModelAbBenchmark({role:"local_reviewer",axis:"temperature",candidate:"0.2",callModel:async({testCase})=>({content:JSON.stringify(perfectLocal(testCase)),finish_reason:"stop",usage:{prompt_tokens:10,completion_tokens:5,total_tokens:15,prompt_eval_ms:11,decode_ms:17,cache_hit_tokens:8,cache_miss_tokens:4}})});
   assert.equal(result.cases[0].baseline.observation.effective_max_tokens,result.baseline.max_tokens);
-  assert.deepEqual(result.cases[0].baseline.observation,{effective_max_tokens:result.baseline.max_tokens,observed_prompt_tokens:10,observed_completion_tokens:5,observed_total_tokens:15,prompt_eval_ms:11,decode_ms:17,cache_hit_tokens:8,cache_miss_tokens:4});
+  assert.deepEqual(result.cases[0].baseline.observation,{effective_max_tokens:result.baseline.max_tokens,requested_thinking:null,thinking_tokens:null,claimed_applied:null,reasoning_content_present:null,reasoning_chars:null,observed_prompt_tokens:10,observed_completion_tokens:5,observed_total_tokens:15,prompt_eval_ms:11,decode_ms:17,cache_hit_tokens:8,cache_miss_tokens:4});
   assert.deepEqual(providerTiming({prompt_eval_ms:"11",decode_ms:null}),{prompt_eval_ms:null,decode_ms:null,cache_hit_tokens:null,cache_miss_tokens:null});
-  assert.deepEqual(benchmarkObservation({max_tokens:512},{prompt_tokens:10}),{effective_max_tokens:512,observed_prompt_tokens:10,observed_completion_tokens:null,observed_total_tokens:null,prompt_eval_ms:null,decode_ms:null,cache_hit_tokens:null,cache_miss_tokens:null});
+  assert.deepEqual(benchmarkObservation({max_tokens:512},{prompt_tokens:10}),{effective_max_tokens:512,requested_thinking:null,thinking_tokens:null,claimed_applied:null,reasoning_content_present:null,reasoning_chars:null,observed_prompt_tokens:10,observed_completion_tokens:null,observed_total_tokens:null,prompt_eval_ms:null,decode_ms:null,cache_hit_tokens:null,cache_miss_tokens:null});
+  assert.deepEqual(benchmarkObservation({max_tokens:512,thinking:true},{thinking_tokens:37,claimed_applied:true},{present:true,chars:37}),{effective_max_tokens:512,requested_thinking:true,thinking_tokens:37,claimed_applied:true,reasoning_content_present:true,reasoning_chars:37,observed_prompt_tokens:null,observed_completion_tokens:null,observed_total_tokens:null,prompt_eval_ms:null,decode_ms:null,cache_hit_tokens:null,cache_miss_tokens:null});
+  const privateResult=await runModelAbBenchmark({role:"local_reviewer",axis:"temperature",candidate:"0.2",callModel:async({testCase})=>({content:JSON.stringify(perfectLocal(testCase)),finish_reason:"stop",reasoning_content:"PRIVATE_REASONING_MARKER",usage:{}})});
+  assert.equal(privateResult.cases[0].baseline.observation.reasoning_content_present,true);
+  assert.equal(privateResult.cases[0].baseline.observation.reasoning_chars,24);
+  assert.equal(JSON.stringify(privateResult).includes("PRIVATE_REASONING_MARKER"),false);
 });
 test("model AB telemetry aggregation keeps timing UNKNOWN when any call omits provider timings",()=>{
   const complete=telemetryAccumulator();
