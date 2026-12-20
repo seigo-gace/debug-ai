@@ -635,3 +635,22 @@ test("Scout focused proof grammar constrains the actual open field and preserves
  assert.throws(()=>scoutWorkItemResponseFormat(false,"call_path"),/SCOUT_REPAIR_SCOPE_INVALID/);
  assert.throws(()=>scoutWorkItemResponseFormat(true,"other"),/SCOUT_REPAIR_SCOPE_INVALID/);
 });
+
+test("scoped researcher comparison wire admits one coverage row and rejects duplicate rows without changing other phases",()=>{
+ const {scopedComparisonRowLimit,researcherRecoveryWorkItemResponseFormat,validateWorkItemEnvelopeBounds}=require("../adapters/command-model-gate.js");
+ const ids=["req-0"],options={workItemRole:"researcher",workItemStepKind:"synthesis",researchRequirementItemIds:ids,user:JSON.stringify({consistency_scope:{item_id:"req-0",group:0,part:0,window:0},requirement_items:[{id:"req-0",text:"Bound actual result"}]})};
+ assert.equal(scopedComparisonRowLimit(options),1);
+ const schemas=researcherRecoveryWorkItemResponseFormat(ids,scopedComparisonRowLimit(options)).schema;
+ const limits=[];function walk(x){if(!x||typeof x!=="object")return;if(x.requirement_item_coverage?.type==="array")limits.push(x.requirement_item_coverage.maxItems);Object.values(x).forEach(walk);}walk(schemas);
+ assert.ok(limits.length>0);assert.ok(limits.every(x=>x===1));
+ const row={item_id:"req-0",disposition:"unresolved",evidence_refs:[],reason:"Uncertain"};
+ const result={research_status:"INSUFFICIENT_EVIDENCE",answer:"Uncertain",evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null,requirement_item_coverage:[row]};
+ for(const make of [x=>({status:"COMPLETE",result:x}),x=>({status:"CONTINUE",progress:{completed_result:x,evidence_refs:[],remaining_work:"Compare"}})]){
+  assert.doesNotThrow(()=>validateWorkItemEnvelopeBounds(make(result),options));
+  const duplicate={...result,requirement_item_coverage:[row,row]};
+  assert.throws(()=>validateWorkItemEnvelopeBounds(make(duplicate),options),e=>e.code==="COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE"&&e.meta.field==="requirement_item_coverage"&&e.meta.maxItems===1);
+  assert.doesNotThrow(()=>validateWorkItemEnvelopeBounds(make(duplicate),{...options,user:"{}"}));
+ }
+ assert.equal(scopedComparisonRowLimit({...options,workItemStepKind:undefined}),null);
+ assert.equal(scopedComparisonRowLimit({...options,researchRequirementItemIds:["req-1"]}),null);
+});

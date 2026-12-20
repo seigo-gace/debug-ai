@@ -1027,3 +1027,54 @@ test("first comparison recovery authenticates the unchanged original sections an
  const changed=structuredClone(failedSaved);changed.progress.research_recovery.section_assembly.sections[0].parts[0].digest="f".repeat(64);assert.throws(()=>assertFirstComparisonResume({...args,failedSaved:changed}));
  assert.throws(()=>assertFirstComparisonResume({...args,failure:{code:"NETWORK_TIMEOUT"}}));
 });
+
+test("scoped consistency repairs one settled local validation failure without repeating sections or admitting invalid coverage",async()=>{
+ const {a,b,c,ids,prompt}=sourceFixture();
+ const {beginResearcherSourceCoverageRepair,beginResearcherSectionAssessment}=require("../control/role-work-item/adapters/researcher-work-item-adapter.js");
+ for(const persistInvalid of [false,true]){
+  const saved=beginResearcherSourceCoverageRepair(prompt,ids,supported("guide",[a.evidence_id],[c.evidence_id]));
+  const initial=beginResearcherSectionAssessment(prompt,ids,supported("prior",[a.evidence_id,b.evidence_id],[c.evidence_id]),saved);
+  const rows=[{item_id:"req-0",disposition:"supported",evidence_refs:[a.evidence_id],reason:"Use supported"},{item_id:"req-1",disposition:"supported",evidence_refs:[b.evidence_id],reason:"License supported"},{item_id:"req-2",disposition:"directive",evidence_refs:[],reason:"Citation directive"}];
+  let sections=0,pairs=0,repairs=0,firstScope;
+  const invoke=baseResearcherContinuationInvoke(async p=>{
+   const x=JSON.parse(p.user);
+   if(x.section_requirement){const n=sections++;return {status:"COMPLETE",result:{...(n===2?result("Citation rule"):supported("Actual finding "+n,rows[n].evidence_refs)),requirement_item_coverage:[rows[n]]}};}
+   assert.ok(x.consistency_scope);
+   const n=Number(x.consistency_scope.item_id.slice(4));
+   const feedback=x.section_consistency_validation_feedback;
+   if(feedback){
+    repairs++;assert.deepEqual(x.consistency_scope,firstScope);
+    assert.deepEqual(feedback.fields,["item_id"]);
+    assert.equal(feedback.rejected_output_data_only.requirement_item_coverage[0].item_id,"req-1");
+   }else{pairs++;if(pairs===1)firstScope=structuredClone(x.consistency_scope);}
+   const invalid=pairs===1&&(!feedback||persistInvalid);
+   return {status:"COMPLETE",result:{...supported("Comparison "+n,n===2?[]:rows[n].evidence_refs,n===0?[c.evidence_id]:[]),requirement_item_coverage:[invalid?{...rows[n],item_id:"req-1"}:rows[n]]}};
+  },ids,{scopedSavedConsistency:true});
+  const run=async()=>{let next={status:"CONTINUE",progress:initial},steps=0;while(next.status==="CONTINUE"){assert.ok(steps++<16);next=await invoke(prompt,{previousProgress:structuredClone(next.progress)});}return next;};
+  if(persistInvalid){await assert.rejects(run(),e=>e.code==="RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID"&&e.meta.consistency_fields.includes("item_id"));assert.equal(pairs,1);}
+  else{const next=await run();assert.equal(next.result.research_status,"SUPPORTED");assert.equal(pairs,6);}
+  assert.equal(sections,3);assert.equal(repairs,1);
+ }
+});
+
+test("settled scoped comparison recovery authenticates the saved observation and exact historical prompt without model replay",()=>{
+ const {assertSettledComparisonResume,bindSettledComparisonObservation}=require("../../scripts/review-saved-r4.cjs");
+ const crypto=require("node:crypto");
+ const info={head:"b".repeat(40),model:"qwen38",original_input_digest:"a".repeat(64)};
+ const base={binding:"binding",completed:[],pending:[],initial:null};
+ const originalProgress={remaining_work:"Compare",research_recovery:{section_assembly:{sections:[{item_id:"req-0"}],consistency:base}}};
+ const saved={status:"CONTINUE",calls:0,progress:structuredClone(originalProgress)};
+ saved.progress.remaining_work="Narrow";
+ saved.progress.research_recovery.section_assembly.consistency.scope={binding:"c".repeat(64),group:0,part:0,window:0,receipts:[]};
+ const scope={item_id:"req-0",group:0,part:0,window:0};
+ const old={consistency_scope:scope,step_policy:"Before Do not regenerate sections. After"};
+ const user_sha256=crypto.createHash("sha256").update(JSON.stringify(old)).digest("hex");
+ const row={call:1,phase:"SECTION_CONSISTENCY",attempt_kind:"NORMAL",model:"qwen38",duration_ms:10,user_sha256,content:JSON.stringify({status:"COMPLETE",result:{requirement_item_coverage:[{item_id:"req-0"},{item_id:"req-0"}]}})};
+ const input={info,originalProgress,failedInput:{...info,head:"d".repeat(40)},saved,failure:{code:"RESEARCH_RECOVERY_SECTION_CONSISTENCY_INVALID"},previousCalls:[row]};
+ const recovered=assertSettledComparisonResume(input);
+ assert.deepEqual(recovered.progress,saved.progress);
+ const current={consistency_scope:scope,completed_pair_comparisons:[],step_policy:"Before Do not regenerate sections or completed pair rationales; completed_pair_comparisons are authenticated prior comparison receipts retained in full by the runtime. Compare the current supplied pair; do not infer missing evidence or erase any earlier contradiction, rejection or unknown. After"};
+ assert.deepEqual(bindSettledComparisonObservation(JSON.stringify(current),recovered.observation),JSON.parse(row.content));
+ assert.throws(()=>bindSettledComparisonObservation(JSON.stringify({...current,step_policy:current.step_policy+" Different"}),row));
+ for(const change of [x=>x.failure.code="TRANSPORT_FAILED",x=>x.saved.calls=1,x=>x.previousCalls.push(row),x=>x.saved.progress.research_recovery.section_assembly.sections.push({item_id:"req-1"}),x=>x.failedInput.original_input_digest="wrong"]){const bad=structuredClone(input);change(bad);assert.throws(()=>assertSettledComparisonResume(bad));}
+});

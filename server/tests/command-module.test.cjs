@@ -523,3 +523,24 @@ test("compact scoped product selection composes only mechanical graph fields fro
  const out=await createCommandModule({aiCore:ai}).evaluate({packet,mode:"QWEN_ONLY",developmentSelection:true,deadlineAt:Date.now()+10000,maxTokensByModel:{deepseek4b:1024}});
  assert.equal(calls.length,1);assert.equal(calls[0].outputEnvelope,PERSONAL_DEVELOPMENT_SELECTION_ENVELOPE);assert.deepEqual(out.selected_candidate,plan);assert.ok(developmentSelectionResponseFormat().schema.properties.tasks);assert.deepEqual(JSON.parse(calls[0].user).original_requirement_inventory.map(x=>x.text),["Create a function export;","preserve existing caller;","return candidate only"]);assert.deepEqual(plan.model_selection.acceptance_catalog.map(x=>x.requirement),["Create a function export;","preserve existing caller;","return candidate only"]);const incomplete=structuredClone(selection);incomplete.requirements[2].requirement_indices=[1];assert.throws(()=>buildDevelopmentSelectionCandidate(incomplete,raw),/PERSONAL_PLANNING_SELECTION_INVALID/);
 });
+
+test("scoped selection wire schema binds requirement cardinality and task references to admitted inventory",()=>{
+ const {developmentSelectionResponseFormat,scopedDevelopmentRequirementInventory}=require("../command-module/work-graph.js");
+ for(const task of ["Create an export","Create an export; preserve caller; return candidate only"]){
+  const raw=JSON.stringify({task,paths:["src/new.cjs"]});
+  const ids=scopedDevelopmentRequirementInventory(raw).map(r=>r.id);
+  const [plan,empty,blocked]=developmentSelectionResponseFormat(raw).schema.anyOf;
+  assert.deepEqual(plan.properties.disposition.enum,["PLAN"]);
+  assert.equal(plan.properties.requirements.minItems,ids.length);
+  assert.equal(plan.properties.requirements.maxItems,ids.length);
+  assert.deepEqual(plan.properties.tasks.items.properties.requirements.items.enum,ids);
+  assert.deepEqual(plan.properties.delivery.properties.requirement_id.enum,["",...ids]);
+  assert.equal(plan.properties.unknowns.maxItems,0);
+  for(const [v,n] of [[empty,0],[blocked,ids.length]]){
+   assert.deepEqual(v.properties.disposition.enum,["NEEDS_EVIDENCE","ABSTAIN"]);
+   assert.equal(v.properties.requirements.minItems,n);assert.equal(v.properties.requirements.maxItems,n);
+   assert.equal(v.properties.tasks.maxItems,0);assert.equal(v.properties.unknowns.minItems,1);
+  }
+ }
+ assert.throws(()=>developmentSelectionResponseFormat("not scoped"),/PERSONAL_PLANNING_SELECTION_INVALID/);
+});

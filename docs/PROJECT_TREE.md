@@ -1,4 +1,4 @@
-# DebugAI Project Tree
+# Lord Project Tree (DebugAI compatibility paths)
 
 `scripts/host-gitops-master-internal.sh` validates the canonical server-core Master
 registry inside the existing runner; it is not an executor. The trusted Host
@@ -32,11 +32,12 @@ This file is a responsibility map for development work. It is not an exhaustive 
 ## Authority order
 
 ```text
-README.md
--> docs/CURRENT_STATE.md
+README.md / Current #41
+-> docs/LORD_DESIGN_V1_3.md
+-> docs/LORD_DEVELOPMENT_PLAN_V1_3.md
+-> docs/LORD_COMPLETION_MAPPING_V1_3.md
 -> docs/PROJECT_TREE.md for responsibility/location lookup
--> architecture / qualification / MCP documents as required
--> task-specific source and tests
+-> task-specific source/tests and applicable retained architecture / qualification / MCP contracts
 ```
 
 GitHub source, CI, shared AI Core runtime, live DebugAI Server state, and production state remain separate facts.
@@ -145,9 +146,9 @@ Automatic re-fix is candidate-generation only. It does not own approval, apply, 
 - Do not install Host Node/Python or a DebugAI-specific resident host service merely to execute Guarded GitOps.
 - Test deletion, skip relaxation, fake PASS and security-policy relaxation are prohibited fixes.
 
-## Bounded control surface extension — 2026-10-07
+## Historical bounded control surface extension — 2026-10-07
 
-`server/http.js` exposes Server Command request/status through the existing `server/control/server-command-request.js` service. `server/main.js` passes its existing instance; no second service is constructed. `bin/debugai.js` forwards structured control JSON to HTTP, and `mcp/server.mjs` delegates the four appended control tools to that CLI. Existing GitOps routes, service, Host runners, systemd units and queues are reused unchanged. Regression coverage remains in the existing MCP, Server Command and GitOps test files; the pre-server audit requires the exact thirteen-tool surface and forbids approve/apply tools.
+`server/http.js` exposes Server Command request/status through the existing `server/control/server-command-request.js` service. `server/main.js` passes its existing instance; no second service is constructed. `bin/debugai.js` forwards structured control JSON to HTTP, and `mcp/server.mjs` delegates the four appended control tools to that CLI. Existing GitOps routes, service, Host runners, systemd units and queues are reused unchanged. Regression coverage remains in the existing MCP, Server Command and GitOps test files; the historical pre-server audit required the then thirteen-tool surface and forbade approve/apply tools. The current Lord surface retains these thirteen plus debugai_develop; see README and the current MCP implementation.
 
 ## Candidate preapproval verification
 

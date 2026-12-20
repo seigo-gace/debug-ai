@@ -168,13 +168,24 @@ function bindFocusedComparison(output,proof){
   const key=output?.status==="COMPLETE"?"claims":"completed_claims";
   if(!Array.isArray(slot?.[key]))return output;
   const claims=slot[key].map(c=>{
-    const b=c?.comparison,marker="ASSIGNED_CRITERION: ";
-    if(c?.type!=="INFERENCE"||b?.requirement_quote!=="ASSIGNED_REQUIREMENT"||
-      !c.statement?.startsWith(marker)||!c.statement.slice(marker.length).trim()||
+    const b=c?.comparison,marker="ASSIGNED_CRITERION: ",label="ACCEPTANCE "+proof.criterion.acceptance_id+": ";
+    if(c?.type!=="INFERENCE"||typeof c.statement!=="string"||!c.statement.trim()||
+      !b||!["condition","expected","observed"].every(k=>typeof b[k]==="string"&&b[k].trim())||
       b.source_ref!==proof.id||!Array.isArray(c.evidence_refs)||!c.evidence_refs.includes(proof.id)||
       c.evidence_refs.some(id=>id!==proof.id&&id!==proof.anchorId)||
       typeof b.source_quote!=="string"||!b.source_quote.trim()||!proof.texts.some(t=>t.includes(b.source_quote)))return c;
-    return {...c,statement:"ACCEPTANCE "+proof.criterion.acceptance_id+": "+c.statement.slice(marker.length),
+    // The model must select the assigned requirement, either by its explicit
+    // marker pair or by the exact verbatim requirement. Only the mechanical
+    // label and requirement anchor are redundant in this single-criterion
+    // scope. Never relabel a claim explicitly assigned to another criterion.
+    const marked=c.statement.startsWith(marker)&&b.requirement_quote==="ASSIGNED_REQUIREMENT";
+    const exact=b.requirement_quote===proof.criterion.requirement;
+    if(!marked&&!exact)return c;
+    if(/^ACCEPTANCE\b/i.test(c.statement)&&!c.statement.startsWith(label))return c;
+    if(/^ASSIGNED_CRITERION\b/i.test(c.statement)&&!c.statement.startsWith(marker))return c;
+    const statement=c.statement.startsWith(marker)?c.statement.slice(marker.length):c.statement.startsWith(label)?c.statement.slice(label.length):c.statement;
+    if(!statement.trim())return c;
+    return {...c,statement:label+statement,
       evidence_refs:[...new Set([...c.evidence_refs,proof.anchorId])],comparison:{...b,requirement_quote:proof.criterion.requirement}};
   });
   return output.status==="COMPLETE"?{...output,result:{...slot,[key]:claims}}:{...output,progress:{...slot,[key]:claims}};
