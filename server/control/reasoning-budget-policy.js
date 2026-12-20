@@ -8,8 +8,8 @@ const LEVELS=Object.freeze({low:128,medium:320,high:512});
 
 function countMatches(text,pattern){return (text.match(pattern)||[]).length;}
 
-function selectMimoReasoningBudget({model,role,user="",requested=null}={}){
-  if(model!==MIMO_MODEL)return null;
+function selectMimoReasoningBudget({model,role,user="",requested=null,thinking=true}={}){
+  if(model!==MIMO_MODEL||thinking===false)return null;
   if(requested!==null&&requested!==undefined){
     if(!Number.isSafeInteger(requested)||requested<1)throw new Error("REASONING_BUDGET_REQUEST_INVALID");
     return requested;

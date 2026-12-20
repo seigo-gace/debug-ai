@@ -37,6 +37,11 @@ test("MiMo role execution forwards the selected budget to the existing Gate",asy
   const ai=createAiCoreAdapter({baseUrl:"http://127.0.0.1:18187",apiKey:"test",dispatchMode:"model_gates",commandModelGates:gates,personalDevelopment:true,runtimeContextTokens:8192,dispatcher:{},fetchImpl});
   await ai.callRoleModel("code_scout",executionModelForRole("code_scout","PERSONAL_DEVELOPMENT"),{system:"Inspect the requested source",user:"Inspect src/index.cjs",maxTokens:512,deadlineAt:Date.now()+10000});
   assert.equal(sent.at(-1).reasoning_budget_tokens,LEVELS.low);
+  assert.equal(sent.at(-1).chat_template_kwargs.enable_thinking,true);
   await ai.callRoleModel("code_scout",executionModelForRole("code_scout","PERSONAL_DEVELOPMENT"),{system:"Inspect the requested source",user:["Implement and verify across src/a.cjs, src/b.cjs, test/a.test.cjs.","Preserve dependencies and test failures; identify the cause and rerun checks.","{acceptance:[source,test,regression]}","Compare unknowns and final behavior before returning."].join("\n"),maxTokens:512,deadlineAt:Date.now()+10000});
   assert.equal(sent.at(-1).reasoning_budget_tokens,LEVELS.medium);
+  assert.equal(sent.at(-1).chat_template_kwargs.enable_thinking,true);
+  await ai.callRoleModel("code_scout",executionModelForRole("code_scout","PERSONAL_DEVELOPMENT"),{system:"Inspect",user:"Inspect src/index.cjs",maxTokens:512,thinkingOverride:false,deadlineAt:Date.now()+10000});
+  assert.equal(sent.at(-1).chat_template_kwargs.enable_thinking,false);
+  assert.equal(Object.hasOwn(sent.at(-1),"reasoning_budget_tokens"),false);
 });
