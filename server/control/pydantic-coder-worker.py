@@ -1,6 +1,7 @@
 """Trusted SDK worker. Repository I/O is owner RPC only; no command backend."""
 import base64, hashlib, importlib.metadata, json, os, sys
 from pydantic_ai import Agent
+from pydantic_ai.tools import ToolAnnotations
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.messages import WorkspaceRef
 from pydantic_ai.workspaces import AuthorityWorkspace, FileEntry, Workspace
@@ -113,7 +114,14 @@ def main():
     if config.get("mode")=="scout":return run_scout(model,config,accounting)
     scope=OwnerWorkspace(config["binding_digest"])
     coder=Coder(repo_context=False,skills=Skills("/repo/.lord-skills",include=config["skills"]),sub_agents=False,caching=False,max_image_side=None,wrap_up_at_limits=False)
-    agent=Agent(model,capabilities=[scope,coder,Permissions("read-only",rules=[PermissionRule("deny",tools=["shell"]),*[PermissionRule("allow",tools=["write_file","edit_file"],args={"path":p}) for p in config["selected_paths"]]]),accounting])
+    delete_hashes=config.get("delete_hashes",{})
+    agent=Agent(model,capabilities=[scope,coder,Permissions("read-only",rules=[PermissionRule("deny",tools=["shell"]),*[PermissionRule("allow",tools=["write_file","edit_file"],args={"path":p}) for p in config["selected_paths"]],*[PermissionRule("allow",tools=["delete_selected_file"],args={"path":"/repo/"+p,"expected_sha256":digest}) for p,digest in delete_hashes.items()]]),accounting])
+    if delete_hashes:
+        @agent.tool_plain(annotations=ToolAnnotations(read_only=False,destructive=True))
+        def delete_selected_file(path:str,expected_sha256:str)->str:
+            """Remove an explicitly admitted original file in the candidate only; cite its exact patch-packet SHA256."""
+            rpc("fs",op="remove",path=path,expected_sha256=expected_sha256)
+            return "Removed candidate file only; no source change or acceptance."
     agent.run_sync(config["task"],usage_limits=UsageLimits(request_limit=config["request_limit"]))
     rpc("complete",model_calls=accounting.calls,tool_calls=accounting.tools,events=accounting.ordinal)
 if __name__=="__main__":main()

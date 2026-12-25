@@ -11,6 +11,19 @@ function sha256(value) {
   return crypto.createHash("sha256").update(value).digest("hex");
 }
 
+// Exact caller directive; do not infer permission from a mention, negation,
+// model text or a path alias. Also fixes the legacy regexp's Japanese word
+// boundary mismatch without expanding deletion permission to arbitrary text.
+function hasExplicitDeletionIntent(task,rel) {
+  if(typeof rel!=="string"||!rel||rel.includes("\n")||rel.includes("\r"))return false;
+  return String(task??"").split(/\r?\n/).map(x=>x.trim()).some(line=>{
+    const english=/^(delete|remove) (.+)$/i.exec(line);
+    if(english?.[2]===rel)return true;
+    if(line===`削除 ${rel}`)return true;
+    return ["を削除"," を削除","を削除する"," を削除する","を削除してください"," を削除してください"].some(suffix=>line===rel+suffix);
+  });
+}
+
 function normalizeText(value) {
   return String(value ?? "").replace(/\r\n/g, "\n");
 }
@@ -195,7 +208,7 @@ function preparePatchCandidate({ repo, selectedPaths, task, requestHash, stage, 
       normalizedOperations.push({ type, path: rel, content: String(input.content ?? "") });
     }
     else {
-      if (!/\b(delete|remove|削除)\b/i.test(String(task ?? ""))) {
+      if (!/\b(delete|remove|削除)\b/i.test(String(task ?? "")) && !hasExplicitDeletionIntent(task,rel)) {
         throw new Error(`PATCH_DELETE_NOT_AUTHORIZED:${rel}`);
       }
       if (!snap.exists) throw new Error(`PATCH_DELETE_TARGET_MISSING:${rel}`);
@@ -511,6 +524,7 @@ function applyPatchCandidateTransactional(candidate, {
 }
 
 module.exports = {
+  hasExplicitDeletionIntent,
   preparePatchCandidate,
   assertAbsentPatchPath,
   assertCandidateIntegrity,

@@ -26,7 +26,7 @@ function relPath(p){
 function gitEnv(root){return {PATH:process.env.PATH||"/usr/bin:/bin",HOME:root,GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1",LC_ALL:"C"};}
 function git(root,args){return cp.execFileSync("git",["-C",root,"-c","core.hooksPath=/dev/null","-c","core.autocrlf=false",...args],{env:gitEnv(root),timeout:10000,maxBuffer:PATCH_LIMIT+1024,stdio:["ignore","pipe","pipe"]});}
 function checkedUtf8(b){if(!Buffer.isBuffer(b)||b.length>LIMIT||b.includes(0))fail("ACCESS_DENIED");try{new TextDecoder("utf-8",{fatal:true}).decode(b);}catch{fail("ACCESS_DENIED");}return b;}
-function createBroker({source,root,binding,task}){
+function createBroker({source,root,binding,task,deleteHashes={}}){
  const snapshot=path.join(root,"source"),candidate=path.join(root,"candidate");
  const copied=copySnapshot(source,snapshot);verifySnapshotCopy(snapshot,copied.manifest);
  const entries=new Map(copied.manifest.entries.filter(e=>!blockedReadPath(e.path)&&!e.path.startsWith(".lord-skills")).map(e=>[e.path,e]));
@@ -44,10 +44,11 @@ function createBroker({source,root,binding,task}){
  const skills=compileInvocation("patch_engineer",{task}).selected_skill_ids;
  const extras=new Map();
  for(const id of skills){const skill=getSkill(id);if(!skill.allowed_roles.includes("patch_engineer"))fail("PYDANTIC_SKILL_NOT_ADMITTED");extras.set(".lord-skills/"+id+"/SKILL.md",Buffer.from("---\nname: "+id+"\ndescription: "+JSON.stringify(skill.purpose)+"\n---\n"+compileSkillProcedure(id)+"\n"));}
- const overlay=new Map(),dirs=new Set(["",...copied.manifest.entries.filter(e=>e.type==="directory"&&entries.has(e.path)).map(e=>e.path)]);
+ const removed=new Set(),overlay=new Map(),dirs=new Set(["",...copied.manifest.entries.filter(e=>e.type==="directory"&&entries.has(e.path)).map(e=>e.path)]);
  function addParents(rel){let p=path.posix.dirname(rel);while(p!=="."){dirs.add(p);p=path.posix.dirname(p);}}
  for(const rel of extras.keys())addParents(rel);
  const meta=rel=>{
+   if(removed.has(rel))return null;
    if(dirs.has(rel))return {name:path.posix.basename(rel)||"repo",path:rel?"/repo/"+rel:"/repo",is_dir:true,size:null};
    const data=overlay.get(rel)??extras.get(rel),entry=entries.get(rel);
    if(data)return {name:path.posix.basename(rel),path:"/repo/"+rel,is_dir:false,size:data.length};
@@ -58,7 +59,7 @@ function createBroker({source,root,binding,task}){
    const keys=new Set([...entries.keys(),...dirs,...extras.keys(),...overlay.keys()]);
    return [...keys].filter(k=>k.startsWith(parent)&&k!==rel&&!k.slice(parent.length).includes("/")&&meta(k)).sort().map(meta);
  }
- function read(rel){const data=overlay.get(rel)??extras.get(rel);if(data)return checkedUtf8(data);
+ function read(rel){if(removed.has(rel))fail("NOT_FOUND");const data=overlay.get(rel)??extras.get(rel);if(data)return checkedUtf8(data);
    if(entries.get(rel)?.type!=="file")fail("NOT_FOUND");
    const original=checkedUtf8(fs.readFileSync(resolveSafeFile(snapshot,rel).full));if(sha(original)!==entries.get(rel).sha256)fail("PYDANTIC_SNAPSHOT_CHANGED");return original;
  }
@@ -73,14 +74,19 @@ function createBroker({source,root,binding,task}){
     case "write":{
       if(!selected.has(rel)||typeof msg.data!=="string"||msg.data.length>LIMIT*2||dirs.has(rel))fail("ACCESS_DENIED");
       const bytes=checkedUtf8(Buffer.from(msg.data,"base64"));if(bytes.toString("base64")!==msg.data)fail("ACCESS_DENIED");
-      const file=path.join(candidate,rel);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,bytes,{mode:0o600|(entries.get(rel)?.executable_mode??0)});overlay.set(rel,bytes);addParents(rel);return null;
+      const file=path.join(candidate,rel);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,bytes,{mode:0o600|(entries.get(rel)?.executable_mode??0)});overlay.set(rel,bytes);removed.delete(rel);addParents(rel);return null;
     }
-    // Candidate deletion not supplied by this Coder configuration; never a
-    // substitute shell or unscoped filesystem command.
+    case "remove":{
+      // Explicitly admitted original text file only. The model must cite the
+      // exact packet-bound original SHA; never delete a directory or source.
+      const expected=deleteHashes[rel];
+      if(!selected.has(rel)||!Object.hasOwn(deleteHashes,rel)||msg.expected_sha256!==expected||entries.get(rel)?.sha256!==expected||removed.has(rel)||sha(read(rel))!==expected)fail("ACCESS_DENIED");
+      fs.unlinkSync(path.join(candidate,rel));overlay.delete(rel);removed.add(rel);return null;
+    }
     default:fail("ACCESS_DENIED");
    }
  }
- function patch(){verifySnapshotCopy(snapshot,copied.manifest);git(candidate,["add","-f","--","."]);const b=git(candidate,["diff","--cached","--no-ext-diff","--no-textconv","--binary","HEAD"]);if(!b.length||b.length>PATCH_LIMIT)fail("PYDANTIC_CANDIDATE_DIFF_INVALID");return b;}
+ function patch(){verifySnapshotCopy(snapshot,copied.manifest);git(candidate,["add","-f","--","."]);const b=git(candidate,["diff","--cached","--no-ext-diff","--no-textconv","--no-renames","--binary","HEAD"]);if(!b.length||b.length>PATCH_LIMIT)fail("PYDANTIC_CANDIDATE_DIFF_INVALID");return b;}
  return {operate,patch,skills,snapshot_digest:copied.manifest.digest};
 }
 // Exact opaque candidate and receipt bytes, no transcript or reasoning capture.
@@ -146,15 +152,37 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
      return {final,events,requests,supportReceipts,observations};
    }finally{clearTimeout(timer);if(child&&child.exitCode===null&&child.signalCode===null)child.kill("SIGKILL");}
  }
- async function dispatch({binding,repo,task,accountDispatch,loadEnvelope,settleEnvelope}){
+ async function dispatch({binding,repo,task,packet,accountDispatch,loadEnvelope,settleEnvelope}){
    if(binding.owner_route_binding!==route_binding||contentHash(binding.public_asset)!==contentHash(PYDANTIC_ASSET)||binding.model!==gate.model_id||sha(task)!==binding.native_task_sha256||typeof accountDispatch!=="function")fail("PYDANTIC_OWNER_BINDING_MISMATCH");
    if(typeof settleEnvelope!=="function")fail("PYDANTIC_OWNER_DURABLE_STORE_REQUIRED");
    if(reconcile({binding,loadEnvelope}))fail("PYDANTIC_OWNER_ALREADY_SETTLED");
    const source=repoPolicy.assertRepo(repo);if(repositorySnapshotId(source)!==binding.repository_revision||git(source,["rev-parse","HEAD"]).toString().trim()!==binding.source_revision)fail("PYDANTIC_SOURCE_REVISION_MISMATCH");
    const root=fs.mkdtempSync(path.join(os.tmpdir(),"lord-coder-"));
    try{
-     const broker=createBroker({source,root,binding,task});
-     const {events,requests,supportReceipts}=await invokeSdk({root,config:{binding_digest:binding.binding_digest,task,selected_paths:[...binding.selected_paths],skills:broker.skills},broker,accountDispatch});
+     const deleteHashes=Object.create(null);
+     if(packet!==undefined){
+       const {assertPatchPacket,assertPatchRequirements}=require("./runtime-packets.js");
+       assertPatchPacket(packet);
+       if(packet.schema!=="debugai.patch-packet/v2"||packet.packet_digest!==binding.packet_digest||packet.payload.run_id!==binding.run_id||packet.payload.repository_revision!==binding.repository_revision||contentHash(packet.payload.paths)!==contentHash(binding.selected_paths))fail("PYDANTIC_OWNER_PACKET_MISMATCH");
+       const {binding_digest,...bindingBody}=binding;
+       if(contentHash(bindingBody)!==binding_digest)fail("PYDANTIC_OWNER_BINDING_MISMATCH");
+       // Existing PatchService requires original caller delete/remove intent;
+       // don't promote model-generated instructions into deletion authority.
+       const {hasExplicitDeletionIntent}=require("../../orchestrator/patch-core.js");
+       const deletionIntent=packet.payload.requirement_contract?.input?.verbatim_request;
+       if(typeof deletionIntent==="string"){
+         for(const rel of binding.selected_paths){
+           // A mention of deletion (e.g. "do not delete") is not authority.
+           if(!hasExplicitDeletionIntent(deletionIntent,rel))continue;
+           const sha256=packet.payload.precondition_hashes[rel];
+           if(typeof sha256!=="string"||! /^[a-f0-9]{64}$/.test(sha256))continue;
+           try{assertPatchRequirements(packet,{operations:[{type:"delete",path:rel}]});}catch{continue;}
+           deleteHashes[rel]=sha256;
+         }
+       }
+     }
+     const broker=createBroker({source,root,binding,task,deleteHashes});
+     const {events,requests,supportReceipts}=await invokeSdk({root,config:{binding_digest:binding.binding_digest,task,selected_paths:[...binding.selected_paths],delete_hashes:deleteHashes,skills:broker.skills},broker,accountDispatch});
      if(repositorySnapshotId(source)!==binding.repository_revision)fail("PYDANTIC_SOURCE_REVISION_MISMATCH");
      const patch_bytes=broker.patch(),receipt_bytes=Buffer.from(JSON.stringify({schema:"ai-core.pydantic-coder-candidate-receipt/v1",public_asset:PYDANTIC_ASSET,task,model:binding.model,source_revision:binding.source_revision,status:"Idle",steps:events,model_calls:requests,execution_identity:{model:binding.model,source_revision:binding.source_revision},candidate:{revision:binding.source_revision,bytes:patch_bytes.length,patch_sha256:sha(patch_bytes)},snapshot_digest:broker.snapshot_digest,...(support?{support_receipts:supportReceipts}:{}),authority:"CANDIDATE_ONLY_NOT_ACCEPTANCE"}));
      const envelope={binding_digest:binding.binding_digest,receipt_sha256:sha(receipt_bytes),patch_sha256:sha(patch_bytes),receipt_bytes,patch_bytes};

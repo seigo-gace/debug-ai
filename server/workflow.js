@@ -1599,7 +1599,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           let envelope;
           // Only the first admitted effect dispatches. A restart or a lost
           // reply can only use the owner's read-only receipt reconciliation.
-          try{envelope=priorNativeIntent?await nativeMiMoCandidatePort.reconcile({binding,loadEnvelope}):await nativeMiMoCandidatePort.dispatch({binding,repo:targetRepo,task:nativeTask,accountDispatch,loadEnvelope,settleEnvelope});}
+          try{envelope=priorNativeIntent?await nativeMiMoCandidatePort.reconcile({binding,loadEnvelope}):await nativeMiMoCandidatePort.dispatch({binding,repo:targetRepo,task:nativeTask,packet,accountDispatch,loadEnvelope,settleEnvelope});}
           catch(error){
             if(/^RUN_BUDGET_|^PERSONAL_CONTROL_POLICY_|^EPOCH_FENCED/.test(error?.code||""))throw error;
             // Repair admission has already been persisted. A lost reply in
