@@ -74,3 +74,19 @@ if(process.env.DEEPSEEK_CONFIRMED_REVIEW_GATE_FIXTURE==="1")test("actual AI Core
   assert.equal(budget.filter(e=>e.kind==="MODEL_REQUEST").length,2);assert.equal(budget.filter(e=>e.kind==="MODEL_USAGE").length,2);
  }finally{await transport.close();}
 });
+
+
+test("graph causal review requires the current confirmed hypothesis, its exact support and related failure in one positive comparison",()=>{
+ const {graphDiagnosisReviewSupported}=require("../control/work-graph-execution.js"),{evaluateAcceptanceReview}=require("../control/completion-gate.js");
+ const h1=active("H1","Transport discarded input.",["failure1"]),h2=active("H2","Conversion validity was not checked.",["failure2","source2"]);
+ const diagnosis=result([h1,h2],{statement:h2.statement,evidence_refs:["source2"]}),observation={result:diagnosis,diagnosis_performed:true,failure_evidence_ids:["failure1","failure2","unrelated"]};
+ const claim=(refs,statement="Causal comparison of actual source and reproduction.")=>({type:"INFERENCE",statement,evidence_refs:refs});
+ const check=claims=>graphDiagnosisReviewSupported({observation,review:{verdict:"PASS",decision:"DONE",claims},artifactRef:"artifact"});
+ const split=[claim(["failure1"],"Alternate failure."),claim(["req","artifact"],"ACCEPTANCE A: Lists both hypotheses.")];
+ assert.equal(evaluateAcceptanceReview({requirements:[{acceptance_id:"A"}],review:{verdict:"PASS",decision:"DONE",claims:split},anchorIds:["req","artifact"],availableEvidenceIds:["req","artifact","failure1"]}).complete,true);
+ for(const claims of [split,[claim(["artifact","failure1","source2"])],[claim(["artifact","failure2"])],[claim(["old-artifact","failure2","source2"])],[claim(["artifact","source2","unrelated"])],[claim(["artifact","source2"]),claim(["failure2"])],[claim(["artifact","source2","failure2"]),{type:"UNKNOWN",statement:"Unresolved"}]])assert.equal(check(claims),false);
+ assert.equal(check([claim(["artifact","source2","failure2"])]),true);
+ const unsure={...observation,result:result([h1,h2])};
+ assert.equal(graphDiagnosisReviewSupported({observation:unsure,review:{verdict:"PASS",decision:"DONE",claims:[claim(["failure2"])]},artifactRef:"artifact"}),true);
+ assert.equal(graphDiagnosisReviewSupported({observation:unsure,review:{verdict:"PASS",decision:"DONE",claims:[claim(["unrelated"])]},artifactRef:"artifact"}),false);
+});

@@ -6,9 +6,8 @@ const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),cryp
 const {copySnapshot,verifySnapshotCopy}=require("./sandbox-runtime.js");
 const {blockedReadPath,resolveSafeFile}=require("./read-only-tool-runtime.js");
 const {repositorySnapshotId}=require("./repository-snapshot.js");
-const {compileInvocation,taskEligibleSkills}=require("./invocation-compiler.js");
+const {compileInvocation,taskEligibleSkills,compileCandidateSkillProcedure,trustedInvocationPhase}=require("./invocation-compiler.js");
 const {getSkill}=require("./skill-registry.js");
-const {compileSkillProcedure}=require("./skill-procedures.js");
 const {contentHash}=require("../../orchestrator/durable-contracts.js");
 const {PYDANTIC_ASSET}=require("./native-mimo-candidate.js");
 const {PERSONAL_MODEL_IDS}=require("../roles.js");
@@ -26,7 +25,19 @@ function relPath(p){
 function gitEnv(root){return {PATH:process.env.PATH||"/usr/bin:/bin",HOME:root,GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1",LC_ALL:"C"};}
 function git(root,args){return cp.execFileSync("git",["-C",root,"-c","core.hooksPath=/dev/null","-c","core.autocrlf=false",...args],{env:gitEnv(root),timeout:10000,maxBuffer:PATCH_LIMIT+1024,stdio:["ignore","pipe","pipe"]});}
 function checkedUtf8(b){if(!Buffer.isBuffer(b)||b.length>LIMIT||b.includes(0))fail("ACCESS_DENIED");try{new TextDecoder("utf-8",{fatal:true}).decode(b);}catch{fail("ACCESS_DENIED");}return b;}
-function createBroker({source,root,binding,task,deleteHashes={}}){
+// The packet and binding are verified by dispatch before using this helper.
+ // Only the owning workflow's first system line is eligible on a repair;
+ // nested caller requirements, source, or evidence cannot set procedures.
+function nativeCandidateSkillPhase({binding,packet,task}){
+ if(!packet)return null;
+ if(binding.work_id.startsWith("repair:")){
+  const phase=trustedInvocationPhase("patch_engineer",task);
+  if(!["CANDIDATE_PHASE=ISOLATED_REFIX","CANDIDATE_PHASE=ISOLATED_REVIEW_REFIX"].includes(phase))fail("PYDANTIC_OWNER_REPAIR_PHASE_MISMATCH");
+  return phase;
+ }
+ return packet.payload.basis_kind==="DEVELOPMENT_PLAN"?"CANDIDATE_PHASE=DEVELOPMENT_PLAN":null;
+}
+function createBroker({source,root,binding,task,phase=null,deleteHashes={}}){
  const snapshot=path.join(root,"source"),candidate=path.join(root,"candidate");
  const copied=copySnapshot(source,snapshot);verifySnapshotCopy(snapshot,copied.manifest);
  const entries=new Map(copied.manifest.entries.filter(e=>!blockedReadPath(e.path)&&!e.path.startsWith(".lord-skills")).map(e=>[e.path,e]));
@@ -48,7 +59,7 @@ function createBroker({source,root,binding,task,deleteHashes={}}){
  const skills=taskEligibleSkills("patch_engineer",task).map(s=>s.id);
  if(recommendedSkills.some(id=>!skills.includes(id)))fail("PYDANTIC_SKILL_NOT_ADMITTED");
  const extras=new Map();
- for(const id of skills){const skill=getSkill(id);if(!skill.allowed_roles.includes("patch_engineer"))fail("PYDANTIC_SKILL_NOT_ADMITTED");extras.set(".lord-skills/"+id+"/SKILL.md",Buffer.from("---\nname: "+id+"\ndescription: "+JSON.stringify(skill.purpose)+"\n---\n"+compileSkillProcedure(id)+"\n"));}
+ for(const id of skills){const skill=getSkill(id);if(!skill.allowed_roles.includes("patch_engineer"))fail("PYDANTIC_SKILL_NOT_ADMITTED");extras.set(".lord-skills/"+id+"/SKILL.md",Buffer.from("---\nname: "+id+"\ndescription: "+JSON.stringify(skill.purpose)+"\n---\n"+compileCandidateSkillProcedure(id,phase)+"\n"));}
  const removed=new Set(),overlay=new Map(),dirs=new Set(["",...copied.manifest.entries.filter(e=>e.type==="directory"&&entries.has(e.path)).map(e=>e.path)]);
  function addParents(rel){let p=path.posix.dirname(rel);while(p!=="."){dirs.add(p);p=path.posix.dirname(p);}}
  for(const rel of extras.keys())addParents(rel);
@@ -206,7 +217,7 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
          }
        }
      }
-     const broker=createBroker({source,root,binding,task,deleteHashes});
+     const broker=createBroker({source,root,binding,task,phase:nativeCandidateSkillPhase({binding,packet,task}),deleteHashes});
      const {events,requests,supportReceipts,skillObservations}=await invokeSdk({root,config:{binding_digest:binding.binding_digest,task,selected_paths:[...binding.selected_paths],delete_hashes:deleteHashes,skills:broker.skills,recommended_skills:broker.recommendedSkills},broker,accountDispatch});
      if(repositorySnapshotId(source)!==binding.repository_revision)fail("PYDANTIC_SOURCE_REVISION_MISMATCH");
      const patch_bytes=broker.patch(),receipt_bytes=Buffer.from(JSON.stringify({schema:"ai-core.pydantic-coder-candidate-receipt/v1",public_asset:PYDANTIC_ASSET,task,model:binding.model,source_revision:binding.source_revision,status:"Idle",steps:events,model_calls:requests,execution_identity:{model:binding.model,source_revision:binding.source_revision},candidate:{revision:binding.source_revision,bytes:patch_bytes.length,patch_sha256:sha(patch_bytes)},snapshot_digest:broker.snapshot_digest,skill_observation:{schema:"debugai.pydantic-skill-observation/v1",catalog:broker.skills,recommended:broker.recommendedSkills,active_on_model_request:skillObservations,authority:"PROCEDURE_ACTIVATION_ONLY"},...(support?{support_receipts:supportReceipts}:{}),authority:"CANDIDATE_ONLY_NOT_ACCEPTANCE"}));
@@ -243,4 +254,4 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
  }
  return Object.freeze({route_binding,public_asset:PYDANTIC_ASSET,dispatch,reconcile,dispatchScout,reconcileScout});
 }
-module.exports={createPydanticCandidatePort,makeOwnerEnvelopePayload,readOwnerEnvelopePayload,scoutSkillCatalog,validateScoutSkillObservation};
+module.exports={nativeCandidateSkillPhase,createPydanticCandidatePort,makeOwnerEnvelopePayload,readOwnerEnvelopePayload,scoutSkillCatalog,validateScoutSkillObservation};

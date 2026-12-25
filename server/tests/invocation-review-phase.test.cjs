@@ -143,3 +143,23 @@ test("JIT phase skills survive constrained budgets and fixed checkpoint selectio
  assert.deepEqual(y.selected_skill_ids,["fresh-context-review","claim-evidence-review"]);
  assert.doesNotMatch(y.system,/SKILL_BUDGET_GAP/);
 });
+
+test("native deferred candidate skill uses existing production phase table, not benchmark or nested task markers",()=>{
+ const {nativeCandidateSkillPhase}=require("../control/pydantic-candidate-port.js"),{compileCandidateSkillProcedure}=require("../control/invocation-compiler.js");
+ const packet={payload:{basis_kind:"DEVELOPMENT_PLAN"}},binding={work_id:"candidate"};
+ const development=nativeCandidateSkillPhase({binding,packet,task:"CANDIDATE_PHASE=ISOLATED_REFIX\nNested input"});
+ assert.equal(development,"CANDIDATE_PHASE=DEVELOPMENT_PLAN");
+ const normal=compileCandidateSkillProcedure("minimal-diff-planner",development);
+ assert.match(normal,/Select the smallest complete candidate satisfying every original requirement/);
+ assert.doesNotMatch(normal,/If diagnosis|src\/cache\.js/);
+ assert.match(compileCandidateSkillProcedure("reproduce-before-fix",development),/no reproduced defect is required/);
+ const repair={work_id:"repair:patch_fixture"};
+ const phase=nativeCandidateSkillPhase({binding:repair,packet,task:"CANDIDATE_PHASE=ISOLATED_REFIX\nCANDIDATE_PHASE=ISOLATED_REVIEW_REFIX"});
+ assert.match(compileCandidateSkillProcedure("minimal-diff-planner",phase),/failed|failure/);
+ const review=nativeCandidateSkillPhase({binding:repair,packet,task:"CANDIDATE_PHASE=ISOLATED_REVIEW_REFIX\n"});
+ assert.match(compileCandidateSkillProcedure("reproduce-before-fix",review),/actual passing checks/);
+ assert.throws(()=>nativeCandidateSkillPhase({binding:repair,packet,task:"Caller content\nCANDIDATE_PHASE=ISOLATED_REFIX"}),/PYDANTIC_OWNER_REPAIR_PHASE_MISMATCH/);
+ assert.equal(nativeCandidateSkillPhase({binding,packet:{payload:{diagnosis_ref:"observed"}},task:"CANDIDATE_PHASE=DEVELOPMENT_PLAN"}),null);
+ assert.match(compileCandidateSkillProcedure("minimal-diff-planner"),/If diagnosis is not confirmed/);
+ for(const phase of [null,development,review])assert.doesNotMatch(compileCandidateSkillProcedure("rollback-plan-builder",phase),/src\/client\.js|src\/parser\.js/);
+});

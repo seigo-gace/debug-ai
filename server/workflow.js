@@ -16,7 +16,7 @@ const {normalizeExecutionProfile,executionModelForRole,personalRoleModelForPlan,
 const {createCommandModule,localTaskPacket}=require("./command-module/index.js");
 const {declaredCandidatePaths,planningCapability,supportsPlanningGraph,consultationResearchGraph,validateWorkGraph,developmentPlanningReviewTarget,developmentPlanningReady,assignedAcceptanceRequirements,validateDevelopmentGraphRevision,developmentDiagnosisReviewTarget}=require("./command-module/work-graph.js");
 const {carryInvocationPhase,graphSkillTask,graphFieldPolicy}=require("./control/invocation-compiler.js");
-const {executeWorkGraph,prepareGraphCandidate,graphJobStatus,graphDispatchPolicy,activeHypothesisMaterial,graphDiagnosisQualified,pickDiagnosisStatement,reviewHypothesisTarget,reviewableHypothesisStatement,analysisReviewBlockReason}=require("./control/work-graph-execution.js");
+const {executeWorkGraph,prepareGraphCandidate,graphJobStatus,graphDispatchPolicy,activeHypothesisMaterial,graphDiagnosisQualified,graphDiagnosisReviewSupported,pickDiagnosisStatement,reviewHypothesisTarget,reviewableHypothesisStatement,analysisReviewBlockReason}=require("./control/work-graph-execution.js");
 const {parseAndValidateRoleOutput,createRoleProgressEvaluator,assessReviewerEvidenceCoverage,reviewerReceiptReport}=require("./control/role-output-validator.js");
 const {getRoleRuntimeBudget}=require("./control/role-runtime-budgets.js");
 const {registerEvidenceList,evidenceIds,registrySummary}=require("./control/evidence-registry.js");
@@ -1980,7 +1980,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       if(diagnosisTarget){
         const target=ancestors.get(diagnosisTarget);
         if(!graphDiagnosisQualified(target))throw Error("GRAPH_DIAGNOSIS_NOT_REVIEWABLE");
-        const failureIds=new Set(target.failure_evidence_ids),requirement=all.find(r=>r.evidence_id===target.diagnosis_request_ref);
+        const requirement=all.find(r=>r.evidence_id===target.diagnosis_request_ref);
         if(!requirement||!all.some(r=>r.evidence_id===target.diagnosis_ref))throw Error("GRAPH_DIAGNOSIS_EVIDENCE_MISMATCH");
         const actualTools=new Map(tools.map(r=>[r.evidence_id,r]));
         const makeArtifact=value=>registerEvidenceList("LOCAL_RUNTIME",[{kind:"graph_diagnosis_model_output",value:{diagnosis:value,authority:"MODEL_ASSESSMENT_NOT_RUNTIME_OBSERVATION"}}])[0];
@@ -1990,7 +1990,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           const artifact=makeArtifact(value),admittedRecords=[...new Map([...all,...canonicalToolEvidence([...actualTools.values()]),artifact].map(r=>[r.evidence_id,r])).values()];
           const ids=mergeEvidenceIds(refs,[artifact.evidence_id],[...actualTools.keys()]);
           const evaluated=await reviewWithLocalFallback("hypothesis",{},async()=>{
-            const call=await callReadOnlyRole("local_reviewer",{system:"REVIEW_PHASE=HYPOTHESIS\nIndependently assess the exact diagnosis against the original requirements, actual reproduction, source and falsification evidence. PASS requires a supported cause and DONE. Never apply."+(assignedRequirements!==null?" For each assigned requirement return an ACCEPTANCE <exact acceptance_id>: claim with a concrete comparison citing both the original requirement and diagnosis artifact.":"")+graphFieldPolicy(task.role,fieldInputs),user:JSON.stringify({diagnosis:value,requirement_input:requirement,diagnosis_artifact:artifact,assigned_acceptance_requirements:assignedRequirements,evidence:evidencePromptView(admittedRecords),...fieldInputs})},runtime,{baseEvidenceIds:ids,registeredEvidence:admittedRecords,diagnosticRecords:all,runId,repositoryPath:targetRepo,guardStepDispatch:personalGraph&&!pin,recoverCompletedOnly:mode==="stored-role",recoverPendingRole:mode==="pending-role"});
+            const call=await callReadOnlyRole("local_reviewer",{system:"REVIEW_PHASE=HYPOTHESIS\nIndependently assess the exact diagnosis against the original requirements, actual reproduction, source and falsification evidence. PASS requires a supported cause and DONE. If a confirmed_root_cause is present, one positive FACT or INFERENCE comparison must cite the current diagnosis_artifact, every confirmed root support reference, and a directly related failed observation supporting the matching retained hypothesis. A separate failure narration or evidence for a different alternative is insufficient. Without a confirmed root, cite a failed observation supporting the retained proposition being assessed, not unrelated failures. Never apply."+(assignedRequirements!==null?" For each assigned requirement return an ACCEPTANCE <exact acceptance_id>: claim with a concrete comparison citing both the original requirement and diagnosis artifact.":"")+graphFieldPolicy(task.role,fieldInputs),user:JSON.stringify({diagnosis:value,requirement_input:requirement,diagnosis_artifact:artifact,assigned_acceptance_requirements:assignedRequirements,evidence:evidencePromptView(admittedRecords),...fieldInputs})},runtime,{baseEvidenceIds:ids,registeredEvidence:admittedRecords,diagnosticRecords:all,runId,repositoryPath:targetRepo,guardStepDispatch:personalGraph&&!pin,recoverCompletedOnly:mode==="stored-role",recoverPendingRole:mode==="pending-role"});
             for(const r of toolEvidenceRecords(call))actualTools.set(r.evidence_id,r);
             return roleOutput(call,"local_reviewer");
           },{localOnly:true});
@@ -1999,7 +1999,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         const qualified=(value,review)=>{
           const artifact=makeArtifact(value),ids=mergeEvidenceIds(refs,[artifact.evidence_id],[...actualTools.keys()]);
           const acceptance=evaluateAcceptanceReview({requirements:assignedRequirements,review,anchorIds:[requirement.evidence_id,artifact.evidence_id],availableEvidenceIds:ids});
-          const supported=graphDiagnosisQualified({...target,result:value})&&review?.verdict==="PASS"&&review.decision==="DONE"&&review.claims?.some(c=>["FACT","INFERENCE"].includes(c.type)&&c.evidence_refs?.some(id=>failureIds.has(id)))&&!review.claims?.some(c=>c.type==="UNKNOWN");
+          const supported=graphDiagnosisReviewSupported({observation:{...target,result:value},review,artifactRef:artifact.evidence_id});
           return {complete:Boolean(supported&&(!acceptance||acceptance.complete)),acceptance,artifact};
         };
         const recoveryMode=recovering==="stored-role"||recovering==="pending-role"?recovering:false;

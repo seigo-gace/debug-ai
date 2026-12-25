@@ -402,3 +402,22 @@ test("semantic dependency gating preserves observed failure and leaves unrelated
 });
 
 test("unknown graph result write reconciles original child receipt while independent work continues",async()=>{const graph=[task("child"),task("independent"),task("next",["child"])],calls=[],observed=new Map();const f=fixture(graph,async t=>{calls.push(t.task_id);const result={value:t.task_id};observed.set(t.task_id,result);return result;});const save=f.save;let interrupted=false;f.save=async(t,r)=>{if(t.task_id==="child"&&r.status==="RESULT"&&!interrupted){interrupted=true;throw Object.assign(Error("NETWORK_TIMEOUT"),{outcome_unknown:true});}return save(t,r);};f.reconcile=async t=>observed.get(t.task_id)||null;const out=await executeWorkGraph(f);assert.ok(out.every(r=>r.status==="RESULT"));assert.deepEqual(calls.sort(),["child","independent","next"]);assert.equal(interrupted,true);});
+
+test("saved diagnosis review RESULT cannot unblock new work on unrelated confirmed evidence or forged artifact, but valid saved review resumes without replay",async()=>{
+ const {graphDispatchPolicy}=require("../control/work-graph-execution.js"),{makeEvidenceRecord}=require("../control/evidence-registry.js");
+ const node=(task_id,kind,role,depends_on=[])=>({task_id,kind,role,depends_on,paths:[],deliverable:kind,verification:"proof"});
+ const graph=[node("diagnosis","diagnosis","diagnoser"),node("review","review","local_reviewer",["diagnosis"]),node("candidate","candidate","patch_engineer",["review"])];
+ const plan={graph_execution:"DEVELOPMENT_V1",candidate:{model_selection:{work_graph:graph}}};
+ const failure1="EVI_failure1",failure2="EVI_failure2",hypotheses=[{id:"H1",status:"HYPOTHESIS",statement:"Alternate failure",evidence_refs:[failure1],counter_evidence_refs:[],falsification_condition:"Alternate passes"},{id:"H2",status:"HYPOTHESIS",statement:"Selected causal failure",evidence_refs:[failure2],counter_evidence_refs:[],falsification_condition:"Selected control passes"}];
+ for(const mode of ["wrong-hypothesis","wrong-artifact","malformed","missing-bound-diagnosis","correct","unconfirmed"]){
+  const diagnosis={diagnosis_status:"HYPOTHESES_RETAINED",hypotheses,confirmed_root_cause:mode==="unconfirmed"?null:{statement:hypotheses[1].statement,evidence_refs:[failure2]},unsupported_claims:[]};
+  const artifact=makeEvidenceRecord("LOCAL_RUNTIME",{kind:"graph_diagnosis_model_output",value:{diagnosis,authority:"MODEL_ASSESSMENT_NOT_RUNTIME_OBSERVATION"}}),ref=mode==="malformed"?"EVI_forged":artifact.evidence_id;
+  const source={result:diagnosis,diagnosis_performed:true,diagnosis_ref:"EVI_diagnosis",failure_evidence_ids:[failure1,failure2]};
+  const refs=mode==="wrong-hypothesis"?[failure1,ref]:mode==="wrong-artifact"?[failure2,"EVI_prior"]:mode==="unconfirmed"?[failure1]:[failure2,ref];
+  const reviewed={result:{verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"Causal comparison",evidence_refs:refs}]},diagnosis_ref:source.diagnosis_ref,reviewed_diagnosis:mode==="missing-bound-diagnosis"?null:diagnosis,reviewed_diagnosis_ref:ref,diagnosis_review_complete:true,evidence_refs:[failure1,failure2,ref,"EVI_prior"]};
+  const records=new Map(),calls=[],f=fixture(graph,async t=>{calls.push(t.task_id);return {candidate:"isolated"};},records);
+  const first={status:"RESULT",binding:f.bindingFor(graph[0],[]),observation:source};records.set("diagnosis",first);records.set("review",{status:"RESULT",binding:f.bindingFor(graph[1],[first]),observation:reviewed});
+  const previous=JSON.stringify([...records]),out=await executeWorkGraph({...f,canDispatch:graphDispatchPolicy(plan,"diagnose and prepare candidate").canDispatch});
+  const allowed=["correct","unconfirmed"].includes(mode);assert.deepEqual(calls,allowed?["candidate"]:[],mode);assert.equal(out.find(r=>r.task_id==="candidate").status,allowed?"RESULT":"DEPENDENCY_PENDING",mode);assert.equal(JSON.stringify([...records].slice(0,2)),previous,"old RESULT must not change or replay");
+ }
+});
