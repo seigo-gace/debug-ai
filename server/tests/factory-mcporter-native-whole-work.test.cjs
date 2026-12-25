@@ -12,7 +12,8 @@ const {createSandboxVerificationLane}=require("../control/sandbox-verification")
 const {createPydanticCandidatePort}=require("../control/pydantic-candidate-port"),{createAiCoreAdapter}=require("../adapters/ai-core"),{PERSONAL_MODEL_IDS,PERSONAL_MODEL_PORTS}=require("../roles");
 const parseEnvelope=stdout=>{const stack=[JSON.parse(stdout)];while(stack.length){const item=stack.pop();if(!item)continue;if(typeof item==="object"){if(["debugai.mcp-result/v1","debugai.mcp-error/v1"].includes(item.schema))return item;stack.push(...Object.values(item));}else if(typeof item==="string"){try{stack.push(JSON.parse(item));}catch{}}}throw Error("MCP_LORD_ENVELOPE_MISSING");};
 test("whole direct original MCPorter -> MCP/CLI/HTTP -> native Coder -> actual cross-domain red/green -> independent review and durable candidate-only delivery",{timeout:180000,skip:process.env.MCPORTER_NATIVE_WHOLE_FIXTURE!=="1"?"optional exact MCPorter/native Core fixture not enabled":false},async t=>{
- const mixed=process.env.MCPORTER_WHOLE_MIXED==="1",batsMode=mixed||process.env.MCPORTER_WHOLE_BATS==="1",ts7=process.env.MCPORTER_WHOLE_TS7==="1",ui=process.env.MCPORTER_WHOLE_UI==="1",phase=process.env.MCPORTER_WHOLE_RESTART_PHASE||null;
+ const pythonPackage=process.env.MCPORTER_WHOLE_PYTHON_PACKAGE==="1",mixed=process.env.MCPORTER_WHOLE_MIXED==="1",batsMode=mixed||process.env.MCPORTER_WHOLE_BATS==="1",ts7=process.env.MCPORTER_WHOLE_TS7==="1",ui=process.env.MCPORTER_WHOLE_UI==="1",phase=process.env.MCPORTER_WHOLE_RESTART_PHASE||null;
+ assert.ok(!pythonPackage||mixed,"package fixture requires mixed whole-work lane");
  assert.ok([batsMode,ts7,ui].filter(Boolean).length<=1&&!(mixed&&process.env.MCPORTER_WHOLE_BATS==="1"),"whole-work fixture modes are exclusive");
  if(process.env.MCPORTER_WHOLE_RESTART==="1"&&!phase){
   const shared=fs.mkdtempSync(path.join(os.tmpdir(),"lord-mcporter-native-restart-"));
@@ -25,7 +26,7 @@ test("whole direct original MCPorter -> MCP/CLI/HTTP -> native Coder -> actual c
   return;
  }
  const root=phase?process.env.MCPORTER_WHOLE_RESTART_ROOT:fs.mkdtempSync(path.join(os.tmpdir(),"lord-mcporter-native-whole-")),repo=path.join(root,"repo"),rt=path.join(root,"runtime"),jobRoot=path.join(root,"jobs"),home=path.join(root,"home");
- if(phase!=="recover"){for(const dir of mixed?["src","tests","test"]:["src","tests/api","tests/db","tests/bot",...(ui?["tests/ui"]:[]),...(batsMode?["test"]:[])])fs.mkdirSync(path.join(repo,dir),{recursive:true});fs.mkdirSync(rt,{mode:0o700});fs.mkdirSync(home,{mode:0o700});}
+ if(phase!=="recover"){for(const dir of mixed?["src","tests","test",...(pythonPackage?["tests/api","tests/db"]:[])]:["src","tests/api","tests/db","tests/bot",...(ui?["tests/ui"]:[]),...(batsMode?["test"]:[])])fs.mkdirSync(path.join(repo,dir),{recursive:true});fs.mkdirSync(rt,{mode:0o700});fs.mkdirSync(home,{mode:0o700});}
  const shellSource=(output,exit)=>'#!/usr/bin/env bash\nif [ "$1" = "--check" ]; then printf "%s\\n" "'+output+'"; else exit '+exit+'; fi\n';
  const originals=batsMode?{
   "src/cli.sh":shellSource("wrong",0),
@@ -48,6 +49,14 @@ test("whole direct original MCPorter -> MCP/CLI/HTTP -> native Coder -> actual c
   originals["tests/test_value.py"]="import unittest\nfrom value import value\nclass T(unittest.TestCase):\n def test_value(self): self.assertEqual(value(),2)\n";
   originals["tests/test_api.py"]="import unittest\nfrom urllib.parse import parse_qs\nfrom value import value\nclass T(unittest.TestCase):\n def test_query(self): self.assertEqual(parse_qs('answer='+str(value()))['answer'],['2'])\n";
   originals["tests/test_db.py"]="import sqlite3, unittest\nclass T(unittest.TestCase):\n def test_rollback(self):\n  with sqlite3.connect(':memory:') as con:\n   con.execute('create table t(n integer)')\n   con.execute('insert into t values(1)')\n   con.rollback()\n   self.assertEqual(con.execute('select count(*) from t').fetchone()[0],0)\n";
+  if(pythonPackage){
+   originals["tests/__init__.py"]="";
+   originals["tests/api/__init__.py"]="";
+   originals["tests/db/__init__.py"]="";
+   originals["tests/api/test_contract.py"]=originals["tests/test_api.py"];
+   originals["tests/db/test_contract.py"]=originals["tests/test_db.py"];
+   delete originals["tests/test_api.py"];delete originals["tests/test_db.py"];
+  }
  }
  if(ui){
   const pkg=JSON.parse(originals["package.json"]);pkg.scripts["test:ui"]="node --test tests/ui/form.test.cjs";originals["package.json"]=JSON.stringify(pkg);
@@ -71,9 +80,9 @@ test("whole direct original MCPorter -> MCP/CLI/HTTP -> native Coder -> actual c
     assert.equal(r.status,"FAIL");assert.equal(r.planned,1);assert.equal(r.executed,1);assert.equal(r.failed,1);console.log("BATS_ORIGINAL_RED",JSON.stringify({path:rel,receipt:r,tap:original.stdout}));
   }
  }
- const pythonPaths=["tests/test_api.py","tests/test_db.py","tests/test_value.py"];
+ const pythonPaths=pythonPackage?["tests/api/test_contract.py","tests/db/test_contract.py","tests/test_value.py"]:["tests/test_api.py","tests/test_db.py","tests/test_value.py"];
  if(mixed&&phase!=="recover"){
-  const py=require("../../orchestrator/python-verification.js"),action=py.resolvePythonTest(repo,{});assert.deepEqual(action.required_paths,pythonPaths);
+  const py=require("../../orchestrator/python-verification.js"),action=py.resolvePythonTest(repo,{});assert.deepEqual(action.required_paths,pythonPaths);if(pythonPackage){const scope=py.discoverPythonChecks(repo);assert.equal(scope.package_scope,py.PACKAGE_SCOPE);assert.deepEqual([...scope.snapshot_required_paths].sort(),[...pythonPaths,"tests/__init__.py","tests/api/__init__.py","tests/db/__init__.py"].sort());assert.match(action.label,/one-level test package/);console.log("PYTHON_PACKAGE_ORIGINAL_SCOPE",JSON.stringify(scope));}
   const original=cp.spawnSync(action.command,action.args,{cwd:repo,encoding:"utf8",timeout:15000,shell:false,env:{PATH:process.env.PATH,HOME:home,LC_ALL:"C"}});assert.equal(original.status,1,original.stdout+original.stderr);
   const receipt=py.pythonTestReceipt(original.stdout,pythonPaths);assert.equal(receipt.status,"FAIL");assert.equal(receipt.failures,2);assert.equal(receipt.file_coverage.declared,3);assert.equal(receipt.file_coverage.fully_executed,3);console.log("PYTHON_ORIGINAL_RED",JSON.stringify(receipt));
  }

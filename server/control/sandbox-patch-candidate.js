@@ -51,7 +51,7 @@ function sameIsolatedChange(a,b){
 function qualifiedDomainFailure(c){
  const spec=require("../../orchestrator/node-domain-verification.js").DOMAIN_SPECS.find(d=>d.domain===c.domain&&d.check_type===c.check_type&&c.name==="sandbox:"+d.script);
  const r=c.node_domain_test_receipt,paths=c.required_paths,domain=require("../../orchestrator/node-domain-verification.js");
- if(!spec||c.configured!==true||c.domain_oracle_postflight!=="MATCH"||c.domain_original_oracle_integrity!=="MATCH"||c.process_exit_code!==c.exit_code||c.code!==c.exit_code||
+ if(!spec||c.configured!==true||(c.sqlite_migration_scope||c.sqlite_migration_receipt)&&(c.sqlite_migration_receipt?.status!=="COMPLETED"||c.sqlite_migration_postflight!=="MATCH"||c.sqlite_migration_receipt.command!==require("../../orchestrator/sqlite-migration-smoke.js").SMOKE_COMMAND||c.sqlite_migration_receipt.script_sha256!==require("../../orchestrator/sqlite-migration-smoke.js").SMOKE_SCRIPT_SHA256)||c.domain_oracle_postflight!=="MATCH"||c.domain_original_oracle_integrity!=="MATCH"||c.process_exit_code!==c.exit_code||c.code!==c.exit_code||
    c.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||!/^[a-f0-9]{64}$/.test(c.snapshot_manifest_digest||"")||!/^[a-f0-9]{64}$/.test(c.candidate_manifest_digest||"")||
    c.sandbox?.network!=="LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"||c.sandbox?.workspace_mount!=="ABSENT"||c.sandbox?.secret_mounts!=="ABSENT"||c.sandbox?.docker_socket!=="ABSENT"||
    !Array.isArray(paths)||!paths.length||paths.length>16||new Set(paths).size!==paths.length||paths.some(p=>!domain.domainTestPath(spec.domain,p))||

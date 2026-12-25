@@ -49,7 +49,8 @@ function discoverNodeDomainChecks(repo,pkg){
     if(files.some(file=>!regularUnlinked(root,file))){pending("DOMAIN_TEST_PATH_NOT_QUALIFIED");continue;}
     const nativeTs=files.some(isNativeTypeScript);
     if(nativeTs&&!nativeTsConfigurationAllowed(root,pkg,files)){pending("NATIVE_TYPESCRIPT_CONFIGURATION_NOT_QUALIFIED");continue;}
-    out.push({...spec,...(nativeTs?{native_typescript_runtime:"NODE24_STRIP_ONLY"}:{}),configured:true,execution:"NOT_EXECUTED",reason:null,required_paths:files,
+    const sqlite=spec.domain==="db"?require("./sqlite-migration-smoke.js").discoverSQLiteMigrations(root):null;
+    out.push({...spec,...(nativeTs?{native_typescript_runtime:"NODE24_STRIP_ONLY"}:{}),...(sqlite?.detected?{sqlite_migration_scope:sqlite,snapshot_required_paths:[...files,...sqlite.paths]}:{}),...(sqlite?.configured?{timeout_ms:spec.timeout_ms+require("./sqlite-migration-smoke.js").TIMEOUT_MS}:{}),configured:true,execution:"NOT_EXECUTED",reason:null,required_paths:files,
       command:`node --test --test-reporter=tap ${files.join(" ")}`});
   }
   return out;
@@ -58,7 +59,7 @@ function resolveDomainAction(repo,action,args,pkg){
   if(!specFor(action)||!args||typeof args!=="object"||Array.isArray(args)||Object.keys(args).length)throw Error("SANDBOX_DOMAIN_ACTION_ARGS_INVALID");
   const check=discoverNodeDomainChecks(repo,pkg).find(row=>row.action===action);
   if(!check?.configured)throw Error(`SANDBOX_DOMAIN_TEST_NOT_QUALIFIED:${check?.reason||"NOT_CONFIGURED"}`);
-  return {command:process.execPath,args:["--test","--test-reporter=tap",...check.required_paths],label:check.command};
+  return {command:process.execPath,args:["--test","--test-reporter=tap",...check.required_paths],label:check.command,...(check.sqlite_migration_scope?{sqlite_migration_scope:check.sqlite_migration_scope}:{})};
 }
 // Parse the Node built-in TAP report only (no npm/shell lifecycle). Truncated,
 // duplicate, empty, all-skip, todo and file-only process exits are not proof.
