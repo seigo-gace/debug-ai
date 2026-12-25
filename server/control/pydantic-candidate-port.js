@@ -6,7 +6,7 @@ const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),cryp
 const {copySnapshot,verifySnapshotCopy}=require("./sandbox-runtime.js");
 const {blockedReadPath,resolveSafeFile}=require("./read-only-tool-runtime.js");
 const {repositorySnapshotId}=require("./repository-snapshot.js");
-const {compileInvocation}=require("./invocation-compiler.js");
+const {compileInvocation,taskEligibleSkills}=require("./invocation-compiler.js");
 const {getSkill}=require("./skill-registry.js");
 const {compileSkillProcedure}=require("./skill-procedures.js");
 const {contentHash}=require("../../orchestrator/durable-contracts.js");
@@ -41,7 +41,12 @@ function createBroker({source,root,binding,task,deleteHashes={}}){
    fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,before,{mode:0o600|entry.executable_mode});
  }
  git(candidate,["add","-f","--","."]);git(candidate,["-c","user.name=Lord","-c","user.email=lord@localhost","commit","--allow-empty","-qm","admitted source"]);
- const skills=compileInvocation("patch_engineer",{task}).selected_skill_ids;
+ // Preserve the existing selection as a recommendation, not an artificial
+ // ceiling. The upstream Skills capability exposes descriptions only until
+ // the model requests a role- and task-eligible procedure via load_capability.
+ const recommendedSkills=compileInvocation("patch_engineer",{task}).selected_skill_ids;
+ const skills=taskEligibleSkills("patch_engineer",task).map(s=>s.id);
+ if(recommendedSkills.some(id=>!skills.includes(id)))fail("PYDANTIC_SKILL_NOT_ADMITTED");
  const extras=new Map();
  for(const id of skills){const skill=getSkill(id);if(!skill.allowed_roles.includes("patch_engineer"))fail("PYDANTIC_SKILL_NOT_ADMITTED");extras.set(".lord-skills/"+id+"/SKILL.md",Buffer.from("---\nname: "+id+"\ndescription: "+JSON.stringify(skill.purpose)+"\n---\n"+compileSkillProcedure(id)+"\n"));}
  const removed=new Set(),overlay=new Map(),dirs=new Set(["",...copied.manifest.entries.filter(e=>e.type==="directory"&&entries.has(e.path)).map(e=>e.path)]);
@@ -87,7 +92,7 @@ function createBroker({source,root,binding,task,deleteHashes={}}){
    }
  }
  function patch(){verifySnapshotCopy(snapshot,copied.manifest);git(candidate,["add","-f","--","."]);const b=git(candidate,["diff","--cached","--no-ext-diff","--no-textconv","--no-renames","--binary","HEAD"]);if(!b.length||b.length>PATCH_LIMIT)fail("PYDANTIC_CANDIDATE_DIFF_INVALID");return b;}
- return {operate,patch,skills,snapshot_digest:copied.manifest.digest};
+ return {operate,patch,skills,recommendedSkills,snapshot_digest:copied.manifest.digest};
 }
 // Exact opaque candidate and receipt bytes, no transcript or reasoning capture.
 function makeOwnerEnvelopePayload(envelope,binding){
@@ -123,7 +128,7 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
      timer=setTimeout(()=>child.kill("SIGKILL"),timeoutMs);
      child.stderr.resume(); // No raw model transcript or secrets into parent logs.
      child.stdin.write(JSON.stringify({...config,gate_url:url.origin+"/v1",api_key:apiKey,model:gate.model_id,max_tokens:gate.max_output_tokens,request_limit:requestLimit,inference_support:workerSupport})+"\n");
-     let final=null,events=0,requests=0,usage=0,tools=0;const supportReceipts=[],observations=[];
+     let final=null,events=0,requests=0,usage=0,tools=0;const supportReceipts=[],observations=[],skillObservations=[];
      for await(const line of readline.createInterface({input:child.stdout})){
        if(line.length>LIMIT*2||final)fail("PYDANTIC_OWNER_PROTOCOL_INVALID");
        const msg=JSON.parse(line);let value=null;
@@ -135,6 +140,11 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
          const response={headers:{get:key=>msg.headers[key.toLowerCase()]??null}},body={model:gate.model_id,max_tokens:gate.max_output_tokens,ai_core_inference:workerSupport,cache_prompt:true};
          const contract=require("../adapters/core-inference-support.js"),local=require("../adapters/chat-model-gate.js").readLocalTokenBudget(response,body.max_tokens);
          supportReceipts.push({support:contract.readSupportReceipt(response,"mimo9b",body,local),audit:contract.readAuditReceipt(response,body,"mimo9b")});
+       }else if(msg.kind==="skill_observation"){
+         // SDK-observed active capabilities only. The worker cannot enlarge
+         // the fixed catalog; knowledge of a procedure grants no tool scope.
+         if(!broker||!Array.isArray(msg.ids)||msg.ids.some(id=>!broker.skills.includes(id))||new Set(msg.ids).size!==msg.ids.length||skillObservations.length!==requests)fail("PYDANTIC_SKILL_OBSERVATION_INVALID");
+         skillObservations.push([...msg.ids].sort());
        }else if(msg.kind==="role_tool"){
          if(!executeScoutTool||typeof msg.tool!=="string"||!msg.arguments||typeof msg.arguments!=="object"||Array.isArray(msg.arguments))fail("PYDANTIC_SCOUT_TOOL_INVALID");
          const record=await executeScoutTool(msg.tool,msg.arguments);
@@ -143,13 +153,13 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
        }else if(msg.kind==="fs"){
          if(!broker)fail("PYDANTIC_SCOUT_FILESYSTEM_FORBIDDEN");try{value=broker.operate(msg);}catch(error){if(["ACCESS_DENIED","NOT_FOUND"].includes(error.code)){child.stdin.write(JSON.stringify({ok:false,code:error.code})+"\n");continue;}throw error;}
        }else if(msg.kind==="complete"){
-         if(msg.model_calls!==requests||msg.tool_calls!==tools||msg.events!==events||usage!==requests||requests<1||workerSupport&&supportReceipts.length!==requests)fail("PYDANTIC_OWNER_ACCOUNTING_MISMATCH");
+         if(msg.model_calls!==requests||msg.tool_calls!==tools||msg.events!==events||usage!==requests||requests<1||broker&&skillObservations.length!==requests||workerSupport&&supportReceipts.length!==requests)fail("PYDANTIC_OWNER_ACCOUNTING_MISMATCH");
          final=msg;
        }else fail("PYDANTIC_OWNER_PROTOCOL_INVALID");
        child.stdin.write(JSON.stringify({ok:true,value})+"\n");if(final)child.stdin.end();
      }
      if(await done!==0||!final)fail("PYDANTIC_OWNER_OUTCOME_UNKNOWN");
-     return {final,events,requests,supportReceipts,observations};
+     return {final,events,requests,supportReceipts,observations,skillObservations};
    }finally{clearTimeout(timer);if(child&&child.exitCode===null&&child.signalCode===null)child.kill("SIGKILL");}
  }
  async function dispatch({binding,repo,task,packet,accountDispatch,loadEnvelope,settleEnvelope}){
@@ -182,9 +192,9 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
        }
      }
      const broker=createBroker({source,root,binding,task,deleteHashes});
-     const {events,requests,supportReceipts}=await invokeSdk({root,config:{binding_digest:binding.binding_digest,task,selected_paths:[...binding.selected_paths],delete_hashes:deleteHashes,skills:broker.skills},broker,accountDispatch});
+     const {events,requests,supportReceipts,skillObservations}=await invokeSdk({root,config:{binding_digest:binding.binding_digest,task,selected_paths:[...binding.selected_paths],delete_hashes:deleteHashes,skills:broker.skills,recommended_skills:broker.recommendedSkills},broker,accountDispatch});
      if(repositorySnapshotId(source)!==binding.repository_revision)fail("PYDANTIC_SOURCE_REVISION_MISMATCH");
-     const patch_bytes=broker.patch(),receipt_bytes=Buffer.from(JSON.stringify({schema:"ai-core.pydantic-coder-candidate-receipt/v1",public_asset:PYDANTIC_ASSET,task,model:binding.model,source_revision:binding.source_revision,status:"Idle",steps:events,model_calls:requests,execution_identity:{model:binding.model,source_revision:binding.source_revision},candidate:{revision:binding.source_revision,bytes:patch_bytes.length,patch_sha256:sha(patch_bytes)},snapshot_digest:broker.snapshot_digest,...(support?{support_receipts:supportReceipts}:{}),authority:"CANDIDATE_ONLY_NOT_ACCEPTANCE"}));
+     const patch_bytes=broker.patch(),receipt_bytes=Buffer.from(JSON.stringify({schema:"ai-core.pydantic-coder-candidate-receipt/v1",public_asset:PYDANTIC_ASSET,task,model:binding.model,source_revision:binding.source_revision,status:"Idle",steps:events,model_calls:requests,execution_identity:{model:binding.model,source_revision:binding.source_revision},candidate:{revision:binding.source_revision,bytes:patch_bytes.length,patch_sha256:sha(patch_bytes)},snapshot_digest:broker.snapshot_digest,skill_observation:{schema:"debugai.pydantic-skill-observation/v1",catalog:broker.skills,recommended:broker.recommendedSkills,active_on_model_request:skillObservations,authority:"PROCEDURE_ACTIVATION_ONLY"},...(support?{support_receipts:supportReceipts}:{}),authority:"CANDIDATE_ONLY_NOT_ACCEPTANCE"}));
      const envelope={binding_digest:binding.binding_digest,receipt_sha256:sha(receipt_bytes),patch_sha256:sha(patch_bytes),receipt_bytes,patch_bytes};
      await settleEnvelope(envelope);
      const saved=reconcile({binding,loadEnvelope});

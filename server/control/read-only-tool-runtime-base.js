@@ -206,11 +206,14 @@ function localDependencyMap(repo,sourcePath){
   };
 }
 function testInventory(repo){
+  const shell=require("../../orchestrator/shell-bats-verification.js").discoverShellBatsChecks(repo);
+  const shellRows=shell.checks.map(c=>({name:c.script,configured:true,command:c.command,check_type:c.check_type,execution:"NOT_EXECUTED",reason:null,required_paths:c.required_paths}));
+  if(shell.detected&&!shell.checks.length)shellRows.push({name:"shell:test",configured:false,command:null,check_type:"UNIT",execution:"NOT_EXECUTED",reason:shell.reason,required_paths:[]});
   let item;try{item=readText(repo,"package.json",{maxChars:1024*1024});}catch(error){
     if(String(error?.message)!=="READ_FILE_NOT_FOUND:package.json")throw error;
     const python=require("../../orchestrator/python-verification.js").discoverPythonChecks(repo);
-    if(!python.detected&&!python.required_paths.length)throw error; // Preserve legacy no-manifest/no-python evidence shape.
-    return {package_json:null,package_manager:null,checks:python.check?[python.check]:[],python};
+    if(!python.detected&&!python.required_paths.length&&!shell.detected)throw error; // Preserve legacy no-manifest/no-python evidence shape.
+    return {package_json:null,package_manager:null,checks:[...(python.check?[python.check]:[]),...shellRows],python,...(shell.detected?{shell}:{})};
   }
   let pkg;
   try{pkg=JSON.parse(item.content);}catch{throw new Error("TEST_INVENTORY_PACKAGE_JSON_INVALID");}
@@ -226,7 +229,7 @@ function testInventory(repo){
   for(const row of domainChecks)checks.push({name:row.script,configured:row.configured,command:row.command??null,check_type:row.check_type,execution:"NOT_EXECUTED",reason:row.reason,required_paths:row.required_paths});
   const python=require("../../orchestrator/python-verification.js").discoverPythonChecks(repo);
   if(python.detected)checks.push({name:"python:test",configured:!!python.check,command:python.check?.command??null,check_type:"UNIT",execution:"NOT_EXECUTED",reason:python.check?null:python.status,required_paths:python.required_paths});
-  return{package_json:{path:item.path,sha256:item.sha256},package_manager:packageManager,checks,...(python.detected?{python}:{})};
+  return{package_json:{path:item.path,sha256:item.sha256},package_manager:packageManager,checks:[...checks,...shellRows],...(python.detected?{python}:{}),...(shell.detected?{shell}:{})};
 }
 // Treat stderr as untrusted observation data. Only paths in the actual
 // repository or the exact isolated job's repo are eligible for readback.

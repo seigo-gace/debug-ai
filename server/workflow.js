@@ -16,7 +16,7 @@ const {normalizeExecutionProfile,executionModelForRole,personalRoleModelForPlan,
 const {createCommandModule,localTaskPacket}=require("./command-module/index.js");
 const {declaredCandidatePaths,planningCapability,supportsPlanningGraph,consultationResearchGraph,validateWorkGraph,developmentPlanningReviewTarget,developmentPlanningReady,assignedAcceptanceRequirements,validateDevelopmentGraphRevision,developmentDiagnosisReviewTarget}=require("./command-module/work-graph.js");
 const {carryInvocationPhase,graphSkillTask,graphFieldPolicy}=require("./control/invocation-compiler.js");
-const {executeWorkGraph,prepareGraphCandidate,graphJobStatus,graphDispatchPolicy,activeHypothesisMaterial,graphDiagnosisQualified,pickDiagnosisStatement,reviewableHypothesisStatement,analysisReviewBlockReason}=require("./control/work-graph-execution.js");
+const {executeWorkGraph,prepareGraphCandidate,graphJobStatus,graphDispatchPolicy,activeHypothesisMaterial,graphDiagnosisQualified,pickDiagnosisStatement,reviewHypothesisTarget,reviewableHypothesisStatement,analysisReviewBlockReason}=require("./control/work-graph-execution.js");
 const {parseAndValidateRoleOutput,createRoleProgressEvaluator,assessReviewerEvidenceCoverage,reviewerReceiptReport}=require("./control/role-output-validator.js");
 const {getRoleRuntimeBudget}=require("./control/role-runtime-budgets.js");
 const {registerEvidenceList,evidenceIds,registrySummary}=require("./control/evidence-registry.js");
@@ -262,13 +262,13 @@ function publicHypothesisReviewEvidence({diagnosisJson,localRecords=[],knowledge
   const toolRecords=[...scoutToolEvidence,...researchToolEvidence,...diagnosisToolEvidence];
   const toolRefs=[...new Set(toolRecords.map(record=>{assertToolResultIntegrity({...record,schema:"debugai.tool-result/v1",status:"OK"});return record.evidence_id;}))];
   const available=new Set([...local,...knowledge,...official,...toolRefs]);
-  const active=Array.isArray(diagnosisJson?.hypotheses)?diagnosisJson.hypotheses.find(h=>h?.status==="HYPOTHESIS"):null;
+  const active=reviewHypothesisTarget(diagnosisJson);
   const registeredRefs=values=>Array.isArray(values)?[...new Set(values.filter(v=>typeof v==="string"&&available.has(v)))].slice(0,32):[];
   const checks=Array.isArray(deterministicVerification?.checks)?deterministicVerification.checks:[];
   const count=predicate=>checks.filter(predicate).length;
   return{
     registered_evidence:{local_refs:local,knowledge_refs:knowledge,official_refs:official,tool_refs:toolRefs,
-      hypothesis_support_refs:registeredRefs(active?.evidence_refs),
+      hypothesis_support_refs:registeredRefs(diagnosisJson?.confirmed_root_cause?.evidence_refs??active?.evidence_refs),
       hypothesis_counter_refs:registeredRefs(active?.counter_evidence_refs)},
     deterministic_reproduction:{status:String(deterministicVerification?.status||"NOT_CONFIGURED"),
       check_count:checks.length,executed_count:count(c=>c?.executed===true),

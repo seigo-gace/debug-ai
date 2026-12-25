@@ -1554,7 +1554,7 @@ for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false,planning
   assert.equal(Object.keys(refs).filter(k=>k.startsWith("graph_native_mimo_")).length,pydanticCandidate&&(redFirst||reviewFirst)?2:1);
   if(pydanticCandidate&&(process.env.PYDANTIC_PARENT_FIXTURE_RUNNER||productionPort))assert.ok(Object.keys(refs).filter(k=>k.startsWith("native_mimo_budget_")).length>3);else assert.equal(Object.keys(refs).filter(k=>k.startsWith("native_mimo_budget_")).length,pydanticCandidate&&(redFirst||reviewFirst)?6:3);
   const native=result.graph_results.find(r=>r.task_id==="candidate").result.native_mimo_receipt;
-  assert.equal(native.binding_digest,nativeBinding.binding_digest);if(pydanticCandidate)assert.deepEqual(native.public_asset,candidateAsset);assert.equal(native.authority,"CANDIDATE_ONLY_NOT_ACCEPTANCE");
+  assert.equal(native.binding_digest,nativeBinding.binding_digest);if(pydanticCandidate)assert.deepEqual(native.public_asset,candidateAsset);assert.equal(native.authority,"CANDIDATE_ONLY_NOT_ACCEPTANCE");if(productionPort&&process.env.NATIVE_SKILL_SELECTION_FIXTURE==="1"){assert.ok(native.skill_observation.activated.includes("rollback-plan-builder"));assert.ok(!native.skill_observation.activated.includes("version-specific-research"));assert.equal(native.skill_observation.semantic_verified,false);}
   assert.doesNotMatch(JSON.stringify(result),/fixture private raw native transcript/);
  }
  if(lostCandidateReceipt){assert.equal(lostCandidate,1);assert.equal(calls.filter(x=>x==="candidate").length,1);assert.equal(candidateChecks.length,1);}

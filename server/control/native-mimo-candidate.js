@@ -81,10 +81,17 @@ function verifiedNativeReceipt(envelope,binding,nativeTask){
     if(validated.some(r=>!r.support||!r.audit||r.support.model!==binding.model||r.support.gate_model!=="mimo9b"))fail("NATIVE_HARNESS_SUPPORT_RECEIPT_INVALID");
     supportSummary={requests:validated.length,auto_requests:validated.filter(r=>r.support.budget_mode==="auto").length,audit_statuses:validated.map(r=>r.audit.audit_status),settings_application_status:"UNCONFIRMED",semantic_verified:false,receipts_sha256:contentHash(validated)};
   }
+  let skillObservation=null;
+  if(binding.public_asset&&receipt.skill_observation!==undefined){
+    const o=receipt.skill_observation,{compileInvocation,taskEligibleSkills}=require("./invocation-compiler.js");
+    const catalog=taskEligibleSkills("patch_engineer",nativeTask).map(s=>s.id),recommended=compileInvocation("patch_engineer",{task:nativeTask}).selected_skill_ids;
+    if(!o||o.schema!=="debugai.pydantic-skill-observation/v1"||o.authority!=="PROCEDURE_ACTIVATION_ONLY"||contentHash(o.catalog)!==contentHash(catalog)||contentHash(o.recommended)!==contentHash(recommended)||!Array.isArray(o.active_on_model_request)||o.active_on_model_request.length!==receipt.model_calls||o.active_on_model_request.some(ids=>!Array.isArray(ids)||ids.some(id=>!catalog.includes(id))||new Set(ids).size!==ids.length))fail("NATIVE_HARNESS_SKILL_RECEIPT_INVALID");
+    skillObservation={schema:o.schema,authority:o.authority,catalog,recommended,active_on_model_request:o.active_on_model_request,activated:[...new Set(o.active_on_model_request.flat())].sort(),semantic_verified:false};
+  }
   const reportedWeight=receipt.execution_identity.model_weight_digest;
   return Object.freeze({schema:"debugai.native-mimo-candidate-observation/v1",authority:"CANDIDATE_ONLY_NOT_ACCEPTANCE",binding_digest:binding.binding_digest,
     receipt_sha256:envelope.receipt_sha256,patch_sha256:envelope.patch_sha256,source_revision:binding.source_revision,repository_revision:binding.repository_revision,model:binding.model,public_asset_revision:binding.public_asset?.revision??MIMO_REVISION,...(binding.public_asset?{public_asset:binding.public_asset}:{}),
-    ...(supportSummary?{inference_support_observations:supportSummary}:{}),reported_model_weight_digest:isHash(reportedWeight)?reportedWeight:null,weight_identity_verified:false,steps:Number.isSafeInteger(receipt.steps)&&receipt.steps>=0?receipt.steps:null,model_calls:Number.isSafeInteger(receipt.model_calls)&&receipt.model_calls>=0?receipt.model_calls:null});
+    ...(supportSummary?{inference_support_observations:supportSummary}:{}),...(skillObservation?{skill_observation:skillObservation}:{}),reported_model_weight_digest:isHash(reportedWeight)?reportedWeight:null,weight_identity_verified:false,steps:Number.isSafeInteger(receipt.steps)&&receipt.steps>=0?receipt.steps:null,model_calls:Number.isSafeInteger(receipt.model_calls)&&receipt.model_calls>=0?receipt.model_calls:null});
 }
 function safeFile(repo,rel){
   let current=repo;

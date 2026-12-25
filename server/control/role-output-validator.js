@@ -74,6 +74,18 @@ function concreteHypothesisStatement(hypothesis){
 }
 function normalizedCausalStatement(value){return nonBlankString(value)?value.trim().replace(/\s+/g," "):null;}
 function plainObject(value){return value!==null&&typeof value==="object"&&!Array.isArray(value);}
+// One binding selector shared by role validation and independent review. A
+// valid confirmation is the same active proposition with its own supporting
+// refs; it is not necessarily the first retained competing hypothesis.
+function confirmedActiveHypothesis(value){
+  if(value?.diagnosis_status!=="HYPOTHESES_RETAINED"||!value.confirmed_root_cause)return null;
+  const root=normalizedCausalStatement(value.confirmed_root_cause.statement),refs=array(value.confirmed_root_cause.evidence_refs);
+  if(!root||!refs.length)return null;
+  return array(value.hypotheses).find(h=>h?.status==="HYPOTHESIS"&&
+    normalizedCausalStatement(concreteHypothesisStatement(h))===root&&
+    refs.every(ref=>array(h.evidence_refs).includes(ref)&&!array(h.counter_evidence_refs).includes(ref)))??null;
+}
+
 function canonicalRoleViolations(role,value){
   const violations=[];
   const requireField=(key,valid)=>{if(!Object.prototype.hasOwnProperty.call(value,key))violations.push(`ROLE_FIELD_REQUIRED:${key}`);else if(!valid(value[key]))violations.push(`ROLE_FIELD_INVALID:${key}`);};
@@ -117,15 +129,9 @@ function canonicalRoleViolations(role,value){
     if(value.diagnosis_status==="NO_ACTIVE_HYPOTHESIS"&&array(value.hypotheses).some(h=>h?.status==="HYPOTHESIS"))violations.push("DIAGNOSIS_ACTIVE_HYPOTHESIS_CONFLICT");
     if(value.confirmed_root_cause!==null&&value.confirmed_root_cause!==undefined){
       if(value.diagnosis_status!=="HYPOTHESES_RETAINED")violations.push("DIAGNOSIS_CONFIRMATION_STATUS_CONFLICT");
-      const refs=array(value.confirmed_root_cause?.evidence_refs);
-      const root=normalizedCausalStatement(value.confirmed_root_cause?.statement);
       // Matching evidence IDs alone cannot authorize a different proposition.
-      // Bind the confirmation to the exact retained hypothesis statement and
-      // its supporting (not contradicting) evidence. Independent evidence
-      // evaluation still owns whether that causal proposition is actually true.
-      if(!root||!array(value.hypotheses).some(h=>h?.status==="HYPOTHESIS"&&
-          normalizedCausalStatement(concreteHypothesisStatement(h))===root&&refs.length>0&&
-          refs.every(ref=>array(h.evidence_refs).includes(ref)&&!array(h.counter_evidence_refs).includes(ref))))
+      // Independent review still owns whether the selected causal proposition is true.
+      if(!confirmedActiveHypothesis(value))
         violations.push("ROOT_CAUSE_SUPPORT_REQUIRED");
     }
   }
@@ -429,4 +435,4 @@ function reviewerReceiptReport(review,records=[]){
     model_receipt_narration:{authority:"UNVERIFIED_MODEL_NARRATION_NOT_RUNTIME_FACT",claims:receiptNarration}};
 }
 
-module.exports={concreteHypothesisStatement,reviewerReceiptReport,reviewerNegativeBasis,REVIEW_NEGATIVE_COMPARISON_POLICY,assessReviewerEvidenceCoverage,ROLE_SEMANTIC_RULES,REVIEW_VERDICT,parseJsonContent,validateEvidenceBindings,validateRequiredRoleShape,evaluateRoleSemantics,attachSemanticShadow,getSemanticShadow,parseAndValidateRoleOutput,ROLE_PROGRESS_KINDS,createRoleProgressEvaluator};
+module.exports={concreteHypothesisStatement,confirmedActiveHypothesis,reviewerReceiptReport,reviewerNegativeBasis,REVIEW_NEGATIVE_COMPARISON_POLICY,assessReviewerEvidenceCoverage,ROLE_SEMANTIC_RULES,REVIEW_VERDICT,parseJsonContent,validateEvidenceBindings,validateRequiredRoleShape,evaluateRoleSemantics,attachSemanticShadow,getSemanticShadow,parseAndValidateRoleOutput,ROLE_PROGRESS_KINDS,createRoleProgressEvaluator};

@@ -34,3 +34,43 @@ test("all retained competing active hypotheses must be concrete before independe
  assert.equal(analysisReviewBlockReason(valid),null);
  assert.equal(graphDiagnosisQualified({result:valid,diagnosis_performed:true,failure_evidence_ids:["failed"]}),true);
 });
+
+test("independent public review targets the actual confirmed retained hypothesis and its exact evidence, not first alternative",()=>{
+ const {makePublicHypothesisReviewPayload,publicHypothesisReviewEvidence}=require("../workflow.js"),{makeEvidenceRecord}=require("../control/evidence-registry.js");
+ const records=["independent timing observation","observed conversion failure","distinct counterexample","extra observed diagnostic context"].map(value=>makeEvidenceRecord("LOCAL_RUNTIME",{kind:"fixture_execution_observed",value}));
+ const [timing,conversion,counter,extra]=records.map(r=>r.evidence_id);
+ const first=active("H1","A timing delay causes the missing response.",[timing]);
+ const second=active("H2","The conversion returns an invalid value.",[conversion,extra],[counter]);
+ const diagnosis=result([first,second],{statement:second.statement,evidence_refs:[conversion]});
+ assert.deepEqual(parseAndValidateRoleOutput("diagnoser",diagnosis,{...options,availableEvidenceIds:records.map(r=>r.evidence_id)}),diagnosis);
+ assert.equal(reviewableHypothesisStatement(diagnosis),second.statement);
+ const payload=makePublicHypothesisReviewPayload({diagnosisJson:diagnosis,localRecords:records});
+ assert.equal(payload.statement,second.statement);assert.deepEqual(payload.registered_evidence.hypothesis_support_refs,[conversion]);assert.deepEqual(payload.registered_evidence.hypothesis_counter_refs,[counter]);
+ assert.deepEqual(publicHypothesisReviewEvidence({diagnosisJson:diagnosis,localRecords:records}).registered_evidence,payload.registered_evidence);
+ const forged={...diagnosis,confirmed_root_cause:{statement:second.statement,evidence_refs:[timing]}};
+ assert.equal(graphDiagnosisQualified({result:forged,diagnosis_performed:true,failure_evidence_ids:[timing,conversion]}),false);
+ assert.throws(()=>makePublicHypothesisReviewPayload({diagnosisJson:forged,localRecords:records}),/ROOT_CAUSE_SUPPORT_REQUIRED/);
+ const uncertain=result([first,second]);assert.equal(makePublicHypothesisReviewPayload({diagnosisJson:uncertain,localRecords:records}).statement,first.statement);
+});
+
+if(process.env.DEEPSEEK_CONFIRMED_REVIEW_GATE_FIXTURE==="1")test("actual AI Core direct DeepSeek role selects second causal proposition in independent review, rejects first-proposition evidence transplant",async()=>{
+ const {executeCommandModel}=require("../adapters/command-model-gate.js"),{PERSONAL_MODEL_IDS}=require("../roles.js"),{fetch,Agent}=require("undici"),{execFileSync}=require("node:child_process");
+ const {makeEvidenceRecord}=require("../control/evidence-registry.js"),{makePublicHypothesisReviewPayload}=require("../workflow.js"),{assertPublicOpaque}=require("../adapters/external-review.js");
+ const run=input=>JSON.parse(execFileSync(process.execPath,["-e",`const x=process.argv[1];process.stdout.write(JSON.stringify({input:x,output:String(Number(x)),direct:true}))`,input],{encoding:"utf8"}));
+ const records=[run(" "),run("invalid"),run("42")].map(value=>makeEvidenceRecord("LOCAL_RUNTIME",{kind:"fixture_execution_observed",value}));
+ const [first,second,counter]=records.map(r=>r.evidence_id),transport=new Agent(),budget=[];
+ const spec={origin:new URL(process.env.FACTORY_GATE_URL).origin,model_id:PERSONAL_MODEL_IDS.deepseek4b,runtime_context_tokens:16384,max_output_tokens:1024};
+ try{
+  for(const bad of [false,true]){
+   const out=await executeCommandModel({model:"deepseek4b",spec,options:{system:"Diagnose exact executed conversion observations. Keep competing explanations with falsification conditions and canonically cite only registered evidence. Independently reviewed proposal only.",user:JSON.stringify({role:"diagnoser",first,second,counter,evidence:records}),maxTokens:1024,deadlineAt:Date.now()+20000,dataClass:"LOCAL_ONLY",dispatchBudget:event=>{budget.push(event);},aiCoreInference:{schema:"gace.ai-core.inference-support/v1",purpose:"diagnoser",budget_mode:"explicit",answer_reserve_tokens:256}},fetchImpl:fetch,apiKey:process.env.FACTORY_GATE_KEY,transport,timeoutMs:20000,externalQualification:false});
+   if(bad)assert.throws(()=>parseAndValidateRoleOutput("diagnoser",out.content,{roleSemantics:"enforce",strictEvidenceRefs:true,availableEvidenceIds:records.map(r=>r.evidence_id)}),/ROOT_CAUSE_SUPPORT_REQUIRED/);
+   else{
+    const value=parseAndValidateRoleOutput("diagnoser",out.content,{roleSemantics:"enforce",strictEvidenceRefs:true,availableEvidenceIds:records.map(r=>r.evidence_id)});
+    assert.equal(value.hypotheses.length,2);assert.equal(value.hypotheses[1].status,"HYPOTHESIS");
+    assert.equal(graphDiagnosisQualified({result:value,diagnosis_performed:true,failure_evidence_ids:[first,second]}),true);
+    const payload=makePublicHypothesisReviewPayload({diagnosisJson:value,localRecords:records});assert.equal(payload.statement,value.hypotheses[1].statement);assert.deepEqual(payload.registered_evidence.hypothesis_support_refs,[second]);assert.deepEqual(payload.registered_evidence.hypothesis_counter_refs,[counter]);assert.equal(assertPublicOpaque({privacy:{privacy_class:"PUBLIC",sanitized:true,opaque_evidence:true},hypothesis:payload}),true);
+   }
+  }
+  assert.equal(budget.filter(e=>e.kind==="MODEL_REQUEST").length,2);assert.equal(budget.filter(e=>e.kind==="MODEL_USAGE").length,2);
+ }finally{await transport.close();}
+});

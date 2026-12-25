@@ -40,7 +40,17 @@ if(process.env.PRODUCTION_PY_CANDIDATE_FIXTURE==="1")test("real native SDK owner
  const envelope=await port.dispatch({binding,repo,task:raw,accountDispatch,loadEnvelope,settleEnvelope});
  assert.deepEqual(port.reconcile({binding,loadEnvelope}),envelope);assert.ok([...seen.values()].some(e=>e.kind==="TOOL_REQUEST"));
  const {candidate,receipt}=prepareNativeMiMoCandidate({binding,packet,repo,nativeTask:raw,envelope,patchService,task:raw});
- assert.equal(receipt.authority,"CANDIDATE_ONLY_NOT_ACCEPTANCE");if(process.env.PRODUCTION_SUPPORT==="1"){assert.equal(receipt.inference_support_observations.requests,receipt.model_calls);assert.equal(receipt.inference_support_observations.auto_requests,receipt.model_calls);assert.equal(receipt.inference_support_observations.semantic_verified,false);}assert.deepEqual(isolatedOperations(candidate).operations.map(o=>[o.path,o.content_utf8]),[["b.js","module.exports=43;\n"]]);
+ assert.equal(receipt.authority,"CANDIDATE_ONLY_NOT_ACCEPTANCE");if(process.env.NATIVE_SKILL_SELECTION_FIXTURE==="1"){
+  const o=receipt.skill_observation;
+  assert.ok(o.catalog.includes("rollback-plan-builder"));assert.ok(!o.recommended.includes("rollback-plan-builder"));assert.ok(o.activated.includes("rollback-plan-builder"));
+  assert.ok(!o.catalog.includes("version-specific-research"));assert.ok(!o.activated.includes("version-specific-research"));assert.ok(!o.catalog.includes("python-edge-semantics"));
+  assert.equal(o.semantic_verified,false);assert.deepEqual(o.active_on_model_request[0],[]);assert.ok(o.active_on_model_request.slice(1).some(ids=>ids.includes("rollback-plan-builder")));
+  const tampered=JSON.parse(envelope.receipt_bytes.toString("utf8"));
+  tampered.skill_observation.active_on_model_request[0]=["version-specific-research"];
+  const receipt_bytes=Buffer.from(JSON.stringify(tampered)),receipt_sha256=require("node:crypto").createHash("sha256").update(receipt_bytes).digest("hex");
+  assert.throws(()=>prepareNativeMiMoCandidate({binding,packet,repo,nativeTask:raw,envelope:{...envelope,receipt_bytes,receipt_sha256},patchService,task:raw}),/NATIVE_HARNESS_SKILL_RECEIPT_INVALID/);
+
+ }if(process.env.PRODUCTION_SUPPORT==="1"){assert.equal(receipt.inference_support_observations.requests,receipt.model_calls);assert.equal(receipt.inference_support_observations.auto_requests,receipt.model_calls);assert.equal(receipt.inference_support_observations.semantic_verified,false);}assert.deepEqual(isolatedOperations(candidate).operations.map(o=>[o.path,o.content_utf8]),[["b.js","module.exports=43;\n"]]);
  assert.equal(git(["status","--porcelain"]).toString(),"");assert.equal(fs.existsSync(path.join(repo,"b.js")),false);assert.equal(fs.readFileSync(path.join(repo,"other.js"),"utf8"),"module.exports=7;\n");
  await assert.rejects(()=>port.dispatch({binding,repo,task:raw,accountDispatch,loadEnvelope,settleEnvelope}),/PYDANTIC_OWNER_ALREADY_SETTLED/);
 });

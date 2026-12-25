@@ -1,0 +1,163 @@
+{
+  "source": "https://github.com/bats-core/bats-core/tree/713504bc0224a19b3d7c7958c18dc07f64f54b44",
+  "tag": "v1.12.0",
+  "annotated_tag": "cf931b7b7c79998ded0f364126dbc9d46739a76f",
+  "license": "MIT (LICENSE.md includes additional notices)",
+  "scope": "Complete upstream executable runtime bin/lib/libexec plus installer and LICENSE; no edits, no test fixtures or docs copied",
+  "files": [
+    {
+      "path": "LICENSE.md",
+      "mode": "0o644",
+      "git_blob": "0c74299786eaf4e811b75f135143e1702d847537",
+      "sha256": "55074b2b3b87809105034e1468e59076554d76a80c67bcc592000cc3d929852d",
+      "bytes": 2535
+    },
+    {
+      "path": "bin/bats",
+      "mode": "0o755",
+      "git_blob": "25ad051b514c1f9529d9caa52c9926e4694a51f6",
+      "sha256": "6b04c75d2657f2059dcd239a59be892d56c6b4603afdf1bc90a63f9ecbf70a7c",
+      "bytes": 2403
+    },
+    {
+      "path": "install.sh",
+      "mode": "0o755",
+      "git_blob": "edc26af7ea64a0af196369907bc278ffbc979b61",
+      "sha256": "4c816c0f245784e190f2093cf6f3aa69e6a50a0d8d9e0a0c77d3f46a8178218b",
+      "bytes": 919
+    },
+    {
+      "path": "lib/bats-core/common.bash",
+      "mode": "0o644",
+      "git_blob": "7426fa065f193f235ffd23a33cc0114da6b42589",
+      "sha256": "f7b6836fffdece831ebabfff7f540a7f3ee98e6ead6f612564a703a33716bf15",
+      "bytes": 7988
+    },
+    {
+      "path": "lib/bats-core/formatter.bash",
+      "mode": "0o644",
+      "git_blob": "aaf8096b49e460b49fefda0b08d9b3d24963ae86",
+      "sha256": "f6ab9be7d3fe9c1e5a0256e0fae3898610e1cb7fd45a93ad06728e39e6514366",
+      "bytes": 6058
+    },
+    {
+      "path": "lib/bats-core/preprocessing.bash",
+      "mode": "0o644",
+      "git_blob": "069cfd404de4b49cb2cacf91b267139b8e9001e6",
+      "sha256": "2ef554c88c88264d7ccd225b0b85745bc219de1bfd294ba9ad1ff55081704fa2",
+      "bytes": 731
+    },
+    {
+      "path": "lib/bats-core/semaphore.bash",
+      "mode": "0o644",
+      "git_blob": "a196ac82d4bbbf9d35c29970737bb321c458dd4d",
+      "sha256": "c3baf6ba4a9b2f3f95a35c267591ce736af576e5aec06d352484573f3e9fdac4",
+      "bytes": 3722
+    },
+    {
+      "path": "lib/bats-core/test_functions.bash",
+      "mode": "0o644",
+      "git_blob": "abb8f4c6a0ae372da4d4dc0616527cb39cf6631f",
+      "sha256": "8f8626c645860505326e302eb097a88e651ce48c5116ee96787619a8fd467c74",
+      "bytes": 16049
+    },
+    {
+      "path": "lib/bats-core/tracing.bash",
+      "mode": "0o644",
+      "git_blob": "0fc12102f8ab274084ac141b2a2aa6c0c79f86af",
+      "sha256": "e9fec77d452ce5db635257f17ef2c37632718189de4464c7c1bb8b88e196668b",
+      "bytes": 15068
+    },
+    {
+      "path": "lib/bats-core/validator.bash",
+      "mode": "0o644",
+      "git_blob": "59fc2c1e69ee45066fe881d0998a99da84b6fa60",
+      "sha256": "fbfe9ea2fc38ba96f8bd31084294f3603f14b46fedaa6f316b021e523e9fb988",
+      "bytes": 1019
+    },
+    {
+      "path": "lib/bats-core/warnings.bash",
+      "mode": "0o644",
+      "git_blob": "5762d7430ec3cf8b9faf183ea55269cb2c6797ce",
+      "sha256": "ab5180c77afd2f81ef3b72602da706ac0f27290ade4358869fa97a0458d031cd",
+      "bytes": 1900
+    },
+    {
+      "path": "libexec/bats-core/bats",
+      "mode": "0o755",
+      "git_blob": "1ae3329233faf30b6f20b82de03cf08782f62fba",
+      "sha256": "7653e1457c1fc2aaa325e9ac12e082f4ad0e068885bd98e27c6ed0514664c1c8",
+      "bytes": 15782
+    },
+    {
+      "path": "libexec/bats-core/bats-exec-file",
+      "mode": "0o755",
+      "git_blob": "393c23343e55f22127c13e563f9cfc74d8d9cd8c",
+      "sha256": "b683b1294c110e6197052ec15796abf11c8971a3f7dfd50ac4f4cf0a97ebfb95",
+      "bytes": 12483
+    },
+    {
+      "path": "libexec/bats-core/bats-exec-suite",
+      "mode": "0o755",
+      "git_blob": "b630a0c1fcbc521964b923adc0d6715c82c1e77d",
+      "sha256": "59c9b54761c0ae6d0a81ce82fc586441bffd8d1d01392775ebda0e8f04943101",
+      "bytes": 9742
+    },
+    {
+      "path": "libexec/bats-core/bats-exec-test",
+      "mode": "0o755",
+      "git_blob": "c59010a4375f125b95c01d559b4368578d2e626f",
+      "sha256": "0f4022b930f2e96373808a87a857ffc5f50b08c3de4cb853f531a222c494be5e",
+      "bytes": 11692
+    },
+    {
+      "path": "libexec/bats-core/bats-format-cat",
+      "mode": "0o755",
+      "git_blob": "a6f8abc9dde15440bdd982ae82c597a32175f87c",
+      "sha256": "52016422006616dc489c532841952c2038c7bc28aeeff368cb9e7bb308320ab1",
+      "bytes": 45
+    },
+    {
+      "path": "libexec/bats-core/bats-format-junit",
+      "mode": "0o755",
+      "git_blob": "8138bbacba4325b1034c15c23885a82b33e65fb8",
+      "sha256": "8b7ee0183b5c64c296c516e70486de8ca0b6ead1bf15754475b61a60cc056afa",
+      "bytes": 6265
+    },
+    {
+      "path": "libexec/bats-core/bats-format-pretty",
+      "mode": "0o755",
+      "git_blob": "df09958ab7cb1f3838177a1c966c0b28266031a5",
+      "sha256": "0466f388b8b0abde999c88a93c99a0968d581338cf710095ff4dd2728c6b9e36",
+      "bytes": 6507
+    },
+    {
+      "path": "libexec/bats-core/bats-format-tap",
+      "mode": "0o755",
+      "git_blob": "aa1781c58fe1ef20e744b05e5805efa00b54bf2c",
+      "sha256": "f0b0274fb31aabe9ede82c5477c27f615ecdb83c1adbd07a48b3828065da23dc",
+      "bytes": 1265
+    },
+    {
+      "path": "libexec/bats-core/bats-format-tap13",
+      "mode": "0o755",
+      "git_blob": "e2047cdf6b9bb2e9c550050da682c57d5cb10908",
+      "sha256": "bde7c4affa05758ac59e7cc75339416b008a9381fbfdd8f54b53e93dc575bf16",
+      "bytes": 2124
+    },
+    {
+      "path": "libexec/bats-core/bats-gather-tests",
+      "mode": "0o755",
+      "git_blob": "b89936dc23d826688695cef810c09631b3276694",
+      "sha256": "29af6d82963b74f5648184cf81f5ed44612ce6ce7fddd4a94cf147733553490a",
+      "bytes": 11418
+    },
+    {
+      "path": "libexec/bats-core/bats-preprocess",
+      "mode": "0o755",
+      "git_blob": "7bcfaca494952743f5d3d546166132b758b52351",
+      "sha256": "8bc1c4380c5bd45a3c4f2027dfeb4f822cf703e3292af0accf4123a0d71c8863",
+      "bytes": 3931
+    }
+  ]
+}

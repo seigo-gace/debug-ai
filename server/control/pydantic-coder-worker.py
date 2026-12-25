@@ -62,12 +62,14 @@ class OwnerWorkspace(AbstractCapability):
         return self.workspace if ref is None or ref==self.workspace.ref else None
 
 class Accounting(AbstractCapability):
-    def __init__(self):self.ordinal=0;self.calls=0;self.tools=0
+    def __init__(self,skills=None):self.ordinal=0;self.calls=0;self.tools=0;self.skills=skills
     def account(self,kind,identity=None,**payload):
         self.ordinal+=1
         suffix=hashlib.sha256(json.dumps(identity,sort_keys=True,default=str).encode()).hexdigest()[:24] if identity is not None else "none"
         rpc("account",event_id=f"sdk-{self.ordinal}-{suffix}",event=dict(kind=kind,**payload))
     async def prepare_model_request(self,ctx,request_context):
+        if self.skills is not None:
+            rpc("skill_observation",ids=sorted(set(ctx.active_capability_ids)&self.skills))
         self.account("MODEL_REQUEST");self.calls+=1;return request_context
     async def after_model_request(self,ctx,*,request_context,response):
         self.account("MODEL_USAGE",total_tokens=response.usage.total_tokens);return response
@@ -110,12 +112,12 @@ def main():
             rpc("support",headers={name:response.headers.get(name,"") for name in names})
     client=AsyncOpenAI(base_url=config["gate_url"],api_key=config["api_key"],default_headers={"X-AI-Core-Client":"mimo-harness"},max_retries=0,http_client=httpx2.AsyncClient(trust_env=False,event_hooks={"response":[support_response]}))
     model=TextGateModel(config["model"],provider=OpenAIProvider(openai_client=client),profile=OpenAIModelProfile(openai_chat_supports_max_completion_tokens=False),settings={"max_tokens":config["max_tokens"],**({"extra_body":{"ai_core_inference":config["inference_support"],"cache_prompt":True}} if config["inference_support"] else {})})
-    accounting=Accounting()
+    accounting=Accounting(None if config.get("mode")=="scout" else set(config["skills"]))
     if config.get("mode")=="scout":return run_scout(model,config,accounting)
     scope=OwnerWorkspace(config["binding_digest"])
     coder=Coder(repo_context=False,skills=Skills("/repo/.lord-skills",include=config["skills"]),sub_agents=False,caching=False,max_image_side=None,wrap_up_at_limits=False)
     delete_hashes=config.get("delete_hashes",{})
-    agent=Agent(model,capabilities=[scope,coder,Permissions("read-only",rules=[PermissionRule("deny",tools=["shell"]),*[PermissionRule("allow",tools=["write_file","edit_file"],args={"path":p}) for p in config["selected_paths"]],*[PermissionRule("allow",tools=["delete_selected_file"],args={"path":"/repo/"+p,"expected_sha256":digest}) for p,digest in delete_hashes.items()]]),accounting])
+    agent=Agent(model,instructions="Select procedures on demand from the admitted skill catalog; the owner recommends "+", ".join(config["recommended_skills"])+". Load a needed procedure using the native capability tool. Optional procedures are guidance only, never extra authority.",capabilities=[scope,coder,Permissions("read-only",rules=[PermissionRule("deny",tools=["shell"]),*[PermissionRule("allow",tools=["write_file","edit_file"],args={"path":p}) for p in config["selected_paths"]],*[PermissionRule("allow",tools=["delete_selected_file"],args={"path":"/repo/"+p,"expected_sha256":digest}) for p,digest in delete_hashes.items()]]),accounting])
     if delete_hashes:
         @agent.tool_plain(annotations=ToolAnnotations(read_only=False,destructive=True))
         def delete_selected_file(path:str,expected_sha256:str)->str:

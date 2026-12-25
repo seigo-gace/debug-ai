@@ -53,6 +53,12 @@ ENV DEBUG_AI_SANDBOX_COMMAND=/usr/local/bin/debugai-sandbox-exec
 
 FROM app-base AS sandbox-runner
 USER root
+# Whole exact Bats v1.12.0 runtime, source-pinned vendored MIT with licence.
+# Installed only in existing network-none sidecar; no install/download at run.
+COPY vendor/bats-core/ /usr/local/lib/debugai-bats/
+RUN /usr/local/lib/debugai-bats/bin/bats --version | grep -Fx 'Bats 1.12.0' \
+    && chown -R root:root /usr/local/lib/debugai-bats \
+    && chmod -R a-w /usr/local/lib/debugai-bats
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates python3 python3-pip python3-venv \
     && rm -rf /var/lib/apt/lists/* \

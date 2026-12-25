@@ -7,7 +7,8 @@ const {packageManager}=require("../../orchestrator/verify-core.js");
 const {isParentOwnedSourcePath}=require("../../orchestrator/source-scope.js");
 
 const {DOMAIN_SPECS,specFor,resolveDomainAction,discoverNodeDomainChecks}=require("../../orchestrator/node-domain-verification.js");
-const ACTIONS=new Set(["node.check","package.lint","package.typecheck","package.test","package.build","python.unittest","python.check",...DOMAIN_SPECS.map(x=>x.action)]);
+const {ACTION:SHELL_BATS_ACTION,resolveShellBats}=require("../../orchestrator/shell-bats-verification.js");
+const ACTIONS=new Set([SHELL_BATS_ACTION,"node.check","package.lint","package.typecheck","package.test","package.build","python.unittest","python.check",...DOMAIN_SPECS.map(x=>x.action)]);
 const SCRIPT_BY_ACTION=Object.freeze({"package.lint":"lint","package.typecheck":"typecheck","package.test":"test","package.build":"build"});
 const SKIP_DIRS=new Set([".git","node_modules","dist","build","coverage",".next",".cache","runtime","secrets"]);
 const JOB_DIR_RE=/^(?:JOB|DAP)_[a-f0-9]{24}$/;
@@ -185,7 +186,7 @@ function stageSandboxCandidate(snapshot,baseline,candidate){
 }
 function buildSandboxArgs({snapshotDir,tmpDir,timeoutMs,command,args=[],nodeModules=null,allowLoopbackTcp=false}={}){if(!snapshotDir||!tmpDir||!command||!Number.isInteger(timeoutMs))throw new Error("SANDBOX_HELPER_ARGS_REQUIRED");const out=["--snapshot",snapshotDir,"--tmp",tmpDir,"--timeout-ms",String(timeoutMs)];if(nodeModules)out.push("--node-modules",nodeModules);if(allowLoopbackTcp)out.push("--allow-loopback-tcp");return[...out,"--",command,...args];}
 function probeSandboxHelper({command=process.env.DEBUG_AI_SANDBOX_COMMAND||"debugai-sandbox-exec",spawnSyncImpl=cp.spawnSync}={}){const r=spawnSyncImpl(command,["--probe"],{encoding:"utf8",shell:false,timeout:5000,windowsHide:true,env:{PATH:process.env.PATH||"/usr/local/bin:/usr/bin:/bin"}}),text=String(r.stdout||r.stderr||"").trim().slice(0,500),match=text.match(/LANDLOCK_ABI=(\d+)/);return{available:r.status===0&&Boolean(match),command,landlock_abi:match?Number(match[1]):null,details:text,code:Number.isInteger(r.status)?r.status:1,error:r.error?String(r.error.message||r.error):null};}
-function resolveAction(repo,action,args={}){if(!ACTIONS.has(action))throw new Error(`SANDBOX_ACTION_INVALID:${action}`);if(action==="python.unittest")return require("../../orchestrator/python-verification.js").resolvePythonTest(repo,args);
+function resolveAction(repo,action,args={}){if(!ACTIONS.has(action))throw new Error(`SANDBOX_ACTION_INVALID:${action}`);if(action===SHELL_BATS_ACTION)return resolveShellBats(repo,args);if(action==="python.unittest")return require("../../orchestrator/python-verification.js").resolvePythonTest(repo,args);
 if(action==="python.check"){if(Object.keys(args).length!==1||typeof args.path!=="string")throw Error("SANDBOX_PYTHON_ACTION_ARGS_INVALID");const rel=safeRel(args.path);if(!/\.py$/i.test(rel))throw Error("SANDBOX_PYTHON_CHECK_EXTENSION");return {command:"python3",args:["-I","-B","-S","-c",require("../../orchestrator/python-verification.js").SYNTAX_SCRIPT,rel],label:`python3 compile ${rel}`};}
 if(action==="node.check"){const rel=safeRel(args.path);if(!/\.[cm]?js$/i.test(rel))throw new Error(`SANDBOX_NODE_CHECK_EXTENSION:${rel}`);return{command:process.execPath,args:["--check",rel],label:`node --check ${rel}`};}const pkgPath=path.join(repo,"package.json");if(!fs.existsSync(pkgPath))throw new Error("SANDBOX_PACKAGE_JSON_REQUIRED");const pkg=JSON.parse(fs.readFileSync(pkgPath,"utf8").replace(/^\uFEFF/,"")),script=SCRIPT_BY_ACTION[action];if(specFor(action))return resolveDomainAction(repo,action,args,pkg);if(typeof pkg?.scripts?.[script]!=="string"||!pkg.scripts[script].trim())throw new Error(`SANDBOX_SCRIPT_NOT_CONFIGURED:${script}`);const pm=packageManager(repo,pkg);return{command:pm,args:["run",script],label:`${pm} run ${script}`};}
 function normalizeJobRoot(jobRoot){const root=path.resolve(String(jobRoot||""));if(!root||root===path.parse(root).root)throw new Error("SANDBOX_JOB_ROOT_INVALID");return root;}
@@ -199,7 +200,8 @@ function prepareSandboxJob({sourceRepo,jobRoot,action,args={},timeoutMs=120000,r
   const domain=specFor(action)?discoverNodeDomainChecks(sourceRepo,JSON.parse(fs.readFileSync(path.join(sourceRepo,"package.json"),"utf8").replace(/^\uFEFF/,""))).find(x=>x.action===action):null;
   if(specFor(action)&&!domain?.configured)throw new Error(`SANDBOX_DOMAIN_TEST_NOT_QUALIFIED:${domain?.reason||"NOT_CONFIGURED"}`);
   if(domain&&(!args||typeof args!=="object"||Array.isArray(args)||Object.keys(args).length))throw Error("SANDBOX_DOMAIN_ACTION_ARGS_INVALID");
-  const required=[...requiredPaths,...(domain?domain.required_paths:[]),...(checkPath?(candidate===undefined?[checkPath]:[]):action==="python.unittest"?require("../../orchestrator/python-verification.js").discoverPythonChecks(sourceRepo).required_paths:["package.json"])];
+  if(action===SHELL_BATS_ACTION)resolveShellBats(sourceRepo,args);
+  const required=[...requiredPaths,...(action===SHELL_BATS_ACTION?[args.path]:[]),...(domain?domain.required_paths:[]),...(checkPath?(candidate===undefined?[checkPath]:[]):action===SHELL_BATS_ACTION?[]:action==="python.unittest"?require("../../orchestrator/python-verification.js").discoverPythonChecks(sourceRepo).required_paths:["package.json"])];
   const source=fs.realpathSync(sourceRepo),root=normalizeJobRoot(jobRoot),jobs=path.join(root,"jobs");fs.mkdirSync(jobs,{recursive:true});
   const jobId=`JOB_${crypto.randomBytes(12).toString("hex")}`,pending=path.join(jobs,`.pending-${jobId}`),finalDir=path.join(jobs,jobId),snapshot=path.join(pending,"repo"),tmpDir=path.join(pending,"tmp");fs.mkdirSync(pending,{recursive:false});fs.mkdirSync(tmpDir,{recursive:true});
   try{

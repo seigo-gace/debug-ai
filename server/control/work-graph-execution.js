@@ -247,7 +247,7 @@ function graphJobStatus({pending,general,verified,planningCompletion,requestedRe
 }
 const {stableStringify}=require("../../orchestrator/durable-contracts.js");
 const {planningCapability,supportsPlanningGraph,developmentPlanningReviewTarget,developmentDiagnosisReviewTarget}=require("../command-module/work-graph.js");
-const {concreteHypothesisStatement}=require("./role-output-validator.js");
+const {concreteHypothesisStatement,confirmedActiveHypothesis}=require("./role-output-validator.js");
 function activeHypothesisMaterial(value){
   return (Array.isArray(value?.hypotheses)?value.hypotheses:[]).filter(h=>h?.status==="HYPOTHESIS").map(h=>({
     statement:(concreteHypothesisStatement(h)||"").trim().replace(/\s+/g," "),
@@ -261,6 +261,14 @@ function graphDiagnosisQualified(observation){
   return Boolean(observation?.diagnosis_performed&&failed.size&&!analysisReviewBlockReason(value)&&active.length&&active.every(h=>h.statement&&h.falsification_condition&&h.evidence_refs.some(id=>failed.has(id))));
 }
 function pickDiagnosisStatement(diagnosisJson){if(diagnosisJson?.public_statement)return String(diagnosisJson.public_statement);if(diagnosisJson?.hypothesis)return String(diagnosisJson.hypothesis);if(Array.isArray(diagnosisJson?.hypotheses)&&diagnosisJson.hypotheses[0]){const first=diagnosisJson.hypotheses.find(h=>h?.status==="HYPOTHESIS")||diagnosisJson.hypotheses[0];if(first.statement)return String(first.statement);if(first.hypothesis)return String(first.hypothesis);if(first.id)return null;}if(Array.isArray(diagnosisJson?.diagnoses)&&diagnosisJson.diagnoses[0]?.hypothesis)return String(diagnosisJson.diagnoses[0].hypothesis);return "behavioral mismatch";}
+function reviewHypothesisTarget(value){
+  if(value?.confirmed_root_cause!==null&&value?.confirmed_root_cause!==undefined){
+    const selected=confirmedActiveHypothesis(value);
+    if(!selected)throw Object.assign(Error("ROOT_CAUSE_SUPPORT_REQUIRED"),{code:"ROOT_CAUSE_SUPPORT_REQUIRED"});
+    return selected;
+  }
+  return (Array.isArray(value?.hypotheses)?value.hypotheses:[]).find(h=>h?.status==="HYPOTHESIS")??null;
+}
 function reviewableHypothesisStatement(diagnosisJson){
   const status=diagnosisJson?.diagnosis_status,active=Array.isArray(diagnosisJson?.hypotheses)?diagnosisJson.hypotheses.filter(h=>h?.status==="HYPOTHESIS"):[];
   const reject=code=>{const error=new Error(code);error.code=code;throw error;};
@@ -269,9 +277,10 @@ function reviewableHypothesisStatement(diagnosisJson){
   // A well-formed first explanation must not hide another retained opaque or
   // malformed hypothesis from the existing independent review gate.
   if(active.some(h=>!concreteHypothesisStatement(h)))reject("HYPOTHESIS_REVIEW_STATEMENT_MISSING");
-  return active.length?concreteHypothesisStatement(active[0]):pickDiagnosisStatement(diagnosisJson);
+  const target=reviewHypothesisTarget(diagnosisJson);
+  return target?concreteHypothesisStatement(target):pickDiagnosisStatement(diagnosisJson);
 }
-function analysisReviewBlockReason(diagnosisJson){if(!diagnosisJson?.diagnosis_status)return null;try{reviewableHypothesisStatement(diagnosisJson);return null;}catch(error){if(error?.code==="HYPOTHESIS_REVIEW_NO_ACTIVE_HYPOTHESIS")return"NO_ACTIVE_REVIEWABLE_HYPOTHESIS";if(error?.code==="HYPOTHESIS_REVIEW_STATEMENT_MISSING")return"HYPOTHESIS_REVIEW_STATEMENT_MISSING";throw error;}}
+function analysisReviewBlockReason(diagnosisJson){if(!diagnosisJson?.diagnosis_status)return null;try{reviewableHypothesisStatement(diagnosisJson);return null;}catch(error){if(error?.code==="HYPOTHESIS_REVIEW_NO_ACTIVE_HYPOTHESIS")return"NO_ACTIVE_REVIEWABLE_HYPOTHESIS";if(error?.code==="HYPOTHESIS_REVIEW_STATEMENT_MISSING")return"HYPOTHESIS_REVIEW_STATEMENT_MISSING";if(error?.code==="ROOT_CAUSE_SUPPORT_REQUIRED")return"ROOT_CAUSE_SUPPORT_REQUIRED";throw error;}}
 // One semantic dependency policy for the scheduler and observation projection.
 function graphDispatchPolicy(plan,rawRequest){
   const graph=plan.candidate.model_selection.work_graph,general=plan.graph_execution==="DEVELOPMENT_V1",capability=!general&&supportsPlanningGraph(plan.candidate)?planningCapability(rawRequest):null;
@@ -305,4 +314,4 @@ function graphDispatchPolicy(plan,rawRequest){
   const canDispatch=(compoundPlanning||requiredResearch.length||diagnosisTasks.length)?(task,records)=>blockers(task,records).length===0:null;
   return {byTask,ancestorsOf,reviewersFor,researchQualified,requiredResearch,planningArtifacts,blockers,canDispatch};
 }
-module.exports={executeWorkGraph,prepareGraphCandidate,graphJobStatus,graphDispatchPolicy,activeHypothesisMaterial,graphDiagnosisQualified,pickDiagnosisStatement,reviewableHypothesisStatement,analysisReviewBlockReason};
+module.exports={executeWorkGraph,prepareGraphCandidate,graphJobStatus,graphDispatchPolicy,activeHypothesisMaterial,graphDiagnosisQualified,pickDiagnosisStatement,reviewHypothesisTarget,reviewableHypothesisStatement,analysisReviewBlockReason};
