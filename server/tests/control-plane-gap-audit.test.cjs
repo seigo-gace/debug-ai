@@ -12,17 +12,18 @@ test("control-plane gap audit distinguishes implemented providers from real unre
     skill_contracts:26,
     skill_procedures:26,
     skill_procedures_missing:0,
-    declared_tools:20,
-    runtime_tools_available:15,
+    declared_tools:21,
+    runtime_tools_available:16,
     runtime_tools_missing:5,
-    capability_requirements:20,
+    capability_requirements:21,
     capability_requirements_unresolved:0
   });
   assert.deepEqual(report.missing_skill_procedures,[]);
-  for(const tool of ["test.inventory","evidence.read","runtime.trace.read","state.read","history.read","invariant.read","source.verify","server.command.read"])assert.ok(report.runtime_tools.available.includes(tool),tool);
+  for(const tool of ["source.structure","test.inventory","evidence.read","runtime.trace.read","state.read","history.read","invariant.read","source.verify","server.command.read"])assert.ok(report.runtime_tools.available.includes(tool),tool);
 
   const byRequirement=new Map(report.capabilities.all.map(item=>[item.requirement,item]));
   assert.deepEqual(byRequirement.get("authority.github.read"),{requirement:"authority.github.read",type:CAPABILITY_TYPE.MODEL_TOOL,provider:"runtime-tool:authority.github.read",status:"IMPLEMENTED"});
+  assert.deepEqual(byRequirement.get("source.structure"),{requirement:"source.structure",type:CAPABILITY_TYPE.MODEL_TOOL,provider:"runtime-tool:source.structure",status:"IMPLEMENTED"});
   assert.deepEqual(byRequirement.get("source.read"),{requirement:"source.read",type:CAPABILITY_TYPE.MODEL_TOOL,provider:"runtime-tool:source.read",status:"IMPLEMENTED"});
   assert.deepEqual(byRequirement.get("evidence.read"),{requirement:"evidence.read",type:CAPABILITY_TYPE.MODEL_TOOL,provider:"runtime-tool:evidence.read",status:"IMPLEMENTED"});
   assert.deepEqual(byRequirement.get("runtime.trace.read"),{requirement:"runtime.trace.read",type:CAPABILITY_TYPE.MODEL_TOOL,provider:"runtime-tool:runtime.trace.read",status:"IMPLEMENTED"});

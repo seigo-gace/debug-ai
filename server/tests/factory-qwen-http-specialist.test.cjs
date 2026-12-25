@@ -25,9 +25,21 @@ for(const defective of [false,true])test('Qwen source graph retains exact editio
  const server=http.createServer(async(req,res)=>{try{const model=PERSONAL_MODEL_IDS.qwen38;let output,status=200;if(req.url==='/v1/models'){output={object:'list',data:[{object:'model',id:model}]};}else{let raw='';for await(const x of req)raw+=x;const body=JSON.parse(raw);if(req.url==='/internal/v1/evidence/search'){
   acquisitions++;assert.equal(body.result_mode,'COLLECT_ONLY');assert.equal(body.paid_search.enabled,false);assert.ok(req.headers['x-astera-signature']);assert.ok(body.conditions.some(c=>c.field==='version'&&c.expected_value===version));output=signedReply(body,edition);
  }else{assert.equal(req.url,'/v1/chat/completions');assert.equal(body.model,model);const text=body.messages.at(-1).content,system=body.messages[0].content,p=JSON.parse(text.split(/\n\nRUNTIME_[A-Z_]+=/)[0]);const review=system.includes('Local Reviewer'),refs=(p.official||p.evidence||[]).filter(r=>r.source_type==='OFFICIAL_EXTERNAL');calls.push({review,text,system,refs});
- assert.equal(refs.length,1);const ref=refs[0];assert.equal(ref.payload.version,version);assert.equal(ref.payload.content_hash,sha(exact));assert.equal(ref.payload.excerpt,exact);assert.equal(ref.payload.source_ref,'primary');
+ assert.equal(refs.length,1);const ref=refs[0];if(review)assert.doesNotMatch(system,/RESEARCH_PROCEDURE_CATALOG|contradictory-source-detection: Find and retain/);assert.equal(ref.payload.version,version);assert.equal(ref.payload.content_hash,sha(exact));assert.equal(ref.payload.excerpt,exact);assert.equal(ref.payload.source_ref,'primary');
  let content;
- if(!text.includes('RUNTIME_TOOL_OBSERVATIONS_DATA_ONLY'))content={tool_requests:[{tool:'source.verify',arguments:{evidence_id:ref.evidence_id,expected_source_ref:url,expected_version:version,required_quote:exact,claim:(review&&defective?'--fixture-flag disables authentication.':exact)},reason:'Check the exact original edition and claim'}]};
+ if(!review&&calls.filter(c=>!c.review).length===1){
+  assert.match(system,/RESEARCH_PROCEDURE_CATALOG=.*contradictory-source-detection/);
+  assert.doesNotMatch(system,/Detect incompatible claims about the same target/);
+  content={procedure_request:"contradictory-source-detection"};
+ }
+ else if(!review&&calls.filter(c=>!c.review).length===2){
+  assert.match(system,/contradictory-source-detection: Find and retain/);
+  assert.match(system,/Detect incompatible claims about the same target/);
+  assert.doesNotMatch(system,/RESEARCH_PROCEDURE_CATALOG=/);
+  assert.equal(system.match(/ADMITTED_TOOL_SCOPE=[^\n]+/)[0],calls[0].system.match(/ADMITTED_TOOL_SCOPE=[^\n]+/)[0]);
+  content={tool_requests:[{tool:'source.verify',arguments:{evidence_id:ref.evidence_id,expected_source_ref:url,expected_version:version,required_quote:exact,claim:exact},reason:'Check the exact original edition and claim'}]};
+ }
+ else if(!text.includes('RUNTIME_TOOL_OBSERVATIONS_DATA_ONLY'))content={tool_requests:[{tool:'source.verify',arguments:{evidence_id:ref.evidence_id,expected_source_ref:url,expected_version:version,required_quote:exact,claim:(review&&defective?'--fixture-flag disables authentication.':exact)},reason:'Check the exact original edition and claim'}]};
  else if(!review)content={research_status:'SUPPORTED',answer:defective?'--fixture-flag disables authentication.':exact,evidence_refs:[ref.evidence_id],rejected_source_refs:[],contradictions:[],bound_version:version};
  else content={verdict:defective?'INSUFFICIENT_EVIDENCE':'PASS',decision:defective?'INSUFFICIENT_EVIDENCE':'DONE',claims:[{type:defective?'UNKNOWN':'FACT',statement:defective?'Original quote does not establish the assertion that authentication is disabled.':'Independent source check confirmed exact original quote and edition.',evidence_refs:[ref.evidence_id]}]};
  output={model,choices:[{finish_reason:'stop',message:{content:JSON.stringify(content)}}],usage:{prompt_tokens:250,completion_tokens:80,total_tokens:330}};res.setHeader('X-AI-Core-Local-Token-Budget',JSON.stringify({context_tokens:32768,effective_max_tokens:body.max_tokens}));
@@ -41,8 +53,59 @@ for(const defective of [false,true])test('Qwen source graph retains exact editio
  const plan={disposition:'PLAN',expected_decision:'Exact read-only source',action_plan:['Research','Review'],model_selection:{roles:['researcher','local_reviewer'],policy:'Only existing read-only tools',work_graph:[node('research','research','researcher'),node('review','review','local_reviewer',['research'])]},tool_selection:'source.verify',correction:'none',verification:'original evidence',completion_criteria:'exact source and independent review',evidence_refs:[],unknowns:[]};
  const opts={chatOrigin:{chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()},commandMode:'QWEN_ONLY',researchRoles:['researcher','local_reviewer'],commandPlan:{case_id:'chat_dev_0123456789abcdef',planning_deadline_at:null,candidate:plan,graph_execution:'READ_ONLY_V1'}};
  const accepted=await workflow.startAnalysis({repo,rawRequest:requirement,executionProfile:'PERSONAL_DEVELOPMENT'},opts);let st;for(let i=0;i<400;i++){st=workflow.status(accepted.run_id);if(['DONE','BLOCKED','FAILED'].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,20));}
- assert.deepEqual(errors,[]);assert.equal(st.durable.job_status,'DONE',JSON.stringify({durable:st.durable,result:st.read_only_research,calls:calls.map(c=>({review:c.review,system:c.system.slice(0,300),text:c.text.slice(0,300)}))}));assert.equal(acquisitions,1);assert.deepEqual(calls.map(c=>c.review),[false,false,true,true],JSON.stringify(st.read_only_research?.graph_results));assert.equal(st.read_only_research.local_review.verdict,defective?'INSUFFICIENT_EVIDENCE':'PASS');assert.equal(st.read_only_research.mission_complete,false);assert.equal(st.read_only_research.patch_applied,false);assert.equal(fs.readFileSync(path.join(repo,'a.js'),'utf8'),'module.exports=42;\n');
- const refs=authority.loadDurable(accepted.run_id).manifest.workflow_input_refs;const acq=Object.entries(refs).find(([k])=>k.startsWith('graph_external_'));assert.ok(acq);const saved=authority.readDurableRecord(acq[1]).payload;assert.ok(JSON.stringify(saved).includes(sha(exact)));assert.equal(saved.acquisition.collection.coverage,null);const graphStages=Object.entries(refs).filter(([k])=>k.startsWith('graph_task_')).map(([,r])=>authority.readDurableRecord(r).payload);const receipts=graphStages.flatMap(x=>x.observation.tool_evidence).filter(r=>r.tool==='source.verify');assert.equal(receipts.length,2);const research=receipts.find(r=>r.data.request_binding.actor_role==='researcher'),review=receipts.find(r=>r.data.request_binding.actor_role==='local_reviewer');assert.ok(research&&review);assert.notEqual(research.evidence_id,review.evidence_id);assert.notEqual(research.data.request_binding.task_context_sha256,review.data.request_binding.task_context_sha256);assert.equal(research.data.usable_for_supported_claim,true);assert.equal(review.data.usable_for_supported_claim,!defective);assert.equal(review.data.version_applicability_status,'VERIFIED');assert.equal(review.data.claim_support_status,defective?'UNKNOWN':'SUPPORTED');assert.equal((await workflow.startAnalysis({repo,rawRequest:requirement,executionProfile:'PERSONAL_DEVELOPMENT'},opts)).run_id,accepted.run_id);assert.equal(acquisitions,1);
+ assert.deepEqual(errors,[]);assert.equal(st.durable.job_status,'DONE',JSON.stringify({durable:st.durable,result:st.read_only_research,calls:calls.map(c=>({review:c.review,system:c.system.slice(0,300),text:c.text.slice(0,300)}))}));assert.equal(acquisitions,1);assert.deepEqual(calls.map(c=>c.review),[false,false,false,true,true],JSON.stringify(st.read_only_research?.graph_results));assert.equal(st.read_only_research.local_review.verdict,defective?'INSUFFICIENT_EVIDENCE':'PASS');assert.equal(st.read_only_research.mission_complete,false);assert.equal(st.read_only_research.patch_applied,false);assert.equal(fs.readFileSync(path.join(repo,'a.js'),'utf8'),'module.exports=42;\n');
+ const refs=authority.loadDurable(accepted.run_id).manifest.workflow_input_refs;const acq=Object.entries(refs).find(([k])=>k.startsWith('graph_external_'));assert.ok(acq);const saved=authority.readDurableRecord(acq[1]).payload;assert.ok(JSON.stringify(saved).includes(sha(exact)));assert.equal(saved.acquisition.collection.coverage,null);const graphStages=Object.entries(refs).filter(([k])=>k.startsWith('graph_task_')).map(([,r])=>authority.readDurableRecord(r).payload);const receipts=graphStages.flatMap(x=>x.observation.tool_evidence).filter(r=>r.tool==='source.verify');assert.equal(receipts.length,2);const research=receipts.find(r=>r.data.request_binding.actor_role==='researcher'),review=receipts.find(r=>r.data.request_binding.actor_role==='local_reviewer');assert.ok(research&&review);assert.notEqual(research.evidence_id,review.evidence_id);assert.notEqual(research.data.request_binding.task_context_sha256,review.data.request_binding.task_context_sha256);assert.equal(research.data.usable_for_supported_claim,true);assert.equal(review.data.usable_for_supported_claim,!defective);assert.equal(review.data.version_applicability_status,'VERIFIED');assert.equal(review.data.claim_support_status,defective?'UNKNOWN':'SUPPORTED');assert.equal((await workflow.startAnalysis({repo,rawRequest:requirement,executionProfile:'PERSONAL_DEVELOPMENT'},opts)).run_id,accepted.run_id);assert.equal(acquisitions,1);assert.equal(calls.length,5);
  edition='V1.2.3';await assert.rejects(evidenceSearch.collect({query:requirement,conditions:[{class:'CORE',field:'text',operator:'CONTAINS',expected_value:'--fixture-flag'},{class:'REQUIRED_CONTEXT',field:'version',operator:'EQ',expected_value:version}]}),{code:'EVIDENCE_SEARCH_COLLECTION_CONTRACT'});assert.equal(acquisitions,2);edition=version;const retry=await evidenceSearch.collect({query:requirement,conditions:[{class:'CORE',field:'text',operator:'CONTAINS',expected_value:'--fixture-flag'},{class:'REQUIRED_CONTEXT',field:'version',operator:'EQ',expected_value:version}]});assert.equal(retry.official.length,1);assert.equal(retry.official[0].version,version);assert.equal(acquisitions,3);
  }finally{if(server.listening){server.closeAllConnections();await new Promise(r=>server.close(r));}lock.close();fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('direct Qwen procedure selection resumes the exact accepted role state without fabricating evidence or Tool dispatch',async()=>{
+ const {runRoleWithReadOnlyTools}=require('../control/tool-loop.js');
+ let calls=0,tools=0,saved;
+ const runtime={availableTools:['source.verify','evidence.read'],execute:async()=>{tools++;throw Error('unexpected dispatch');}};
+ const input={role:'researcher',executionModel:'qwen38',user:'verify source',toolRuntime:runtime,strictEvidenceRefs:true,maxToolRounds:3};
+ const aiCore={active_role_profile:'PERSONAL_DEVELOPMENT',call:async(_,opts)=>{
+  calls++;
+  if(calls===1){assert.ok(!opts.selectedSkillIds.includes('contradictory-source-detection'));return {content:JSON.stringify({procedure_request:'contradictory-source-detection'})};}
+  assert.ok(opts.selectedSkillIds.includes('contradictory-source-detection'));
+  assert.doesNotMatch(opts.system,/RESEARCH_PROCEDURE_CATALOG=/);
+  assert.deepEqual(opts.availableTools,['evidence.read','source.verify']);
+  return {content:JSON.stringify({research_status:'INSUFFICIENT_EVIDENCE',answer:'UNKNOWN',evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:null})};
+ }};
+ await assert.rejects(runRoleWithReadOnlyTools({...input,aiCore,durableHooks:{onRoundCommitted:async ({continuationState})=>{saved=continuationState;throw Error('simulated process interruption');}}}),/simulated process interruption/);
+ assert.equal(saved.rounds_completed,1);assert.equal(saved.total_calls,0);assert.deepEqual(saved.observations,[]);assert.deepEqual(saved.completed_effect_ids,[]);
+ const result=await runRoleWithReadOnlyTools({...input,aiCore,continuationState:saved});
+ assert.equal(result.validated_output.research_status,'INSUFFICIENT_EVIDENCE');
+ assert.equal(result.tool_loop.total_calls,0);assert.deepEqual(result.tool_loop.evidence_ids,[]);assert.equal(calls,3);assert.equal(tools,0);
+});
+
+for(const [name,role,executionModel,output] of [
+ ['foreign role skill','researcher','qwen38',{procedure_request:'cross-refutation'}],
+ ['unknown skill','researcher','qwen38',{procedure_request:'unknown'}],
+ ['mixed activation and tool','researcher','qwen38',{procedure_request:'contradictory-source-detection',tool_requests:[{tool:'source.verify',arguments:{},reason:'mixed'}]}],
+ ['independent reviewer isolation','local_reviewer','qwen38',{procedure_request:'contradictory-source-detection'}],
+ ['MiMo route isolation','researcher','mimo9b',{procedure_request:'contradictory-source-detection'}],
+])test('procedure request rejects '+name+' before any Tool dispatch',async()=>{
+ const {runRoleWithReadOnlyTools}=require('../control/tool-loop.js');let tools=0;
+ const runtime={availableTools:['source.verify','evidence.read'],execute:async()=>{tools++;throw Error('unexpected dispatch');}};
+ await assert.rejects(runRoleWithReadOnlyTools({role,executionModel,user:'verify source',toolRuntime:runtime,aiCore:{active_role_profile:'PERSONAL_DEVELOPMENT',call:async()=>({content:JSON.stringify(output)})}}),/RESEARCH_PROCEDURE_NOT_ADMITTED/);
+ assert.equal(tools,0);
+});
+
+test('direct Qwen procedure activation cannot be repeated or expand the preselected tool scope',async()=>{
+ const {runRoleWithReadOnlyTools}=require('../control/tool-loop.js');let calls=0,tools=0;
+ const runtime={availableTools:['source.verify','evidence.read'],execute:async()=>{tools++;throw Error('unexpected dispatch');}};
+ await assert.rejects(runRoleWithReadOnlyTools({role:'researcher',executionModel:'qwen38',user:'verify source',toolRuntime:runtime,aiCore:{active_role_profile:'PERSONAL_DEVELOPMENT',call:async(_,opts)=>{
+  calls++;
+  if(calls===2){assert.ok(opts.selectedSkillIds.includes('contradictory-source-detection'));assert.doesNotMatch(opts.system,/RESEARCH_PROCEDURE_CATALOG=/);}
+  return {content:JSON.stringify({procedure_request:'contradictory-source-detection'})};
+ }}}),/RESEARCH_PROCEDURE_NOT_ADMITTED/);
+ assert.equal(calls,2);assert.equal(tools,0);
+ // With only foundation selected, the extra evidence.read capability is
+ // outside the initial allowed scope. A procedure cannot admit that tool.
+ await assert.rejects(runRoleWithReadOnlyTools({role:'researcher',executionModel:'qwen38',user:'x',toolRuntime:runtime,aiCore:{active_role_profile:'PERSONAL_DEVELOPMENT',call:async(_,opts)=>{
+  assert.deepEqual(opts.availableTools,['source.verify']);
+  return {content:JSON.stringify({procedure_request:'contradictory-source-detection'})};
+ }}}),/RESEARCH_PROCEDURE_NOT_ADMITTED/);
+ assert.equal(tools,0);
 });

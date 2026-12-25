@@ -658,7 +658,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(nativeScoutSelected&&(nativeScoutIntent||!checkpoint&&!continuationState&&!recoverCompletedOnly&&!recoverPendingRole)){
       if(route.reasoningBudgetTokens!==undefined||thinkingOverride===false||route.promptCache===false)throw Error("NATIVE_SCOUT_EXPLICIT_MODEL_POLICY_NOT_SUPPORTED");
       const selected=availableForSelection(role,toolRuntime,selectionTask,{extraSystem:system});
-      if(!selected.tools.includes("source.read")||selected.tools.some(t=>!["source.read","source.search","symbol.lookup","dependency.map","test.inventory"].includes(t)))throw Error("NATIVE_SCOUT_TOOL_SCOPE_NOT_ADMITTED");
+      if(!selected.tools.includes("source.read")||selected.tools.some(t=>!["source.read","source.search","symbol.lookup","dependency.map","source.structure","test.inventory"].includes(t)))throw Error("NATIVE_SCOUT_TOOL_SCOPE_NOT_ADMITTED");
       const compiled=require("./control/invocation-compiler.js").compileInvocation(role,{task:selectionTask,extraSystem:system,selectedSkillIds:selected.skillIds,availableTools:selected.tools,personalDevelopment:true,deferredScoutSkills:true});
       const {scoutSkillCatalog,validateScoutSkillObservation}=require("./control/pydantic-candidate-port.js");
       const scoutSystem=compiled.system+"\nRegistered initial evidence IDs: "+baseEvidenceIds.join(",")+". Use actual source observations, exact source quotations and factual dependency analysis; preserve material UNKNOWNs. Static navigation is not runtime execution.";

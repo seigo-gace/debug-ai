@@ -45,6 +45,13 @@ COPY docs ./docs
 RUN chmod 0555 /app/bin/debugai.js /app/bin/debugai-mcp.mjs && ln -s /app/bin/debugai.js /usr/local/bin/debugai
 COPY orchestrator ./orchestrator
 COPY server ./server
+# Fixed optional read-only TypeScript/Swift structural locator, original MIT asset.
+COPY vendor/agent-scripts-project-structure/map.ts vendor/agent-scripts-project-structure/SKILL.md vendor/agent-scripts-project-structure/LICENSE vendor/agent-scripts-project-structure/DEBUGAI_PROVENANCE.json vendor/agent-scripts-project-structure/package.json vendor/agent-scripts-project-structure/package-lock.json /opt/debugai-project-structure/
+RUN cd /opt/debugai-project-structure \
+    && npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
+    && node -e "if(require('./node_modules/typescript/package.json').version!=='6.0.3')throw Error('parser version')" \
+    && chown -R root:root /opt/debugai-project-structure \
+    && chmod -R a-w /opt/debugai-project-structure
 COPY --from=durable-native-builder /src/build/native/debugai-durable-lock.node ./build/native/debugai-durable-lock.node
 COPY --from=durable-native-builder /src/build/native/debugai-durable-lock.provenance.json ./build/native/debugai-durable-lock.provenance.json
 RUN chmod 0555 /app/build/native/debugai-durable-lock.node \

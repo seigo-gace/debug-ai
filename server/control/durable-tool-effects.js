@@ -6,13 +6,14 @@ const {assertToolResultIntegrity}=require("./read-only-tool-runtime.js");
 
 const TOOL_CONTRACT_VERSION="debugai.read-only-tool-runtime/v1";
 const ENVIRONMENT_DIGEST=contentHash({runtime:"debugai.read-only-tool-runtime",contract:TOOL_CONTRACT_VERSION});
+const environmentFor=tool=>tool==="source.structure"?contentHash({runtime:ENVIRONMENT_DIGEST,asset:require("./project-structure-equipment.js").ASSET_BINDING}):ENVIRONMENT_DIGEST;
 const NON_REUSABLE_TOOLS=new Set(["authority.search"]);
 
 function safeId(value,label){const v=String(value||"");if(!/^[A-Za-z0-9._-]{1,200}$/.test(v))throw new Error(`${label}_INVALID`);return v;}
 function effectRecordPath(effectId){return `durable/effect-ledger/${safeId(effectId,"EFFECT_ID")}.json`;}
 function effectDispatchPath(effectId){return `durable/effect-ledger/${safeId(effectId,"EFFECT_ID")}.dispatch.json`;}
 function toolResultPath(effectId){return `durable/tool-result/${safeId(effectId,"EFFECT_ID")}.json`;}
-function effectFields({runId,roleExecutionId,workUnitId,tool,args,inputBindingDigest,repoSnapshotId}){assertReplayEligibleOperation(tool);return{run_id:runId,role_execution_id:roleExecutionId,work_unit_id:workUnitId,operation_name:tool,tool_contract_version:TOOL_CONTRACT_VERSION,canonical_arguments_digest:contentHash(args||{}),input_binding_digest:inputBindingDigest,repo_snapshot_id:repoSnapshotId,verification_environment_digest:ENVIRONMENT_DIGEST,freshness_policy_ref:tool==="authority.search"?"authority-search-current/v1":null};}
+function effectFields({runId,roleExecutionId,workUnitId,tool,args,inputBindingDigest,repoSnapshotId}){assertReplayEligibleOperation(tool);return{run_id:runId,role_execution_id:roleExecutionId,work_unit_id:workUnitId,operation_name:tool,tool_contract_version:TOOL_CONTRACT_VERSION,canonical_arguments_digest:contentHash(args||{}),input_binding_digest:inputBindingDigest,repo_snapshot_id:repoSnapshotId,verification_environment_digest:environmentFor(tool),freshness_policy_ref:tool==="authority.search"?"authority-search-current/v1":null};}
 function expectedEffectId(context){return deriveEffectId(effectFields(context));}
 function isReusableTool(tool){return !NON_REUSABLE_TOOLS.has(String(tool||""));}
 
@@ -30,7 +31,7 @@ function createDurableToolEffectHooks({authority,runId,roleExecutionId,attemptId
       if(!records.every(({path,record})=>{const saved=authority.readDurableRecord(path,{allowMissing:true});return saved&&contentHash(saved)===contentHash(record);}))throw error;
     }
   }
-  const makeIntent=(tool,args)=>makeIntentRecord({run_id:runId,role_execution_id:roleExecutionId,work_unit_id:workUnitId,operation_name:tool,tool_contract_version:TOOL_CONTRACT_VERSION,arguments:args,input_binding_digest:inputBindingDigest,repo_snapshot_id:repoSnapshotId,verification_environment_digest:ENVIRONMENT_DIGEST,freshness_policy_ref:tool==="authority.search"?"authority-search-current/v1":null,producing_attempt_id:attemptId});
+  const makeIntent=(tool,args)=>makeIntentRecord({run_id:runId,role_execution_id:roleExecutionId,work_unit_id:workUnitId,operation_name:tool,tool_contract_version:TOOL_CONTRACT_VERSION,arguments:args,input_binding_digest:inputBindingDigest,repo_snapshot_id:repoSnapshotId,verification_environment_digest:environmentFor(tool),freshness_policy_ref:tool==="authority.search"?"authority-search-current/v1":null,producing_attempt_id:attemptId});
   return{
     ...(guardDispatch?{async onToolDispatch({tool,arguments:args}){
       const intent=makeIntent(tool,args),existing=readDispatch(intent.effect_id);
@@ -56,7 +57,7 @@ function createDurableToolEffectHooks({authority,runId,roleExecutionId,attemptId
       }
       verifyEffectIdentity(record);
       if(record.effect_id!==effectId||record.result_ref!==toolResultPath(effectId))return{reused:false,reason:"EFFECT_BINDING_MISMATCH"};
-      if(record.input_binding_digest!==inputBindingDigest||record.repo_snapshot_id!==repoSnapshotId||record.tool_contract_version!==TOOL_CONTRACT_VERSION||record.verification_environment_digest!==ENVIRONMENT_DIGEST)return{reused:false};
+      if(record.input_binding_digest!==inputBindingDigest||record.repo_snapshot_id!==repoSnapshotId||record.tool_contract_version!==TOOL_CONTRACT_VERSION||record.verification_environment_digest!==environmentFor(tool))return{reused:false};
       const result=authority.readDurableRecord(toolResultPath(effectId),{expectedSchema:"debugai.tool-result/v1",allowMissing:true});if(!result)return{reused:false};assertToolResultIntegrity(result);if(result.tool!==tool||contentHash(result)!==record.result_digest)return{reused:false};
       return{reused:true,result,effect_id:effectId};
     },
@@ -75,7 +76,7 @@ function createDurableToolEffectHooks({authority,runId,roleExecutionId,attemptId
       }
       assertToolResultIntegrity(result);
       if(result.tool!==tool)throw new Error("DURABLE_TOOL_RESULT_BINDING_MISMATCH");
-      const intent=makeIntentRecord({run_id:runId,role_execution_id:roleExecutionId,work_unit_id:workUnitId,operation_name:tool,tool_contract_version:TOOL_CONTRACT_VERSION,arguments:args,input_binding_digest:inputBindingDigest,repo_snapshot_id:repoSnapshotId,verification_environment_digest:ENVIRONMENT_DIGEST,freshness_policy_ref:tool==="authority.search"?"authority-search-current/v1":null,producing_attempt_id:attemptId});
+      const intent=makeIntentRecord({run_id:runId,role_execution_id:roleExecutionId,work_unit_id:workUnitId,operation_name:tool,tool_contract_version:TOOL_CONTRACT_VERSION,arguments:args,input_binding_digest:inputBindingDigest,repo_snapshot_id:repoSnapshotId,verification_environment_digest:environmentFor(tool),freshness_policy_ref:tool==="authority.search"?"authority-search-current/v1":null,producing_attempt_id:attemptId});
       const authorized=guardDispatch?readDispatch(intent.effect_id):makeDispatchAuthorizedRecord({intentRecord:intent,producing_attempt_id:attemptId});
       if(!authorized||authorized.status!=="DISPATCH_AUTHORIZED"||authorized.effect_id!==intent.effect_id)throw Error("DURABLE_TOOL_DISPATCH_RECEIPT_MISSING");
       verifyEffectIdentity(authorized);

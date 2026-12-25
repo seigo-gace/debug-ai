@@ -17,7 +17,7 @@ const SEARCH_EXT=/\.(?:[cm]?[jt]sx?|json|md|py|go|rs|java|kt|kts|cs|cpp|cc|c|h|h
 const TS_JS_EXT=/\.(?:[cm]?[jt]sx?)$/i;
 const SKIP_DIRS=new Set([".git","node_modules","dist","build","coverage",".next",".cache","runtime"]);
 const {readPublicGitHubSource,matchesPublicGitHubSource}=require("../adapters/public-github-source.js");
-const AVAILABLE_TOOLS=Object.freeze(["source.read","source.search","symbol.lookup","dependency.map","test.inventory","evidence.read","knowledge.search","authority.search","authority.github.read"]);
+const AVAILABLE_TOOLS=Object.freeze(["source.read","source.search","symbol.lookup","dependency.map","source.structure","test.inventory","evidence.read","knowledge.search","authority.search","authority.github.read"]);
 const EVIDENCE_CONTEXT=Symbol("debugai.evidence-read-context");
 
 function sha256(v){return crypto.createHash("sha256").update(v).digest("hex");}
@@ -523,6 +523,7 @@ function createReadOnlyToolRuntime({repo,repoPolicy=new RepoPolicy(),tgserver=nu
     else if(tool==="source.search"){if(args.all_matches!==undefined&&typeof args.all_matches!=="boolean")throw Error("SOURCE_SEARCH_MODE_INVALID");searchCoverage={};data=searchSource(root,args.query,{limit:Math.max(1,Math.min(20,Number(args.limit)||12)),maxFiles:Math.max(50,Math.min(1000,Number(args.max_files)||500)),coverage:searchCoverage,allMatches:args.all_matches===true});}
     else if(tool==="symbol.lookup")data=await symbolLookup(root,args,{lspFactory:lspFactory||((options)=>new TypeScript7LspClient(options))});
     else if(tool==="dependency.map")data=localDependencyMap(root,args.path);
+    else if(tool==="source.structure")data=require("./project-structure-equipment.js").projectStructure(root,args,resolveSafeFile);
     else if(tool==="test.inventory")data=testInventory(root);
     else if(tool==="evidence.read"){
       const id=String(args.evidence_id||"").trim();if(!id)throw new Error("EVIDENCE_READ_ID_REQUIRED");
@@ -556,7 +557,7 @@ function createReadOnlyToolRuntime({repo,repoPolicy=new RepoPolicy(),tgserver=nu
     }
     const result=makeToolResult(tool,data,{searchCoverage});assertToolResultIntegrity(result);if(evidenceContext)addEvidenceToContext(evidenceContext,[result]);return result;
   }
-  const availableTools=AVAILABLE_TOOLS.filter(tool=>tool==="knowledge.search"?typeof tgserver?.search==="function":tool==="authority.search"?typeof evidenceSearch?.[searchMethod]==="function":tool==="authority.github.read"?typeof publicGitHubFetch==="function":true);
+  const availableTools=AVAILABLE_TOOLS.filter(tool=>tool==="source.structure"?require("./project-structure-equipment.js").available():tool==="knowledge.search"?typeof tgserver?.search==="function":tool==="authority.search"?typeof evidenceSearch?.[searchMethod]==="function":tool==="authority.github.read"?typeof publicGitHubFetch==="function":true);
   return {repo:root,availableTools,createEvidenceContext,addEvidenceToContext,execute};
 }
 module.exports={AVAILABLE_TOOLS,stableStringify,normalizeRel,blockedReadPath,resolveSafeFile,readText,walkFiles,planningSourceLocators,searchSource,localDependencyMap,testInventory,observedStackLocations,initialInvestigationEvidence,languageIdFor,repoRelativeLocation,sanitizeSymbols,symbolLookup,toolResultHash,makeToolResult,assertToolResultIntegrity,collectionEvidenceRecords,collectionEvidenceIds,normalizeRegisteredEvidence,evidenceProjection,evidenceViewCandidates,addEvidenceToContext,createEvidenceContext,createReadOnlyToolRuntime};

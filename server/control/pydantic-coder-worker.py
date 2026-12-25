@@ -94,9 +94,12 @@ def run_scout(model,config,accounting):
         if offset_chars is not None:args["offset_chars"]=offset_chars
         if expected_sha256 is not None:args["expected_sha256"]=expected_sha256
         return rpc("role_tool",tool="symbol.lookup",arguments=args)
+    def source_structure(paths:list[str],mode:str="dense",members:bool=False)->dict:
+        """Map explicitly selected TypeScript/Swift files; a locator only, never call-edge or absence proof."""
+        return rpc("role_tool",tool="source.structure",arguments=dict(paths=paths,mode=mode,members=members))
     def test_inventory()->dict:
         return rpc("role_tool",tool="test.inventory",arguments={})
-    choices={"test.inventory":test_inventory,"source.read":source_read,"source.search":source_search,"dependency.map":dependency_map,"symbol.lookup":symbol_lookup}
+    choices={"test.inventory":test_inventory,"source.read":source_read,"source.search":source_search,"dependency.map":dependency_map,"symbol.lookup":symbol_lookup,"source.structure":source_structure}
     if not tools or not tools<=choices.keys():raise RuntimeError("SCOUT_TOOL_NOT_ADMITTED")
     for name in sorted(tools):agent.tool_plain(choices[name])
     result=agent.run_sync(config["task"],usage_limits=UsageLimits(request_limit=config["request_limit"]))
