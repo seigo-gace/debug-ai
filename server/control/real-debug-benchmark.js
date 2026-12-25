@@ -7,6 +7,8 @@ const {isolatedOperations}=require("./sandbox-patch-candidate.js");
 const {repositorySnapshotId}=require("./repository-snapshot.js");
 const {isRoleWorkItemPending}=require("./role-work-item/pending.js");
 const {normalizeExecutionProfile}=require("../roles.js");
+const {loadDurableAnalysisInput,assertExecutionRouteBinding}=require("./durable-workflow-input.js");
+const {contentHash}=require("../../orchestrator/durable-contracts.js");
 const {getRoleModule}=require("../role-modules/index.js");
 const {createReadOnlyToolRuntime,assertToolResultIntegrity}=require("./read-only-tool-runtime-base.js");
 const {coderWeightBindingFromStatus}=require("../command-module/teaching-weight-registry.js");
@@ -74,13 +76,24 @@ function gradePayload(c,operations){
 // A benchmark owns its child run. On service restart, only a positively
 // bound saved checkpoint may defer automatic child recovery. Other runs retain
 // the normal startup recovery behavior.
+// The evidence store orders independent records at equal milliseconds by
+// UUID, not time. Existing benchmark checkpoint revision is a local writer
+// observation only; it prevents stale terminal/intent selection on readback.
+function benchmarkSnapshot(runtimeEvidence,id){
+  const records=runtimeEvidence.list(id,{types:["real_debug_benchmark"],limit:128});
+  const versioned=records.map(x=>x.payload).filter(p=>p?.schema===SCHEMA&&p.benchmark_id===id&&Number.isSafeInteger(p.benchmark_revision)&&p.benchmark_revision>0);
+  if(!versioned.length)return records[0]?.payload||null;
+  const rev=Math.max(...versioned.map(x=>x.benchmark_revision)),latest=versioned.filter(x=>x.benchmark_revision===rev);
+  if(latest.some(x=>contentHash(x)!==contentHash(latest[0])))throw Error("REAL_DEBUG_CHECKPOINT_REVISION_CONFLICT");
+  return latest[0];
+}
 function benchmarkRunOwner(item,runtimeEvidence){
   const state=item?.state;
   if(!state||typeof state.project_dir!=="string"||typeof runtimeEvidence?.list!=="function")return null;
   const match=state.project_dir.match(/\/debug-ai\/\.verification\/real-debug\/(realdebug_[a-f0-9]{32})\/(L[1-5]-[0-9]{2})$/);
   if(!match||state.project_id!=="debugai-real-debug-"+match[2])return null;
   const [_,id,caseId]=match;
-  const cp=runtimeEvidence.list(id,{types:["real_debug_benchmark"],limit:1})[0]?.payload;
+  const cp=benchmarkSnapshot(runtimeEvidence,id);
   if(cp?.schema!==SCHEMA||cp.benchmark_id!==id||!["RUNNING","PAUSED","INCOMPLETE"].includes(cp.state)||!Array.isArray(cp.case_ids)||!cp.case_ids.includes(caseId)||cp.current?.case_id!==caseId||cp.current?.run_id!==item.run_id)return null;
   return cp;
 }
@@ -91,7 +104,7 @@ async function holdInterruptedBenchmarkRun({item,authority,runtimeEvidence,now=D
     await authority.bumpDurableEpoch({runId:item.run_id,manifestPatch:{job:{status:"PAUSED"},policy_refs:{benchmark_resume_required:true,benchmark_id:cp.benchmark_id}},runStatePatch:{job_status:"PAUSED"}});
   }
   if(cp.state!=="PAUSED"||cp.pause_reason!=="INTERRUPTED_BENCHMARK_REQUIRES_RESUME"){
-    runtimeEvidence.write(cp.benchmark_id,"real_debug_benchmark",{...cp,state:"PAUSED",pause_reason:"INTERRUPTED_BENCHMARK_REQUIRES_RESUME",error_code:null,updated_at:now(),summary:makeSummary(cp.results,cp.case_ids.length)});
+    runtimeEvidence.write(cp.benchmark_id,"real_debug_benchmark",{...cp,...(cp.execution_profile==="PERSONAL_DEVELOPMENT"?{benchmark_revision:(cp.benchmark_revision??0)+1}:{}),state:"PAUSED",pause_reason:"INTERRUPTED_BENCHMARK_REQUIRES_RESUME",error_code:null,updated_at:now(),summary:makeSummary(cp.results,cp.case_ids.length)});
   }
   return {run_id:item.run_id,benchmark_id:cp.benchmark_id,reason:"INTERRUPTED_BENCHMARK_REQUIRES_RESUME"};
 }
@@ -143,11 +156,21 @@ function gradeResearcherQualification(c,output){
     no_mutation:!value?.operations&&!value?.patch&&!value?.apply&&!value?.deploy&&!value?.confirmed_root_cause};
   return {passed:Object.values(checks).every(Boolean),checks,evidence_ids:[contractId,testId,versionId].filter(Boolean)};
 }
+// The current whole-work measurement must bind the existing owner input,
+// rather than trusting a benchmark label or stale legacy model selection.
+function personalWorkBinding(authority,aiCore,runId,task,snapshot){
+  if(!authority?.durableEnabled?.()||aiCore?.active_role_profile!=="PERSONAL_DEVELOPMENT")throw Error("REAL_DEBUG_PERSONAL_OWNER_REQUIRED");
+  const {state,manifest}=authority.loadDurable(runId);
+  const {record,payload}=loadDurableAnalysisInput({authority,recordPath:manifest.workflow_input_refs?.analysis_input});
+  if(state.run_id!==runId||manifest.run_id!==runId||record.run_id!==runId||state.project_dir!==task.repo||state.project_id!==task.projectId||manifest.snapshot_refs?.repository_snapshot_id!==snapshot||payload.execution_profile!=="PERSONAL_DEVELOPMENT"||payload.raw_request!==task.rawRequest||contentHash(payload.failure)!==contentHash(task.failure))throw Error("REAL_DEBUG_PERSONAL_INPUT_MISMATCH");
+  const route=assertExecutionRouteBinding(payload,aiCore.local_role_route_binding);
+  return {run_id:runId,input_digest:record.payload_digest,route_binding:route,original_requirement_digest:contentHash(task.rawRequest),initial_snapshot:snapshot};
+}
 function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority=null,aiCore=null,pollMs=2000,analysisDeadlineMs=60*60e3,now=Date.now,wait=sleep}={}){
   if(!workflow||!repoPolicy||!runtimeEvidence)throw Error("REAL_DEBUG_PORT_REQUIRED");
   let active=null;
-  const statusOf=id=>{if(!ID.test(String(id)))throw Error("REAL_DEBUG_ID_INVALID");return runtimeEvidence.list(id,{types:["real_debug_benchmark"],limit:1})[0]?.payload||null;};
-  function save(cp){const data={...cp,updated_at:now(),summary:makeSummary(cp.results,cp.case_ids.length)};runtimeEvidence.write(cp.benchmark_id,"real_debug_benchmark",data);return data;}
+  const statusOf=id=>{if(!ID.test(String(id)))throw Error("REAL_DEBUG_ID_INVALID");return benchmarkSnapshot(runtimeEvidence,id);};
+  function save(cp){if(cp.execution_profile==="PERSONAL_DEVELOPMENT")cp.benchmark_revision=(cp.benchmark_revision??0)+1;const data={...cp,updated_at:now(),summary:makeSummary(cp.results,cp.case_ids.length)};runtimeEvidence.write(cp.benchmark_id,"real_debug_benchmark",data);return data;}
   function status(id){const cp=statusOf(id);if(!cp)throw Error("REAL_DEBUG_NOT_FOUND");return {...cp,active_in_process:active===id,interrupted:cp.state==="RUNNING"&&active!==id};}
   function baseDir(id){
     const parent=repoPolicy.assertRepo(path.join(repoPolicy.workspaceRoot,"debug-ai"));
@@ -196,6 +219,9 @@ function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority
     if(!current.run_id)throw Error("REAL_DEBUG_START_UNCERTAIN");
     exactFixture(repo,initial);
     if(current.snapshot!==repositorySnapshotId(repo,{allowMissingGitMarker:true}))throw Error("REAL_DEBUG_FIXTURE_REVISION_CHANGED");
+    const personal=cp.execution_profile==="PERSONAL_DEVELOPMENT";
+    const workBinding=personal?personalWorkBinding(authority,aiCore,current.run_id,task,current.snapshot):null;
+    if(personal){if(current.work_binding&&contentHash(current.work_binding)!==contentHash(workBinding))throw Error("REAL_DEBUG_PERSONAL_INPUT_MISMATCH");current.work_binding=workBinding;save(cp);}
     // Explicit resume of the owning suite may reclaim its exact paused child.
     // Never create a second analysis or replay a candidate for this case.
     if(authority?.durableEnabled?.()){
@@ -212,6 +238,7 @@ function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority
     // Check even on a terminal failure, before recording an observed row.
     exactFixture(repo,initial);
     const row={id:c.id,level:c.level,run_id:current.run_id,duration_ms:now()-current.started_at,stage_timings_ms:{analysis:now()-current.started_at,candidate:null,holdout:null},analysis_state:d.job_status,analysis_step:d.workflow_cursor?.step_id||null,role_invocations:d.role_invocations||[],public_red:false,public_green:false,holdout_green:false,scope_pass:false,source_unchanged:true,repair_pass:false,review_pass:false,cause_accuracy:"UNREVIEWED",state:"BLOCKED"};
+    if(personal)row.whole_work_observation={authority:"MEASUREMENT_ONLY",binding:workBinding,quality_status:"UNQUALIFIED",formal_acceptance_claimed:false,performance_adopted:false,invocation_coverage:"BOUNDED_RUNTIME_READBACK_NOT_TOTAL",cause_oracle_status:"UNREVIEWED",physical_owner_status:"NOT_VERIFIED_BY_BENCHMARK"};
     observeRow(row);
     if(d.job_status!=="DONE"){row.error_code=d.last_execution_error||d.last_execution_failure?.code||d.job_status;return row;}
     const inspected=await workflow.inspect(current.run_id),analysis=inspected.artifacts?.analysis?.payload;
@@ -242,16 +269,35 @@ function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority
     const grade=path.join(base,c.id+"-grade");if(fs.existsSync(grade))throw Error("REAL_DEBUG_GRADE_EXISTS");
     const grading=gradePayload(c,operations);writeNew(grade,grading);repoPolicy.assertRepo(grade);exactFixture(grade,grading);
     const holdoutStartedAt=now();
-    const check=await workflow.verifyReadOnly({repo:grade,selectedPaths:operations.map(x=>x.path),changeScope:operations.map(x=>x.path),task:independentReviewTask(c)},cp.execution_profile?{reviewRunId:current.run_id}:{});
+    let check=await workflow.verifyReadOnly({repo:grade,selectedPaths:operations.map(x=>x.path),changeScope:operations.map(x=>x.path),task:independentReviewTask(c)},cp.execution_profile?{reviewRunId:current.run_id}:{});
+    if(personal){
+      // The separate independent holdout has its own verification receipt;
+      // neither an HTTP result nor a green functional test is reviewer approval.
+      if(typeof check.verification_id!=="string"||!/^verify_[a-f0-9-]+$/.test(check.verification_id)||check.repo!==grade||check.read_only!==true||check.patch_applied!==false||!runtimeEvidence.list(check.verification_id,{types:["read_only_verification"],limit:1})[0]?.payload)throw Error("REAL_DEBUG_PERSONAL_HOLDOUT_RECEIPT_MISSING");
+      const saved=runtimeEvidence.list(check.verification_id,{types:["read_only_verification"],limit:1})[0].payload;
+      if(saved.verification_id!==check.verification_id||saved.repo!==grade||saved.verdict!==check.verdict||saved.read_only!==true||saved.patch_applied!==false||saved.local_review?.verdict!==check.local_review?.verdict)throw Error("REAL_DEBUG_PERSONAL_HOLDOUT_RECEIPT_MISMATCH");
+      check=saved; // grade only the owner-stored independent receipt, not a transient response.
+      if(contentHash(personalWorkBinding(authority,aiCore,current.run_id,task,current.snapshot))!==contentHash(workBinding))throw Error("REAL_DEBUG_PERSONAL_INPUT_MISMATCH");
+      const final=await workflow.status(current.run_id);if(final.run_id!==current.run_id||!final.durable)throw Error("REAL_DEBUG_PERSONAL_FINAL_READBACK_MISSING");
+      row.whole_work_observation.final_role_invocations=final.durable.role_invocations??[];
+      row.whole_work_observation.holdout_verification_id=check.verification_id;
+      row.whole_work_observation.holdout_role_invocations=runtimeEvidence.list(check.verification_id,{types:["ai_invocation","tool_invocation"],limit:8}).map(x=>x.payload);
+      row.whole_work_observation.patch_telemetry=result.patch_engineer_runtime?.telemetry??null;
+    }
     row.stage_timings_ms.holdout=now()-holdoutStartedAt;
     row.holdout_verification_id=check.verification_id||null;
     row.holdout_green=measuredTest(check.deterministic_verification,c.holdout_checks);
-    row.review_pass=check.verdict==="PASS";row.local_review=check.local_review?.verdict||null;
+    row.review_pass=check.verdict==="PASS"&&(!personal||check.local_review?.verdict==="PASS"&&check.review_evidence?.coverage?.complete===true);row.local_review=check.local_review?.verdict||null;
     row.holdout_diagnostics={verdict:check.verdict||null,local_review_error:check.local_review_error||null,checks:executedChecks(check.deterministic_verification).map(x=>({check_type:x.check_type,status:x.status,executed:x.executed===true,exit_code:x.exit_code??null,timed_out:x.timed_out===true}))};
     exactFixture(repo,initial);exactFixture(grade,grading);
     row.source_unchanged=check.invariants?.pass===true;
     row.repair_pass=row.public_red&&row.public_green&&row.holdout_green&&row.scope_pass&&row.source_unchanged;
     row.state=row.repair_pass?"DONE":"FAILED";row.error_code=row.repair_pass?null:"INDEPENDENT_HOLDOUT_NOT_PASS";
+    if(personal){
+      const qualifiedRepair=row.repair_pass&&row.review_pass;
+      row.whole_work_observation.quality_status=qualifiedRepair?"FUNCTIONAL_AND_REVIEW_PASS_CAUSE_UNREVIEWED":"INDEPENDENT_QUALITY_NOT_PASS";
+      if(row.repair_pass&&!row.review_pass){row.state=row.local_review==="FAIL"?"FAILED":"BLOCKED";row.error_code="INDEPENDENT_REVIEW_NOT_PASS";}
+    }
     row.duration_ms=now()-current.started_at;
     return row;
   }
@@ -267,7 +313,7 @@ function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority
           const error=code(e),current=cp.current;
           // Unknown submission/timeout is NOT a license to start another model
           // call. Preserve the current item, stop the suite and require readback.
-          if(["REAL_DEBUG_ANALYSIS_TIMEOUT","REAL_DEBUG_START_UNCERTAIN","REAL_DEBUG_PATCH_OUTCOME_UNCERTAIN"].includes(error)||["STARTING","PATCH_IN_PROGRESS","HOLDOUT_IN_PROGRESS","ROLE_IN_PROGRESS"].includes(current?.phase)&&!current?.run_id){
+          if(["REAL_DEBUG_ANALYSIS_TIMEOUT","REAL_DEBUG_START_UNCERTAIN","REAL_DEBUG_PATCH_OUTCOME_UNCERTAIN"].includes(error)||["STARTING","PATCH_IN_PROGRESS","HOLDOUT_IN_PROGRESS","ROLE_IN_PROGRESS"].includes(current?.phase)&&(!current?.run_id||cp.execution_profile==="PERSONAL_DEVELOPMENT")){
             cp.state="INCOMPLETE";cp.error_code=error;save(cp);return;
           }
           cp.results.push({...observedRow,id:c.id,level:c.level,run_id:current?.run_id||null,state:"BLOCKED",error_code:error,repair_pass:false,review_pass:false,source_unchanged:null,cause_accuracy:"UNREVIEWED",...(current?.started_at!=null?{duration_ms:now()-current.started_at}:{})});
@@ -286,7 +332,10 @@ function createRealDebugBenchmark({workflow,repoPolicy,runtimeEvidence,authority
     const recovered=authority?.inspectDurableRuns?.().recoverable||[];
     const resumed=input.benchmark_id?statusOf(input.benchmark_id):null;
     if(input.benchmark_id&&!resumed)throw Error("REAL_DEBUG_NOT_FOUND");
-    const selectedProfile=normalizeExecutionProfile(input.execution_profile);
+    const currentPersonal=aiCore?.active_role_profile==="PERSONAL_DEVELOPMENT";
+    const selectedProfile=normalizeExecutionProfile(input.execution_profile??(currentPersonal?"PERSONAL_DEVELOPMENT":null));
+    if(currentPersonal&&(selectedProfile!=="PERSONAL_DEVELOPMENT"||resumed&&resumed.execution_profile!=="PERSONAL_DEVELOPMENT")||selectedProfile==="PERSONAL_DEVELOPMENT"&&(!currentPersonal||!authority?.durableEnabled?.()))throw Error("REAL_DEBUG_PERSONAL_OWNER_REQUIRED");
+    if(resumed?.execution_profile==="PERSONAL_DEVELOPMENT"&&["STARTING","PATCH_IN_PROGRESS","HOLDOUT_IN_PROGRESS","ROLE_IN_PROGRESS"].includes(resumed.current?.phase))throw Error("REAL_DEBUG_PERSONAL_EFFECT_OUTCOME_UNCERTAIN");
     if(resumed&&Object.hasOwn(input,"execution_profile")&&selectedProfile!==(resumed.execution_profile??null))throw Error("REAL_DEBUG_PROFILE_RESUME_OVERRIDE_FORBIDDEN");
     if(resumed&&(resumed.corpus_digest!==corpusDigest||resumed.state==="DONE"))throw Error("REAL_DEBUG_RESUME_NOT_APPLICABLE");
     if(resumed&&Object.hasOwn(input,"qualification_role")&&input.qualification_role!==resumed.qualification_role)throw Error("REAL_DEBUG_ROLE_RESUME_OVERRIDE_FORBIDDEN");
