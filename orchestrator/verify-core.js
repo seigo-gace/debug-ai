@@ -296,7 +296,7 @@ function pythonCheck(repo,discovered,name){
   const status=pending?CheckStatus.NOT_CONFIGURED:r.timedOut?CheckStatus.BLOCKED:r.code===0&&receipt.status==="COMPLETED"?CheckStatus.PASS:CheckStatus.FAIL;
   return {name,check_type:CheckType.UNIT,status,
     reason:r.timedOut?"COMMAND_TIMEOUT":r.error_code?`SPAWN_${r.error_code}`:receipt.reason,
-    command:action.label,code:r.code,exit_code:r.code,process_exit_code:r.code,python_test_receipt:receipt,...(receipt.configuration?{configuration_preflight_executed:true}:{}),configured:!pending,executed:!pending,
+    command:action.label,code:r.code,exit_code:r.code,process_exit_code:r.code,python_test_receipt:receipt,...(discovered.package_scope?{python_package_scope:discovered.package_scope}:{}),...(receipt.configuration?{configuration_preflight_executed:true}:{}),configured:!pending,executed:!pending,
     duration_ms:r.duration_ms,stdout:r.stdout.slice(-12000),stderr:(r.stderr||r.error||"").slice(-12000)};
 }
 

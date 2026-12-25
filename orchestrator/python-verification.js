@@ -4,6 +4,9 @@
 const fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypto");
 const MAX_TEST_FILES=128;
 const TEST_ACTION="python.unittest";
+const PACKAGE_SCOPE="BOUNDED_ONE_LEVEL_EMPTY_INIT_PACKAGES";
+const PACKAGE_DIRS=new Set(["api","db","ui","bot"]);
+const PACKAGE_TEST_PATH=/^tests\/(?:(?:api|db|ui|bot)\/)?test_[A-Za-z0-9_]+\.py$/;
 const TEST_LABEL="python3 -I -B -S (stdlib unittest discover each admitted tests/test_*.py; nonempty suites)";
 // Explicit admitted source filenames come from discovery, not caller/model
 // arguments. Run each named file's suite in the same isolated interpreter,
@@ -29,9 +32,46 @@ if 'admitted_config_hash' in globals():
 print('DEBUGAI_PYTHON_UNITTEST_FILES='+digest+':'+(';'.join(','.join(map(str,row)) for row in rows)))
 print('DEBUGAI_PYTHON_UNITTEST_COMPLETE='+':'.join(map(str,totals)))
 sys.exit(0 if files and successful==len(files) else 1)`;
+// The original flat root discover behavior stays unchanged. Package mode
+// uses exact dotted module identities rather than basename discovery, which
+// would otherwise mix equal filenames across domains. Empty initializers
+// avoid package-level load_tests/import side effects before module loading.
+const PACKAGE_TEST_LABEL="python3 -I -B -S (stdlib unittest exact admitted one-level test package modules; nonempty suites)";
+const PACKAGE_TEST_SCRIPT=TEST_SCRIPT.replace(
+ "sys.path.insert(0,os.getcwd())",
+ `import importlib
+for package in sorted(set(['tests/__init__.py']+[os.path.dirname(p)+'/__init__.py' for p in sys.argv[1:]])):
+    try:
+        with open(os.open(package,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as stream:
+            if stream.read(1):
+                sys.exit(2)
+    except OSError:
+        sys.exit(2)
+sys.path.insert(0,os.getcwd())`
+).replace(
+ "suite=unittest.TestLoader().discover('tests',pattern=os.path.basename(rel))",
+ `name=rel[:-3].replace('/','.')
+    module=importlib.import_module(name)
+    expected=os.path.join(os.getcwd(),rel)
+    if getattr(module,'__file__',None)!=expected or getattr(getattr(module,'__spec__',None),'origin',None)!=expected:
+        sys.exit(2)
+    # Package mode does not silently substitute alternate imported cases or
+    # module load_tests hooks for the explicitly named original test module.
+    suite=unittest.TestSuite() if hasattr(module,'load_tests') else unittest.TestLoader().loadTestsFromModule(module)
+    def own_cases(s):
+        for item in s:
+            if isinstance(item,unittest.TestSuite):
+                if not own_cases(item): return False
+            elif not isinstance(item,unittest.TestCase) or item.__class__.__module__!=name:
+                return False
+        return True
+    if not own_cases(suite):
+        suite=unittest.TestSuite()`
+);
 const SYNTAX_SCRIPT="import sys, pathlib; p=pathlib.Path(sys.argv[1]); compile(p.read_bytes(),str(p),'exec')";
 const DEPENDENCY_NAMES=/^(?:pyproject\.toml|setup\.py|setup\.cfg|Pipfile(?:\.lock)?|poetry\.lock|uv\.lock|pdm\.lock|requirements[^/]*\.txt|environment\.ya?ml|tox\.ini|noxfile\.py|pytest\.ini)$/i;
 const MAX_CONFIG_BYTES=65536;
+const PACKAGE_CONFIG_LABEL="python3 -I -B -S (stdlib tomllib static project preflight; "+PACKAGE_TEST_LABEL.split("(")[1];
 const CONFIG_LABEL="python3 -I -B -S (stdlib tomllib static project preflight; "+TEST_LABEL.split("(")[1];
 // No parsing of project configuration by the Node orchestrator and no Python
 // requirement in its image. Only the existing isolated Python runner uses
@@ -88,6 +128,28 @@ function metadataConfiguration(root,entries){
   return {path:"pyproject.toml",sha256:crypto.createHash("sha256").update(buffer.subarray(0,bytes)).digest("hex"),qualification:"ISOLATED_TOMLLIB_PREFLIGHT_REQUIRED"};
  }catch{return null;}finally{if(fd!==undefined)fs.closeSync(fd);}
 }
+function emptyInitializer(root,rel){
+ let fd;try{const file=path.join(root,rel);if(fs.realpathSync(file)!==file)return false;fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);const st=fs.fstatSync(fd);return st.isFile()&&st.size===0;}catch{return false;}finally{if(fd!==undefined)fs.closeSync(fd);}
+}
+function boundedPackageEntries(dir){
+ let handle;try{handle=fs.opendirSync(dir);const entries=[];let e;while((e=handle.readSync())!==null){if(entries.length>=4096)return null;entries.push(e);}return entries;}catch{return null;}finally{handle?.closeSync();}
+}
+function packagePathScope(root,entries){
+ const dirs=entries.filter(e=>e.isDirectory()),recognized=dirs.filter(e=>PACKAGE_DIRS.has(e.name));
+ const init=["tests/__init__.py"],paths=[];let detected=false,dependencyDeclared=entries.some(e=>DEPENDENCY_NAMES.test(e.name)),qualified=recognized.length===dirs.length&&dirs.length>0;
+ for(const dir of recognized){
+  const relative="tests/"+dir.name,children=boundedPackageEntries(path.join(root,relative));init.push(relative+"/__init__.py");
+  if(!children){qualified=false;continue;}
+  detected=detected||children.some(e=>/\.py$/i.test(e.name));
+  dependencyDeclared=dependencyDeclared||children.some(e=>DEPENDENCY_NAMES.test(e.name));
+  const tests=children.filter(e=>/^test_[A-Za-z0-9_]+\.py$/.test(e.name)&&e.isFile()&&!e.isSymbolicLink()).map(e=>relative+"/"+e.name);
+  if(!tests.length||children.some(e=>!e.isFile()||e.isSymbolicLink()||(/^test_.*\.py$/i.test(e.name)&&!/^test_[A-Za-z0-9_]+\.py$/.test(e.name))))qualified=false;
+  paths.push(...tests);
+ }
+ if(!init.every(p=>emptyInitializer(root,p))||entries.some(e=>e.isSymbolicLink()||(!e.isDirectory()&&!e.isFile())||(e.isFile()&&/^test_.*\.py$/i.test(e.name)&&!/^test_[A-Za-z0-9_]+\.py$/.test(e.name))))qualified=false;
+ return {detected,qualified,paths,init,dependencyDeclared};
+}
+function pythonTestLabel(paths,configuration){const nested=Array.isArray(paths)&&paths.some(p=>typeof p==="string"&&p.split("/").length===3);return nested?(configuration?PACKAGE_CONFIG_LABEL:PACKAGE_TEST_LABEL):(configuration?CONFIG_LABEL:TEST_LABEL);}
 function discoverPythonChecks(repo){
  const root=fs.realpathSync(repo),names=fs.readdirSync(root,{withFileTypes:true}),dir=names.find(e=>e.name==="tests");
  const dependencyEntries=names.filter(e=>DEPENDENCY_NAMES.test(e.name)),dependencyDeclared=dependencyEntries.length>0,configuration=dependencyDeclared?metadataConfiguration(root,dependencyEntries):null;
@@ -96,14 +158,16 @@ function discoverPythonChecks(repo){
  if(!dir?.isDirectory()||dir.isSymbolicLink())return unavailable("NO_ROOT_TESTS_DIRECTORY");
  const entries=fs.readdirSync(path.join(root,"tests"),{withFileTypes:true});
  detected=detected||entries.some(e=>/\.py$/i.test(e.name));
- const tests=entries.filter(e=>/^test_[A-Za-z0-9_]+\.py$/.test(e.name)&&e.isFile()&&!e.isSymbolicLink()).map(e=>"tests/"+e.name).sort();
+ const nested=entries.some(e=>e.isDirectory())?packagePathScope(root,entries):null;
+ detected=detected||!!nested?.detected;
+ const tests=[...entries.filter(e=>/^test_[A-Za-z0-9_]+\.py$/.test(e.name)&&e.isFile()&&!e.isSymbolicLink()).map(e=>"tests/"+e.name),...(nested?.paths??[])].sort();
  if(!tests.length)return unavailable("NO_ROOT_UNITTEST_CANDIDATES");
  // No implicit pip or dependency installation, no conversion from pytest.
  // The only candidate configuration is one exact static project document.
  // Its content/version/dependency eligibility is decided by the isolated runtime.
- if(dependencyDeclared&&!configuration)return unavailable("DEPENDENCY_QUALIFICATION_REQUIRED",tests.slice(0,MAX_TEST_FILES));
- if(entries.some(e=>e.isDirectory()||e.isSymbolicLink())||tests.length>MAX_TEST_FILES)return unavailable("TEST_SCOPE_QUALIFICATION_REQUIRED",tests.slice(0,MAX_TEST_FILES));
- return {status:configuration?"STDLIB_CONFIGURATION_PREFLIGHT_REQUIRED":"AVAILABLE_STDLIB_DISCOVERY",detected:true,required_paths:tests,...(configuration?{configuration,snapshot_required_paths:[...tests,configuration.path]}:{}),check:{name:"test",configured:true,command:configuration?CONFIG_LABEL:TEST_LABEL},execution:"NOT_EXECUTED",coverage:"BOUNDED_ROOT_TESTS_CONVENTION"};
+ if(dependencyDeclared&&!configuration||nested?.dependencyDeclared)return unavailable("DEPENDENCY_QUALIFICATION_REQUIRED",tests.slice(0,MAX_TEST_FILES));
+ if(nested&&!nested.qualified||entries.some(e=>e.isSymbolicLink())||tests.length>MAX_TEST_FILES)return unavailable("TEST_SCOPE_QUALIFICATION_REQUIRED",tests.slice(0,MAX_TEST_FILES));
+ return {status:configuration?"STDLIB_CONFIGURATION_PREFLIGHT_REQUIRED":"AVAILABLE_STDLIB_DISCOVERY",detected:true,required_paths:tests,...(nested?{package_scope:PACKAGE_SCOPE}:{}),...(configuration?{configuration}:{}),...(configuration||nested?{snapshot_required_paths:[...tests,...(nested?.init??[]),...(configuration?[configuration.path]:[])]}:{}),check:{name:"test",configured:true,command:pythonTestLabel(tests,configuration)},execution:"NOT_EXECUTED",coverage:nested?PACKAGE_SCOPE:"BOUNDED_ROOT_TESTS_CONVENTION"};
 }
 function isPythonOraclePath(relative){
  const base=path.posix.basename(relative);
@@ -113,12 +177,12 @@ function resolvePythonTest(repo,args){
  if(Object.keys(args).length)throw Error("SANDBOX_PYTHON_ACTION_ARGS_INVALID");
  const discovery=discoverPythonChecks(repo);
  if(!discovery.check)throw Error("SANDBOX_PYTHON_TEST_SCOPE_NOT_QUALIFIED");
- const c=discovery.configuration;
- return {command:"python3",args:["-I","-B","-S","-c",c?CONFIG_SCRIPT+TEST_SCRIPT:TEST_SCRIPT,...(c?[c.sha256]:[]),...discovery.required_paths],label:discovery.check.command,required_paths:discovery.required_paths,...(c?{configuration:c}:{})};
+ const c=discovery.configuration,script=discovery.package_scope?PACKAGE_TEST_SCRIPT:TEST_SCRIPT;
+ return {command:"python3",args:["-I","-B","-S","-c",c?CONFIG_SCRIPT+script:script,...(c?[c.sha256]:[]),...discovery.required_paths],label:discovery.check.command,required_paths:discovery.required_paths,...(c?{configuration:c}:{})};
 }
 function pythonTestReceipt(stdout,expectedPaths,configuration=null){
  const unavailable=reason=>({status:"NOT_VERIFIED",reason});
- if(!Array.isArray(expectedPaths)||!expectedPaths.length||expectedPaths.length>MAX_TEST_FILES||new Set(expectedPaths).size!==expectedPaths.length||expectedPaths.some(p=>typeof p!=="string"||!/^tests\/test_[A-Za-z0-9_]+\.py$/.test(p)))return unavailable("PYTHON_UNITTEST_FILE_SCOPE_INVALID");
+ if(!Array.isArray(expectedPaths)||!expectedPaths.length||expectedPaths.length>MAX_TEST_FILES||new Set(expectedPaths).size!==expectedPaths.length||expectedPaths.some(p=>typeof p!=="string"||!PACKAGE_TEST_PATH.test(p)))return unavailable("PYTHON_UNITTEST_FILE_SCOPE_INVALID");
  const configRows=String(stdout??"").split(/\r?\n/).filter(line=>line.startsWith("DEBUGAI_PYTHON_STDLIB_CONFIG="));
  let configReceipt=null;
  if(configuration!==null){
@@ -159,4 +223,4 @@ function pythonTestReceipt(stdout,expectedPaths,configuration=null){
  const complete=discovered===executed&&passed>0&&passed===executed&&failures===0&&errors===0&&unexpected_successes===0&&successfully_executed===declared;
  return {status:complete?"COMPLETED":"FAIL",discovered,executed,skipped,expected_failures,failures,errors,unexpected_successes,passed,file_coverage,...(configReceipt?{configuration:configReceipt}:{}),reason:complete?null:"PYTHON_UNITTEST_NOT_SUCCESSFULLY_EXECUTED"};
 }
-module.exports={TEST_ACTION,TEST_LABEL,CONFIG_LABEL,SYNTAX_SCRIPT,discoverPythonChecks,isPythonOraclePath,resolvePythonTest,pythonTestReceipt};
+module.exports={TEST_ACTION,TEST_LABEL,CONFIG_LABEL,PACKAGE_SCOPE,pythonTestLabel,SYNTAX_SCRIPT,discoverPythonChecks,isPythonOraclePath,resolvePythonTest,pythonTestReceipt};
