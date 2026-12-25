@@ -12,8 +12,19 @@ const {createSandboxVerificationLane}=require("../control/sandbox-verification")
 const {createPydanticCandidatePort}=require("../control/pydantic-candidate-port"),{createAiCoreAdapter}=require("../adapters/ai-core"),{PERSONAL_MODEL_IDS,PERSONAL_MODEL_PORTS}=require("../roles");
 const parseEnvelope=stdout=>{const stack=[JSON.parse(stdout)];while(stack.length){const item=stack.pop();if(!item)continue;if(typeof item==="object"){if(["debugai.mcp-result/v1","debugai.mcp-error/v1"].includes(item.schema))return item;stack.push(...Object.values(item));}else if(typeof item==="string"){try{stack.push(JSON.parse(item));}catch{}}}throw Error("MCP_LORD_ENVELOPE_MISSING");};
 test("whole direct original MCPorter -> MCP/CLI/HTTP -> native Coder -> actual cross-domain red/green -> independent review and durable candidate-only delivery",{timeout:180000,skip:process.env.MCPORTER_NATIVE_WHOLE_FIXTURE!=="1"?"optional exact MCPorter/native Core fixture not enabled":false},async t=>{
- const root=fs.mkdtempSync(path.join(os.tmpdir(),"lord-mcporter-native-whole-")),repo=path.join(root,"repo"),rt=path.join(root,"runtime"),jobRoot=path.join(root,"jobs"),home=path.join(root,"home");
- for(const dir of ["src","tests/api","tests/db","tests/bot"])fs.mkdirSync(path.join(repo,dir),{recursive:true});fs.mkdirSync(rt,{mode:0o700});fs.mkdirSync(home,{mode:0o700});
+ const phase=process.env.MCPORTER_WHOLE_RESTART_PHASE||null;
+ if(process.env.MCPORTER_WHOLE_RESTART==="1"&&!phase){
+  const shared=fs.mkdtempSync(path.join(os.tmpdir(),"lord-mcporter-native-restart-"));
+  try{
+   const {NODE_TEST_CONTEXT,...childEnv}=process.env;const spawn=async phase=>{try{return await execFile(process.execPath,[__filename],{cwd:process.cwd(),env:{...childEnv,MCPORTER_WHOLE_RESTART_PHASE:phase,MCPORTER_WHOLE_RESTART_ROOT:shared},timeout:120000,maxBuffer:16*1024*1024});}catch(e){return e;}};
+   const initial=await spawn("initial");assert.equal(initial.code,73,initial.stdout+initial.stderr);
+   const marker=JSON.parse(fs.readFileSync(path.join(shared,"restart.json"),"utf8"));assert.equal(marker.nativeCalls,2);assert.equal(marker.model_dispatches,8);assert.equal(marker.reviewCalls.length,0);assert.equal(marker.checks.filter(x=>x.action==="package.test.bot").at(-1).code,1);
+   const recovery=await spawn("recover");assert.equal(recovery.code,undefined,recovery.stdout+recovery.stderr);console.log(recovery.stdout);
+  }finally{fs.rmSync(shared,{recursive:true,force:true});}
+  return;
+ }
+ const root=phase?process.env.MCPORTER_WHOLE_RESTART_ROOT:fs.mkdtempSync(path.join(os.tmpdir(),"lord-mcporter-native-whole-")),repo=path.join(root,"repo"),rt=path.join(root,"runtime"),jobRoot=path.join(root,"jobs"),home=path.join(root,"home");
+ if(phase!=="recover"){for(const dir of ["src","tests/api","tests/db","tests/bot"])fs.mkdirSync(path.join(repo,dir),{recursive:true});fs.mkdirSync(rt,{mode:0o700});fs.mkdirSync(home,{mode:0o700});}
  const originals={
   "package.json":JSON.stringify({name:"fixture",private:true,scripts:{"test:api":"node --test tests/api/auth.test.cjs","test:db":"node --test tests/db/rollback.test.cjs","test:bot":"node --test tests/bot/retry.test.cjs"}}),
   "src/handler.cjs":"exports.api=req=>new Response(req.headers.get('authorization')===('Bearer'+' fixture')?'ok':'denied',{status:req.headers.get('authorization')===('Bearer'+' fixture')?200:401});exports.bot=async(u,seen,reply)=>{if(seen.has(u.id))return 'DUPLICATE';await reply(u.id);return 'OK';};\n",
@@ -21,11 +32,19 @@ test("whole direct original MCPorter -> MCP/CLI/HTTP -> native Coder -> actual c
   "tests/db/rollback.test.cjs":"const test=require('node:test'),assert=require('node:assert/strict'),{DatabaseSync}=require('node:sqlite');test('actual SQLite transactional rollback',()=>{const db=new DatabaseSync(':memory:');try{db.exec('CREATE TABLE t(id INTEGER); BEGIN; INSERT INTO t VALUES(1); ROLLBACK;');assert.equal(db.prepare('SELECT count(*) AS n FROM t').get().n,0);}finally{db.close();}});",
   "tests/bot/retry.test.cjs":"const test=require('node:test'),assert=require('node:assert/strict'),{bot}=require('../../src/handler.cjs');test('same event must not duplicate local Bot reply',async()=>{const seen=new Set(),replies=[],u={id:42};assert.equal(await bot(u,seen,async id=>replies.push(id)),'OK');assert.equal(await bot(u,seen,async id=>replies.push(id)),'DUPLICATE');assert.deepEqual(replies,[42]);});"
  };
- for(const [name,text] of Object.entries(originals))fs.writeFileSync(path.join(repo,name),text);
- const git=(...args)=>cp.execFileSync("git",["-C",repo,...args],{stdio:"pipe"});git("init","-q");git("add",".");git("-c","user.email=fixture@example.invalid","-c","user.name=Fixture","commit","-qm","original");
+ if(phase!=="recover")for(const [name,text] of Object.entries(originals))fs.writeFileSync(path.join(repo,name),text);
+ const git=(...args)=>cp.execFileSync("git",["-C",repo,...args],{stdio:"pipe"});if(phase!=="recover"){git("init","-q");git("add",".");git("-c","user.email=fixture@example.invalid","-c","user.name=Fixture","commit","-qm","original");}
  const initial=cp.spawnSync(process.execPath,["--test","tests/bot/retry.test.cjs"],{cwd:repo,encoding:"utf8",timeout:10000,env:{PATH:process.env.PATH,HOME:home,LC_ALL:"C"}});assert.equal(initial.status,1,initial.stdout+initial.stderr);
  const lock=DurableWriterLock.acquire({root:path.join(rt,"durable")}),policy=new RepoPolicy({workspaceRoot:root,allowlist:"repo"}),authority=new RunAuthority({runtimeRoot:rt,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})}),runtimeEvidence=new RuntimeEvidenceStore(rt),patchService=new PatchService({runtimeRoot:rt,repoPolicy:policy});
- const checks=[],reviewCalls=[],errors=[];let nativeCalls=0,nativeReconciles=0;
+ const marker=phase==="recover"?JSON.parse(fs.readFileSync(path.join(root,"restart.json"),"utf8")):null;
+ const checks=marker?[...marker.checks]:[],reviewCalls=[],errors=[];let nativeCalls=marker?.nativeCalls||0,nativeReconciles=0;
+ if(phase==="initial"){const commit=authority.commitDurable.bind(authority);authority.commitDurable=async args=>{
+  const target=args.immutableRecords?.find(r=>r.record?.refs?.stage?.startsWith("graph_verify_progress_")&&r.record?.payload?.state==="REPAIR_RETEST_PENDING");
+  if(target){const snap=authority.loadDurable(args.runId),ref=Object.entries(snap.manifest.workflow_input_refs).find(([k])=>k.startsWith("graph_verify_progress_"))[1],ready=authority.readDurableRecord(ref).payload;
+   assert.equal(ready.state,"REPAIR_CANDIDATE_READY");assert.equal(ready.snapshot.candidateVerification,null);
+   fs.writeFileSync(path.join(root,"restart.json"),JSON.stringify({pid:process.pid,run_id:args.runId,candidate:ready.snapshot.candidate_id,original:ready.initial_candidate_id,model_dispatches:snap.manifest.job.model_dispatches,epoch:snap.state.execution_epoch,nativeCalls,reviewCalls,checks}));process.exit(73);
+  }return commit(args);
+ };}
  const lane=createSandboxVerificationLane({jobRoot,wait:async({jobId})=>{const jobDir=path.join(jobRoot,"jobs",jobId),input=JSON.parse(fs.readFileSync(path.join(jobDir,"request.json"),"utf8"));return runPreparedSandboxJob({jobDir,sandboxCommand:"TEST_ONLY_SYNTHETIC_OS_TRANSPORT",spawnSyncImpl:(_,argv,opts)=>{
    if(argv[0]==="--probe")return {status:0,stdout:"LANDLOCK_ABI=4"};
    const i=argv.indexOf("--");assert.ok(i>=0);assert.equal(argv.includes("--allow-loopback-tcp"),false);assert.equal(argv.includes("--node-modules"),false);assert.equal(argv[i+1],process.execPath);assert.equal(opts.shell,false);
@@ -65,13 +84,15 @@ test("whole direct original MCPorter -> MCP/CLI/HTTP -> native Coder -> actual c
   const listing=(await invoke(["list","lord","--schema","--json"])).stdout;assert.match(listing,/debugai_develop/);assert.doesNotMatch(listing,/debugai_gitops_request|debugai_patch_candidate|debugai_server_read/);
   const task="Prevent duplicate local Bot replies for repeated event IDs. Preserve API authorization. Preserve DB transaction rollback. Test without applying.";
   const criteria=[["dedupe","Prevent duplicate local Bot replies for repeated event IDs.","Actual repeated event test"],["api","Preserve API authorization.","Actual valid and invalid auth test"],["db","Preserve DB transaction rollback.","Actual SQLite rollback test"],["isolated","Test without applying.","Actual isolated candidate and unchanged source"]].map(([acceptance_id,requirement,verification])=>({acceptance_id,requirement,verification}));
-  const input={request_id:crypto.randomUUID(),repo,role:"patch_engineer",request:JSON.stringify({task,paths:["src/handler.cjs"],acceptance_catalog:criteria})};
+  const input={request_id:phase==="recover"?JSON.parse(fs.readFileSync(path.join(root,"request.json"),"utf8")).request_id:crypto.randomUUID(),repo,role:"patch_engineer",request:JSON.stringify({task,paths:["src/handler.cjs"],acceptance_catalog:criteria})};
   const call=async(operation,more={})=>{const ret=await invoke(["call","lord.debugai_develop","--args",JSON.stringify({operation,...input,...more}),"--output","json"]);return parseEnvelope(ret.stdout);};
-  const first=await call("start");assert.equal(first.result.state,"PLANNING");
+  if(phase==="recover"){const recovery=await workflow.recoverStartup({awaitCompletion:true});assert.deepEqual(recovery.claimed,[marker.run_id]);assert.equal(recovery.completed[0].status,"fulfilled",JSON.stringify(recovery));await api.recoverPending();}
+  else {if(phase==="initial")fs.writeFileSync(path.join(root,"request.json"),JSON.stringify(input));const first=await call("start");assert.equal(first.result.state,"PLANNING");}
   let out;for(let i=0;i<30;i++){out=(await call("lookup")).result;if(out.execution_finished===true||out.run_status?.durable?.job_status==="BLOCKED")break;await new Promise(r=>setTimeout(r,200));}
   assert.deepEqual(errors,[]);assert.equal(out.state,"CANDIDATE_TESTS_AND_REVIEW_OBSERVED",JSON.stringify(out));assert.equal(out.complete,false);assert.equal(out.requested_result_complete,true);assert.equal(out.candidate_delivery.status,"VERIFIED_CANDIDATE_AVAILABLE");assert.equal(out.candidate_delivery.patch_applied,false);assert.equal(out.candidate_delivery.apply_authority,"NONE");
   const runId=out.run_id,graph=out.run_status.development_graph,verification=graph.graph_results.find(r=>r.task_id==="verify").result;assert.equal(verification.verification.status,"FINAL_VALID");assert.equal(verification.refix_history.length,1);for(const check of verification.verification.checks.filter(c=>c.domain)){assert.equal(check.domain_oracle_postflight,"MATCH");assert.equal(check.domain_original_oracle_integrity,"MATCH");assert.equal(check.sandbox.secret_mounts,"ABSENT");}assert.notEqual(verification.initial_candidate_id,verification.candidate_id);
   assert.equal(nativeCalls,2);assert.equal(nativeReconciles,0);assert.equal(reviewCalls.length,1);
+  if(marker){const durable=authority.loadDurable(runId);assert.equal(runId,marker.run_id);assert.equal(durable.state.execution_epoch,marker.epoch+1);assert.equal(verification.candidate_id,marker.candidate);assert.equal(verification.initial_candidate_id,marker.original);assert.notEqual(process.pid,marker.pid);assert.equal(durable.manifest.job.model_dispatches,marker.model_dispatches+1);assert.deepEqual(checks.slice(marker.checks.length),[{action:"node.check",code:0},{action:"package.test.api",code:0},{action:"package.test.db",code:0},{action:"package.test.bot",code:0}]);console.log("RESTART_EVIDENCE",JSON.stringify({run_id:runId,initial_pid:marker.pid,recovery_pid:process.pid,initial_epoch:marker.epoch,final_epoch:durable.state.execution_epoch,candidate:marker.candidate,model_dispatches_before:marker.model_dispatches,model_dispatches_after:durable.manifest.job.model_dispatches,native_dispatches_after_restart:nativeCalls-marker.nativeCalls,actual_retests:checks.slice(marker.checks.length)}));}
   const final=patchService.load(out.candidate_delivery.candidate_id);assert.equal(final.candidate_hash,out.candidate_delivery.candidate_hash);assert.equal(final.requirement_binding.payload.run_id,runId);
   assert.deepEqual(checks.filter(x=>x.action==="package.test.api").map(x=>x.code),[0,0]);assert.deepEqual(checks.filter(x=>x.action==="package.test.db").map(x=>x.code),[0,0]);assert.deepEqual(checks.filter(x=>x.action==="package.test.bot").map(x=>x.code),[1,0]);
   assert.equal((await call("start")).result.run_id,runId);assert.equal((await call("lookup")).result.run_id,runId);assert.equal(nativeCalls,2);assert.equal(reviewCalls.length,1);assert.equal(authority.personalDevelopmentRequests().length,1);assert.equal(authority.loadDurable(runId).state.run_id,runId);
@@ -80,5 +101,5 @@ test("whole direct original MCPorter -> MCP/CLI/HTTP -> native Coder -> actual c
   assert.equal(denied.schema,"debugai.mcp-error/v1");assert.equal(denied.error,"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT");assert.equal(nativeCalls,2);
   for(const [file,text] of Object.entries(originals))assert.equal(fs.readFileSync(path.join(repo,file),"utf8"),text);assert.equal(git("status","--porcelain").toString(),"");
   console.log("WHOLE_WORK_EVIDENCE",JSON.stringify({run_id:runId,candidate_id:final.id,candidate_hash:final.candidate_hash,model_dispatches:nativeCalls,review_calls:reviewCalls.length,checks,original_unchanged:true,formal_acceptance:false}));
- }finally{if(server.listening){server.closeAllConnections();await new Promise(r=>server.close(r));}qwen.closeAllConnections();await new Promise(r=>qwen.close(r));lock.close();fs.rmSync(root,{recursive:true,force:true});}
+ }finally{if(server.listening){server.closeAllConnections();await new Promise(r=>server.close(r));}qwen.closeAllConnections();await new Promise(r=>qwen.close(r));lock.close();if(!phase)fs.rmSync(root,{recursive:true,force:true});}
 });

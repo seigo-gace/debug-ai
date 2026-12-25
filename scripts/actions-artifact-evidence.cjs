@@ -21,7 +21,7 @@ async function main(){
  const {operation='INGEST',...artifactRequest}=request;const options={...artifactRequest,registry:trustedRegistry(),reader:createGhArtifactReader(),runtimeEvidence:store};
  if(operation==='RECOVER_LOCAL'){const result=await recoverActionsArtifactEvidence(options);process.stdout.write(JSON.stringify({...result,zero_delivery:{status:'NOT_REPLAYED_UNKNOWN'}},null,2)+'\n');return;}
  store.rotate();const tgserver=createTgserverAdapter();
- try{const result=await ingestActionsArtifact({...options,tgserver});const flush=await tgserver.flushLogs(5000);process.stdout.write(JSON.stringify({...result,zero_delivery:{flushed:flush,...tgserver.getLogStats()}},null,2)+'\n');if(!flush||tgserver.getLogStats().failed||tgserver.getLogStats().dropped)process.exitCode=2;}finally{await tgserver.shutdownLogSink(1000);}
+ try{const result=await ingestActionsArtifact({...options,refreshRegistry:trustedRegistry,tgserver});const flush=await tgserver.flushLogs(5000);process.stdout.write(JSON.stringify({...result,zero_delivery:{flushed:flush,...tgserver.getLogStats()}},null,2)+'\n');if(!flush||tgserver.getLogStats().failed||tgserver.getLogStats().dropped)process.exitCode=2;}finally{await tgserver.shutdownLogSink(1000);}
 }
 if(require.main===module)main().catch(error=>{process.stderr.write(String(error.code||'ARTIFACT_INTAKE_FAILED')+'\n');process.exitCode=1;});
 module.exports={trustedRegistry};

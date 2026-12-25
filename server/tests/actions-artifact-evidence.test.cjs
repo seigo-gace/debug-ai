@@ -135,3 +135,43 @@ test("retained local recovery rechecks exact original authorization scope and do
  await assert.rejects(recoverActionsArtifactEvidence({...f.request,registry:f.registry,reader:f.reader,runtimeEvidence:legacy}),/ARTIFACT_RETAINED_SCOPE_UNVERIFIED/);
  assert.deepEqual(loadArtifactEvidence(legacy,f.request.evidenceRunId,old.evidence_ids),old.records.map(r=>r.payload));
 });
+
+test("actual HTTP artifact download rechecks live project/admin and existing trusted policy before durable publication",async t=>{
+ const http=require("node:http");
+ for(const mode of ["admin-revoked","project-removed","policy-revoked","scope-remapped","rerun-during-reauthorization","unchanged"]){
+  const f=fixture(),archive=await f.reader.download("owner/repo",3),calls=[];
+  let delivered=false;
+  const server=http.createServer((req,res)=>{
+   if(req.method!=="GET"){res.writeHead(405);res.end();return}
+   calls.push(req.url);
+   if(req.url==="/repos/owner/repo/actions/artifacts/3/zip"){
+    delivered=true;
+    if(mode==="admin-revoked")f.responses["repos/owner/repo"].permissions.admin=false;
+    res.writeHead(200,{"content-type":"application/zip"});res.end(archive);return;
+   }
+   if(req.url==="/projects/owner/1/items"&&delivered&&mode==="rerun-during-reauthorization")f.responses["repos/owner/repo/actions/runs/2"].run_attempt=2;
+   const value=req.url==="/projects/owner/1/items"?(mode==="project-removed"&&delivered?{items:[]}:{items:[{id:mode==="scope-remapped"&&delivered?"I2":"I1",content:{repository:"owner/repo",url:"issue"}}]}):f.responses[req.url.slice(1)];
+   if(!value){res.writeHead(404);res.end();return}
+   res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify(value));
+  });
+  await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(0,"127.0.0.1",resolve)});
+  const origin="http://127.0.0.1:"+server.address().port;
+  const get=async p=>{const r=await fetch(origin+"/"+p,{method:"GET"});if(!r.ok)throw Error("fixture HTTP");return r};
+  const reader={json:async p=>(await get(p)).json(),project:async()=> (await get("projects/owner/1/items")).json(),download:async()=>Buffer.from(await (await get("repos/owner/repo/actions/artifacts/3/zip")).arrayBuffer())};
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"artifact-authority-")),store=new RuntimeEvidenceStore(dir,{retentionMs:60000});
+  let sends=0,refreshes=0;
+  const refreshRegistry=()=>{refreshes++;const policy=structuredClone(f.registry);if(mode==="policy-revoked"&&delivered)policy.repositories[0].revoked=true;if(mode==="scope-remapped"&&delivered)policy.repositories[0].project.item_id="I2";return policy};
+  const request={...f.request,registry:f.registry,refreshRegistry,reader,runtimeEvidence:store,tgserver:{log:async()=>sends++}};
+  try{
+   if(mode==="unchanged"){
+    const result=await ingestActionsArtifact(request);assert.equal(result.records.length,1);assert.equal(sends,1);assert.equal(store.list(f.request.evidenceRunId).length,1);assert.equal(refreshes,1);
+    assert.equal(calls.filter(p=>p==="/user").length,2);assert.equal(calls.filter(p=>p==="/projects/owner/1/items").length,2);
+    assert.equal(calls.at(-1),"/repos/owner/repo/actions/runs/2");
+   }else{
+    await assert.rejects(ingestActionsArtifact(request),mode==="rerun-during-reauthorization"?/ARTIFACT_CHANGED_DURING_DOWNLOAD/:/ARTIFACT_AUTHORIZATION_CHANGED_DURING_DOWNLOAD/,mode);
+    assert.equal(sends,0,mode);assert.equal(store.list(f.request.evidenceRunId).length,0,mode);assert.equal(refreshes,1,mode);
+   }
+   assert.equal(calls.filter(p=>p.endsWith("/zip")).length,1,mode);
+  }finally{server.closeAllConnections();await new Promise(r=>server.close(r));fs.rmSync(dir,{recursive:true,force:true})}
+ }
+});

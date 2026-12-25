@@ -28,7 +28,7 @@ async function authorizeArtifactRepository({repository,registry,reader}){
  if(identity.login!==entry.master_principal||repo.id!==entry.repository_id||repo.node_id!==entry.repository_node_id||repo.full_name!==repository||repo.owner?.login!==entry.repository_owner||repo.permissions?.admin!==true)fail("ARTIFACT_GITHUB_IDENTITY_MISMATCH");
  const project=await reader.project(entry.project.owner,entry.project.number);
  if(!project.items?.some(i=>i.id===entry.project.item_id&&i.content?.repository===repository&&i.content?.url===entry.project.control_url))fail("ARTIFACT_PROJECT_NOT_VERIFIED");
- return {repo,scope:Object.freeze({repository_id:repo.id,repository_node_id:repo.node_id,head_repository_id:repo.id,registry_project_node_id:entry.project.node_id,registry_project_item_id:entry.project.item_id})};
+ return {repo,scope:Object.freeze({repository_id:repo.id,repository_node_id:repo.node_id,head_repository_id:repo.id,registry_project_node_id:entry.project.node_id,registry_project_item_id:entry.project.item_id}),authorizationBinding:Object.freeze({principal:identity.login,repository_owner:repo.owner.login,project_owner:entry.project.owner,project_number:entry.project.number,control_url:entry.project.control_url})};
 }
 const same=(a,b)=>stableStringify(a)===stableStringify(b);
 const nullableConclusion=value=>value===null||value===undefined?"UNKNOWN":typeof value==="string"&&/^[a-z_]{1,80}$/.test(value)?value:fail("ARTIFACT_CONCLUSION_INVALID");
@@ -105,10 +105,10 @@ async function recoverActionsArtifactEvidence({repository,runId,artifactId,headS
  // A lost ZERO outcome stays unknown; no automatic second POST.
  return {...resultFromRecords(evidenceRunId,provenance,records),recovery:{mode:"RETAINED_LOCAL",current_run_attempt:current.run_attempt,source_receipt:"HISTORICAL_VERIFIED_INTAKE",zero_delivery:"NOT_REPLAYED_UNKNOWN"}};
 }
-async function ingestActionsArtifact({repository,runId,artifactId,headSha,attempt,evidenceRunId,registry,reader,runtimeEvidence,tgserver,now=()=>new Date()}={}){
+async function ingestActionsArtifact({repository,runId,artifactId,headSha,attempt,evidenceRunId,registry,refreshRegistry,reader,runtimeEvidence,tgserver,now=()=>new Date()}={}){
  const request={repository,runId,artifactId,headSha,attempt,evidenceRunId};validateRequest(request);
  if(!runtimeEvidence?.write||!tgserver?.log)fail("ARTIFACT_EVIDENCE_SINK_REQUIRED");
- const {repo,scope}=await authorizeArtifactRepository({repository,registry,reader});
+ const {repo,scope,authorizationBinding}=await authorizeArtifactRepository({repository,registry,reader});
  const run=runSnapshot(await reader.json(`repos/${repository}/actions/runs/${runId}`),repo,request);
  // A failed downstream receipt must not create different EVI IDs for the
  // same artifact on a sequential retry. Use explicit retained recovery.
@@ -123,8 +123,19 @@ async function ingestActionsArtifact({repository,runId,artifactId,headSha,attemp
   // that starts during that read cannot be mistaken for the original attempt.
   const freshJobs=await attemptJobs(reader,repository,runId,headSha,attempt);
   const freshArtifact=artifactSnapshot(await reader.json(`repos/${repository}/actions/artifacts/${artifactId}`),repo,request,now().getTime());
+  if(!same(freshArtifact,artifact)||!same(freshJobs,jobs))fail("ARTIFACT_CHANGED_DURING_DOWNLOAD");
+ }catch{fail("ARTIFACT_CHANGED_DURING_DOWNLOAD");}
+ // Downloading data does not retain permission to publish it. Recheck the
+ // existing owner policy and live GitHub authority with the same scope.
+ try{
+  const currentRegistry=refreshRegistry===undefined?registry:await refreshRegistry();
+  const fresh=await authorizeArtifactRepository({repository,registry:currentRegistry,reader});
+  if(!same(fresh.scope,scope)||!same(fresh.authorizationBinding,authorizationBinding))fail("ARTIFACT_AUTHORIZATION_CHANGED_DURING_DOWNLOAD");
+ }catch{fail("ARTIFACT_AUTHORIZATION_CHANGED_DURING_DOWNLOAD");}
+ // Keep run/attempt read last, including after the authorization readback.
+ try{
   const freshRun=runSnapshot(await reader.json(`repos/${repository}/actions/runs/${runId}`),repo,request);
-  if(!same(freshRun,run)||!same(freshArtifact,artifact)||!same(freshJobs,jobs))fail("ARTIFACT_CHANGED_DURING_DOWNLOAD");
+  if(!same(freshRun,run))fail("ARTIFACT_CHANGED_DURING_DOWNLOAD");
  }catch{fail("ARTIFACT_CHANGED_DURING_DOWNLOAD");}
  const parsed=parseArtifactZip(archive),records=[];
  const provenance={repository,...scope,github_run_id:runId,run_attempt:attempt,workflow_id:run.workflow_id,event:run.event,head_sha:headSha,run_conclusion:run.conclusion,job_id:null,job_association:"UNKNOWN",jobs,artifact_id:artifactId,artifact_name:sanitizeArtifactText(artifact.name),artifact_created_at:artifact.created_at,artifact_expires_at:artifact.expires_at,archive_sha256:parsed.archive_sha256,received_at:received};
