@@ -7,6 +7,10 @@ const DOMAIN_SPECS=Object.freeze([
   Object.freeze({action:"package.test.db",script:"test:db",domain:"db",check_type:"INTEGRATION",timeout_ms:240000}),
   // Local update/handler/adapter contract tests only; no bot provider or network.
   Object.freeze({action:"package.test.bot",script:"test:bot",domain:"bot",check_type:"INTEGRATION",timeout_ms:240000}),
+  // Deterministic view/form/component contracts through the same fixed native
+  // runner. This is not a browser or physical DOM qualification. Unsupported
+  // browser commands remain pending, not silently omitted from verification.
+  Object.freeze({action:"package.test.ui",script:"test:ui",domain:"ui",check_type:"INTEGRATION",timeout_ms:240000}),
 ]);
 const MAX_FILES=16;
 const specFor=action=>DOMAIN_SPECS.find(x=>x.action===action);
