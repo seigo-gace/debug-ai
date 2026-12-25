@@ -246,7 +246,7 @@ function collectedSourceRecords(records=[]){
   }
   return [...byId.values()];
 }
-function toolAudit(call){const loop=call?.tool_loop;if(!loop)return null;const tools=[];for(const observation of loop.observations||[])for(const item of observation.results||[]){const tool=item?.request?.tool;if(tool&&!tools.includes(tool))tools.push(tool);}return {rounds:Number(loop.rounds||0),total_calls:Number(loop.total_calls||0),evidence_ids:[...(loop.evidence_ids||[])],base_evidence_ids:[...(loop.base_evidence_ids||[])],tool_evidence_ids:[...(loop.tool_evidence_ids||[])],selected_skill_ids:[...(loop.selected_skill_ids||[])],tools,progress:loop.progress||null};}
+function toolAudit(call){const loop=call?.tool_loop;if(!loop)return null;const tools=[];for(const observation of loop.observations||[])for(const item of observation.results||[]){const tool=item?.request?.tool;if(tool&&!tools.includes(tool))tools.push(tool);}return {rounds:Number(loop.rounds||0),total_calls:Number(loop.total_calls||0),evidence_ids:[...(loop.evidence_ids||[])],base_evidence_ids:[...(loop.base_evidence_ids||[])],tool_evidence_ids:[...(loop.tool_evidence_ids||[])],selected_skill_ids:[...(loop.selected_skill_ids||[])],...(loop.skill_observation?{skill_observation:loop.skill_observation}:{}),tools,progress:loop.progress||null};}
 
 
 
@@ -640,7 +640,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     };
     const persistDirect=async out=>{
       if(!directIndex||!out?.validated_output||out.tool_loop?.continuation_state?.pending_tool_requests?.length)return out;
-      const loop=out.tool_loop,tool_loop=loop?Object.fromEntries(["rounds","total_calls","observations","evidence_ids","tool_evidence_ids","base_evidence_ids","progress","parse_status","selected_skill_ids","continuation_state"].filter(k=>Object.hasOwn(loop,k)).map(k=>[k,loop[k]])):null;
+      const loop=out.tool_loop,tool_loop=loop?Object.fromEntries(["rounds","total_calls","observations","evidence_ids","tool_evidence_ids","base_evidence_ids","progress","parse_status","selected_skill_ids","skill_observation","continuation_state"].filter(k=>Object.hasOwn(loop,k)).map(k=>[k,loop[k]])):null;
       const made=makeDurableWorkflowStage({runId,key:directIndex,payload:{binding:directBinding,role,result:out.validated_output,tool_loop}});
       // A redacted artifact cannot serve as the exact original receipt.
       if(contentHash(made.payload.result)!==contentHash(out.validated_output)||tool_loop&&contentHash(made.payload.tool_loop.observations)!==contentHash(tool_loop.observations))return out;
@@ -659,12 +659,13 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       if(route.reasoningBudgetTokens!==undefined||thinkingOverride===false||route.promptCache===false)throw Error("NATIVE_SCOUT_EXPLICIT_MODEL_POLICY_NOT_SUPPORTED");
       const selected=availableForSelection(role,toolRuntime,selectionTask,{extraSystem:system});
       if(!selected.tools.includes("source.read")||selected.tools.some(t=>!["source.read","source.search","symbol.lookup","dependency.map","test.inventory"].includes(t)))throw Error("NATIVE_SCOUT_TOOL_SCOPE_NOT_ADMITTED");
-      const compiled=require("./control/invocation-compiler.js").compileInvocation(role,{task:selectionTask,extraSystem:system,selectedSkillIds:selected.skillIds,availableTools:selected.tools,personalDevelopment:true});
+      const compiled=require("./control/invocation-compiler.js").compileInvocation(role,{task:selectionTask,extraSystem:system,selectedSkillIds:selected.skillIds,availableTools:selected.tools,personalDevelopment:true,deferredScoutSkills:true});
+      const {scoutSkillCatalog,validateScoutSkillObservation}=require("./control/pydantic-candidate-port.js");
       const scoutSystem=compiled.system+"\nRegistered initial evidence IDs: "+baseEvidenceIds.join(",")+". Use actual source observations, exact source quotations and factual dependency analysis; preserve material UNKNOWNs. Static navigation is not runtime execution.";
       const scoutUser=user,revision=authority.loadDurable(runId).manifest.snapshot_refs?.repository_snapshot_id;
       const assertScoutRevision=()=>{authority.assertPersonalControlPolicy?.(runId);if(!revision||snapshotRepo(repositoryPath)!==revision)throw Error("NATIVE_SCOUT_REPOSITORY_BINDING_MISMATCH");};
       assertScoutRevision();
-      const rawBinding={run_id:runId,role_binding:directBinding,repository_revision:revision,owner_route_binding:nativeMiMoCandidatePort.route_binding,model:PERSONAL_MODEL_IDS.mimo9b,input_digest:contentHash({system:scoutSystem,user:scoutUser,selectedSkillIds:selected.skillIds,tools:selected.tools})};
+      const rawBinding={run_id:runId,role_binding:directBinding,repository_revision:revision,owner_route_binding:nativeMiMoCandidatePort.route_binding,model:PERSONAL_MODEL_IDS.mimo9b,input_digest:contentHash({system:scoutSystem,user:scoutUser,selectedSkillIds:selected.skillIds,tools:selected.tools,skillCatalog:scoutSkillCatalog(scoutUser)})};
       const scoutBinding={...rawBinding,binding_digest:contentHash(rawBinding)};
       if(nativeScoutIntent){
         if(contentHash(nativeScoutIntent.payload.binding)!==contentHash(scoutBinding))throw Error("NATIVE_SCOUT_BINDING_MISMATCH");
@@ -723,6 +724,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       try{receipt=nativeScoutIntent?await nativeMiMoCandidatePort.reconcileScout({binding:scoutBinding,loadEnvelope}):await nativeMiMoCandidatePort.dispatchScout({binding:scoutBinding,system:scoutSystem,user:scoutUser,selectedSkillIds:selected.skillIds,tools:selected.tools,executeScoutTool,accountDispatch,loadEnvelope,settleEnvelope});}
       catch(error){if(/^RUN_BUDGET_|^PERSONAL_CONTROL_POLICY_|^EPOCH_FENCED/.test(error?.code||""))throw error;throw Object.assign(Error("NATIVE_SCOUT_RECEIPT_OUTCOME_UNKNOWN"),{outcome_unknown:true});}
       if(!receipt||receipt.schema!=="debugai.pydantic-scout-receipt/v1"||receipt.binding_digest!==scoutBinding.binding_digest||receipt.model!==scoutBinding.model||receipt.authority!=="MODEL_ASSESSMENT_ONLY"||!Number.isSafeInteger(receipt.model_calls)||receipt.model_calls<1||!Array.isArray(receipt.observations))throw Object.assign(Error("NATIVE_SCOUT_RECEIPT_NOT_OBSERVED"),{outcome_unknown:true});
+      const skillObservation=validateScoutSkillObservation(receipt.skill_observation,{task:scoutUser,selectedSkillIds:selected.skillIds,modelCalls:receipt.model_calls});
       const budget=Object.keys(authority.loadDurable(runId).manifest.workflow_input_refs).filter(k=>k.startsWith(budgetPrefix)).map(k=>loadStageRef(runId,k)?.payload);
       if(budget.some(r=>r?.binding_digest!==scoutBinding.binding_digest)||receipt.model_calls!==budget.filter(r=>r.kind==="MODEL_REQUEST").length||receipt.model_calls!==budget.filter(r=>r.kind==="MODEL_USAGE").length||receipt.tool_calls!==budget.filter(r=>r.kind==="TOOL_REQUEST"&&r.origin==="SDK").length)throw Error("NATIVE_SCOUT_BUDGET_RECEIPT_MISMATCH");
       let observations=[];
@@ -746,7 +748,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       if(scoutSourceIssues(value,observations,expectedContract,user,registeredEvidence).length)throw Object.assign(Error("CODE_SCOUT_SOURCE_PROOF_REQUIRED"),{code:"CODE_SCOUT_SOURCE_PROOF_REQUIRED"});
       if(progressQualification?.validateFinal&&progressQualification.validateFinal({result:value})!==true)throw Error("GRAPH_ROLE_DIRECT_QUALIFICATION_MISMATCH");
       assertScoutRevision();
-      return persistDirect({content:JSON.stringify(value),validated_output:value,tool_loop:{rounds:observations.length,total_calls:observations.reduce((n,o)=>n+o.results.length,0),observations,evidence_ids:ids,tool_evidence_ids:collectEvidenceIds(observations),base_evidence_ids:baseEvidenceIds,selected_skill_ids:selected.skillIds,parse_status:"FINAL"}});
+      return persistDirect({content:JSON.stringify(value),validated_output:value,tool_loop:{rounds:observations.length,total_calls:observations.reduce((n,o)=>n+o.results.length,0),observations,evidence_ids:ids,tool_evidence_ids:collectEvidenceIds(observations),base_evidence_ids:baseEvidenceIds,selected_skill_ids:selected.skillIds,skill_observation:skillObservation,parse_status:"FINAL"}});
     }
     const recoverToolBatch=Boolean(recoverPendingRole&&guardStepDispatch&&checkpoint?.payload.reason==="TOOL_PENDING"&&checkpoint.payload.state?.pending_tool_requests?.length);
     if((recoverCompletedOnly||recoverPendingRole)&&!recoverToolBatch){

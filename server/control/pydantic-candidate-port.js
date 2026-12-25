@@ -105,6 +105,20 @@ function readOwnerEnvelopePayload(payload,binding){
  if(contentHash(makeOwnerEnvelopePayload(envelope,binding))!==contentHash(payload))fail("PYDANTIC_OWNER_RECEIPT_MISMATCH");
  return envelope;
 }
+// Scout procedures are operator-owned static SDK capabilities. They carry
+// instructions only; the existing Tool Ledger's selected tools remain fixed.
+function scoutSkillCatalog(task){
+ return taskEligibleSkills("code_scout",task).map(skill=>({
+   id:skill.id,purpose:skill.purpose,procedure:skill.id==="failure-scope-reduction"?
+     "Select the smallest complete relevant source scope for the original task; for an observed failure narrow its surface. Use source evidence and preserve uninspected paths; stop only when required source facts are established or a material gap remains.":
+     require("./production-skill-procedures.js").compileProductionSkillProcedure(skill.id)
+ }));
+}
+function validateScoutSkillObservation(observation,{task,selectedSkillIds,modelCalls}){
+ const catalog=scoutSkillCatalog(task).map(s=>s.id);
+ if(!observation||observation.schema!=="debugai.pydantic-skill-observation/v1"||observation.authority!=="PROCEDURE_ACTIVATION_ONLY"||contentHash(observation.catalog)!==contentHash(catalog)||contentHash(observation.recommended)!==contentHash(selectedSkillIds)||!Array.isArray(observation.active_on_model_request)||observation.active_on_model_request.length!==modelCalls||observation.active_on_model_request.some(ids=>!Array.isArray(ids)||ids.some(id=>!catalog.includes(id))||new Set(ids).size!==ids.length))fail("PYDANTIC_SCOUT_SKILL_OBSERVATION_INVALID");
+ return {schema:observation.schema,authority:observation.authority,catalog,recommended:[...selectedSkillIds],active_on_model_request:observation.active_on_model_request.map(ids=>[...ids]),activated:[...new Set(observation.active_on_model_request.flat())].sort(),semantic_verified:false};
+}
 function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,python="/opt/lord-pydantic/bin/python",timeoutMs=900000,requestLimit=64,inferenceSupport=null,workerEnv={}}={}){
  if(!repoPolicy||!runtimeEvidence||typeof apiKey!=="string"||!apiKey||!gate||gate.model_id!==PERSONAL_MODEL_IDS.mimo9b||!Number.isSafeInteger(gate.max_output_tokens)||gate.max_output_tokens<1||!path.isAbsolute(python)||!Number.isSafeInteger(timeoutMs)||timeoutMs<1000||timeoutMs>3600000||!Number.isSafeInteger(requestLimit)||requestLimit<1||requestLimit>128)fail("PYDANTIC_OWNER_CONFIGURATION_INVALID");
  const url=new URL(gate.origin);if(url.protocol!=="http:"||url.hostname!=="127.0.0.1"||url.username||url.password||url.pathname!=="/"||url.search||url.hash||!url.port)fail("PYDANTIC_GATE_ORIGIN_INVALID");
@@ -118,6 +132,7 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
    const envelope=loadEnvelope();return envelope?readOwnerEnvelopePayload(makeOwnerEnvelopePayload(envelope,binding),binding):null;
  }
  async function invokeSdk({root,config,broker,accountDispatch,executeScoutTool=null,workerSupport=support}){
+   const skillCatalog=broker?.skills??(config.mode==="scout"?config.procedures.map(s=>s.id):null);
    let child,timer;
    try{
      // Fixed runtime entry point, no caller executable, shell, cwd or inherited
@@ -143,7 +158,7 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
        }else if(msg.kind==="skill_observation"){
          // SDK-observed active capabilities only. The worker cannot enlarge
          // the fixed catalog; knowledge of a procedure grants no tool scope.
-         if(!broker||!Array.isArray(msg.ids)||msg.ids.some(id=>!broker.skills.includes(id))||new Set(msg.ids).size!==msg.ids.length||skillObservations.length!==requests)fail("PYDANTIC_SKILL_OBSERVATION_INVALID");
+         if(!skillCatalog||!Array.isArray(msg.ids)||msg.ids.some(id=>!skillCatalog.includes(id))||new Set(msg.ids).size!==msg.ids.length||skillObservations.length!==requests)fail("PYDANTIC_SKILL_OBSERVATION_INVALID");
          skillObservations.push([...msg.ids].sort());
        }else if(msg.kind==="role_tool"){
          if(!executeScoutTool||typeof msg.tool!=="string"||!msg.arguments||typeof msg.arguments!=="object"||Array.isArray(msg.arguments))fail("PYDANTIC_SCOUT_TOOL_INVALID");
@@ -153,7 +168,7 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
        }else if(msg.kind==="fs"){
          if(!broker)fail("PYDANTIC_SCOUT_FILESYSTEM_FORBIDDEN");try{value=broker.operate(msg);}catch(error){if(["ACCESS_DENIED","NOT_FOUND"].includes(error.code)){child.stdin.write(JSON.stringify({ok:false,code:error.code})+"\n");continue;}throw error;}
        }else if(msg.kind==="complete"){
-         if(msg.model_calls!==requests||msg.tool_calls!==tools||msg.events!==events||usage!==requests||requests<1||broker&&skillObservations.length!==requests||workerSupport&&supportReceipts.length!==requests)fail("PYDANTIC_OWNER_ACCOUNTING_MISMATCH");
+         if(msg.model_calls!==requests||msg.tool_calls!==tools||msg.events!==events||usage!==requests||requests<1||skillCatalog&&skillObservations.length!==requests||workerSupport&&supportReceipts.length!==requests)fail("PYDANTIC_OWNER_ACCOUNTING_MISMATCH");
          final=msg;
        }else fail("PYDANTIC_OWNER_PROTOCOL_INVALID");
        child.stdin.write(JSON.stringify({ok:true,value})+"\n");if(final)child.stdin.end();
@@ -210,20 +225,22 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
    if(receipt?.binding_digest!==binding.binding_digest||receipt.schema!=="debugai.pydantic-scout-receipt/v1")fail("PYDANTIC_SCOUT_RECEIPT_INVALID");return receipt;
  }
  async function dispatchScout({binding,system,user,selectedSkillIds,tools,executeScoutTool,accountDispatch,loadEnvelope,settleEnvelope}){
-   if(binding.owner_route_binding!==route_binding||binding.model!==gate.model_id||contentHash({system,user,selectedSkillIds,tools})!==binding.input_digest||typeof executeScoutTool!=="function"||typeof accountDispatch!=="function")fail("PYDANTIC_SCOUT_BINDING_MISMATCH");
+   if(binding.owner_route_binding!==route_binding||binding.model!==gate.model_id||contentHash({system,user,selectedSkillIds,tools,skillCatalog:scoutSkillCatalog(user)})!==binding.input_digest||typeof executeScoutTool!=="function"||typeof accountDispatch!=="function")fail("PYDANTIC_SCOUT_BINDING_MISMATCH");
    if(typeof settleEnvelope!=="function"||reconcileScout({binding,loadEnvelope}))fail("PYDANTIC_SCOUT_ALREADY_SETTLED");
    const root=fs.mkdtempSync(path.join(os.tmpdir(),"lord-scout-"));
    try{
      // Skills are the already admitted role-specific procedure descriptors.
      // No source is mounted here: all source operations are actual owner tools.
-     const procedures=selectedSkillIds.map(id=>{const skill=getSkill(id);if(!skill.allowed_roles.includes("code_scout"))fail("PYDANTIC_SCOUT_SKILL_NOT_ADMITTED");return {id,purpose:skill.purpose,procedure:compileSkillProcedure(id)};});
+     const procedures=scoutSkillCatalog(user);
+     if(!Array.isArray(selectedSkillIds)||!selectedSkillIds.length||selectedSkillIds.some(id=>!procedures.some(s=>s.id===id))||new Set(selectedSkillIds).size!==selectedSkillIds.length)fail("PYDANTIC_SCOUT_SKILL_NOT_ADMITTED");
      const workerSupport=support?{...support,purpose:"code_scout"}:null;
-     const {final,requests,supportReceipts,observations}=await invokeSdk({root,config:{mode:"scout",binding_digest:binding.binding_digest,task:user,system,procedures,tools},broker:null,accountDispatch,executeScoutTool,workerSupport});
+     const {final,requests,supportReceipts,observations,skillObservations}=await invokeSdk({root,config:{mode:"scout",binding_digest:binding.binding_digest,task:user,system,procedures,tools,recommended_skills:selectedSkillIds},broker:null,accountDispatch,executeScoutTool,workerSupport});
      if(typeof final.result!=="string"||!final.result.trim()||final.result.length>LIMIT)fail("PYDANTIC_SCOUT_RESULT_INVALID");
-     const receipt={schema:"debugai.pydantic-scout-receipt/v1",binding_digest:binding.binding_digest,model:binding.model,authority:"MODEL_ASSESSMENT_ONLY",result:final.result,model_calls:requests,tool_calls:final.tool_calls,observations:observations.map(o=>({round:o.round,results:o.results.map(({request,effect_id,request_fingerprint,result})=>({request,effect_id,request_fingerprint,result_digest:contentHash(result)}))})),...(workerSupport?{support_observations:supportReceipts.map(r=>({support:r.support,audit:r.audit}))}:{})};
+     const receipt={schema:"debugai.pydantic-scout-receipt/v1",binding_digest:binding.binding_digest,model:binding.model,authority:"MODEL_ASSESSMENT_ONLY",result:final.result,model_calls:requests,tool_calls:final.tool_calls,skill_observation:{schema:"debugai.pydantic-skill-observation/v1",catalog:procedures.map(s=>s.id),recommended:selectedSkillIds,active_on_model_request:skillObservations,authority:"PROCEDURE_ACTIVATION_ONLY"},observations:observations.map(o=>({round:o.round,results:o.results.map(({request,effect_id,request_fingerprint,result})=>({request,effect_id,request_fingerprint,result_digest:contentHash(result)}))})),...(workerSupport?{support_observations:supportReceipts.map(r=>({support:r.support,audit:r.audit}))}:{})};
+     validateScoutSkillObservation(receipt.skill_observation,{task:user,selectedSkillIds,modelCalls:requests});
      const saved=await settleEnvelope(receipt);if(!saved||contentHash(saved)!==contentHash(receipt))fail("PYDANTIC_SCOUT_RECEIPT_NOT_OBSERVED");return saved;
    }finally{fs.rmSync(root,{recursive:true,force:true});}
  }
  return Object.freeze({route_binding,public_asset:PYDANTIC_ASSET,dispatch,reconcile,dispatchScout,reconcileScout});
 }
-module.exports={createPydanticCandidatePort,makeOwnerEnvelopePayload,readOwnerEnvelopePayload};
+module.exports={createPydanticCandidatePort,makeOwnerEnvelopePayload,readOwnerEnvelopePayload,scoutSkillCatalog,validateScoutSkillObservation};
