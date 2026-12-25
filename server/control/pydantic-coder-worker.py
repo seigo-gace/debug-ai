@@ -95,7 +95,7 @@ def run_scout(model,config,accounting):
         if expected_sha256 is not None:args["expected_sha256"]=expected_sha256
         return rpc("role_tool",tool="symbol.lookup",arguments=args)
     def source_structure(paths:list[str],mode:str="dense",members:bool=False)->dict:
-        """Map explicitly selected TypeScript/Swift files; a locator only, never call-edge or absence proof."""
+        """Map explicitly selected TypeScript/Swift files, or mode docs for selected docs/*.md metadata/read_when hints; locator only, never call-edge or absence proof."""
         return rpc("role_tool",tool="source.structure",arguments=dict(paths=paths,mode=mode,members=members))
     def test_inventory()->dict:
         return rpc("role_tool",tool="test.inventory",arguments={})

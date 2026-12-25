@@ -5,6 +5,7 @@ const fs=require("node:fs"),path=require("node:path"),os=require("node:os"),cp=r
 const hash=b=>crypto.createHash("sha256").update(b).digest("hex");
 const PIN="ae25534f68d91c4257d2712f6013342a62ea034b53faae7d8cfdcd5ca1ca0178",REVISION="f96095604b87c0541e02d8652237a6d79481a9a6",PARSER_VERSION="6.0.3",PARSER_INTEGRITY="sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==";
 const ROOT=fs.existsSync("/opt/debugai-project-structure")?"/opt/debugai-project-structure":path.resolve(__dirname,"../../vendor/agent-scripts-project-structure");
+const DOCS_BINDING=Object.freeze({revision:REVISION,source:"scripts/docs-list.ts",original_archive_sha256:"1dc628e7fe735b728235a974f077043786b6ce17e003e3552065cc6bed0a2a1b",sha256:"8a95fb7b325131cc163083537d1f5d03507b59aed296e43b1ef6603f8d94cb74",license:"MIT",execution:"VERIFIED_PRIVATE_NODE_BUILTINS_ONLY_V1"});
 const MAX_FILES=128,MAX_FILE=1024*1024,MAX_BYTES=8*1024*1024,MAX_OUTPUT=12000,MAX_MAP=2*1024*1024;
 // Exact runtime closure independently extracted from the integrity-locked
 // npm package. TypeScript's bundled parser uses Node builtins; map.ts uses
@@ -69,8 +70,8 @@ function materializeEquipment(temp,bundle){
  fs.writeFileSync(path.join(parser,"lib/typescript.js"),bundle.entry,{flag:"wx",mode:0o400});
  return mapper;
 }
-function readExact(root,rel,resolveSafeFile){
- if(typeof rel!=="string"||!rel||rel.includes("\\")||/[\x00-\x1f\x7f:]/.test(rel)||rel.split("/").some(x=>!x||x==="."||x===".."||["node_modules","runtime","secrets",".git"].includes(x.toLowerCase()))||! /\.(?:ts|tsx|swift)$/i.test(rel))throw Error("PROJECT_STRUCTURE_PATH_INVALID");
+function readExact(root,rel,resolveSafeFile,accept=/\.(?:ts|tsx|swift)$/i){
+ if(typeof rel!=="string"||!rel||rel.includes("\\")||/[\x00-\x1f\x7f:]/.test(rel)||rel.split("/").some(x=>!x||x==="."||x===".."||["node_modules","runtime","secrets",".git"].includes(x.toLowerCase()))||!accept.test(rel))throw Error("PROJECT_STRUCTURE_PATH_INVALID");
  const checked=resolveSafeFile(root,rel);if(checked.safe!==rel||checked.full!==path.join(root,rel)||checked.st.size>MAX_FILE)throw Error("PROJECT_STRUCTURE_SCOPE_NOT_ADMITTED");
  const fd=fs.openSync(checked.full,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
  try{
@@ -79,7 +80,37 @@ function readExact(root,rel,resolveSafeFile){
   return raw;
  }finally{fs.closeSync(fd);}
 }
+// The unmodified upstream docs-list walks only the private copy. Its final
+// reminder is a developer prompt in the upstream CLI, not source evidence.
+const DOC_PATH=/^docs\/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.md$/;
+const docsAsset=()=>fixedBytes(path.join(ROOT,"docs-list.ts"),128*1024,DOCS_BINDING.sha256);
+function docsAvailable(){try{docsAsset();return true;}catch{return false;}}
+function docsList(root,args,resolveSafeFile){
+ if(!args||Object.keys(args).some(k=>!["paths","mode","members"].includes(k))||args.mode!=="docs"||args.members===true||args.members!==undefined&&args.members!==false||!Array.isArray(args.paths)||!args.paths.length||args.paths.length>MAX_FILES||new Set(args.paths).size!==args.paths.length||args.paths.some(p=>typeof p!=="string"||!DOC_PATH.test(p)||p.split("/").slice(1,-1).some(x=>["archive","research"].includes(x))))throw Error("DOCS_LIST_ARGUMENTS_INVALID");
+ const cli=docsAsset(),temp=fs.mkdtempSync(path.join(os.tmpdir(),"lord-docs-list-"));
+ try{
+  // Match the original relative scripts/../docs layout without copying
+  // unselected files, package metadata, or repository-supplied executable code.
+  const script=path.join(temp,"scripts/docs-list.ts");fs.mkdirSync(path.dirname(script),{mode:0o700});fs.writeFileSync(script,cli,{flag:"wx",mode:0o400});
+  let bytes=0;const files=[];
+  for(const rel of args.paths){
+   const raw=readExact(root,rel,resolveSafeFile,DOC_PATH);
+   if((bytes+=raw.length)>MAX_BYTES)throw Error("DOCS_LIST_SCOPE_LIMIT");
+   const dest=path.join(temp,rel);fs.mkdirSync(path.dirname(dest),{recursive:true,mode:0o700});fs.writeFileSync(dest,raw,{flag:"wx",mode:0o400});
+   files.push({path:rel,sha256:hash(raw),bytes:raw.length});
+  }
+  const scope=fs.realpathSync(temp),output=cp.execFileSync(process.execPath,["--permission","--allow-fs-read="+scope,script],{cwd:temp,env:{PATH:"/usr/bin:/bin",HOME:temp,XDG_CONFIG_HOME:temp,LC_ALL:"C"},timeout:15000,maxBuffer:128*1024,encoding:"utf8",stdio:["ignore","pipe","pipe"]});
+  const header="Listing all markdown files in docs folder:\n",footer='\nReminder: keep docs up to date as behavior changes. When your task matches any "Read when" hint above (React hooks, cache directives, database work, tests, etc.), read that doc before coding, and suggest new coverage when it is missing.\n';
+  if(!output.startsWith(header)||!output.endsWith(footer))throw Error("DOCS_LIST_OUTPUT_INVALID");
+  const text=output.slice(header.length,output.length-footer.length);
+  for(const f of files)if(hash(readExact(root,f.path,resolveSafeFile,DOC_PATH))!==f.sha256)throw Error("DOCS_LIST_SOURCE_CHANGED");
+  // No metadata parsing/reimplementation here; original output remains
+  // bounded untrusted locator text, not a source-read or semantic claim.
+  return {schema:"debugai.docs-list-locator/v1",asset:DOCS_BINDING,authority:"DOCUMENT_LOCATOR_ONLY_NOT_SOURCE_PROOF",files,requested_files:files.length,coverage:"BOUNDED_SELECTED_DOCUMENTS_ONLY",repository_absence_proven:false,source_semantics_verified:false,mode:"docs",total_chars:text.length,truncated:text.length>MAX_OUTPUT,upstream_output_sha256:hash(output),content:text.slice(0,MAX_OUTPUT)};
+ }finally{fs.rmSync(temp,{recursive:true,force:true});}
+}
 function projectStructure(root,args,resolveSafeFile){
+ if(args?.mode==="docs")return docsList(root,args,resolveSafeFile);
  if(!args||typeof args!=="object"||Array.isArray(args)||Object.keys(args).some(k=>!["paths","mode","members"].includes(k))||!Array.isArray(args.paths)||!args.paths.length||args.paths.length>MAX_FILES||new Set(args.paths).size!==args.paths.length||!["dense","skeleton","exports","sigs","full"].includes(args.mode??"dense")||(args.members!==undefined&&typeof args.members!=="boolean"))throw Error("PROJECT_STRUCTURE_ARGUMENTS_INVALID");
  const bundle=equipment();
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),"lord-project-structure-"));
@@ -106,4 +137,4 @@ function projectStructure(root,args,resolveSafeFile){
   return {schema:"debugai.project-structure-locator/v1",asset:ASSET_BINDING,authority:"SYMBOL_LOCATOR_ONLY_NOT_CALL_EDGE",files,scanned_files_reported:stats.files,emitted_files_reported:stats.emitted,unscanned_selected_count:files.length-stats.files,requested_files:files.length,coverage:"BOUNDED_SELECTED_PATHS_ONLY",repository_absence_proven:false,source_semantics_verified:false,mode:args.mode??"dense",swift_members:args.members===true,total_chars:text.length,truncated:text.length>MAX_OUTPUT,map_sha256:hash(text),content:text.slice(0,MAX_OUTPUT)};
  }finally{fs.rmSync(temp,{recursive:true,force:true});}
 }
-module.exports={ASSET_BINDING,available,projectStructure};
+module.exports={ASSET_BINDING,DOCS_BINDING,available,docsAvailable,projectStructure};
