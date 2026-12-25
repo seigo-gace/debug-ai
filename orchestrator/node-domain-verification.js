@@ -13,6 +13,17 @@ const DOMAIN_SPECS=Object.freeze([
   Object.freeze({action:"package.test.ui",script:"test:ui",domain:"ui",check_type:"INTEGRATION",timeout_ms:240000}),
 ]);
 const MAX_FILES=16;
+const NATIVE_TS_VERSION="v24.20.0";
+const isNativeTypeScript=file=>/\.[cm]?ts$/.test(file);
+const domainTestPath=(domain,file)=>typeof file==="string"&&new RegExp("^tests?/"+domain+"/[A-Za-z0-9_][A-Za-z0-9_.-]*\\.test\\.[cm]?[jt]s$").test(file);
+// Node's native strip-only execution ignores tsconfig and external loader
+// conventions. Do not infer compatibility with a project's build config.
+function nativeTsConfigurationAllowed(root,pkg,files){
+ if(process.version!==NATIVE_TS_VERSION||["ts-node","tsx","babel","swc"].some(k=>Object.hasOwn(pkg,k)))return false;
+ const dirs=new Set([root]);for(const file of files){let dir=path.dirname(path.join(root,file));while(dir!==root){dirs.add(dir);dir=path.dirname(dir);}}
+ for(const dir of dirs){let handle;try{handle=fs.opendirSync(dir);let n=0,entry;while((entry=handle.readSync())!==null){if(++n>4096||/^(?:tsconfig(?:\.[^/]+)?\.json|jsconfig\.json|\.swcrc|babel\.config\.[^/]+|\.babelrc(?:\.[^/]+)?)$/i.test(entry.name))return false;}}catch{return false;}finally{handle?.closeSync();}}
+ return true;
+}
 const specFor=action=>DOMAIN_SPECS.find(x=>x.action===action);
 function regularUnlinked(root,rel){
   let name=root;
@@ -34,10 +45,11 @@ function discoverNodeDomainChecks(repo,pkg){
     if(typeof declared!=="string"||declared.length>2048){pending("DOMAIN_TEST_COMMAND_NOT_QUALIFIED");continue;}
     const match=/^node --test (.+)$/.exec(declared);
     const files=match?match[1].split(" "):[];
-    const safe=new RegExp(`^tests?/${spec.domain}/[A-Za-z0-9_][A-Za-z0-9_.-]*\\.test\\.[cm]?js$`);
-    if(!files.length||files.length>MAX_FILES||new Set(files).size!==files.length||files.some(file=>!safe.test(file))){pending("DOMAIN_TEST_COMMAND_NOT_QUALIFIED");continue;}
+    if(!files.length||files.length>MAX_FILES||new Set(files).size!==files.length||files.some(file=>!domainTestPath(spec.domain,file))){pending("DOMAIN_TEST_COMMAND_NOT_QUALIFIED");continue;}
     if(files.some(file=>!regularUnlinked(root,file))){pending("DOMAIN_TEST_PATH_NOT_QUALIFIED");continue;}
-    out.push({...spec,configured:true,execution:"NOT_EXECUTED",reason:null,required_paths:files,
+    const nativeTs=files.some(isNativeTypeScript);
+    if(nativeTs&&!nativeTsConfigurationAllowed(root,pkg,files)){pending("NATIVE_TYPESCRIPT_CONFIGURATION_NOT_QUALIFIED");continue;}
+    out.push({...spec,...(nativeTs?{native_typescript_runtime:"NODE24_STRIP_ONLY"}:{}),configured:true,execution:"NOT_EXECUTED",reason:null,required_paths:files,
       command:`node --test --test-reporter=tap ${files.join(" ")}`});
   }
   return out;
@@ -61,11 +73,14 @@ function domainTestReceipt(stdout,files){
     const n=Number(rows[0].slice(field.length+3));if(!Number.isSafeInteger(n))return fail("DOMAIN_TEST_REPORT_COUNTS_INVALID");counts[field]=n;
   }
   if(counts.tests!==counts.pass+counts.fail+counts.cancelled+counts.skipped+counts.todo)return fail("DOMAIN_TEST_REPORT_COUNTS_INVALID");
-  const fileOnly=lines.some(line=>{
-    const match=/^\s*# Subtest: (.+)$/.exec(line);if(!match)return false;
-    const name=match[1].replace(/\\/g,"/");return files.some(file=>name===file||name.endsWith(`/${file}`));
+  const fileOnly=lines.flatMap(line=>{
+    const match=/^\s*# Subtest: (.+)$/.exec(line);if(!match)return [];
+    const name=match[1].replace(/\\/g,"/");return files.filter(file=>name===file||name.endsWith(`/${file}`));
   });
-  const completed=counts.tests>=files.length&&counts.pass===counts.tests&&counts.tests>0&&!fileOnly;
-  return {status:completed?"COMPLETED":"FAIL",...counts,reason:completed?null:fileOnly?"DOMAIN_TEST_FILE_ONLY_EXIT":"DOMAIN_TEST_NOT_FULLY_EXECUTED"};
+  // Native strip-only limitation is an unqualified runtime path, never
+  // assertion repair. Preserve actual TAP counts and never pass it.
+  if(fileOnly.length>0&&fileOnly.every(isNativeTypeScript)&&new Set(fileOnly).size===fileOnly.length&&counts.fail===fileOnly.length&&counts.cancelled===0&&counts.skipped===0&&counts.todo===0&&lines.some(l=>/^# SyntaxError \[ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX\]:/.test(l))&&lines.includes("# Node.js "+NATIVE_TS_VERSION))return {status:"NOT_CONFIGURED",...counts,reason:"NATIVE_TYPESCRIPT_STRIP_SYNTAX_UNSUPPORTED"};
+  const completed=counts.tests>=files.length&&counts.pass===counts.tests&&counts.tests>0&&!fileOnly.length;
+  return {status:completed?"COMPLETED":"FAIL",...counts,reason:completed?null:fileOnly.length?"DOMAIN_TEST_FILE_ONLY_EXIT":"DOMAIN_TEST_NOT_FULLY_EXECUTED"};
 }
-module.exports={DOMAIN_SPECS,specFor,discoverNodeDomainChecks,resolveDomainAction,domainTestReceipt};
+module.exports={DOMAIN_SPECS,specFor,domainTestPath,isNativeTypeScript,discoverNodeDomainChecks,resolveDomainAction,domainTestReceipt};
