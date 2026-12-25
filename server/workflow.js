@@ -1243,15 +1243,28 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   // the immutable input cannot fix these. Do not classify arbitrary INVALID
   // model output or a transient transport failure as a contract error.
   const deterministicInvocationFailures=new Set(["INVOCATION_OUTPUT_ENVELOPE_INVALID","INVOCATION_MAX_SKILLS_INVALID","INVOCATION_FIXED_SKILL_COUNT_INVALID","INVOCATION_FIXED_SKILL_DUPLICATE","INVOCATION_FIXED_SKILL_NOT_ALLOWED","SCOUT_PAGE_PROTOCOL_INVALID"]);
+  function nativeGenerationErrorCode(code){return typeof code==="string"&&(/^(?:COMMAND_GATE_(?:INFERENCE_HTTP|STREAM_INVALID|TRANSPORT_FAILED)|COMMAND_(?:CANCELLED|DEADLINE_EXPIRED)|CHAT_GATE_(?:HTTP|TRANSPORT_FAILED)|AI_CORE_HTTP)$/.test(code)||/^CHAT_STREAM_[A-Z_]+$/.test(code));}
+  // Trust only the exact adapter-validated terminal failure envelope from an
+  // already-dispatched native request. Neither a released Gate lease nor a
+  // failed response is an accepted result, an available physical slot, or
+  // permission to retry. Contradictory uncertainty always wins.
+  function nativeTerminalFailure(error){
+    const meta=error?.meta||{},adapter=require("./adapters/chat-model-gate.js");
+    if(!nativeGenerationErrorCode(error?.code)||meta.dispatch_mode!=="model_gates"||meta.dispatch_started!==true||meta.retryable!==false||error?.outcome_unknown===true||meta.outcome_unknown===true||adapter.validateReportedGenerationRecovery(meta.upstream_generation_recovery,meta.upstream_reported_code))return null;
+    const receipt=adapter.validateReportedTerminalFailure(meta.upstream_terminal_failure,meta.upstream_reported_code);
+    return receipt?{schema:"debugai.execution-failure/v1",code:error.code,dispatch_mode:"model_gates",dispatch_started:true,retryable:false,outcome_unknown:false,failure_class:"MODEL_GENERATION_TERMINAL_FAILED",upstream_reported_code:meta.upstream_reported_code,upstream_terminal_failure:receipt}:null;
+  }
+  function untrustedNativeTerminalClaim(error){const meta=error?.meta||{};return nativeGenerationErrorCode(error?.code)&&meta.dispatch_mode==="model_gates"&&meta.dispatch_started===true&&meta.upstream_terminal_failure!=null&&!nativeTerminalFailure(error);}
   async function recordExecutionFailure(runId,error){
     const meta=error?.meta||{},isWorkItemPending=isRoleWorkItemPending(error?.code),prior=authority?.durableEnabled?.()?loadStageRef(runId,"last_execution_failure")?.payload:null,priorRetries=Number.isInteger(prior?.autonomous_retry_attempt)?prior.autonomous_retry_attempt:0;
     const failure={code:String(error?.code||error?.message||"EXECUTION_ERROR").split(":")[0].slice(0,80),role:meta.role||null,model:meta.model||null,invocation_id:meta.invocation_id||null,timeout_class:meta.timeout_class||null,completion_kind:["OUTPUT_LIMIT","UNEXPECTED_TOOL_CALL","REASONING_ONLY","EMPTY_FINAL","OTHER_FINISH"].includes(meta.completion_kind)?meta.completion_kind:null,attempts:Number.isInteger(meta.attempts)?meta.attempts:null,retryable:typeof meta.retryable==="boolean"?meta.retryable:null,upstream_http_status:Number.isInteger(meta.status)&&meta.status>=400&&meta.status<=599?meta.status:null,upstream_reported_code:((error?.code==="AI_CORE_HTTP"&&meta.dispatch_mode==="model_gates")||error?.code==="COMMAND_GATE_INFERENCE_HTTP")&&typeof meta.upstream_reported_code==="string"&&/^[A-Z][A-Z0-9_]{1,63}$/.test(meta.upstream_reported_code)?meta.upstream_reported_code:null,dispatch_mode:["model_gates","legacy"].includes(meta.dispatch_mode)?meta.dispatch_mode:null,failed_at:Date.now(),autonomous_retry_attempt:isWorkItemPending?priorRetries:priorRetries+1,telemetry:meta.telemetry?require("./control/tool-loop.js").summarizeAiTelemetry([meta.telemetry]):null};
     // An authenticated native failure receipt is distinct from completion,
     // a pre-dispatch refusal, or physical slot clearance. Persist the existing
     // owner decision before any retry timer or startup recovery can replay.
-    const nativeErrorCode=typeof error?.code==="string"&&(/^(?:COMMAND_GATE_(?:INFERENCE_HTTP|STREAM_INVALID|TRANSPORT_FAILED)|COMMAND_(?:CANCELLED|DEADLINE_EXPIRED)|CHAT_GATE_(?:HTTP|TRANSPORT_FAILED)|AI_CORE_HTTP)$/.test(error.code)||/^CHAT_STREAM_[A-Z_]+$/.test(error.code));
+    const nativeErrorCode=nativeGenerationErrorCode(error?.code);
+    const terminal=nativeTerminalFailure(error);
     const candidateRecovery=failure.dispatch_mode==="model_gates"&&nativeErrorCode?require("./adapters/chat-model-gate.js").validateReportedGenerationRecovery(meta.upstream_generation_recovery,meta.upstream_reported_code):null;
-    const unknownNativeDispatch=failure.dispatch_mode==="model_gates"&&nativeErrorCode&&(candidateRecovery!==null||(error?.outcome_unknown===true&&meta.dispatch_started===true));
+    const unknownNativeDispatch=failure.dispatch_mode==="model_gates"&&nativeErrorCode&&(candidateRecovery!==null||((error?.outcome_unknown===true||meta.outcome_unknown===true)&&meta.dispatch_started===true)||untrustedNativeTerminalClaim(error));
     if(unknownNativeDispatch){
       failure.schema="debugai.execution-failure/v1";
       failure.outcome_unknown=true;
@@ -1261,6 +1274,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         failure.upstream_reported_code=meta.upstream_reported_code;
         failure.upstream_generation_recovery=candidateRecovery;
       }
+    }else if(terminal){
+      Object.assign(failure,terminal);
     }
     // A dispatched local Scout request with an unknown upstream outcome is not
     // an admission refusal. Preserve the checkpoint and require the existing
@@ -1514,12 +1529,14 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       return task.task_id===pin.review_task&&task.kind==="review"&&task.role==="local_reviewer"?
         requalifyPinnedGraphReview(saved.payload,old,binding):null;
     }:null;
+    const graphTerminalFailures=new Map();
     const save=async(task,record,dispatchContext)=>{
       assertRevision();
       for(let attempt=0;;attempt++){
         const old=loadStageRef(runId,key(task)),directive=directiveFor(task);
         if(dispatchContext&&old)throw fieldError("GRAPH_TASK_ALREADY_BOUND");
-        const next=dispatchContext?{...record,binding:bindingFor(task,dispatchContext.dependencies,directive)}:record;
+        const terminal=graphTerminalFailures.get(task.task_id);
+        const next=dispatchContext?{...record,binding:bindingFor(task,dispatchContext.dependencies,directive)}:record.status==="FAILED"&&terminal?.binding===record.binding&&terminal.failure.code===record.code?{...record,execution_failure:terminal.failure}:record;
         const made=makeDurableWorkflowStage({runId,key:key(task),payload:next});
         try{
           return await commitGraphStage(runId,key(task),made,{runId,manifestPatch:{workflow_input_refs:{[key(task)]:made.path}},expectedInputRef:{index:key(task),ref:old?.path??null},
@@ -2125,7 +2142,14 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       try{return await dispatchGraphTask(task,deps,"stored-role");}
       catch(error){if(error?.outcome_unknown===true)return null;throw error;}
     };
-    const runGraph=()=>executeWorkGraph({graph,load,save,bindingFor,concurrency:personalGraph?Object.keys(PERSONAL_MODEL_IDS).length:2,resourceFor:graphResources,resourceAvailable:personalGraph?personalGraphResourceAvailable:null,reconcile:reconcileGraphReceipt,restore,recover,recoverNewPending:!pin,canDispatch,dispatch:(task,deps)=>dispatchGraphTask(task,deps)});
+    const runGraph=()=>executeWorkGraph({graph,load,save,bindingFor,concurrency:personalGraph?Object.keys(PERSONAL_MODEL_IDS).length:2,resourceFor:graphResources,resourceAvailable:personalGraph?personalGraphResourceAvailable:null,reconcile:reconcileGraphReceipt,restore,recover,recoverNewPending:!pin,canDispatch,dispatch:async(task,deps,binding)=>{
+      try{return await dispatchGraphTask(task,deps);}catch(error){
+        const failure=nativeTerminalFailure(error);
+        if(failure)graphTerminalFailures.set(task.task_id,{binding,failure});
+        else if(untrustedNativeTerminalClaim(error))error.outcome_unknown=true;
+        throw error;
+      }
+    }});
     let results=await runGraph();
     assertRevision();
     const reviewCorrectionHistory=[];

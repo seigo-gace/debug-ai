@@ -14,7 +14,7 @@ const KNOWN_CORE_GATE_ERROR_CODES=new Set([
   "UPSTREAM_UNAVAILABLE","UPSTREAM_RESPONSE_HEADER_TIMEOUT","UPSTREAM_HTTP_FRAMING_INVALID","UPSTREAM_HTTP_FRAMING_INCOMPLETE","UPSTREAM_JSON_CONTRACT_INVALID",
   "UPSTREAM_COMPLETION_CONTRACT_INVALID","UPSTREAM_RESPONSE_TOO_LARGE",
   "UPSTREAM_STREAM_CONTRACT_INVALID","UPSTREAM_STREAM_INTERRUPTED","UPSTREAM_STREAM_TOO_LARGE",
-  "UPSTREAM_STREAM_AFTER_DONE","UPSTREAM_STREAM_INCOMPLETE",
+  "UPSTREAM_STREAM_AFTER_DONE","UPSTREAM_STREAM_INCOMPLETE","UPSTREAM_STREAM_PROVIDER_ERROR","UPSTREAM_STREAM_EVENT_INVALID",
   "WRONG_MODEL_FOR_ENDPOINT","UNKNOWN_MODEL","ALL_RESIDENT_MODELS_LEASED",
   "HANDOFF_MODEL_LEASED","LEASE_JOURNAL_CORRUPT","LEASE_JOURNAL_WRITE_FAILED",
   // Exact AI Core PR #3 Unix-backend migration admission/stop diagnostics (HTTP provenance only).
@@ -61,6 +61,29 @@ function validateReportedGenerationRecovery(value,code){
      value.generation_outcome!=="UNKNOWN"||value.backend_slot_status!=="RECOVERY_PENDING"||
      ![null,"UPSTREAM_TIMEOUT"].includes(value.transport_failure_kind))return null;
   return Object.freeze({schema:value.schema,generation_outcome:"UNKNOWN",backend_slot_status:"RECOVERY_PENDING",transport_failure_kind:value.transport_failure_kind,server_reported:true});
+}
+// Complete native Gate failure is not a generated result or proof of a free
+// physical backend slot. It is a reported terminal generation/Lease outcome.
+const TERMINAL_FAILURE_CODES=new Set(["UPSTREAM_STREAM_PROVIDER_ERROR","UPSTREAM_STREAM_EVENT_INVALID"]);
+function validateReportedTerminalFailure(value,code){
+  if(!TERMINAL_FAILURE_CODES.has(code)||!value||typeof value!=="object"||Array.isArray(value)||
+     Object.keys(value).sort().join(",")!=="gate_lease_status,generation_outcome,schema,server_reported"||
+     value.schema!=="debugai.ai-core-generation-terminal-failure/v1"||value.server_reported!==true||
+     value.generation_outcome!=="FAILED"||value.gate_lease_status!=="RELEASED")return null;
+  return Object.freeze({schema:value.schema,server_reported:true,generation_outcome:"FAILED",gate_lease_status:"RELEASED"});
+}
+function reportedGateTerminalFailure(raw){
+  if(typeof raw!=="string"||Buffer.byteLength(raw,"utf8")>1024||raw.includes("\\")||
+     (raw.match(/"[^"]*"/g)||[]).length!==7)return null;
+  // The fixed, plain-string wire shape has exactly seven JSON strings. Reject
+  // duplicated/escaped keys rather than accepting JSON.parse last-key wins.
+  try{
+    const v=JSON.parse(raw);
+    if(!v||Array.isArray(v)||Object.keys(v).sort().join(",")!=="error,gate_lease_status,generation_outcome"||
+       !v.error||typeof v.error!=="object"||Array.isArray(v.error)||Object.keys(v.error).join(",")!=="code")return null;
+    const code=v.error.code,receipt=validateReportedTerminalFailure({schema:"debugai.ai-core-generation-terminal-failure/v1",server_reported:true,generation_outcome:v.generation_outcome,gate_lease_status:v.gate_lease_status},code);
+    return receipt?{code,receipt}:null;
+  }catch{return null;}
 }
 function reportedGateRecovery(body,code){
   if(typeof body!=="string"||Buffer.byteLength(body,"utf8")>1024||!GENERATION_RECOVERY_CODES.has(code)||reportedGateErrorCode(body)!==code)return null;
@@ -150,14 +173,15 @@ async function readJson(r,limit){
   for await(const part of r.body){const b=Buffer.from(part);n+=b.length;if(n>limit)fail("CHAT_GATE_RESPONSE_TOO_LARGE");chunks.push(b);}
   try{return JSON.parse(Buffer.concat(chunks).toString("utf8"));}catch{fail("CHAT_GATE_RESPONSE_INVALID");}
 }
-async function readStream(r,modelId,onDelta,{onChunk=null,includeMetrics=false,commandEnvelope=false,terminalMetricsOnly=false}={}){
+async function readStream(r,modelId,onDelta,{onChunk=null,includeMetrics=false,commandEnvelope=false,terminalMetricsOnly=false,trustTerminalFailure=false}={}){
   if(!r?.ok||r.status!==200||!r.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream")){await r?.body?.cancel?.();fail("CHAT_STREAM_HTTP");}
   if(!r.body)fail("CHAT_STREAM_INCOMPLETE");
   const decoder=new TextDecoder("utf-8",{fatal:true});
-  let pending="",content="",finish=null,done=false,bytes=0,usage=null,timings=null,reasoningPresent=false,unexpectedToolCall=false;
+  let pending="",content="",finish=null,done=false,bytes=0,usage=null,timings=null,reasoningPresent=false,unexpectedToolCall=false,terminalFailure=null;
   // Only measured numeric provider fields; never retain arbitrary SSE metadata.
   const numbers=(value,keys)=>Object.fromEntries(keys.filter(k=>typeof value?.[k]==="number"&&Number.isFinite(value[k])&&value[k]>=0).map(k=>[k,value[k]]));
   function event(raw){
+    if(terminalFailure)fail("CHAT_STREAM_EVENT_INVALID");
     const lines=raw.replace(/\r\n/g,"\n").split("\n");
     // A structured command accepts only default/message SSE events. An
     // explicitly different type is never a completion, usage receipt or DONE,
@@ -166,6 +190,10 @@ async function readStream(r,modelId,onDelta,{onChunk=null,includeMetrics=false,c
     // The admitted Gate's bounded failure event is distinct from an
     // arbitrary non-message SSE event. It is never a completion or retry.
     if(!done&&lines.filter(x=>/^event(?::|$)/.test(x)).length===1&&lines.some(x=>/^event: ?error$/.test(x))){
+      // Only owner-admitted personal support can qualify an exact terminal
+      // error. Stage pending until transport EOF; later data/abort is UNKNOWN.
+      const terminal=trustTerminalFailure&&lines.length===2&&/^event: ?error$/.test(lines[0])&&lines[1].startsWith("data:")?reportedGateTerminalFailure(data):null;
+      if(terminal){terminalFailure=terminal;return;}
       const code=reportedGateErrorCode(data),recovery=reportedGateRecovery(data,code);
       if(recovery)fail("CHAT_STREAM_UPSTREAM_FAILED",{dispatch_mode:"model_gates",upstream_reported_code:code,upstream_generation_recovery:recovery,dispatch_started:true,retryable:false});
     }
@@ -224,6 +252,10 @@ async function readStream(r,modelId,onDelta,{onChunk=null,includeMetrics=false,c
   }
   for await(const chunk of r.body){bytes+=chunk.length;if(onChunk)onChunk(chunk.length);if(bytes>2*1024*1024)fail("CHAT_STREAM_TOO_LARGE");pending+=decoder.decode(chunk,{stream:true});drain();}
   pending+=decoder.decode();drain();
+  if(terminalFailure){
+    if(pending.length)fail("CHAT_STREAM_INCOMPLETE");
+    fail("CHAT_STREAM_UPSTREAM_FAILED",{dispatch_mode:"model_gates",upstream_reported_code:terminalFailure.code,upstream_terminal_failure:terminalFailure.receipt,dispatch_started:true,retryable:false});
+  }
   if(pending.trim()||!done||!finish||(!commandEnvelope&&!content.trim()))fail("CHAT_STREAM_INCOMPLETE");
   return {content,finish_reason:finish,...(includeMetrics?{usage,timings}:{}),...(commandEnvelope?{reasoning_present:reasoningPresent,unexpected_tool_call:unexpectedToolCall}:{})};
 }
@@ -268,9 +300,9 @@ async function executeChat({spec,model="qwen35",options,fetchImpl,apiKey,transpo
   let response;try{response=await fetchImpl(spec.origin+"/v1/chat/completions",{...req,method:"POST",body:serialized});}catch{fail("CHAT_GATE_TRANSPORT_FAILED",{dispatch_mode:"model_gates",dispatch_started:true,retryable:false,outcome_unknown:true});}
   if(!response?.ok||response.status!==200){const diagnostic=await readGateErrorDiagnostics(response);fail(body.stream?"CHAT_STREAM_HTTP":"CHAT_GATE_HTTP",{status:response?.status??null,dispatch_mode:"model_gates",upstream_reported_code:diagnostic.code,...(diagnostic.recovery?{upstream_generation_recovery:diagnostic.recovery,dispatch_started:true,retryable:false}:{})});}
   let weightIdentity=null,localBudget=null,inferenceSupportReceipt=null,inferenceAuditReceipt=null,inferenceCoveReceipt=null,inferenceReflectionReceipt=null,inferenceContinuationReceipt=null;
-  if(response?.ok){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);localBudget=readLocalTokenBudget(response,body.max_tokens);if(options.aiCoreInference!==undefined){inferenceSupportReceipt=require("./core-inference-support.js").readSupportReceipt(response,model,body,localBudget);if(options.aiCoreCove)inferenceCoveReceipt=require("./core-inference-support.js").readCoveReceipt(response,body);else if(options.aiCoreReflection)inferenceReflectionReceipt=require("./core-inference-support.js").readReflectionReceipt(response,body);else if(options.aiCoreContinuation)inferenceContinuationReceipt=require("./core-continuation.js").readContinuationReceipt(response,body,inferenceSupportReceipt);else inferenceAuditReceipt=require("./core-inference-support.js").readAuditReceipt(response,body,model);}}catch(e){await response.body?.cancel?.();throw e;}}
+  if(response?.ok){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);localBudget=readLocalTokenBudget(response,body.max_tokens);if(options.aiCoreInference!==undefined){inferenceSupportReceipt=require("./core-inference-support.js").readSupportReceipt(response,model,body,localBudget);if(options.aiCoreCove)inferenceCoveReceipt=require("./core-inference-support.js").readCoveReceipt(response,body);else if(options.aiCoreReflection)inferenceReflectionReceipt=require("./core-inference-support.js").readReflectionReceipt(response,body);else if(options.aiCoreContinuation)inferenceContinuationReceipt=require("./core-continuation.js").readContinuationReceipt(response,body,inferenceSupportReceipt);else inferenceAuditReceipt=require("./core-inference-support.js").readAuditReceipt(response,body,model);}}catch(e){await response.body?.cancel?.();if(body.stream&&require("../roles.js").isPersonalModel(model)&&options.aiCoreInference!==undefined)fail(e.code||"AI_CORE_INFERENCE_SUPPORT_RECEIPT_INVALID",{dispatch_mode:"model_gates",dispatch_started:true,retryable:false,outcome_unknown:true});throw e;}}
   if(body.stream){
-    let result;try{result=await readStream(response,spec.model_id,options.onDelta,inferenceSupportReceipt?{includeMetrics:true,terminalMetricsOnly:true}:{});}catch(error){if(error?.meta?.upstream_generation_recovery)throw error;fail(typeof error?.code==="string"&&/^CHAT_STREAM_[A-Z_]+$/.test(error.code)?error.code:"CHAT_STREAM_TRANSPORT_FAILED",{dispatch_mode:"model_gates",dispatch_started:true,retryable:false,outcome_unknown:true});}
+    let result;try{result=await readStream(response,spec.model_id,options.onDelta,inferenceSupportReceipt?{includeMetrics:true,terminalMetricsOnly:true,trustTerminalFailure:require("../roles.js").isPersonalModel(model)}:{});}catch(error){if(error?.meta?.upstream_generation_recovery||validateReportedTerminalFailure(error?.meta?.upstream_terminal_failure,error?.meta?.upstream_reported_code))throw error;fail(typeof error?.code==="string"&&/^CHAT_STREAM_[A-Z_]+$/.test(error.code)?error.code:"CHAT_STREAM_TRANSPORT_FAILED",{dispatch_mode:"model_gates",dispatch_started:true,retryable:false,outcome_unknown:true});}
     if(signal.aborted)fail("CHAT_CANCELLED");
     return {...result,model_id:spec.model_id,telemetry:{...dispatch,...(inferenceSupportReceipt?{ai_core_inference_support:inferenceSupportReceipt}:{}),...(inferenceAuditReceipt?{ai_core_inference_audit:inferenceAuditReceipt}:{}),...(inferenceSupportReceipt?{ai_core_usage_alignment:require("./core-inference-support.js").usageAlignment(inferenceSupportReceipt,result.usage),...require("./provider-telemetry.js").providerTimingTelemetry(result)}:{}),...require("./provider-telemetry.js").providerUsageTelemetry(inferenceSupportReceipt?result.usage:null)},...(weightIdentity?{weight_identity:weightIdentity}:{}),...(localBudget?{local_context_budget:localBudget}:{}),queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
   }
@@ -288,4 +320,4 @@ function validatedDispatchPhaseReceipts(value){
   if(value.some((row,i)=>!row||row.phase!==i+1||hashes.some(k=>typeof row[k]!=="string"||! /^[a-f0-9]{64}$/.test(row[k]))||tokens.some(k=>row[k]!=null&&(!Number.isSafeInteger(row[k])||row[k]<0))))return null;
   return value.map(row=>({phase:row.phase,...Object.fromEntries(hashes.map(k=>[k,row[k]])),...Object.fromEntries(tokens.map(k=>[k,row[k]??null]))}));
 }
-module.exports={validatedDispatchPhaseReceipts,chatDispatchDigests,validateChat,executeChat,readStream,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode,readGateErrorCode,readGateErrorDiagnostics,reportedGateTokenBudget,validateReportedTokenBudget,reportedGateRecovery,validateReportedGenerationRecovery};
+module.exports={validateReportedTerminalFailure,validatedDispatchPhaseReceipts,chatDispatchDigests,validateChat,executeChat,readStream,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode,readGateErrorCode,readGateErrorDiagnostics,reportedGateTokenBudget,validateReportedTokenBudget,reportedGateRecovery,validateReportedGenerationRecovery};

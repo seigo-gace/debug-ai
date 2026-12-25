@@ -588,13 +588,14 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
         transfer();
         if(abort.aborted||admissionDeadline()-Date.now()<=1000)reject("COMMAND_DEADLINE_EXPIRED");
       }
-      if(localModel(model)){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);localBudget=readLocalTokenBudget(response,dispatchMaxTokens);if(options.aiCoreInference!==undefined){inferenceSupportReceipt=require("./core-inference-support.js").readSupportReceipt(response,model,body,localBudget);inferenceAuditReceipt=require("./core-inference-support.js").readAuditReceipt(response,body,model);}}catch(error){await response.body?.cancel?.();reject(error.code||"INFERENCE_WEIGHT_IDENTITY_INVALID");}}
+      if(localModel(model)){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);localBudget=readLocalTokenBudget(response,dispatchMaxTokens);if(options.aiCoreInference!==undefined){inferenceSupportReceipt=require("./core-inference-support.js").readSupportReceipt(response,model,body,localBudget);inferenceAuditReceipt=require("./core-inference-support.js").readAuditReceipt(response,body,model);}}catch(error){await response.body?.cancel?.();reject(error.code||"INFERENCE_WEIGHT_IDENTITY_INVALID",body.stream&&isPersonalModel(model)&&options.aiCoreInference!==undefined?{dispatch_mode:"model_gates",dispatch_started:true,retryable:false,outcome_unknown:true}:{});}}
       if(options.mimoRoleStreaming===true||nativeDasd){
-        try{streamInfo=await readStream(response,spec.model_id,()=>{},{includeMetrics:true,commandEnvelope:true});}
+        try{streamInfo=await readStream(response,spec.model_id,()=>{},{includeMetrics:true,commandEnvelope:true,trustTerminalFailure:Boolean(inferenceSupportReceipt&&isPersonalModel(model))});}
         catch(error){
           if(signal?.aborted||abort.aborted||attemptTimeoutSignal?.aborted)throw error;
           const recovery=localModel(model)?require("./chat-model-gate.js").validateReportedGenerationRecovery(error?.meta?.upstream_generation_recovery,error?.meta?.upstream_reported_code):null;
-          reject("COMMAND_GATE_STREAM_INVALID",{stream_error_code:typeof error?.code==="string"&&/^CHAT_STREAM_[A-Z_]+$/.test(error.code)?error.code:null,...(recovery?{dispatch_mode:"model_gates",upstream_reported_code:error.meta.upstream_reported_code,upstream_generation_recovery:recovery}:{}),dispatch_started:true,retryable:false,...(localModel(model)?{outcome_unknown:true}:{})});
+          const terminal=inferenceSupportReceipt&&isPersonalModel(model)?require("./chat-model-gate.js").validateReportedTerminalFailure(error?.meta?.upstream_terminal_failure,error?.meta?.upstream_reported_code):null;
+          reject("COMMAND_GATE_STREAM_INVALID",{stream_error_code:typeof error?.code==="string"&&/^CHAT_STREAM_[A-Z_]+$/.test(error.code)?error.code:null,...(recovery?{dispatch_mode:"model_gates",upstream_reported_code:error.meta.upstream_reported_code,upstream_generation_recovery:recovery}:terminal?{dispatch_mode:"model_gates",upstream_reported_code:error.meta.upstream_reported_code,upstream_terminal_failure:terminal}:{}),dispatch_started:true,retryable:false,...(localModel(model)&&!terminal?{outcome_unknown:true}:{})});
         }
         envelope={model:spec.model_id,choices:[{finish_reason:streamInfo.finish_reason,message:{content:streamInfo.content}}],usage:streamInfo.usage,timings:streamInfo.timings};
       }else envelope=await boundedJson(response,2*1024*1024);
