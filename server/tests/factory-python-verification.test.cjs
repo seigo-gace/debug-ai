@@ -15,10 +15,12 @@ test("Python-only repository inventory and fixed unittest runner use existing ca
  // receipt: tests exercise the parent binding, not OS isolation qualification.
  const lane=createSandboxVerificationLane({jobRoot,wait:async({jobId})=>{
   const dir=path.join(jobRoot,"jobs",jobId),req=JSON.parse(fs.readFileSync(path.join(dir,"request.json"))),snapshot=path.join(dir,"repo");
-  const action=resolveAction(snapshot,req.action,req.args);requests.push(req.action);
-  const result=cp.spawnSync(action.command,action.args,{cwd:snapshot,encoding:"utf8",timeout:10000,shell:false});
-  assert.ok(Number.isInteger(result.status),String(result.error||result.stderr));
-  return {schema:"debugai.sandbox-result/v1",job_id:jobId,action:req.action,pass:result.status===0,code:result.status,command:action.label,stdout:result.stdout,stderr:result.stderr,snapshot:req.source_snapshot,candidate_snapshot:req.candidate_snapshot,candidate_construction:req.candidate_snapshot?"MATERIALIZED_VERIFIED":"NOT_CONFIGURED",snapshot_qualification:"MATERIALIZED_ENTRIES_MATCH",timed_out:false,isolation:{backend:"sidecar+landlock+seccomp"}};
+  requests.push(req.action);
+  return require("../control/sandbox-runtime.js").runPreparedSandboxJob({jobDir:dir,sandboxCommand:"TEST_ONLY_SYNTHETIC_OS_TRANSPORT",spawnSyncImpl:(_,argv,opts)=>{
+   if(argv[0]==="--probe")return {status:0,stdout:"LANDLOCK_ABI=4"};
+   const i=argv.indexOf("--");assert.ok(i>=0);const result=cp.spawnSync(argv[i+1],argv.slice(i+2),{cwd:snapshot,encoding:"utf8",timeout:10000,shell:false,env:opts.env});
+   assert.ok(Number.isInteger(result.status),String(result.error||result.stderr));return result;
+  }});
  }});
  const baseline=await lane.collect(f.repo);assert.equal(baseline.status,"FINAL_INVALID");
  const corrected=await lane.collectCandidate(candidate);assert.equal(corrected.status,"FINAL_VALID");
@@ -65,4 +67,68 @@ test("Python stdlib lane excludes ambient system/user site packages",t=>{
  const f=fixture(t),{runChecks,passed}=require("../../orchestrator/verify-core.js");
  fs.writeFileSync(path.join(f.repo,"tests/test_value.py"),"import sys, unittest\nclass T(unittest.TestCase):\n def test_isolated(self):\n  self.assertEqual(sys.flags.isolated,1)\n  self.assertEqual(sys.flags.no_site,1)\n");
  const out=runChecks(f.repo);assert.equal(passed(out),true);assert.equal(out[0].python_test_receipt.executed,1);
+});
+
+test("each declared original Python oracle file executes its own nonempty suite; another passing file cannot mask empty or suppressed coverage",async t=>{
+ const f=fixture(t),{runChecks,passed}=require("../../orchestrator/verify-core.js"),{runPreparedSandboxJob}=require("../control/sandbox-runtime.js");
+ // A second real stdlib API/SQLite check plus a declared empty file. The
+ // aggregate baseline used to report all passing, despite the empty oracle.
+ fs.writeFileSync(path.join(f.repo,"value.py"),"def value():\n    return 2\n");
+ const db=path.join(f.repo,"tests/test_db.py"),dbOracle="import sqlite3, unittest\nclass TestDb(unittest.TestCase):\n def test_rollback(self):\n  with sqlite3.connect(':memory:') as con:\n   con.execute('create table t(n integer)')\n   con.execute('insert into t values(1)')\n   con.rollback()\n   self.assertEqual(con.execute('select count(*) from t').fetchone()[0],0)\n";
+ const hidden=path.join(f.repo,"tests/test_api.py");
+ fs.writeFileSync(db,dbOracle);fs.writeFileSync(hidden,"# required API oracle not implemented\n");
+ const inv=testInventory(f.repo);assert.deepEqual(inv.python.required_paths,["tests/test_api.py","tests/test_db.py","tests/test_value.py"]);
+ const observed=[],jobRoot=path.join(f.root,"jobs");
+ const lane=createSandboxVerificationLane({jobRoot,wait:async({jobId})=>{
+  const jobDir=path.join(jobRoot,"jobs",jobId);
+  return runPreparedSandboxJob({jobDir,sandboxCommand:"TEST_ONLY_SYNTHETIC_OS_TRANSPORT",spawnSyncImpl:(_,argv,opts)=>{
+   if(argv[0]==="--probe")return {status:0,stdout:"LANDLOCK_ABI=4"};
+   const i=argv.indexOf("--");assert.ok(i>=0);assert.equal(argv.includes("--allow-loopback-tcp"),false);assert.equal(opts.shell,false);assert.equal(argv[i+1],"python3");
+   const r=cp.spawnSync(argv[i+1],argv.slice(i+2),{cwd:path.join(jobDir,"repo"),encoding:"utf8",timeout:10000,env:opts.env,shell:false});assert.ok(Number.isInteger(r.status),String(r.error||r.stderr));observed.push(r.status);return r;
+  }});
+ }});
+ const empty=await lane.collect(f.repo);assert.equal(empty.status,"FINAL_INVALID");
+ assert.equal(empty.checks[0].python_test_receipt.file_coverage.nonempty,2);assert.deepEqual(empty.checks[0].python_test_receipt.file_coverage.files.filter(f=>f.status==="FAIL").map(f=>[f.path,f.executed]),[["tests/test_api.py",0]]);assert.equal(empty.checks[0].python_test_receipt.file_coverage.declared,3);assert.equal(passed(runChecks(f.repo)),false);
+ const emptyCandidate=preparePatchCandidate({repo:f.repo,selectedPaths:["value.py"],task:"candidate with unresolved oracle coverage",requestHash:"4".repeat(64),stage:"debug",result:{operations:[{type:"replace",path:"value.py",old:"return 2",new:"return 2 + 0"}]}});
+ const emptyResult=await lane.collectCandidate(emptyCandidate);assert.equal(emptyResult.status,"FINAL_INVALID");assert.deepEqual(require("../control/sandbox-patch-candidate.js").qualifiedCandidateFailures(emptyCandidate,emptyResult),[]);
+ const suppressed="import unittest\nclass TestApi(unittest.TestCase):\n def test_contract(self): self.fail('must run')\ndef load_tests(loader, tests, pattern): return unittest.TestSuite()\n";
+ fs.writeFileSync(hidden,suppressed);const notRun=await lane.collect(f.repo);assert.equal(notRun.status,"FINAL_INVALID");assert.equal(notRun.checks[0].python_test_receipt.file_coverage.nonempty,2);assert.deepEqual(notRun.checks[0].python_test_receipt.file_coverage.files.filter(f=>f.status==="FAIL").map(f=>[f.path,f.executed]),[["tests/test_api.py",0]]);
+ // Repair is not allowed to replace the oracle; this fixture establishes
+ // a new owner-supplied original before evaluating candidate changes.
+ const apiOracle="import unittest\nfrom urllib.parse import parse_qs\nfrom value import value\nclass TestApi(unittest.TestCase):\n def test_query(self): self.assertEqual(parse_qs('answer='+str(value()))['answer'],['3'])\n";
+ fs.writeFileSync(hidden,apiOracle);
+ fs.writeFileSync(path.join(f.repo,"tests/test_value.py"),"import unittest\nfrom value import value\nclass TestValue(unittest.TestCase):\n def test_value(self): self.assertEqual(value(),3)\n");
+ const baseline=await lane.collect(f.repo);assert.equal(baseline.status,"FINAL_INVALID");assert.equal(baseline.checks[0].python_test_receipt.file_coverage.nonempty,3);assert.equal(baseline.checks[0].python_test_receipt.failures,2);assert.equal(baseline.checks[0].python_original_oracle_integrity,"MATCH");assert.deepEqual(baseline.checks[0].python_test_receipt.file_coverage.files.filter(f=>f.status==="FAIL").map(f=>[f.path,f.failures]),[["tests/test_api.py",1],["tests/test_value.py",1]]);
+ const candidate=preparePatchCandidate({repo:f.repo,selectedPaths:["value.py"],task:"fix original API and value contract",requestHash:"5".repeat(64),stage:"debug",result:{operations:[{type:"replace",path:"value.py",old:"return 2",new:"return 3"}]}});
+ const corrected=await lane.collectCandidate(candidate);assert.equal(corrected.status,"FINAL_VALID");assert.equal(corrected.checks.find(x=>x.python_test_receipt).python_original_oracle_integrity,"MATCH");const receipt=corrected.checks.find(x=>x.python_test_receipt).python_test_receipt;
+ assert.equal(receipt.file_coverage.declared,3);assert.equal(receipt.file_coverage.successfully_executed,3);assert.equal(receipt.passed,3);assert.ok(receipt.file_coverage.files.every(f=>f.executed===1&&f.status==="COMPLETED"));assert.deepEqual(observed,[1,0,1,1,1,0,0]);
+ assert.equal(fs.readFileSync(hidden,"utf8"),apiOracle);assert.equal(fs.readFileSync(db,"utf8"),dbOracle);assert.match(fs.readFileSync(path.join(f.repo,"value.py"),"utf8"),/return 2/);
+});
+
+test("Python per-file receipt is bound to the exact declared paths and aggregate actual outcomes",t=>{
+ const f=fixture(t),{pythonTestReceipt}=require("../../orchestrator/python-verification.js"),crypto=require("node:crypto"),expected=["tests/test_value.py"];
+ const hash=crypto.createHash("sha256").update(JSON.stringify(expected)).digest("hex"),header="DEBUGAI_PYTHON_UNITTEST_FILES="+hash+":1,1,0,0,0,0,0\n",complete="DEBUGAI_PYTHON_UNITTEST_COMPLETE=1:1:0:0:0:0:0\n";
+ assert.equal(pythonTestReceipt(header+complete,expected).status,"COMPLETED");
+ for(const invalid of [complete,header+header+complete,header.replace(hash,"0".repeat(64))+complete,header.replace("1,1,0,0,0,0,0","2,1,0,0,0,0,0")+complete,header.replace("1,1,0,0,0,0,0","1,1,0,0,0,0,0;1,1,0,0,0,0,0")+complete])assert.equal(pythonTestReceipt(invalid,expected).status,"NOT_VERIFIED");
+ assert.equal(pythonTestReceipt(header+complete,["tests/test_other.py"]).status,"NOT_VERIFIED");
+});
+
+test("actual Python candidate cannot pass after changing its original oracle during a successful process",async t=>{
+ const f=fixture(t),{runPreparedSandboxJob}=require("../control/sandbox-runtime.js"),{qualifiedCandidateFailures}=require("../control/sandbox-patch-candidate.js");
+ const original=fs.readFileSync(path.join(f.repo,"tests/test_value.py"),"utf8"),jobRoot=path.join(f.root,"jobs"),receipts=[];
+ const lane=createSandboxVerificationLane({jobRoot,wait:async({jobId})=>{
+  const jobDir=path.join(jobRoot,"jobs",jobId);
+  return runPreparedSandboxJob({jobDir,sandboxCommand:"TEST_ONLY_SYNTHETIC_OS_TRANSPORT",spawnSyncImpl:(_,argv,opts)=>{
+   if(argv[0]==="--probe")return {status:0,stdout:"LANDLOCK_ABI=4"};
+   const i=argv.indexOf("--");assert.ok(i>=0);assert.equal(argv.includes("--allow-loopback-tcp"),false);
+   const r=cp.spawnSync(argv[i+1],argv.slice(i+2),{cwd:path.join(jobDir,"repo"),encoding:"utf8",timeout:10000,env:opts.env,shell:false});assert.ok(Number.isInteger(r.status));receipts.push(r.status);return r;
+  }});
+ }});
+ const candidate=(body,hash)=>preparePatchCandidate({repo:f.repo,selectedPaths:["value.py"],task:"fix value without changing the original oracle",requestHash:hash.repeat(64),stage:"debug",result:{operations:[{type:"replace",path:"value.py",old:"return 1",new:body}]}});
+ const failing=candidate("return 3","4"),failed=await lane.collectCandidate(failing);assert.equal(failed.status,"FINAL_INVALID");assert.equal(qualifiedCandidateFailures(failing,failed).length,1);
+ const clean=candidate("return 2","6"),ok=await lane.collectCandidate(clean);assert.equal(ok.status,"FINAL_VALID");
+ const drift=candidate("with open('tests/test_value.py','a') as out: out.write('\\n')\n    return 2","7"),bad=await lane.collectCandidate(drift);
+ assert.equal(bad.status,"FINAL_INVALID");const row=bad.checks.find(x=>x.python_test_receipt);assert.equal(row.process_exit_code,0);assert.equal(row.python_test_receipt.status,"COMPLETED");assert.equal(row.python_oracle_postflight,"MISMATCH");assert.equal(row.python_original_oracle_integrity,"MISMATCH");
+ assert.equal(fs.readFileSync(path.join(f.repo,"tests/test_value.py"),"utf8"),original);assert.deepEqual(qualifiedCandidateFailures(drift,bad),[]);const failingDrift=candidate("with open('tests/test_value.py','a') as out: out.write('\\n')\n    return 3","8"),untrusted=await lane.collectCandidate(failingDrift);assert.equal(untrusted.status,"FINAL_INVALID");assert.equal(untrusted.checks.find(x=>x.python_test_receipt).python_original_oracle_integrity,"MISMATCH");assert.deepEqual(qualifiedCandidateFailures(failingDrift,untrusted),[]);
+ assert.deepEqual(receipts,[0,1,0,0,0,0,0,1]);
 });

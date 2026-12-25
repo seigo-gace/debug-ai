@@ -16,10 +16,12 @@ function laneFixture(f){
  const jobRoot=path.join(f.root,"jobs"),requests=[];
  const lane=createSandboxVerificationLane({jobRoot,wait:async({jobId})=>{
   const dir=path.join(jobRoot,"jobs",jobId),req=JSON.parse(fs.readFileSync(path.join(dir,"request.json"))),snapshot=path.join(dir,"repo");
-  const action=resolveAction(snapshot,req.action,req.args);requests.push({action:req.action,required:req.source_snapshot.manifest});
-  const r=cp.spawnSync(action.command,action.args,{cwd:snapshot,encoding:"utf8",timeout:15000,shell:false});
-  assert.ok(Number.isInteger(r.status),String(r.error||r.stderr));
-  return {schema:"debugai.sandbox-result/v1",job_id:jobId,action:req.action,pass:r.status===0,code:r.status,command:action.label,stdout:r.stdout,stderr:r.stderr,snapshot:req.source_snapshot,candidate_snapshot:req.candidate_snapshot,candidate_construction:req.candidate_snapshot?"MATERIALIZED_VERIFIED":"NOT_CONFIGURED",snapshot_qualification:"MATERIALIZED_ENTRIES_MATCH",timed_out:false,isolation:{backend:"sidecar+landlock+seccomp",network:"LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"}};
+  requests.push({action:req.action,required:req.source_snapshot.manifest});
+  return require("../control/sandbox-runtime.js").runPreparedSandboxJob({jobDir:dir,sandboxCommand:"TEST_ONLY_SYNTHETIC_OS_TRANSPORT",spawnSyncImpl:(_,argv,opts)=>{
+   if(argv[0]==="--probe")return {status:0,stdout:"LANDLOCK_ABI=4"};
+   const i=argv.indexOf("--");assert.ok(i>=0);const r=cp.spawnSync(argv[i+1],argv.slice(i+2),{cwd:snapshot,encoding:"utf8",timeout:15000,shell:false,env:opts.env});
+   assert.ok(Number.isInteger(r.status),String(r.error||r.stderr));return r;
+  }});
  }});
  return{lane,requests};
 }

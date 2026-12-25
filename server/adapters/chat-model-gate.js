@@ -185,6 +185,7 @@ async function readStream(r,modelId,onDelta,{onChunk=null,includeMetrics=false,c
   if(!r.body)fail("CHAT_STREAM_INCOMPLETE");
   const decoder=new TextDecoder("utf-8",{fatal:true});
   let pending="",content="",finish=null,done=false,bytes=0,usage=null,timings=null,reasoningPresent=false,unexpectedToolCall=false,terminalFailure=null;
+  const terminalObservation=includeMetrics&&(commandEnvelope||terminalMetricsOnly)?require("./provider-telemetry.js").createTerminalProviderMetrics():null;
   // Only measured numeric provider fields; never retain arbitrary SSE metadata.
   const numbers=(value,keys)=>Object.fromEntries(keys.filter(k=>typeof value?.[k]==="number"&&Number.isFinite(value[k])&&value[k]>=0).map(k=>[k,value[k]]));
   function event(raw){
@@ -215,9 +216,10 @@ async function readStream(r,modelId,onDelta,{onChunk=null,includeMetrics=false,c
     // receipt represents final provider reporting, not a guessed total.
     const terminalMetrics=(!commandEnvelope&&!terminalMetricsOnly)||finish!==null||v.choices[0]?.finish_reason!=null;
     if(includeMetrics&&terminalMetrics){
+      if(terminalObservation){terminalObservation.ingest(v);({usage,timings}=terminalObservation.snapshot());}
+      else {
       if(Object.hasOwn(v,"usage")){
-        if(commandEnvelope||terminalMetricsOnly)usage=require("./provider-telemetry.js").normalizeProviderUsage(v.usage);
-        else usage=v.usage?numbers(v.usage,["prompt_tokens","completion_tokens","total_tokens"]):null;
+        usage=v.usage?numbers(v.usage,["prompt_tokens","completion_tokens","total_tokens"]):null;
       }
       if(Object.hasOwn(v,"timings")){
         if(!v.timings||typeof v.timings!=="object"||Array.isArray(v.timings))timings=null;
@@ -229,6 +231,7 @@ async function readStream(r,modelId,onDelta,{onChunk=null,includeMetrics=false,c
           for(const key of keys)if(Object.hasOwn(v.timings,key)&&!Object.hasOwn(measured,key))measured[key]=null;
           timings=measured;
         }
+      }
       }
     }
     if(!v.choices.length)return;

@@ -139,3 +139,22 @@ test("new Gate advisory restriction receipt survives command rejection without r
  await assert.rejects(ai.callCommandModel("dasd4b",opts()),e=>e.code==="COMMAND_GATE_INFERENCE_HTTP"&&e.meta?.status===403&&e.meta?.upstream_reported_code==="DASD_ON_DEMAND_ADVISORY_REQUIRED");
  assert.equal(calls.length,2);
 });
+
+test("actual DASD native HTTP preserves candidate content but cannot rehabilitate conflicting terminal measurements",async t=>{
+ let posts=0;const dispatch=[];
+ const first={model:id,choices:[],usage:{prompt_tokens:100,completion_tokens:1200,total_tokens:1300,thinking_tokens:1030,claimed_applied:true},timings:{prompt_ms:12,predicted_ms:40}};
+ const conflicting={model:id,choices:[],usage:{prompt_tokens:100,completion_tokens:1300,total_tokens:1400,thinking_tokens:1100,claimed_applied:false},timings:{prompt_ms:12,predicted_ms:41}};
+ const server=http.createServer(async(req,res)=>{
+  if(req.method==="GET"){res.setHeader("content-type","application/json");res.end(JSON.stringify({object:"list",data:[{object:"model",id}]}));return;}
+  posts++;for await(const _ of req){}res.writeHead(200,{"content-type":"text/event-stream","X-AI-Core-Local-Token-Budget":JSON.stringify({context_tokens:8192,effective_max_tokens:4096})});
+  res.end(sse([...terminal().slice(0,2),first,conflicting,first]));
+ });
+ await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(0,"127.0.0.1",resolve);});t.after(async()=>{server.closeAllConnections();await new Promise(r=>server.close(r));});
+ const origin="http://127.0.0.1:"+server.address().port,ai=setup((url,o)=>{const {dispatcher,...req}=o;return fetch(origin+new URL(url).pathname,req);});
+ const result=await ai.callCommandModel("dasd4b",{...opts(),dispatchBudget:e=>dispatch.push(e)});
+ assert.equal(result.content,JSON.stringify(answer));assert.equal(posts,1);
+ assert.equal(result.telemetry.prompt_tokens,100);assert.equal(result.telemetry.completion_tokens,null);assert.equal(result.telemetry.total_tokens,null);
+ assert.equal(result.telemetry.prompt_eval_ms,12);assert.equal(result.telemetry.decode_ms,null);
+ assert.equal(result.telemetry.dasd_native_advisory.thinking_tokens,null);assert.equal(result.telemetry.dasd_native_advisory.provider_claimed_applied,null);assert.equal(result.telemetry.dasd_native_advisory.application_status,"UNCONFIRMED");
+ assert.deepEqual(dispatch,[{kind:"MODEL_REQUEST"},{kind:"MODEL_USAGE",total_tokens:null}]);
+});

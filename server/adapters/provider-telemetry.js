@@ -45,4 +45,60 @@ function providerTimingTelemetry(envelope){
      prompt!==null&&((hit!==null&&hit>prompt)||(miss!==null&&miss>prompt)||(hit!==null&&miss!==null&&hit+miss>prompt))){hit=null;miss=null;}
   return {prompt_eval_ms:promptMs,decode_ms:decodeMs,cache_hit_tokens:hit,cache_miss_tokens:miss};
 }
-module.exports={providerTimingTelemetry,normalizeProviderUsage,providerUsageTelemetry};
+// Terminal-only SSE metrics: each explicit family report replaces its
+// current projection, but a contradictory observed field stays unknown for
+// the whole terminal suffix. Interim cumulative updates are not passed here.
+function createTerminalProviderMetrics(){
+  const first=new Map(),ambiguous=new Set();
+  let usage=null,timings=null;
+  function observe(key,value,invalid=false){
+    if(invalid)ambiguous.add(key);
+    if(value===null||value===undefined)return;
+    if(first.has(key)&&first.get(key)!==value)ambiguous.add(key);
+    else if(!first.has(key))first.set(key,value);
+  }
+  function ingest(payload){
+    if(Object.hasOwn(payload,"usage")){
+      const raw=payload.usage;usage=normalizeProviderUsage(raw);
+      if(object(raw)){
+        for(const key of [...COUNT_FIELDS,"thinking_tokens"])if(Object.hasOwn(raw,key))observe(key,usage?.[key],count(raw[key])===null);
+        if(Object.hasOwn(raw,"claimed_applied"))observe("claimed_applied",usage?.claimed_applied,typeof raw.claimed_applied!=="boolean");
+        if(Object.hasOwn(raw,"prompt_tokens_details")&&raw.prompt_tokens_details!==null){
+          const details=raw.prompt_tokens_details;
+          if(object(details)&&Object.hasOwn(details,"cached_tokens"))observe("cache_hit_tokens",usage?.prompt_tokens_details?.cached_tokens,count(details.cached_tokens)===null);
+          else if(!object(details))ambiguous.add("cache_hit_tokens");
+        }
+      }
+    }
+    if(Object.hasOwn(payload,"timings")){
+      const raw=payload.timings;timings=null;
+      if(object(raw)){
+        timings={};
+        for(const [key,keys,parse] of [["prompt_eval_ms",["prompt_ms","prompt_eval_ms"],finite],["decode_ms",["predicted_ms","decode_ms"],finite],["cache_hit_tokens",["cache_hit_tokens","cached_tokens","cache_n"],count],["cache_miss_tokens",["cache_miss_tokens","prompt_n"],count]]){
+          if(!keys.some(k=>Object.hasOwn(raw,k)))continue;
+          const measured=alias(keys.map(k=>[raw,k]),parse);
+          observe(key,measured,measured===null);timings[key]=measured;
+        }
+      }
+    }
+  }
+  function snapshot(){
+    const u=usage===null?null:{...usage},t=timings===null?null:{...timings};
+    if(u){
+      for(const key of ["prompt_tokens","completion_tokens","thinking_tokens","claimed_applied"])if(ambiguous.has(key))u[key]=null;
+      if(ambiguous.has("completion_tokens"))u.thinking_tokens=null;
+      // Without a trustworthy complete tuple there is no observed total.
+      // Omit an unusable conflicting total internally so the ordinary
+      // normalizer can keep independently measured non-conflicting counts.
+      if(ambiguous.has("prompt_tokens")||ambiguous.has("completion_tokens")||ambiguous.has("total_tokens"))delete u.total_tokens;
+      if(ambiguous.has("cache_hit_tokens")||ambiguous.has("cache_miss_tokens")||ambiguous.has("prompt_tokens"))u.prompt_tokens_details={cached_tokens:null};
+    }
+    if(t){
+      for(const key of ["prompt_eval_ms","decode_ms"])if(ambiguous.has(key))t[key]=null;
+      if(ambiguous.has("cache_hit_tokens")||ambiguous.has("cache_miss_tokens")||ambiguous.has("prompt_tokens")){t.cache_hit_tokens=null;t.cache_miss_tokens=null;}
+    }
+    return {usage:u,timings:t};
+  }
+  return {ingest,snapshot};
+}
+module.exports={providerTimingTelemetry,normalizeProviderUsage,providerUsageTelemetry,createTerminalProviderMetrics};

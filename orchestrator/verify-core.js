@@ -291,7 +291,7 @@ function notConfigured(
 function pythonCheck(repo,discovered,name){
   if(!discovered.check)return {...notConfigured(discovered.status)[0],name,check_type:CheckType.UNIT};
   const python=require("./python-verification.js"),action=python.resolvePythonTest(repo,{});
-  const r=directExec(action.command,action.args,repo,600000),receipt=python.pythonTestReceipt(r.stdout);
+  const r=directExec(action.command,action.args,repo,600000),receipt=python.pythonTestReceipt(r.stdout,discovered.required_paths);
   const status=r.timedOut?CheckStatus.BLOCKED:r.code===0&&receipt.status==="COMPLETED"?CheckStatus.PASS:CheckStatus.FAIL;
   return {name,check_type:CheckType.UNIT,status,
     reason:r.timedOut?"COMMAND_TIMEOUT":r.error_code?`SPAWN_${r.error_code}`:receipt.reason,

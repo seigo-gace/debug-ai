@@ -24,7 +24,7 @@ function configuredChecks(repo){
   const pkg=readPackage(repo),python=discoverPythonChecks(repo);
   const scripts=pkg?.scripts||{};
   const nodeChecks=pkg?[...CHECKS.filter(c=>typeof scripts[c.script]==="string"&&scripts[c.script].trim()),...discoverNodeDomainChecks(repo,pkg).filter(c=>c.configured)]:[];
-  return [...nodeChecks,...discoverShellBatsChecks(repo).checks,...(python.check?[{action:"python.unittest",script:pkg?"python:test":"test",check_type:"UNIT",timeout_ms:240000,required_paths:python.required_paths}]:[])];
+  return [...nodeChecks,...discoverShellBatsChecks(repo).checks,...(python.check?[{action:"python.unittest",script:pkg?"python:test":"test",check_type:"UNIT",timeout_ms:240000,required_paths:python.required_paths,command:python.check.command}]:[])];
 }
 function pendingPython(python,pkg,pythonChanged=false){
   if(python.check||(!python.detected&&!pythonChanged))return [];
@@ -47,15 +47,15 @@ function changesVerificationOracle(relative){
     /^\.eslintrc(?:\.(?:[cm]?js|json|ya?ml))?$/.test(name);
 }
 function toEvidence(result,check){
-  const pythonReceipt=check.action==="python.unittest"?pythonTestReceipt(result.stdout):null;
+  const pythonReceipt=check.action==="python.unittest"?pythonTestReceipt(result.stdout,check.required_paths):null;
   const domainReceipt=specFor(check.action)?domainTestReceipt(result.stdout,check.required_paths):null;
   const shellReceipt=check.action===SHELL_BATS_ACTION?shellBatsReceipt(result.stdout):null;
   return {
     kind:"deterministic_sandbox_check",
     name:`sandbox:${check.script}`,
     check_type:check.check_type,
-    status:result.pass===true&&result.code===0&&!result.timed_out&&(!pythonReceipt||pythonReceipt.status==="COMPLETED")&&(!domainReceipt||(domainReceipt.status==="COMPLETED"&&result.domain_oracle_postflight==="MATCH"&&result.domain_original_oracle_integrity==="MATCH"))&&(!shellReceipt||shellReceipt.status==="COMPLETED")?"PASS":"FAIL",
-    ...(pythonReceipt?{python_test_receipt:pythonReceipt,process_exit_code:result.code}:{}),
+    status:result.pass===true&&result.code===0&&!result.timed_out&&(!pythonReceipt||(pythonReceipt.status==="COMPLETED"&&result.python_oracle_postflight==="MATCH"&&result.python_original_oracle_integrity==="MATCH"))&&(!domainReceipt||(domainReceipt.status==="COMPLETED"&&result.domain_oracle_postflight==="MATCH"&&result.domain_original_oracle_integrity==="MATCH"))&&(!shellReceipt||shellReceipt.status==="COMPLETED")?"PASS":"FAIL",
+    ...(pythonReceipt?{python_test_receipt:pythonReceipt,process_exit_code:result.code,required_paths:check.required_paths,python_oracle_postflight:["MATCH","MISMATCH"].includes(result.python_oracle_postflight)?result.python_oracle_postflight:"UNKNOWN",python_original_oracle_integrity:["MATCH","MISMATCH"].includes(result.python_original_oracle_integrity)?result.python_original_oracle_integrity:"UNKNOWN",semantic_verification:"UNKNOWN"}:{}),
     ...(shellReceipt?{shell_bats_receipt:shellReceipt,process_exit_code:result.code,required_paths:check.required_paths,semantic_verification:"UNKNOWN"}:{}),
     ...(domainReceipt?{node_domain_test_receipt:domainReceipt,process_exit_code:result.code,domain:check.domain,required_paths:check.required_paths,domain_oracle_postflight:["MATCH","MISMATCH"].includes(result.domain_oracle_postflight)?result.domain_oracle_postflight:"UNKNOWN",domain_original_oracle_integrity:["MATCH","MISMATCH"].includes(result.domain_original_oracle_integrity)?result.domain_original_oracle_integrity:"UNKNOWN",semantic_verification:"UNKNOWN"}:{}),
     configured:true,
@@ -101,7 +101,7 @@ function createSandboxVerificationLane({jobRoot=process.env.DEBUG_AI_SANDBOX_JOB
       if(result?.schema!=="debugai.sandbox-result/v1"||result.job_id!==job.job_id||result.action!==check.action||
         result.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||
         result.isolation?.backend!=="sidecar+landlock+seccomp"||result.candidate_snapshot||
-        ((specFor(check.action)||check.action===SHELL_BATS_ACTION)&&(result.command!==check.command||result.isolation?.network!=="LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"))||
+        ((specFor(check.action)||check.action===SHELL_BATS_ACTION||check.action==="python.unittest")&&(result.command!==check.command||result.isolation?.network!=="LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"))||
         !Number.isInteger(result.code)||typeof result.timed_out!=="boolean"||result.pass!==(result.code===0&&!result.timed_out)||
         assertSnapshotManifest(result.snapshot?.manifest).digest!==expected.digest)
         throw new Error("SANDBOX_READ_ONLY_RESULT_BINDING_INVALID");
@@ -140,7 +140,7 @@ function createSandboxVerificationLane({jobRoot=process.env.DEBUG_AI_SANDBOX_JOB
       if(baselineDigest&& (baselineDigest!==expected.source_snapshot.manifest.digest||candidateDigest!==expected.candidate_snapshot.manifest.digest))throw new Error("SANDBOX_CANDIDATE_SOURCE_CHANGED_BETWEEN_CHECKS");
       baselineDigest=expected.source_snapshot.manifest.digest;candidateDigest=expected.candidate_snapshot.manifest.digest;
       const result=await wait({jobRoot,jobId:job.job_id,timeoutMs:check.timeout_ms+15000});
-      if(result?.schema!=="debugai.sandbox-result/v1"||result.job_id!==job.job_id||result.action!==check.action||result.candidate_construction!=="MATERIALIZED_VERIFIED"||result.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||result.isolation?.backend!=="sidecar+landlock+seccomp"||((specFor(check.action)||check.action===SHELL_BATS_ACTION)&&(result.command!==check.command||result.isolation?.network!=="LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"))||!Number.isInteger(result.code)||typeof result.timed_out!=="boolean"||result.pass!==(result.code===0&&!result.timed_out)||assertSnapshotManifest(result.snapshot?.manifest).digest!==baselineDigest||assertSnapshotManifest(result.candidate_snapshot?.manifest).digest!==candidateDigest||result.candidate_snapshot?.digest!==expected.candidate_snapshot.digest||JSON.stringify(result.candidate_snapshot?.changed_paths)!==JSON.stringify(expected.candidate_snapshot.changed_paths)||result.candidate_snapshot?.patch_candidate_ref?.id!==patchCandidate.id||result.candidate_snapshot?.patch_candidate_ref?.candidate_hash!==patchCandidate.candidate_hash)throw new Error("SANDBOX_CANDIDATE_RESULT_BINDING_INVALID");
+      if(result?.schema!=="debugai.sandbox-result/v1"||result.job_id!==job.job_id||result.action!==check.action||result.candidate_construction!=="MATERIALIZED_VERIFIED"||result.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||result.isolation?.backend!=="sidecar+landlock+seccomp"||((specFor(check.action)||check.action===SHELL_BATS_ACTION||check.action==="python.unittest")&&(result.command!==check.command||result.isolation?.network!=="LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"))||!Number.isInteger(result.code)||typeof result.timed_out!=="boolean"||result.pass!==(result.code===0&&!result.timed_out)||assertSnapshotManifest(result.snapshot?.manifest).digest!==baselineDigest||assertSnapshotManifest(result.candidate_snapshot?.manifest).digest!==candidateDigest||result.candidate_snapshot?.digest!==expected.candidate_snapshot.digest||JSON.stringify(result.candidate_snapshot?.changed_paths)!==JSON.stringify(expected.candidate_snapshot.changed_paths)||result.candidate_snapshot?.patch_candidate_ref?.id!==patchCandidate.id||result.candidate_snapshot?.patch_candidate_ref?.candidate_hash!==patchCandidate.candidate_hash)throw new Error("SANDBOX_CANDIDATE_RESULT_BINDING_INVALID");
       // Revalidate the owning source after the check; a stale result cannot qualify it.
       isolatedOperations(patchCandidate);
       if(snapshotInventory(patchCandidate.repo,{requiredPaths}).digest!==baselineDigest)throw new Error("SANDBOX_CANDIDATE_SOURCE_CHANGED_DURING_CHECK");

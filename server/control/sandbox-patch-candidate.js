@@ -59,10 +59,24 @@ function qualifiedDomainFailure(c){
  if(!r||r.status!=="FAIL"||r.reason!=="DOMAIN_TEST_NOT_FULLY_EXECUTED"||["tests","pass","fail","cancelled","skipped","todo"].some(k=>!Number.isSafeInteger(r[k])||r[k]<0))return false;
  return r.fail>0&&r.tests>=paths.length&&r.tests===r.pass+r.fail&&r.cancelled===0&&r.skipped===0&&r.todo===0;
 }
+// Python native unittest failures qualify a source repair only when every
+// admitted file's suite actually executed and the original oracle remained
+// unchanged. Missing/empty/skipped suites or unclassified runner/import errors are coverage gaps, not qualified assertion failures.
+function qualifiedPythonFailure(c){
+ const r=c.python_test_receipt,p=c.required_paths;
+ if(c.configured!==true||c.python_oracle_postflight!=="MATCH"||c.python_original_oracle_integrity!=="MATCH"||c.process_exit_code!==c.exit_code||c.code!==c.exit_code||
+   c.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||!/^[a-f0-9]{64}$/.test(c.snapshot_manifest_digest||"")||!/^[a-f0-9]{64}$/.test(c.candidate_manifest_digest||"")||
+   c.sandbox?.network!=="LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"||c.sandbox?.workspace_mount!=="ABSENT"||c.sandbox?.secret_mounts!=="ABSENT"||c.sandbox?.docker_socket!=="ABSENT"||
+   !Array.isArray(p)||!p.length||c.command!==require("../../orchestrator/python-verification.js").TEST_LABEL||!r||r.status!=="FAIL"||r.reason!=="PYTHON_UNITTEST_NOT_SUCCESSFULLY_EXECUTED"||
+   ![r.discovered,r.executed,r.skipped,r.expected_failures,r.failures,r.errors,r.unexpected_successes,r.passed].every(n=>Number.isSafeInteger(n)&&n>=0)||
+   r.discovered!==r.executed||r.executed===0||r.skipped!==0||r.expected_failures!==0||r.unexpected_successes!==0||r.errors!==0||r.failures<=0||r.passed+r.failures!==r.executed)return false;
+ const f=r.file_coverage,checked=require("../../orchestrator/python-verification.js").pythonTestReceipt(c.stdout,p),{contentHash}=require("../../orchestrator/durable-contracts.js");
+ return checked.status==="FAIL"&&contentHash(checked)===contentHash(r)&&f?.declared===p.length&&f.nonempty===p.length&&f.fully_executed===p.length;
+}
 function qualifiedCandidateFailures(candidate,verification){
  if(!candidate?.id||!candidate?.candidate_hash||verification?.status!=="FINAL_INVALID"||verification.patch_candidate_id!==candidate.id||verification.patch_candidate_hash!==candidate.candidate_hash)return [];
  const failed=(verification.checks||[]).filter(c=>c.status==="FAIL");
- return failed.length&&failed.every(c=>(["SYNTAX","LINT","TYPECHECK","UNIT","BUILD"].includes(c.check_type)&&!c.domain&&!c.node_domain_test_receipt||qualifiedDomainFailure(c))&&c.executed===true&&c.timed_out===false&&Number.isInteger(c.exit_code)&&c.exit_code>0&&c.sandbox?.backend==="sidecar+landlock+seccomp"&&c.candidate_construction==="MATERIALIZED_VERIFIED"&&c.patch_candidate_id===candidate.id&&c.patch_candidate_hash===candidate.candidate_hash)?failed:[];
+ return failed.length&&failed.every(c=>(["SYNTAX","LINT","TYPECHECK","UNIT","BUILD"].includes(c.check_type)&&!c.domain&&!c.node_domain_test_receipt&&!c.python_test_receipt||qualifiedDomainFailure(c)||qualifiedPythonFailure(c))&&c.executed===true&&c.timed_out===false&&Number.isInteger(c.exit_code)&&c.exit_code>0&&c.sandbox?.backend==="sidecar+landlock+seccomp"&&c.candidate_construction==="MATERIALIZED_VERIFIED"&&c.patch_candidate_id===candidate.id&&c.patch_candidate_hash===candidate.candidate_hash)?failed:[];
 }
 // Existing request string remains the immutable UUID input. A caller may
 // specify a review target without starting the planner or applying a patch.
