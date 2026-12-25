@@ -16,7 +16,7 @@ const {PARENT_OWNED_SOURCE_ROOTS,isParentOwnedSourcePath}=require("../../orchest
 const SEARCH_EXT=/\.(?:[cm]?[jt]sx?|json|md|py|go|rs|java|kt|kts|cs|cpp|cc|c|h|hpp|rb|php|swift|vue|svelte|toml|ya?ml|css|scss|html)$/i;
 const TS_JS_EXT=/\.(?:[cm]?[jt]sx?)$/i;
 const SKIP_DIRS=new Set([".git","node_modules","dist","build","coverage",".next",".cache","runtime"]);
-const {readPublicGitHubSource}=require("../adapters/public-github-source.js");
+const {readPublicGitHubSource,matchesPublicGitHubSource}=require("../adapters/public-github-source.js");
 const AVAILABLE_TOOLS=Object.freeze(["source.read","source.search","symbol.lookup","dependency.map","test.inventory","evidence.read","knowledge.search","authority.search","authority.github.read"]);
 const EVIDENCE_CONTEXT=Symbol("debugai.evidence-read-context");
 
@@ -487,6 +487,31 @@ function createEvidenceContext({user="",baseEvidenceIds=[],observations=[]}={}){
   addEvidenceToContext(context,observed);
   return context;
 }
+// Continue only from an already admitted, integrity-checked public-source
+// observation. Model arguments cannot supply an arbitrary revision/hash as
+// authority. Explicit selection is required when prior editions disagree.
+function publicSourceContinuation(args,evidenceContext,{autoPin=false}={}){
+  const {prior_evidence_id:priorId,...readArgs}=args;
+  const lookup=evidenceContext?.[EVIDENCE_CONTEXT]===true&&evidenceContext.records instanceof Map?evidenceContext.records:null;
+  const binding=record=>{
+    try{assertToolResultIntegrity(record);if(record.tool!=="authority.github.read"||!matchesPublicGitHubSource(readArgs,record.data))throw Error();}
+    catch{throw Error("PUBLIC_GITHUB_CONTINUATION_PRIOR_INVALID");}
+    return {source:record.data,evidenceId:record.evidence_id,resultSha256:record.integrity.result_sha256};
+  };
+  if(Object.hasOwn(args,"prior_evidence_id")){
+    if(typeof priorId!=="string"||!lookup?.has(priorId))throw Error("PUBLIC_GITHUB_CONTINUATION_PRIOR_NOT_REGISTERED");
+    return {readArgs,versionBinding:binding(lookup.get(priorId))};
+  }
+  if(autoPin&&lookup&&(readArgs.offset_chars>0||readArgs.anchor!=null)){
+    const matches=[...lookup.values()].filter(r=>r.tool==="authority.github.read"&&matchesPublicGitHubSource(readArgs,r.data)).map(binding);
+    const distinct=new Set(matches.map(b=>stableStringify([b.source.revision,b.source.blob_sha,b.source.content_sha256,b.source.source_length_chars])));
+    if(distinct.size>1)throw Error("PUBLIC_GITHUB_CONTINUATION_AMBIGUOUS");
+    // For same-source pages a single admitted original is unambiguous;
+    // no fuzzy locator or unrelated document substitution is permitted.
+    if(matches.length)return {readArgs,versionBinding:matches.sort((a,b)=>a.evidenceId.localeCompare(b.evidenceId))[0]};
+  }
+  return {readArgs,versionBinding:null};
+}
 function createReadOnlyToolRuntime({repo,repoPolicy=new RepoPolicy(),tgserver=null,evidenceSearch=null,authoritySearchMode="LEGACY_FINAL_VALID",lspFactory,publicGitHubFetch=globalThis.fetch}={}){
   if(!["LEGACY_FINAL_VALID","COLLECT_ONLY"].includes(authoritySearchMode))throw new Error("EVIDENCE_SEARCH_TOOL_MODE_INVALID");
   const searchMethod=authoritySearchMode==="COLLECT_ONLY"?"collect":"search";
@@ -524,7 +549,11 @@ function createReadOnlyToolRuntime({repo,repoPolicy=new RepoPolicy(),tgserver=nu
         data=require("../adapters/evidence-search.js").collectionToolEvidence(acquired);
       }else data=acquired;
     }
-    else if(tool==="authority.github.read"){if(blockedReadPath(args.path))throw new Error("PUBLIC_GITHUB_PROTECTED_PATH");data=await readPublicGitHubSource(args,{fetchImpl:publicGitHubFetch});}
+    else if(tool==="authority.github.read"){
+      if(blockedReadPath(args.path))throw new Error("PUBLIC_GITHUB_PROTECTED_PATH");
+      const {readArgs,versionBinding}=publicSourceContinuation(args,evidenceContext,{autoPin:authoritySearchMode==="COLLECT_ONLY"});
+      data=await readPublicGitHubSource(readArgs,{fetchImpl:publicGitHubFetch,versionBinding});
+    }
     const result=makeToolResult(tool,data,{searchCoverage});assertToolResultIntegrity(result);if(evidenceContext)addEvidenceToContext(evidenceContext,[result]);return result;
   }
   const availableTools=AVAILABLE_TOOLS.filter(tool=>tool==="knowledge.search"?typeof tgserver?.search==="function":tool==="authority.search"?typeof evidenceSearch?.[searchMethod]==="function":tool==="authority.github.read"?typeof publicGitHubFetch==="function":true);

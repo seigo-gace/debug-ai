@@ -1640,13 +1640,29 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const saved=loadStageRef(runId,progressKey(original));
       if(!saved)return null;
       const p=saved.payload,identity=progressIdentity(original,packet);
-      if(Object.entries(identity).some(([k,v])=>p[k]!==v)||!["BASE_READY","REPAIR_PENDING","REPAIR_READY"].includes(p.state)||
+      if(Object.entries(identity).some(([k,v])=>p[k]!==v)||!["BASE_READY","REPAIR_PENDING","REPAIR_CANDIDATE_READY","REPAIR_RETEST_PENDING","REPAIR_READY"].includes(p.state)||
          !Number.isSafeInteger(p.ordinal)||p.ordinal<0||p.ordinal>MAX_AUTOMATIC_REFIX_ATTEMPTS||
          p.state==="BASE_READY"&&p.ordinal!==0||p.state!=="BASE_READY"&&p.ordinal===0||typeof p.stopped!=="boolean"||!p.snapshot)throw Error("GRAPH_VERIFICATION_PROGRESS_MISMATCH");
       const savedCandidate=patchService.load(p.snapshot.candidate_id),checked=p.snapshot.candidateVerification;
       if(savedCandidate.candidate_hash!==p.snapshot.candidate_hash||savedCandidate.repo!==targetRepo||
-         savedCandidate.requirement_binding?.payload?.run_id!==runId||savedCandidate.requirement_binding?.packet_digest!==packet?.packet_digest||
-         !checked||checked.patch_candidate_id!==savedCandidate.id||checked.patch_candidate_hash!==savedCandidate.candidate_hash||!Array.isArray(checked.checks)||
+         savedCandidate.requirement_binding?.payload?.run_id!==runId||savedCandidate.requirement_binding?.packet_digest!==packet?.packet_digest)throw Error("GRAPH_VERIFICATION_PROGRESS_MISMATCH");
+      const awaitingRetest=["REPAIR_CANDIDATE_READY","REPAIR_RETEST_PENDING"].includes(p.state);
+      if(awaitingRetest){
+        // Exact native candidate has been materialized, but no verification
+        // is asserted. Bind to the immutable preceding failed candidate.
+        if(checked!==null||p.stopped||typeof p.repair_origin_ref!=="string")throw Error("GRAPH_VERIFICATION_PROGRESS_MISMATCH");
+        const origin=loadDurableWorkflowStage({authority,recordPath:p.repair_origin_ref,expectedKey:progressKey(original)}),q=origin.payload,last=p.snapshot.graph_refix_history?.at(-1);
+        if(origin.record.run_id!==runId||q.state!=="REPAIR_PENDING"||q.ordinal!==p.ordinal||Object.entries(identity).some(([k,v])=>q[k]!==v)||
+          q.snapshot?.candidateVerification?.status!=="FINAL_INVALID"||!last||last.result_status!=="RETEST_NOT_STARTED"||last.previous_candidate_id!==q.snapshot.candidate_id||last.previous_candidate_hash!==q.snapshot.candidate_hash||last.candidate_id!==savedCandidate.id||last.candidate_hash!==savedCandidate.candidate_hash||!last.native_repair_receipt||last.native_repair_receipt.authority!=="CANDIDATE_ONLY_NOT_ACCEPTANCE")throw Error("GRAPH_VERIFICATION_PROGRESS_MISMATCH");
+        const old=patchService.load(q.snapshot.candidate_id);
+        if(old.candidate_hash!==q.snapshot.candidate_hash||old.repo!==targetRepo||old.requirement_binding?.packet_digest!==packet.packet_digest||sameIsolatedChange(old,savedCandidate))throw Error("GRAPH_VERIFICATION_PROGRESS_MISMATCH");
+        const budgeted=Object.entries(authority.loadDurable(runId).manifest.workflow_input_refs).filter(([k])=>k.startsWith("graph_native_mimo_")).map(([k])=>loadStageRef(runId,k)?.payload?.binding).find(b=>b?.binding_digest===last.native_repair_receipt.binding_digest);
+        if(!budgeted||budgeted.packet_digest!==packet.packet_digest||budgeted.work_id!=="repair:"+old.id||budgeted.run_id!==runId||budgeted.repository_revision!==revision||
+          contentHash(budgeted.public_asset)!==contentHash(PYDANTIC_ASSET))throw Error("GRAPH_VERIFICATION_PROGRESS_MISMATCH");
+        const exact=loadStageRef(runId,"native_coder_envelope_"+budgeted.binding_digest.slice(0,40))?.payload;
+        if(!exact||exact.binding_digest!==budgeted.binding_digest||exact.receipt_sha256!==last.native_repair_receipt.receipt_sha256||exact.patch_sha256!==last.native_repair_receipt.patch_sha256)throw Error("GRAPH_VERIFICATION_PROGRESS_MISMATCH");
+        require("./control/pydantic-candidate-port.js").readOwnerEnvelopePayload(exact,budgeted);
+      }else if(!checked||checked.patch_candidate_id!==savedCandidate.id||checked.patch_candidate_hash!==savedCandidate.candidate_hash||!Array.isArray(checked.checks)||
          checked.checks.some(c=>c.patch_candidate_id!==savedCandidate.id||c.patch_candidate_hash!==savedCandidate.candidate_hash))throw Error("GRAPH_VERIFICATION_PROGRESS_MISMATCH");
       if(p.ordinal===0&&savedCandidate.id!==original.id)throw Error("GRAPH_VERIFICATION_PROGRESS_MISMATCH");
       for(const r of [...p.snapshot.upstreamRecords,...p.snapshot.repairRecords])require("./control/evidence-registry.js").assertEvidenceRecord(r);
@@ -1659,7 +1675,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const snapshot={candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,refs:rest.refs,candidateVerification:rest.candidateVerification,
         graph_refix_history:rest.graph_refix_history||[],upstreamRecords:rest.upstreamRecords||[],upstreamTools:rest.upstreamTools||[],
         repairRecords:rest.repairRecords||[],repairTools:rest.repairTools||[],...(rest.diagnosisOutcome?{diagnosisOutcome:rest.diagnosisOutcome}:{})};
-      const index=progressKey(original),payload={...identity,state,ordinal,stopped,snapshot};
+      const index=progressKey(original),payload={...identity,state,ordinal,stopped,snapshot,...(state==="REPAIR_CANDIDATE_READY"?{repair_origin_ref:prior?.path}:state==="REPAIR_RETEST_PENDING"?{repair_origin_ref:prior?.payload?.repair_origin_ref}:{})};
       const made=makeDurableWorkflowStage({runId,key:index,payload});
       if(contentHash(made.payload)!==contentHash(payload))throw Error("GRAPH_VERIFICATION_PROGRESS_MISMATCH");
       assertRevision();
@@ -1903,12 +1919,24 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
             graphVerification.set(original.candidate_hash,(async()=>{
               const checkpointed=personalGraph&&!pin;
               let progress=checkpointed?readVerifyProgress(original,packet):null;
-              if(progress?.payload.state==="REPAIR_PENDING"||!progress&&(recovering||recoveredVerification.some(r=>r.status==="DISPATCHED")))throw Object.assign(Error("GRAPH_VERIFICATION_OUTCOME_UNKNOWN"),{outcome_unknown:true});
+              if(["REPAIR_PENDING","REPAIR_RETEST_PENDING"].includes(progress?.payload.state)||!progress&&(recovering||recoveredVerification.some(r=>r.status==="DISPATCHED")))throw Object.assign(Error("GRAPH_VERIFICATION_OUTCOME_UNKNOWN"),{outcome_unknown:true});
               let generated=progress?.generated;
               if(!generated){
                 const verification=await verifyCandidateBeforeApproval(runId,original);
                 generated={targetRepo,refs,patchPacket:packet,candidate:original,candidateVerification:verification,graph_refix_history:[],upstreamRecords:all,upstreamTools:tools};
                 if(checkpointed)progress=await saveVerifyProgress(original,packet,generated,"BASE_READY",0,false,null);
+              }
+              // A settled native candidate may be retested after restart
+              // only when the prior writer saved READY before test admission.
+              // A committed RETEST_PENDING with no result stays UNKNOWN.
+              const retestReady=async ready=>{
+                progress=await saveVerifyProgress(original,packet,ready,"REPAIR_RETEST_PENDING",progress.payload.ordinal,false,progress);
+                const checked=await verifyCandidateBeforeApproval(runId,ready.candidate);
+                return finishPreparedGraphRepair(ready,checked);
+              };
+              if(progress?.payload.state==="REPAIR_CANDIDATE_READY"){
+                generated=await retestReady(generated);
+                progress=await saveVerifyProgress(original,packet,generated,"REPAIR_READY",progress.payload.ordinal,false,progress);
               }
               // Reuse the existing isolated candidate repair path. Only actual
               // candidate-bound failures trigger R6; no fixture answers, no apply.
@@ -1917,7 +1945,10 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
                 for(let i=progress?.payload.ordinal??0;i<MAX_AUTOMATIC_REFIX_ATTEMPTS&&!progress?.payload.stopped&&generated.candidateVerification.status==="FINAL_INVALID";i++){
                   const old=generated;
                   if(checkpointed)progress=await saveVerifyProgress(original,packet,generated,"REPAIR_PENDING",i+1,false,progress);
-                  generated=await repairIsolatedSyntax({runId,analysis:{diagnosis:null},selectedPaths:packet.payload.paths,task:input.rawRequest,generated,stage:"personal-development-graph-refix",graphRepair:true,requireDiagnosis:compoundPlanning,allowedConsultRoles:plan.candidate.model_selection.roles,nativeRepair:nativeRepairFor(ancestor,(failed,checked)=>{const record=readVerifyProgress(original,packet);return record?.payload?.state==="REPAIR_PENDING"&&record.generated.candidate.id===failed.id&&record.generated.candidate.candidate_hash===failed.candidate_hash&&contentHash(record.generated.candidateVerification)===contentHash(checked)?{index:progressKey(original),ref:record.path}:null;})});
+                  generated=await repairIsolatedSyntax({runId,analysis:{diagnosis:null},selectedPaths:packet.payload.paths,task:input.rawRequest,generated,stage:"personal-development-graph-refix",graphRepair:true,requireDiagnosis:compoundPlanning,allowedConsultRoles:plan.candidate.model_selection.roles,nativeRepair:nativeRepairFor(ancestor,(failed,checked)=>{const record=readVerifyProgress(original,packet);return record?.payload?.state==="REPAIR_PENDING"&&record.generated.candidate.id===failed.id&&record.generated.candidate.candidate_hash===failed.candidate_hash&&contentHash(record.generated.candidateVerification)===contentHash(checked)?{index:progressKey(original),ref:record.path}:null;}),nativeRetest:checkpointed?async ready=>{
+                    progress=await saveVerifyProgress(original,packet,ready,"REPAIR_CANDIDATE_READY",i+1,false,progress);
+                    return (await retestReady(ready)).candidateVerification;
+                  }:null});
                   const stopped=generated.candidate.id===old.candidate.id;
                   if(checkpointed)progress=await saveVerifyProgress(original,packet,generated,"REPAIR_READY",i+1,stopped,progress);
                   if(stopped)break;
@@ -3614,7 +3645,12 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const candidate=persist?patchService.persistCandidate(prepared.candidate):prepared.candidate;
     return {...prepared,candidate};
   }
-  async function repairIsolatedSyntax({runId,analysis,selectedPaths,task,generated,persist=true,stage="debug-repair",graphRepair=false,requireDiagnosis=false,allowedConsultRoles=[],reviewRejections=[],nativeRepair=null}){
+  function finishPreparedGraphRepair(ready,checked){
+    const history=ready.graph_refix_history,last=history.at(-1);
+    if(last?.result_status!=="RETEST_NOT_STARTED"||checked.patch_candidate_id!==ready.candidate.id||checked.patch_candidate_hash!==ready.candidate.candidate_hash)throw Error("GRAPH_VERIFICATION_PROGRESS_MISMATCH");
+    return {...ready,candidateVerification:checked,graph_refix_history:[...history.slice(0,-1),{...last,result_status:checked.status}]};
+  }
+  async function repairIsolatedSyntax({runId,analysis,selectedPaths,task,generated,persist=true,stage="debug-repair",graphRepair=false,requireDiagnosis=false,allowedConsultRoles=[],reviewRejections=[],nativeRepair=null,nativeRetest=null}){
     const {targetRepo,refs,patchPacket,candidate,candidateVerification}=generated;
     const reviewOnly=graphRepair&&requireDiagnosis&&reviewRejections.length>0&&candidateVerification.status==="FINAL_VALID"&&candidateVerification.patch_candidate_id===candidate.id&&candidateVerification.patch_candidate_hash===candidate.candidate_hash&&candidateVerification.checks?.length>0&&candidateVerification.checks.every(c=>c.status==="PASS"&&c.executed===true&&c.timed_out===false&&c.patch_candidate_id===candidate.id&&c.patch_candidate_hash===candidate.candidate_hash)&&reviewRejections.every(r=>r.candidate_id===candidate.id&&r.candidate_hash===candidate.candidate_hash&&r.review?.verdict==="FAIL"&&r.coverage?.complete===true&&r.coverage.negative_basis_consistency===true&&r.coverage.negative_basis_required===true);
     if((!reviewOnly&&candidateVerification.status!=="FINAL_INVALID")||!runtimeEvidence?.list||!runtimeEvidence?.write||!patchService?.create)return generated;
@@ -3697,11 +3733,12 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       if(graphRepair)return {...generated,refs:admitted,...(diagnosisOutcome?{diagnosisOutcome}:{}),repairRecords:[...new Map([...(generated.repairRecords||[]),...records].map(r=>[r.evidence_id,r])).values()],repairTools:[...new Map([...(generated.repairTools||[]),...diagnosisTools].map(r=>[r.evidence_id,r])).values()],graph_refix_history:[...(generated.graph_refix_history||[]),{attempt,previous_candidate_id:candidate.id,previous_candidate_hash:candidate.candidate_hash,candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,failed_checks:failedChecks,failed_candidate:failedCandidate,failed_evidence_ids:failedIds,result_status:"NO_CANDIDATE_DELTA"}]};
       return generated;
     }
-    const checked=await verifyCandidateBeforeApproval(runId,next);
-    const retry={attempt,previous_candidate_id:candidate.id,candidate_id:next.id,failed_evidence_ids:failedIds,result_status:checked.status,...(nativeRepairReceipt?{native_repair_receipt:nativeRepairReceipt}:{})};
-    runtimeEvidence.write(runId,prefix+"_result",retry);
-    if(graphRepair)return {...generated,refs:mergeEvidenceIds(admitted,repairToolEvidence.map(r=>r.evidence_id)),candidate:next,candidateVerification:checked,...(diagnosisOutcome?{diagnosisOutcome}:{}),repairRecords:[...new Map([...(generated.repairRecords||[]),...records].map(r=>[r.evidence_id,r])).values()],repairTools:[...new Map([...(generated.repairTools||[]),...diagnosisTools,...repairToolEvidence].map(r=>[r.evidence_id,r])).values()],graph_refix_history:[...(generated.graph_refix_history||[]),{...retry,previous_candidate_hash:candidate.candidate_hash,candidate_hash:next.candidate_hash,failed_checks:failedChecks,failed_candidate:failedCandidate}]};
-    return {...generated,candidate:next,candidateVerification:checked,syntax_refix:retry};
+    const retry={attempt,previous_candidate_id:candidate.id,candidate_id:next.id,failed_evidence_ids:failedIds,result_status:"RETEST_NOT_STARTED",...(nativeRepairReceipt?{native_repair_receipt:nativeRepairReceipt}:{})};
+    const ready=graphRepair?{...generated,refs:mergeEvidenceIds(admitted,repairToolEvidence.map(r=>r.evidence_id)),candidate:next,candidateVerification:null,...(diagnosisOutcome?{diagnosisOutcome}:{}),repairRecords:[...new Map([...(generated.repairRecords||[]),...records].map(r=>[r.evidence_id,r])).values()],repairTools:[...new Map([...(generated.repairTools||[]),...diagnosisTools,...repairToolEvidence].map(r=>[r.evidence_id,r])).values()],graph_refix_history:[...(generated.graph_refix_history||[]),{...retry,previous_candidate_hash:candidate.candidate_hash,candidate_hash:next.candidate_hash,failed_checks:failedChecks,failed_candidate:failedCandidate}]}:null;
+    const checked=ready&&nativeRepairReceipt&&nativeRetest?await nativeRetest(ready):await verifyCandidateBeforeApproval(runId,next);
+    runtimeEvidence.write(runId,prefix+"_result",{...retry,result_status:checked.status});
+    if(graphRepair)return finishPreparedGraphRepair(ready,checked);
+    return {...generated,candidate:next,candidateVerification:checked,syntax_refix:{...retry,result_status:checked.status}};
   }
   async function generateIsolatedCandidate({runId,analysis,repo,selectedPaths,context,task,persist=true,stage="debug-repair"}){
     const targetRepo=repoPolicy?repoPolicy.assertRepo(repo):repo,source=patchPacketSource(targetRepo,selectedPaths),inventory=verificationInventory(targetRepo),refs=patchPacketEvidenceRefs(analysis);

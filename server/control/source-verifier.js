@@ -142,6 +142,12 @@ function quoteStatus(payload,requiredQuote,sourceType){
   // The COLLECT_ONLY excerpt is bounded source evidence. Absence from this
   // excerpt does not prove absence from the entire original document.
   if(sourceType==="OFFICIAL_EXTERNAL"&&payload?.source_assessment?.policy==="REGISTERED_KB_OR_INDEPENDENT_GENERAL_V1")return STATUS.UNKNOWN;
+  // A VERIFIED_BLOB receipt proves the retrieved full file identity, not
+  // that this single bounded excerpt includes every original character.
+  if(sourceType==="TOOL_RESULT:authority.github.read"&&payload?.retrieval_status==="VERIFIED_BLOB"&&
+     !(payload.offset_chars===0&&payload.next_offset_chars===null&&payload.source_length_chars===source.length))return STATUS.UNKNOWN;
+  if(sourceType==="TOOL_RESULT:source.read"&&(payload?.truncated===true||
+     (Number.isSafeInteger(payload?.offset_chars)&&payload.offset_chars>0)))return STATUS.UNKNOWN;
   return STATUS.FAIL;
 }
 function claimSupportStatus(payload,claim,sourceType){
@@ -183,7 +189,7 @@ function verifySourceBoundary({evidenceId,sourceType,sourceRef,payload,integrity
   const semanticPolicy=collectionSource(payload,type)&&payload.authority!=="REGISTERED_PUBLIC_KB"?
     "Collected general agreement is contextual; a literal quote match alone is not primary authority. Non-match remains UNKNOWN. Version applicability is VERIFIED only from the exact structured version.":
     literal?
-    "SUPPORTED is emitted only for the exact literal primary excerpt, not casefold, Unicode normalization or paraphrase. Non-match remains UNKNOWN. Version and source identity are exact. The request binding records the checked arguments, admitted caller role and original role-context digest when available, not independent semantic correctness.":
+    "SUPPORTED is emitted only for the exact literal primary excerpt, not casefold, Unicode normalization or paraphrase. Non-match on a bounded page remains UNKNOWN; a complete verified source can reject an absent quote. Version and source identity are exact. The request binding records the checked arguments, admitted caller role and original role-context digest when available, not independent semantic correctness.":
     "SUPPORTED is emitted only for exact normalized direct text from OFFICIAL_EXTERNAL excerpt or TOOL_RESULT:source.read content. Non-match remains UNKNOWN, never UNSUPPORTED. Explicit contradiction is accepted only from OFFICIAL_EXTERNAL structured contradiction fields. Version applicability is VERIFIED only from exact structured version fields.";
   return Object.freeze({schema:"debugai.source-verification/v1",verification_id:`SVR_${contentHash(material).slice(0,24)}`,...material,semantic_policy:semanticPolicy});
 }

@@ -29,15 +29,35 @@ async function boundedJson(response){
     try{return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(parts)));}catch{fail("RESPONSE_INVALID");}
   }finally{try{await reader.cancel();}catch{}reader.releaseLock();}
 }
-async function readPublicGitHubSource(input,{fetchImpl=globalThis.fetch}={}){
+function publicSourceRef(args,revision){
+  return "https://github.com/"+args.repository+"/blob/"+revision+"/"+args.path.split("/").map(encodeURIComponent).join("/");
+}
+// Exact same observed edition and immutable locator. This is a comparison,
+// not a source admission: callers must resolve the prior from their registry.
+function matchesPublicGitHubSource(args,source){
+  return Boolean(source?.retrieval_status==="VERIFIED_BLOB"&&typeof args?.repository==="string"&&
+    typeof args?.path==="string"&&typeof args?.ref==="string"&&shaPattern.test(source.revision||"")&&
+    source.path===args.path&&source.version===args.ref&&source.source_ref===publicSourceRef(args,source.revision));
+}
+async function readPublicGitHubSource(input,{fetchImpl=globalThis.fetch,versionBinding=null}={}){
   const args=validate(input);if(typeof fetchImpl!=="function")fail("FETCH_UNAVAILABLE");
+  const prior=versionBinding?.source;
+  if(versionBinding!==null&&(!matchesPublicGitHubSource(args,prior)||
+      !shaPattern.test(prior.blob_sha||"")||!/^[a-f0-9]{64}$/.test(prior.content_sha256||"")||
+      !Number.isSafeInteger(prior.source_length_chars)||prior.source_length_chars<0||
+      !/^TRE_[a-f0-9]{24}$/.test(versionBinding.evidenceId||"")||
+      !/^[a-f0-9]{64}$/.test(versionBinding.resultSha256||"")))fail("CONTINUATION_BINDING_INVALID");
   const root="https://api.github.com/repos/"+args.repository.split("/").map(encodeURIComponent).join("/");
   const signal=AbortSignal.timeout(15000);
   async function get(url){return boundedJson(await fetchImpl(url,{method:"GET",redirect:"error",credentials:"omit",headers:{"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"},signal}));}
   // The public endpoint must positively identify the repository as public.
   const meta=await get(root);if(meta?.private!==false||meta?.visibility!=="public"||String(meta.full_name).toLowerCase()!==args.repository.toLowerCase())fail("REPOSITORY_NOT_PUBLIC");
-  const commit=await get(root+"/commits/"+encodeURIComponent(args.ref));
-  const revision=commit?.sha;if(!shaPattern.test(revision||"")||(shaPattern.test(args.ref)&&revision!==args.ref))fail("REVISION_INVALID");
+  // A continuation re-reads the previous verified immutable revision, not
+  // the release tag which may have moved. Its edition is the originally
+  // observed association, never a claim that the tag still points there.
+  const lookupRef=prior?prior.revision:args.ref;
+  const commit=await get(root+"/commits/"+encodeURIComponent(lookupRef));
+  const revision=commit?.sha;if(!shaPattern.test(revision||"")||(shaPattern.test(lookupRef)&&revision!==lookupRef))fail(prior?"CONTINUATION_REVISION_MISMATCH":"REVISION_INVALID");
   const encodedPath=args.path.split("/").map(encodeURIComponent).join("/");
   const file=await get(root+"/contents/"+encodedPath+"?ref="+revision);
   if(file?.type!=="file"||file.path!==args.path||file.encoding!=="base64"||typeof file.content!=="string"||!Number.isSafeInteger(file.size)||file.size<0||file.size>MAX_BYTES||!shaPattern.test(file.sha||""))fail("FILE_INVALID");
@@ -46,6 +66,8 @@ async function readPublicGitHubSource(input,{fetchImpl=globalThis.fetch}={}){
   const gitBlob=digest("sha1",Buffer.concat([Buffer.from("blob "+bytes.length+"\0"),bytes]));
   if(gitBlob!==file.sha)fail("BLOB_HASH_MISMATCH");
   let source;try{source=new TextDecoder("utf-8",{fatal:true}).decode(bytes);}catch{fail("CONTENT_INVALID");}
+  const contentSha256=digest("sha256",bytes);
+  if(prior&&(gitBlob!==prior.blob_sha||contentSha256!==prior.content_sha256||source.length!==prior.source_length_chars))fail("CONTINUATION_CONTENT_MISMATCH");
   let start=args.offset_chars;
   if(args.anchor!==null){
     // Exact whole line, never regex, never sent to the remote endpoint.
@@ -62,6 +84,6 @@ async function readPublicGitHubSource(input,{fetchImpl=globalThis.fetch}={}){
   const end=Math.min(source.length,start+args.max_chars),excerpt=source.slice(start,end);
   // Do not promote redacted text to verifiable original evidence.
   if(scrub(excerpt)!==excerpt)fail("CONTENT_REDACTED");
-  return{source_ref:"https://github.com/"+args.repository+"/blob/"+revision+"/"+encodedPath,source_kind:"PUBLIC_REPOSITORY_SOURCE",retrieval_status:"VERIFIED_BLOB",version:args.ref,versions:[args.ref,revision],revision,blob_sha:gitBlob,content_sha256:digest("sha256",bytes),path:args.path,excerpt,offset_chars:start,...(args.anchor!==null?{matched_anchor:args.anchor}:{}),next_offset_chars:end<source.length?end:null,source_length_chars:source.length,retrieved_at:new Date().toISOString()};
+  return{source_ref:publicSourceRef(args,revision),source_kind:"PUBLIC_REPOSITORY_SOURCE",retrieval_status:"VERIFIED_BLOB",version:args.ref,versions:[args.ref,revision],revision,blob_sha:gitBlob,content_sha256:contentSha256,path:args.path,excerpt,offset_chars:start,...(args.anchor!==null?{matched_anchor:args.anchor}:{}),next_offset_chars:end<source.length?end:null,source_length_chars:source.length,retrieved_at:new Date().toISOString(),...(prior?{prior_evidence_id:versionBinding.evidenceId,prior_result_sha256:versionBinding.resultSha256,version_binding:"PRIOR_REGISTERED_ORIGINAL"}:{})};
 }
-module.exports={readPublicGitHubSource};
+module.exports={readPublicGitHubSource,matchesPublicGitHubSource};
