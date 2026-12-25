@@ -6,13 +6,69 @@ const hash=b=>crypto.createHash("sha256").update(b).digest("hex");
 const PIN="ae25534f68d91c4257d2712f6013342a62ea034b53faae7d8cfdcd5ca1ca0178",REVISION="f96095604b87c0541e02d8652237a6d79481a9a6",PARSER_VERSION="6.0.3",PARSER_INTEGRITY="sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==";
 const ROOT=fs.existsSync("/opt/debugai-project-structure")?"/opt/debugai-project-structure":path.resolve(__dirname,"../../vendor/agent-scripts-project-structure");
 const MAX_FILES=128,MAX_FILE=1024*1024,MAX_BYTES=8*1024*1024,MAX_OUTPUT=12000,MAX_MAP=2*1024*1024;
-const ASSET_BINDING=Object.freeze({revision:REVISION,map_sha256:PIN,parser_version:PARSER_VERSION,parser_integrity:PARSER_INTEGRITY});
-function equipment(){
- const mapper=path.join(ROOT,"map.ts"),parser=path.join(ROOT,"node_modules/typescript"),lock=JSON.parse(fs.readFileSync(path.join(ROOT,"package-lock.json"),"utf8"));
- if(hash(fs.readFileSync(mapper))!==PIN||lock.packages?.["node_modules/typescript"]?.integrity!==PARSER_INTEGRITY||lock.packages?.["node_modules/typescript"]?.version!==PARSER_VERSION||JSON.parse(fs.readFileSync(path.join(parser,"package.json"),"utf8")).version!==PARSER_VERSION)throw Error("PROJECT_STRUCTURE_ASSET_MISMATCH");
- return {mapper,parser:fs.realpathSync(parser)};
+// Exact runtime closure independently extracted from the integrity-locked
+// npm package. TypeScript's bundled parser uses Node builtins; map.ts uses
+// createSourceFile/AST APIs, not plugin loading, type checking, or build.
+const PARSER_FILES=Object.freeze({
+ "package.json":Object.freeze({bytes:3527,sha256:"9332e97c30d3e53ed54910b89207ed657fb444066484df6e5b6965bf130865e9"}),
+ "lib/typescript.js":Object.freeze({bytes:9144216,sha256:"569177652966bd528c319171c7dd22860dbf72bde116cbc4f644f1d02bb12e39"})
+});
+const ASSET_BINDING=Object.freeze({revision:REVISION,map_sha256:PIN,parser_version:PARSER_VERSION,parser_integrity:PARSER_INTEGRITY,parser_runtime_files:PARSER_FILES,execution:"VERIFIED_PRIVATE_PARSER_CLOSURE_V1"});
+const fail=()=>{throw Error("PROJECT_STRUCTURE_ASSET_MISMATCH");};
+function regular(file,maxBytes){
+ const stat=fs.lstatSync(file,{bigint:true});
+ if(!stat.isFile()||stat.isSymbolicLink()||stat.size>BigInt(maxBytes))fail();
+ return stat;
 }
-function available(){try{equipment();return true;}catch{return false;}}
+function fingerprint(file,maxBytes){
+ const s=regular(file,maxBytes);
+ return [file,s.dev,s.ino,s.size,s.mode,s.mtimeNs,s.ctimeNs].map(String).join(":");
+}
+function fixedBytes(file,maxBytes,sha256=null,exactSize=null){
+ const named=regular(file,maxBytes);
+ if(exactSize!==null&&named.size!==BigInt(exactSize))fail();
+ const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+ try{
+  const before=fs.fstatSync(fd,{bigint:true});
+  if(!before.isFile()||before.dev!==named.dev||before.ino!==named.ino||before.size!==named.size)fail();
+  // Bound actual reads even if a mutable source grows concurrently.
+  const bytes=Buffer.alloc(Number(before.size));let n=0;while(n<bytes.length){const count=fs.readSync(fd,bytes,n,bytes.length-n,n);if(count===0)break;n+=count;}const after=fs.fstatSync(fd,{bigint:true});
+  if(n!==bytes.length||after.size!==before.size||after.mtimeNs!==before.mtimeNs||after.ctimeNs!==before.ctimeNs||sha256!==null&&hash(bytes)!==sha256)fail();
+  return bytes;
+ }finally{fs.closeSync(fd);}
+}
+function equipmentPaths(){
+ const parser=fs.realpathSync(path.join(ROOT,"node_modules/typescript"));
+ return {mapper:path.join(ROOT,"map.ts"),lock:path.join(ROOT,"package-lock.json"),package:path.join(parser,"package.json"),entry:path.join(parser,"lib/typescript.js")};
+}
+function equipment(paths=equipmentPaths()){
+ const lock=JSON.parse(fixedBytes(paths.lock,64*1024).toString("utf8"));
+ if(lock.packages?.["node_modules/typescript"]?.integrity!==PARSER_INTEGRITY||lock.packages?.["node_modules/typescript"]?.version!==PARSER_VERSION)fail();
+ const mapper=fixedBytes(paths.mapper,128*1024,PIN);
+ const pkg=fixedBytes(paths.package,PARSER_FILES["package.json"].bytes,PARSER_FILES["package.json"].sha256,PARSER_FILES["package.json"].bytes);
+ const entry=fixedBytes(paths.entry,PARSER_FILES["lib/typescript.js"].bytes,PARSER_FILES["lib/typescript.js"].sha256,PARSER_FILES["lib/typescript.js"].bytes);
+ const metadata=JSON.parse(pkg.toString("utf8"));
+ if(metadata.version!==PARSER_VERSION||metadata.main!=="./lib/typescript.js"||Object.keys(metadata.dependencies??{}).length!==0)fail();
+ return {mapper,pkg,entry};
+}
+// Cheap capability advertisement cache only. Actual invocation never trusts
+// this cache: it hashes bytes again and runs those same copied bytes.
+let availabilityFingerprint=null;
+function available(){
+ try{
+  const p=equipmentPaths(),key=[fingerprint(p.mapper,128*1024),fingerprint(p.lock,64*1024),fingerprint(p.package,PARSER_FILES["package.json"].bytes),fingerprint(p.entry,PARSER_FILES["lib/typescript.js"].bytes)].join("|");
+  if(availabilityFingerprint!==key){equipment(p);availabilityFingerprint=key;}
+  return true;
+ }catch{availabilityFingerprint=null;return false;}
+}
+function materializeEquipment(temp,bundle){
+ const parser=path.join(temp,"node_modules/typescript"),mapper=path.join(temp,"map.ts");
+ fs.mkdirSync(path.join(parser,"lib"),{recursive:true,mode:0o700});
+ fs.writeFileSync(mapper,bundle.mapper,{flag:"wx",mode:0o400});
+ fs.writeFileSync(path.join(parser,"package.json"),bundle.pkg,{flag:"wx",mode:0o400});
+ fs.writeFileSync(path.join(parser,"lib/typescript.js"),bundle.entry,{flag:"wx",mode:0o400});
+ return mapper;
+}
 function readExact(root,rel,resolveSafeFile){
  if(typeof rel!=="string"||!rel||rel.includes("\\")||/[\x00-\x1f\x7f:]/.test(rel)||rel.split("/").some(x=>!x||x==="."||x===".."||["node_modules","runtime","secrets",".git"].includes(x.toLowerCase()))||! /\.(?:ts|tsx|swift)$/i.test(rel))throw Error("PROJECT_STRUCTURE_PATH_INVALID");
  const checked=resolveSafeFile(root,rel);if(checked.safe!==rel||checked.full!==path.join(root,rel)||checked.st.size>MAX_FILE)throw Error("PROJECT_STRUCTURE_SCOPE_NOT_ADMITTED");
@@ -24,8 +80,8 @@ function readExact(root,rel,resolveSafeFile){
  }finally{fs.closeSync(fd);}
 }
 function projectStructure(root,args,resolveSafeFile){
- const {mapper,parser}=equipment();
  if(!args||typeof args!=="object"||Array.isArray(args)||Object.keys(args).some(k=>!["paths","mode","members"].includes(k))||!Array.isArray(args.paths)||!args.paths.length||args.paths.length>MAX_FILES||new Set(args.paths).size!==args.paths.length||!["dense","skeleton","exports","sigs","full"].includes(args.mode??"dense")||(args.members!==undefined&&typeof args.members!=="boolean"))throw Error("PROJECT_STRUCTURE_ARGUMENTS_INVALID");
+ const bundle=equipment();
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),"lord-project-structure-"));
  try{
   const source=path.join(temp,"source"),out=path.join(temp,"map.txt");fs.mkdirSync(source,{mode:0o700});
@@ -36,11 +92,12 @@ function projectStructure(root,args,resolveSafeFile){
    const dest=path.join(source,rel);fs.mkdirSync(path.dirname(dest),{recursive:true});fs.writeFileSync(dest,raw,{flag:"wx",mode:0o600});
    files.push({path:rel,sha256:hash(raw),bytes:raw.length});
   }
-  // Upstream resolves from target first. The target is a private copy with
-  // no package metadata/code/deps; the only possible direct compiler is the
-  // operator-pinned parser. Never load an admitted repo's node_modules.
-  fs.mkdirSync(path.join(source,"node_modules"));fs.symlinkSync(parser,path.join(source,"node_modules/typescript"),"dir");
-  const nodeArgs=[mapper,source,"--mode",args.mode??"dense","--include-tests","--no-docs","--out",out,...(args.members?["--members"]:[])];
+  // Both upstream resolver roots (source and mapper) see only the exact
+  // two-file private closure. No installed module symlink or other package
+  // files enter the child. Node permission flags deny fallback FS reads and
+  // child process/worker creation; this is not a network/OS sandbox claim.
+  const mapper=materializeEquipment(temp,bundle),scope=fs.realpathSync(temp);
+  const nodeArgs=["--permission","--allow-fs-read="+scope,"--allow-fs-write="+scope,mapper,source,"--mode",args.mode??"dense","--include-tests","--no-docs","--out",out,...(args.members?["--members"]:[])];
   const raw=cp.execFileSync(process.execPath,nodeArgs,{cwd:temp,env:{PATH:"/usr/bin:/bin",HOME:temp,XDG_CONFIG_HOME:temp,LC_ALL:"C"},timeout:15000,maxBuffer:128*1024,encoding:"utf8",stdio:["ignore","pipe","pipe"]});
   if(fs.statSync(out).size>MAX_MAP)throw Error("PROJECT_STRUCTURE_OUTPUT_LIMIT");
   const text=fs.readFileSync(out,"utf8"),stats=JSON.parse(raw.trim());
