@@ -27,12 +27,13 @@ test("personal command uses downloaded local planner and never calls external te
   await assert.rejects(module.evaluate({...input,mode:"DEEPSEEK_ONLY"}),{code:"COMMAND_MODE_INVALID"});
   assert.deepEqual(calls,["deepseek4b"]);
 });
-test("existing adapter exposes all four individual models without legacy or teacher endpoints",()=>{
+test("existing adapter exposes all four configured direct models but DASD is advisory-only, not ordinary chat",()=>{
   const opts={baseUrl:"http://127.0.0.1:18187",apiKey:"test",dispatchMode:"model_gates",commandModelGates:config(),personalDevelopment:true,runtimeContextTokens:8192,dispatcher:{}};
   const adapter=createAiCoreAdapter(opts);
   assert.equal(adapter.active_role_profile,"PERSONAL_DEVELOPMENT");
   assert.equal(adapter.planning_model,PERSONAL_PLANNER);
-  assert.deepEqual(adapter.chatModelStatus().configured_models,Object.keys(PERSONAL_MODEL_IDS));
+  assert.deepEqual(adapter.commandModelStatus().configured_models,Object.keys(PERSONAL_MODEL_IDS));
+  assert.deepEqual(adapter.chatModelStatus().configured_models,Object.keys(PERSONAL_MODEL_IDS).filter(model=>model!=="dasd4b"));
   assert.equal(adapter.endpointForRole("patch_engineer"),"http://127.0.0.1:18189/v1/chat/completions");
   assert.equal(adapter.endpointForRole("local_reviewer"),"http://127.0.0.1:18188/v1/chat/completions");
   assert.match(adapter.local_role_route_binding,/^[0-9a-f]{64}$/);
@@ -230,4 +231,32 @@ test("normal planning retains the actual configured caller, missing named target
  const observed=scope.source_observations.find(x=>x.path==="reproduce.cjs");assert.equal(observed.configured_caller_preview.text,caller);assert.equal(observed.sha256,crypto.createHash("sha256").update(caller).digest("hex"));assert.equal(observed.configured_caller_preview.truncated,false);
  const check=scope.configured_checks.checks.find(x=>x.name==="test");assert.equal(check.command,"node reproduce.cjs");assert.equal(check.configured,true);assert.equal(check.executed,false);assert.equal(fs.existsSync(path.join(root,"src/index.cjs")),false);assert.equal(scope.coverage,"PARTIAL");
  }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test("personal candidate plan cannot substitute its generator for the independent reviewer",()=>{
+ const {validateCandidate}=require("../command-module/index.js"),{personalRoleModelForPlan}=require("../roles.js"),packet={evidence:[]};
+ const base={disposition:"PLAN",expected_decision:"candidate with review",action_plan:["generate","review"],model_selection:{roles:["patch_engineer","local_reviewer"],policy:"candidate"},tool_selection:"none",correction:"candidate only",verification:"independent",completion_criteria:"evidence",evidence_refs:[],unknowns:[]};
+ const variants=[
+  [{role:"patch_engineer",model:"mimo9b"},{role:"local_reviewer",model:"mimo9b"}],
+  [{role:"patch_engineer",model:"qwen38"}],
+  [{role:"local_reviewer",model:"deepseek4b"}],
+ ];
+ for(const role_models of variants){
+  const plan={...base,model_selection:{...base.model_selection,role_models}};
+  assert.throws(()=>validateCandidate(JSON.stringify(plan),packet,{personal:true}),/PERSONAL_INDEPENDENT_REVIEW_MODEL_NOT_ADMITTED/);
+  assert.throws(()=>personalRoleModelForPlan("patch_engineer","PERSONAL_DEVELOPMENT",plan),/PERSONAL_INDEPENDENT_REVIEW_MODEL_NOT_ADMITTED/);
+ }
+ for(const role of ["causal_scout","diagnoser"]){
+  const plan={...base,model_selection:{...base.model_selection,roles:[role,"local_reviewer"],role_models:[{role,model:"qwen38"}]}};
+  assert.throws(()=>validateCandidate(JSON.stringify(plan),packet,{personal:true}),/PERSONAL_INDEPENDENT_REVIEW_MODEL_NOT_ADMITTED/);
+  assert.throws(()=>personalRoleModelForPlan(role,"PERSONAL_DEVELOPMENT",plan),/PERSONAL_INDEPENDENT_REVIEW_MODEL_NOT_ADMITTED/);
+ }
+ assert.deepEqual(validateCandidate(JSON.stringify(base),packet,{personal:true}),base);
+ assert.equal(personalRoleModelForPlan("local_reviewer","PERSONAL_DEVELOPMENT",base),"qwen38");
+});
+
+test("personal direct reviewer cannot bypass independent model binding using an override",()=>{
+ const {getRoleModule}=require("../role-modules/index.js");
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",callRoleModel:()=>assert.fail("unqualified reviewer dispatched")};
+ assert.throws(()=>getRoleModule("local_reviewer").execution.invokeDirect({aiCore,executionModel:"mimo9b",personalModelOverride:"mimo9b",system:"review",user:"candidate"}),/ROLE_MODEL_NOT_ADMITTED/);
 });

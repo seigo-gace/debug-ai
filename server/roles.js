@@ -55,9 +55,29 @@ function executionModelForRole(role,profile=null){
 // The fourth (cold) model is reserved for difficult planner decisions in
 // PERSONAL_DEVELOPMENT. Specialist alternatives must be explicit and resident.
 const PERSONAL_SPECIALIST_MODELS=Object.freeze(["deepseek4b","qwen38","mimo9b"]);
+// An explicit model choice is not an independent-review qualification.
+// The current Source has no authoritative alternate reviewer admission;
+// retain the existing Qwen reviewer route and prevent a candidate generator
+// or causal-hypothesis producer from sharing that physical model. Future alternatives require an actual
+// trusted qualification contract, not a field in model-generated plans.
+function assertPersonalIndependentReviewPlan(plan){
+  const selection=plan?.model_selection;
+  if(!selection)return true;
+  const entries=selection.role_models??[];
+  if(!Array.isArray(entries))throw Error("PERSONAL_ROLE_MODEL_SELECTION_INVALID");
+  const models=ROLE_EXECUTION_PROFILES.PERSONAL_DEVELOPMENT;
+  const reviewer=entries.find(item=>item?.role==="local_reviewer")?.model??models.local_reviewer;
+  const roles=selection.roles??[];
+  const independentProducers=["patch_engineer","causal_scout","diagnoser"];
+  const sharedProducer=independentProducers.some(role=>roles.includes(role)&&(entries.find(item=>item?.role===role)?.model??models[role])===reviewer);
+  if(reviewer!==models.local_reviewer||sharedProducer)
+    throw Object.assign(Error("PERSONAL_INDEPENDENT_REVIEW_MODEL_NOT_ADMITTED"),{code:"PERSONAL_INDEPENDENT_REVIEW_MODEL_NOT_ADMITTED"});
+  return true;
+}
 function personalRoleModelForPlan(role,profile,plan){
   const preferred=executionModelForRole(role,profile);
   if(profile!=="PERSONAL_DEVELOPMENT")return preferred;
+  assertPersonalIndependentReviewPlan(plan);
   const selection=plan?.model_selection?.role_models?.find(item=>item.role===role);
   if(!selection)return preferred;
   if(!PERSONAL_SPECIALIST_MODELS.includes(selection.model)||!plan.model_selection.roles.includes(role))throw new Error("PERSONAL_ROLE_MODEL_SELECTION_INVALID");
@@ -72,4 +92,4 @@ function assertRoleContract(){
   if(EXTERNAL_REVIEW_POINTS.join(",")!=="hypothesis,final") throw new Error("EXTERNAL_REVIEW_BOUNDARY_INVALID");
   return true;
 }
-module.exports={ROLES,PERSONAL_MODEL_IDS,PERSONAL_MODEL_PORTS,PERSONAL_PLANNER,PERSONAL_DIRECT_ROLES,PERSONAL_SPECIALIST_MODELS,personalRoleModelForPlan,isPersonalModel,personalGraphResourceAvailable,ROLE_EXECUTION_PROFILES,normalizeExecutionProfile,executionModelForRole,EXTERNAL_REVIEW_POINTS,assertRoleContract};
+module.exports={ROLES,PERSONAL_MODEL_IDS,PERSONAL_MODEL_PORTS,PERSONAL_PLANNER,PERSONAL_DIRECT_ROLES,PERSONAL_SPECIALIST_MODELS,assertPersonalIndependentReviewPlan,personalRoleModelForPlan,isPersonalModel,personalGraphResourceAvailable,ROLE_EXECUTION_PROFILES,normalizeExecutionProfile,executionModelForRole,EXTERNAL_REVIEW_POINTS,assertRoleContract};

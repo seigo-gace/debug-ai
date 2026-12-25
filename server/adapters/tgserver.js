@@ -202,7 +202,11 @@ function createTgserverAdapter({
     if(from)body.from=from;
     if(to)body.to=to;
     const out=await postJson(searchEndpoint,body);
-    return Array.isArray(out?.hits)?out.hits:[];
+    // A successful HTTP response without the existing hits array is a
+    // protocol error, not an observed empty search. Preserve the historical
+    // array contract for all valid callers; no completeness is inferred.
+    if(!Array.isArray(out?.hits))throw new TgserverError("TGSERVER_ENVELOPE","TGserver returned an invalid search envelope");
+    return out.hits;
   }
 
   return {ingestEndpoint,bulkIngestEndpoint,searchEndpoint,logProjectId,kbProjectId,log,archiveLog,promote,search,redact,prewarmLogSink,flushLogs,shutdownLogSink,getLogStats};

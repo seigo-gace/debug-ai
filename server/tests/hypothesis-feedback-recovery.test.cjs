@@ -136,3 +136,61 @@ test("a lost review can settle from its exact child observation rather than re-i
  const h=harness();h.args.review=async()=>{h.calls.review++;throw Error("lost review response");};await assert.rejects(boundedHypothesisFeedback(h.args),/lost review response/);
  const done=await boundedHypothesisFeedback({...h.args,receiptOnly:true,deferUncertain:true,reconcileReview:async()=>({local:{provider:"local",json:{verdict:"PASS"}}})});assert.equal(done.accepted,true);assert.deepEqual(h.calls,{diagnose:1,review:1});
 });
+
+test("advisory evidence projects only admitted intact records and detects duplicate/conflicting material",()=>{
+ const {admittedAdvisoryEvidence,mergeAdvisoryToolEvidence,groundedAdvisoryClaim}=require("../control/advisory-evidence.js");
+ const {makeEvidenceRecord}=require("../control/evidence-registry.js"),{makeToolResult}=require("../control/read-only-tool-runtime.js");
+ const allowed=makeEvidenceRecord("LOCAL_RUNTIME",{observation:"first exact observation"}),privateRecord=makeEvidenceRecord("LOCAL_RUNTIME",{observation:"not admitted material"});
+ const tool=makeToolResult("source.read",{path:"a.js",content:"observed export"});
+ assert.deepEqual(admittedAdvisoryEvidence([allowed,privateRecord,tool,allowed],[allowed.evidence_id,tool.evidence_id]),[allowed,tool]);
+ const changed=structuredClone(allowed);changed.payload.observation="forged";
+ assert.throws(()=>admittedAdvisoryEvidence([allowed,changed],[allowed.evidence_id]),/HASH_MISMATCH/);
+ const receipt=({schema,status,...rest})=>rest;
+ assert.deepEqual(mergeAdvisoryToolEvidence([receipt(tool),receipt(tool)]),[receipt(tool)]);
+ const changedTool=structuredClone(receipt(tool));changedTool.data.content="forged";
+ assert.throws(()=>mergeAdvisoryToolEvidence([receipt(tool),changedTool]),/HASH_MISMATCH/);
+ const ids=new Set([allowed.evidence_id,tool.evidence_id]);
+ assert.equal(groundedAdvisoryClaim({evidence_refs:[allowed.evidence_id],counter_evidence_refs:[tool.evidence_id]},ids),true);
+ assert.equal(groundedAdvisoryClaim({evidence_refs:[allowed.evidence_id],counter_evidence_refs:[tool.evidence_id,privateRecord.evidence_id]},ids),false);
+});
+test("arbitration accepts only an exact single intended model receipt and admitted output references",()=>{
+ const {exactAdvisoryCandidate,advisoryModelReceipt}=require("../control/advisory-evidence.js"),{contentHash}=require("../../orchestrator/durable-contracts.js"),{PERSONAL_MODEL_IDS}=require("../roles.js");
+ const model="dasd4b",ref="EVI_"+"a".repeat(24);
+ const task={task_id:"one",kind:"diagnosis",role:"diagnoser",depends_on:[],paths:[],deliverable:"Reassess",verification:"Independent check",acceptance_ids:["A"]};
+ const candidate={disposition:"PLAN",unknowns:[],evidence_refs:[ref],model_selection:{roles:["diagnoser"],work_graph:[task],policy:"advisory"}};
+ const evaluation={state:"CANDIDATE_ONLY",execution_authority:"NONE",quality_status:"NOT_VERIFIED",selected_candidate:candidate,calls:[{model,model_id:PERSONAL_MODEL_IDS[model],status:"CANDIDATE_VALID",invocation_phase:"ARBITRATION",output:candidate,output_digest:contentHash(candidate)}]};
+ assert.deepEqual(exactAdvisoryCandidate(evaluation,model,[ref]),candidate);
+ assert.equal(advisoryModelReceipt(evaluation,model).physical_qualification,"NOT_VERIFIED");
+ assert.equal(exactAdvisoryCandidate(evaluation,model,[]),null);
+ for(const failure of ["wrong_model","two_calls","digest","phase"]){
+  const bad=structuredClone(evaluation);
+  if(failure==="wrong_model")bad.calls[0].model="deepseek4b";
+  if(failure==="two_calls")bad.calls.push({...bad.calls[0]});
+  if(failure==="digest")bad.calls[0].output_digest="a".repeat(64);
+  if(failure==="phase")bad.calls[0].invocation_phase="COMMAND_PLAN";
+  assert.equal(exactAdvisoryCandidate(bad,model,[ref]),null,failure);
+ }
+});
+
+test("saved arbitration receipt recovery revalidates exact bound model/evidence before reuse without any dispatch",()=>{
+ const {assertSavedAdvisoryOutcome,advisoryModelReceipt}=require("../control/advisory-evidence.js"),{contentHash}=require("../../orchestrator/durable-contracts.js"),{PERSONAL_MODEL_IDS}=require("../roles.js");
+ const model="dasd4b",ref="EVI_"+"a".repeat(24);
+ const task={task_id:"one",kind:"diagnosis",role:"diagnoser",depends_on:[],paths:[],deliverable:"Reassess",verification:"Independent check",acceptance_ids:["A"]};
+ const candidate={disposition:"PLAN",unknowns:[],evidence_refs:[ref],model_selection:{roles:["diagnoser"],work_graph:[task],policy:"advisory"}};
+ const decision={state:"CANDIDATE_ONLY",execution_authority:"NONE",quality_status:"NOT_VERIFIED",selected_candidate:candidate,calls:[{model,model_id:PERSONAL_MODEL_IDS[model],status:"CANDIDATE_VALID",invocation_phase:"ARBITRATION",output:candidate,output_digest:contentHash(candidate)}]};
+ const outcome={state:"ARBITRATED",authority:"ADVISORY_ONLY",tasks:[],arbitration:candidate,tool_evidence:[],advisory_model_receipt:advisoryModelReceipt(decision,model)};
+ const saved={binding:"bound",decision,outcome,arbitrator_model:model};
+ assert.equal(assertSavedAdvisoryOutcome(saved,"bound",[ref]),outcome);
+ const old=structuredClone(saved);delete old.outcome.advisory_model_receipt;
+ assert.equal(assertSavedAdvisoryOutcome(old,"bound",[ref]),old.outcome);
+ assert.throws(()=>assertSavedAdvisoryOutcome(saved,"wrong",[ref]),/RECEIPT_INVALID/);
+ assert.throws(()=>assertSavedAdvisoryOutcome(saved,"bound",[]),/RECEIPT_MISMATCH/);
+ for(const changed of ["model","advice","receipt","tools"]){
+  const bad=structuredClone(saved);
+  if(changed==="model")bad.decision.calls[0].model="deepseek4b";
+  if(changed==="advice")bad.outcome.arbitration.expected_decision="forged";
+  if(changed==="receipt")bad.outcome.advisory_model_receipt.selected_model="deepseek4b";
+  if(changed==="tools")bad.outcome.tool_evidence.push({evidence_id:"TRE_forged",tool:"source.read",data:{content:"forged"}});
+  assert.throws(()=>assertSavedAdvisoryOutcome(bad,"bound",[ref]),/RECEIPT_|TOOL_RESULT_/);
+ }
+});

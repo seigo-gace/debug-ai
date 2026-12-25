@@ -107,6 +107,30 @@ function literalVersion(text){
   const match=String(text||"").match(/(?<![\w.])(v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)(?![\w.])/);
   return match?match[1]:null;
 }
+// Local edition binding is deliberately separate from the legacy structured
+// query: a version-only upstream condition is invalid without a CORE token.
+// Use full caller context when it contains the (possibly truncated) question.
+// Do not case-fold, normalize, coerce numeric editions, or select the first
+// edition of a comparison. A range is not a single exact edition.
+function localCollectionEdition(question,topics,conditions){
+  const context=Array.isArray(topics)?topics.filter(x=>typeof x==="string"&&x.trim()):[];
+  const texts=context.some(x=>x.trim().startsWith(question))?context:[question,...context];
+  const editions=new Set();let range=false;
+  for(const text of texts){
+    for(const match of text.matchAll(/(?<![\w.])([vV]?\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)(?![\w+-]|\.\d)/g)){
+      editions.add(match[1]);
+      if(/(?:[<>]=?|[~^])\s*$/.test(text.slice(Math.max(0,match.index-8),match.index))||/^\s*(?:or\s+(?:later|newer|earlier|older)|and above|以上|以下|以降|以前)/i.test(text.slice(match.index+match[0].length)))range=true;
+    }
+  }
+  if(editions.size>1||range)throw new EvidenceSearchError("EVIDENCE_SEARCH_EDITION_AMBIGUOUS","Multiple or range edition requirements need independent clarification; no exact edition was selected");
+  const edition=[...editions][0]??null;
+  const versionConditions=(conditions||[]).filter(x=>x?.field==="version"&&x.operator==="EQ");
+  const required=versionConditions.filter(x=>x.class!=="OPTIONAL");
+  if(edition!==null&&required.some(x=>typeof x.expected_value!=="string"||x.expected_value!==edition))throw new EvidenceSearchError("EVIDENCE_SEARCH_EDITION_AMBIGUOUS","The explicit edition condition conflicts with the caller's literal edition");
+  // A chosen upstream condition already uses the exact existing check.
+  // Preserve explicitly optional context rather than silently changing it.
+  return versionConditions.length?null:edition;
+}
 // Literal module specifiers (node:test, npm:pkg, std:fs) and backticked code spans; URLs excluded.
 function literalCodeTokens(text){
   const full=String(text||"");
@@ -294,7 +318,7 @@ const COLLECTION_POLICY="REGISTERED_KB_OR_INDEPENDENT_GENERAL_V1";
 function collectionContract(message){throw new EvidenceSearchError("EVIDENCE_SEARCH_COLLECTION_CONTRACT",message);}
 function nonempty(value){return typeof value==="string"&&value.trim().length>0;}
 function webLocator(value){try{const u=new URL(value);return ["https:","http:"].includes(u.protocol)&&!u.username&&!u.password;}catch{return false;}}
-function validateCollection(envelope,{requestId,callerId,maximumResults,conditions}){
+function validateCollection(envelope,{requestId,callerId,maximumResults,conditions,localRequiredEdition=null}){
   if(envelope?.schema_version!=="astera.evidence-search.result.v1"||envelope.result_mode!=="COLLECT_ONLY"||envelope.status!=="COLLECTION_COMPLETE"||envelope.request_id!==requestId||envelope.caller_id!==callerId)collectionContract("collection response binding mismatch");
   if(envelope.ai_used!==false||envelope.payment_executed!==false||!Array.isArray(envelope.evidence)||envelope.evidence.length!==0||envelope.quality?.final?.status!=="SOURCE_ASSESSED"||envelope.quality.final.score_bp!==null)collectionContract("collection and legacy contracts must remain separate");
   // Astera's module hashes the result before the HTTP job manager appends
@@ -327,11 +351,15 @@ function validateCollection(envelope,{requestId,callerId,maximumResults,conditio
     if(!Array.isArray(row.independent_pairs)||row.independent_pairs.some(p=>!Array.isArray(p)||p.length!==2||p[0]===p[1]||p.some(id=>!row.general_agreement_candidate_ids.includes(id)||!row.supporting_candidate_ids.includes(id))))collectionContract("invalid agreement witness");
     conditionMap.set(row.condition_id,row);
   }
-  const versions=(conditions||[]).filter(x=>x.field==="version"&&x.operator==="EQ"&&x.class!=="OPTIONAL").map(x=>String(x.expected_value).toLowerCase());
+  // An explicit edition is an identity, not a search term. Match the
+  // literal value before registration, as source.verify does on readback.
+  // Legacy discovery/ranking and optional context remain unchanged.
+  const versions=(conditions||[]).filter(x=>x.field==="version"&&x.operator==="EQ"&&x.class!=="OPTIONAL").map(x=>String(x.expected_value));
+  if(localRequiredEdition!==null)versions.push(localRequiredEdition);
   const official=[];
   for(const id of accepted){
     const item=records.get(id),decision=decisions.get(id);
-    if(!nonempty(item.title)||!nonempty(item.excerpt)||!nonempty(item.canonical_record_id)||!webLocator(item.canonical_locator?.url)||item.canonical_locator.replayable!==true||!boundedHash64(item.content_hash)||item.cost?.class!=="FREE"||versions.some(v=>String(item.version||"").toLowerCase()!==v))collectionContract("accepted source lacks original, identity, free cost or requested edition");
+    if(!nonempty(item.title)||!nonempty(item.excerpt)||!nonempty(item.canonical_record_id)||!webLocator(item.canonical_locator?.url)||item.canonical_locator.replayable!==true||!boundedHash64(item.content_hash)||item.cost?.class!=="FREE"||versions.some(v=>typeof item.version!=="string"||item.version!==v))collectionContract("accepted source lacks original, identity, free cost or requested edition");
     const kb=decision.reasons.includes("REGISTERED_PUBLIC_KB")&&nonempty(item.registered_kb_source?.target_id)&&webLocator(item.registered_kb_source?.official_url);
     const agreement=decision.reasons.filter(x=>x.startsWith("INDEPENDENT_GENERAL_AGREEMENT:")).map(x=>x.slice("INDEPENDENT_GENERAL_AGREEMENT:".length));
     const witnesses=agreement.flatMap(cid=>{
@@ -346,16 +374,101 @@ function validateCollection(envelope,{requestId,callerId,maximumResults,conditio
       return pairs.map(p=>({condition_id:cid,candidate_ids:p}));
     });
     if(!kb&&!witnesses.length)collectionContract("source adoption reason missing");
-    official.push({...mapEvidence(item),authority:kb?"REGISTERED_PUBLIC_KB":"INDEPENDENT_GENERAL_AGREEMENT",version:item.version??null,revision_id:item.revision_id??null,canonical_record_id:item.canonical_record_id,source_assessment:{policy:COLLECTION_POLICY,candidate_id:id,request_id:requestId,result_hash,reasons:[...decision.reasons],condition_ids:a.conditions.filter(row=>row.status!=="CONFLICT"&&(row.registered_kb_candidate_ids.includes(id)||row.general_agreement_candidate_ids.includes(id))).map(row=>row.condition_id),independent_pairs:witnesses,registered_kb_source:kb?item.registered_kb_source:null}});
+    official.push({...mapEvidence(item),authority:kb?"REGISTERED_PUBLIC_KB":"INDEPENDENT_GENERAL_AGREEMENT",version:item.version??null,revision_id:item.revision_id??null,canonical_record_id:item.canonical_record_id,source_assessment:{policy:COLLECTION_POLICY,candidate_id:id,request_id:requestId,result_hash,...(localRequiredEdition===null?{}:{local_required_edition:localRequiredEdition}),reasons:[...decision.reasons],condition_ids:a.conditions.filter(row=>row.status!=="CONFLICT"&&(row.registered_kb_candidate_ids.includes(id)||row.general_agreement_candidate_ids.includes(id))).map(row=>row.condition_id),independent_pairs:witnesses,registered_kb_source:kb?item.registered_kb_source:null}});
   }
   // Explicit caller conditions are the requirements, not merely whatever
   // rows the provider elected to return. Preserve missing rows for the
   // existing Researcher fallback; an omitted condition is not satisfied.
   const expectedIds=Array.isArray(conditions)?conditions.map((x,i)=>String(x.condition_id||"condition_"+(i+1)).normalize("NFKC").replace(/\s+/g," ").trim()):null;
   if(expectedIds&&(new Set(expectedIds).size!==expectedIds.length||[...conditionMap.keys()].some(id=>!expectedIds.includes(id))))collectionContract("condition request binding mismatch");
-  const missing=a.conditions.filter(row=>!["KB_SUPPORTED","MULTIPLE_SOURCE_AGREEMENT"].includes(row.status)).map(row=>({condition_id:row.condition_id,status:row.status}));
+  const missing=[];
+  for(const row of a.conditions){
+    if(!["KB_SUPPORTED","MULTIPLE_SOURCE_AGREEMENT"].includes(row.status)){
+      missing.push({condition_id:row.condition_id,status:row.status});continue;
+    }
+    // A provider status is not itself evidence coverage. Conditions need
+    // supporting, admitted sources (and, for general evidence, the already
+    // validated independent pair) rather than an unrelated accepted source.
+    const bound=official.filter(x=>row.supporting_candidate_ids.includes(x.source_ref)&&x.source_assessment.condition_ids.includes(row.condition_id));
+    const covered=!row.contradicting_candidate_ids.length&&(row.status==="KB_SUPPORTED"?
+      bound.some(x=>x.authority==="REGISTERED_PUBLIC_KB"&&row.registered_kb_candidate_ids.includes(x.source_ref)):
+      row.independent_pairs.some(pair=>pair.every(id=>bound.some(x=>x.source_ref===id&&x.source_assessment.independent_pairs.some(w=>w.condition_id===row.condition_id&&pair.every(p=>w.candidate_ids.includes(p)))))));
+    if(!covered)missing.push({condition_id:row.condition_id,status:"SINGLE_OR_UNVERIFIED",reported_status:row.status,reason:"ADMITTED_SOURCE_BINDING_MISSING"});
+  }
   for(const id of expectedIds||[])if(!conditionMap.has(id))missing.push({condition_id:id,status:"NO_MATCH"});
-  return {official,collection:c,request_id:requestId,result_hash,coverage:envelope.coverage,search_diagnostic:searchDiagnostic(envelope),missing_conditions:missing,evidence_gap:!official.length||c.status!=="COLLECTED"||c.result_limit_reached||missing.length>0||!a.conditions.length};
+  return {official,collection:c,request_id:requestId,result_hash,coverage:envelope.coverage??null,search_diagnostic:searchDiagnostic(envelope),missing_conditions:missing,evidence_gap:!official.length||c.status!=="COLLECTED"||c.result_limit_reached||missing.length>0||!a.conditions.length};
+}
+// The read-only tool has a distinct collection receipt, not the legacy
+// FINAL_VALID array. This is an observation of source assessment, not a
+// source-level semantic verdict. Only the signed adapter's admitted sources
+// are listed as official; reference-only candidates remain untrusted data.
+function collectionToolEvidence(result){
+  const c=result?.collection,a=c?.assessment,official=result?.official;
+  if(!result||!/^debugai_[a-f0-9-]{36}$/.test(result.request_id||"")||!boundedHash64(result.result_hash)||
+     typeof result.evidence_gap!=="boolean"||!Array.isArray(result.missing_conditions)||
+     c?.decision_authority!=="CALLER_AI"||a?.decision_authority!=="CALLER_AI"||
+     a.policy!==COLLECTION_POLICY||a.semantic_truth_confirmed!==false||
+     !["COLLECTED","PARTIAL","NOT_FOUND","RETRIEVAL_FAILED"].includes(c.status)||
+     !Array.isArray(c.candidates)||!Array.isArray(a.accepted_candidate_ids)||!Array.isArray(official))
+    collectionContract("collection tool receipt shape invalid");
+  const accepted=new Set(a.accepted_candidate_ids),records=new Map(c.candidates.map(x=>[x?.candidate_id,x]));
+  const decisions=new Map((Array.isArray(a.candidate_decisions)?a.candidate_decisions:[]).map(x=>[x?.candidate_id,x]));
+  const officialIds=new Set(official.map(x=>x?.source_ref));
+  if(accepted.size!==a.accepted_candidate_ids.length||records.size!==c.candidates.length||
+     officialIds.size!==official.length||accepted.size!==officialIds.size||
+     official.some(x=>!x||!accepted.has(x.source_ref)||!records.get(x.source_ref)||
+       x.source_assessment?.policy!==COLLECTION_POLICY||
+       x.source_assessment?.candidate_id!==x.source_ref||
+       x.source_assessment?.request_id!==result.request_id||
+       x.source_assessment?.result_hash!==result.result_hash||
+       x.version!==(records.get(x.source_ref).version??null)||
+       x.content_hash!==records.get(x.source_ref).content_hash||
+       x.excerpt!==records.get(x.source_ref).excerpt))
+    collectionContract("collection tool source binding invalid");
+  // The adapted source cannot be relabelled as the other authority class,
+  // a different original URL, or a different canonical/revision locator when
+  // a durable receipt is projected to individual registry evidence.
+  for(const source of official){
+    const raw=records.get(source.source_ref),decision=decisions.get(source.source_ref),assessment=source.source_assessment;
+    if(Object.hasOwn(assessment,"local_required_edition")&&(typeof assessment.local_required_edition!=="string"||assessment.local_required_edition!==raw.version||assessment.local_required_edition!==source.version))collectionContract("collection tool local edition binding invalid");
+    if(!decision||decision.status!=="ACCEPTED_AS_SOURCE"||!Array.isArray(decision.reasons)||
+       stableStringify(assessment.reasons)!==stableStringify(decision.reasons))
+      collectionContract("collection tool source adoption binding invalid");
+    const kb=decision.reasons.includes("REGISTERED_PUBLIC_KB")&&nonempty(raw.registered_kb_source?.target_id)&&webLocator(raw.registered_kb_source?.official_url);
+    const conditionIds=(a.conditions||[]).filter(row=>row.status!=="CONFLICT"&&
+      (row.registered_kb_candidate_ids.includes(source.source_ref)||row.general_agreement_candidate_ids.includes(source.source_ref))).map(row=>row.condition_id);
+    const witnesses=decision.reasons.filter(x=>x.startsWith("INDEPENDENT_GENERAL_AGREEMENT:")).flatMap(reason=>{
+      const cid=reason.slice("INDEPENDENT_GENERAL_AGREEMENT:".length),row=(a.conditions||[]).find(x=>x.condition_id===cid);
+      if(!row||row.status==="CONFLICT"||row.contradicting_candidate_ids.length||
+         !row.general_agreement_candidate_ids.includes(source.source_ref))collectionContract("collection tool source witness invalid");
+      return row.independent_pairs.filter(pair=>pair.includes(source.source_ref)&&pair.every(id=>accepted.has(id))).map(pair=>({condition_id:cid,candidate_ids:pair}));
+    });
+    if(source.authority!==(kb?"REGISTERED_PUBLIC_KB":"INDEPENDENT_GENERAL_AGREEMENT")||
+       (!kb&&!witnesses.length)||
+       source.url!==raw.canonical_locator?.url||source.canonical_record_id!==raw.canonical_record_id||
+       source.revision_id!==(raw.revision_id??null)||
+       stableStringify(assessment.condition_ids)!==stableStringify(conditionIds)||
+       stableStringify(assessment.independent_pairs)!==stableStringify(witnesses)||
+       stableStringify(assessment.registered_kb_source)!==stableStringify(kb?raw.registered_kb_source:null))
+      collectionContract("collection tool source provenance binding invalid");
+  }
+  if(!result.evidence_gap&&(!official.length||c.status!=="COLLECTED"||c.result_limit_reached||
+     result.missing_conditions.length||!Array.isArray(a.conditions)||!a.conditions.length||
+     a.conditions.some(row=>!["KB_SUPPORTED","MULTIPLE_SOURCE_AGREEMENT"].includes(row?.status)||
+       row.contradicting_candidate_ids?.length)))
+    collectionContract("collection tool gap cannot be declared closed");
+  return {
+    schema:"debugai.authority-search-collection/v1",result_mode:"COLLECT_ONLY",
+    authority_boundary:"SOURCE_ASSESSMENT_ONLY_NOT_SEMANTIC_TRUTH",
+    collection_status:c.status,evidence_gap:result.evidence_gap,
+    missing_conditions:result.missing_conditions,official,
+    request_id:result.request_id,result_hash:result.result_hash,
+    source_assessment_status:"SOURCE_ASSESSED",
+    semantic_truth_confirmed:false,decision_authority:"CALLER_AI",
+    // Retain assessment and rejected references for evidence.read / recovery.
+    // These are not official source observations or independent semantic proof.
+    raw_collection:c,coverage:result.coverage??null,search_diagnostic:result.search_diagnostic??null
+  };
 }
 // Only a known transport outage permits independent, already-admitted source tools.
 // Authentication, contract, invalid URL, TLS, policy and unknown errors remain failures.
@@ -383,6 +496,7 @@ function createEvidenceSearchAdapter(options={}){
     const validatedIdentifiers=validateBoundedStringArray("identifiers",identifiers);
     const validatedAliases=validateBoundedStringArray("aliases",aliases);
     validateAcquisitionPlan({conditions,preplanned_queries});
+    const localRequiredEdition=collectOnly?localCollectionEdition(question,topics,conditions):null;
     const requestId=`debugai_${crypto.randomUUID()}`;
     const payload={
       request_id:requestId,
@@ -414,7 +528,7 @@ function createEvidenceSearchAdapter(options={}){
       if(!r.ok)throw new EvidenceSearchError("EVIDENCE_SEARCH_HTTP",`Evidence Search HTTP ${r.status}`,{status:r.status,code:envelope?.code||null,request_id:requestId});
       if(envelope?.schema_version!=="astera.evidence-search.result.v1")throw new EvidenceSearchError("EVIDENCE_SEARCH_SCHEMA","unexpected Evidence Search schema");
       if(envelope?.ai_used!==false||envelope?.payment_executed!==false)throw new EvidenceSearchError("EVIDENCE_SEARCH_POLICY","Evidence Search violated non-AI/free-only contract");
-      if(collectOnly)return validateCollection(envelope,{requestId,callerId,maximumResults:payload.maximum_results,conditions});
+      if(collectOnly)return validateCollection(envelope,{requestId,callerId,maximumResults:payload.maximum_results,conditions,localRequiredEdition});
       if(envelope?.status!=="FINAL_VALID"){
         const quality_diagnostic=qualityDiagnostic(envelope);
         const search_diagnostic=searchDiagnostic(envelope);
@@ -460,5 +574,6 @@ module.exports={
   classifyDiagnosticKind,
   qualityDiagnostic,
   validateCollection,
+  collectionToolEvidence,
   isEvidenceSearchUnavailable
 };

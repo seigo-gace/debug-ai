@@ -107,3 +107,17 @@ test("embedded CLI transport honors the supplied environment rather than process
   const {execute}=require("../../bin/debugai.js");
   await assert.rejects(execute(["health"],{env:{DEBUGAI_URL:"http://127.0.0.1:1",DEBUGAI_HTTP_TIMEOUT_MS:"0"}}),/DEBUGAI_HTTP_TIMEOUT_INVALID/);
 });
+
+test("structured verify preserves candidate and literal arrays; invalid mixed flags never reach HTTP",async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-cli-verify-exact-"));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const calls=[],server=http.createServer(async(req,res)=>{let raw="";for await(const c of req)raw+=c;calls.push({url:req.url,body:JSON.parse(raw)});res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({verdict:"FAIL",read_only:true,patch_applied:false}));});
+ await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const state=path.join(root,"corrupt-session.json");fs.writeFileSync(state,"not json");
+ const env={DEBUGAI_URL:"http://127.0.0.1:"+server.address().port,DEBUGAI_STATE_FILE:state,DEBUGAI_SERVER_WORKSPACE_ROOT:"/workspace",TEST_CWD:root};
+ const input={repo:"/workspace/repo",paths:["x,y.js"],change_scope:["--literal"],task:"--task literal",candidate_ref:{id:"patch_"+"a".repeat(24),candidate_hash:"b".repeat(64)}},args=["verify","--input-json",JSON.stringify(input)];
+ const valid=await runCli(args,env);assert.equal(valid.code,2);assert.equal(valid.json.verdict,"FAIL");
+ assert.deepEqual(calls,[{url:"/v1/verify",body:{repo:input.repo,selectedPaths:input.paths,changeScope:input.change_scope,task:input.task,candidateRef:input.candidate_ref}}]);
+ for(const invalid of [[...args,"--repo","/workspace/other"],[...args,"extra"],["verify","--input-json","{bad"],["verify","--input-json",JSON.stringify({...input,reviewMode:"SOURCE_ONLY"})],["verify","--input-json",JSON.stringify({...input,candidate_ref:{...input.candidate_ref,apply:true}})],["verify","--input-json",JSON.stringify({...input,paths:"x,y.js"})]]){
+  const out=await runCli(invalid,env);assert.equal(out.code,1);assert.equal(out.json.schema,"debugai.cli-error/v1");assert.equal(calls.length,1);
+ }
+});

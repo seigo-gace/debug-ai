@@ -4,7 +4,7 @@ const assert=require("node:assert/strict");
 const {parseAndValidateRoleOutput,getSemanticShadow}=require("../control/role-output-validator.js");
 const {compileInvocation}=require("../control/invocation-compiler.js");
 const scout=()=>({relevant_files:["src/a.js"],call_path:["src/a.js:run"],contract_mismatch:null,excluded_files:[],unknowns:[]});
-const diagnosis=()=>({diagnosis_status:"HYPOTHESES_RETAINED",hypotheses:[{id:"H1",evidence_refs:["E_CURRENT"],counter_evidence_refs:[],status:"HYPOTHESIS",falsification_condition:"failure persists when this path is bypassed"}],confirmed_root_cause:null,unsupported_claims:[]});
+const diagnosis=()=>({diagnosis_status:"HYPOTHESES_RETAINED",hypotheses:[{id:"H1",statement:"declared cause with admitted support",evidence_refs:["E_CURRENT"],counter_evidence_refs:[],status:"HYPOTHESIS",falsification_condition:"failure persists when this path is bypassed"}],confirmed_root_cause:null,unsupported_claims:[]});
 const patch=()=>({operations:[{type:"replace",path:"src/a.js",old:"return 0",new:"return 1"}],summary:"correct return"});
 const options={roleSemantics:"enforce",strictEvidenceRefs:true,availableEvidenceIds:["E_CURRENT","E_COUNTER"]};
 

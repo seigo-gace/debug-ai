@@ -49,7 +49,16 @@ function scrub(value) {
           current.upstream_http_status >= 400 && current.upstream_http_status <= 599
           ? require("./adapters/chat-model-gate.js").validateReportedTokenBudget(item,current.upstream_reported_code)
           : null;
-        const safeValue = budget !== null ? budget : sensitive ? "[REDACTED]" : visit(item);
+        // The owner API admission receipt is a strict schema of public numeric
+        // values. Reject arbitrary objects and unknown keys before retaining it.
+        const coreInference=key==="ai_core_inference_support"?require("./adapters/core-inference-support.js").validateSupportReceipt(item):null;
+        const coreAudit=key==="ai_core_inference_audit"?require("./adapters/core-inference-support.js").validateAuditReceipt(item):null;
+        const coreCove=key==="ai_core_inference_cove"?require("./adapters/core-inference-support.js").validateCoveReceipt(item):null;
+        const coreReflection=key==="ai_core_inference_reflection"?require("./adapters/core-inference-support.js").validateReflectionReceipt(item):null;
+        const coreUsage=key==="ai_core_usage_alignment"?require("./adapters/core-inference-support.js").validateUsageAlignment(item):null;
+        const coreContinuation=key==="ai_core_inference_continuation"?require("./adapters/core-continuation.js").validateContinuationReceipt(item):null;
+        const generationRecovery=key==="upstream_generation_recovery"&&current.dispatch_mode==="model_gates"&&((current.schema==="debugai.ai-invocation/v1"&&current.phase==="FAILED")||(current.schema==="debugai.execution-failure/v1"&&current.outcome_unknown===true&&current.retryable===false&&current.failure_class==="MODEL_GENERATION_OUTCOME_UNKNOWN"))?require("./adapters/chat-model-gate.js").validateReportedGenerationRecovery(item,current.upstream_reported_code):null;
+        const safeValue = key==="upstream_generation_recovery"?(generationRecovery??"[REDACTED]"):key==="ai_core_inference_continuation"?(coreContinuation??"[REDACTED]"):key==="ai_core_usage_alignment"?(coreUsage??"[REDACTED]"):key==="ai_core_inference_reflection"?(coreReflection??"[REDACTED]"):key==="ai_core_inference_cove"?(coreCove??"[REDACTED]"):key==="ai_core_inference_audit"?(coreAudit??"[REDACTED]"):key==="ai_core_inference_support"?(coreInference??"[REDACTED]"):budget !== null ? budget : sensitive ? "[REDACTED]" : visit(item);
         Object.defineProperty(out, String(key), { enumerable: true, configurable: true, writable: true, value: safeValue });
       }
       return out;

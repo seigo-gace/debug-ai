@@ -19,6 +19,47 @@ const DECISION=Object.freeze({
 });
 const MAX_TEXT=4000;
 const MAX_VALUES=32;
+const COLLECTION_POLICY="REGISTERED_KB_OR_INDEPENDENT_GENERAL_V1";
+const REQUEST_BINDING_SCHEMA="debugai.source-verification-request-binding/v1";
+const REQUEST_FIELDS=Object.freeze(["expected_source_ref","expected_version","required_quote","claim"]);
+const VERIFICATION_FIELDS=Object.freeze([
+  "evidence_id","source_type","source_ref","integrity_digest","provenance_status","source_identity_status",
+  "version_applicability_status","required_quote_status","claim_support_status","verification_decision","usable_for_supported_claim"
+]);
+const ADMITTED_SOURCE_VERIFIERS=new Set(["researcher","local_reviewer"]);
+function collectionSource(payload,sourceType){
+  return sourceType==="OFFICIAL_EXTERNAL"&&payload?.source_assessment?.policy===COLLECTION_POLICY;
+}
+function literalPublicSource(payload,sourceType){
+  return collectionSource(payload,sourceType)||(sourceType==="TOOL_RESULT:authority.github.read"&&payload?.retrieval_status==="VERIFIED_BLOB");
+}
+// Digest the exact argument bytes, not a casefolded/normalized approximation
+// or the status that resulted from checking them. Do not persist question,
+// claims or quotes in receipts solely to bind the verification request.
+function requestFieldDigest(field,value){
+  if(value===undefined||value===null||value==="")return null;
+  if(typeof value!=="string"||value.length>MAX_TEXT)throw Error("SOURCE_VERIFY_REQUEST_BINDING_INVALID");
+  return contentHash({schema:REQUEST_BINDING_SCHEMA,field,value});
+}
+function makeRequestBinding(args,verificationActor,verificationTaskContextDigest){
+  if(verificationActor!==null&&!ADMITTED_SOURCE_VERIFIERS.has(verificationActor))throw Error("SOURCE_VERIFY_ACTOR_INVALID");
+  if(verificationTaskContextDigest!==null&&
+     (typeof verificationTaskContextDigest!=="string"||! /^[a-f0-9]{64}$/.test(verificationTaskContextDigest)))
+    throw Error("SOURCE_VERIFY_TASK_CONTEXT_INVALID");
+  return Object.freeze({schema:REQUEST_BINDING_SCHEMA,actor_role:verificationActor,task_context_sha256:verificationTaskContextDigest,...Object.fromEntries(
+    REQUEST_FIELDS.map(field=>[field+"_sha256",requestFieldDigest(field,args[field])])
+  )});
+}
+function strictSourceIdentity(sourceRef,payload,args,sourceType){
+  const wanted=args.expected_source_ref;
+  if(wanted===undefined||wanted===null||wanted==="")return typeof sourceRef==="string"&&sourceRef.length?STATUS.VERIFIED:STATUS.UNKNOWN;
+  const locators=collectionSource(payload,sourceType)?[sourceRef,payload.url]:[sourceRef];
+  return typeof wanted==="string"&&locators.includes(wanted)?STATUS.VERIFIED:STATUS.FAIL;
+}
+function strictVersionStatus(payload,expected){
+  if(expected===undefined||expected===null||expected==="")return STATUS.NOT_REQUESTED;
+  return typeof payload?.version!=="string"||!payload.version?STATUS.UNKNOWN:payload.version===expected?STATUS.VERIFIED:STATUS.FAIL;
+}
 
 function normalize(value){return String(value??"").normalize("NFKC").replace(/\s+/gu," ").trim();}
 function normalizeCasefold(value){return normalize(value).toLowerCase();}
@@ -44,7 +85,13 @@ function directTextCandidates(payload){
 }
 function authoritativeClaimCandidates(payload,sourceType){
   const source=payload&&typeof payload==="object"&&!Array.isArray(payload)?payload:{},out=[],type=String(sourceType||"");
-  if(type==="OFFICIAL_EXTERNAL")pushString(out,source.excerpt);
+  if(type==="OFFICIAL_EXTERNAL"){
+    // A collected general-web agreement is a contextual observation, not
+    // a registered primary original. Its verbatim quote can be checked,
+    // but a machine match alone must not turn it into primary authority.
+    if(source.source_assessment?.policy!=="REGISTERED_KB_OR_INDEPENDENT_GENERAL_V1"||
+       source.authority==="REGISTERED_PUBLIC_KB")pushString(out,source.excerpt);
+  }
   else if(type==="TOOL_RESULT:source.read")pushString(out,source.content);
   else if(type==="TOOL_RESULT:authority.github.read"&&source.retrieval_status==="VERIFIED_BLOB")pushString(out,source.excerpt);
   return out;
@@ -91,11 +138,24 @@ function quoteStatus(payload,requiredQuote,sourceType){
   // an otherwise valid source page merely because it exceeds claim length.
   const source=originalSourceText(payload,sourceType);
   if(typeof source!=="string"||!source.length)return STATUS.UNKNOWN;
-  return source.includes(requiredQuote)?STATUS.VERIFIED:STATUS.FAIL;
+  if(source.includes(requiredQuote))return STATUS.VERIFIED;
+  // The COLLECT_ONLY excerpt is bounded source evidence. Absence from this
+  // excerpt does not prove absence from the entire original document.
+  if(sourceType==="OFFICIAL_EXTERNAL"&&payload?.source_assessment?.policy==="REGISTERED_KB_OR_INDEPENDENT_GENERAL_V1")return STATUS.UNKNOWN;
+  return STATUS.FAIL;
 }
 function claimSupportStatus(payload,claim,sourceType){
   const requested=boundedString(claim,"SOURCE_VERIFY_CLAIM");
   if(!requested)return STATUS.NOT_REQUESTED;
+  if(literalPublicSource(payload,sourceType)){
+    // Public source code, symbols, commands and Unicode literals are not
+    // interchangeable under NFKC or casefold. An exact literal comparison is
+    // a bounded textual observation; semantic interpretation stays with the
+    // independent evaluator. General agreement is never primary authority.
+    if(collectionSource(payload,sourceType)&&payload.authority!=="REGISTERED_PUBLIC_KB")return STATUS.UNKNOWN;
+    const source=originalSourceText(payload,sourceType);
+    return typeof claim==="string"&&typeof source==="string"&&claim===source?STATUS.SUPPORTED:STATUS.UNKNOWN;
+  }
   const needle=normalizeCasefold(requested);
   if(contradictionCandidates(payload,sourceType).some(item=>normalizeCasefold(item)===needle))return STATUS.UNSUPPORTED;
   if(authoritativeClaimCandidates(payload,sourceType).some(item=>normalizeCasefold(item)===needle))return STATUS.SUPPORTED;
@@ -108,21 +168,52 @@ function verificationDecision({sourceIdentity,version,quote,claimSupport}){
   if(quote===STATUS.UNKNOWN||claimSupport===STATUS.UNKNOWN)return DECISION.INSUFFICIENT_SEMANTIC_AUTHORITY;
   return DECISION.VERIFIED_BOUNDARY;
 }
-function verifySourceBoundary({evidenceId,sourceType,sourceRef,payload,integrityDigest,args={}}={}){
+function verifySourceBoundary({evidenceId,sourceType,sourceRef,payload,integrityDigest,args={},verificationActor=null,verificationTaskContextDigest=null}={}){
   const evidence=boundedString(evidenceId,"SOURCE_VERIFY_EVIDENCE_ID",{required:true,max:200}),type=String(sourceType||"UNKNOWN");
   const digest=boundedString(integrityDigest,"SOURCE_VERIFY_INTEGRITY_DIGEST",{required:true,max:128});
   if(!/^[a-f0-9]{64}$/i.test(digest))throw new Error("SOURCE_VERIFY_INTEGRITY_DIGEST_INVALID");
-  const identity=sourceIdentityStatus(sourceRef,args.expected_source_ref),version=versionStatus(payload,args.expected_version),quote=quoteStatus(payload,args.required_quote,type),claim=claimSupportStatus(payload,args.claim,type);
+  const literal=literalPublicSource(payload,type);
+  const requestBinding=makeRequestBinding(args,verificationActor,verificationTaskContextDigest);
+  const identity=literal?strictSourceIdentity(sourceRef,payload,args,type):sourceIdentityStatus(sourceRef,args.expected_source_ref);
+  const version=literal?strictVersionStatus(payload,args.expected_version):versionStatus(payload,args.expected_version);
+  const quote=quoteStatus(payload,args.required_quote,type),claim=claimSupportStatus(payload,args.claim,type);
   const decision=verificationDecision({sourceIdentity:identity,version,quote,claimSupport:claim});
   const usable=decision===DECISION.VERIFIED_BOUNDARY&&claim===STATUS.SUPPORTED&&(version===STATUS.VERIFIED||version===STATUS.NOT_REQUESTED);
-  const material={evidence_id:evidence,source_type:type,source_ref:sourceRef===null||sourceRef===undefined?null:String(sourceRef),integrity_digest:digest,provenance_status:STATUS.VERIFIED,source_identity_status:identity,version_applicability_status:version,required_quote_status:quote,claim_support_status:claim,verification_decision:decision,usable_for_supported_claim:usable};
-  return Object.freeze({schema:"debugai.source-verification/v1",verification_id:`SVR_${contentHash(material).slice(0,24)}`,...material,semantic_policy:"SUPPORTED is emitted only for exact normalized direct text from OFFICIAL_EXTERNAL excerpt, TOOL_RESULT:source.read content or verified public GitHub blob excerpt. Non-match remains UNKNOWN, never UNSUPPORTED. Explicit contradiction is accepted only from OFFICIAL_EXTERNAL structured contradiction fields. Version applicability is VERIFIED only from exact structured version fields."});
+  const material={evidence_id:evidence,source_type:type,source_ref:sourceRef===null||sourceRef===undefined?null:String(sourceRef),integrity_digest:digest,provenance_status:STATUS.VERIFIED,source_identity_status:identity,version_applicability_status:version,required_quote_status:quote,claim_support_status:claim,verification_decision:decision,usable_for_supported_claim:usable,request_binding:requestBinding};
+  const semanticPolicy=collectionSource(payload,type)&&payload.authority!=="REGISTERED_PUBLIC_KB"?
+    "Collected general agreement is contextual; a literal quote match alone is not primary authority. Non-match remains UNKNOWN. Version applicability is VERIFIED only from the exact structured version.":
+    literal?
+    "SUPPORTED is emitted only for the exact literal primary excerpt, not casefold, Unicode normalization or paraphrase. Non-match remains UNKNOWN. Version and source identity are exact. The request binding records the checked arguments, admitted caller role and original role-context digest when available, not independent semantic correctness.":
+    "SUPPORTED is emitted only for exact normalized direct text from OFFICIAL_EXTERNAL excerpt or TOOL_RESULT:source.read content. Non-match remains UNKNOWN, never UNSUPPORTED. Explicit contradiction is accepted only from OFFICIAL_EXTERNAL structured contradiction fields. Version applicability is VERIFIED only from exact structured version fields.";
+  return Object.freeze({schema:"debugai.source-verification/v1",verification_id:`SVR_${contentHash(material).slice(0,24)}`,...material,semantic_policy:semanticPolicy});
 }
 
 // Public-source recovery establishes a bounded provenance result only. It
 // does not independently qualify the model's semantic answer or the mission.
 function verifiedPublicSourceReceipt(source,verification){
   const d=verification?.data,s=source?.data;
+  // Recheck both persisted receipts before using this boundary independently.
+  // Lazy import avoids the Tool runtime's existing source-verifier dependency
+  // at module initialization; no second registry or request is introduced.
+  try{
+    const {assertToolResultIntegrity}=require("./read-only-tool-runtime.js");
+    assertToolResultIntegrity(source);assertToolResultIntegrity(verification);
+    if(!d||!VERIFICATION_FIELDS.every(field=>Object.hasOwn(d,field)))return false;
+    const material=Object.fromEntries(VERIFICATION_FIELDS.map(field=>[field,d[field]]));
+    if(Object.hasOwn(d,"request_binding")){
+      const b=d.request_binding,expectedKeys=["schema","actor_role","task_context_sha256",...REQUEST_FIELDS.map(k=>k+"_sha256")].sort();
+      if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).sort().join("|")!==expectedKeys.join("|")||
+         b.schema!==REQUEST_BINDING_SCHEMA||(b.actor_role!==null&&!ADMITTED_SOURCE_VERIFIERS.has(b.actor_role))||
+         (b.task_context_sha256!==null&&!/^[a-f0-9]{64}$/.test(b.task_context_sha256||""))||
+         REQUEST_FIELDS.some(k=>b[k+"_sha256"]!==null&&!/^[a-f0-9]{64}$/.test(b[k+"_sha256"]||""))||
+         !b.required_quote_sha256||b.expected_version_sha256!==requestFieldDigest("expected_version",s?.version)||
+         (b.expected_source_ref_sha256!==null&&b.expected_source_ref_sha256!==requestFieldDigest("expected_source_ref",s?.source_ref)))return false;
+      material.request_binding=b;
+    }
+    // Old v1 receipts retain their historical status/source provenance and
+    // exact digest. They are not relabelled as argument- or actor-bound.
+    if(d.verification_id!=="SVR_"+contentHash(material).slice(0,24))return false;
+  }catch{return false;}
   return source?.status==="OK"&&source.tool==="authority.github.read"&&s?.retrieval_status==="VERIFIED_BLOB"&&
     verification?.status==="OK"&&verification.tool==="source.verify"&&d?.schema==="debugai.source-verification/v1"&&
     d.evidence_id===source.evidence_id&&/^[a-f0-9]{64}$/.test(source.integrity?.result_sha256||"")&&d.integrity_digest===source.integrity.result_sha256&&
@@ -135,6 +226,6 @@ function verifiedPublicResearchBoundary(research,records){
   const ids=new Set(research.evidence_refs||[]);
   const sources=records.filter(r=>r.tool==="authority.github.read"&&r.data?.retrieval_status==="VERIFIED_BLOB"&&ids.has(r.evidence_id));
   if(!sources.length)return false;
-  return sources.every(r=>versionStatus(r.data,research.bound_version)===STATUS.VERIFIED&&records.some(v=>verifiedPublicSourceReceipt(r,v)));
+  return sources.every(r=>strictVersionStatus(r.data,research.bound_version)===STATUS.VERIFIED&&records.some(v=>verifiedPublicSourceReceipt(r,v)));
 }
 module.exports={verifiedPublicSourceReceipt,verifiedPublicResearchBoundary,STATUS,DECISION,MAX_TEXT,MAX_VALUES,normalize,directTextCandidates,authoritativeClaimCandidates,contradictionCandidates,versionCandidates,sourceIdentityStatus,versionStatus,quoteStatus,claimSupportStatus,verificationDecision,verifySourceBoundary};

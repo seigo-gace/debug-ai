@@ -7,7 +7,7 @@ const {
   readInferenceWeightIdentity,
   bindExpectedWeight,
   readLocalTokenBudget,
-  readGateErrorCode,chatDispatchDigests
+  readGateErrorDiagnostics,chatDispatchDigests,reportedGateErrorCode,reportedGateRecovery
 }=require("./chat-model-gate.js");
 
 async function readJson(r,limit){
@@ -21,14 +21,14 @@ async function readJson(r,limit){
 const THINK_OPEN="<think>\n";
 const THINK_CLOSE="</think>";
 
-function fail(code,meta){const e=new Error(code);e.code=code;if(meta)e.meta=meta;throw e;}
+function fail(code,meta){const e=new Error(code);e.code=code;if(meta)e.meta=meta;if(meta?.upstream_generation_recovery||meta?.outcome_unknown===true)e.outcome_unknown=true;throw e;}
 function usageTokens(usage){const n=usage?.completion_tokens;return Number.isInteger(n)&&n>=0?n:null;}
 function reasoningDigest(text){return createHash("sha256").update(text).digest("hex");}
 function extractAnswerAfterLastThink(content){
   if(typeof content!=="string"||!content.trim())return "";
   const marker=THINK_CLOSE;
   let idx=content.lastIndexOf(marker);
-  if(idx===-1)return content.trim();
+  if(idx===-1)return /<think(?:\s|>)/i.test(content)?"":content.trim();
   return content.slice(idx+marker.length).replace(/^\s+/,"");
 }
 function buildThinkPrefill(reasoning){
@@ -50,26 +50,32 @@ async function readReasoningPhaseOneStream(response,modelId,onDelta,{onChunk=nul
   function event(raw){
     const lines=raw.replace(/\r\n/g,"\n").split("\n");
     const data=lines.filter(x=>x.startsWith("data:")).map(x=>x.slice(5).trimStart()).join("\n");
+    if(!done&&lines.filter(x=>/^event(?::|$)/.test(x)).length===1&&lines.some(x=>/^event: ?error$/.test(x))){
+      const code=reportedGateErrorCode(data),recovery=reportedGateRecovery(data,code);
+      if(recovery)fail("CHAT_STREAM_UPSTREAM_FAILED",{dispatch_mode:"model_gates",upstream_reported_code:code,upstream_generation_recovery:recovery,dispatch_started:true,retryable:false});
+    }
+    if(lines.some(line=>/^event(?::|$)/.test(line)&&line.slice(6).replace(/^ /,"")!=="message"))fail("CHAT_STREAM_EVENT_INVALID");
     if(!data){if(lines.some(x=>x.startsWith("event:")&&!x.includes("message")))fail("CHAT_STREAM_EVENT_INVALID");return;}
     if(done)fail("CHAT_STREAM_AFTER_DONE");
     if(data==="[DONE]"){done=true;return;}
     let v;try{v=JSON.parse(data);}catch{fail("CHAT_STREAM_JSON_INVALID");}
     if(v?.error)fail("CHAT_STREAM_UPSTREAM_FAILED");
     if(v.model!==modelId||!Array.isArray(v.choices)||v.choices.length>1)fail("CHAT_STREAM_IDENTITY_INVALID");
-    if(includeMetrics){
-      if(v.usage)usage=numbers(v.usage,["prompt_tokens","completion_tokens","total_tokens"]);
-      if(v.timings)timings=numbers(v.timings,["prompt_ms","prompt_eval_ms","predicted_ms","decode_ms","cache_hit_tokens","cached_tokens","cache_n","cache_miss_tokens","prompt_n"]);
+    if(includeMetrics&&(finish!==null||v.choices[0]?.finish_reason!=null)){
+      if(Object.hasOwn(v,"usage"))usage=require("./provider-telemetry.js").normalizeProviderUsage(v.usage);
+      if(Object.hasOwn(v,"timings"))timings=v.timings&&typeof v.timings==="object"&&!Array.isArray(v.timings)?numbers(v.timings,["prompt_ms","prompt_eval_ms","predicted_ms","decode_ms","cache_hit_tokens","cached_tokens","cache_n","cache_miss_tokens","prompt_n"]):null;
     }
     if(!v.choices.length)return;
     const choice=v.choices[0],d=choice?.delta;
     if(!d||typeof d!=="object"||d.tool_calls?.length||d.function_call)fail("CHAT_STREAM_DELTA_INVALID");
     if(d.content!==undefined&&d.content!==null&&typeof d.content!=="string")fail("CHAT_STREAM_DELTA_INVALID");
     if(d.reasoning_content!==undefined&&d.reasoning_content!==null&&typeof d.reasoning_content!=="string")fail("CHAT_STREAM_DELTA_INVALID");
-    if(typeof d.reasoning_content==="string"&&d.reasoning_content)reasoning+=d.reasoning_content;
+    if(typeof d.reasoning_content==="string"&&d.reasoning_content){if(finish!==null)fail("CHAT_STREAM_AFTER_FINISH");reasoning+=d.reasoning_content;}
     if(typeof d.content==="string"&&d.content){
       if(finish!==null)fail("CHAT_STREAM_AFTER_FINISH");
       content+=d.content;
-      if(onDelta)onDelta(d.content);
+      // Fallback stream content can contain raw <think> blocks. Only the
+      // extracted answer is emitted after the stream is verified.
     }
     if(choice.finish_reason!==null&&choice.finish_reason!==undefined){
       if(finish!==null||!["stop","length"].includes(choice.finish_reason))fail("CHAT_STREAM_FINISH_INVALID");
@@ -83,10 +89,11 @@ async function readReasoningPhaseOneStream(response,modelId,onDelta,{onChunk=nul
   return {content,reasoning,finish_reason:finish,usage,timings};
 }
 
-async function dispatchCompletion({fetchImpl,url,req,headers,body,expectStream}){
-  const response=await fetchImpl(url,{...req,method:"POST",headers,body:JSON.stringify(body)});
+async function dispatchCompletion({fetchImpl,url,req,headers,body,expectStream,phase}){
+  let response;try{response=await fetchImpl(url,{...req,method:"POST",headers,body:JSON.stringify(body)});}catch{fail("CHAT_GATE_TRANSPORT_FAILED",{phase,dispatch_mode:"model_gates",dispatch_started:true,retryable:false,outcome_unknown:true});}
   if(!response?.ok||response.status!==200){
-    fail(expectStream?"CHAT_STREAM_HTTP":"CHAT_GATE_HTTP",{status:response?.status??null,upstream_reported_code:await readGateErrorCode(response)});
+    const diagnostic=await readGateErrorDiagnostics(response);
+    fail(expectStream?"CHAT_STREAM_HTTP":"CHAT_GATE_HTTP",{phase,status:response?.status??null,upstream_reported_code:diagnostic.code,confirmed_admission:diagnostic.confirmed_admission,...(diagnostic.recovery?{dispatch_mode:"model_gates",upstream_generation_recovery:diagnostic.recovery,dispatch_started:true,retryable:false}:{})});
   }
   return response;
 }
@@ -121,7 +128,7 @@ async function runBoundedReasoningCompletion({
     ...(responseFormat?{response_format:responseFormat}:{})
   };
   await dispatchBudget?.({kind:"MODEL_REQUEST"});
-  const phaseOneResponse=await dispatchCompletion({fetchImpl,url:spec.origin+"/v1/chat/completions",req,headers,body:phaseOneBody,expectStream:streamPhaseOne});
+  const phaseOneResponse=await dispatchCompletion({fetchImpl,url:spec.origin+"/v1/chat/completions",req,headers,body:phaseOneBody,expectStream:streamPhaseOne,phase:1});
   try{
     weightIdentity=readInferenceWeightIdentity(phaseOneResponse,model,modelId,expectedBinding);
     localBudget=readLocalTokenBudget(phaseOneResponse,budgets.reasoning_budget_tokens);
@@ -138,11 +145,11 @@ async function runBoundedReasoningCompletion({
       content:typeof choice.message?.content==="string"?choice.message.content:"",
       reasoning:typeof choice.message?.reasoning_content==="string"?choice.message.reasoning_content:"",
       finish_reason:choice.finish_reason,
-      usage:envelope.usage
+      usage:require("./provider-telemetry.js").normalizeProviderUsage(envelope.usage)
     };
   }
   const phaseOneMs=Math.max(0,Math.round(performance.now()-phaseOneStarted));
-  usageReasoning=usageTokens(phaseOne.usage);
+  usageReasoning=Number.isSafeInteger(phaseOne.usage?.thinking_tokens)&&phaseOne.usage.thinking_tokens>=0?phaseOne.usage.thinking_tokens:null;
   const phaseOneAnswer=extractAnswerAfterLastThink(phaseOne.content);
   telemetry.reasoning_char_length=phaseOne.reasoning.length;
   telemetry.reasoning_digest=phaseOne.reasoning?reasoningDigest(phaseOne.reasoning):null;
@@ -154,12 +161,13 @@ async function runBoundedReasoningCompletion({
     elapsed_ms:phaseOneMs,
     finish_reason:phaseOne.finish_reason,
     reasoning_tokens:usageReasoning,
-    answer_tokens:phaseOneAnswer?usageTokens(phaseOne.usage):0,
+    answer_tokens:phaseOneAnswer?(usageReasoning===null||usageTokens(phaseOne.usage)===null||usageReasoning>usageTokens(phaseOne.usage)?null:usageTokens(phaseOne.usage)-usageReasoning):0,
     content_chars:phaseOne.content.length,
     reasoning_chars:phaseOne.reasoning.length
   }));
   await dispatchBudget?.({kind:"MODEL_USAGE",total_tokens:Number.isSafeInteger(phaseOne.usage?.total_tokens)?phaseOne.usage.total_tokens:null});
   if(phaseOneAnswer){
+    if(onDelta)onDelta(phaseOneAnswer);
     return Object.freeze({
       content:phaseOneAnswer,
       finish_reason:phaseOne.finish_reason,
@@ -184,7 +192,7 @@ async function runBoundedReasoningCompletion({
   };
   const phaseTwoStarted=performance.now();
   await dispatchBudget?.({kind:"MODEL_REQUEST"});
-  const phaseTwoResponse=await dispatchCompletion({fetchImpl,url:spec.origin+"/v1/chat/completions",req,headers,body:phaseTwoBody,expectStream:false});
+  const phaseTwoResponse=await dispatchCompletion({fetchImpl,url:spec.origin+"/v1/chat/completions",req,headers,body:phaseTwoBody,expectStream:false,phase:2});
   let phaseTwoWeight=null,phaseTwoBudget=null;
   try{
     phaseTwoWeight=readInferenceWeightIdentity(phaseTwoResponse,model,modelId,expectedBinding);
@@ -193,22 +201,23 @@ async function runBoundedReasoningCompletion({
   const envelope=await readJson(phaseTwoResponse,2*1024*1024);
   const choice=envelope.choices?.[0];
   if(envelope.model!==modelId||envelope.choices?.length!==1||typeof choice?.message?.content!=="string"||choice.message.tool_calls?.length||!["stop","length"].includes(choice.finish_reason))fail("CHAT_GATE_RESPONSE_INVALID");
-  usageAnswer=usageTokens(envelope.usage);
+  const finalUsage=require("./provider-telemetry.js").normalizeProviderUsage(envelope.usage);
+  usageAnswer=usageTokens(finalUsage);
   const answer=extractAnswerAfterLastThink(choice.message.content);
   const phaseTwoMs=Math.max(0,Math.round(performance.now()-phaseTwoStarted));
   telemetry.phases.push(Object.freeze({
     phase:2,
     ...chatDispatchDigests(phaseTwoBody,JSON.stringify(phaseTwoBody)),
-    prompt_tokens:Number.isFinite(envelope.usage?.prompt_tokens)?envelope.usage.prompt_tokens:null,
-    completion_tokens:usageAnswer,total_tokens:Number.isFinite(envelope.usage?.total_tokens)?envelope.usage.total_tokens:null,
+    prompt_tokens:Number.isFinite(finalUsage?.prompt_tokens)?finalUsage.prompt_tokens:null,
+    completion_tokens:usageAnswer,total_tokens:Number.isFinite(finalUsage?.total_tokens)?finalUsage.total_tokens:null,
     elapsed_ms:phaseTwoMs,
     finish_reason:choice.finish_reason,
-    reasoning_tokens:0,
-    answer_tokens:usageAnswer,
+    reasoning_tokens:Number.isSafeInteger(finalUsage?.thinking_tokens)&&finalUsage.thinking_tokens>=0?finalUsage.thinking_tokens:null,
+    answer_tokens:Number.isSafeInteger(finalUsage?.thinking_tokens)&&finalUsage.thinking_tokens>=0&&usageAnswer!==null&&finalUsage.thinking_tokens<=usageAnswer?usageAnswer-finalUsage.thinking_tokens:null,
     content_chars:choice.message.content.length,
     reasoning_chars:0
   }));
-  await dispatchBudget?.({kind:"MODEL_USAGE",total_tokens:Number.isSafeInteger(envelope.usage?.total_tokens)?envelope.usage.total_tokens:null});
+  await dispatchBudget?.({kind:"MODEL_USAGE",total_tokens:Number.isSafeInteger(finalUsage?.total_tokens)?finalUsage.total_tokens:null});
   if(!answer.trim())fail("DASD_REASONING_BUDGET_EXHAUSTED_NO_ANSWER",{bounded_reasoning:telemetry});
   if(onDelta)onDelta(answer);
   if(phaseTwoWeight)weightIdentity=phaseTwoWeight;

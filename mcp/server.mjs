@@ -56,15 +56,8 @@ export function buildCliArgs(toolName, input = {}) {
       if (paths) args.push('--paths', paths);
       return args;
     }
-    case 'debugai_verify': {
-      const args = ['verify', '--repo', input.repo];
-      if (input.task) args.push(input.task);
-      const paths = listToFlag(input.paths);
-      const scope = listToFlag(input.change_scope);
-      if (paths) args.push('--paths', paths);
-      if (scope) args.push('--change-scope', scope);
-      return args;
-    }
+    case 'debugai_verify':
+      return ['verify', '--input-json', JSON.stringify(input)];
     case 'debugai_status':
       return ['status', input.run_id];
     case 'debugai_inspect':
@@ -162,12 +155,13 @@ export function createDebugAIMcpServer({ execute = defaultExecute, env = process
   }, invoke('debugai_patch_candidate'));
 
   server.registerTool('debugai_verify', {
-    description: 'Execute DebugAI read-only deterministic verification for an explicit repository path.',
-    inputSchema: z.object({
+    description: 'Execute DebugAI read-only deterministic verification for an exact repository path. Optionally verify a specific isolated candidate from patch_candidate by exact id and candidate_hash; no apply or approval. A non-PASS verdict is retained as evidence, not completion.',
+    inputSchema: z.strictObject({
       repo: repoSchema,
       paths: pathsSchema,
       change_scope: pathsSchema,
       task: z.string().optional(),
+      candidate_ref: z.strictObject({id:z.string().regex(/^patch_[a-f0-9]{24}$/),candidate_hash:z.string().regex(/^[a-f0-9]{64}$/)}).optional(),
     }),
   }, invoke('debugai_verify'));
 
@@ -207,7 +201,7 @@ export function createDebugAIMcpServer({ execute = defaultExecute, env = process
 
   server.registerTool('debugai_develop', {
     description: 'Delegate development to the Lord local command planner or explicitly select an existing specialist with role. Direct entry does not imply formal role qualification. Use a fresh UUID per task; start returns promptly, then lookup with identical request/repo/role/UUID until an accepted run or explicit plan-only/failure state. Once accepted, use debugai_status/wait/inspect and existing guarded candidate/verify tools on the exact run_id. PLAN_ONLY or PLANNING is not completion. A settled READ_ONLY_* outcome describes the actual stage result; followup_required means the original mission is not accepted. Do not poll a finished read-only stage as active or automatically start a replacement run. Never resubmit as a new task on timeout.',
-    inputSchema: z.strictObject({operation:z.enum(['start','lookup']).optional(),request_id:z.string().uuid(),request:z.string().min(1),repo:repoSchema,role:z.enum(PERSONAL_DIRECT_ROLES).optional()}),
+    inputSchema: z.strictObject({operation:z.enum(['start','lookup']).optional(),request_id:z.string().uuid(),request:z.string().min(1),repo:z.string().min(1).describe("Exact absolute server workspace repository path, or a path under the explicitly configured host workspace mount. No basename or current-directory fallback."),role:z.enum(PERSONAL_DIRECT_ROLES).optional()}),
   }, invoke('debugai_develop'));
   return server;
 }

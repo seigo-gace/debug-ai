@@ -49,6 +49,12 @@ if(recoveryHooks&&coreGateDispatchMode!=="model_gates")throw new Error("DEBUG_AI
 const personalFlag=process.env.DEBUG_AI_PERSONAL_DEVELOPMENT||"false";
 if(!["true","false"].includes(personalFlag))throw new Error("PERSONAL_PROFILE_INVALID");
 const personalDevelopment=personalFlag==="true";
+const mimoRoleStreamingFlag=process.env.DEBUG_AI_MIMO_ROLE_STREAMING||"false";
+if(!["true","false"].includes(mimoRoleStreamingFlag))throw new Error("COMMAND_MIMO_ROLE_STREAM_INVALID");
+const dasdNativeAdvisoryFlag=process.env.DEBUG_AI_DASD_NATIVE_ADVISORY||"false";
+if(!["true","false"].includes(dasdNativeAdvisoryFlag))throw new Error("COMMAND_DASD_NATIVE_ADVISORY_INVALID");
+const coreInferenceSupport=JSON.parse(process.env.DEBUG_AI_CORE_INFERENCE_SUPPORT||"{}");
+const dasdAdvisoryTimeoutMs=process.env.DEBUG_AI_DASD_ADVISORY_TIMEOUT_MS?requiredEnvInt("DEBUG_AI_DASD_ADVISORY_TIMEOUT_MS",{min:1000,max:3600000}):600000;
 const chatGateConfig=process.env.DEBUG_AI_CHAT_ENABLED==="true"?JSON.parse(process.env.DEBUG_AI_COMMAND_MODEL_GATES||"{}"):null;
 // Independent Qwen/Coder runtime only needs its two active models. Legacy
 // standalone DebugAI keeps its historical route until its own migration.
@@ -70,7 +76,7 @@ const aiCore=createAiCoreAdapter({
   adaptiveLocalDiagnosis,scoutPairDispatch:scoutPairFlag==="true",
   runtimeContextTokens:aiCoreContextTokens,requireRuntimeContextQualification:true,
   dispatchMode:coreGateDispatchMode,modelGateBaseUrls:coreGateUrls,
-  commandModelGates:chatGateConfig,commandExternalQualification:externalTeachingFlag==="true",personalDevelopment,
+  commandModelGates:chatGateConfig,commandExternalQualification:externalTeachingFlag==="true",personalDevelopment,mimoRoleStreaming:mimoRoleStreamingFlag==="true",dasdNativeAdvisory:dasdNativeAdvisoryFlag==="true",dasdAdvisoryTimeoutMs,coreInferenceSupport,
   inputTokenShadow:inputTokenShadowFlag==="true",
   inputTokenShadowRoute:process.env.DEBUG_AI_CORE_INPUT_TOKEN_SHADOW_ROUTE||"router"
 });
@@ -97,7 +103,19 @@ const patchService=new PatchService({runtimeRoot,repoPolicy});
 const gitOps=new GitOpsRequestService({repoPolicy});
 const serverCommand=new ServerCommandRequestService({repoPolicy,defaultRepo:path.join(repoPolicy.workspaceRoot,"debug-ai")});
 const autoTeachingProcessor=process.env.DEBUG_AI_CHAT_ENABLED==="true"?require("./command-module/teaching-coordinator.js").createAutoTeachingProcessor({aiCore,runtimeRoot,teachingBudgets,tgserver,localOnly:personalDevelopment}):null;
-const workflow=createWorkflow({autoTeachingProcessor,aiCore,externalReview,evidenceSearch,runtimeEvidence,tgserver,patchService,authority,repoPolicy,sandboxVerification,dapEvidence,adaptiveLocalDiagnosis,serverCommand,recoveryHooks});
+const nativeCoderFlag=process.env.DEBUG_AI_NATIVE_PYDANTIC_CODER||"false";
+if(!["true","false"].includes(nativeCoderFlag))throw Error("PYDANTIC_OWNER_FLAG_INVALID");
+let nativeMiMoCandidatePort=null;
+if(nativeCoderFlag==="true"){
+  if(!personalDevelopment||coreGateDispatchMode!=="model_gates")throw Error("PYDANTIC_OWNER_PROFILE_NOT_ADMITTED");
+  const gate=require("./adapters/command-model-gate.js").normalizeCommandModelGates(chatGateConfig,{})?.mimo9b;
+  const supportAPI=require("./adapters/core-inference-support.js");
+  const supportConfig=supportAPI.normalizeSupportConfig(coreInferenceSupport,{personalDevelopment,gates:chatGateConfig,dasdNativeAdvisory:dasdNativeAdvisoryFlag==="true"});
+  const inferenceSupport=supportAPI.supportFor(supportConfig,"mimo9b","patch_engineer",{thinkingOverride:true});
+  if(!gate||!inferenceSupport)throw Error("PYDANTIC_OWNER_CORE_SUPPORT_REQUIRED");
+  nativeMiMoCandidatePort=require("./control/pydantic-candidate-port.js").createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey:process.env.AI_CORE_API_KEY,inferenceSupport});
+}
+const workflow=createWorkflow({autoTeachingProcessor,aiCore,externalReview,evidenceSearch,runtimeEvidence,tgserver,patchService,authority,repoPolicy,sandboxVerification,dapEvidence,adaptiveLocalDiagnosis,nativeMiMoCandidatePort,serverCommand,recoveryHooks});
 const host=process.env.DEBUG_AI_HOST||"127.0.0.1",port=Number(process.env.DEBUG_AI_PORT||8787);
 const chatEnabled=process.env.DEBUG_AI_CHAT_ENABLED==="true",chatAccess=chatEnabled&&process.env.DEBUG_AI_CHAT_AUTH_MODE==="cloudflare_access";
 const chatOrigin=process.env.DEBUG_AI_CHAT_ORIGIN;

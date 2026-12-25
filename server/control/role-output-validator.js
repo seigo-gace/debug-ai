@@ -65,6 +65,14 @@ function hasNonEmpty(value,key){
 }
 function nonBlankString(value){return typeof value==="string"&&value.trim().length>0;}
 function stringArray(value){return Array.isArray(value)&&value.every(nonBlankString);}
+// Existing diagnostic output allows historical statement aliases. An opaque
+// identifier or non-string value is not a concrete causal proposition.
+function concreteHypothesisStatement(hypothesis){
+  if(!hypothesis||typeof hypothesis!=="object")return null;
+  const statement=[hypothesis.statement,hypothesis.causal_statement,hypothesis.hypothesis].find(nonBlankString);
+  return statement&&statement.trim()!==String(hypothesis.id??"").trim()?statement:null;
+}
+function normalizedCausalStatement(value){return nonBlankString(value)?value.trim().replace(/\s+/g," "):null;}
 function plainObject(value){return value!==null&&typeof value==="object"&&!Array.isArray(value);}
 function canonicalRoleViolations(role,value){
   const violations=[];
@@ -110,7 +118,15 @@ function canonicalRoleViolations(role,value){
     if(value.confirmed_root_cause!==null&&value.confirmed_root_cause!==undefined){
       if(value.diagnosis_status!=="HYPOTHESES_RETAINED")violations.push("DIAGNOSIS_CONFIRMATION_STATUS_CONFLICT");
       const refs=array(value.confirmed_root_cause?.evidence_refs);
-      if(!array(value.hypotheses).some(h=>h?.status==="HYPOTHESIS"&&refs.length>0&&refs.every(ref=>array(h.evidence_refs).includes(ref))))violations.push("ROOT_CAUSE_SUPPORT_REQUIRED");
+      const root=normalizedCausalStatement(value.confirmed_root_cause?.statement);
+      // Matching evidence IDs alone cannot authorize a different proposition.
+      // Bind the confirmation to the exact retained hypothesis statement and
+      // its supporting (not contradicting) evidence. Independent evidence
+      // evaluation still owns whether that causal proposition is actually true.
+      if(!root||!array(value.hypotheses).some(h=>h?.status==="HYPOTHESIS"&&
+          normalizedCausalStatement(concreteHypothesisStatement(h))===root&&refs.length>0&&
+          refs.every(ref=>array(h.evidence_refs).includes(ref)&&!array(h.counter_evidence_refs).includes(ref))))
+        violations.push("ROOT_CAUSE_SUPPORT_REQUIRED");
     }
   }
   if(role==="patch_engineer"){
@@ -413,4 +429,4 @@ function reviewerReceiptReport(review,records=[]){
     model_receipt_narration:{authority:"UNVERIFIED_MODEL_NARRATION_NOT_RUNTIME_FACT",claims:receiptNarration}};
 }
 
-module.exports={reviewerReceiptReport,reviewerNegativeBasis,REVIEW_NEGATIVE_COMPARISON_POLICY,assessReviewerEvidenceCoverage,ROLE_SEMANTIC_RULES,REVIEW_VERDICT,parseJsonContent,validateEvidenceBindings,validateRequiredRoleShape,evaluateRoleSemantics,attachSemanticShadow,getSemanticShadow,parseAndValidateRoleOutput,ROLE_PROGRESS_KINDS,createRoleProgressEvaluator};
+module.exports={concreteHypothesisStatement,reviewerReceiptReport,reviewerNegativeBasis,REVIEW_NEGATIVE_COMPARISON_POLICY,assessReviewerEvidenceCoverage,ROLE_SEMANTIC_RULES,REVIEW_VERDICT,parseJsonContent,validateEvidenceBindings,validateRequiredRoleShape,evaluateRoleSemantics,attachSemanticShadow,getSemanticShadow,parseAndValidateRoleOutput,ROLE_PROGRESS_KINDS,createRoleProgressEvaluator};

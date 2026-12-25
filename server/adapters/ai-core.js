@@ -8,6 +8,7 @@ const {PERSONAL_CODE_SCOUT,PERSONAL_FINAL_CODE_SCOUT,PERSONAL_REVIEWER,PERSONAL_
 const {compileInvocation,personalMasterSystem,PERSONAL_MASTER_PROMPT_VERSION,PERSONAL_MASTER_PROMPT_HASH}=require("../control/invocation-compiler.js");
 const {assessInputReservation,resolveCounterTarget}=require("../control/input-token-shadow.js");
 const {OUTPUT_HEADROOM_TOKENS,getModelOutputHardCeilingForRole}=require("../control/model-profiles.js");
+const {normalizeSupportConfig,supportFor,coveEnvelope,reflectionEnvelope}=require("./core-inference-support.js");
 const ROLE_ALIASES=Object.freeze(Object.fromEntries(Object.entries(ROLES).map(([k,v])=>[k,v.alias])));
 const TIMEOUT_CLASS=Object.freeze({QUEUE_TIMEOUT:"QUEUE_TIMEOUT",DEADLINE_ABORT:"DEADLINE_ABORT",TRANSPORT_TIMEOUT:"TRANSPORT_TIMEOUT",EXTERNAL_ABORT:"EXTERNAL_ABORT"});
 class AiCoreError extends Error{constructor(code,msg,meta={}){super(msg);this.name="AiCoreError";this.code=code;this.meta=meta;}}
@@ -59,15 +60,7 @@ function usageTelemetry(envelope){
   const usage=envelope&&typeof envelope==="object"&&!Array.isArray(envelope)?envelope.usage:null;
   return {prompt_tokens:finiteUsage(usage?.prompt_tokens),completion_tokens:finiteUsage(usage?.completion_tokens),total_tokens:finiteUsage(usage?.total_tokens)};
 }
-function providerTimingTelemetry(envelope){
-  const timings=envelope&&typeof envelope==="object"&&!Array.isArray(envelope)?envelope.timings:null;
-  const usage=envelope&&typeof envelope==="object"&&!Array.isArray(envelope)?envelope.usage:null;
-  const promptMs=finiteUsage(timings?.prompt_ms)??finiteUsage(timings?.prompt_eval_ms);
-  const decodeMs=finiteUsage(timings?.predicted_ms)??finiteUsage(timings?.decode_ms);
-  const cacheHit=finiteUsage(timings?.cache_hit_tokens)??finiteUsage(timings?.cached_tokens)??finiteUsage(timings?.cache_n)??finiteUsage(usage?.prompt_tokens_details?.cached_tokens);
-  const cacheMiss=finiteUsage(timings?.cache_miss_tokens)??finiteUsage(timings?.prompt_n);
-  return {prompt_eval_ms:promptMs,decode_ms:decodeMs,cache_hit_tokens:cacheHit,cache_miss_tokens:cacheMiss};
-}
+const {providerTimingTelemetry}=require("./provider-telemetry.js");
 function prefixHash(system){return crypto.createHash("sha256").update(String(system||""),"utf8").digest("hex");}
 function makeTelemetry({queueWaitMs=0,prepareMs=0,upstreamMs=0,parseValidateMs=0,roleStartedAt=Date.now(),requestBytes=0,responseBytes=0,attempts=0,envelope=null,finishReason=null,prefix=null}={}){
   return Object.freeze({queue_wait_ms:Math.max(0,Math.floor(queueWaitMs)),prepare_ms:Math.max(0,Math.floor(prepareMs)),upstream_request_wall_ms:Math.max(0,Math.floor(upstreamMs)),parse_validate_ms:Math.max(0,Math.floor(parseValidateMs)),role_wall_ms:Math.max(0,Date.now()-roleStartedAt),request_bytes:Math.max(0,Math.floor(requestBytes)),response_bytes:Math.max(0,Math.floor(responseBytes)),attempts:Math.max(0,Math.floor(attempts)),...usageTelemetry(envelope),...providerTimingTelemetry(envelope),prefix_hash:typeof prefix==="string"&&prefix?prefix:null,finish_reason:typeof finishReason==="string"&&finishReason?finishReason:null});
@@ -176,7 +169,7 @@ function confirmedGateAdmissionRejection(body,code){
       value.error&&typeof value.error==="object"&&!Array.isArray(value.error)&&Object.keys(value.error).length===1&&value.error.code===code;
   }catch{return false;}
 }
-function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=process.env.AI_CORE_API_KEY,fetchImpl=undiciFetch,timeoutMs=600000,maxTransportTimeoutAttempts=2,maxTimeoutRetries,dispatcher,runtimeContextTokens=process.env.DEBUG_AI_CORE_CONTEXT_TOKENS??null,requireRuntimeContextQualification=false,promptCache=true,inputTokenShadow=false,inputTokenShadowRoute="router",observationIntervalMs=60000,modelGateBaseUrls=null,dispatchMode="legacy",scoutPairDispatch=false,adaptiveLocalDiagnosis=false,commandModelGates=null,commandExternalQualification=false,parallelTeaching=false,coderRoleStreaming=false,personalDevelopment=false}={}){
+function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=process.env.AI_CORE_API_KEY,fetchImpl=undiciFetch,timeoutMs=600000,maxTransportTimeoutAttempts=2,maxTimeoutRetries,dispatcher,runtimeContextTokens=process.env.DEBUG_AI_CORE_CONTEXT_TOKENS??null,requireRuntimeContextQualification=false,promptCache=true,inputTokenShadow=false,inputTokenShadowRoute="router",observationIntervalMs=60000,modelGateBaseUrls=null,dispatchMode="legacy",scoutPairDispatch=false,adaptiveLocalDiagnosis=false,commandModelGates=null,commandExternalQualification=false,parallelTeaching=false,coderRoleStreaming=false,personalDevelopment=false,mimoRoleStreaming=false,dasdNativeAdvisory=false,dasdAdvisoryTimeoutMs=timeoutMs,coreInferenceSupport={}}={}){
   const commandOnly=dispatchMode==="command_only";
   if(typeof parallelTeaching!=="boolean"||(parallelTeaching&&!commandOnly))throw new AiCoreError("TEACHING_PARALLEL_MODE_INVALID","Parallel teaching is limited to standalone command mode");
   if(!baseUrl&&!commandOnly)throw new AiCoreError("AI_CORE_URL_REQUIRED","DEBUG_AI_CORE_URL is required");
@@ -189,8 +182,12 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
   const twoModel=dispatchMode==="model_gates"&&modelGateBaseUrls!=null&&Object.keys(modelGateBaseUrls).join(",")==="coder"&&Boolean(commandModelGates?.qwen35);
   if(typeof coderRoleStreaming!=="boolean"||(coderRoleStreaming&&!twoModel))throw new AiCoreError("CODER_ROLE_STREAM_MODE_INVALID","Streaming qualification requires the existing two-model Gate profile");
   if(typeof personalDevelopment!=="boolean"||(personalDevelopment&&(dispatchMode!=="model_gates"||modelGateBaseUrls!==null||commandExternalQualification||parallelTeaching||coderRoleStreaming||inputTokenShadow)))throw new AiCoreError("PERSONAL_PROFILE_INVALID","Personal development requires local-only explicit physical model gates");
+  if(typeof mimoRoleStreaming!=="boolean"||(mimoRoleStreaming&&!personalDevelopment))throw new AiCoreError("COMMAND_MIMO_ROLE_STREAM_INVALID","MiMo role streaming requires the existing personal local profile");
+  if(typeof dasdNativeAdvisory!=="boolean"||(dasdNativeAdvisory&&!personalDevelopment)||(dasdNativeAdvisory&&(!Number.isSafeInteger(dasdAdvisoryTimeoutMs)||dasdAdvisoryTimeoutMs<1000||dasdAdvisoryTimeoutMs>3600000)))throw new AiCoreError("COMMAND_DASD_NATIVE_ADVISORY_INVALID","DASD native advisory requires the personal local profile and a bounded deadline");
   const qualifiedGateUrls=personalDevelopment?Object.freeze({}):normalizeGateUrls(modelGateBaseUrls,{twoModel});
   const candidateGates=normalizeCommandModelGates(commandModelGates,qualifiedGateUrls);
+  const supportConfig=normalizeSupportConfig(coreInferenceSupport,{personalDevelopment,dasdNativeAdvisory,gates:candidateGates});
+  if(dasdNativeAdvisory&&candidateGates.dasd4b?.max_output_tokens<=768)throw new AiCoreError("COMMAND_DASD_NATIVE_ADVISORY_INVALID","DASD Gate budget must leave room for native thinking and answer reserve");
   if(personalDevelopment&&Object.keys(candidateGates).sort().join(",")!==Object.keys(PERSONAL_MODEL_IDS).sort().join(","))throw new AiCoreError("PERSONAL_MODELS_REQUIRED","Configure all four independently verified local models");
   if(typeof commandExternalQualification!=="boolean"||(Object.keys(candidateGates).length&&dispatchMode!=="model_gates"&&!commandOnly))throw new AiCoreError("COMMAND_GATE_MODE_INVALID","Candidate models require explicit model Gate dispatch");
   if(!["legacy","model_gates","command_only"].includes(dispatchMode))
@@ -222,7 +219,7 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
   // Independent configured-route pin: do not change legacy transport identities.
   // This binds configuration, not a claim of a live model weight digest.
   const qwenRoleGate=candidateGates.qwen35;
-  const localRoleRouteBinding=personalDevelopment?crypto.createHash("sha256").update(JSON.stringify({schema:"debugai.personal-role-route/v1",models:Object.fromEntries(Object.keys(PERSONAL_MODEL_IDS).map(k=>[k,candidateGates[k]]))})).digest("hex"):dispatchMode==="model_gates"&&qwenRoleGate?crypto.createHash("sha256").update(JSON.stringify({
+  const localRoleRouteBinding=personalDevelopment?crypto.createHash("sha256").update(JSON.stringify({schema:"debugai.personal-role-route/v1",...(mimoRoleStreaming?{mimo_role_streaming:true}:{}),...(dasdNativeAdvisory?{dasd_native_advisory:true,dasd_advisory_timeout_ms:dasdAdvisoryTimeoutMs}:{}),...(Object.keys(supportConfig).length?{ai_core_inference_support:supportConfig}:{}),models:Object.fromEntries(Object.keys(PERSONAL_MODEL_IDS).map(k=>[k,candidateGates[k]]))})).digest("hex"):dispatchMode==="model_gates"&&qwenRoleGate?crypto.createHash("sha256").update(JSON.stringify({
     schema:"debugai.local-role-route/v1",
     ...(coderRoleStreaming?{coder_role_streaming:true}:{}),
     profile:require("../roles.js").ROLE_EXECUTION_PROFILES.QWEN_CODER,
@@ -233,7 +230,7 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
   if(maxTimeoutRetries!==undefined)maxTransportTimeoutAttempts=maxTimeoutRetries;
   if(!Number.isInteger(maxTransportTimeoutAttempts)||maxTransportTimeoutAttempts<1||maxTransportTimeoutAttempts>2)throw new AiCoreError("AI_CORE_RETRY_INVALID","transport timeout attempts must be an integer between 1 and 2");
   const endpoint=commandOnly?null:new URL("/v1/chat/completions",baseUrl).toString();
-  const transport=dispatcher||new Agent({headersTimeout:timeoutMs+5000,bodyTimeout:timeoutMs+5000});
+  const transport=dispatcher||new Agent({headersTimeout:Math.max(timeoutMs,dasdNativeAdvisory?dasdAdvisoryTimeoutMs:timeoutMs)+5000,bodyTimeout:Math.max(timeoutMs,dasdNativeAdvisory?dasdAdvisoryTimeoutMs:timeoutMs)+5000});
   let queueTail=Promise.resolve(),queueTailRole=null,queueDepth=0,openScoutPair=null;
   const modelLanes=new Map();
   function reserveDispatch(role,options,internalMeta){
@@ -427,7 +424,7 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
       observe({phase:"SUCCEEDED",telemetry:out.telemetry,dispatch_attempt:out.attempts,node_process_resources:resourceStart?nodeProcessResourceObservation(resourceStart,sampleNodeProcessResources()):null});
       return out;
     }catch(error){
-      observe({phase:"FAILED",failure_code:String(error?.code||"AI_CORE_ERROR"),timeout_class:error?.meta?.timeout_class||null,completion_kind:typeof error?.meta?.completion_kind==="string"?error.meta.completion_kind:null,upstream_http_status:Number.isInteger(error?.meta?.status)?error.meta.status:null,upstream_reported_code:error?.meta?.upstream_reported_code||null,upstream_token_budget:error?.meta?.upstream_token_budget||null,dispatch_mode:error?.meta?.dispatch_mode||dispatchMode,telemetry:error?.meta?.telemetry||null,dispatch_attempt:error?.meta?.attempts??progress.dispatch_attempt,node_process_resources:resourceStart?nodeProcessResourceObservation(resourceStart,sampleNodeProcessResources()):null});
+      observe({phase:"FAILED",failure_code:String(error?.code||"AI_CORE_ERROR"),timeout_class:error?.meta?.timeout_class||null,completion_kind:typeof error?.meta?.completion_kind==="string"?error.meta.completion_kind:null,upstream_http_status:Number.isInteger(error?.meta?.status)?error.meta.status:null,upstream_reported_code:error?.meta?.upstream_reported_code||null,upstream_token_budget:error?.meta?.upstream_token_budget||null,upstream_generation_recovery:error?.meta?.upstream_generation_recovery||null,dispatch_mode:error?.meta?.dispatch_mode||dispatchMode,telemetry:error?.meta?.telemetry||null,dispatch_attempt:error?.meta?.attempts??progress.dispatch_attempt,node_process_resources:resourceStart?nodeProcessResourceObservation(resourceStart,sampleNodeProcessResources()):null});
       throw error;
     }finally{if(heartbeat)clearInterval(heartbeat);}
   }
@@ -533,6 +530,13 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
   }
   function commandModelStatus(){return Object.freeze({configured_models:Object.freeze(Object.keys(candidateGates)),inference_qualified:false,external_qualification_enabled:commandExternalQualification});}
   async function callCommandModel(model,options={}){
+    if(options.aiCoreInference!==undefined||options.aiCoreCove!==undefined||options.aiCoreReflection!==undefined||options.aiCoreContinuation!==undefined)throw new AiCoreError("AI_CORE_INFERENCE_SUPPORT_CALLER_OVERRIDE","Inference support is owner configuration bound");
+    if(options.mimoRoleStreaming!==undefined)throw new AiCoreError("COMMAND_MIMO_ROLE_STREAM_INVALID","MiMo role streaming is configuration-bound, not a command option");
+    if(options.dasdNativeAdvisory!==undefined)throw new AiCoreError("COMMAND_DASD_NATIVE_ADVISORY_INVALID","DASD native advisory is configuration-bound, not a command option");
+    const useNativeDasd=dasdNativeAdvisory&&model==="dasd4b"&&options.outputEnvelope===require("../command-module/index.js").PERSONAL_ADVISORY_ENVELOPE;
+    if(personalDevelopment&&model==="dasd4b"&&options.outputEnvelope!==require("../command-module/index.js").PERSONAL_ADVISORY_ENVELOPE)throw new AiCoreError("COMMAND_DASD_NATIVE_ADVISORY_INVALID","DASD command admission is advisory only");
+    if(useNativeDasd)options={...options,dasdNativeAdvisory:true};
+    if(Object.hasOwn(supportConfig,model)){if(options.dataClass!=="LOCAL_ONLY")throw new AiCoreError("AI_CORE_INFERENCE_SUPPORT_CONFIG_INVALID","Only local inference is admitted");options={...options,aiCoreInference:supportFor(supportConfig,model,useNativeDasd?"advisory":"command",{thinkingOverride:options.thinkingOverride,reasoningBudgetTokens:options.reasoningBudgetTokens})};}
     const spec=Object.prototype.hasOwnProperty.call(candidateGates,model)?candidateGates[model]:null;
     validateCommandModelRequest(model,spec,options,commandExternalQualification);
     if(personalDevelopment&&isPersonalModel(model)&&options.dataClass==="LOCAL_ONLY")options={...options,system:personalMasterSystem(options.system)};
@@ -541,25 +545,59 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
     // The existing queue and same Core admission own all model calls. A
     // candidate never joins the Scout pair or receives a fresh turn deadline.
     return queuedExecution("command:"+model,{...options,queueTimeoutMs:remaining,excludeQueueFromDeadline:false,scoutBatchId:null},{
-      dispatchModel:model,executeCandidate:(_role,opts,meta)=>executeCommandModel({model,spec,options:personalDevelopment?{...opts,promptCache:typeof opts.promptCache==="boolean"?opts.promptCache:promptCache}:opts,fetchImpl,apiKey,transport,timeoutMs,externalQualification:commandExternalQualification,queueWaitMs:meta.queueWaitMs})
+      dispatchModel:model,executeCandidate:(_role,opts,meta)=>executeCommandModel({model,spec,options:personalDevelopment?{...opts,promptCache:typeof opts.promptCache==="boolean"?opts.promptCache:promptCache}:opts,fetchImpl,apiKey,transport,timeoutMs:useNativeDasd?dasdAdvisoryTimeoutMs:timeoutMs,externalQualification:commandExternalQualification,queueWaitMs:meta.queueWaitMs})
     });
   }
   function chatModelSpec(model){
-    if(personalDevelopment)return isPersonalModel(model)?candidateGates[model]:null;
+    if(personalDevelopment)return isPersonalModel(model)&&model!=="dasd4b"?candidateGates[model]:null;
     if(model==="qwen35")return candidateGates.qwen35;
     if(model==="coder"&&twoModel&&qualifiedRuntimeContext!==null)return {origin:qualifiedGateUrls.coder,model_id:ROLES.code_scout.backend_model,runtime_context_tokens:qualifiedRuntimeContext,max_output_tokens:Math.min(getModelOutputHardCeilingForRole("code_scout"),qualifiedRuntimeContext-OUTPUT_HEADROOM_TOKENS)};
     return null;
   }
   function chatModelStatus(){return {configured_models:(personalDevelopment?Object.keys(PERSONAL_MODEL_IDS):["qwen35","coder"]).filter(model=>Boolean(chatModelSpec(model)))};}
   async function callChatModel(options={}){
+    if(options.aiCoreInference!==undefined||options.aiCoreCove!==undefined||options.aiCoreReflection!==undefined||options.aiCoreContinuation!==undefined)throw new AiCoreError("AI_CORE_INFERENCE_SUPPORT_CALLER_OVERRIDE","Inference support is owner configuration bound");
     const model=options.model??(personalDevelopment?PERSONAL_PLANNER:"qwen35"),spec=chatModelSpec(model);
+    if(personalDevelopment&&model==="dasd4b")throw new AiCoreError("CHAT_DASD_ADVISORY_ONLY","Use the existing advisory Work route");
+    if(Object.hasOwn(supportConfig,model)){options={...options,promptCache,aiCoreInference:supportFor(supportConfig,model,"chat",{thinkingOverride:options.thinkingOverride})};}
     validateChat(spec,options);
     return queuedExecution("chat:"+model,{...options,queueTimeoutMs:options.deadlineAt-Date.now(),excludeQueueFromDeadline:false,scoutBatchId:null},{dispatchModel:model,executeCandidate:(_role,opts,meta)=>executeChat({spec,model,options:opts,fetchImpl,apiKey,transport,timeoutMs,queueWaitMs:meta.queueWaitMs})});
+  }
+  // Internal caller only: the existing authenticated Work owner must provide
+  // its dispatchBudget callback. No public chat option, automatic extra call,
+  // new role, new state owner, or verification-as-approval.
+  async function callCoreReasoningPhase({question,draft,maxTokens,reasoningBudgetTokens,deadlineAt,signal,dispatchBudget,budgetMode="explicit",phase,critique}={}){
+    const model="mimo9b",spec=chatModelSpec(model);
+    if(!Object.hasOwn(supportConfig,model)||typeof dispatchBudget!=="function")throw new AiCoreError("AI_CORE_INFERENCE_COVE_NOT_ADMITTED","Existing qualified Core and Run budget owner required");
+    if(!["explicit","auto"].includes(budgetMode)||(phase==="independent_cove"&&budgetMode!=="explicit")||(budgetMode==="auto"&&reasoningBudgetTokens!==undefined)||
+      (reasoningBudgetTokens!==undefined&&(!Number.isSafeInteger(reasoningBudgetTokens)||reasoningBudgetTokens<0)))throw new AiCoreError("AI_CORE_INFERENCE_COVE_INPUT_INVALID","Invalid explicit inference request");
+    const aiCoreInference=Object.freeze({schema:require("./core-inference-support.js").SCHEMA,purpose:phase,budget_mode:budgetMode,answer_reserve_tokens:supportConfig[model].answer_reserve_tokens});
+    const envelope=phase==="independent_cove"?{aiCoreCove:coveEnvelope(question,draft)}:{aiCoreReflection:reflectionEnvelope(question,draft,phase,critique)};
+    const options={messages:[{role:"user",content:question}],maxTokens,deadlineAt,signal,thinkingOverride:true,reasoningBudgetTokens,aiCoreInference,...envelope,promptCache:false,dispatchBudget};
+    validateChat(spec,options);require("./core-inference-support.js").validateSupportRequest(aiCoreInference,model,maxTokens);
+    return queuedExecution("chat:"+model,{...options,queueTimeoutMs:deadlineAt-Date.now(),excludeQueueFromDeadline:false,scoutBatchId:null},{dispatchModel:model,executeCandidate:(_role,opts,meta)=>executeChat({spec,model,options:opts,fetchImpl,apiKey,transport,timeoutMs,queueWaitMs:meta.queueWaitMs})});
+  }
+  async function callCoreIndependentCove(options={}){return callCoreReasoningPhase({...options,phase:"independent_cove"});}
+  async function callCoreReflection(options={}){if(!["self_check","revision"].includes(options.phase))throw new AiCoreError("AI_CORE_INFERENCE_REFLECTION_INPUT_INVALID","Explicit reflection phase required");return callCoreReasoningPhase(options);}
+  // Explicit continuation is available only to the existing internal Run
+  // owner. This port does not choose compaction, replay or a new budget.
+  async function callCoreContinuation({messages,continuationUser,replacements=[],maxTokens,reasoningBudgetTokens,thinkingOverride,deadlineAt,signal,dispatchBudget}={}){
+    const model="mimo9b",spec=chatModelSpec(model);
+    if(!Object.hasOwn(supportConfig,model)||typeof dispatchBudget!=="function")throw new AiCoreError("AI_CORE_CONTINUATION_NOT_ADMITTED","Existing qualified Core and Run budget owner required");
+    if(reasoningBudgetTokens!==undefined&&(!Number.isSafeInteger(reasoningBudgetTokens)||reasoningBudgetTokens<0))throw new AiCoreError("AI_CORE_CONTINUATION_INPUT_INVALID","Invalid explicit inference budget");
+    const bound=require("./core-continuation.js").continuationEnvelope(messages,continuationUser,replacements);
+    const aiCoreInference=Object.freeze({schema:require("./core-inference-support.js").SCHEMA,purpose:"model_local_continuation",budget_mode:"explicit",answer_reserve_tokens:supportConfig[model].answer_reserve_tokens});
+    const options={messages:bound.messages,aiCoreContinuation:bound.envelope,maxTokens,deadlineAt,signal,thinkingOverride,reasoningBudgetTokens,aiCoreInference,promptCache:false,dispatchBudget};
+    validateChat(spec,options);require("./core-inference-support.js").validateSupportRequest(aiCoreInference,model,maxTokens);
+    return queuedExecution("chat:"+model,{...options,queueTimeoutMs:deadlineAt-Date.now(),excludeQueueFromDeadline:false,scoutBatchId:null},{dispatchModel:model,executeCandidate:(_role,opts,meta)=>executeChat({spec,model,options:opts,fetchImpl,apiKey,transport,timeoutMs,queueWaitMs:meta.queueWaitMs})});
   }
   async function call(role,options={}){if(commandOnly)throw new AiCoreError("COMMAND_ONLY_ROLE_NOT_ADMITTED","Standalone command mode does not call specialist models");if(personalDevelopment)return callRoleModel(role,executionModelForRole(role,"PERSONAL_DEVELOPMENT"),options);if(twoModel)return callRoleModel(role,require("../roles.js").executionModelForRole(role,"QWEN_CODER"),options);return queuedCall(role,options);}
   // Opt-in role routing: same role compiler, shared queue and evidence contracts.
   async function callRoleModel(role,model,options={}){
+    if(options.aiCoreInference!==undefined||options.aiCoreCove!==undefined||options.aiCoreReflection!==undefined||options.aiCoreContinuation!==undefined)throw new AiCoreError("AI_CORE_INFERENCE_SUPPORT_CALLER_OVERRIDE","Inference support is owner configuration bound");
+    if(options.mimoRoleStreaming!==undefined)throw new AiCoreError("COMMAND_MIMO_ROLE_STREAM_INVALID","MiMo role streaming is configuration-bound, not a role option");
     if(!Object.hasOwn(ROLES,role))throw new AiCoreError("ROLE_INVALID","Unknown role");
+    if(personalDevelopment&&(model==="dasd4b"||(role==="local_reviewer"&&model!=="qwen38")))throw new AiCoreError("ROLE_MODEL_NOT_ADMITTED","DASD is advisory only; independent personal review requires Qwen");
     if(model==="legacy"){if(twoModel||personalDevelopment)throw new AiCoreError("LEGACY_ROLE_PROFILE_RETIRED","Use a new QWEN_CODER run; do not alter historical execution binding");return call(role,options);}
     if(dispatchMode!=="model_gates")throw new AiCoreError("ROLE_MODEL_ROUTE_NOT_ADMITTED","Role switching requires existing model Gates");
     if(personalDevelopment&&!isPersonalModel(model))throw new AiCoreError("ROLE_MODEL_NOT_ADMITTED","Only configured personal models are admitted");
@@ -572,12 +610,12 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
     return queuedCall(role,{...options,scoutBatchId:null},{
       dispatchModel:model,selectedModel:spec.model_id,
       executeCandidate:async(id,opts,meta)=>{
-        const budget=resolveEffectiveMaxTokens(id,opts.maxTokens??1024,{runtimeContextTokens:spec.runtime_context_tokens,requireRuntimeContextQualification:true,...(personalDevelopment?{physicalModelSpec:spec}:{})});
+        const budget=Object.hasOwn(supportConfig,model)?{requested_max_tokens:opts.maxTokens??1024,effective_max_tokens:opts.maxTokens??1024}:resolveEffectiveMaxTokens(id,opts.maxTokens??1024,{runtimeContextTokens:spec.runtime_context_tokens,requireRuntimeContextQualification:true,...(personalDevelopment?{physicalModelSpec:spec}:{})});
         if((opts.responseFormat!==undefined&&opts.responseFormat!=="json_object")||(opts.temperature!==undefined&&opts.temperature!==0)||opts.topP!=null||opts.topK!=null||(opts.thinkingOverride!==undefined&&typeof opts.thinkingOverride!=="boolean"))throw new AiCoreError("ROLE_MODEL_OPTIONS_NOT_QUALIFIED","Candidate Gate does not support requested role options");
         const invocation=compileInvocation(id,{task:opts.user??"",skillTask:opts.skillTask??null,extraSystem:opts.system??"",selectedSkillIds:opts.selectedSkillIds??null,availableTools:opts.availableTools??null,outputEnvelope:opts.outputEnvelope??null,scoutPageFinal:personalDevelopment&&id==="code_scout"&&opts.scoutPageFinal===true,personalDevelopment,workItemEvidenceTools:opts.workItemEvidenceTools,schemaBoundWorkItem:personalDevelopment&&opts.outputEnvelope===require("../control/invocation-compiler.js").WORK_ITEM_ENVELOPE,schemaBoundRoleOutput:personalDevelopment&&((opts.outputEnvelope==null&&["code_scout","local_reviewer"].includes(id))||(opts.outputEnvelope===require("../control/invocation-compiler.js").WORK_ITEM_ENVELOPE&&(id==="code_scout"&&opts.scoutWorkItem===true||id==="local_reviewer"&&opts.reviewEvidenceIds!==undefined)))});
-        const maxTokens=Math.min(budget.effective_max_tokens,spec.max_output_tokens);
+        const maxTokens=Object.hasOwn(supportConfig,model)?budget.requested_max_tokens:Math.min(budget.effective_max_tokens,spec.max_output_tokens);
         const effectivePromptCache=typeof opts.promptCache==="boolean"?opts.promptCache:promptCache;
-        const effectiveThinkingOverride=model==="mimo9b"&&opts.thinkingOverride===undefined?true:opts.thinkingOverride;
+        const effectiveThinkingOverride=Object.hasOwn(supportConfig,model)?(opts.thinkingOverride===undefined&&opts.reasoningBudgetTokens!==undefined?true:opts.thinkingOverride):model==="mimo9b"&&opts.thinkingOverride===undefined?true:opts.thinkingOverride;
         const now=Date.now(),roleTimeoutMs=resolveEffectiveTimeoutMs(id,timeoutMs,{...opts,now});
         const deadlineAt=now+roleTimeoutMs;
         // Use only the already allocated role wall/queue budget. Cross-process
@@ -586,14 +624,14 @@ function createAiCoreAdapter({baseUrl=process.env.DEBUG_AI_CORE_URL,apiKey=proce
           (Number.isFinite(opts.queueTimeoutMs)?opts.queueTimeoutMs-meta.queueWaitMs:0):
           (Number.isFinite(opts.deadlineAt)?opts.deadlineAt-deadlineAt:0))):0;
         meta.observe?.({phase:"UPSTREAM_WAIT",dispatch_attempt:1});
-        const out=await executeCommandModel({model,spec,options:{system:invocation.system,user:runtimeControlWireUser(opts.user??"",opts.toolBudgetFinalRound),maxTokens,deadlineAt,signal:opts.signal,dispatchBudget:opts.dispatchBudget,dataClass:"LOCAL_ONLY",...(opts.reasoningBudgetTokens===undefined?{}:{reasoningBudgetTokens:opts.reasoningBudgetTokens}),...(personalDevelopment?{promptCache:effectivePromptCache}:{}),thinkingOverride:effectiveThinkingOverride,expectedWeightBinding:opts.expectedWeightBinding,...(personalDevelopment&&id==="researcher"&&opts.outputEnvelope===require("../control/invocation-compiler.js").SCOUT_ACQUIRE_ENVELOPE?{researchAcquisition:true}:{}),...(personalDevelopment&&id==="researcher"&&opts.researchSourceTarget!==undefined?{researchSourceTarget:opts.researchSourceTarget,...(opts.researchQuoteLineIndices===undefined?{}:{researchQuoteLineIndices:opts.researchQuoteLineIndices})}:{}),
+        const out=await executeCommandModel({model,spec,options:{system:invocation.system,user:runtimeControlWireUser(opts.user??"",opts.toolBudgetFinalRound),maxTokens,deadlineAt,signal:opts.signal,dispatchBudget:opts.dispatchBudget,dataClass:"LOCAL_ONLY",...(Object.hasOwn(supportConfig,model)?{aiCoreInference:supportFor(supportConfig,model,id,{thinkingOverride:effectiveThinkingOverride,reasoningBudgetTokens:opts.reasoningBudgetTokens})}:{}),...(mimoRoleStreaming&&model==="mimo9b"?{mimoRoleStreaming:true}:{}),...(opts.reasoningBudgetTokens===undefined?{}:{reasoningBudgetTokens:opts.reasoningBudgetTokens}),...(personalDevelopment?{promptCache:effectivePromptCache}:{}),thinkingOverride:effectiveThinkingOverride,expectedWeightBinding:opts.expectedWeightBinding,...(personalDevelopment&&id==="researcher"&&opts.outputEnvelope===require("../control/invocation-compiler.js").SCOUT_ACQUIRE_ENVELOPE?{researchAcquisition:true}:{}),...(personalDevelopment&&id==="researcher"&&opts.researchSourceTarget!==undefined?{researchSourceTarget:opts.researchSourceTarget,...(opts.researchQuoteLineIndices===undefined?{}:{researchQuoteLineIndices:opts.researchQuoteLineIndices})}:{}),
 ...(personalDevelopment&&id==="researcher"&&Array.isArray(opts.researchRequirementItemIds)&&opts.researchRequirementItemIds.length?{researchRequirementItemIds:opts.researchRequirementItemIds}:{}),...(personalDevelopment&&id==="code_scout"&&opts.scoutWorkItem===true?{scoutWorkItem:true,...(opts.scoutPageFinal===true?{scoutPageFinal:true,...(opts.scoutRepairScope===undefined?{}:{scoutRepairScope:opts.scoutRepairScope})}:{})}:{}),...(personalDevelopment&&id==="local_reviewer"&&opts.reviewPositiveAllowed===false?{reviewPositiveAllowed:false}:{}),...(personalDevelopment&&id==="local_reviewer"&&opts.reviewNegativeAllowed===false?{reviewNegativeAllowed:false}:{}),...(personalDevelopment&&id==="local_reviewer"&&opts.reviewEvidenceIds!==undefined?{reviewEvidenceIds:opts.reviewEvidenceIds}:{}),...(personalDevelopment&&id==="local_reviewer"&&opts.reviewSourceScope===true?{reviewSourceScope:true}:{}),...(personalDevelopment&&id==="local_reviewer"&&opts.reviewSynthesis===true?{reviewSynthesis:true}:{}),...(personalDevelopment&&id==="local_reviewer"&&opts.reviewCitationTarget!==undefined?{reviewCitationTarget:opts.reviewCitationTarget}:{}),...(personalDevelopment&&opts.outputEnvelope===require("../control/invocation-compiler.js").WORK_ITEM_ENVELOPE?{workItemRole:id,...(opts.workItemEvidenceTools===undefined?{}:{workItemEvidenceTools:opts.workItemEvidenceTools}),...(opts.workItemStepKind==="synthesis"?{workItemStepKind:"synthesis"}:{})}:{}),...((model==="qwen35"||personalDevelopment)&&opts.outputEnvelope!=null?{outputEnvelope:opts.outputEnvelope}:personalDevelopment&&id==="code_scout"?{outputEnvelope:opts.toolBudgetFinalRound===true?PERSONAL_FINAL_CODE_SCOUT:PERSONAL_CODE_SCOUT}:personalDevelopment&&id==="local_reviewer"?{outputEnvelope:opts.toolBudgetFinalRound===true?PERSONAL_FINAL_REVIEWER:PERSONAL_REVIEWER}:personalDevelopment&&id==="patch_engineer"?{outputEnvelope:opts.toolBudgetFinalRound===true?PERSONAL_FINAL_PATCH_ENGINEER:PERSONAL_PATCH_ENGINEER}:{})},fetchImpl,apiKey,transport,timeoutMs:roleTimeoutMs,externalQualification:false,queueWaitMs:meta.queueWaitMs,gateAdmissionBudgetMs});
         const actualMaxTokens=out.local_context_budget?.effective_max_tokens??maxTokens;
-        return {...out,role:id,alias:ROLES[id].alias,model:spec.model_id,thinking:effectiveThinkingOverride===true,provider:"ai-core-command-gate",attempts:1,control_plane:{selected_skill_ids:[...invocation.selected_skill_ids],skill_selection_mode:invocation.skill_selection_mode,...(invocation.admitted_tool_ids===undefined?{}:{admitted_tool_ids:[...invocation.admitted_tool_ids]}),role_contract_version:invocation.role_contract_version,output_schema:invocation.output_schema,guardrail_profile:invocation.guardrail_profile,invocation_phase:invocation.invocation_phase,max_tokens:actualMaxTokens,...(out.local_context_budget?{local_context_budget:out.local_context_budget}:{}),requested_max_tokens:budget.requested_max_tokens,context_limited:actualMaxTokens<budget.requested_max_tokens,...(personalDevelopment?{master_policy_version:PERSONAL_MASTER_PROMPT_VERSION,master_policy_hash:PERSONAL_MASTER_PROMPT_HASH,prompt_cache_requested:effectivePromptCache,prefix_hash:out.telemetry?.prefix_hash??null}:{}),tool_budget_final_round:opts.toolBudgetFinalRound===true}};
+        return {...out,role:id,alias:ROLES[id].alias,model:spec.model_id,thinking:out.telemetry?.ai_core_inference_support?out.telemetry.ai_core_inference_support.thinking_requested===true:effectiveThinkingOverride===true,provider:"ai-core-command-gate",attempts:1,control_plane:{selected_skill_ids:[...invocation.selected_skill_ids],skill_selection_mode:invocation.skill_selection_mode,...(invocation.admitted_tool_ids===undefined?{}:{admitted_tool_ids:[...invocation.admitted_tool_ids]}),role_contract_version:invocation.role_contract_version,output_schema:invocation.output_schema,guardrail_profile:invocation.guardrail_profile,invocation_phase:invocation.invocation_phase,max_tokens:actualMaxTokens,...(out.local_context_budget?{local_context_budget:out.local_context_budget}:{}),requested_max_tokens:budget.requested_max_tokens,context_limited:actualMaxTokens<budget.requested_max_tokens,...(personalDevelopment?{master_policy_version:PERSONAL_MASTER_PROMPT_VERSION,master_policy_hash:PERSONAL_MASTER_PROMPT_HASH,prompt_cache_requested:effectivePromptCache,prefix_hash:out.telemetry?.prefix_hash??null}:{}),tool_budget_final_round:opts.toolBudgetFinalRound===true}};
       }
     });
   }
   async function callPrepared(role,{system,user="",...options}={}){if(twoModel||personalDevelopment)throw new AiCoreError("LEGACY_MEASUREMENT_PROFILE_RETIRED","Use the local Qwen measurement path");if(commandOnly)throw new AiCoreError("COMMAND_ONLY_ROLE_NOT_ADMITTED","Standalone command mode does not call specialist models");if(typeof system!=="string"||!system.trim())throw new AiCoreError("AI_CORE_PREPARED_SYSTEM_REQUIRED","Prepared benchmark system prompt is required",{role});return queuedCall(role,{...options,user},{preparedSystem:system});}
-  return{endpoint,dispatch_mode:dispatchMode,active_role_profile:personalDevelopment?"PERSONAL_DEVELOPMENT":twoModel?"QWEN_CODER":null,planning_model:personalDevelopment?PERSONAL_PLANNER:"qwen35",local_thinking_max_tokens:candidateGates[personalDevelopment?PERSONAL_PLANNER:"qwen35"]?.max_output_tokens??null,scout_pair_dispatch:scoutPairDispatch,runtime_route_binding:runtimeRouteBinding,local_role_route_binding:localRoleRouteBinding,endpointForRole,runtime_context_tokens:qualifiedRuntimeContext,runtime_context_qualified:qualifiedRuntimeContext!==null,prompt_cache_requested:promptCache,preflightRoleGate,preflightConfiguredGates,call,callRoleModel,callPrepared,commandModelStatus,callCommandModel,callChatModel,chatModelStatus,readWeightStatus,readTeacherReceipt,readTeacherCoverage};
+  return{endpoint,dispatch_mode:dispatchMode,active_role_profile:personalDevelopment?"PERSONAL_DEVELOPMENT":twoModel?"QWEN_CODER":null,planning_model:personalDevelopment?PERSONAL_PLANNER:"qwen35",local_thinking_max_tokens:candidateGates[personalDevelopment?PERSONAL_PLANNER:"qwen35"]?.max_output_tokens??null,...(dasdNativeAdvisory?{dasd_advisory_max_tokens:candidateGates.dasd4b.max_output_tokens,dasd_advisory_timeout_ms:dasdAdvisoryTimeoutMs}:{}),scout_pair_dispatch:scoutPairDispatch,runtime_route_binding:runtimeRouteBinding,local_role_route_binding:localRoleRouteBinding,endpointForRole,runtime_context_tokens:qualifiedRuntimeContext,runtime_context_qualified:qualifiedRuntimeContext!==null,prompt_cache_requested:promptCache,preflightRoleGate,preflightConfiguredGates,call,callRoleModel,callPrepared,commandModelStatus,callCommandModel,callChatModel,callCoreIndependentCove,callCoreReflection,callCoreContinuation,chatModelStatus,readWeightStatus,readTeacherReceipt,readTeacherCoverage};
 }
 module.exports={ROLE_ALIASES,TIMEOUT_CLASS,AiCoreError,classifyTimeoutError,isTimeoutError,resolveRoleTimeoutMs,resolveEffectiveTimeoutMs,normalizeRuntimeContextTokens,resolveEffectiveMaxTokens,finiteUsage,usageTelemetry,providerTimingTelemetry,prefixHash,truncationError,runtimeControlWireUser,sampleNodeProcessResources,nodeProcessResourceObservation,expectedGateForRole,normalizeGateUrls,resolveSkillBenchmarkEndpoint,createAiCoreAdapter};

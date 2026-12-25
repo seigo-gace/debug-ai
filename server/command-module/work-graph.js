@@ -180,7 +180,7 @@ function validateDevelopmentGraphRevision({previous,next,request,boundIds=[],fie
   const same=(a,b)=>require("../../orchestrator/durable-contracts.js").contentHash(a)===require("../../orchestrator/durable-contracts.js").contentHash(b);
   const development=supportsDevelopmentGraph(previous),planning=!development&&supportsPlanningGraph(previous),readOnly=!development&&!planning&&supportsReadOnlyGraph(previous);
   if(development?(!supportsDevelopmentGraph(next)||!developmentAcceptanceCoverage(next.model_selection.work_graph).complete||!supportsDevelopmentPlanning(next)):planning?!supportsPlanningGraph(next):(!readOnly||!supportsReadOnlyGraph(next)||supportsPlanningGraph(next)))return false;
-  if(readOnly){try{validateWorkGraph(next.model_selection.work_graph,next.model_selection.roles,"PLAN");}catch{return false;}}
+  if(readOnly){try{validateWorkGraph(previous.model_selection.work_graph,previous.model_selection.roles,"PLAN");validateWorkGraph(next.model_selection.work_graph,next.model_selection.roles,"PLAN");}catch{return false;}}
   const before=previous.model_selection,after=next.model_selection,old=before.work_graph,graph=after.work_graph;
   if(planning&&old.filter(t=>t.kind!=="research").some(t=>!graph.some(n=>same({...t,depends_on:[]},{...n,depends_on:[]}))))return false;
   const byId=new Map(graph.map(t=>[t.task_id,t])),oldById=new Map(old.map(t=>[t.task_id,t])),retirable=new Set(retirableIds),reserved=new Set(reservedIds);
@@ -212,11 +212,40 @@ function validateDevelopmentGraphRevision({previous,next,request,boundIds=[],fie
   }
   if(graph.some(t=>reserved.has(t.task_id)||retirable.has(t.task_id)))return false;
   if(!retirableIds.length||retirableIds.some(id=>oldById.get(id)?.kind!=="research"))return false;
-  // Preserve each original non-research deliverable and its exact acceptance
-  // coverage. Research may change method but not abandon its requirement.
-  if(old.some(t=>t.kind!=="research"&&t.acceptance_ids.some(id=>!graph.some(n=>n.kind===t.kind&&n.acceptance_ids.includes(id)))))return false;
+  // Only explicitly retired research is replaceable. Untouched assignments
+  // keep their original meaning, even when they have not started yet.
   const workMeaning=t=>({kind:t.kind,role:t.role,paths:t.paths,deliverable:t.deliverable,verification:t.verification,acceptance_ids:t.acceptance_ids});
-  if(retirableIds.some(id=>{const t=oldById.get(id);return !graph.some(n=>n.kind==="research"&&!oldById.has(n.task_id)&&n.acceptance_ids.some(a=>t.acceptance_ids.includes(a))&&!same(workMeaning(n),workMeaning(t)));}))return false;
+  const retained=old.filter(t=>!retirable.has(t.task_id));
+  if(retained.some(t=>!byId.has(t.task_id)||!same(workMeaning(t),workMeaning(byId.get(t.task_id)))))return false;
+  if(graph.some(t=>!oldById.has(t.task_id)&&t.kind!=="research"))return false;
+  const ancestors=(task,index)=>{
+    const seen=new Set(),visit=id=>{if(seen.has(id))return;seen.add(id);for(const p of index.get(id).depends_on)visit(p);};
+    for(const id of task.depends_on)visit(id);return seen;
+  };
+  const beforeDeps=new Map(old.map(t=>[t.task_id,ancestors(t,oldById)]));
+  const afterDeps=new Map(graph.map(t=>[t.task_id,ancestors(t,byId)]));
+  // Preserve prerequisite reachability, not incidental edge order. A failed
+  // research task can be split into several distinct read-only replacements.
+  const acquisitionMeaning=t=>({kind:t.kind,role:t.role,paths:t.paths,deliverable:t.deliverable,verification:t.verification});
+  const replacements=new Map(retirableIds.map(id=>{
+    const t=oldById.get(id);
+    const prior=[...beforeDeps.get(id)].filter(p=>!retirable.has(p));
+    return [id,graph.filter(n=>n.kind==="research"&&!oldById.has(n.task_id)&&
+      n.acceptance_ids.some(a=>t.acceptance_ids.includes(a))&&!same(acquisitionMeaning(n),acquisitionMeaning(t))&&
+      prior.every(p=>afterDeps.get(n.task_id).has(p)))];
+  }));
+  const covers=(id,allowed)=>{
+    const candidates=replacements.get(id).filter(n=>!allowed||allowed.has(n.task_id));
+    return oldById.get(id).acceptance_ids.every(a=>candidates.some(n=>n.acceptance_ids.includes(a)));
+  };
+  if(retirableIds.some(id=>!covers(id)))return false;
+  // An acceptance ID elsewhere in the graph is not replacement evidence.
+  // Every downstream consumer still requires every original condition along
+  // its dependency chain, and each replacement retains accepted prerequisites.
+  for(const t of retained){
+    const nextDeps=afterDeps.get(t.task_id);
+    if([...beforeDeps.get(t.task_id)].some(id=>retirable.has(id)?!covers(id,nextDeps):!nextDeps.has(id)))return false;
+  }
   return true;
 }
 // Consultation is an advisory subgraph of the already admitted task. It

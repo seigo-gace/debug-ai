@@ -286,6 +286,19 @@ function notConfigured(
   ];
 }
 
+// Same existing guarded Python action, also for a mixed Node/Python repo.
+// Do not report a Node-only green result as a mixed-language verification.
+function pythonCheck(repo,discovered,name){
+  if(!discovered.check)return {...notConfigured(discovered.status)[0],name,check_type:CheckType.UNIT};
+  const python=require("./python-verification.js"),action=python.resolvePythonTest(repo,{});
+  const r=directExec(action.command,action.args,repo,600000),receipt=python.pythonTestReceipt(r.stdout);
+  const status=r.timedOut?CheckStatus.BLOCKED:r.code===0&&receipt.status==="COMPLETED"?CheckStatus.PASS:CheckStatus.FAIL;
+  return {name,check_type:CheckType.UNIT,status,
+    reason:r.timedOut?"COMMAND_TIMEOUT":r.error_code?`SPAWN_${r.error_code}`:receipt.reason,
+    command:action.label,code:r.code,exit_code:r.code,process_exit_code:r.code,python_test_receipt:receipt,configured:true,executed:true,
+    duration_ms:r.duration_ms,stdout:r.stdout.slice(-12000),stderr:(r.stderr||r.error||"").slice(-12000)};
+}
+
 function runChecks(repo) {
   const packagePath =
     path.join(
@@ -298,9 +311,11 @@ function runChecks(repo) {
       packagePath
     )
   ) {
-    return notConfigured(
-      "NO_PACKAGE_JSON"
-    );
+    // Existing post-approval verification, with the same bounded action
+    // convention used by the candidate sandbox. No shell or user command.
+    const discovered=require("./python-verification.js").discoverPythonChecks(repo);
+    if(!discovered.check)return notConfigured(discovered.status);
+    return [pythonCheck(repo,discovered,"test")];
   }
 
   const pkg =
@@ -342,12 +357,10 @@ function runChecks(repo) {
         ].trim().length > 0
     );
 
-  if (
-    configured.length === 0
-  ) {
-    return notConfigured(
-      "NO_CHECKS_FOUND"
-    );
+  const python=require("./python-verification.js").discoverPythonChecks(repo);
+  if (configured.length === 0) {
+    const pending=notConfigured("NO_CHECKS_FOUND");
+    return python.detected?[...pending,pythonCheck(repo,python,"python:test")]:pending;
   }
 
   const results = [];
@@ -429,6 +442,9 @@ function runChecks(repo) {
     }
   }
 
+  // Prior failure keeps the existing first-failure boundary. On Node success,
+  // a detected mixed Python oracle must execute or remain NOT_CONFIGURED.
+  if(python.detected&&results.every(result=>result.status===CheckStatus.PASS))results.push(pythonCheck(repo,python,"python:test"));
   return results;
 }
 

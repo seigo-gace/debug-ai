@@ -36,7 +36,7 @@ test("server command status falls back to queue-root readback mirror",()=>{
     const q=f.service.request({command_id:"project.pwd"}),root=path.join(f.repo,".debugai-input","server-command");
     fs.unlinkSync(path.join(root,"requests",q.id+".json"));
     fs.writeFileSync(path.join(root,`readback_${q.id}.json`),JSON.stringify({schema:"debugai.server-command-status/v1",id:q.id,state:"PASS",result:{command_id:"project.pwd",stdout:"/home/admin1/projects/debug-ai",exit_code:0,read_only:true}}));
-    const out=f.service.status(q.id);assert.equal(out.state,"PASS");assert.equal(out.result.stdout,"/home/admin1/projects/debug-ai");
+    const out=f.service.status(q.id);assert.equal(out.state,"PASS");assert.equal(out.result.stdout,"/home/admin1/projects/debug-ai");assert.equal(out.request_binding,"RETAINED_REQUEST_UNAVAILABLE");
   }finally{f.cleanup();}
 });
 
@@ -117,4 +117,47 @@ test("existing Host bounded Docker devlog read permits only known Compose servic
       assert.throws(()=>f.service.request({command_id:"service.registered_container_logs",arguments:invalid}),/SERVER_COMMAND|REGISTERED_CONTAINER|LOG_TAIL/);
     }
   }finally{f.cleanup();}
+});
+
+test("same-id Host result must preserve command/action receipt, never overwrite request identity or become false evidence",async t=>{
+ const f=fixture();t.after(f.cleanup);const {createReadOnlyToolRuntime}=require("../control/read-only-tool-runtime.js"),{RepoPolicy}=require("../repo-policy.js");
+ const events=[],runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace}),serverCommand:f.service,onServerCommandEvent:async x=>events.push(x)});
+ const run=(command_id="project.pwd")=>runtime.execute({role:"code_scout",selectedSkillIds:["failure-scope-reduction"],tool:"server.command.read",arguments:{command_id}});
+ const real={command_id:"project.pwd",stdout:"/actual/workspace",exit_code:0,read_only:true};
+ for(const [change,outer] of [[{command_id:"project.git_head"},{}],[{read_only:false},{}],[{exit_code:"0"},{}],[{stdout:null},{}],[{request_id:"forged"},{}],[{}, {command_id:"project.git_head"}]]){
+  f.service.status=id=>({schema:"debugai.server-command-status/v1",id,state:"PASS",command_id:"project.pwd",result:{...real,...change},...outer});
+  await assert.rejects(run(),/SERVER_COMMAND_RESULT_BINDING_INVALID/);
+  assert.equal(events.at(-1).status,"FAIL");assert.match(events.at(-1).request_id,/^cmd_[0-9a-f]{24}$/);
+ }
+ f.service.status=id=>({schema:"debugai.server-command-status/v1",id,state:"PASS",command_id:"project.pwd",result:real});
+ const valid=await run();assert.equal(valid.data.command_id,"project.pwd");assert.equal(valid.data.stdout,real.stdout);assert.equal(valid.data.read_only,true);
+ // Command execution result is distinct from the test verdict. Preserve nonzero
+ // subprocess exits as evidence rather than claiming actual test success.
+ f.service.status=id=>({schema:"debugai.server-command-status/v1",id,state:"PASS",command_id:"project.python_unittest",result:{command_id:"project.python_unittest",stdout:"FAILED",exit_code:1,read_only:true}});
+ const failedTest=await f.service.execute({command_id:"project.python_unittest",repo:f.testRepo,arguments:["test_x.py"]});assert.equal(failedTest.exit_code,1);assert.equal(failedTest.stdout,"FAILED");
+});
+
+test("actual HTTP status rejects a wrong command output stored under valid retained Host request id",async t=>{
+ const f=fixture();t.after(f.cleanup);const {createServer}=require("../http.js"),{execute}=require("../../bin/debugai.js"),server=createServer({workflow:{},serverCommand:f.service});
+ await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const env={DEBUGAI_URL:"http://127.0.0.1:"+server.address().port,DEBUGAI_STATE_FILE:path.join(f.workspace,"unused.json")};
+ const q=(await execute(["server-command","request","--input-json",JSON.stringify({command_id:"project.pwd",repo:f.repo})],{env})).result;
+ const root=f.service.queueRoot();fs.mkdirSync(path.join(root,"done"));fs.mkdirSync(path.join(root,"status"));fs.renameSync(path.join(root,"requests",q.id+".json"),path.join(root,"done",q.id+".json"));
+ const file=path.join(root,"status",q.id+".json"),status={schema:"debugai.server-command-status/v1",id:q.id,state:"PASS",command_id:"project.git_head",result:{command_id:"project.git_head",stdout:"wrong",exit_code:0,read_only:true}};
+ fs.writeFileSync(file,JSON.stringify(status));const args=["server-command","status","--input-json",JSON.stringify({id:q.id})];
+ await assert.rejects(execute(args,{env}),/SERVER_COMMAND_RESULT_BINDING_INVALID/);
+ status.command_id=status.result.command_id="project.pwd";status.result.stdout=f.repo;fs.writeFileSync(file,JSON.stringify(status));
+ const recovered=await execute(args,{env});assert.equal(recovered.result.id,q.id);assert.equal(recovered.result.result.stdout,f.repo);assert.equal(recovered.result.request_binding,"RETAINED_REQUEST_COMMAND_ACTION_MATCH");assert.equal(fs.readdirSync(path.join(root,"requests")).length,0);
+});
+
+test("actual existing Host runner produces accepted retained command receipt in disposable local repo",async t=>{
+ const f=fixture();t.after(f.cleanup);const {spawnSync}=require("node:child_process");
+ fs.mkdirSync(path.join(f.repo,".git"));const q=f.service.request({command_id:"project.pwd"}),root=f.service.queueRoot(),file=path.join(root,"requests",q.id+".json");
+ // Container path mapping is simulated only at the fixture boundary; the
+ // unchanged runner requires its fixed canonical workspace root.
+ const request=JSON.parse(fs.readFileSync(file,"utf8"));request.repo="/workspace/debug-ai";fs.writeFileSync(file,JSON.stringify(request));
+ const runner=path.resolve(__dirname,"../../scripts/host-server-command-runner.sh"),r=spawnSync("bash",[runner],{encoding:"utf8",timeout:10000,env:{...process.env,DEBUG_AI_HOST_REPO:f.repo,DEBUG_AI_SERVER_COMMAND_DOCKER_BIN:"true",DEBUG_AI_SERVER_COMMAND_GH_BIN:"true",DEBUG_AI_SERVER_COMMAND_CURL_BIN:"true"}});
+ assert.ifError(r.error);assert.equal(r.status,0,r.stderr);
+ const status=f.service.status(q.id);assert.equal(status.id,q.id);assert.equal(status.command_id,"project.pwd");assert.equal(status.state,"PASS");assert.equal(status.result.stdout,f.repo);assert.equal(status.result.exit_code,0);assert.equal(status.result.read_only,true);assert.equal(status.request_binding,"RETAINED_REQUEST_COMMAND_ACTION_MATCH");
+ assert.equal(fs.existsSync(path.join(root,"done",q.id+".json")),true);assert.equal(fs.readdirSync(path.join(root,"requests")).length,0);
 });

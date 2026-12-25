@@ -237,7 +237,12 @@ test("insufficient diagnosis or a top-level summary cannot launder an ungrounded
   for(const diagnosis of [
     {diagnosis_status:"INSUFFICIENT_EVIDENCE",hypotheses:[],confirmed_root_cause:null,unsupported_claims:[]},
     {diagnosis_status:"NO_ACTIVE_HYPOTHESIS",hypotheses:[],confirmed_root_cause:null,unsupported_claims:[]},
-    {diagnosis_status:"HYPOTHESES_RETAINED",hypotheses:[{id:"HYP1",status:"HYPOTHESIS",evidence_refs:[],counter_evidence_refs:[],falsification_condition:"Reproduce the source failure"}],public_statement:"possibly different root cause",confirmed_root_cause:null,unsupported_claims:[]}
+    {diagnosis_status:"HYPOTHESES_RETAINED",hypotheses:[{id:"HYP1",status:"HYPOTHESIS",evidence_refs:[],counter_evidence_refs:[],falsification_condition:"Reproduce the source failure"}],public_statement:"possibly different root cause",confirmed_root_cause:null,unsupported_claims:[]},
+    // The first valid causal proposal cannot hide an opaque competing proposal.
+    {diagnosis_status:"HYPOTHESES_RETAINED",hypotheses:[
+      {id:"HYP1",status:"HYPOTHESIS",statement:"A missing input might prevent the expected branch.",evidence_refs:[],counter_evidence_refs:[],falsification_condition:"Observe the expected branch with the same missing input"},
+      {id:"HYP2",status:"HYPOTHESIS",evidence_refs:[],counter_evidence_refs:[],falsification_condition:"Reproduce the exact source failure"}
+    ],confirmed_root_cause:null,unsupported_claims:[]}
   ]){
     const f=makeRepo();let reviewCalled=0;
     try{

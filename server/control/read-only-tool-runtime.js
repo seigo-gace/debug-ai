@@ -1,6 +1,7 @@
 "use strict";
 
 const base=require("./read-only-tool-runtime-base.js");
+const {contentHash}=require("../../orchestrator/durable-contracts.js");
 const {scrub}=require("../runtime-evidence.js");
 const {getRoleContract}=require("./role-contracts.js");
 const {getSkill}=require("./skill-registry.js");
@@ -19,6 +20,9 @@ const EXTENDED_TOOLS=Object.freeze([...RUN_OBSERVATION_TOOLS,...HISTORY_TOOLS,..
 const EXTENDED_TOOL_SET=new Set(EXTENDED_TOOLS);
 const AVAILABLE_TOOLS=Object.freeze([...base.AVAILABLE_TOOLS,...EXTENDED_TOOLS]);
 const EXTRA_EVIDENCE=new WeakMap();
+// Existing evidence context lifetime. Hash the actual caller-supplied role
+// input once; never retain a new raw prompt or accept a model-selected task ID.
+const SOURCE_VERIFY_TASK_CONTEXT=new WeakMap();
 
 function skillAllowsTool(role,selectedSkillIds,tool){for(const id of selectedSkillIds||[]){const skill=getSkill(id);if(require("./tool-risk.js").skillToolAdmitted(getRoleContract(role),skill,tool))return skill;}return null;}
 function admit({role,selectedSkillIds,tool}){const roleContract=getRoleContract(role),skill=skillAllowsTool(role,selectedSkillIds,tool);if(!skill)throw new Error(`TOOL_NOT_IN_SELECTED_SKILLS:${role}:${tool}`);return assertToolAdmission({roleContract,tool,riskCeiling:skill.tool_risk_ceiling,humanApproved:false});}
@@ -70,6 +74,8 @@ function createEvidenceContext(args={}){
   const allowed=new Set((Array.isArray(args.baseEvidenceIds)?args.baseEvidenceIds:[]).map(String).filter(Boolean));
   const promptCandidates=base.evidenceViewCandidates(args.user),basePrompt=promptCandidates.filter(item=>!EXTENDED_TOOL_SET.has(String(item?.tool||"")));
   const context=base.createEvidenceContext({user:"{}",baseEvidenceIds:args.baseEvidenceIds,observations:filterBaseObservations(args.observations)}),map=extraMap(context);
+  if(typeof args.user==="string"&&args.user.length)
+    SOURCE_VERIFY_TASK_CONTEXT.set(context,contentHash({schema:"debugai.source-verification-task-context/v1",user:args.user}));
   if(basePrompt.length)base.addEvidenceToContext(context,basePrompt,{allowedEvidenceIds:[...allowed]});
   for(const raw of promptCandidates)addExtendedView(map,raw,allowed);
   for(const observation of Array.isArray(args.observations)?args.observations:[])for(const item of observation?.results||[]){const result=item?.result;if(result?.status==="OK"&&EXTENDED_TOOL_SET.has(result.tool)){assertToolResultIntegrity(result);const existing=map.get(result.evidence_id);if(existing&&base.stableStringify(existing)!==base.stableStringify(result))throw new Error(`EVIDENCE_CONTEXT_ID_CONFLICT:${result.evidence_id}`);map.set(result.evidence_id,result);}}
@@ -96,7 +102,7 @@ function createReadOnlyToolRuntime(options={}){
     let data;
     if(tool==="history.read")data=currentRejectedHistoryProvider().read(args,currentEvidenceIds(evidenceContext));
     else if(tool==="invariant.read")data=currentInvariantAuthorityProvider().read(args);
-    else if(tool==="source.verify")data=verifySourceBoundary({...contextEvidenceRecord(evidenceContext,args.evidence_id),args});
+    else if(tool==="source.verify")data=verifySourceBoundary({...contextEvidenceRecord(evidenceContext,args.evidence_id),args,verificationActor:role,verificationTaskContextDigest:SOURCE_VERIFY_TASK_CONTEXT.get(evidenceContext)??null});
     else if(tool==="server.command.read"){
       if(!options.serverCommand||typeof options.serverCommand.execute!=="function")throw new Error("SERVER_COMMAND_RUNTIME_UNAVAILABLE");
       if(typeof options.onServerCommandEvent!=="function")throw new Error("SERVER_COMMAND_AUDIT_SINK_REQUIRED");

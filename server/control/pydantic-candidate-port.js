@@ -1,0 +1,191 @@
+"use strict";
+// Fixed SDK launcher + filesystem-only broker. Parent RunAuthority remains sole
+// admission, effect, model budget and completion owner. The SDK cannot run
+// repository commands or address the host filesystem.
+const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),crypto=require("node:crypto"),cp=require("node:child_process"),readline=require("node:readline");
+const {copySnapshot,verifySnapshotCopy}=require("./sandbox-runtime.js");
+const {blockedReadPath,resolveSafeFile}=require("./read-only-tool-runtime.js");
+const {repositorySnapshotId}=require("./repository-snapshot.js");
+const {compileInvocation}=require("./invocation-compiler.js");
+const {getSkill}=require("./skill-registry.js");
+const {compileSkillProcedure}=require("./skill-procedures.js");
+const {contentHash}=require("../../orchestrator/durable-contracts.js");
+const {PYDANTIC_ASSET}=require("./native-mimo-candidate.js");
+const {PERSONAL_MODEL_IDS}=require("../roles.js");
+const sha=b=>crypto.createHash("sha256").update(b).digest("hex");
+const LIMIT=1024*1024, PATCH_LIMIT=512*1024, WORKER=path.join(__dirname,"pydantic-coder-worker.py");
+const RECEIPT_TYPE="native_coder_owner_envelope";
+const fail=code=>{throw Object.assign(Error(code),{code});};
+function relPath(p){
+ if(p==="/repo")return "";
+ if(typeof p!=="string"||!p.startsWith("/repo/"))fail("ACCESS_DENIED");
+ const rel=p.slice(6);
+ if(!rel||rel.includes("\\")||/[\x00-\x1f\x7f:]/.test(rel)||rel.split("/").some(x=>!x||x==="."||x==="..")||blockedReadPath(rel))fail("ACCESS_DENIED");
+ return rel;
+}
+function gitEnv(root){return {PATH:process.env.PATH||"/usr/bin:/bin",HOME:root,GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1",LC_ALL:"C"};}
+function git(root,args){return cp.execFileSync("git",["-C",root,"-c","core.hooksPath=/dev/null","-c","core.autocrlf=false",...args],{env:gitEnv(root),timeout:10000,maxBuffer:PATCH_LIMIT+1024,stdio:["ignore","pipe","pipe"]});}
+function checkedUtf8(b){if(!Buffer.isBuffer(b)||b.length>LIMIT||b.includes(0))fail("ACCESS_DENIED");try{new TextDecoder("utf-8",{fatal:true}).decode(b);}catch{fail("ACCESS_DENIED");}return b;}
+function createBroker({source,root,binding,task}){
+ const snapshot=path.join(root,"source"),candidate=path.join(root,"candidate");
+ const copied=copySnapshot(source,snapshot);verifySnapshotCopy(snapshot,copied.manifest);
+ const entries=new Map(copied.manifest.entries.filter(e=>!blockedReadPath(e.path)&&!e.path.startsWith(".lord-skills")).map(e=>[e.path,e]));
+ const selected=new Set(binding.selected_paths);
+ for(const rel of selected){if(relPath("/repo/"+rel)!==rel||rel.startsWith(".lord-skills")||copied.manifest.exclusions.some(e=>e.path===rel||rel.startsWith(e.path+"/"))||entries.has(rel)&&entries.get(rel).type!=="file")fail("PYDANTIC_CANDIDATE_PATH_NOT_ADMITTED");}
+ // Materialize only admitted original edit paths in a fresh Git scratch repo;
+ // the complete verified source snapshot is never writable by SDK calls.
+ fs.mkdirSync(candidate,{mode:0o700});git(candidate,["init","-q"]);
+ for(const rel of selected){
+   const entry=entries.get(rel);if(!entry)continue;
+   const before=checkedUtf8(fs.readFileSync(resolveSafeFile(snapshot,rel).full)),file=path.join(candidate,rel);
+   fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,before,{mode:0o600|entry.executable_mode});
+ }
+ git(candidate,["add","-f","--","."]);git(candidate,["-c","user.name=Lord","-c","user.email=lord@localhost","commit","--allow-empty","-qm","admitted source"]);
+ const skills=compileInvocation("patch_engineer",{task}).selected_skill_ids;
+ const extras=new Map();
+ for(const id of skills){const skill=getSkill(id);if(!skill.allowed_roles.includes("patch_engineer"))fail("PYDANTIC_SKILL_NOT_ADMITTED");extras.set(".lord-skills/"+id+"/SKILL.md",Buffer.from("---\nname: "+id+"\ndescription: "+JSON.stringify(skill.purpose)+"\n---\n"+compileSkillProcedure(id)+"\n"));}
+ const overlay=new Map(),dirs=new Set(["",...copied.manifest.entries.filter(e=>e.type==="directory"&&entries.has(e.path)).map(e=>e.path)]);
+ function addParents(rel){let p=path.posix.dirname(rel);while(p!=="."){dirs.add(p);p=path.posix.dirname(p);}}
+ for(const rel of extras.keys())addParents(rel);
+ const meta=rel=>{
+   if(dirs.has(rel))return {name:path.posix.basename(rel)||"repo",path:rel?"/repo/"+rel:"/repo",is_dir:true,size:null};
+   const data=overlay.get(rel)??extras.get(rel),entry=entries.get(rel);
+   if(data)return {name:path.posix.basename(rel),path:"/repo/"+rel,is_dir:false,size:data.length};
+   if(entry?.type==="file")return {name:path.posix.basename(rel),path:"/repo/"+rel,is_dir:false,size:entry.bytes};
+   return null;
+ };
+ function list(rel){const m=meta(rel);if(!m)fail("NOT_FOUND");if(!m.is_dir)fail("ACCESS_DENIED");const parent=rel?rel+"/":"";
+   const keys=new Set([...entries.keys(),...dirs,...extras.keys(),...overlay.keys()]);
+   return [...keys].filter(k=>k.startsWith(parent)&&k!==rel&&!k.slice(parent.length).includes("/")&&meta(k)).sort().map(meta);
+ }
+ function read(rel){const data=overlay.get(rel)??extras.get(rel);if(data)return checkedUtf8(data);
+   if(entries.get(rel)?.type!=="file")fail("NOT_FOUND");
+   const original=checkedUtf8(fs.readFileSync(resolveSafeFile(snapshot,rel).full));if(sha(original)!==entries.get(rel).sha256)fail("PYDANTIC_SNAPSHOT_CHANGED");return original;
+ }
+ function operate(msg){
+   const rel=relPath(msg.path);switch(msg.op){
+    case "realpath":return rel?"/repo/"+rel:"/repo";
+    case "exists":return !!meta(rel);
+    case "stat":{const m=meta(rel);if(!m)fail("NOT_FOUND");return m;}
+    case "list":return list(rel);
+    case "read":return read(rel).toString("base64");
+    case "mkdir":if(![...selected].some(p=>p.startsWith(rel+"/")))fail("ACCESS_DENIED");dirs.add(rel);addParents(rel);return null;
+    case "write":{
+      if(!selected.has(rel)||typeof msg.data!=="string"||msg.data.length>LIMIT*2||dirs.has(rel))fail("ACCESS_DENIED");
+      const bytes=checkedUtf8(Buffer.from(msg.data,"base64"));if(bytes.toString("base64")!==msg.data)fail("ACCESS_DENIED");
+      const file=path.join(candidate,rel);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,bytes,{mode:0o600|(entries.get(rel)?.executable_mode??0)});overlay.set(rel,bytes);addParents(rel);return null;
+    }
+    // Candidate deletion not supplied by this Coder configuration; never a
+    // substitute shell or unscoped filesystem command.
+    default:fail("ACCESS_DENIED");
+   }
+ }
+ function patch(){verifySnapshotCopy(snapshot,copied.manifest);git(candidate,["add","-f","--","."]);const b=git(candidate,["diff","--cached","--no-ext-diff","--no-textconv","--binary","HEAD"]);if(!b.length||b.length>PATCH_LIMIT)fail("PYDANTIC_CANDIDATE_DIFF_INVALID");return b;}
+ return {operate,patch,skills,snapshot_digest:copied.manifest.digest};
+}
+// Exact opaque candidate and receipt bytes, no transcript or reasoning capture.
+function makeOwnerEnvelopePayload(envelope,binding){
+ if(!envelope||envelope.binding_digest!==binding.binding_digest||!Buffer.isBuffer(envelope.receipt_bytes)||!Buffer.isBuffer(envelope.patch_bytes)||!envelope.receipt_bytes.length||envelope.receipt_bytes.length>LIMIT||!envelope.patch_bytes.length||envelope.patch_bytes.length>PATCH_LIMIT||sha(envelope.receipt_bytes)!==envelope.receipt_sha256||sha(envelope.patch_bytes)!==envelope.patch_sha256)fail("PYDANTIC_OWNER_RECEIPT_MISMATCH");
+ return {schema:"debugai.native-coder-owner-envelope/v1",binding_digest:binding.binding_digest,receipt_sha256:envelope.receipt_sha256,patch_sha256:envelope.patch_sha256,receipt_b64:envelope.receipt_bytes.toString("base64"),patch_b64:envelope.patch_bytes.toString("base64")};
+}
+function readOwnerEnvelopePayload(payload,binding){
+ if(!payload||payload.schema!=="debugai.native-coder-owner-envelope/v1"||typeof payload.receipt_b64!=="string"||typeof payload.patch_b64!=="string"||payload.receipt_b64.length>LIMIT*2||payload.patch_b64.length>PATCH_LIMIT*2)fail("PYDANTIC_OWNER_RECEIPT_MISMATCH");
+ const envelope={binding_digest:payload.binding_digest,receipt_sha256:payload.receipt_sha256,patch_sha256:payload.patch_sha256,receipt_bytes:Buffer.from(payload.receipt_b64,"base64"),patch_bytes:Buffer.from(payload.patch_b64,"base64")};
+ if(contentHash(makeOwnerEnvelopePayload(envelope,binding))!==contentHash(payload))fail("PYDANTIC_OWNER_RECEIPT_MISMATCH");
+ return envelope;
+}
+function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,python="/opt/lord-pydantic/bin/python",timeoutMs=900000,requestLimit=64,inferenceSupport=null,workerEnv={}}={}){
+ if(!repoPolicy||!runtimeEvidence||typeof apiKey!=="string"||!apiKey||!gate||gate.model_id!==PERSONAL_MODEL_IDS.mimo9b||!Number.isSafeInteger(gate.max_output_tokens)||gate.max_output_tokens<1||!path.isAbsolute(python)||!Number.isSafeInteger(timeoutMs)||timeoutMs<1000||timeoutMs>3600000||!Number.isSafeInteger(requestLimit)||requestLimit<1||requestLimit>128)fail("PYDANTIC_OWNER_CONFIGURATION_INVALID");
+ const url=new URL(gate.origin);if(url.protocol!=="http:"||url.hostname!=="127.0.0.1"||url.username||url.password||url.pathname!=="/"||url.search||url.hash||!url.port)fail("PYDANTIC_GATE_ORIGIN_INVALID");
+ if(Object.keys(workerEnv).some(k=>k!=="PYTHONPATH")||Object.values(workerEnv).some(v=>typeof v!=="string"))fail("PYDANTIC_WORKER_ENV_INVALID");
+ let pythonDigest;try{const real=fs.realpathSync(python);if(!fs.statSync(real).isFile())throw Error();pythonDigest=sha(fs.readFileSync(real));}catch{fail("PYDANTIC_WORKER_UNAVAILABLE");}
+ const support=inferenceSupport?require("../adapters/core-inference-support.js").validateSupportRequest(inferenceSupport,"mimo9b",gate.max_output_tokens):null;
+ const route_binding=contentHash({asset:PYDANTIC_ASSET,worker_sha256:sha(fs.readFileSync(WORKER)),python_executable_sha256:pythonDigest,dependency_lock_sha256:sha(fs.readFileSync(path.join(__dirname,"requirements-pydantic-coder.txt"))),worker_env_digest:contentHash(workerEnv),origin:url.origin,model:gate.model_id,max_tokens:gate.max_output_tokens,request_limit:requestLimit,support});
+ function reconcile({binding,loadEnvelope}){
+   if(binding.owner_route_binding!==route_binding)fail("PYDANTIC_OWNER_BINDING_MISMATCH");
+   if(typeof loadEnvelope!=="function")fail("PYDANTIC_OWNER_DURABLE_STORE_REQUIRED");
+   const envelope=loadEnvelope();return envelope?readOwnerEnvelopePayload(makeOwnerEnvelopePayload(envelope,binding),binding):null;
+ }
+ async function invokeSdk({root,config,broker,accountDispatch,executeScoutTool=null,workerSupport=support}){
+   let child,timer;
+   try{
+     // Fixed runtime entry point, no caller executable, shell, cwd or inherited
+     // secrets. SDK sees only broker RPC paths. Optional workerEnv used by
+     // credential-free dependency fixture and fixed deployment configuration.
+     child=cp.spawn(python,[WORKER],{cwd:root,stdio:["pipe","pipe","pipe"],env:{PATH:process.env.PATH||"/usr/bin:/bin",HOME:root,PYTHONNOUSERSITE:"1",PYDANTIC_AI_NO_VERSION_CHECK:"1",PYDANTIC_AI_NO_BANNER:"1",...workerEnv},shell:false});
+     let exited=false;const done=new Promise((resolve,reject)=>{child.once("error",reject);child.once("exit",code=>{exited=true;resolve(code);});});done.catch(()=>{});
+     timer=setTimeout(()=>child.kill("SIGKILL"),timeoutMs);
+     child.stderr.resume(); // No raw model transcript or secrets into parent logs.
+     child.stdin.write(JSON.stringify({...config,gate_url:url.origin+"/v1",api_key:apiKey,model:gate.model_id,max_tokens:gate.max_output_tokens,request_limit:requestLimit,inference_support:workerSupport})+"\n");
+     let final=null,events=0,requests=0,usage=0,tools=0;const supportReceipts=[],observations=[];
+     for await(const line of readline.createInterface({input:child.stdout})){
+       if(line.length>LIMIT*2||final)fail("PYDANTIC_OWNER_PROTOCOL_INVALID");
+       const msg=JSON.parse(line);let value=null;
+       if(msg.kind==="account"){
+         const result=await accountDispatch(msg.event_id,msg.event);if(!result?.authorized)fail("PYDANTIC_OWNER_EVENT_NOT_ADMITTED");
+         events++;if(msg.event.kind==="MODEL_REQUEST")requests++;else if(msg.event.kind==="MODEL_USAGE")usage++;else if(msg.event.kind==="TOOL_REQUEST")tools++;else fail("PYDANTIC_OWNER_PROTOCOL_INVALID");
+       }else if(msg.kind==="support"){
+         if(!workerSupport||supportReceipts.length>=requests||!msg.headers||Object.values(msg.headers).some(x=>typeof x!=="string"||x.length>4096))fail("PYDANTIC_SUPPORT_RECEIPT_INVALID");
+         const response={headers:{get:key=>msg.headers[key.toLowerCase()]??null}},body={model:gate.model_id,max_tokens:gate.max_output_tokens,ai_core_inference:workerSupport,cache_prompt:true};
+         const contract=require("../adapters/core-inference-support.js"),local=require("../adapters/chat-model-gate.js").readLocalTokenBudget(response,body.max_tokens);
+         supportReceipts.push({support:contract.readSupportReceipt(response,"mimo9b",body,local),audit:contract.readAuditReceipt(response,body,"mimo9b")});
+       }else if(msg.kind==="role_tool"){
+         if(!executeScoutTool||typeof msg.tool!=="string"||!msg.arguments||typeof msg.arguments!=="object"||Array.isArray(msg.arguments))fail("PYDANTIC_SCOUT_TOOL_INVALID");
+         const record=await executeScoutTool(msg.tool,msg.arguments);
+         if(!record||record.request?.tool!==msg.tool||contentHash(record.request.arguments)!==contentHash(msg.arguments)||!record.effect_id)fail("PYDANTIC_SCOUT_TOOL_RECEIPT_INVALID");
+         observations.push({round:observations.length+1,results:[record]});value=record.result;
+       }else if(msg.kind==="fs"){
+         if(!broker)fail("PYDANTIC_SCOUT_FILESYSTEM_FORBIDDEN");try{value=broker.operate(msg);}catch(error){if(["ACCESS_DENIED","NOT_FOUND"].includes(error.code)){child.stdin.write(JSON.stringify({ok:false,code:error.code})+"\n");continue;}throw error;}
+       }else if(msg.kind==="complete"){
+         if(msg.model_calls!==requests||msg.tool_calls!==tools||msg.events!==events||usage!==requests||requests<1||workerSupport&&supportReceipts.length!==requests)fail("PYDANTIC_OWNER_ACCOUNTING_MISMATCH");
+         final=msg;
+       }else fail("PYDANTIC_OWNER_PROTOCOL_INVALID");
+       child.stdin.write(JSON.stringify({ok:true,value})+"\n");if(final)child.stdin.end();
+     }
+     if(await done!==0||!final)fail("PYDANTIC_OWNER_OUTCOME_UNKNOWN");
+     return {final,events,requests,supportReceipts,observations};
+   }finally{clearTimeout(timer);if(child&&child.exitCode===null&&child.signalCode===null)child.kill("SIGKILL");}
+ }
+ async function dispatch({binding,repo,task,accountDispatch,loadEnvelope,settleEnvelope}){
+   if(binding.owner_route_binding!==route_binding||contentHash(binding.public_asset)!==contentHash(PYDANTIC_ASSET)||binding.model!==gate.model_id||sha(task)!==binding.native_task_sha256||typeof accountDispatch!=="function")fail("PYDANTIC_OWNER_BINDING_MISMATCH");
+   if(typeof settleEnvelope!=="function")fail("PYDANTIC_OWNER_DURABLE_STORE_REQUIRED");
+   if(reconcile({binding,loadEnvelope}))fail("PYDANTIC_OWNER_ALREADY_SETTLED");
+   const source=repoPolicy.assertRepo(repo);if(repositorySnapshotId(source)!==binding.repository_revision||git(source,["rev-parse","HEAD"]).toString().trim()!==binding.source_revision)fail("PYDANTIC_SOURCE_REVISION_MISMATCH");
+   const root=fs.mkdtempSync(path.join(os.tmpdir(),"lord-coder-"));
+   try{
+     const broker=createBroker({source,root,binding,task});
+     const {events,requests,supportReceipts}=await invokeSdk({root,config:{binding_digest:binding.binding_digest,task,selected_paths:[...binding.selected_paths],skills:broker.skills},broker,accountDispatch});
+     if(repositorySnapshotId(source)!==binding.repository_revision)fail("PYDANTIC_SOURCE_REVISION_MISMATCH");
+     const patch_bytes=broker.patch(),receipt_bytes=Buffer.from(JSON.stringify({schema:"ai-core.pydantic-coder-candidate-receipt/v1",public_asset:PYDANTIC_ASSET,task,model:binding.model,source_revision:binding.source_revision,status:"Idle",steps:events,model_calls:requests,execution_identity:{model:binding.model,source_revision:binding.source_revision},candidate:{revision:binding.source_revision,bytes:patch_bytes.length,patch_sha256:sha(patch_bytes)},snapshot_digest:broker.snapshot_digest,...(support?{support_receipts:supportReceipts}:{}),authority:"CANDIDATE_ONLY_NOT_ACCEPTANCE"}));
+     const envelope={binding_digest:binding.binding_digest,receipt_sha256:sha(receipt_bytes),patch_sha256:sha(patch_bytes),receipt_bytes,patch_bytes};
+     await settleEnvelope(envelope);
+     const saved=reconcile({binding,loadEnvelope});
+     if(!saved||contentHash(makeOwnerEnvelopePayload(saved,binding))!==contentHash(makeOwnerEnvelopePayload(envelope,binding)))fail("PYDANTIC_OWNER_RECEIPT_NOT_OBSERVED");
+     // This rotating store is telemetry only; its failure cannot lose a settled effect.
+     try{runtimeEvidence.write(binding.run_id,RECEIPT_TYPE,{binding_digest:binding.binding_digest,receipt_sha256:saved.receipt_sha256,patch_sha256:saved.patch_sha256});}catch{}
+     return saved;
+   }finally{fs.rmSync(root,{recursive:true,force:true});}
+ }
+ function reconcileScout({binding,loadEnvelope}){
+   if(binding.owner_route_binding!==route_binding||typeof loadEnvelope!=="function")fail("PYDANTIC_SCOUT_BINDING_MISMATCH");
+   const receipt=loadEnvelope();if(receipt===null)return null;
+   if(receipt?.binding_digest!==binding.binding_digest||receipt.schema!=="debugai.pydantic-scout-receipt/v1")fail("PYDANTIC_SCOUT_RECEIPT_INVALID");return receipt;
+ }
+ async function dispatchScout({binding,system,user,selectedSkillIds,tools,executeScoutTool,accountDispatch,loadEnvelope,settleEnvelope}){
+   if(binding.owner_route_binding!==route_binding||binding.model!==gate.model_id||contentHash({system,user,selectedSkillIds,tools})!==binding.input_digest||typeof executeScoutTool!=="function"||typeof accountDispatch!=="function")fail("PYDANTIC_SCOUT_BINDING_MISMATCH");
+   if(typeof settleEnvelope!=="function"||reconcileScout({binding,loadEnvelope}))fail("PYDANTIC_SCOUT_ALREADY_SETTLED");
+   const root=fs.mkdtempSync(path.join(os.tmpdir(),"lord-scout-"));
+   try{
+     // Skills are the already admitted role-specific procedure descriptors.
+     // No source is mounted here: all source operations are actual owner tools.
+     const procedures=selectedSkillIds.map(id=>{const skill=getSkill(id);if(!skill.allowed_roles.includes("code_scout"))fail("PYDANTIC_SCOUT_SKILL_NOT_ADMITTED");return {id,purpose:skill.purpose,procedure:compileSkillProcedure(id)};});
+     const workerSupport=support?{...support,purpose:"code_scout"}:null;
+     const {final,requests,supportReceipts,observations}=await invokeSdk({root,config:{mode:"scout",binding_digest:binding.binding_digest,task:user,system,procedures,tools},broker:null,accountDispatch,executeScoutTool,workerSupport});
+     if(typeof final.result!=="string"||!final.result.trim()||final.result.length>LIMIT)fail("PYDANTIC_SCOUT_RESULT_INVALID");
+     const receipt={schema:"debugai.pydantic-scout-receipt/v1",binding_digest:binding.binding_digest,model:binding.model,authority:"MODEL_ASSESSMENT_ONLY",result:final.result,model_calls:requests,tool_calls:final.tool_calls,observations:observations.map(o=>({round:o.round,results:o.results.map(({request,effect_id,request_fingerprint,result})=>({request,effect_id,request_fingerprint,result_digest:contentHash(result)}))})),...(workerSupport?{support_observations:supportReceipts.map(r=>({support:r.support,audit:r.audit}))}:{})};
+     const saved=await settleEnvelope(receipt);if(!saved||contentHash(saved)!==contentHash(receipt))fail("PYDANTIC_SCOUT_RECEIPT_NOT_OBSERVED");return saved;
+   }finally{fs.rmSync(root,{recursive:true,force:true});}
+ }
+ return Object.freeze({route_binding,public_asset:PYDANTIC_ASSET,dispatch,reconcile,dispatchScout,reconcileScout});
+}
+module.exports={createPydanticCandidatePort,makeOwnerEnvelopePayload,readOwnerEnvelopePayload};

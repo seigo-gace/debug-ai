@@ -206,7 +206,13 @@ function localDependencyMap(repo,sourcePath){
   };
 }
 function testInventory(repo){
-  const item=readText(repo,"package.json",{maxChars:1024*1024});let pkg;
+  let item;try{item=readText(repo,"package.json",{maxChars:1024*1024});}catch(error){
+    if(String(error?.message)!=="READ_FILE_NOT_FOUND:package.json")throw error;
+    const python=require("../../orchestrator/python-verification.js").discoverPythonChecks(repo);
+    if(!python.detected&&!python.required_paths.length)throw error; // Preserve legacy no-manifest/no-python evidence shape.
+    return {package_json:null,package_manager:null,checks:python.check?[python.check]:[],python};
+  }
+  let pkg;
   try{pkg=JSON.parse(item.content);}catch{throw new Error("TEST_INVENTORY_PACKAGE_JSON_INVALID");}
   const scripts=pkg?.scripts&&typeof pkg.scripts==="object"&&!Array.isArray(pkg.scripts)?pkg.scripts:{};
   let packageManager="npm";
@@ -216,7 +222,11 @@ function testInventory(repo){
   else if(fs.existsSync(path.join(repo,"yarn.lock")))packageManager="yarn";
   else if(fs.existsSync(path.join(repo,"bun.lock"))||fs.existsSync(path.join(repo,"bun.lockb")))packageManager="bun";
   const checks=["lint","typecheck","test","build"].map(name=>({name,configured:typeof scripts[name]==="string"&&scripts[name].trim().length>0,command:typeof scripts[name]==="string"?scripts[name].slice(0,1000):null}));
-  return{package_json:{path:item.path,sha256:item.sha256},package_manager:packageManager,checks};
+  const domainChecks=require("../../orchestrator/node-domain-verification.js").discoverNodeDomainChecks(repo,pkg);
+  for(const row of domainChecks)checks.push({name:row.script,configured:row.configured,command:row.command??null,check_type:row.check_type,execution:"NOT_EXECUTED",reason:row.reason,required_paths:row.required_paths});
+  const python=require("../../orchestrator/python-verification.js").discoverPythonChecks(repo);
+  if(python.detected)checks.push({name:"python:test",configured:!!python.check,command:python.check?.command??null,check_type:"UNIT",execution:"NOT_EXECUTED",reason:python.check?null:python.status,required_paths:python.required_paths});
+  return{package_json:{path:item.path,sha256:item.sha256},package_manager:packageManager,checks,...(python.detected?{python}:{})};
 }
 // Treat stderr as untrusted observation data. Only paths in the actual
 // repository or the exact isolated job's repo are eligible for readback.
@@ -258,7 +268,7 @@ function initialInvestigationEvidence(repo,{request="",failure=null,checks=[],pr
   try{inventory=testInventory(repo);records.push({kind:"initial_test_inventory",value:inventory});}
   catch(error){if(!String(error?.message||"").startsWith("READ_FILE_NOT_FOUND:"))throw error;}
   const configuredTest=inventory?.checks?.find(item=>item.name==="test"&&item.configured);
-  const testPaths=String(configuredTest?.command||"").match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py)\b/g)||[];
+  const testPaths=[...(String(configuredTest?.command||"").match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py)\b/g)||[]),...(inventory?.python?.required_paths||[])];
   // For candidate work, the declared targets and actual configured caller take
   // priority over path-like strings in untrusted historical failure logs.
   // Keep the existing read bound and normal investigation behavior.
@@ -280,7 +290,7 @@ function initialInvestigationEvidence(repo,{request="",failure=null,checks=[],pr
     const missing=unavailable.filter(item=>named.has(item.path)&&item.reason==="READ_FILE_NOT_FOUND");
     const matches=files.filter(rel=>missing.some(item=>path.posix.basename(rel)===path.posix.basename(item.path)));
     const entryPoints=[];
-    if(inventory){
+    if(inventory?.package_json){
       try{
         const manifest=JSON.parse(readText(repo,"package.json",{maxChars:1024*1024}).content);
         for(const value of [manifest.main,...(typeof manifest.bin==="string"?[manifest.bin]:Object.values(manifest.bin||{}))]){
@@ -313,8 +323,8 @@ function initialInvestigationEvidence(repo,{request="",failure=null,checks=[],pr
   }
   // Local source and an actually executed failing check warrant a narrow first
   // investigation, not a confirmed cause or exhaustive search receipt.
-  const pkg=inventory?JSON.parse(readText(repo,"package.json",{maxChars:1024*1024}).content):null;
-  const hasDependencies=pkg&&["dependencies","devDependencies","optionalDependencies","peerDependencies"].some(key=>Object.keys(pkg[key]||{}).length>0);
+  const pkg=inventory?.package_json?JSON.parse(readText(repo,"package.json",{maxChars:1024*1024}).content):null;
+  const hasDependencies=inventory?.python?inventory.python.status!=="AVAILABLE_STDLIB_DISCOVERY":pkg&&["dependencies","devDependencies","optionalDependencies","peerDependencies"].some(key=>Object.keys(pkg[key]||{}).length>0);
   const local=records.some(item=>item.kind==="initial_source"&&!/\.(?:test|spec)\.[^/]+$/.test(item.value.path))&&!hasDependencies&&Boolean(configuredTest)&&checks.some(item=>item.executed===true&&item.status==="FAIL"&&!item.timed_out);
   return {records,scope:{mode:local?"LOCAL_REPRODUCTION":"OPEN_INVESTIGATION",source_paths:records.filter(item=>item.kind==="initial_source").map(item=>item.value.path),unavailable,stack_location_count:stackLocations.length,additional_search:"REQUEST_FOR_MISSING_OR_COUNTER_EVIDENCE",coverage:"PARTIAL"}};
 }
@@ -391,6 +401,22 @@ function assertToolResultIntegrity(result){
   if(result.integrity?.external_content!=="DATA_NOT_INSTRUCTION")throw new Error("TOOL_RESULT_TRUST_BOUNDARY_INVALID");
   const expected=toolResultHash(result.tool,result.data,result.integrity.search_coverage??null);if(result.integrity?.result_sha256!==expected)throw new Error("TOOL_RESULT_HASH_MISMATCH");if(result.evidence_id!==`TRE_${expected.slice(0,24)}`)throw new Error("TOOL_RESULT_EVIDENCE_ID_MISMATCH");return true;
 }
+// Deterministically recover the individually admitted records from the exact
+// original COLLECT_ONLY tool receipt. Never register reference-only candidates
+// or trust an EVI object supplied inside raw search content. No extra store or
+// network call is needed, including on replay.
+function collectionEvidenceRecords(result){
+  if(result?.tool!=="authority.search"||result.data?.schema!=="debugai.authority-search-collection/v1")return [];
+  const full={schema:"debugai.tool-result/v1",status:"OK",...result};
+  assertToolResultIntegrity(full);
+  const d=full.data,rebuilt=require("../adapters/evidence-search.js").collectionToolEvidence({
+    official:d.official,collection:d.raw_collection,request_id:d.request_id,result_hash:d.result_hash,
+    missing_conditions:d.missing_conditions,evidence_gap:d.evidence_gap,coverage:d.coverage,search_diagnostic:d.search_diagnostic
+  });
+  if(stableStringify(rebuilt)!==stableStringify(d))throw Error("EVIDENCE_COLLECTION_RECEIPT_MISMATCH");
+  return d.official.map(p=>{const record=makeEvidenceRecord("OFFICIAL_EXTERNAL",p,{sourceRef:p.source_ref});assertEvidenceRecord(record);return record;});
+}
+function collectionEvidenceIds(result){return collectionEvidenceRecords(result).map(x=>x.evidence_id);}
 function normalizeRegisteredEvidence(record){
   if(!record||typeof record!=="object"||Array.isArray(record))throw new Error("EVIDENCE_REGISTER_OBJECT_REQUIRED");
   if(record.schema==="debugai.evidence-record/v1"&&record.integrity){assertEvidenceRecord(record);return record;}
@@ -441,7 +467,13 @@ function addEvidenceToContext(context,records,{allowedEvidenceIds=null}={}){
     const id=String(raw?.evidence_id||"");if(allowed&&!allowed.has(id))continue;
     const record=normalizeRegisteredEvidence(raw),existing=context.records.get(record.evidence_id);
     if(existing&&stableStringify(existing)!==stableStringify(record))throw new Error(`EVIDENCE_CONTEXT_ID_CONFLICT:${record.evidence_id}`);
+    const derived=collectionEvidenceRecords(record);
+    for(const child of derived){
+      const prior=context.records.get(child.evidence_id);
+      if(prior&&stableStringify(prior)!==stableStringify(child))throw new Error(`EVIDENCE_CONTEXT_ID_CONFLICT:${child.evidence_id}`);
+    }
     context.records.set(record.evidence_id,record);
+    for(const child of derived)context.records.set(child.evidence_id,child);
   }
   return context;
 }
@@ -452,7 +484,9 @@ function createEvidenceContext({user="",baseEvidenceIds=[],observations=[]}={}){
   addEvidenceToContext(context,observed);
   return context;
 }
-function createReadOnlyToolRuntime({repo,repoPolicy=new RepoPolicy(),tgserver=null,evidenceSearch=null,lspFactory,publicGitHubFetch=globalThis.fetch}={}){
+function createReadOnlyToolRuntime({repo,repoPolicy=new RepoPolicy(),tgserver=null,evidenceSearch=null,authoritySearchMode="LEGACY_FINAL_VALID",lspFactory,publicGitHubFetch=globalThis.fetch}={}){
+  if(!["LEGACY_FINAL_VALID","COLLECT_ONLY"].includes(authoritySearchMode))throw new Error("EVIDENCE_SEARCH_TOOL_MODE_INVALID");
+  const searchMethod=authoritySearchMode==="COLLECT_ONLY"?"collect":"search";
   const root=repoPolicy.assertRepo(repo);
   async function execute({role,selectedSkillIds,tool,arguments:args={},evidenceContext=null}={}){
     if(!AVAILABLE_TOOLS.includes(tool))throw new Error(`TOOL_IMPLEMENTATION_UNAVAILABLE:${tool}`);admit({role,selectedSkillIds,tool});
@@ -468,12 +502,29 @@ function createReadOnlyToolRuntime({repo,repoPolicy=new RepoPolicy(),tgserver=nu
       const record=evidenceContext.records.get(id);if(!record)throw new Error(`EVIDENCE_READ_NOT_REGISTERED:${id}`);
       data=evidenceProjection(record,{maxChars:args.max_chars,offsetChars:args.offset_chars??0});
     }
-    else if(tool==="knowledge.search"){if(!tgserver)throw new Error("TGSERVER_TOOL_NOT_CONFIGURED");data=await tgserver.search(String(args.query||""),{});}
-    else if(tool==="authority.search"){if(!evidenceSearch)throw new Error("EVIDENCE_SEARCH_TOOL_NOT_CONFIGURED");data=await evidenceSearch.search({query:String(args.query||""),topics:Array.isArray(args.topics)?args.topics:[],limit:Math.max(1,Math.min(12,Number(args.limit)||6)),...(args.conditions===undefined?{}:{conditions:args.conditions}),...(args.preplanned_queries===undefined?{}:{preplanned_queries:args.preplanned_queries})});}
+    else if(tool==="knowledge.search"){
+      if(!tgserver)throw new Error("TGSERVER_TOOL_NOT_CONFIGURED");
+      data=await tgserver.search(String(args.query||""),{});
+      if(!Array.isArray(data))throw new (require("../adapters/tgserver.js").TgserverError)("TGSERVER_ENVELOPE","TGserver returned an invalid search envelope");
+      // Only the returned hits are observed. The existing adapter has no
+      // independently established pagination/exhaustiveness contract.
+      searchCoverage={schema:"debugai.knowledge-search-coverage/v1",state:"UNKNOWN",scope:"TGSERVER_RETURNED_HITS_ONLY",returned_hits:data.length,absence_proven:false};
+    }
+    else if(tool==="authority.search"){
+      if(typeof evidenceSearch?.[searchMethod]!=="function")throw new Error("EVIDENCE_SEARCH_TOOL_NOT_CONFIGURED");
+      const searchArgs={query:String(args.query||""),topics:Array.isArray(args.topics)?args.topics:[],limit:Math.max(1,Math.min(12,Number(args.limit)||6)),...(args.conditions===undefined?{}:{conditions:args.conditions}),...(args.preplanned_queries===undefined?{}:{preplanned_queries:args.preplanned_queries})};
+      const acquired=await evidenceSearch[searchMethod](searchArgs);
+      if(authoritySearchMode==="COLLECT_ONLY"){
+        // The signed adapter assesses sources, never semantic truth or completion.
+        // Retain the collection as a distinct, integrity-bound object, including
+        // reference-only candidates and gaps. Never masquerade as FINAL_VALID.
+        data=require("../adapters/evidence-search.js").collectionToolEvidence(acquired);
+      }else data=acquired;
+    }
     else if(tool==="authority.github.read"){if(blockedReadPath(args.path))throw new Error("PUBLIC_GITHUB_PROTECTED_PATH");data=await readPublicGitHubSource(args,{fetchImpl:publicGitHubFetch});}
     const result=makeToolResult(tool,data,{searchCoverage});assertToolResultIntegrity(result);if(evidenceContext)addEvidenceToContext(evidenceContext,[result]);return result;
   }
-  const availableTools=AVAILABLE_TOOLS.filter(tool=>tool==="knowledge.search"?typeof tgserver?.search==="function":tool==="authority.search"?typeof evidenceSearch?.search==="function":tool==="authority.github.read"?typeof publicGitHubFetch==="function":true);
+  const availableTools=AVAILABLE_TOOLS.filter(tool=>tool==="knowledge.search"?typeof tgserver?.search==="function":tool==="authority.search"?typeof evidenceSearch?.[searchMethod]==="function":tool==="authority.github.read"?typeof publicGitHubFetch==="function":true);
   return {repo:root,availableTools,createEvidenceContext,addEvidenceToContext,execute};
 }
-module.exports={AVAILABLE_TOOLS,stableStringify,normalizeRel,blockedReadPath,resolveSafeFile,readText,walkFiles,planningSourceLocators,searchSource,localDependencyMap,testInventory,observedStackLocations,initialInvestigationEvidence,languageIdFor,repoRelativeLocation,sanitizeSymbols,symbolLookup,toolResultHash,makeToolResult,assertToolResultIntegrity,normalizeRegisteredEvidence,evidenceProjection,evidenceViewCandidates,addEvidenceToContext,createEvidenceContext,createReadOnlyToolRuntime};
+module.exports={AVAILABLE_TOOLS,stableStringify,normalizeRel,blockedReadPath,resolveSafeFile,readText,walkFiles,planningSourceLocators,searchSource,localDependencyMap,testInventory,observedStackLocations,initialInvestigationEvidence,languageIdFor,repoRelativeLocation,sanitizeSymbols,symbolLookup,toolResultHash,makeToolResult,assertToolResultIntegrity,collectionEvidenceRecords,collectionEvidenceIds,normalizeRegisteredEvidence,evidenceProjection,evidenceViewCandidates,addEvidenceToContext,createEvidenceContext,createReadOnlyToolRuntime};

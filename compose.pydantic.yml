@@ -1,0 +1,8 @@
+# Explicit alternate image only, merged with compose.yaml by authorized host.
+# AI Core mode/profile/support must already be configured; main refuses otherwise.
+services:
+  debug-ai:
+    build:
+      target: debug-ai-pydantic
+    environment:
+      DEBUG_AI_NATIVE_PYDANTIC_CODER: "true"

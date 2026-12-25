@@ -17,6 +17,7 @@ function usage(){return [
   'debugai wait [<run-id>] [--interval-ms <n>] [--timeout-ms <n>]',
   'debugai patch "<purpose>" [--run-id <id>] [--paths <a,b>]',
   "debugai verify [--repo <server-visible-path>] [--paths <a,b>]",
+  'debugai verify --input-json <exact repo/paths/change_scope/task/candidate_ref JSON>',
   "debugai status <run-id>",
   "debugai inspect <run-id>",
   'debugai server-command <request|status> --input-json <service-contract-json>',
@@ -46,6 +47,42 @@ function serverRepo(input,env=process.env){
   if(repo===serverRoot||repo.startsWith(`${serverRoot}${path.sep}`))return repo;
   if(hostRoot&&(repo===hostRoot||repo.startsWith(`${hostRoot}${path.sep}`)))return path.join(serverRoot,path.relative(hostRoot,repo));
   return path.join(serverRoot,path.basename(repo));
+}
+
+// New personal development requests require an explicit, unambiguous target.
+// Keep legacy CLI mapping separate for existing callers. Never guess a repo
+// from cwd/basename; the HTTP RepoPolicy remains the final authorization owner.
+function developServerRepo(input,env=process.env){
+  if(typeof input!=="string"||!input.trim()||input!==input.trim()||!path.isAbsolute(input)||input.includes("\0")||input.split(path.sep).includes(".."))throw Error("DEVELOP_REPO_EXPLICIT_ABSOLUTE_REQUIRED");
+  const repo=path.resolve(input),serverRoot=path.resolve(env.DEBUGAI_SERVER_WORKSPACE_ROOT||"/workspace"),hostRoot=env.DEBUGAI_WORKSPACE_HOST_PATH?path.resolve(env.DEBUGAI_WORKSPACE_HOST_PATH):null;
+  const inside=(root,target)=>{const rel=path.relative(root,target);return rel!==""&&rel!==".."&&!rel.startsWith(".."+path.sep)&&!path.isAbsolute(rel);};
+  if(repo===serverRoot||repo===hostRoot)throw Error("DEVELOP_REPO_ROOT_NOT_REPO");
+  if(inside(serverRoot,repo))return repo;
+  if(hostRoot&&inside(hostRoot,repo))return path.join(serverRoot,path.relative(hostRoot,repo));
+  throw Error("DEVELOP_REPO_PATH_NOT_MAPPED");
+}
+
+// Structured verification preserves exact path-array and request/candidate identity
+// through the existing verify endpoint. No candidate authority is granted here:
+// the server checks candidate integrity, repo binding and the isolated lane.
+function structuredVerificationInput(raw,env=process.env){
+  let body;try{if(typeof raw!=="string")throw Error();body=JSON.parse(raw);}catch{throw Error("VERIFY_INPUT_JSON_INVALID");}
+  if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["repo","paths","change_scope","task","candidate_ref"].includes(k)))throw Error("VERIFY_INPUT_INVALID");
+  const repo=developServerRepo(body.repo,env);
+  const paths=(key)=>{
+    if(!Object.hasOwn(body,key))return [];
+    const values=body[key];
+    if(!Array.isArray(values)||values.length>200||values.some(p=>typeof p!=="string"||!p.length||p.includes("\0")))throw Error("VERIFY_PATHS_INVALID");
+    return values;
+  };
+  if(Object.hasOwn(body,"task")&&typeof body.task!=="string")throw Error("VERIFY_TASK_INVALID");
+  let candidateRef;
+  if(Object.hasOwn(body,"candidate_ref")){
+    candidateRef=body.candidate_ref;
+    if(!candidateRef||typeof candidateRef!=="object"||Array.isArray(candidateRef)||Object.keys(candidateRef).sort().join("|")!=="candidate_hash|id"||
+      typeof candidateRef.id!=="string"||!/^patch_[a-f0-9]{24}$/.test(candidateRef.id)||typeof candidateRef.candidate_hash!=="string"||!/^[a-f0-9]{64}$/.test(candidateRef.candidate_hash))throw Error("VERIFY_CANDIDATE_REF_INVALID");
+  }
+  return {repo,selectedPaths:paths("paths"),changeScope:paths("change_scope"),task:body.task??"",...(candidateRef?{candidateRef}:{})};
 }
 
 function httpTimeoutMs(env=process.env){
@@ -93,6 +130,7 @@ async function requestJson(base,route,{method="GET",body,env=process.env,deadlin
 }
 
 function summary(command,result){
+  if(command==="develop")return `Lord develop: ${result.state||"UNKNOWN"} run=${result.run_id||"NONE"} complete=${result.complete===true} followup_required=${result.followup_required===undefined?"UNKNOWN":result.followup_required===true}`;
   if(command==="health")return result.ok?"DebugAI health: PASS":"DebugAI health: FAIL";
   if(command==="analyze"||command==="start"||command==="resume")return `DebugAI ${command}: ${result.state||"UNKNOWN"} run=${result.run_id||"UNKNOWN"}`;
   if(command==="patch")return `DebugAI patch candidate: ${result.state||"UNKNOWN"} run=${result.run_id||"UNKNOWN"}`;
@@ -104,12 +142,12 @@ function summary(command,result){
 }
 
 async function execute(argv,{env=process.env,cwd=process.cwd()}={}){
-  const parsed=parseArgs(argv),command=parsed.positional.shift();if(!command||command==="help"||parsed.flags.help)return{help:usage(),exitCode:command?0:2};const base=serverUrl(parsed.flags,env),sessionFile=stateFile(env),session=["server-command","gitops","develop"].includes(command)?null:loadState(sessionFile);let result;
+  const parsed=parseArgs(argv),command=parsed.positional.shift();if(!command||command==="help"||parsed.flags.help)return{help:usage(),exitCode:command?0:2};const base=serverUrl(parsed.flags,env),sessionFile=stateFile(env),session=(["server-command","gitops","develop"].includes(command)||(command==="verify"&&Object.hasOwn(parsed.flags,"input-json")))?null:loadState(sessionFile);let result;
   const request=(route,options={})=>requestJson(base,route,{...options,env});
   if(command==="develop"){
     const operation=parsed.positional[0];if(!["start","lookup"].includes(operation))throw Error("DEVELOP_OPERATION_INVALID");
     if(typeof parsed.flags["input-json"]!=="string")throw Error("DEVELOP_INPUT_JSON_REQUIRED");
-    const body=JSON.parse(parsed.flags["input-json"]);body.repo=serverRepo(body.repo,env);
+    const body=JSON.parse(parsed.flags["input-json"]);if(!body||typeof body!=="object"||Array.isArray(body))throw Error("DEVELOP_INPUT_INVALID");body.repo=developServerRepo(body.repo,env);
     result=await request("/v1/develop/"+operation,{method:"POST",body});
   }else if(command==="server-command"||command==="gitops"){
     const operation=parsed.positional[0];
@@ -147,7 +185,12 @@ async function execute(argv,{env=process.env,cwd=process.cwd()}={}){
   }else if(command==="patch"){
     const task=parsed.positional.join(" ").trim();if(!task)throw new Error("PATCH_PURPOSE_REQUIRED");const runId=String(parsed.flags["run-id"]||session?.run_id||"");if(!runId)throw new Error("PATCH_RUN_ID_REQUIRED");const [inspection,status]=await Promise.all([request(`/v1/inspect/${encodeURIComponent(runId)}`),request(`/v1/status/${encodeURIComponent(runId)}`)]);const analysis=inspection?.artifacts?.analysis?.payload;if(!analysis)throw new Error("PATCH_ANALYSIS_ARTIFACT_REQUIRED");result=await request("/v1/patch-candidate",{method:"POST",body:{runId,analysis,repo:status.project_dir,selectedPaths:splitList(parsed.flags.paths),context:task,task}});saveState(sessionFile,{server:base,run_id:runId,repo:status.project_dir,updated_at:new Date().toISOString()});
   }else if(command==="verify"){
-    const repo=serverRepo(parsed.flags.repo||cwd,env);result=await request("/v1/verify",{method:"POST",body:{repo,selectedPaths:splitList(parsed.flags.paths),changeScope:splitList(parsed.flags["change-scope"]),task:parsed.positional.join(" ").trim()}});
+    if(Object.hasOwn(parsed.flags,"input-json")){
+      if(parsed.positional.length||Object.keys(parsed.flags).some(k=>!["input-json","url","no-summary"].includes(k)))throw Error("VERIFY_STRUCTURED_FLAG_CONFLICT");
+      result=await request("/v1/verify",{method:"POST",body:structuredVerificationInput(parsed.flags["input-json"],env)});
+    }else{
+      const repo=serverRepo(parsed.flags.repo||cwd,env);result=await request("/v1/verify",{method:"POST",body:{repo,selectedPaths:splitList(parsed.flags.paths),changeScope:splitList(parsed.flags["change-scope"]),task:parsed.positional.join(" ").trim()}});
+    }
   }else if(command==="status"||command==="inspect"){
     const runId=String(parsed.positional[0]||parsed.flags["run-id"]||session?.run_id||"");if(!runId)throw new Error("RUN_ID_REQUIRED");result=await request(`/v1/${command}/${encodeURIComponent(runId)}`);
   }else if(command==="wait"){
@@ -163,4 +206,4 @@ async function main(){
 
 if(require.main===module)void main();
 
-module.exports={VERSION,usage,parseArgs,splitList,stateFile,loadState,saveState,serverUrl,serverRepo,httpTimeoutMs,requestJson,summary,execute};
+module.exports={VERSION,usage,parseArgs,splitList,stateFile,loadState,saveState,serverUrl,serverRepo,developServerRepo,httpTimeoutMs,requestJson,summary,execute};

@@ -12,8 +12,9 @@ const MUTATION_OPERATIONS = new Set([
   "patch.apply","file.write","dependency.change","git.publish","deploy","secret.read",
 ]);
 const EXTERNAL_SEARCH_OPERATIONS = new Set(["knowledge.search","authority.search"]);
+const {DOMAIN_SPECS}=require("./node-domain-verification.js");
 const SANDBOX_OPERATIONS = new Set([
-  "test.run.sandbox","build.sandbox","static.analysis","package.lint","package.typecheck","package.test","package.build","node.check",
+  "test.run.sandbox","build.sandbox","static.analysis","package.lint","package.typecheck","package.test","package.build","node.check",...DOMAIN_SPECS.map(spec=>spec.action),
 ]);
 
 function operationKind(name){

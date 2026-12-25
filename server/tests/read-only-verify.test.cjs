@@ -134,7 +134,16 @@ test("read-only R7 reviews existing hash-bound candidate and never applies it to
  const ref={id:candidate.id,candidate_hash:candidate.candidate_hash};
  await assert.rejects(()=>workflow.verifyReadOnly({repo:f.repo,task:"review candidate",candidateRef:{...ref,candidate_hash:"0".repeat(64)}}),/REVIEW_CANDIDATE_BINDING_MISMATCH/);
  assert.equal(commands,0);
- const out=await workflow.verifyReadOnly({repo:f.repo,task:"review candidate",candidateRef:ref});
+ // Exercise the public MCP -> actual existing CLI -> actual HTTP workflow
+ // route. Same staged candidate, actual Node subprocess and no baseline edit.
+ const {invokeDebugAITool}=await import("../../mcp/server.mjs"),server=createServer({workflow});
+ await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const env={...process.env,DEBUGAI_URL:"http://127.0.0.1:"+server.address().port,DEBUGAI_SERVER_WORKSPACE_ROOT:f.workspace,DEBUGAI_STATE_FILE:path.join(f.workspace,"unused-session.json")};
+ const request={repo:f.repo,task:"review candidate",candidate_ref:ref};
+ const invalid=await invokeDebugAITool("debugai_verify",{...request,candidate_ref:{...ref,candidate_hash:"0".repeat(64)}},{env});
+ assert.equal(invalid.isError,true);assert.match(JSON.parse(invalid.content[0].text).error,/REVIEW_CANDIDATE_BINDING_MISMATCH/);assert.equal(commands,0);
+ const receipt=await invokeDebugAITool("debugai_verify",request,{env});
+ assert.notEqual(receipt.isError,true);const envelope=JSON.parse(receipt.content[0].text);assert.equal(envelope.exit_code,2);const out=envelope.result;
  assert.ok(reviewed,`review invocation failed: ${out.local_review_error??"no reviewer receipt"}`);assert.equal(out.verdict,"FAIL");assert.equal(out.local_review.verdict,"FAIL");assert.equal(out.review_evidence.coverage.complete,true);assert.equal(out.candidate_ref.id,candidate.id);assert.ok(commands>=2);assert.equal(out.patch_applied,false);assert.equal(fs.readFileSync(path.join(f.repo,"value.js"),"utf8"),"module.exports=2;\n");
 });
 

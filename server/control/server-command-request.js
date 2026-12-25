@@ -110,6 +110,30 @@ function normalizeGitHubWriteArguments(value,{masterApproved=false}={}){
 }
 function sleep(ms){return new Promise(r=>setTimeout(r,ms));}
 function executionError(code,q){const e=new Error(code);e.code=String(code).split(":")[0];e.request_id=q?.id||null;e.command_id=q?.command_id||null;return e;}
+// Existing Host runner PASS means execution receipt, not semantic test success.
+// Preserve its actual exit code, but require exact command/action/ID coherence.
+function validatePassResult(status,expected=null){
+  const r=status?.result;
+  if(!r||typeof r!=="object"||Array.isArray(r)||Object.hasOwn(r,"request_id")||
+    typeof r.command_id!=="string"||!r.command_id||typeof r.stdout!=="string"||
+    !Number.isSafeInteger(r.exit_code)||r.exit_code<0||r.exit_code>255||typeof r.read_only!=="boolean"||
+    (Object.hasOwn(status,"command_id")&&status.command_id!==r.command_id)||
+    (expected&&(status.id!==expected.id||r.command_id!==expected.command_id||r.read_only!==(expected.action==="read"))))
+    fail("SERVER_COMMAND_RESULT_BINDING_INVALID");
+  return {command_id:r.command_id,stdout:r.stdout,exit_code:r.exit_code,read_only:r.read_only};
+}
+function retainedCommandRequest(root,id){
+  // Atomic Host runner moves the request through these existing locations.
+  // An ENOENT between read attempts can be a rename; never synthesize a request.
+  for(const dir of ["requests","processing","done","failed"]){
+    let request;
+    try{request=JSON.parse(fs.readFileSync(path.join(root,dir,id+".json"),"utf8"));}
+    catch(error){if(error?.code==="ENOENT")continue;fail("SERVER_COMMAND_RESULT_BINDING_INVALID");}
+    if(request?.schema!==SCHEMA||request.id!==id||typeof request.command_id!=="string"||!["read","write"].includes(request.action))fail("SERVER_COMMAND_RESULT_BINDING_INVALID");
+    return request;
+  }
+  return null;
+}
 class ServerCommandRequestService{
   constructor({repoPolicy,defaultRepo,pollIntervalMs=50,timeoutMs=5000}={}){if(!repoPolicy)fail("SERVER_COMMAND_REPO_POLICY_REQUIRED");const configured=String(defaultRepo||"").trim();if(!configured)fail("SERVER_COMMAND_DEFAULT_REPO_REQUIRED");this.repoPolicy=repoPolicy;this.defaultRepo=path.resolve(configured);this.pollIntervalMs=Math.max(20,Math.min(500,Number(pollIntervalMs)||50));this.timeoutMs=Math.max(500,Math.min(15000,Number(timeoutMs)||5000));}
   queueRoot(){return path.join(this.defaultRepo,".debugai-input","server-command");}
@@ -120,7 +144,7 @@ class ServerCommandRequestService{
     const normalized=normalizeGitHubWriteArguments(input.arguments,{masterApproved:input.master_approved===true}),request={schema:SCHEMA,id:`cmd_${crypto.randomBytes(12).toString("hex")}`,action:"write",command_id:"github.gh_write",arguments:normalized.args,approval_class:normalized.approval,human_approved:true,master_approved:input.master_approved===true,repo,created_at:Date.now(),expires_at:Date.now()+60000};
     const root=this.queueRoot();atomicJsonWrite(path.join(root,"requests",`${request.id}.json`),request);return{schema:SCHEMA,id:request.id,state:"QUEUED",action:"write",command_id:request.command_id,approval_class:request.approval_class,repo};
   }
-  status(id){const value=String(id||"").trim();if(!REQUEST_ID_RE.test(value))fail("SERVER_COMMAND_REQUEST_ID_INVALID");const root=this.queueRoot(),statusFile=path.join(root,"status",`${value}.json`),readbackFile=path.join(root,`readback_${value}.json`),requestFile=path.join(root,"requests",`${value}.json`),processingFile=path.join(root,"processing",`${value}.json`);for(const file of [statusFile,readbackFile]){if(!fs.existsSync(file))continue;const out=JSON.parse(fs.readFileSync(file,"utf8"));if(out.schema!==STATUS_SCHEMA||out.id!==value)fail("SERVER_COMMAND_STATUS_SCHEMA_INVALID");return out;}if(fs.existsSync(processingFile))return{schema:STATUS_SCHEMA,id:value,state:"RUNNING"};if(fs.existsSync(requestFile))return{schema:STATUS_SCHEMA,id:value,state:"QUEUED"};fail("SERVER_COMMAND_REQUEST_NOT_FOUND");}
-  async execute(input={}){const q=this.request(input),deadline=Date.now()+this.timeoutMs;while(Date.now()<deadline){const s=this.status(q.id);if(s.state==="PASS")return{request_id:q.id,...(s.result||{})};if(s.state==="FAIL")throw executionError(`SERVER_COMMAND_EXEC_FAILED:${String(s.error||"UNKNOWN").slice(0,120)}`,q);await sleep(this.pollIntervalMs);}throw executionError("SERVER_COMMAND_TIMEOUT",q);}
+  status(id){const value=String(id||"").trim();if(!REQUEST_ID_RE.test(value))fail("SERVER_COMMAND_REQUEST_ID_INVALID");const root=this.queueRoot(),statusFile=path.join(root,"status",`${value}.json`),readbackFile=path.join(root,`readback_${value}.json`),requestFile=path.join(root,"requests",`${value}.json`),processingFile=path.join(root,"processing",`${value}.json`);for(const file of [statusFile,readbackFile]){if(!fs.existsSync(file))continue;const out=JSON.parse(fs.readFileSync(file,"utf8"));if(out.schema!==STATUS_SCHEMA||out.id!==value)fail("SERVER_COMMAND_STATUS_SCHEMA_INVALID");if(out.state==="PASS"){const retained=retainedCommandRequest(root,value);validatePassResult(out,retained);return {...out,request_binding:retained?"RETAINED_REQUEST_COMMAND_ACTION_MATCH":"RETAINED_REQUEST_UNAVAILABLE"};}return out;}if(fs.existsSync(processingFile))return{schema:STATUS_SCHEMA,id:value,state:"RUNNING"};if(fs.existsSync(requestFile))return{schema:STATUS_SCHEMA,id:value,state:"QUEUED"};fail("SERVER_COMMAND_REQUEST_NOT_FOUND");}
+  async execute(input={}){const q=this.request(input),deadline=Date.now()+this.timeoutMs;while(Date.now()<deadline){let s;try{s=this.status(q.id);if(s.state==="PASS")return{request_id:q.id,...validatePassResult(s,q)};}catch(error){if(error?.code==="SERVER_COMMAND_RESULT_BINDING_INVALID")throw executionError("SERVER_COMMAND_RESULT_BINDING_INVALID",q);throw error;}if(s.state==="FAIL")throw executionError(`SERVER_COMMAND_EXEC_FAILED:${String(s.error||"UNKNOWN").slice(0,120)}`,q);await sleep(this.pollIntervalMs);}throw executionError("SERVER_COMMAND_TIMEOUT",q);}
 }
 module.exports={SCHEMA,STATUS_SCHEMA,COMMANDS,ServerCommandRequestService,normalizeCommandId,normalizeArguments,normalizeScopedRepo,normalizeGitHubWriteArguments};

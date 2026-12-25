@@ -73,3 +73,10 @@ test("tool loop keeps one system prefix and canonical user payload while final s
     assert.equal(out.tool_loop.telemetry.prefix_stable,true);
   }finally{fs.rmSync(workspace,{recursive:true,force:true});}
 });
+test("impossible provider cache counts remain unknown rather than indicating speedup",()=>{
+ const {providerTimingTelemetry}=require("../adapters/ai-core.js");
+ const bad=providerTimingTelemetry({usage:{prompt_tokens:10},timings:{cache_n:20,prompt_n:1}});
+ assert.equal(bad.cache_hit_tokens,null);assert.equal(bad.cache_miss_tokens,null);
+ const fraction=providerTimingTelemetry({usage:{prompt_tokens:10},timings:{cache_n:1.5,prompt_n:-1}});
+ assert.equal(fraction.cache_hit_tokens,null);assert.equal(fraction.cache_miss_tokens,null);
+});

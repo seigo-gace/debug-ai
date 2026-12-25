@@ -1,0 +1,46 @@
+"use strict";
+const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),cp=require("node:child_process");
+const {RepoPolicy}=require("../repo-policy.js"),{RuntimeEvidenceStore}=require("../runtime-evidence.js"),{PatchService}=require("../patch-service.js");
+const {createPydanticCandidatePort}=require("../control/pydantic-candidate-port.js"),{makeNativeMiMoCandidateBinding,prepareNativeMiMoCandidate,PYDANTIC_ASSET}=require("../control/native-mimo-candidate.js");
+const {makePatchPacket}=require("../control/runtime-packets.js"),{repositorySnapshotId}=require("../control/repository-snapshot.js"),{isolatedOperations}=require("../control/sandbox-patch-candidate.js");
+const {PERSONAL_MODEL_IDS}=require("../roles.js");
+// Actual SDK+Gate fixture is run by the separate isolated harness command.
+// The ordinary npm path exercises configuration guards without requiring Python.
+test("Pydantic owner rejects non-loopback or non-MiMo route and unadmitted process",()=>{
+ const params={repoPolicy:{},runtimeEvidence:{},apiKey:"synthetic",gate:{origin:"http://127.0.0.1:18189",model_id:PERSONAL_MODEL_IDS.mimo9b,max_output_tokens:512}};
+ assert.throws(()=>createPydanticCandidatePort({...params,gate:{...params.gate,origin:"https://example.invalid"}}),/PYDANTIC_GATE_ORIGIN_INVALID/);
+ assert.throws(()=>createPydanticCandidatePort({...params,gate:{...params.gate,model_id:"other"}}),/PYDANTIC_OWNER_CONFIGURATION_INVALID/);
+ assert.throws(()=>createPydanticCandidatePort({...params,python:"python"}),/PYDANTIC_OWNER_CONFIGURATION_INVALID/);
+});
+test("immutable owner envelope codec rejects wrong binding, byte and encoding changes",()=>{
+ const {makeOwnerEnvelopePayload,readOwnerEnvelopePayload}=require("../control/pydantic-candidate-port.js");
+ const digest=b=>require("node:crypto").createHash("sha256").update(b).digest("hex");
+ const binding={binding_digest:"1".repeat(64)},receipt_bytes=Buffer.from("receipt"),patch_bytes=Buffer.from("patch");
+ const envelope={binding_digest:binding.binding_digest,receipt_bytes,patch_bytes,receipt_sha256:digest(receipt_bytes),patch_sha256:digest(patch_bytes)};
+ const payload=makeOwnerEnvelopePayload(envelope,binding);
+ assert.deepEqual(readOwnerEnvelopePayload(payload,binding),envelope);
+ for(const bad of [{...payload,binding_digest:"2".repeat(64)},{...payload,receipt_b64:payload.receipt_b64.replace(/^./,"A")},{...payload,patch_b64:payload.patch_b64.replace(/=+$/,"")},{...payload,extra:true}])assert.throws(()=>readOwnerEnvelopePayload(bad,binding),/PYDANTIC_OWNER_RECEIPT_MISMATCH/);
+});
+if(process.env.PRODUCTION_PY_CANDIDATE_FIXTURE==="1")test("real native SDK owner, restricted virtual filesystem, exact produced artifact and read-only reconciliation",async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"pydantic-owner-test-")),repo=path.join(root,"repo"),runtime=path.join(root,"runtime");
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));fs.mkdirSync(repo);fs.writeFileSync(path.join(repo,"a.js"),"module.exports=42;\n");fs.writeFileSync(path.join(repo,".env"),"FIXTURE_PRIVATE=should-not-appear\n");fs.writeFileSync(path.join(repo,"other.js"),"module.exports=7;\n");
+ const git=args=>cp.execFileSync("git",["-C",repo,...args],{stdio:["ignore","pipe","pipe"]});
+ git(["init","-q"]);git(["add","."]);git(["-c","user.name=Fixture","-c","user.email=fixture@localhost","commit","-qm","baseline"]);
+ const policy=new RepoPolicy({workspaceRoot:root,allowlist:"repo"}),evidence=new RuntimeEvidenceStore(runtime),patchService=new PatchService({runtimeRoot:runtime,repoPolicy:policy});
+ const port=createPydanticCandidatePort({repoPolicy:policy,runtimeEvidence:evidence,gate:{origin:new URL(process.env.FACTORY_GATE_URL).origin,model_id:PERSONAL_MODEL_IDS.mimo9b,max_output_tokens:512},apiKey:process.env.FACTORY_GATE_KEY,python:process.env.FIXTURE_PYTHON,workerEnv:{PYTHONPATH:process.env.PYTHONPATH},requestLimit:10,...(process.env.PRODUCTION_SUPPORT==="1"?{inferenceSupport:{schema:"gace.ai-core.inference-support/v1",purpose:"patch_engineer",budget_mode:"auto",answer_reserve_tokens:128}}:{})});
+ const raw="Create b.js exporting 43, candidate only, no unrelated changes.",packet=makePatchPacket({runId:"run_production_pydantic_fixture",developmentRef:"development_fixture",repositoryRevision:repositorySnapshotId(repo),paths:["b.js"],preconditionHashes:{},requirementInput:{verbatim_request:raw,verbatim_task:raw,verbatim_context:{},specification:null}});
+ const binding=makeNativeMiMoCandidateBinding({runId:"run_production_pydantic_fixture",workId:"candidate",attempt:1,graphBinding:"1".repeat(64),ownerRouteBinding:port.route_binding,publicAsset:PYDANTIC_ASSET,packet,repo,nativeTask:raw});
+ let settled=null;const loadEnvelope=()=>settled,settleEnvelope=async envelope=>{assert.equal(settled,null);settled=envelope;return settled;};
+ const seen=new Map(),accountDispatch=async(id,event)=>{if(seen.has(id))return {authorized:false};seen.set(id,event);return {authorized:true};};
+ assert.equal(port.reconcile({binding,loadEnvelope}),null);
+ if(process.env.PRODUCTION_PY_DENY_FIXTURE==="1"){
+  await assert.rejects(()=>port.dispatch({binding,repo,task:raw,accountDispatch,loadEnvelope,settleEnvelope}));
+  assert.equal(port.reconcile({binding,loadEnvelope}),null);assert.equal(git(["status","--porcelain"]).toString(),"");return;
+ }
+ const envelope=await port.dispatch({binding,repo,task:raw,accountDispatch,loadEnvelope,settleEnvelope});
+ assert.deepEqual(port.reconcile({binding,loadEnvelope}),envelope);assert.ok([...seen.values()].some(e=>e.kind==="TOOL_REQUEST"));
+ const {candidate,receipt}=prepareNativeMiMoCandidate({binding,packet,repo,nativeTask:raw,envelope,patchService,task:raw});
+ assert.equal(receipt.authority,"CANDIDATE_ONLY_NOT_ACCEPTANCE");if(process.env.PRODUCTION_SUPPORT==="1"){assert.equal(receipt.inference_support_observations.requests,receipt.model_calls);assert.equal(receipt.inference_support_observations.auto_requests,receipt.model_calls);assert.equal(receipt.inference_support_observations.semantic_verified,false);}assert.deepEqual(isolatedOperations(candidate).operations.map(o=>[o.path,o.content_utf8]),[["b.js","module.exports=43;\n"]]);
+ assert.equal(git(["status","--porcelain"]).toString(),"");assert.equal(fs.existsSync(path.join(repo,"b.js")),false);assert.equal(fs.readFileSync(path.join(repo,"other.js"),"utf8"),"module.exports=7;\n");
+ await assert.rejects(()=>port.dispatch({binding,repo,task:raw,accountDispatch,loadEnvelope,settleEnvelope}),/PYDANTIC_OWNER_ALREADY_SETTLED/);
+});

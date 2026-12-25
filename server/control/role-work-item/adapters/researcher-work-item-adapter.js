@@ -4,7 +4,7 @@ const {ContinuationError}=require("../continuation.js");
 const {isOutputLimit,isReviewContextLimit}=require("../../tool-loop.js");
 const {parseAndValidateRoleOutput}=require("../../role-output-validator.js");
 const {stableStringify,makeEvidenceRecord,assertEvidenceRecord}=require("../../evidence-registry.js");
-const {assertToolResultIntegrity}=require("../../read-only-tool-runtime.js");
+const {assertToolResultIntegrity,collectionEvidenceRecords}=require("../../read-only-tool-runtime.js");
 const {verifiedPublicSourceReceipt,quoteStatus,MAX_TEXT}=require("../../source-verifier.js");
 const {createHash}=require("node:crypto");
 const {enrichPrimarySourceIdentity,licenseRequirementClauses}=require("../../source-document-kind.js");
@@ -97,6 +97,11 @@ function recoveryScope(prompt,ids){
     const previous=registered.get(record.evidence_id);
     if(previous&&hash(previous)!==hash(record))throw new ContinuationError("RESEARCH_RECOVERY_EVIDENCE_CONFLICT");
     registered.set(record.evidence_id,record);
+  }
+  // A saved collection receipt is sufficient to reconstruct individually
+  // admitted sources; never reacquire or invent a source on continuation.
+  for(const result of observed.values())for(const source of collectionEvidenceRecords(result)){
+    registerEvidence(source);add("registered_evidence",source);
   }
   for(const record of task.registered_tool_evidence){
     if(record?.completed_observation_evidence_ref){

@@ -38,7 +38,7 @@ test('MCP inputs map to existing CLI contract without a second workflow', () => 
 
   assert.deepEqual(buildCliArgs('debugai_verify', {
     repo: '/repo/a', task: 'verify fix', paths: ['a.js'], change_scope: ['a.js', 'test/a.test.js'],
-  }), ['verify', '--repo', '/repo/a', 'verify fix', '--paths', 'a.js', '--change-scope', 'a.js,test/a.test.js']);
+  }), ['verify', '--input-json', JSON.stringify({repo:'/repo/a',task:'verify fix',paths:['a.js'],change_scope:['a.js','test/a.test.js']})]);
 });
 
 test('MCP invocation delegates to existing execute function and returns structured text', async () => {

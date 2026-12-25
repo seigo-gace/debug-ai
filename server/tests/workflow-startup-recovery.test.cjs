@@ -1290,7 +1290,7 @@ test("deterministic invocation envelope failure is blocked at the first failure,
  await assert.rejects(wf.resumeAnalysis({runId:accepted.run_id}),/RUN_NOT_RECOVERABLE:BLOCKED/);
 });
 
-for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false,planningRed=null,applyGraph=false,researchRed=null,acceptanceRetry=false,explicitDiagnosis=null,lostCommandReceipt=false,lostCandidateReceipt=false,lostGraphResult=null,repairEvidence=false} of [{redFirst:false,dispute:false},{redFirst:false,dispute:false,lostCandidateReceipt:true},{redFirst:false,dispute:false,lostGraphResult:"source"},{redFirst:false,dispute:false,lostGraphResult:"verification"},{redFirst:false,dispute:false,reviewFirst:true,lostGraphResult:"repair"},{redFirst:true,dispute:false},{redFirst:true,dispute:false,repairEvidence:true},{redFirst:true,dispute:true},{redFirst:false,dispute:false,reviewFirst:true},{redFirst:true,dispute:true,viaApi:true},{redFirst:false,dispute:false,reviewFirst:true,viaApi:true,simple:true},{redFirst:false,dispute:false,planningRed:"design"},{redFirst:false,dispute:false,planningRed:"design",lostCommandReceipt:true},{redFirst:false,dispute:false,planningRed:"planning"},{redFirst:false,dispute:false,researchRed:"external-replan",lostCommandReceipt:true},{redFirst:false,dispute:false,planningRed:"design",applyGraph:true},{redFirst:false,dispute:false,researchRed:"external"},{redFirst:false,dispute:false,researchRed:"source"},{redFirst:false,dispute:false,researchRed:"external-stalled"},{redFirst:false,dispute:false,researchRed:"external-replan",applyGraph:true},{redFirst:false,dispute:false,researchRed:"external-field-recovery"},{redFirst:false,dispute:false,acceptanceRetry:true},{redFirst:false,dispute:false,acceptanceRetry:true,viaApi:true},{redFirst:false,dispute:false,explicitDiagnosis:"FAIL"},{redFirst:false,dispute:false,explicitDiagnosis:"PASS"}])test("compound graph connects source and external research, reviewed design, reviewed plan, candidate and shared Sandbox receipts; repair="+redFirst+"; dispute="+dispute+"; final review repair="+reviewFirst+"; HTTP ingress="+viaApi+"; direct candidate="+simple+"; prerequisite rejection="+planningRed+"; explicit apply="+applyGraph+"; research gap="+researchRed+"; acceptance retry="+acceptanceRetry+"; explicit diagnosis="+explicitDiagnosis+"; lost command receipt="+lostCommandReceipt+"; lost candidate receipt="+lostCandidateReceipt+"; lost graph result="+lostGraphResult+"; repair evidence="+repairEvidence,async t=>{
+for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false,planningRed=null,applyGraph=false,researchRed=null,acceptanceRetry=false,explicitDiagnosis=null,lostCommandReceipt=false,lostCandidateReceipt=false,lostGraphResult=null,repairEvidence=false,nativeCandidate=false,pydanticCandidate=false,lostNativeReply=false,unknownNativeReply=false,lostRepairReply=false,unknownRepairReply=false,lostVerifyProgress=null} of [{redFirst:true,dispute:false,nativeCandidate:true,pydanticCandidate:true,lostRepairReply:true},{redFirst:true,dispute:false,nativeCandidate:true,pydanticCandidate:true,unknownRepairReply:true},{redFirst:false,dispute:false,reviewFirst:true,nativeCandidate:true,pydanticCandidate:true},{redFirst:false,dispute:false,nativeCandidate:true,pydanticCandidate:true,unknownNativeReply:true},{redFirst:true,dispute:false,nativeCandidate:true,pydanticCandidate:true,lostVerifyProgress:"after_repair"},{redFirst:false,dispute:false,nativeCandidate:true,pydanticCandidate:true,lostNativeReply:true},{redFirst:true,dispute:false,nativeCandidate:true,lostVerifyProgress:"unknown_base"},{redFirst:true,dispute:false,nativeCandidate:true,lostVerifyProgress:"before_repair"},{redFirst:true,dispute:false,nativeCandidate:true,lostVerifyProgress:"after_repair"},{redFirst:true,dispute:false,nativeCandidate:true,lostVerifyProgress:"unknown_repair"},{redFirst:true,dispute:false,nativeCandidate:true},{redFirst:false,dispute:false,nativeCandidate:true,lostNativeReply:true},{redFirst:false,dispute:false},{redFirst:false,dispute:false,lostCandidateReceipt:true},{redFirst:false,dispute:false,lostGraphResult:"source"},{redFirst:false,dispute:false,lostGraphResult:"verification"},{redFirst:false,dispute:false,reviewFirst:true,lostGraphResult:"repair"},{redFirst:true,dispute:false},{redFirst:true,dispute:false,repairEvidence:true},{redFirst:true,dispute:true},{redFirst:false,dispute:false,reviewFirst:true},{redFirst:true,dispute:true,viaApi:true},{redFirst:false,dispute:false,reviewFirst:true,viaApi:true,simple:true},{redFirst:false,dispute:false,planningRed:"design"},{redFirst:false,dispute:false,planningRed:"design",lostCommandReceipt:true},{redFirst:false,dispute:false,planningRed:"planning"},{redFirst:false,dispute:false,researchRed:"external-replan",lostCommandReceipt:true},{redFirst:false,dispute:false,planningRed:"design",applyGraph:true},{redFirst:false,dispute:false,researchRed:"external"},{redFirst:false,dispute:false,researchRed:"source"},{redFirst:false,dispute:false,researchRed:"external-stalled"},{redFirst:false,dispute:false,researchRed:"external-replan",applyGraph:true},{redFirst:false,dispute:false,researchRed:"external-field-recovery"},{redFirst:false,dispute:false,acceptanceRetry:true},{redFirst:false,dispute:false,acceptanceRetry:true,viaApi:true},{redFirst:false,dispute:false,explicitDiagnosis:"FAIL"},{redFirst:false,dispute:false,explicitDiagnosis:"PASS"}])test("compound graph connects source and external research, reviewed design, reviewed plan, candidate and shared Sandbox receipts; repair="+redFirst+"; dispute="+dispute+"; final review repair="+reviewFirst+"; HTTP ingress="+viaApi+"; direct candidate="+simple+"; prerequisite rejection="+planningRed+"; explicit apply="+applyGraph+"; research gap="+researchRed+"; acceptance retry="+acceptanceRetry+"; explicit diagnosis="+explicitDiagnosis+"; lost command receipt="+lostCommandReceipt+"; lost candidate receipt="+lostCandidateReceipt+"; lost graph result="+lostGraphResult+"; repair evidence="+repairEvidence+"; native candidate="+nativeCandidate+"; pydantic candidate="+pydanticCandidate+"; lost repair reply="+lostRepairReply+"; unknown repair reply="+unknownRepairReply+"; unknown native reply="+unknownNativeReply+"; lost native reply="+lostNativeReply+"; lost verification progress="+lostVerifyProgress,async t=>{
  const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto");
  const {PLANNING_DELIVERABLE_FIELDS}=require("../command-module/index.js");
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"personal-compound-graph-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
@@ -1312,11 +1312,21 @@ for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false,planning
  }
  let lostGraph=0;
  if(lostGraphResult){const commit=authority.commitDurable.bind(authority),{contentHash}=require("../../orchestrator/durable-contracts.js");authority.commitDurable=async args=>{const target=args.immutableRecords?.find(r=>r.record?.payload?.status==="RESULT"&&(lostGraphResult==="source"?r.record?.refs?.stage==="graph_task_"+contentHash("source").slice(0,32):lostGraphResult==="verification"?r.record?.refs?.stage==="graph_task_"+contentHash("verify_a").slice(0,32):r.record?.refs?.stage?.startsWith("graph_review_cycle_")&&r.record?.payload?.observation?.result?.verification));if(target&&!lostGraph){lostGraph++;throw Object.assign(Error("NETWORK_TIMEOUT"),{outcome_unknown:true});}return commit(args);};}
+ let progressLoss=0;
+ if(lostVerifyProgress){
+  const commit=authority.commitDurable.bind(authority);
+  authority.commitDurable=async args=>{
+   const target=args.immutableRecords?.find(r=>lostVerifyProgress==="after_repair"?r.record?.refs?.stage?.startsWith("graph_verified_"):r.record?.refs?.stage?.startsWith("graph_verify_progress_")&&r.record?.payload?.state===(lostVerifyProgress==="unknown_base"?"BASE_READY":"REPAIR_PENDING"));
+   if(target&&!progressLoss){progressLoss++;if(lostVerifyProgress==="unknown_repair"){await commit(args);throw Object.assign(Error("EPOCH_FENCED"),{code:"EPOCH_FENCED",outcome_unknown:true});}throw Object.assign(Error("NETWORK_TIMEOUT"),{outcome_unknown:true});}
+   return commit(args);
+  };
+ }
  let lostCandidate=0;
  if(lostCandidateReceipt){const persist=patchService.persistCandidate.bind(patchService);patchService.persistCandidate=candidate=>{const actual=persist(candidate);if(lostCandidate++===0)throw Object.assign(Error("CANDIDATE_PERSIST_OUTCOME_UNKNOWN"),{outcome_unknown:true});return actual;};}
  const directTask="Create b.js exporting 43, test without applying. Use exactly one export assignment.";
  if(applyGraph)fs.writeFileSync(path.join(repo,"package.json"),JSON.stringify({name:"fixture",scripts:{test:"node -e \"require('node:assert/strict').equal(require('./b.js'),43)\""}}));
  if(explicitDiagnosis){fs.writeFileSync(path.join(repo,"a.js"),"module.exports="+(explicitDiagnosis==="FAIL"?"42":"43")+";\n");fs.writeFileSync(path.join(repo,"package.json"),JSON.stringify({name:"fixture",scripts:{test:"node -e \"require('node:assert/strict').equal(require('./a.js'),43)\""}}));}
+ if(nativeCandidate){const git=(...args)=>require("node:child_process").execFileSync("git",["-C",repo,...args],{stdio:"pipe"});git("init","-q");git("add",".");git("-c","user.email=fixture@example.invalid","-c","user.name=Fixture","commit","-qm","fixture");}
  const rawRequest=explicitDiagnosis?"Diagnose the reproduced wrong export in a.js, independently review the diagnosis, design and plan the correction with independent reviews, then create and test a candidate without applying. a.js must export 43.":simple?JSON.stringify({task:directTask,paths:["b.js"],acceptance_catalog:[{acceptance_id:"export",requirement:"Create b.js exporting 43",verification:"Executed export assertion"},{acceptance_id:"isolated",requirement:"test without applying",verification:"Isolated Sandbox and unchanged repository"},{acceptance_id:"single",requirement:"Use exactly one export assignment.",verification:"Compare actual candidate source"}]}):"Read a.js, research CommonJS export contract, produce design and development plan for b.js exporting 43, independently review each, create and test candidate "+(applyGraph?"and apply after explicit parent approval":"without applying")+". Use exactly one export assignment.";
  const calls=[],candidateChecks=[],fixtureErrors=[],planningAttempts=new Map();let reads=0,searches=0,plannerCalls=0,baselineChecks=0;const repairWorkCalls=new Map();
  const external={title:"CommonJS modules",url:"https://nodejs.org/api/modules.html",authority:"REGISTERED_PUBLIC_KB",excerpt:"module.exports defines the exported value.",source_ref:"fixture-node-modules",version:"v22",canonical_record_id:"fixture-node-v22"};
@@ -1387,7 +1397,7 @@ for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false,planning
     return {content:JSON.stringify({diagnosis_status:"HYPOTHESES_RETAINED",hypotheses:[{id:"H1",status:"HYPOTHESIS",statement:reviewFirst?"The exact candidate assigns module.exports twice, contrary to the single assignment requirement.":p.prior_diagnosis?"The executed assertion confirms the candidate exports 42; its literal export violates the required value 43.":"The isolated candidate exports 42 instead of the required 43.",evidence_refs:[failed.evidence_id,...(reviewFirst?p.upstream_evidence.filter(e=>e.payload?.kind==="file_change_scope").map(e=>e.evidence_id):[])],counter_evidence_refs:[],falsification_condition:reviewFirst?"The exact candidate contains a single export assignment.":"The exact candidate returns 43."}],confirmed_root_cause:null,unsupported_claims:[]})};
    }
    if(role==="patch_engineer"){
-    assert.equal(model,"mimo9b");calls.push(p.previous_candidate?"repair":"candidate");
+    assert.equal(model,"mimo9b");if(nativeCandidate)assert.ok(p.previous_candidate,"native initial candidate must not use legacy JSON");calls.push(p.previous_candidate?"repair":"candidate");
     if(p.previous_candidate){assert.equal(p.diagnosis.hypotheses[0].id,"H1");assert.equal(p.diagnosis_review.verdict,"PASS");if(!simple){assert.ok(p.upstream_evidence.some(e=>e.source_type==="OFFICIAL_EXTERNAL"));assert.ok(p.upstream_tool_evidence.some(e=>e.tool==="source.read"||e.evidence_id?.startsWith("TRE_")));}}
     const context=p.patch_packet.payload.requirement_contract.input.verbatim_context;
     if(!simple)assert.deepEqual(context.planning_deliverables.map(a=>a.capability).sort(),["design","planning"]);else assert.equal(context.planning_deliverables,undefined);
@@ -1423,7 +1433,53 @@ for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false,planning
    const run=require("node:child_process").spawnSync(process.execPath,["-e",explicitDiagnosis?"require('node:assert/strict').equal(require('./a.js'),43)":"require('node:assert/strict').equal(require('./b.js'),43)"],{cwd:isolated,encoding:"utf8"});
    return {status:run.status===0?"FINAL_VALID":"FINAL_INVALID",checks:[{kind:"deterministic_sandbox_check",check_type:"UNIT",name:"fixture:required-export",status:run.status===0?"PASS":"FAIL",executed:true,timed_out:false,exit_code:run.status,stdout:run.stdout,stderr:run.stderr,patch_candidate_id:candidate.id,patch_candidate_hash:candidate.candidate_hash,sandbox:{backend:"sidecar+landlock+seccomp"},candidate_construction:"MATERIALIZED_VERIFIED"}]};
  }};
- const w=createWorkflow({aiCore,authority,repoPolicy:policy,patchService,sandboxVerification,evidenceSearch,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot)});
+ let nativeDispatches=0,nativeReconciles=0,nativeEnvelope=null,nativeBinding=null;const ownerReceipts=new Map();
+ const candidateAsset=require("../control/native-mimo-candidate.js").PYDANTIC_ASSET;
+ const productionPort=pydanticCandidate&&process.env.PRODUCTION_PY_PARENT_FIXTURE==="1"?require("../control/pydantic-candidate-port.js").createPydanticCandidatePort({repoPolicy:policy,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot),gate:{origin:new URL(process.env.FACTORY_GATE_URL).origin,model_id:require("../roles.js").PERSONAL_MODEL_IDS.mimo9b,max_output_tokens:512},apiKey:process.env.FACTORY_GATE_KEY,python:process.env.FIXTURE_PYTHON,workerEnv:{PYTHONPATH:process.env.PYTHONPATH},requestLimit:10,inferenceSupport:{schema:"gace.ai-core.inference-support/v1",purpose:"patch_engineer",budget_mode:"auto",answer_reserve_tokens:128}}):null;
+ const nativeMiMoCandidatePort=nativeCandidate?{route_binding:productionPort?.route_binding??"c".repeat(64),...(pydanticCandidate?{public_asset:candidateAsset}:{}),dispatch:async({binding,repo:target,task,accountDispatch,loadEnvelope,settleEnvelope})=>{
+   nativeDispatches++;const repair=Boolean(pydanticCandidate&&binding.attempt>1);if(!repair)nativeBinding=binding;assert.equal(target,repo);calls.push(repair?"repair":"candidate");
+   if(productionPort){const artifact=await productionPort.dispatch({binding,repo:target,task,accountDispatch,loadEnvelope,settleEnvelope});if(repair&&lostRepairReply||!repair&&lostNativeReply){new RuntimeEvidenceStore(runtimeRoot,{retentionMs:0}).rotate(Date.now()+1000);throw Error("fixture production owner lost reply");}return artifact;}
+   const dir=path.join(root,repair?"native-fixture-repair":"native-fixture"),exec=require("node:child_process").execFileSync,sha=x=>require("node:crypto").createHash("sha256").update(x).digest("hex");
+   exec("git",["clone","--quiet","--local",repo,dir],{stdio:"pipe"});
+   let sdkCalls=1,sdkSteps=1;
+   if(pydanticCandidate&&process.env.PYDANTIC_PARENT_FIXTURE_RUNNER){
+     const taskFile=path.join(root,repair?"repair-task.txt":"task.txt");fs.writeFileSync(taskFile,task);
+     const child=require("node:child_process").spawn("python",[process.env.PYDANTIC_PARENT_FIXTURE_RUNNER,dir,taskFile],{stdio:["pipe","pipe","inherit"],env:process.env});
+     const done=new Promise((resolve,reject)=>{child.on("error",reject);child.on("exit",code=>code===0?resolve():reject(Error("SDK_EXIT_"+code)));});
+     let final=null;
+     try{
+       for await(const line of require("node:readline").createInterface({input:child.stdout})){
+         const event=JSON.parse(line);
+         if(event.kind==="account"){
+           const decision=await accountDispatch(event.event_id,event.event);
+           assert.equal(decision.authorized,true);
+           child.stdin.write(JSON.stringify(decision)+"\n");
+         }else if(event.kind==="complete"){assert.ok(!final);final=event;child.stdin.end();}
+         else throw Error("UNEXPECTED_SDK_EVENT");
+       }
+       await done;assert.ok(final&&final.restored&&final.model_calls>=1);sdkCalls=final.model_calls;sdkSteps=final.events;
+       assert.equal(fs.existsSync(path.join(dir,"protected.txt")),false);
+       assert.equal(fs.readFileSync(path.join(dir,"b.js"),"utf8"),"module.exports="+(redFirst&&!repair?"42":"43")+";\n"+(reviewFirst&&!repair?"module.exports=43; /* redundant */\n":""));
+     }finally{if(child.exitCode===null)child.kill();}
+   }else{
+     assert.equal((await accountDispatch("native-request-1",{kind:"MODEL_REQUEST"})).authorized,true);
+     assert.equal((await accountDispatch("native-request-1",{kind:"MODEL_REQUEST"})).authorized,false);
+     assert.equal((await accountDispatch("native-tool-1",{kind:"TOOL_REQUEST"})).authorized,true);
+     assert.equal((await accountDispatch("native-usage-1",{kind:"MODEL_USAGE",total_tokens:13})).authorized,true);
+     fs.writeFileSync(path.join(dir,"b.js"),"module.exports="+(redFirst&&!repair?"42":"43")+";\n"+(reviewFirst&&!repair?"module.exports=43; /* redundant */\n":""));
+   }
+   exec("git",["-C",dir,"add","--intent-to-add","."],{stdio:"pipe"});
+   const patch=exec("git",["-C",dir,"diff","--binary",binding.source_revision],{stdio:"pipe"});
+   const receipt=Buffer.from(JSON.stringify({schema:pydanticCandidate?"ai-core.pydantic-coder-candidate-receipt/v1":"ai-core.mimo-harness-receipt/v1",public_asset:pydanticCandidate?candidateAsset:{name:"mimoagent",revision:"c3df8469f250b15e7906487a6d52be4c1827a509"},source_revision:binding.source_revision,model:binding.model,task,status:"Idle",steps:sdkSteps,model_calls:sdkCalls,execution_identity:{model:binding.model,source_revision:binding.source_revision},candidate:{revision:binding.source_revision,bytes:patch.length,patch_sha256:sha(patch)},messages:[{content:"fixture private raw native transcript"}]}));
+   nativeEnvelope={binding_digest:binding.binding_digest,receipt_sha256:sha(receipt),patch_sha256:sha(patch),receipt_bytes:receipt,patch_bytes:patch};
+   if(unknownNativeReply||repair&&unknownRepairReply){nativeEnvelope=null;throw Error("fixture unknown native completion");}
+   if(pydanticCandidate){await settleEnvelope(nativeEnvelope);assert.deepEqual(loadEnvelope(),nativeEnvelope);new RuntimeEvidenceStore(runtimeRoot,{retentionMs:0}).rotate(Date.now()+1000);}
+   else ownerReceipts.set(binding.binding_digest,nativeEnvelope);
+   if(repair&&lostRepairReply)throw Error("fixture repair disconnect after receipt persisted");
+   if(lostNativeReply)throw Error("fixture disconnect after receipt persisted");
+   return nativeEnvelope;
+ },reconcile:async({binding,loadEnvelope})=>{nativeReconciles++;return productionPort?productionPort.reconcile({binding,loadEnvelope}):pydanticCandidate?loadEnvelope():ownerReceipts.get(binding.binding_digest)??null;}}:null;
+ const w=createWorkflow({aiCore,authority,repoPolicy:policy,patchService,sandboxVerification,evidenceSearch,nativeMiMoCandidatePort,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot)});
  const node=(task_id,kind,role,paths=[],depends_on=[])=>({task_id,kind,role,paths,depends_on,deliverable:task_id==="source"?"Inspect a.js":task_id==="external"?"Research Node CommonJS export contract":task_id,verification:"Preserve original export and exact test evidence",acceptance_ids:["export"]});
  const graph=[node("source","research","code_scout",["a.js"]),node("external","research","researcher"),node("design","design","researcher",[],["source","external"]),node("design_review","review","local_reviewer",[],["design"]),node("planning","planning","researcher",[],["design_review"]),node("planning_review","review","local_reviewer",[],["planning"]),node("candidate","candidate","patch_engineer",["b.js"],["planning_review"]),node("verify_a","verification","tool",[],["candidate"]),node("verify_b","verification","tool",[],["candidate"]),node("candidate_review","review","local_reviewer",[],["verify_a","verify_b"])];
  if(lostGraphResult==="verification"){graph.splice(graph.findIndex(t=>t.task_id==="verify_b"),1);graph.find(t=>t.task_id==="candidate_review").depends_on=["verify_a"];}
@@ -1456,9 +1512,51 @@ for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false,planning
  }
  if(explicitDiagnosis==="PASS"){assert.equal(st.durable.job_status,"BLOCKED",JSON.stringify({st,calls,fixtureErrors}));assert.equal(baselineChecks,1);assert.equal(candidateChecks.length,0);assert.ok(!calls.includes("initial_diagnosis"));return;}
  if(researchRed==="external-stalled"){assert.equal(st.durable.job_status,"BLOCKED");assert.equal(result.state,"DEVELOPMENT_GRAPH_INCOMPLETE");assert.equal(result.pending_reconciliation,false);assert.deepEqual(calls.slice(0,2).sort(),["external","source"]);assert.deepEqual(calls.slice(2),["external","external_revision","external_revision"]);assert.equal(searches,1);assert.equal(candidateChecks.length,0);assert.equal(result.graph_results.find(r=>r.task_id==="candidate").status,"DEPENDENCY_PENDING");assert.equal(result.research_correction_history.length,1);return;}
+ if(unknownRepairReply){
+  assert.equal(st.durable.job_status,"BLOCKED",JSON.stringify({st,calls}));assert.equal(st.development_graph.pending_reconciliation,true);assert.equal(nativeDispatches,2);assert.equal(nativeReconciles,1);assert.equal(candidateChecks.length,1);assert.equal(fs.existsSync(path.join(repo,"b.js")),false);assert.equal(fs.readFileSync(path.join(root,"native-fixture-repair","b.js"),"utf8"),"module.exports=43;\n");assert.equal((await w.startAnalysis(input,opts)).run_id,accepted.run_id);assert.equal(nativeDispatches,2);return;
+ }
+ if(unknownNativeReply){
+  assert.equal(st.durable.job_status,"BLOCKED",JSON.stringify({st,calls}));
+  assert.equal(st.development_graph.pending_reconciliation,true);
+  assert.equal(nativeDispatches,1);assert.equal(nativeReconciles,3);assert.equal(candidateChecks.length,0);
+  assert.equal(fs.readFileSync(path.join(root,"native-fixture","b.js"),"utf8"),"module.exports=43;\n");
+  assert.equal(fs.existsSync(path.join(repo,"b.js")),false);
+  assert.equal((await w.startAnalysis(input,opts)).run_id,accepted.run_id);
+  assert.equal(nativeDispatches,1);
+  return;
+ }
+ if(lostVerifyProgress){
+  assert.equal(progressLoss,1);
+  const refs=authority.loadDurable(accepted.run_id).manifest.workflow_input_refs,progressRefs=Object.entries(refs).filter(([k])=>k.startsWith("graph_verify_progress_"));
+  if(lostVerifyProgress==="unknown_base")assert.equal(progressRefs.length,0);
+  else{
+   assert.equal(progressRefs.length,1);
+   const p=authority.readDurableRecord(progressRefs[0][1]).payload;
+   assert.equal(p.state,lostVerifyProgress==="unknown_repair"?"REPAIR_PENDING":"REPAIR_READY");
+   assert.equal(p.snapshot.candidateVerification.patch_candidate_id,p.snapshot.candidate_id);
+   assert.equal(p.snapshot.candidateVerification.patch_candidate_hash,p.snapshot.candidate_hash);
+   assert.equal(p.initial_candidate_id,candidateChecks[0]);
+   assert.equal(p.snapshot.candidate_id,candidateChecks.at(-1));
+   assert.equal(p.snapshot.candidateVerification.status,lostVerifyProgress==="unknown_repair"?"FINAL_INVALID":"FINAL_VALID");
+  }
+  if(["unknown_base","unknown_repair"].includes(lostVerifyProgress)){
+   assert.ok(st.development_graph?.pending_reconciliation===true,JSON.stringify({st,calls}));
+   assert.equal(candidateChecks.length,1);assert.ok(!calls.includes("repair"));return;
+  }
+ }
+
  if(lostCommandReceipt)assert.equal(injectedLoss,1);
  if(lostGraphResult)assert.equal(lostGraph,1);
  if(lostGraphResult==="verification")assert.ok(Object.keys(authority.loadDurable(accepted.run_id).manifest.workflow_input_refs).some(k=>k.startsWith("graph_verified_")));
+ if(nativeCandidate){
+  assert.equal(nativeDispatches,pydanticCandidate&&(redFirst||reviewFirst)?2:1);assert.equal(nativeReconciles,lostNativeReply||lostRepairReply?1:0);
+  const refs=authority.loadDurable(accepted.run_id).manifest.workflow_input_refs;
+  assert.equal(Object.keys(refs).filter(k=>k.startsWith("graph_native_mimo_")).length,pydanticCandidate&&(redFirst||reviewFirst)?2:1);
+  if(pydanticCandidate&&(process.env.PYDANTIC_PARENT_FIXTURE_RUNNER||productionPort))assert.ok(Object.keys(refs).filter(k=>k.startsWith("native_mimo_budget_")).length>3);else assert.equal(Object.keys(refs).filter(k=>k.startsWith("native_mimo_budget_")).length,pydanticCandidate&&(redFirst||reviewFirst)?6:3);
+  const native=result.graph_results.find(r=>r.task_id==="candidate").result.native_mimo_receipt;
+  assert.equal(native.binding_digest,nativeBinding.binding_digest);if(pydanticCandidate)assert.deepEqual(native.public_asset,candidateAsset);assert.equal(native.authority,"CANDIDATE_ONLY_NOT_ACCEPTANCE");
+  assert.doesNotMatch(JSON.stringify(result),/fixture private raw native transcript/);
+ }
  if(lostCandidateReceipt){assert.equal(lostCandidate,1);assert.equal(calls.filter(x=>x==="candidate").length,1);assert.equal(candidateChecks.length,1);}
  assert.equal(st.durable.job_status,"DONE",JSON.stringify({durable:st.durable,graph:result?.graph_results?.map(r=>({task_id:r.task_id,status:r.status,code:r.code,diagnosis_performed:r.diagnosis_performed,diagnosis_review_complete:r.diagnosis_review_complete,result:r.result})),calls,fixtureErrors}));
  assert.equal(result.state,"CANDIDATE_TESTS_AND_REVIEW_OBSERVED",JSON.stringify({graph:result.graph_results,calls,fixtureErrors}));
@@ -1476,7 +1574,7 @@ for(const {redFirst,dispute,reviewFirst=false,viaApi=false,simple=false,planning
  if(planningRed){assert.equal(result.planning_correction_history.length,1);const c=result.planning_correction_history[0];assert.equal(c.task_id,planningRed);assert.notEqual(c.prior_deliverable_ref,c.corrected_deliverable_ref);assert.equal(c.reviews[0].verdict,"PASS");assert.ok(Object.keys(c.prior_refs).length>=2);assert.equal(result.graph_results.find(r=>r.task_id===planningRed).result.deliverable_ref,c.corrected_deliverable_ref);}
  if(reviewFirst){assert.ok(Object.keys(authority.loadDurable(accepted.run_id).manifest.workflow_input_refs).some(k=>k.startsWith("graph_repair_")));assert.equal(result.review_correction_history.length,1);const h=result.review_correction_history[0];assert.equal(h.repair_status,"RESULT");assert.notEqual(h.original_candidate_id,h.corrected_candidate_id);assert.equal(h.rejections[0].review.verdict,"FAIL");assert.equal(h.reviews[0].verdict,"PASS");}
  if(repairEvidence){assert.deepEqual([...repairWorkCalls.entries()].sort(),[["diagnoser",3],["patch_engineer",3]]);const refs=authority.loadDurable(accepted.run_id).manifest.workflow_input_refs;const supplemental=Object.entries(refs).filter(([k])=>k.startsWith("role_supplement_")).map(([,v])=>authority.readDurableRecord(v).payload);assert.equal(supplemental.length,2);assert.ok(supplemental.every(v=>v.status==="OBSERVED"&&v.state.observations.some(o=>o.results.some(r=>r.result.status==="OK"))));}
- if(redFirst||reviewFirst){const v=result.graph_results.find(r=>r.task_id===(simple?"verify":"verify_a")).result;assert.equal(v.diagnosis_outcome.state,"REVIEWED_CANDIDATE_DIAGNOSIS");if(dispute){assert.equal(v.diagnosis_outcome.feedback.consultation.state,"ARBITRATED");assert.equal(v.diagnosis_outcome.feedback.accepted,true);}assert.equal(v.refix_history.length,1);assert.notEqual(v.candidate_id,v.initial_candidate_id);}
+ if(redFirst||reviewFirst){const v=result.graph_results.find(r=>r.task_id===(simple?"verify":"verify_a")).result;assert.equal(v.diagnosis_outcome.state,"REVIEWED_CANDIDATE_DIAGNOSIS");if(dispute){assert.equal(v.diagnosis_outcome.feedback.consultation.state,"ARBITRATED");assert.equal(v.diagnosis_outcome.feedback.accepted,true);}assert.equal(v.refix_history.length,1);assert.notEqual(v.candidate_id,v.initial_candidate_id);if(pydanticCandidate){const repair=v.refix_history[0].native_repair_receipt;assert.deepEqual(repair.public_asset,candidateAsset);assert.equal(repair.authority,"CANDIDATE_ONLY_NOT_ACCEPTANCE");assert.notEqual(repair.binding_digest,nativeBinding.binding_digest);}}
  assert.equal(searches,simple?0:["external-replan","external-field-recovery"].includes(researchRed)?2:1);assert.equal(candidateChecks.length,redFirst||reviewFirst?2:1);
  assert.equal(fs.existsSync(path.join(repo,"b.js")),false);
  if(explicitDiagnosis){assert.equal(baselineChecks,1);assert.equal(fs.readFileSync(path.join(repo,"a.js"),"utf8"),"module.exports=42;\n");assert.equal(result.graph_results.find(t=>t.task_id==="initial_review").diagnosis_review_complete,true);}
@@ -1553,22 +1651,22 @@ test("same-run field directive reaches a pending graph task through the existing
  assert.equal(calls.length,3);
 });
 
-for(const {unchanged=false,researchRecovery=null,conflict=false} of [{},{unchanged:true},{researchRecovery:"automatic"},{researchRecovery:"field"},{conflict:true}])test("standalone planning durable correction and research recovery; unchanged="+unchanged+"; research="+researchRecovery+"; conflict="+conflict,async t=>{
+for(const {unchanged=false,researchRecovery=null,conflict=false,direct=false} of [{},{unchanged:true},{researchRecovery:"automatic"},{researchRecovery:"field"},{conflict:true},{conflict:true,direct:true}])test("standalone planning durable correction and research recovery; unchanged="+unchanged+"; research="+researchRecovery+"; conflict="+conflict+"; direct="+direct,async t=>{
  const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{RuntimeEvidenceStore}=require("../runtime-evidence.js"),{randomUUID}=require("node:crypto"),{PLANNING_DELIVERABLE_FIELDS}=require("../command-module/index.js");
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"planning-revision-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
  initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
  const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
  const rawRequest=JSON.stringify({capability:"design",task:"Design an inventory for a.js with explicit verification and error handling."});
  const calls=[],artifactRefs=[];let sourceCalls=0,generations=0,replans=0,replannedReads=0,consultations=0,arbitrations=0,consultReads=0;
- const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),...(direct?{dasd_advisory_max_tokens:4096,dasd_advisory_timeout_ms:900000}:{}),
  callCommandModel:async(model,opts)=>{
   const p=JSON.parse(opts.user).task;
   if(p.case_id.startsWith("consult_")){
    assert.equal(conflict,true);const ctx=JSON.parse(p.context);
    assert.equal(ctx.assigned_work.task_id,"design");
    const result=structuredClone(plan);result.evidence_refs=p.evidence.map(e=>e.evidence_id);delete result.model_selection.role_models;
-   if(p.case_id.endsWith("_select")){assert.equal(model,"deepseek4b");consultations++;result.model_selection.roles=["code_scout"];result.model_selection.work_graph=[node("independent_source","research","code_scout",["a.js"])];}
-   else{assert.equal(model,"dasd4b");arbitrations++;assert.ok(p.case_id.endsWith("_work_arbitrate"));result.model_selection.roles=["researcher"];result.model_selection.work_graph=[{...ctx.assigned_work,depends_on:[]}];}
+   if(p.case_id.endsWith("_select")){assert.equal(direct,false);assert.equal(model,"deepseek4b");consultations++;result.model_selection.roles=["code_scout"];result.model_selection.work_graph=[node("independent_source","research","code_scout",["a.js"])];}
+   else{assert.equal(model,"dasd4b");if(direct){assert.equal(opts.maxTokens,4096);assert.ok(opts.deadlineAt-Date.now()>800000);assert.match(p.instruction,/Independently solve/);}arbitrations++;assert.ok(p.case_id.endsWith("_work_arbitrate"));result.model_selection.roles=["researcher"];result.model_selection.work_graph=[{...ctx.assigned_work,depends_on:[]}];}
    return {content:JSON.stringify(result)};
   }
   assert.equal(model,"deepseek4b");assert.equal(p.instruction,rawRequest);
@@ -1581,7 +1679,7 @@ for(const {unchanged=false,researchRecovery=null,conflict=false} of [{},{unchang
    return {content:JSON.stringify(next)};
   }
   generations++;calls.push("design");
-  if(generations===2){const feedback=JSON.parse(opts.user).planning_revision_data_only;assert.ok(feedback?.prior_deliverable?.candidate);assert.ok(feedback.independent_reviews.some(r=>r.verdict==="FAIL"&&r.claims.some(c=>c.statement.includes("Missing explicit verification"))));assert.doesNotMatch(p.context,/PLANNING_REVISION_DATA_ONLY|Missing explicit verification/);if(conflict){assert.ok(feedback.consultation_advice_data_only);assert.match(JSON.stringify(feedback.consultation_advice_data_only),/ARBITRATED/);}assert.ok(p.evidence.some(e=>JSON.parse(e.observation).payload?.kind==="planning_deliverable_model_output"));}
+  if(generations===2){const feedback=JSON.parse(opts.user).planning_revision_data_only;assert.ok(feedback?.prior_deliverable?.candidate);assert.ok(feedback.independent_reviews.some(r=>r.verdict==="FAIL"&&r.claims.some(c=>c.statement.includes("Missing explicit verification"))));assert.doesNotMatch(p.context,/PLANNING_REVISION_DATA_ONLY|Missing explicit verification/);if(conflict){assert.ok(feedback.consultation_advice_data_only);assert.match(JSON.stringify(feedback.consultation_advice_data_only),/ARBITRATED/);const r=feedback.consultation_advice_data_only.advisory_model_receipt;assert.equal(r.selected_model,"dasd4b");assert.equal(r.observed_model,"dasd4b");assert.equal(r.physical_qualification,"NOT_VERIFIED");assert.equal(r.execution_authority,"NONE");}assert.ok(p.evidence.some(e=>JSON.parse(e.observation).payload?.kind==="planning_deliverable_model_output"));}
   return {content:JSON.stringify({disposition:"PLAN",capability:"design",sections:Object.fromEntries(PLANNING_DELIVERABLE_FIELDS.design.map(k=>[k,"Inventory a.js "+(generations===2&&!unchanged?"with explicit verification and error handling":"initial design")+" "+k])),evidence_refs:p.evidence.filter(e=>JSON.parse(e.observation).payload?.kind!=="planning_deliverable_model_output").map(e=>e.evidence_id),unknowns:[]})};
  },
  callRoleModel:async(role,model,opts)=>{
@@ -1597,8 +1695,8 @@ for(const {unchanged=false,researchRecovery=null,conflict=false} of [{},{unchang
  }};
  const w=createWorkflow({aiCore,authority,repoPolicy:policy,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot)});
  const node=(task_id,kind,role,paths=[],depends_on=[])=>({task_id,kind,role,paths,depends_on,deliverable:task_id==="source"?"Inspect a.js":task_id,verification:"Inventory and verification",acceptance_ids:["inventory"]});
- const graph=[node("source","research","code_scout",["a.js"]),node("design","design","researcher",[],["source"]),node("review","review","local_reviewer",[],["design"]),...(conflict?[node("other_review","review","local_reviewer",[],["design"])]:[])];
- const plan={disposition:"PLAN",expected_decision:"Design inventory",action_plan:["Read","Design","Review"],model_selection:{roles:["code_scout","researcher","local_reviewer"],policy:"read-only",work_graph:graph},tool_selection:"source",correction:"revise from review",verification:"independent review",completion_criteria:"complete design",evidence_refs:[],unknowns:[]};
+ const graph=[...(direct?[]:[node("source","research","code_scout",["a.js"])]),node("design","design","researcher",[],direct?[]:["source"]),node("review","review","local_reviewer",[],["design"]),...(conflict?[node("other_review","review","local_reviewer",[],["design"])]:[])];
+ const plan={disposition:"PLAN",expected_decision:"Design inventory",action_plan:["Read","Design","Review"],model_selection:{roles:direct?["researcher","local_reviewer"]:["code_scout","researcher","local_reviewer"],policy:"read-only",work_graph:graph},tool_selection:"source",correction:"revise from review",verification:"independent review",completion_criteria:"complete design",evidence_refs:[],unknowns:[]};
  const opts={chatOrigin:{chat_id:randomUUID(),turn_id:randomUUID()},commandMode:"QWEN_ONLY",researchRoles:plan.model_selection.roles,commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:null,candidate:plan,graph_execution:"READ_ONLY_V1"}};
  const accepted=await w.startAnalysis({repo,rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},opts);
  for(let i=0;i<500;i++){const st=w.status(accepted.run_id);if(["DONE","BLOCKED"].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
@@ -1622,7 +1720,7 @@ for(const {unchanged=false,researchRecovery=null,conflict=false} of [{},{unchang
   assert.equal((await w.startAnalysis({repo,rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},opts)).run_id,accepted.run_id);assert.equal(generations,1);return;
  }
  assert.equal(st.durable.job_status,unchanged?"BLOCKED":"DONE",JSON.stringify(st.durable));assert.equal(r?.planning_completion?.complete,!unchanged,JSON.stringify(r));
- if(conflict){assert.equal(consultations,1);assert.equal(arbitrations,1);assert.ok(consultReads>=1);assert.equal(generations,2);assert.equal(r.planning_correction_history.length,1);assert.equal(r.patch_applied,false);return;}
+ if(conflict){assert.equal(consultations,direct?0:1);assert.equal(arbitrations,1);if(direct)assert.equal(consultReads,0);else assert.ok(consultReads>=1);assert.equal(generations,2);assert.equal(r.planning_correction_history.length,1);assert.equal(r.patch_applied,false);return;}
  assert.equal(r.planning_correction_history.length,1);assert.equal(r.patch_applied,false);assert.equal(r.pending_reconciliation,false);assert.equal(generations,2);assert.equal(sourceCalls,2);
  assert.deepEqual(calls,unchanged?["source","design","review","design"]:["source","design","review","design","review"]);
  if(!unchanged){assert.notEqual(artifactRefs[0],artifactRefs[1]);assert.equal(r.planning_deliverable.deliverable_ref,artifactRefs[1]);}

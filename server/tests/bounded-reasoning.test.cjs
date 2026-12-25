@@ -101,7 +101,7 @@ test("qwen chat path remains single completion",async()=>{
   assert.equal(bodies.length,1);
   assert.equal(bodies[0].stream,false);
 });
-test("phase-1 stream requests usage so reasoning tokens are measured; command path is deterministic",async()=>{
+test("phase-1 stream requests usage but does not equate completion with reasoning tokens; command path is deterministic",async()=>{
   const {runBoundedReasoningCompletion}=require("../adapters/bounded-reasoning.js");
   const modelId="/models/DASD-4B-Thinking.Q4_K_M.gguf";let body;
   const sse=[{model:modelId,choices:[{delta:{reasoning_content:"think"}}]},{model:modelId,choices:[{delta:{content:"answer"},finish_reason:"stop"}]},{model:modelId,choices:[],usage:{prompt_tokens:5,completion_tokens:7,total_tokens:12}}].map(x=>"data: "+JSON.stringify(x)+"\n\n").join("")+"data: [DONE]\n\n";
@@ -110,5 +110,14 @@ test("phase-1 stream requests usage so reasoning tokens are measured; command pa
   assert.deepEqual(body.stream_options,{include_usage:true});
   assert.equal(body.temperature,0);
   assert.equal(out.error,undefined);
-  assert.equal(out.bounded_reasoning?.phases?.[0]?.reasoning_tokens??out.telemetry?.phases?.[0]?.reasoning_tokens,7);
+  assert.equal(out.bounded_reasoning.phases[0].completion_tokens,7);
+  assert.equal(out.bounded_reasoning.phases[0].reasoning_tokens,null);
+});
+
+test("legacy DASD fallback does not emit raw reasoning tags or thought deltas to chat",async()=>{
+  const deltas=[];
+  const stream=sse([{model:"dasd-model",choices:[{delta:{reasoning_content:"private fixture reasoning"},finish_reason:null}]},{model:"dasd-model",choices:[{delta:{content:"<think>private fixture reasoning</think>safe answer"},finish_reason:"stop"}]}]);
+  const result=await executeBoundedReasoningForChat({spec,model:"dasd4b",options:{...opts(),onDelta:d=>deltas.push(d)},fetchImpl:async(_url,req)=>req.method==="GET"?Response.json(identity()):new Response(stream,{headers:{"content-type":"text/event-stream"}}),apiKey:"fixture",timeoutMs:60000,systemPrompt:"sys"});
+  assert.equal(result.content,"safe answer");assert.deepEqual(deltas,["safe answer"]);
+  assert.equal(extractAnswerAfterLastThink("<think>unfinished private fixture"),"");
 });

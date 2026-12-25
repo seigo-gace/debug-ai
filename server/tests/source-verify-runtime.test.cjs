@@ -167,3 +167,47 @@ test("public source verification must bind the exact retrieved receipt and liter
  assert.equal(verifiedPublicSourceReceipt(r,wrap(receipt)),true);
  for(const change of [{integrity_digest:"0".repeat(64)},{source_ref:"https://github.com/example/project/blob/other/LICENSE"},{required_quote_status:"NOT_REQUESTED"},{source_type:"OFFICIAL_EXTERNAL"}])assert.equal(verifiedPublicSourceReceipt(r,wrap({...receipt,...change})),false);
 });
+
+test("verified public blob uses exact source/version/claim and request-bound verification receipt",async()=>{
+ const f=fixture();try{
+  const {verifiedPublicSourceReceipt,verifiedPublicResearchBoundary}=require("../control/source-verifier.js");
+  const {contentHash}=require("../../orchestrator/durable-contracts.js");
+  const source=baseRuntime.makeToolResult("authority.github.read",{retrieval_status:"VERIFIED_BLOB",source_ref:"https://github.com/example/project/blob/AbC/README.md",version:"v1.2.3",excerpt:"Use --Foo with value Ａ."});
+  const evidenceContext=context(f.runtime,source);
+  const args={evidence_id:source.evidence_id,expected_source_ref:source.data.source_ref,expected_version:"v1.2.3",required_quote:"--Foo",claim:source.data.excerpt};
+  const verify=async argument=>(await f.runtime.execute({role:"local_reviewer",selectedSkillIds:["claim-evidence-review"],tool:"source.verify",arguments:argument,evidenceContext}));
+  const proper=await verify(args);
+  assert.equal(proper.data.usable_for_supported_claim,true);
+  assert.equal(verifiedPublicSourceReceipt(source,proper),true);
+  assert.equal(verifiedPublicResearchBoundary({research_status:"SUPPORTED",bound_version:"v1.2.3",evidence_refs:[source.evidence_id]},[source,proper]),true);
+  const wrongVersion=await verify({...args,expected_version:"V1.2.3"});
+  assert.equal(wrongVersion.data.version_applicability_status,"FAIL");
+  const wrongClaim=await verify({...args,claim:"Use --foo with value A."});
+  assert.equal(wrongClaim.data.claim_support_status,"UNKNOWN");
+  assert.equal(wrongClaim.data.usable_for_supported_claim,false);
+  const wrongIdentity=await verify({...args,expected_source_ref:" "+source.data.source_ref});
+  assert.equal(wrongIdentity.data.source_identity_status,"FAIL");
+  // Changing request-binding bytes, even behind a newly registered TRE
+  // hash, cannot reuse the original source-verification ID.
+  const tampered={...proper.data,request_binding:{...proper.data.request_binding,required_quote_sha256:"0".repeat(64)}};
+  assert.equal(verifiedPublicSourceReceipt(source,baseRuntime.makeToolResult("source.verify",tampered)),false);
+  const changedSource={...source,data:{...source.data,excerpt:"Changed primary original."}};
+  assert.equal(verifiedPublicSourceReceipt(changedSource,proper),false);
+  // Preserve the actual old v1 receipt digest without pretending it has a
+  // new request or reviewer identity binding.
+  const {schema,verification_id,semantic_policy,request_binding,...oldMaterial}=proper.data;
+  const old={schema,verification_id:"SVR_"+contentHash(oldMaterial).slice(0,24),...oldMaterial,semantic_policy};
+  assert.equal(verifiedPublicSourceReceipt(source,baseRuntime.makeToolResult("source.verify",old)),true);
+ }finally{f.cleanup();}
+});
+
+test("legacy external evidence cannot relabel a registered locator without changing the hashed source payload",()=>{
+ const f=fixture();try{
+  const original=official();
+  const tampered={...original,source_ref:"OTHER-PRIMARY"};
+  assert.throws(()=>context(f.runtime,tampered),/EVIDENCE_OFFICIAL_SOURCE_IDENTITY_MISMATCH/);
+  assert.doesNotThrow(()=>context(f.runtime,original));
+  const legacyAlias=makeEvidenceRecord("OFFICIAL_EXTERNAL",{id:"OLD-RECORD",source_ref:"OLD-CITATION",url:"https://example.test/old",excerpt:"Old public text."},{sourceRef:"https://example.test/old"});
+  assert.doesNotThrow(()=>context(f.runtime,legacyAlias));
+ }finally{f.cleanup();}
+});

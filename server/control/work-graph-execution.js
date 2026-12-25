@@ -247,9 +247,10 @@ function graphJobStatus({pending,general,verified,planningCompletion,requestedRe
 }
 const {stableStringify}=require("../../orchestrator/durable-contracts.js");
 const {planningCapability,supportsPlanningGraph,developmentPlanningReviewTarget,developmentDiagnosisReviewTarget}=require("../command-module/work-graph.js");
+const {concreteHypothesisStatement}=require("./role-output-validator.js");
 function activeHypothesisMaterial(value){
   return (Array.isArray(value?.hypotheses)?value.hypotheses:[]).filter(h=>h?.status==="HYPOTHESIS").map(h=>({
-    statement:String(h.statement||h.causal_statement||h.hypothesis||"").trim().replace(/\s+/g," "),
+    statement:(concreteHypothesisStatement(h)||"").trim().replace(/\s+/g," "),
     evidence_refs:[...new Set(h.evidence_refs||[])].sort(),
     counter_evidence_refs:[...new Set(h.counter_evidence_refs||[])].sort(),
     falsification_condition:String(h.falsification_condition||"").trim().replace(/\s+/g," ")
@@ -260,7 +261,16 @@ function graphDiagnosisQualified(observation){
   return Boolean(observation?.diagnosis_performed&&failed.size&&!analysisReviewBlockReason(value)&&active.length&&active.every(h=>h.statement&&h.falsification_condition&&h.evidence_refs.some(id=>failed.has(id))));
 }
 function pickDiagnosisStatement(diagnosisJson){if(diagnosisJson?.public_statement)return String(diagnosisJson.public_statement);if(diagnosisJson?.hypothesis)return String(diagnosisJson.hypothesis);if(Array.isArray(diagnosisJson?.hypotheses)&&diagnosisJson.hypotheses[0]){const first=diagnosisJson.hypotheses.find(h=>h?.status==="HYPOTHESIS")||diagnosisJson.hypotheses[0];if(first.statement)return String(first.statement);if(first.hypothesis)return String(first.hypothesis);if(first.id)return null;}if(Array.isArray(diagnosisJson?.diagnoses)&&diagnosisJson.diagnoses[0]?.hypothesis)return String(diagnosisJson.diagnoses[0].hypothesis);return "behavioral mismatch";}
-function reviewableHypothesisStatement(diagnosisJson){const status=diagnosisJson?.diagnosis_status,active=Array.isArray(diagnosisJson?.hypotheses)?diagnosisJson.hypotheses.find(h=>h?.status==="HYPOTHESIS"):null;const reject=code=>{const error=new Error(code);error.code=code;throw error;};if(status==="INSUFFICIENT_EVIDENCE"||status==="NO_ACTIVE_HYPOTHESIS"||(status==="HYPOTHESES_RETAINED"&&!active))reject("HYPOTHESIS_REVIEW_NO_ACTIVE_HYPOTHESIS");const statement=active?(typeof active.statement==="string"&&active.statement.trim()?active.statement:typeof active.causal_statement==="string"&&active.causal_statement.trim()?active.causal_statement:typeof active.hypothesis==="string"&&active.hypothesis.trim()?active.hypothesis:null):pickDiagnosisStatement(diagnosisJson);if(active&&(!statement||statement.trim()===String(active.id||"").trim()))reject("HYPOTHESIS_REVIEW_STATEMENT_MISSING");return statement;}
+function reviewableHypothesisStatement(diagnosisJson){
+  const status=diagnosisJson?.diagnosis_status,active=Array.isArray(diagnosisJson?.hypotheses)?diagnosisJson.hypotheses.filter(h=>h?.status==="HYPOTHESIS"):[];
+  const reject=code=>{const error=new Error(code);error.code=code;throw error;};
+  if(status==="INSUFFICIENT_EVIDENCE"||status==="NO_ACTIVE_HYPOTHESIS"||(status==="HYPOTHESES_RETAINED"&&!active.length))
+    reject("HYPOTHESIS_REVIEW_NO_ACTIVE_HYPOTHESIS");
+  // A well-formed first explanation must not hide another retained opaque or
+  // malformed hypothesis from the existing independent review gate.
+  if(active.some(h=>!concreteHypothesisStatement(h)))reject("HYPOTHESIS_REVIEW_STATEMENT_MISSING");
+  return active.length?concreteHypothesisStatement(active[0]):pickDiagnosisStatement(diagnosisJson);
+}
 function analysisReviewBlockReason(diagnosisJson){if(!diagnosisJson?.diagnosis_status)return null;try{reviewableHypothesisStatement(diagnosisJson);return null;}catch(error){if(error?.code==="HYPOTHESIS_REVIEW_NO_ACTIVE_HYPOTHESIS")return"NO_ACTIVE_REVIEWABLE_HYPOTHESIS";if(error?.code==="HYPOTHESIS_REVIEW_STATEMENT_MISSING")return"HYPOTHESIS_REVIEW_STATEMENT_MISSING";throw error;}}
 // One semantic dependency policy for the scheduler and observation projection.
 function graphDispatchPolicy(plan,rawRequest){

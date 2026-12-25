@@ -1,9 +1,18 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path"),cp=require("node:child_process"),{pathToFileURL,fileURLToPath}=require("node:url");
-function exactSymbolAt(text,symbol,offset){
+function exactSymbolAt(text,symbol,offset,{completeStart=true,completeEnd=true}={}){
   if(typeof symbol!=="string"||!symbol.trim()||!Number.isSafeInteger(offset)||offset<0||text.slice(offset,offset+symbol.length)!==symbol)return false;
   const id=c=>Boolean(c)&&/[\p{ID_Continue}$\u200c\u200d]/u.test(c);
-  return !(id(symbol[0])&&id(text[offset-1]))&&!(id(symbol.at(-1))&&id(text[offset+symbol.length]));
+  // LSP offsets remain UTF-16 code units, but identifier boundaries are
+  // Unicode code points (including supplementary-plane letters).
+  const at=(s,i)=>i>=0&&i<s.length?String.fromCodePoint(s.codePointAt(i)):"";
+  const previous=(s,i)=>i>1&&/[\uD800-\uDBFF]/.test(s[i-2])&&/[\uDC00-\uDFFF]/.test(s[i-1])?at(s,i-2):at(s,i-1);
+  const end=offset+symbol.length;
+  // The visible source can end before the other half of a surrogate pair.
+  // Do not accept an identifier boundary that is outside this observation.
+  if(!completeStart&&(offset===0||offset===1&&/[\uDC00-\uDFFF]/.test(text[0])))return false;
+  if(!completeEnd&&(end===text.length||end===text.length-1&&/[\uD800-\uDBFF]/.test(text[end])))return false;
+  return !(id(at(symbol,0))&&id(previous(text,offset)))&&!(id(previous(symbol,symbol.length))&&id(at(text,end)));
 }
 function findPosition(file,symbol,offsetChars=null){
   const s=fs.readFileSync(file,"utf8");

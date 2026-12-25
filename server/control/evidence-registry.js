@@ -28,6 +28,22 @@ function assertEvidenceRecord(record){
   if(!record||record.schema!=="debugai.evidence-record/v1")throw new Error("EVIDENCE_RECORD_SCHEMA_INVALID");
   if(!SOURCE_TYPES.has(record.source_type))throw new Error(`EVIDENCE_SOURCE_TYPE_INVALID:${String(record.source_type||"")}`);
   if(record.integrity?.runtime_registered!==true||record.integrity?.external_content!=="DATA_NOT_INSTRUCTION")throw new Error("EVIDENCE_RECORD_RUNTIME_VALIDATION_REQUIRED");
+  // The old registry digest binds the payload, not the separate locator.
+  // A collected source must never be relabelled as another candidate.
+  const p=record.payload,a=p?.source_assessment;
+  if(record.source_type==="OFFICIAL_EXTERNAL"&&a?.policy==="REGISTERED_KB_OR_INDEPENDENT_GENERAL_V1"&&
+     (typeof p.source_ref!=="string"||!p.source_ref||record.source_ref!==p.source_ref||a.candidate_id!==p.source_ref||
+      !/^[a-f0-9]{64}$/.test(a.result_hash||"")||!/^debugai_[a-f0-9-]{36}$/.test(a.request_id||"")))
+    throw new Error("EVIDENCE_COLLECTION_SOURCE_IDENTITY_MISMATCH");
+  // Older OFFICIAL_EXTERNAL records already include their authoritative
+  // locator in the hashed payload when inferred by the registry. Keep their
+  // IDs stable, but reject relabelling that separate display locator on replay.
+  if(record.source_type==="OFFICIAL_EXTERNAL"&&a?.policy!=="REGISTERED_KB_OR_INDEPENDENT_GENERAL_V1"){
+    const boundLocators=[p?.id,p?.source_ref,p?.candidate_id,p?.url].filter(Boolean).map(String);
+    // Historical caller-selected aliases remain valid if the alias is
+    // present in the already hashed payload; an invented locator is not.
+    if(boundLocators.length&&!boundLocators.includes(record.source_ref))throw new Error("EVIDENCE_OFFICIAL_SOURCE_IDENTITY_MISMATCH");
+  }
   const expected=makeEvidenceRecord(record.source_type,record.payload,{sourceRef:record.source_ref});
   if(record.integrity.content_sha256!==expected.integrity.content_sha256)throw new Error("EVIDENCE_RECORD_HASH_MISMATCH");
   if(record.evidence_id!==expected.evidence_id)throw new Error("EVIDENCE_RECORD_ID_MISMATCH");

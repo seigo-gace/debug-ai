@@ -99,3 +99,18 @@ ENV DEBUG_AI_HOST=0.0.0.0 \
 EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=3s --retries=3 CMD node -e "fetch('http://127.0.0.1:'+(process.env.DEBUG_AI_PORT||8787)+'/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
 CMD ["node","server/main.js"]
+
+# Optional native Coder runtime; original product image remains debug-ai.
+FROM debug-ai AS debug-ai-pydantic
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3-venv git ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -m venv /opt/lord-pydantic \
+    && /opt/lord-pydantic/bin/pip install --no-cache-dir --only-binary=:all: --require-hashes -r /app/server/control/requirements-pydantic-coder-cp311-hashes.txt \
+    && /opt/lord-pydantic/bin/pip check \
+    && /opt/lord-pydantic/bin/python -B -c "import runpy; runpy.run_path('/app/server/control/pydantic-coder-worker.py',run_name='dependency_check')" \
+    && chown -R root:root /opt/lord-pydantic /app/server/control/pydantic-coder-worker.py \
+    && chmod -R a-w /opt/lord-pydantic /app/server/control/pydantic-coder-worker.py
+USER node
+FROM debug-ai AS default-debug-ai

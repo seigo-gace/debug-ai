@@ -11,7 +11,7 @@ const KNOWN_CORE_GATE_ERROR_CODES=new Set([
   // Shared training-writer exclusion and pending dispatch, diagnostic only.
   "MODEL_RESOURCE_LEASE_BUSY","TRAINING_DISPATCH_PENDING",
   "MODEL_START_ROLLBACK_FAILED","ORPHANED_LEASE_RECOVERY_PENDING",
-  "UPSTREAM_UNAVAILABLE","UPSTREAM_RESPONSE_HEADER_TIMEOUT","UPSTREAM_HTTP_FRAMING_INVALID","UPSTREAM_JSON_CONTRACT_INVALID",
+  "UPSTREAM_UNAVAILABLE","UPSTREAM_RESPONSE_HEADER_TIMEOUT","UPSTREAM_HTTP_FRAMING_INVALID","UPSTREAM_HTTP_FRAMING_INCOMPLETE","UPSTREAM_JSON_CONTRACT_INVALID",
   "UPSTREAM_COMPLETION_CONTRACT_INVALID","UPSTREAM_RESPONSE_TOO_LARGE",
   "UPSTREAM_STREAM_CONTRACT_INVALID","UPSTREAM_STREAM_INTERRUPTED","UPSTREAM_STREAM_TOO_LARGE",
   "UPSTREAM_STREAM_AFTER_DONE","UPSTREAM_STREAM_INCOMPLETE",
@@ -37,6 +37,9 @@ const KNOWN_CORE_GATE_ERROR_CODES=new Set([
   "LOCAL_CHAT_TOKEN_COUNT_INVALID","LOCAL_CHAT_CONTEXT_INSUFFICIENT",
   "LOCAL_CHAT_TOKEN_USAGE_MISMATCH","LOCAL_CHAT_UPSTREAM_REJECTED",
   // Exact model_gate.py rejection codes; diagnostic only, never retry permission.
+  "DASD_ON_DEMAND_ADVISORY_REQUIRED",
+  "NATIVE_DIRECT_OUTPUT_BUDGET_ALIAS_FORBIDDEN","NATIVE_DIRECT_COMPLETION_COUNT_INVALID",
+  "NATIVE_DIRECT_CONTEXT_OVERRIDE_NOT_AUTHORIZED","NATIVE_DIRECT_REASONING_TAG_OVERRIDE_FORBIDDEN",
   "INVALID_REQUEST_SIZE","INVALID_STREAM_FLAG","INVALID_WAIT_DEADLINE",
   "ADAPTER_OVERRIDE_NOT_AUTHORIZED","INVALID_EXPECTED_WEIGHT_BINDING",
   "INFERENCE_WEIGHT_BINDING_MISMATCH"
@@ -46,6 +49,22 @@ function reportedGateErrorCode(body){
   try{const value=JSON.parse(body)?.error?.code;
     return typeof value==="string"&&KNOWN_CORE_GATE_ERROR_CODES.has(value)?value:null;
   }catch{return null;}
+}
+// A private Gate may report that a native generation has an unknown
+// terminal outcome and that its EXISTING Lease remains reserved. This is
+// diagnostic evidence only, never a permission to retry or clear the Lease.
+const GENERATION_RECOVERY_CODES=new Set(["LEASE_JOURNAL_WRITE_FAILED","UPSTREAM_UNAVAILABLE","UPSTREAM_HTTP_FRAMING_INVALID","UPSTREAM_HTTP_FRAMING_INCOMPLETE","UPSTREAM_RESPONSE_TOO_LARGE","UPSTREAM_STREAM_CONTRACT_INVALID","UPSTREAM_STREAM_INTERRUPTED","UPSTREAM_STREAM_TOO_LARGE","UPSTREAM_STREAM_AFTER_DONE","UPSTREAM_STREAM_INCOMPLETE","LOCAL_CHAT_TOKEN_USAGE_MISMATCH"]);
+function validateReportedGenerationRecovery(value,code){
+  if(!GENERATION_RECOVERY_CODES.has(code)||!value||typeof value!=="object"||Array.isArray(value)||
+     Object.keys(value).sort().join(",")!=="backend_slot_status,generation_outcome,schema,server_reported,transport_failure_kind"||
+     value.schema!=="debugai.ai-core-generation-recovery/v1"||value.server_reported!==true||
+     value.generation_outcome!=="UNKNOWN"||value.backend_slot_status!=="RECOVERY_PENDING"||
+     ![null,"UPSTREAM_TIMEOUT"].includes(value.transport_failure_kind))return null;
+  return Object.freeze({schema:value.schema,generation_outcome:"UNKNOWN",backend_slot_status:"RECOVERY_PENDING",transport_failure_kind:value.transport_failure_kind,server_reported:true});
+}
+function reportedGateRecovery(body,code){
+  if(typeof body!=="string"||Buffer.byteLength(body,"utf8")>1024||!GENERATION_RECOVERY_CODES.has(code)||reportedGateErrorCode(body)!==code)return null;
+  try{const v=JSON.parse(body);return validateReportedGenerationRecovery({schema:"debugai.ai-core-generation-recovery/v1",server_reported:true,generation_outcome:v.generation_outcome,backend_slot_status:v.backend_slot_status,transport_failure_kind:v.transport_failure_kind===undefined?null:v.transport_failure_kind},code);}catch{return null;}
 }
 function validateReportedTokenBudget(value,code){
   if(!["LOCAL_CHAT_CONTEXT_INSUFFICIENT","LOCAL_CHAT_UPSTREAM_REJECTED"].includes(code)||!value||
@@ -62,7 +81,7 @@ function reportedGateTokenBudget(body,code){
 }
 async function readGateErrorDiagnostics(response){
   // Read at most the existing diagnostic envelope; never retain an upstream message.
-  const empty={code:null,token_budget:null,confirmed_admission:false};
+  const empty={code:null,token_budget:null,confirmed_admission:false,recovery:null};
   try{
     const declared=response?.headers?.get?.("content-length");
     if(declared!=null&&Number(declared)>1024){await response.body?.cancel?.();return empty;}
@@ -75,23 +94,29 @@ async function readGateErrorDiagnostics(response){
     const code=reportedGateErrorCode(raw);
     const parsed=JSON.parse(raw);
     const confirmed_admission=code==="ADMISSION_DEADLINE_EXPIRED"&&parsed&&typeof parsed==="object"&&Object.keys(parsed).length===1&&parsed.error&&typeof parsed.error==="object"&&Object.keys(parsed.error).length===1&&parsed.error.code===code;
-    return {code,token_budget:reportedGateTokenBudget(raw,code),confirmed_admission:Boolean(confirmed_admission)};
+    return {code,token_budget:reportedGateTokenBudget(raw,code),confirmed_admission:Boolean(confirmed_admission),recovery:reportedGateRecovery(raw,code)};
   }catch{return empty;}
 }
 async function readGateErrorCode(response){return (await readGateErrorDiagnostics(response)).code;}
-function fail(code,meta){const e=new Error(code);e.code=code;if(meta)e.meta=meta;throw e;}
+function fail(code,meta){const e=new Error(code);e.code=code;if(meta)e.meta=meta;if(meta?.upstream_generation_recovery||meta?.outcome_unknown===true)e.outcome_unknown=true;throw e;}
 function validateChat(spec,options){
   if(!spec)fail("CHAT_MODEL_NOT_CONFIGURED");
-  const {messages,maxTokens,deadlineAt,signal,thinkingOverride}=options;
+  const {messages,maxTokens,deadlineAt,signal,thinkingOverride,aiCoreInference}=options;
   if(thinkingOverride!==undefined&&typeof thinkingOverride!=="boolean")fail("CHAT_THINKING_OPTION_INVALID");
-  if(!Array.isArray(messages)||messages.length<1||messages.length>101||messages.length%2!==1)fail("CHAT_MESSAGES_INVALID");
   let bytes=0;
-  for(let i=0;i<messages.length;i++){
-    const m=messages[i];
-    if(!m||Object.keys(m).sort().join(",")!=="content,role"||m.role!==(i%2?"assistant":"user")||typeof m.content!=="string"||!m.content.trim()||/[\u0000]/.test(m.content))fail("CHAT_MESSAGES_INVALID");
-    bytes+=Buffer.byteLength(m.content);
+  if(options.aiCoreContinuation!==undefined){
+    if(!aiCoreInference||aiCoreInference.purpose!=="model_local_continuation"||aiCoreInference.budget_mode!=="explicit"||typeof options.dispatchBudget!=="function"||typeof options.onDelta==="function"||options.aiCoreCove!==undefined||options.aiCoreReflection!==undefined)fail("AI_CORE_CONTINUATION_NOT_ADMITTED");
+    require("./core-continuation.js").bindingFromRequest(messages,options.aiCoreContinuation);
+    bytes=Buffer.byteLength(JSON.stringify(messages))+Buffer.byteLength(JSON.stringify(options.aiCoreContinuation));
+  }else{
+    if(!Array.isArray(messages)||messages.length<1||messages.length>101||messages.length%2!==1)fail("CHAT_MESSAGES_INVALID");
+    for(let i=0;i<messages.length;i++){
+      const m=messages[i];
+      if(!m||Object.keys(m).sort().join(",")!=="content,role"||m.role!==(i%2?"assistant":"user")||typeof m.content!=="string"||!m.content.trim()||/[\u0000]/.test(m.content))fail("CHAT_MESSAGES_INVALID");
+      bytes+=Buffer.byteLength(m.content);
+    }
   }
-  if(!Number.isSafeInteger(maxTokens)||maxTokens<1||maxTokens>spec.max_output_tokens||bytes+512+maxTokens>spec.runtime_context_tokens)fail("CHAT_CONTEXT_LIMIT");
+  if(!Number.isSafeInteger(maxTokens)||maxTokens<1||maxTokens>spec.max_output_tokens||(aiCoreInference===undefined?bytes+512+maxTokens>spec.runtime_context_tokens:bytes>1024*1024))fail("CHAT_CONTEXT_LIMIT");
   if(!Number.isSafeInteger(deadlineAt)||deadlineAt<=Date.now())fail("CHAT_DEADLINE_EXPIRED");
   if(signal?.aborted)fail("CHAT_CANCELLED");
 }
@@ -125,36 +150,72 @@ async function readJson(r,limit){
   for await(const part of r.body){const b=Buffer.from(part);n+=b.length;if(n>limit)fail("CHAT_GATE_RESPONSE_TOO_LARGE");chunks.push(b);}
   try{return JSON.parse(Buffer.concat(chunks).toString("utf8"));}catch{fail("CHAT_GATE_RESPONSE_INVALID");}
 }
-async function readStream(r,modelId,onDelta,{onChunk=null,includeMetrics=false}={}){
+async function readStream(r,modelId,onDelta,{onChunk=null,includeMetrics=false,commandEnvelope=false,terminalMetricsOnly=false}={}){
   if(!r?.ok||r.status!==200||!r.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream")){await r?.body?.cancel?.();fail("CHAT_STREAM_HTTP");}
   if(!r.body)fail("CHAT_STREAM_INCOMPLETE");
   const decoder=new TextDecoder("utf-8",{fatal:true});
-  let pending="",content="",finish=null,done=false,bytes=0,usage=null,timings=null;
+  let pending="",content="",finish=null,done=false,bytes=0,usage=null,timings=null,reasoningPresent=false,unexpectedToolCall=false;
   // Only measured numeric provider fields; never retain arbitrary SSE metadata.
   const numbers=(value,keys)=>Object.fromEntries(keys.filter(k=>typeof value?.[k]==="number"&&Number.isFinite(value[k])&&value[k]>=0).map(k=>[k,value[k]]));
   function event(raw){
     const lines=raw.replace(/\r\n/g,"\n").split("\n");
+    // A structured command accepts only default/message SSE events. An
+    // explicitly different type is never a completion, usage receipt or DONE,
+    // even if its data happens to be a valid completion-shaped JSON object.
     const data=lines.filter(x=>x.startsWith("data:")).map(x=>x.slice(5).trimStart()).join("\n");
+    // The admitted Gate's bounded failure event is distinct from an
+    // arbitrary non-message SSE event. It is never a completion or retry.
+    if(!done&&lines.filter(x=>/^event(?::|$)/.test(x)).length===1&&lines.some(x=>/^event: ?error$/.test(x))){
+      const code=reportedGateErrorCode(data),recovery=reportedGateRecovery(data,code);
+      if(recovery)fail("CHAT_STREAM_UPSTREAM_FAILED",{dispatch_mode:"model_gates",upstream_reported_code:code,upstream_generation_recovery:recovery,dispatch_started:true,retryable:false});
+    }
+    if(commandEnvelope&&lines.some(line=>/^event(?::|$)/.test(line)&&line.slice(6).replace(/^ /,"")!=="message"))fail("CHAT_STREAM_EVENT_INVALID");
     if(!data){if(lines.some(x=>x.startsWith("event:")&&!x.includes("message")))fail("CHAT_STREAM_EVENT_INVALID");return;}
     if(done)fail("CHAT_STREAM_AFTER_DONE");
     if(data==="[DONE]"){done=true;return;}
     let v;try{v=JSON.parse(data);}catch{fail("CHAT_STREAM_JSON_INVALID");}
     if(v?.error)fail("CHAT_STREAM_UPSTREAM_FAILED");
     if(v.model!==modelId||!Array.isArray(v.choices)||v.choices.length>1)fail("CHAT_STREAM_IDENTITY_INVALID");
-    if(includeMetrics){
-      if(v.usage)usage=numbers(v.usage,["prompt_tokens","completion_tokens","total_tokens"]);
-      if(v.timings)timings=numbers(v.timings,["prompt_ms","prompt_eval_ms","predicted_ms","decode_ms","cache_hit_tokens","cached_tokens","cache_n","cache_miss_tokens","prompt_n"]);
+    // A progress chunk may contain cumulative *partial* counters. A command
+    // receipt represents final provider reporting, not a guessed total.
+    const terminalMetrics=(!commandEnvelope&&!terminalMetricsOnly)||finish!==null||v.choices[0]?.finish_reason!=null;
+    if(includeMetrics&&terminalMetrics){
+      if(Object.hasOwn(v,"usage")){
+        if(commandEnvelope||terminalMetricsOnly)usage=require("./provider-telemetry.js").normalizeProviderUsage(v.usage);
+        else usage=v.usage?numbers(v.usage,["prompt_tokens","completion_tokens","total_tokens"]):null;
+      }
+      if(Object.hasOwn(v,"timings")){
+        if(!v.timings||typeof v.timings!=="object"||Array.isArray(v.timings))timings=null;
+        else{
+          const keys=["prompt_ms","prompt_eval_ms","predicted_ms","decode_ms","cache_hit_tokens","cached_tokens","cache_n","cache_miss_tokens","prompt_n"];
+          const measured=numbers(v.timings,keys);
+          // Preserve invalid explicit alias as null, so a valid competing
+          // counter cannot silently turn a contradiction into a cache hit.
+          for(const key of keys)if(Object.hasOwn(v.timings,key)&&!Object.hasOwn(measured,key))measured[key]=null;
+          timings=measured;
+        }
+      }
     }
     if(!v.choices.length)return;
     const choice=v.choices[0],d=choice?.delta;
-    if(!d||typeof d!=="object"||d.tool_calls?.length||d.function_call)fail("CHAT_STREAM_DELTA_INVALID");
+    if(!d||typeof d!=="object"||(commandEnvelope&&Array.isArray(d))||(!commandEnvelope&&(d.tool_calls?.length||d.function_call)))fail("CHAT_STREAM_DELTA_INVALID");
+    if(commandEnvelope){
+      // This is the existing structured command boundary, not a native Tool
+      // executor. Note unexpected Tool calls only; never retain their arguments
+      // or raw reasoning, and never dispatch them from the transport.
+      if(d.reasoning_content!=null&&typeof d.reasoning_content!=="string"||d.tool_calls!=null&&!Array.isArray(d.tool_calls))fail("CHAT_STREAM_DELTA_INVALID");
+      if(finish!==null&&(d.reasoning_content||d.tool_calls?.length||d.function_call))fail("CHAT_STREAM_AFTER_FINISH");
+      if(d.reasoning_content?.trim())reasoningPresent=true;
+      if(d.tool_calls?.length||d.function_call)unexpectedToolCall=true;
+    }
     if(d.content!==undefined&&d.content!==null&&typeof d.content!=="string")fail("CHAT_STREAM_DELTA_INVALID");
     if(typeof d.content==="string"&&d.content){
       if(finish!==null)fail("CHAT_STREAM_AFTER_FINISH");
       content+=d.content;onDelta(d.content);
     }
     if(choice.finish_reason!==null&&choice.finish_reason!==undefined){
-      if(finish!==null||!["stop","length"].includes(choice.finish_reason))fail("CHAT_STREAM_FINISH_INVALID");
+      if(finish!==null||!(commandEnvelope?["stop","length","tool_calls","function_call"]:["stop","length"]).includes(choice.finish_reason))fail("CHAT_STREAM_FINISH_INVALID");
+      if(commandEnvelope&&["tool_calls","function_call"].includes(choice.finish_reason))unexpectedToolCall=true;
       finish=choice.finish_reason;
     }
   }
@@ -163,8 +224,8 @@ async function readStream(r,modelId,onDelta,{onChunk=null,includeMetrics=false}=
   }
   for await(const chunk of r.body){bytes+=chunk.length;if(onChunk)onChunk(chunk.length);if(bytes>2*1024*1024)fail("CHAT_STREAM_TOO_LARGE");pending+=decoder.decode(chunk,{stream:true});drain();}
   pending+=decoder.decode();drain();
-  if(pending.trim()||!done||!finish||!content.trim())fail("CHAT_STREAM_INCOMPLETE");
-  return {content,finish_reason:finish,...(includeMetrics?{usage,timings}:{})};
+  if(pending.trim()||!done||!finish||(!commandEnvelope&&!content.trim()))fail("CHAT_STREAM_INCOMPLETE");
+  return {content,finish_reason:finish,...(includeMetrics?{usage,timings}:{}),...(commandEnvelope?{reasoning_present:reasoningPresent,unexpected_tool_call:unexpectedToolCall}:{})};
 }
 const CHAT_SYSTEM_PROMPTS=Object.freeze({
   converse:"日本語で自然に回答する開発支援AIです。未実行の作業を実行済みと報告しないでください。通常会話モードではサーバー操作は行いません。開発作業が必要なときはUIで開発作業モードを選んでください。",
@@ -197,23 +258,29 @@ async function executeChat({spec,model="qwen35",options,fetchImpl,apiKey,transpo
   const started=performance.now();
   const mode=options.chatMode==="develop"?"develop":"converse";
   const system=require("../roles.js").isPersonalModel(model)?require("../control/invocation-compiler.js").personalMasterSystem(CHAT_SYSTEM_PROMPTS[mode]):CHAT_SYSTEM_PROMPTS[mode];
-  const body={model:spec.model_id,messages:[{role:"system",content:system},...options.messages],max_tokens:options.maxTokens,temperature:0.2,stream:typeof options.onDelta==="function",...((model==="qwen35"||require("../roles.js").isPersonalModel(model))?{chat_template_kwargs:{enable_thinking:options.thinkingOverride===true}}:{})};
+  const body={model:spec.model_id,messages:(options.aiCoreCove||options.aiCoreReflection||options.aiCoreContinuation)?options.messages:[{role:"system",content:system},...options.messages],max_tokens:options.maxTokens,...(options.aiCoreInference===undefined?{temperature:0.2}:{}),stream:typeof options.onDelta==="function",...((model==="qwen35"||require("../roles.js").isPersonalModel(model))&&(options.aiCoreInference===undefined||options.thinkingOverride!==undefined)?{chat_template_kwargs:{enable_thinking:options.thinkingOverride===true}}:{})};
+  if(options.aiCoreInference!==undefined){if(body.stream)body.stream_options={include_usage:true};body.ai_core_inference=require("./core-inference-support.js").validateSupportRequest(options.aiCoreInference,model,body.max_tokens);if(typeof options.promptCache==="boolean")body.cache_prompt=options.promptCache;}
+  if(options.aiCoreCove||options.aiCoreReflection){if(typeof options.dispatchBudget!=="function"||body.stream||model!=="mimo9b"||body.messages.length!==1)fail("AI_CORE_INFERENCE_COVE_NOT_ADMITTED");if(options.aiCoreCove)body.ai_core_cove=options.aiCoreCove;else body.ai_core_reflection=options.aiCoreReflection;body.cache_prompt=false;if(options.reasoningBudgetTokens!==undefined)body.reasoning_budget_tokens=options.reasoningBudgetTokens;}
+  if(options.aiCoreContinuation){if(model!=="mimo9b"||body.stream)fail("AI_CORE_CONTINUATION_NOT_ADMITTED");body.ai_core_continuation=options.aiCoreContinuation;body.cache_prompt=false;if(options.reasoningBudgetTokens!==undefined)body.reasoning_budget_tokens=options.reasoningBudgetTokens;}
   const expectedBinding=bindExpectedWeight(headers,options.expectedWeightBinding);
-  const serialized=JSON.stringify(body),dispatch=chatDispatchDigests(body,serialized);
-  const response=await fetchImpl(spec.origin+"/v1/chat/completions",{...req,method:"POST",body:serialized});
-  if(!response?.ok||response.status!==200)fail(body.stream?"CHAT_STREAM_HTTP":"CHAT_GATE_HTTP",{status:response?.status??null,upstream_reported_code:await readGateErrorCode(response)});
-  let weightIdentity=null,localBudget=null;
-  if(response?.ok){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);localBudget=readLocalTokenBudget(response,body.max_tokens);}catch(e){await response.body?.cancel?.();throw e;}}
+  const serialized=JSON.stringify(body),dispatch=(options.aiCoreCove||options.aiCoreReflection||options.aiCoreContinuation)?{request_body_sha256:createHash("sha256").update(serialized).digest("hex"),user_prompt_sha256:(body.ai_core_cove||body.ai_core_reflection)?.question_sha256??body.ai_core_continuation?.continuation_sha256}:chatDispatchDigests(body,serialized);
+  if(options.aiCoreCove||options.aiCoreReflection||options.aiCoreContinuation)await options.dispatchBudget({kind:"MODEL_REQUEST"});
+  let response;try{response=await fetchImpl(spec.origin+"/v1/chat/completions",{...req,method:"POST",body:serialized});}catch{fail("CHAT_GATE_TRANSPORT_FAILED",{dispatch_mode:"model_gates",dispatch_started:true,retryable:false,outcome_unknown:true});}
+  if(!response?.ok||response.status!==200){const diagnostic=await readGateErrorDiagnostics(response);fail(body.stream?"CHAT_STREAM_HTTP":"CHAT_GATE_HTTP",{status:response?.status??null,dispatch_mode:"model_gates",upstream_reported_code:diagnostic.code,...(diagnostic.recovery?{upstream_generation_recovery:diagnostic.recovery,dispatch_started:true,retryable:false}:{})});}
+  let weightIdentity=null,localBudget=null,inferenceSupportReceipt=null,inferenceAuditReceipt=null,inferenceCoveReceipt=null,inferenceReflectionReceipt=null,inferenceContinuationReceipt=null;
+  if(response?.ok){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);localBudget=readLocalTokenBudget(response,body.max_tokens);if(options.aiCoreInference!==undefined){inferenceSupportReceipt=require("./core-inference-support.js").readSupportReceipt(response,model,body,localBudget);if(options.aiCoreCove)inferenceCoveReceipt=require("./core-inference-support.js").readCoveReceipt(response,body);else if(options.aiCoreReflection)inferenceReflectionReceipt=require("./core-inference-support.js").readReflectionReceipt(response,body);else if(options.aiCoreContinuation)inferenceContinuationReceipt=require("./core-continuation.js").readContinuationReceipt(response,body,inferenceSupportReceipt);else inferenceAuditReceipt=require("./core-inference-support.js").readAuditReceipt(response,body,model);}}catch(e){await response.body?.cancel?.();throw e;}}
   if(body.stream){
-    const result=await readStream(response,spec.model_id,options.onDelta);
+    let result;try{result=await readStream(response,spec.model_id,options.onDelta,inferenceSupportReceipt?{includeMetrics:true,terminalMetricsOnly:true}:{});}catch(error){if(error?.meta?.upstream_generation_recovery)throw error;fail(typeof error?.code==="string"&&/^CHAT_STREAM_[A-Z_]+$/.test(error.code)?error.code:"CHAT_STREAM_TRANSPORT_FAILED",{dispatch_mode:"model_gates",dispatch_started:true,retryable:false,outcome_unknown:true});}
     if(signal.aborted)fail("CHAT_CANCELLED");
-    return {...result,model_id:spec.model_id,telemetry:{...dispatch,prompt_tokens:null,completion_tokens:null,total_tokens:null},...(weightIdentity?{weight_identity:weightIdentity}:{}),...(localBudget?{local_context_budget:localBudget}:{}),queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
+    return {...result,model_id:spec.model_id,telemetry:{...dispatch,...(inferenceSupportReceipt?{ai_core_inference_support:inferenceSupportReceipt}:{}),...(inferenceAuditReceipt?{ai_core_inference_audit:inferenceAuditReceipt}:{}),...(inferenceSupportReceipt?{ai_core_usage_alignment:require("./core-inference-support.js").usageAlignment(inferenceSupportReceipt,result.usage),...require("./provider-telemetry.js").providerTimingTelemetry(result)}:{}),...require("./provider-telemetry.js").providerUsageTelemetry(inferenceSupportReceipt?result.usage:null)},...(weightIdentity?{weight_identity:weightIdentity}:{}),...(localBudget?{local_context_budget:localBudget}:{}),queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
   }
   const result=await readJson(response,2*1024*1024);
   const choice=result.choices?.[0];
   if(result.model!==spec.model_id||result.choices?.length!==1||typeof choice?.message?.content!=="string"||!choice.message.content.trim()||choice.message.tool_calls?.length||!["stop","length"].includes(choice.finish_reason))fail("CHAT_GATE_RESPONSE_INVALID");
   if(signal.aborted)fail("CHAT_CANCELLED");
-  return {content:choice.message.content,model_id:result.model,telemetry:{...dispatch,...Object.fromEntries(["prompt_tokens","completion_tokens","total_tokens"].map(k=>[k,Number.isFinite(result.usage?.[k])&&result.usage[k]>=0?result.usage[k]:null]))},...(weightIdentity?{weight_identity:weightIdentity}:{}),...(localBudget?{local_context_budget:localBudget}:{}),finish_reason:choice.finish_reason,queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
+  if(inferenceContinuationReceipt)require("./core-continuation.js").verifyContinuationOutput(inferenceContinuationReceipt,result);
+  if(options.aiCoreCove||options.aiCoreReflection||options.aiCoreContinuation)await options.dispatchBudget({kind:"MODEL_USAGE",total_tokens:require("./provider-telemetry.js").providerUsageTelemetry(result.usage).total_tokens});
+  return {content:choice.message.content,model_id:result.model,telemetry:{...dispatch,...(inferenceSupportReceipt?{ai_core_inference_support:inferenceSupportReceipt}:{}),...(inferenceAuditReceipt?{ai_core_inference_audit:inferenceAuditReceipt}:{}),...(inferenceCoveReceipt?{ai_core_inference_cove:inferenceCoveReceipt}:{}),...(inferenceReflectionReceipt?{ai_core_inference_reflection:inferenceReflectionReceipt}:{}),...(inferenceContinuationReceipt?{ai_core_inference_continuation:inferenceContinuationReceipt}:{}),...(inferenceSupportReceipt?{ai_core_usage_alignment:require("./core-inference-support.js").usageAlignment(inferenceSupportReceipt,result.usage),...require("./provider-telemetry.js").providerTimingTelemetry(result)}:{}),...(require("../roles.js").isPersonalModel(model)?require("./provider-telemetry.js").providerUsageTelemetry(result.usage):Object.fromEntries(["prompt_tokens","completion_tokens","total_tokens"].map(k=>[k,Number.isFinite(result.usage?.[k])&&result.usage[k]>=0?result.usage[k]:null])))},...(weightIdentity?{weight_identity:weightIdentity}:{}),...(localBudget?{local_context_budget:localBudget}:{}),finish_reason:choice.finish_reason,queue_wait_ms:queueWaitMs,elapsed_ms:Math.round(performance.now()-started)};
 }
 function validatedDispatchPhaseReceipts(value){
   if(!Array.isArray(value)||value.length<1||value.length>2)return null;
@@ -221,4 +288,4 @@ function validatedDispatchPhaseReceipts(value){
   if(value.some((row,i)=>!row||row.phase!==i+1||hashes.some(k=>typeof row[k]!=="string"||! /^[a-f0-9]{64}$/.test(row[k]))||tokens.some(k=>row[k]!=null&&(!Number.isSafeInteger(row[k])||row[k]<0))))return null;
   return value.map(row=>({phase:row.phase,...Object.fromEntries(hashes.map(k=>[k,row[k]])),...Object.fromEntries(tokens.map(k=>[k,row[k]??null]))}));
 }
-module.exports={validatedDispatchPhaseReceipts,chatDispatchDigests,validateChat,executeChat,readStream,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode,readGateErrorCode,readGateErrorDiagnostics,reportedGateTokenBudget,validateReportedTokenBudget};
+module.exports={validatedDispatchPhaseReceipts,chatDispatchDigests,validateChat,executeChat,readStream,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode,readGateErrorCode,readGateErrorDiagnostics,reportedGateTokenBudget,validateReportedTokenBudget,reportedGateRecovery,validateReportedGenerationRecovery};

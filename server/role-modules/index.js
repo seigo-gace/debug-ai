@@ -23,6 +23,7 @@ function bindModel(aiCore,role,model="legacy",expectedWeightIdentity=null,expect
   }
   if(model==="legacy")return aiCore;
   const personal=aiCore?.active_role_profile==="PERSONAL_DEVELOPMENT";
+  if(personal&&role==="local_reviewer"&&model!==executionModelForRole(role,"PERSONAL_DEVELOPMENT"))throw new Error("ROLE_MODEL_NOT_ADMITTED");
   if(personalModelOverride!==null&&(!personal||personalModelOverride!==model||!PERSONAL_SPECIALIST_MODELS.includes(model)))throw new Error("ROLE_MODEL_NOT_ADMITTED");
   const admitted=personal?isPersonalModel(model)&&model===(personalModelOverride??executionModelForRole(role,"PERSONAL_DEVELOPMENT")):["coder","qwen35","qwen35_teaching"].includes(model);
   if(!admitted||typeof aiCore?.callRoleModel!=="function")throw new Error("ROLE_MODEL_NOT_ADMITTED");

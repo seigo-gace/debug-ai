@@ -104,10 +104,12 @@ test("existing current-run trace exposes bounded failure and invocation records"
 
  test("Scout tool wait remains visible without exporting arguments or resetting progress",async t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),"scout-tool-observe-"));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
-  const store=new RuntimeEvidenceStore(root);let finish;const raw={execute:()=>new Promise(resolve=>{finish=resolve;})};
-  const observed=observeToolCalls({toolRuntime:raw,runId:"run_tool_wait",runtimeEvidence:store,observationIntervalMs:5});
+  const store=new RuntimeEvidenceStore(root);let finish,notifyObservation,deadline;const raw={execute:()=>new Promise(resolve=>{finish=resolve;})};
+  const observation=new Promise(resolve=>{notifyObservation=resolve;});
+  const observed=observeToolCalls({toolRuntime:raw,runId:"run_tool_wait",runtimeEvidence:store,observationIntervalMs:5,onEvent:event=>{if(event.event_kind==="OBSERVATION")notifyObservation();}});
   const pending=observed.execute({role:"code_scout",tool:"source.read",arguments:{path:"private-secret"}});
-  await new Promise(resolve=>setTimeout(resolve,20));
+  // Wait for the real persisted observation rather than assuming an interval fires within 20ms under parallel CPU load.
+  try{await Promise.race([observation,new Promise((_,reject)=>{deadline=setTimeout(()=>reject(new Error("TOOL_OBSERVATION_TIMEOUT")),2000);})]);}finally{clearTimeout(deadline);}
   const records=store.list("run_tool_wait",{types:["tool_invocation"],limit:32});assert.ok(records.length>=2);
   assert.ok(records.some(x=>x.payload.event_kind==="OBSERVATION"));assert.equal(new Set(records.map(x=>x.payload.last_progress_at)).size,1);
   assert.equal(records[0].payload.phase,"TOOL_WAIT");assert.equal(records[0].payload.backend_progress,"UNKNOWN");assert.equal(JSON.stringify(records).includes("private-secret"),false);

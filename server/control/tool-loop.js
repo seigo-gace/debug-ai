@@ -1,7 +1,7 @@
 "use strict";
 const {resolveSkills,SCOUT_ACQUIRE_ENVELOPE}=require("./invocation-compiler.js");
 const {getRoleContract}=require("./role-contracts.js");
-const {assertToolResultIntegrity,evidenceProjection}=require("./read-only-tool-runtime.js");
+const {assertToolResultIntegrity,evidenceProjection,collectionEvidenceRecords,collectionEvidenceIds}=require("./read-only-tool-runtime.js");
 const {assertEvidenceRecord}=require("./evidence-registry.js");
 const {parseAndValidateRoleOutput,assessReviewerEvidenceCoverage,REVIEW_NEGATIVE_COMPARISON_POLICY}=require("./role-output-validator.js");
 const {getRoleRuntimeBudget}=require("./role-runtime-budgets.js");
@@ -10,6 +10,7 @@ const {makeEvidenceProjection}=require("./evidence-projection.js");
 const {buildActiveEvidenceWindow}=require("./active-evidence-window.js");
 const {CONTEXT_COMPRESSION_POLICY,shouldCompactFromTelemetry,observationHistoryView}=require("./context-compression.js");
 const {digestRejectedRoleOutput}=require("../../orchestrator/execution-retry-fingerprint.js");
+const {exactSymbolAt}=require("../adapters/typescript-lsp.js");
 
 const TOOL_OBSERVATION_MAX_EXCERPT_CHARS=2400;
 const TOOL_OBSERVATION_MAX_ITEMS=12;
@@ -161,7 +162,10 @@ function scoutSourceSpans(records){
       if(current.content.slice(offset,offset+overlap)!==p.content.slice(0,overlap)){invalid=true;break;}
       current.content+=p.content.slice(overlap);
     }
-    if(!invalid)spans.push(...assembled.map(data=>({data:{...data,path}})));
+    if(!invalid)spans.push(...assembled.map(data=>{
+      const total=data.source_length_chars,end=data.offset_chars+data.content.length;
+      return {data:{...data,path,next_offset_chars:total===null||end<total?end:null}};
+    }));
   }
   return spans;
 }
@@ -215,10 +219,15 @@ function scoutClaimSourceIssues(value,observations,registered=[],quoteRequiredPa
 }
 // Exact lexical boundaries prevent a shorter invented symbol from matching
 // a different identifier. This is still a locator, not semantic call proof.
-function scoutSymbolPresent(content,symbol){
-  if(!/^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(symbol))return content.includes(symbol);
-  const escaped=symbol.replace(/[$]/g,"\\$&");
-  return new RegExp("(?<![\\p{L}\\p{N}_$])"+escaped+"(?![\\p{L}\\p{N}_$])","u").test(content);
+function scoutSymbolPresent(data,symbol){
+  const content=data.content;
+  if(!/^[\p{ID_Start}_$][\p{ID_Continue}$\u200c\u200d]*$/u.test(symbol))return content.includes(symbol);
+  for(let i=content.indexOf(symbol);i>=0;i=content.indexOf(symbol,i+1)){
+    // A symbol cut off by a partial source span might be part of a longer
+    // identifier. Leave it unproved until its real boundary is observed.
+    if(exactSymbolAt(content,symbol,i,{completeStart:data.offset_chars===0,completeEnd:data.next_offset_chars===null}))return true;
+  }
+  return false;
 }
 function scoutSourceIssues(value,observations,expectedContract=null,user=null,registered=[]){
   const records=scoutSourceObservations(observations);
@@ -264,9 +273,9 @@ function scoutSourceIssues(value,observations,expectedContract=null,user=null,re
     const index=node.indexOf(":");
     if(index>0){
       const file=node.slice(0,index),symbol=node.slice(index+1);
-      if(!files.includes(file)||!symbol.trim()||!reads.some(r=>r.data.path===file&&scoutSymbolPresent(r.data.content,symbol)))issues.push({reason:"UNSUPPORTED_SYMBOL",path:file,symbol});
+      if(!files.includes(file)||!symbol.trim()||!reads.some(r=>r.data.path===file&&scoutSymbolPresent(r.data,symbol)))issues.push({reason:"UNSUPPORTED_SYMBOL",path:file,symbol});
     }else if(qualifiedRequired)issues.push({reason:"FILE_QUALIFIED_CALL_PATH_REQUIRED",node});
-    else if(!files.includes(node)&&!reads.some(r=>files.includes(r.data.path)&&scoutSymbolPresent(r.data.content,node)))issues.push({reason:"UNSUPPORTED_CALL_PATH_NODE",node});
+    else if(!files.includes(node)&&!reads.some(r=>files.includes(r.data.path)&&scoutSymbolPresent(r.data,node)))issues.push({reason:"UNSUPPORTED_CALL_PATH_NODE",node});
   }
   if(mismatch){
     if(expectedContract!==null&&mismatch.expected!==expectedContract)issues.push({reason:"EXACT_CONTRACT_REQUIRED"});
@@ -276,7 +285,7 @@ function scoutSourceIssues(value,observations,expectedContract=null,user=null,re
   const quotePaths=quoteRequired?[...new Set(calls.flatMap(node=>{
     if(typeof node!=="string"||!node.includes(":"))return [];
     const index=node.indexOf(":"),file=node.slice(0,index),symbol=node.slice(index+1);
-    return files.includes(file)&&symbol.trim()&&reads.some(r=>r.data.path===file&&scoutSymbolPresent(r.data.content,symbol))?[file]:[];
+    return files.includes(file)&&symbol.trim()&&reads.some(r=>r.data.path===file&&scoutSymbolPresent(r.data,symbol))?[file]:[];
   }))]:[];
   issues.push(...scoutClaimSourceIssues(value,observations,registered,quotePaths));
   return [...new Map(issues.map(issue=>[stableJson(issue),issue])).values()];
@@ -288,7 +297,7 @@ function scoutSourceProof(value,observations,expectedContract=null){return scout
 function reviewerCorrectionData(previous,records=[]){
   return {prior_rejected_output:previous,recorded_checks:records.filter(r=>r.payload?.kind==="deterministic_sandbox_check").map(r=>({evidence_id:r.evidence_id,status:r.payload.status,name:r.payload.name??null})),recorded_inventory:records.filter(r=>r.payload?.kind==="test_inventory").map(r=>({evidence_id:r.evidence_id,verification_status:r.payload.value?.verification_status??null,executed_check_count:r.payload.value?.executed_check_count??null,review_mode:r.payload.value?.review_mode??null}))};
 }
-function collectEvidenceIds(observations){const out=[];for(const observation of observations)for(const item of observation.results||[]){const result=item?.result;if(result?.status==="OK"){assertToolResultIntegrity(result);const id=result.evidence_id;if(typeof id==="string"&&id&&!out.includes(id))out.push(id);}}return out;}
+function collectEvidenceIds(observations){const out=[];for(const observation of observations)for(const item of observation.results||[]){const result=item?.result;if(result?.status==="OK"){assertToolResultIntegrity(result);for(const id of [result.evidence_id,...collectionEvidenceIds(result)])if(typeof id==="string"&&id&&!out.includes(id))out.push(id);}}return out;}
 function mergeEvidenceIds(...groups){const out=[];for(const group of groups)for(const id of group||[]){const value=String(id||"");if(value&&!out.includes(value))out.push(value);}return out;}
 function cloneObservation(value){return JSON.parse(JSON.stringify(value));}
 function normalizeContinuationState(state,{allowWindowContinuation=false}={}){
@@ -310,11 +319,20 @@ function observationPromptView(observations,{telemetry=null,contextLimitTokens=n
   const autoCompact=shouldCompactFromTelemetry(telemetry,{contextLimitTokens});
   const detailLimit=autoCompact?CONTEXT_COMPRESSION_POLICY.recent_tool_results_full:TOOL_OBSERVATION_MAX_ITEMS;
   const history=observationHistoryView(observations,{recentFull:detailLimit,includeAllEntries:true});
-  const projections=[],toolErrors=[];
+  const projections=[],toolErrors=[],collectionCards=[],collectionReceipts=[];
   for(const entry of history.recent){
     const result=entry?.result,tool=String(entry?.tool||"");
     if(result?.status==="OK"){
       assertToolResultIntegrity(result);
+      if(result.tool==="authority.search"&&result.data?.schema==="debugai.authority-search-collection/v1"){
+        const sources=collectionEvidenceRecords(result);
+        collectionReceipts.push({parent_evidence_id:result.evidence_id,status:result.data.collection_status,evidence_gap:result.data.evidence_gap,
+          missing_condition_count:result.data.missing_conditions.length,admitted_source_count:sources.length,semantic_truth_confirmed:false});
+        for(const source of sources)collectionCards.push({evidence_id:source.evidence_id,parent_evidence_id:result.evidence_id,
+          ...(source.source_ref.length<=180?{source_ref:source.source_ref}:{source_ref_omitted:true}),
+          ...(typeof source.payload.version==="string"&&source.payload.version.length<=100?{version:source.payload.version}:{version:"UNKNOWN"}),
+          authority:source.payload.authority});
+      }
       const page=result.tool==="evidence.read"&&result.data?.schema==="debugai.evidence-projection/v1"&&result.data.range?.unit==="UTF16_CODE_UNITS"?result.data:null;
       if(page){
         // Show only the characters actually supplied to the model. Keep the
@@ -349,7 +367,10 @@ function observationPromptView(observations,{telemetry=null,contextLimitTokens=n
   }
   const requiredEvidenceIds=history.requiredRecent.map(entry=>entry?.result).filter(result=>result?.status==="OK").map(result=>String(result.evidence_id||"")).filter(Boolean);
   const evidenceWindow=buildActiveEvidenceWindow(projections,{requiredEvidenceIds,maxItems:TOOL_OBSERVATION_MAX_ITEMS,maxChars:TOOL_OBSERVATION_MAX_CHARS});
-  return Object.freeze({schema:"debugai.tool-observation-window/v2",evidence_window:evidenceWindow,compressed_history:history.compressedHistory,registered_tool_evidence_ids:Object.freeze(collectEvidenceIds([{results:history.allEntries.map(entry=>entry.item)}])),tool_errors:Object.freeze(toolErrors)});
+  return Object.freeze({schema:"debugai.tool-observation-window/v2",...(collectionReceipts.length?{authority_source_selection:{receipts:collectionReceipts,
+    cards:collectionCards.slice(0,12),omitted_card_count:Math.max(0,collectionCards.length-12),
+    policy:"ADMITTED_SOURCE_IDS_ONLY; evidence.read obtains the exact registered source or parent receipt; source assessment never proves semantic truth or completeness"}}:{}),
+    evidence_window:evidenceWindow,compressed_history:history.compressedHistory,registered_tool_evidence_ids:Object.freeze(collectEvidenceIds([{results:history.allEntries.map(entry=>entry.item)}])),tool_errors:Object.freeze(toolErrors)});
 }
 // Factor repeated projection metadata, not evidence. Reconstruction retains
 // every selected excerpt, provenance field, digest, range and missing cursor.

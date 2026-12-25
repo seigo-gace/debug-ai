@@ -110,22 +110,28 @@ function seenToolFingerprints(observations){
   }
   return seen;
 }
-function locateSymbolInFile(repo,relPath,symbol,{maxChunks=48}={}){
-  if(typeof repo!=="string"||typeof relPath!=="string"||typeof symbol!=="string"||!symbol)return null;
-  let offset=0,binding=null;
-  for(let i=0;i<maxChunks;i++){
-    let page;
-    try{page=readText(repo,relPath,{maxChars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS,offsetChars:offset});}
-    catch{return null;}
-    binding={sha256:page.sha256,size:page.size,source_length_chars:page.source_length_chars};
-    const local=page.content.indexOf(symbol);
-    if(local>=0)return {...binding,offset_chars:offset+local};
-    if(page.next_offset_chars===null&&(!page.truncated||offset+page.content.length>=(page.source_length_chars??0)))break;
-    const next=page.next_offset_chars??offset+Math.max(1,page.content.length);
-    if(next<=offset)break;
-    offset=next;
+function exactOccurrence(data,symbol,maxOffset=data.content.length){
+  const text=data.content,base=data.offset_chars??0;
+  for(let i=text.indexOf(symbol);i>=0&&i<maxOffset;i=text.indexOf(symbol,i+1)){
+    // A partial excerpt cannot establish the identifier boundary at an
+    // unobserved neighbor. Never treat a page edge as the end of a token.
+    if(exactSymbolAt(text,symbol,i,{completeStart:base===0,completeEnd:data.next_offset_chars===null||data.truncated===false}))return i;
   }
-  return null;
+  return -1;
+}
+function locateSymbolInFile(repo,relPath,symbol,{maxChunks=48}={}){
+  if(typeof repo!=="string"||typeof relPath!=="string"||typeof symbol!=="string"||!symbol.trim()||
+     !Number.isSafeInteger(maxChunks)||maxChunks<1)return null;
+  // readText already reads and hashes the entire bounded safe file. Fetch
+  // the bounded scan region once, with lookahead for a split identifier
+  // and its trailing boundary, instead of repeatedly reading/hashing it.
+  const bound=Math.min(1024*1024,maxChunks*TOOL_OBSERVATION_MAX_EXCERPT_CHARS);
+  let page;
+  try{page=readText(repo,relPath,{maxChars:Math.min(1024*1024,bound+symbol.length+2),offsetChars:0});}
+  catch{return null;}
+  const local=exactOccurrence(page,symbol,bound);
+  if(local<0)return null;
+  return {sha256:page.sha256,size:page.size,source_length_chars:page.source_length_chars,offset_chars:local};
 }
 function appendObservation(observations,request,result){
   const prior=Array.isArray(observations)?observations:[];
@@ -200,8 +206,8 @@ async function runScoutProofAcquire({execute,repoPath,issues,observations,record
         const r=item.result,d=r?.data;
         if(r?.tool!=="source.read"||r.status!=="OK"||d?.path===issue.path||typeof d?.content!=="string"||!Number.isSafeInteger(d.offset_chars)||! /^[a-f0-9]{64}$/.test(d.sha256||"")||! /\.(?:[cm]?[jt]sx?)$/i.test(d.path))continue;
         assertToolResultIntegrity(r);
-        const i=d.content.indexOf(issue.symbol);
-        if(i>=0&&exactSymbolAt(d.content,issue.symbol,i))
+        const i=exactOccurrence(d,issue.symbol);
+        if(i>=0)
           alternatives.push({path:d.path,symbol:issue.symbol,offset_chars:d.offset_chars+i,expected_sha256:d.sha256});
       }
       const seenLocations=new Set();
@@ -236,7 +242,7 @@ async function runScoutProofAcquire({execute,repoPath,issues,observations,record
           nextObs=appendObservation(nextObs,{tool:"source.search",arguments:searchArgs,reason:"Locate call-path symbol before admitted source.read"},search);
           if(!evidence_ids.includes(search.evidence_id))evidence_ids.push(search.evidence_id);
           acquired++;
-          const hit=(Array.isArray(search.data)?search.data:[]).find(h=>h.path===issue.path&&Number.isSafeInteger(h.match_offset_chars)&&String(h.excerpt||"").includes(issue.symbol));
+          const hit=(Array.isArray(search.data)?search.data:[]).find(h=>h.path===issue.path&&Number.isSafeInteger(h.match_offset_chars)&&exactSymbolAt(String(h.excerpt||""),issue.symbol,Math.min(250,h.match_offset_chars)));
           if(hit)await tryRead(scheduleRead(issue.path,hit.match_offset_chars));
         }catch{/* bounded search */}
       }
