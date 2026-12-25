@@ -132,3 +132,77 @@ test("actual Python candidate cannot pass after changing its original oracle dur
  assert.equal(fs.readFileSync(path.join(f.repo,"tests/test_value.py"),"utf8"),original);assert.deepEqual(qualifiedCandidateFailures(drift,bad),[]);const failingDrift=candidate("with open('tests/test_value.py','a') as out: out.write('\\n')\n    return 3","8"),untrusted=await lane.collectCandidate(failingDrift);assert.equal(untrusted.status,"FINAL_INVALID");assert.equal(untrusted.checks.find(x=>x.python_test_receipt).python_original_oracle_integrity,"MISMATCH");assert.deepEqual(qualifiedCandidateFailures(failingDrift,untrusted),[]);
  assert.deepEqual(receipts,[0,1,0,0,0,0,0,1]);
 });
+
+test("isolated stdlib verification admits static metadata-only pyproject with no dependencies and preserves original oracle",async t=>{
+ const f=fixture(t),{runPreparedSandboxJob}=require("../control/sandbox-runtime.js"),{qualifiedCandidateFailures}=require("../control/sandbox-patch-candidate.js"),{runChecks,passed}=require("../../orchestrator/verify-core.js");
+ const config="[project]\nname = 'fixture'\nversion = '1.0.0'\ndependencies = []\nrequires-python = '>=3.11'\n";
+ fs.writeFileSync(path.join(f.repo,"pyproject.toml"),config);
+ const jobRoot=path.join(f.root,"jobs"),processes=[];
+ const lane=createSandboxVerificationLane({jobRoot,wait:async({jobId})=>{
+  const jobDir=path.join(jobRoot,"jobs",jobId),req=JSON.parse(fs.readFileSync(path.join(jobDir,"request.json")));
+  return runPreparedSandboxJob({jobDir,sandboxCommand:"TEST_ONLY_SYNTHETIC_OS_TRANSPORT",spawnSyncImpl:(_,argv,opts)=>{
+   if(argv[0]==="--probe")return {status:0,stdout:"LANDLOCK_ABI=4"};
+   const i=argv.indexOf("--");assert.ok(i>=0);assert.equal(argv.includes("--allow-loopback-tcp"),false);assert.equal(opts.shell,false);assert.equal(argv[i+1],"python3");
+   assert.ok(req.source_snapshot.manifest.entries.some(e=>e.path==="pyproject.toml"),"configuration must belong to original snapshot");
+   const r=cp.spawnSync(argv[i+1],argv.slice(i+2),{cwd:path.join(jobDir,"repo"),encoding:"utf8",timeout:10000,env:opts.env,shell:false});assert.ok(Number.isInteger(r.status));processes.push(r.status);return r;
+  }});
+ }});
+ const baseline=await lane.collect(f.repo);assert.equal(baseline.status,"FINAL_INVALID","metadata-only project must execute original failing unit test");
+ const row=baseline.checks.find(c=>c.python_test_receipt);assert.equal(row.python_test_receipt.configuration.status,"ADMITTED");assert.equal(row.python_test_receipt.failures,1);assert.equal(row.python_original_oracle_integrity,"MATCH");
+ const candidateFor=(body,hash)=>preparePatchCandidate({repo:f.repo,selectedPaths:["value.py"],task:"fix original Python assertion",requestHash:hash.repeat(64),stage:"debug",result:{operations:[{type:"replace",path:"value.py",old:"return 1",new:body}]}});
+ const bad=candidateFor("return 3","5"),failed=await lane.collectCandidate(bad);assert.equal(failed.status,"FINAL_INVALID");assert.equal(qualifiedCandidateFailures(bad,failed).length,1);
+ const candidate=candidateFor("return 2","6");
+ const fixed=await lane.collectCandidate(candidate);assert.equal(fixed.status,"FINAL_VALID");assert.equal(fixed.checks.find(c=>c.python_test_receipt).python_test_receipt.configuration.status,"ADMITTED");assert.deepEqual(processes,[1,0,1,0,0]);
+ const drift=candidateFor("with open('pyproject.toml','a') as out: out.write('\\n')\n    return 2","7"),driftResult=await lane.collectCandidate(drift);assert.equal(driftResult.status,"FINAL_INVALID");const changed=driftResult.checks.find(c=>c.python_test_receipt);assert.equal(changed.process_exit_code,0);assert.equal(changed.python_test_receipt.configuration.status,"ADMITTED");assert.equal(changed.python_oracle_postflight,"MISMATCH");assert.equal(changed.python_original_oracle_integrity,"MISMATCH");
+ assert.deepEqual(qualifiedCandidateFailures(drift,driftResult),[]);
+ const noisy=candidateFor("print('x'*16000)\n    return 2","8"),noisyResult=await lane.collectCandidate(noisy);assert.equal(noisyResult.status,"FINAL_VALID");const noisyRow=noisyResult.checks.find(c=>c.python_test_receipt);assert.equal(noisyRow.stdout.length,12000);assert.equal(noisyRow.python_test_receipt.configuration.status,"ADMITTED");
+ assert.equal(fs.readFileSync(path.join(f.repo,"pyproject.toml"),"utf8"),config);assert.match(fs.readFileSync(path.join(f.repo,"value.py"),"utf8"),/return 1/);
+ assert.equal(passed(runChecks(f.repo)),false);fs.writeFileSync(path.join(f.repo,"value.py"),"def value():\n    return 2\n");assert.equal(passed(runChecks(f.repo)),true);
+});
+
+test("unqualified pyproject never imports test source or claims failed oracle; strict static metadata exclusions",async t=>{
+ const f=fixture(t),{runPreparedSandboxJob}=require("../control/sandbox-runtime.js"),{runChecks,passed}=require("../../orchestrator/verify-core.js"),{qualifiedCandidateFailures}=require("../control/sandbox-patch-candidate.js");
+ const metadata="[project]\nname='fixture'\nversion='1.0'\n",file=path.join(f.repo,"pyproject.toml"),testFile=path.join(f.repo,"tests/test_value.py"),sentinel="touched-on-import.txt";
+ fs.writeFileSync(testFile,"import unittest, pathlib\npathlib.Path('"+sentinel+"').write_text('fixture only')\nclass T(unittest.TestCase):\n def test_ok(self): self.assertTrue(True)\n");
+ const jobRoot=path.join(f.root,"jobs");let imported=0,preflights=0;
+ const lane=createSandboxVerificationLane({jobRoot,wait:async({jobId})=>{
+  const jobDir=path.join(jobRoot,"jobs",jobId),req=JSON.parse(fs.readFileSync(path.join(jobDir,"request.json")));
+  return runPreparedSandboxJob({jobDir,sandboxCommand:"TEST_ONLY_SYNTHETIC_OS_TRANSPORT",spawnSyncImpl:(_,argv,opts)=>{
+   if(argv[0]==="--probe")return {status:0,stdout:"LANDLOCK_ABI=4"};
+   const i=argv.indexOf("--"),snapshot=path.join(jobDir,"repo");assert.ok(i>=0);const r=cp.spawnSync(argv[i+1],argv.slice(i+2),{cwd:snapshot,encoding:"utf8",timeout:10000,env:opts.env,shell:false});
+   if(req.action==="python.unittest"){preflights++;assert.equal(r.status,78,r.stderr);if(fs.existsSync(path.join(snapshot,sentinel)))imported++;}
+   return r;
+  }});
+ }});
+ const variants=[
+  [metadata+"dependencies=['requests']", "CONFIG_DEPENDENCIES_NOT_QUALIFIED"],
+  ["[build-system]\nrequires=['setuptools']\n"+metadata,"CONFIG_SECTION_NOT_QUALIFIED"],
+  [metadata+"[tool.pytest.ini_options]\naddopts='-q'","CONFIG_SECTION_NOT_QUALIFIED"],
+  [metadata+"dynamic=['dependencies']","CONFIG_FIELD_NOT_QUALIFIED"],
+  [metadata+"[project.optional-dependencies]\ndev=[]","CONFIG_FIELD_NOT_QUALIFIED"],
+  [metadata+"[project.scripts]\nrun='module:main'","CONFIG_FIELD_NOT_QUALIFIED"],
+  ["[project]\nname='fixture'","CONFIG_STATIC_METADATA_REQUIRED"],
+  [metadata+"name='duplicate'","CONFIG_PARSE_INVALID"],
+  [metadata+"requires-python='>=99.0'","CONFIG_PYTHON_VERSION_UNMET"],
+  [metadata+"requires-python='>=3.11,<4'","CONFIG_PYTHON_VERSION_NOT_QUALIFIED"],
+ ];
+ for(const [config,reason] of variants){
+  fs.writeFileSync(file,config);
+  const result=await lane.collect(f.repo);assert.equal(result.status,"NOT_CONFIGURED",reason);assert.ok(result.pending_checks.some(c=>c.reason===reason));
+  const row=result.checks[0];assert.equal(row.status,"NOT_RUN");assert.equal(row.executed,false);assert.equal(row.configuration_preflight_executed,true);assert.equal(row.process_exit_code,78);assert.equal(row.python_test_receipt.configuration.status,"REJECTED");assert.equal(row.python_test_receipt.reason,reason);assert.doesNotMatch(row.stdout,/DEBUGAI_PYTHON_UNITTEST_/);
+  assert.equal(runChecks(f.repo)[0].status,"NOT_CONFIGURED");assert.equal(passed(runChecks(f.repo)),false);assert.equal(fs.existsSync(path.join(f.repo,sentinel)),false);
+ }
+ const pendingCandidate=preparePatchCandidate({repo:f.repo,selectedPaths:["value.py"],task:"candidate with unresolved config",requestHash:"8".repeat(64),stage:"debug",result:{operations:[{type:"replace",path:"value.py",old:"return 1",new:"return 2"}]}});
+ const pendingResult=await lane.collectCandidate(pendingCandidate);assert.equal(pendingResult.status,"NOT_CONFIGURED");assert.deepEqual(qualifiedCandidateFailures(pendingCandidate,pendingResult),[]);
+ assert.equal(preflights,variants.length+1);assert.equal(imported,0);
+ fs.writeFileSync(file,metadata);
+ const protectedConfig=preparePatchCandidate({repo:f.repo,selectedPaths:["pyproject.toml"],task:"change configuration oracle",requestHash:"9".repeat(64),stage:"debug",result:{operations:[{type:"replace",path:"pyproject.toml",old:"version='1.0'",new:"version='2.0'"}]}});
+ assert.equal((await lane.collectCandidate(protectedConfig)).reason,"CANDIDATE_ORACLE_CHANGE_NOT_QUALIFIED");
+ fs.writeFileSync(path.join(f.repo,"requirements.txt"),"\n");assert.equal(testInventory(f.repo).python.status,"DEPENDENCY_QUALIFICATION_REQUIRED");assert.deepEqual(configuredChecks(f.repo),[]);fs.unlinkSync(path.join(f.repo,"requirements.txt"));
+ fs.writeFileSync(file,"a".repeat(65537));assert.deepEqual(configuredChecks(f.repo),[]);fs.unlinkSync(file);
+ fs.writeFileSync(path.join(f.repo,"metadata.toml"),metadata);fs.symlinkSync("metadata.toml",file);assert.deepEqual(configuredChecks(f.repo),[]);
+ // Missing dependencies field is also valid static metadata, no install needed.
+ fs.unlinkSync(file);fs.writeFileSync(file,metadata);const action=resolveAction(f.repo,"python.unittest",{}),r=cp.spawnSync(action.command,action.args,{cwd:f.repo,encoding:"utf8",timeout:10000,shell:false});assert.equal(r.status,0,r.stderr);assert.equal(fs.existsSync(path.join(f.repo,sentinel)),true);
+ const receipt=require("../../orchestrator/python-verification.js").pythonTestReceipt(r.stdout,action.required_paths,action.configuration);assert.equal(receipt.status,"COMPLETED");
+ assert.equal(require("../../orchestrator/python-verification.js").pythonTestReceipt(r.stdout,action.required_paths,{...action.configuration,sha256:"0".repeat(64)}).status,"NOT_VERIFIED");
+});

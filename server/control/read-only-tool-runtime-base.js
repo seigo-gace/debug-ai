@@ -271,7 +271,7 @@ function initialInvestigationEvidence(repo,{request="",failure=null,checks=[],pr
   try{inventory=testInventory(repo);records.push({kind:"initial_test_inventory",value:inventory});}
   catch(error){if(!String(error?.message||"").startsWith("READ_FILE_NOT_FOUND:"))throw error;}
   const configuredTest=inventory?.checks?.find(item=>item.name==="test"&&item.configured);
-  const testPaths=[...(String(configuredTest?.command||"").match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py)\b/g)||[]),...(inventory?.python?.required_paths||[])];
+  const testPaths=[...(String(configuredTest?.command||"").match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py)\b/g)||[]),...(inventory?.python?.snapshot_required_paths||inventory?.python?.required_paths||[])];
   // For candidate work, the declared targets and actual configured caller take
   // priority over path-like strings in untrusted historical failure logs.
   // Keep the existing read bound and normal investigation behavior.

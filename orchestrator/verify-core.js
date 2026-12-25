@@ -291,11 +291,12 @@ function notConfigured(
 function pythonCheck(repo,discovered,name){
   if(!discovered.check)return {...notConfigured(discovered.status)[0],name,check_type:CheckType.UNIT};
   const python=require("./python-verification.js"),action=python.resolvePythonTest(repo,{});
-  const r=directExec(action.command,action.args,repo,600000),receipt=python.pythonTestReceipt(r.stdout,discovered.required_paths);
-  const status=r.timedOut?CheckStatus.BLOCKED:r.code===0&&receipt.status==="COMPLETED"?CheckStatus.PASS:CheckStatus.FAIL;
+  const r=directExec(action.command,action.args,repo,600000),receipt=python.pythonTestReceipt(r.stdout,discovered.required_paths,discovered.configuration??null);
+  const pending=receipt.status==="NOT_CONFIGURED"&&r.code===78&&!r.timedOut;
+  const status=pending?CheckStatus.NOT_CONFIGURED:r.timedOut?CheckStatus.BLOCKED:r.code===0&&receipt.status==="COMPLETED"?CheckStatus.PASS:CheckStatus.FAIL;
   return {name,check_type:CheckType.UNIT,status,
     reason:r.timedOut?"COMMAND_TIMEOUT":r.error_code?`SPAWN_${r.error_code}`:receipt.reason,
-    command:action.label,code:r.code,exit_code:r.code,process_exit_code:r.code,python_test_receipt:receipt,configured:true,executed:true,
+    command:action.label,code:r.code,exit_code:r.code,process_exit_code:r.code,python_test_receipt:receipt,...(receipt.configuration?{configuration_preflight_executed:true}:{}),configured:!pending,executed:!pending,
     duration_ms:r.duration_ms,stdout:r.stdout.slice(-12000),stderr:(r.stderr||r.error||"").slice(-12000)};
 }
 

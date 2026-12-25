@@ -67,10 +67,10 @@ function qualifiedPythonFailure(c){
  if(c.configured!==true||c.python_oracle_postflight!=="MATCH"||c.python_original_oracle_integrity!=="MATCH"||c.process_exit_code!==c.exit_code||c.code!==c.exit_code||
    c.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||!/^[a-f0-9]{64}$/.test(c.snapshot_manifest_digest||"")||!/^[a-f0-9]{64}$/.test(c.candidate_manifest_digest||"")||
    c.sandbox?.network!=="LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"||c.sandbox?.workspace_mount!=="ABSENT"||c.sandbox?.secret_mounts!=="ABSENT"||c.sandbox?.docker_socket!=="ABSENT"||
-   !Array.isArray(p)||!p.length||c.command!==require("../../orchestrator/python-verification.js").TEST_LABEL||!r||r.status!=="FAIL"||r.reason!=="PYTHON_UNITTEST_NOT_SUCCESSFULLY_EXECUTED"||
+   !Array.isArray(p)||!p.length||c.command!==(c.python_configuration?require("../../orchestrator/python-verification.js").CONFIG_LABEL:require("../../orchestrator/python-verification.js").TEST_LABEL)||!r||r.status!=="FAIL"||r.reason!=="PYTHON_UNITTEST_NOT_SUCCESSFULLY_EXECUTED"||
    ![r.discovered,r.executed,r.skipped,r.expected_failures,r.failures,r.errors,r.unexpected_successes,r.passed].every(n=>Number.isSafeInteger(n)&&n>=0)||
    r.discovered!==r.executed||r.executed===0||r.skipped!==0||r.expected_failures!==0||r.unexpected_successes!==0||r.errors!==0||r.failures<=0||r.passed+r.failures!==r.executed)return false;
- const f=r.file_coverage,checked=require("../../orchestrator/python-verification.js").pythonTestReceipt(c.stdout,p),{contentHash}=require("../../orchestrator/durable-contracts.js");
+ const f=r.file_coverage,checked=require("../../orchestrator/python-verification.js").pythonTestReceipt(c.stdout,p,c.python_configuration??null),{contentHash}=require("../../orchestrator/durable-contracts.js");
  return checked.status==="FAIL"&&contentHash(checked)===contentHash(r)&&f?.declared===p.length&&f.nonempty===p.length&&f.fully_executed===p.length;
 }
 function qualifiedCandidateFailures(candidate,verification){

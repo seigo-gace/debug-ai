@@ -24,14 +24,73 @@ for rel in files:
     rows.append(values)
     successful+=int(count==result.testsRun and result.testsRun>0 and not result.skipped and not result.expectedFailures and result.wasSuccessful())
 digest=hashlib.sha256(json.dumps(files,separators=(',',':')).encode()).hexdigest()
+if 'admitted_config_hash' in globals():
+    print('DEBUGAI_PYTHON_STDLIB_CONFIG='+admitted_config_hash+':ADMITTED')
 print('DEBUGAI_PYTHON_UNITTEST_FILES='+digest+':'+(';'.join(','.join(map(str,row)) for row in rows)))
 print('DEBUGAI_PYTHON_UNITTEST_COMPLETE='+':'.join(map(str,totals)))
 sys.exit(0 if files and successful==len(files) else 1)`;
 const SYNTAX_SCRIPT="import sys, pathlib; p=pathlib.Path(sys.argv[1]); compile(p.read_bytes(),str(p),'exec')";
 const DEPENDENCY_NAMES=/^(?:pyproject\.toml|setup\.py|setup\.cfg|Pipfile(?:\.lock)?|poetry\.lock|uv\.lock|pdm\.lock|requirements[^/]*\.txt|environment\.ya?ml|tox\.ini|noxfile\.py|pytest\.ini)$/i;
+const MAX_CONFIG_BYTES=65536;
+const CONFIG_LABEL="python3 -I -B -S (stdlib tomllib static project preflight; "+TEST_LABEL.split("(")[1];
+// No parsing of project configuration by the Node orchestrator and no Python
+// requirement in its image. Only the existing isolated Python runner uses
+// stdlib tomllib before adding any repository path or importing test modules.
+const CONFIG_SCRIPT=`import os,sys,hashlib,re
+expected=sys.argv.pop(1)
+def deny(reason):
+    print('DEBUGAI_PYTHON_STDLIB_CONFIG='+expected+':REJECTED:'+reason)
+    sys.exit(78)
+try:
+    import tomllib
+except ImportError:
+    deny('TOMLLIB_UNAVAILABLE')
+try:
+    with open(os.open('pyproject.toml',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as stream:
+        raw=stream.read(65537)
+except OSError:
+    deny('CONFIG_READ_UNAVAILABLE')
+if len(raw)>65536 or hashlib.sha256(raw).hexdigest()!=expected:
+    deny('CONFIG_HASH_MISMATCH')
+try:
+    data=tomllib.loads(raw.decode('utf-8'))
+except (UnicodeError,tomllib.TOMLDecodeError,ValueError,RecursionError):
+    deny('CONFIG_PARSE_INVALID')
+if set(data)!= {'project'} or type(data['project']) is not dict:
+    deny('CONFIG_SECTION_NOT_QUALIFIED')
+project=data['project']
+if set(project)-{'name','version','description','requires-python','dependencies'}:
+    deny('CONFIG_FIELD_NOT_QUALIFIED')
+if type(project.get('name')) is not str or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*',project['name']) or type(project.get('version')) is not str or not re.fullmatch(r'[0-9]+(?:[.][0-9]+){0,3}',project['version']):
+    deny('CONFIG_STATIC_METADATA_REQUIRED')
+if 'description' in project and type(project['description']) is not str:
+    deny('CONFIG_FIELD_NOT_QUALIFIED')
+if project.get('dependencies',[])!=[]:
+    deny('CONFIG_DEPENDENCIES_NOT_QUALIFIED')
+if 'requires-python' in project:
+    version=project['requires-python']
+    m=re.fullmatch(r'>=([0-9]{1,2})[.]([0-9]{1,2})(?:[.]([0-9]{1,2}))?',version) if type(version) is str else None
+    if m is None:
+        deny('CONFIG_PYTHON_VERSION_NOT_QUALIFIED')
+    if sys.version_info.releaselevel!="final" or sys.version_info[:3]<tuple(int(x or 0) for x in m.groups()):
+        deny('CONFIG_PYTHON_VERSION_UNMET')
+admitted_config_hash=expected
+`;
+function metadataConfiguration(root,entries){
+ if(entries.length!==1||entries[0].name!=="pyproject.toml"||!entries[0].isFile()||entries[0].isSymbolicLink())return null;
+ let fd;
+ try{
+  fd=fs.openSync(path.join(root,"pyproject.toml"),fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+  const before=fs.fstatSync(fd);if(!before.isFile()||before.size<1||before.size>MAX_CONFIG_BYTES)return null;
+  const buffer=Buffer.alloc(before.size+1);let bytes=0;
+  while(bytes<buffer.length){const n=fs.readSync(fd,buffer,bytes,buffer.length-bytes,null);if(!n)break;bytes+=n;}
+  const after=fs.fstatSync(fd);if(bytes!==before.size||after.size!==before.size||after.mtimeMs!==before.mtimeMs)return null;
+  return {path:"pyproject.toml",sha256:crypto.createHash("sha256").update(buffer.subarray(0,bytes)).digest("hex"),qualification:"ISOLATED_TOMLLIB_PREFLIGHT_REQUIRED"};
+ }catch{return null;}finally{if(fd!==undefined)fs.closeSync(fd);}
+}
 function discoverPythonChecks(repo){
  const root=fs.realpathSync(repo),names=fs.readdirSync(root,{withFileTypes:true}),dir=names.find(e=>e.name==="tests");
- const dependencyDeclared=names.some(e=>DEPENDENCY_NAMES.test(e.name));
+ const dependencyEntries=names.filter(e=>DEPENDENCY_NAMES.test(e.name)),dependencyDeclared=dependencyEntries.length>0,configuration=dependencyDeclared?metadataConfiguration(root,dependencyEntries):null;
  let detected=dependencyDeclared||names.some(e=>/\.py$/i.test(e.name)&&(e.isFile()||e.isSymbolicLink()));
  const unavailable=(status,required_paths=[])=>({status,detected,required_paths,check:null,execution:"NOT_EXECUTED",coverage:"BOUNDED_ROOT_TESTS_CONVENTION"});
  if(!dir?.isDirectory()||dir.isSymbolicLink())return unavailable("NO_ROOT_TESTS_DIRECTORY");
@@ -40,10 +99,11 @@ function discoverPythonChecks(repo){
  const tests=entries.filter(e=>/^test_[A-Za-z0-9_]+\.py$/.test(e.name)&&e.isFile()&&!e.isSymbolicLink()).map(e=>"tests/"+e.name).sort();
  if(!tests.length)return unavailable("NO_ROOT_UNITTEST_CANDIDATES");
  // No implicit pip or dependency installation, no conversion from pytest.
- // Even a declared empty config needs independent runtime admission.
- if(dependencyDeclared)return unavailable("DEPENDENCY_QUALIFICATION_REQUIRED",tests.slice(0,MAX_TEST_FILES));
+ // The only candidate configuration is one exact static project document.
+ // Its content/version/dependency eligibility is decided by the isolated runtime.
+ if(dependencyDeclared&&!configuration)return unavailable("DEPENDENCY_QUALIFICATION_REQUIRED",tests.slice(0,MAX_TEST_FILES));
  if(entries.some(e=>e.isDirectory()||e.isSymbolicLink())||tests.length>MAX_TEST_FILES)return unavailable("TEST_SCOPE_QUALIFICATION_REQUIRED",tests.slice(0,MAX_TEST_FILES));
- return {status:"AVAILABLE_STDLIB_DISCOVERY",detected:true,required_paths:tests,check:{name:"test",configured:true,command:TEST_LABEL},execution:"NOT_EXECUTED",coverage:"BOUNDED_ROOT_TESTS_CONVENTION"};
+ return {status:configuration?"STDLIB_CONFIGURATION_PREFLIGHT_REQUIRED":"AVAILABLE_STDLIB_DISCOVERY",detected:true,required_paths:tests,...(configuration?{configuration,snapshot_required_paths:[...tests,configuration.path]}:{}),check:{name:"test",configured:true,command:configuration?CONFIG_LABEL:TEST_LABEL},execution:"NOT_EXECUTED",coverage:"BOUNDED_ROOT_TESTS_CONVENTION"};
 }
 function isPythonOraclePath(relative){
  const base=path.posix.basename(relative);
@@ -52,12 +112,24 @@ function isPythonOraclePath(relative){
 function resolvePythonTest(repo,args){
  if(Object.keys(args).length)throw Error("SANDBOX_PYTHON_ACTION_ARGS_INVALID");
  const discovery=discoverPythonChecks(repo);
- if(discovery.status!=="AVAILABLE_STDLIB_DISCOVERY")throw Error("SANDBOX_PYTHON_TEST_SCOPE_NOT_QUALIFIED");
- return {command:"python3",args:["-I","-B","-S","-c",TEST_SCRIPT,...discovery.required_paths],label:TEST_LABEL,required_paths:discovery.required_paths};
+ if(!discovery.check)throw Error("SANDBOX_PYTHON_TEST_SCOPE_NOT_QUALIFIED");
+ const c=discovery.configuration;
+ return {command:"python3",args:["-I","-B","-S","-c",c?CONFIG_SCRIPT+TEST_SCRIPT:TEST_SCRIPT,...(c?[c.sha256]:[]),...discovery.required_paths],label:discovery.check.command,required_paths:discovery.required_paths,...(c?{configuration:c}:{})};
 }
-function pythonTestReceipt(stdout,expectedPaths){
+function pythonTestReceipt(stdout,expectedPaths,configuration=null){
  const unavailable=reason=>({status:"NOT_VERIFIED",reason});
  if(!Array.isArray(expectedPaths)||!expectedPaths.length||expectedPaths.length>MAX_TEST_FILES||new Set(expectedPaths).size!==expectedPaths.length||expectedPaths.some(p=>typeof p!=="string"||!/^tests\/test_[A-Za-z0-9_]+\.py$/.test(p)))return unavailable("PYTHON_UNITTEST_FILE_SCOPE_INVALID");
+ const configRows=String(stdout??"").split(/\r?\n/).filter(line=>line.startsWith("DEBUGAI_PYTHON_STDLIB_CONFIG="));
+ let configReceipt=null;
+ if(configuration!==null){
+  const cm=configRows.length===1?/^DEBUGAI_PYTHON_STDLIB_CONFIG=([a-f0-9]{64}):(ADMITTED|REJECTED)(?::(TOMLLIB_UNAVAILABLE|CONFIG_READ_UNAVAILABLE|CONFIG_HASH_MISMATCH|CONFIG_PARSE_INVALID|CONFIG_SECTION_NOT_QUALIFIED|CONFIG_FIELD_NOT_QUALIFIED|CONFIG_STATIC_METADATA_REQUIRED|CONFIG_DEPENDENCIES_NOT_QUALIFIED|CONFIG_PYTHON_VERSION_NOT_QUALIFIED|CONFIG_PYTHON_VERSION_UNMET))?$/.exec(configRows[0]):null;
+  if(!configuration||configuration.path!=="pyproject.toml"||configuration.qualification!=="ISOLATED_TOMLLIB_PREFLIGHT_REQUIRED"||!cm||cm[1]!==configuration.sha256||cm[2]==="ADMITTED"&&cm[3]||cm[2]==="REJECTED"&&!cm[3])return unavailable("PYTHON_CONFIGURATION_RECEIPT_INVALID");
+  configReceipt={path:configuration.path,sha256:cm[1],status:cm[2],reason:cm[3]??null};
+  if(cm[2]==="REJECTED"){
+   if(cm[3]==="CONFIG_HASH_MISMATCH"||String(stdout??"").split(/\r?\n/).some(line=>line.startsWith("DEBUGAI_PYTHON_UNITTEST_")))return unavailable("PYTHON_CONFIGURATION_RECEIPT_INVALID");
+   return {status:"NOT_CONFIGURED",reason:cm[3],configuration:configReceipt};
+  }
+ }else if(configRows.length)return unavailable("PYTHON_CONFIGURATION_RECEIPT_UNEXPECTED");
  const fileRows=String(stdout??"").split(/\r?\n/).filter(line=>line.startsWith("DEBUGAI_PYTHON_UNITTEST_FILES="));
  const fm=fileRows.length===1?/^DEBUGAI_PYTHON_UNITTEST_FILES=([a-f0-9]{64}):([0-9,;]+)$/.exec(fileRows[0]):null;
  if(!fm)return unavailable("PYTHON_UNITTEST_FILE_COVERAGE_MISSING_OR_AMBIGUOUS");
@@ -85,6 +157,6 @@ function pythonTestReceipt(stdout,expectedPaths){
  const passed=executed-skipped-expected_failures-failures-errors-unexpected_successes;
  if(![discovered,executed,skipped,expected_failures,failures,errors,unexpected_successes].every((n,i)=>n===fileTotals[i]))return unavailable("PYTHON_UNITTEST_FILE_COVERAGE_COUNT_MISMATCH");
  const complete=discovered===executed&&passed>0&&passed===executed&&failures===0&&errors===0&&unexpected_successes===0&&successfully_executed===declared;
- return {status:complete?"COMPLETED":"FAIL",discovered,executed,skipped,expected_failures,failures,errors,unexpected_successes,passed,file_coverage,reason:complete?null:"PYTHON_UNITTEST_NOT_SUCCESSFULLY_EXECUTED"};
+ return {status:complete?"COMPLETED":"FAIL",discovered,executed,skipped,expected_failures,failures,errors,unexpected_successes,passed,file_coverage,...(configReceipt?{configuration:configReceipt}:{}),reason:complete?null:"PYTHON_UNITTEST_NOT_SUCCESSFULLY_EXECUTED"};
 }
-module.exports={TEST_ACTION,TEST_LABEL,SYNTAX_SCRIPT,discoverPythonChecks,isPythonOraclePath,resolvePythonTest,pythonTestReceipt};
+module.exports={TEST_ACTION,TEST_LABEL,CONFIG_LABEL,SYNTAX_SCRIPT,discoverPythonChecks,isPythonOraclePath,resolvePythonTest,pythonTestReceipt};

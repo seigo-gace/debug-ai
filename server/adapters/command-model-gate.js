@@ -576,7 +576,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
         const diagnostic=await readGateErrorDiagnostics(response),code=diagnostic.code;
         const measured=localModel(model)&&response?.status===422&&diagnostic.token_budget?.requested_max_tokens===maxTokens?diagnostic.token_budget:null;
         const eligible=localModel(model)&&response?.status===429&&diagnostic.confirmed_admission===true&&waitMs>0&&!abort.aborted&&admissionDeadline()-Date.now()>1000;
-        if(!eligible)reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null,upstream_reported_code:code,...(localModel(model)?{dispatch_mode:"model_gates",upstream_token_budget:measured,...(diagnostic.recovery?{upstream_generation_recovery:diagnostic.recovery,dispatch_started:true,retryable:false}:{})}:{})});
+        if(!eligible){const ambiguousCompletion=!body.stream&&isPersonalModel(model)&&response?.status===502&&code==="UPSTREAM_COMPLETION_CONTRACT_INVALID";reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null,upstream_reported_code:code,...(localModel(model)?{dispatch_mode:"model_gates",upstream_token_budget:measured,...(diagnostic.recovery?{upstream_generation_recovery:diagnostic.recovery,dispatch_started:true,retryable:false}:ambiguousCompletion?{dispatch_started:true,retryable:false,outcome_unknown:true}:{})}:{})});}
         // Only an exact pre-dispatch refusal may debit the existing queue
         // allowance. A successful, cancelled or ambiguous POST is never replayed.
         // The original aggregate wall boundary remains fixed.
@@ -616,6 +616,9 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
       }catch{throw original;}
     }
     if(signal?.aborted||(!recovered&&abort.aborted)||Date.now()>=deadlineAt)reject(signal?.aborted?"COMMAND_CANCELLED":"COMMAND_DEADLINE_EXPIRED");
+    // Never settle usage or return choices from a contradictory personal JSON
+    // envelope. An ordinary HTTP200 is not a verified terminal failure receipt.
+    if(!body.stream&&isPersonalModel(model)&&envelope&&Object.hasOwn(envelope,"error")&&envelope.error!==null)reject("COMMAND_GATE_RESPONSE_INVALID",{dispatch_mode:"model_gates",dispatch_started:true,retryable:false,outcome_unknown:true});
     if(envelope.model!==spec.model_id)reject("COMMAND_GATE_RESPONSE_MODEL_MISMATCH");
     if(!Array.isArray(envelope.choices)||envelope.choices.length!==1)reject("COMMAND_GATE_RESPONSE_INVALID");
     const teacherReceipt=model==="deepseek"&&options.effectId?validateTeacherReceipt(envelope.teacher_receipt,options.effectId,{generation:envelope.id,requireSettled:true}):null;

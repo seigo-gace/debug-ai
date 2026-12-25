@@ -201,7 +201,8 @@ function prepareSandboxJob({sourceRepo,jobRoot,action,args={},timeoutMs=120000,r
   if(specFor(action)&&!domain?.configured)throw new Error(`SANDBOX_DOMAIN_TEST_NOT_QUALIFIED:${domain?.reason||"NOT_CONFIGURED"}`);
   if(domain&&(!args||typeof args!=="object"||Array.isArray(args)||Object.keys(args).length))throw Error("SANDBOX_DOMAIN_ACTION_ARGS_INVALID");
   if(action===SHELL_BATS_ACTION)resolveShellBats(sourceRepo,args);
-  const required=[...requiredPaths,...(action===SHELL_BATS_ACTION?[args.path]:[]),...(domain?domain.required_paths:[]),...(checkPath?(candidate===undefined?[checkPath]:[]):action===SHELL_BATS_ACTION?[]:action==="python.unittest"?require("../../orchestrator/python-verification.js").discoverPythonChecks(sourceRepo).required_paths:["package.json"])];
+  const python=action==="python.unittest"?require("../../orchestrator/python-verification.js").discoverPythonChecks(sourceRepo):null;
+  const required=[...requiredPaths,...(action===SHELL_BATS_ACTION?[args.path]:[]),...(domain?domain.required_paths:[]),...(checkPath?(candidate===undefined?[checkPath]:[]):action===SHELL_BATS_ACTION?[]:action==="python.unittest"?(python.snapshot_required_paths??python.required_paths):["package.json"])];
   const source=fs.realpathSync(sourceRepo),root=normalizeJobRoot(jobRoot),jobs=path.join(root,"jobs");fs.mkdirSync(jobs,{recursive:true});
   const jobId=`JOB_${crypto.randomBytes(12).toString("hex")}`,pending=path.join(jobs,`.pending-${jobId}`),finalDir=path.join(jobs,jobId),snapshot=path.join(pending,"repo"),tmpDir=path.join(pending,"tmp");fs.mkdirSync(pending,{recursive:false});fs.mkdirSync(tmpDir,{recursive:true});
   try{

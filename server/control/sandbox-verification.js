@@ -24,7 +24,7 @@ function configuredChecks(repo){
   const pkg=readPackage(repo),python=discoverPythonChecks(repo);
   const scripts=pkg?.scripts||{};
   const nodeChecks=pkg?[...CHECKS.filter(c=>typeof scripts[c.script]==="string"&&scripts[c.script].trim()),...discoverNodeDomainChecks(repo,pkg).filter(c=>c.configured)]:[];
-  return [...nodeChecks,...discoverShellBatsChecks(repo).checks,...(python.check?[{action:"python.unittest",script:pkg?"python:test":"test",check_type:"UNIT",timeout_ms:240000,required_paths:python.required_paths,command:python.check.command}]:[])];
+  return [...nodeChecks,...discoverShellBatsChecks(repo).checks,...(python.check?[{action:"python.unittest",script:pkg?"python:test":"test",check_type:"UNIT",timeout_ms:240000,required_paths:python.required_paths,command:python.check.command,...(python.configuration?{python_configuration:python.configuration,snapshot_required_paths:python.snapshot_required_paths}:{})}]:[])];
 }
 function pendingPython(python,pkg,pythonChanged=false){
   if(python.check||(!python.detected&&!pythonChanged))return [];
@@ -47,19 +47,20 @@ function changesVerificationOracle(relative){
     /^\.eslintrc(?:\.(?:[cm]?js|json|ya?ml))?$/.test(name);
 }
 function toEvidence(result,check){
-  const pythonReceipt=check.action==="python.unittest"?pythonTestReceipt(result.stdout,check.required_paths):null;
+  const pythonReceipt=check.action==="python.unittest"?pythonTestReceipt(result.stdout,check.required_paths,check.python_configuration??null):null;
+  const pythonPending=pythonReceipt?.status==="NOT_CONFIGURED"&&result.code===78&&!result.timed_out&&result.python_oracle_postflight==="MATCH"&&result.python_original_oracle_integrity==="MATCH";
   const domainReceipt=specFor(check.action)?domainTestReceipt(result.stdout,check.required_paths):null;
   const shellReceipt=check.action===SHELL_BATS_ACTION?shellBatsReceipt(result.stdout):null;
   return {
     kind:"deterministic_sandbox_check",
     name:`sandbox:${check.script}`,
     check_type:check.check_type,
-    status:result.pass===true&&result.code===0&&!result.timed_out&&(!pythonReceipt||(pythonReceipt.status==="COMPLETED"&&result.python_oracle_postflight==="MATCH"&&result.python_original_oracle_integrity==="MATCH"))&&(!domainReceipt||(domainReceipt.status==="COMPLETED"&&result.domain_oracle_postflight==="MATCH"&&result.domain_original_oracle_integrity==="MATCH"))&&(!shellReceipt||shellReceipt.status==="COMPLETED")?"PASS":"FAIL",
-    ...(pythonReceipt?{python_test_receipt:pythonReceipt,process_exit_code:result.code,required_paths:check.required_paths,python_oracle_postflight:["MATCH","MISMATCH"].includes(result.python_oracle_postflight)?result.python_oracle_postflight:"UNKNOWN",python_original_oracle_integrity:["MATCH","MISMATCH"].includes(result.python_original_oracle_integrity)?result.python_original_oracle_integrity:"UNKNOWN",semantic_verification:"UNKNOWN"}:{}),
+    status:pythonPending?"NOT_RUN":result.pass===true&&result.code===0&&!result.timed_out&&(!pythonReceipt||(pythonReceipt.status==="COMPLETED"&&result.python_oracle_postflight==="MATCH"&&result.python_original_oracle_integrity==="MATCH"))&&(!domainReceipt||(domainReceipt.status==="COMPLETED"&&result.domain_oracle_postflight==="MATCH"&&result.domain_original_oracle_integrity==="MATCH"))&&(!shellReceipt||shellReceipt.status==="COMPLETED")?"PASS":"FAIL",
+    ...(pythonReceipt?{python_test_receipt:pythonReceipt,process_exit_code:result.code,required_paths:check.required_paths,...(check.python_configuration?{python_configuration:check.python_configuration}:{}),...(pythonReceipt.configuration?{configuration_preflight_executed:true}:{}),...(pythonPending?{reason:pythonReceipt.reason}:{}),python_oracle_postflight:["MATCH","MISMATCH"].includes(result.python_oracle_postflight)?result.python_oracle_postflight:"UNKNOWN",python_original_oracle_integrity:["MATCH","MISMATCH"].includes(result.python_original_oracle_integrity)?result.python_original_oracle_integrity:"UNKNOWN",semantic_verification:"UNKNOWN"}:{}),
     ...(shellReceipt?{shell_bats_receipt:shellReceipt,process_exit_code:result.code,required_paths:check.required_paths,semantic_verification:"UNKNOWN"}:{}),
     ...(domainReceipt?{node_domain_test_receipt:domainReceipt,process_exit_code:result.code,domain:check.domain,required_paths:check.required_paths,domain_oracle_postflight:["MATCH","MISMATCH"].includes(result.domain_oracle_postflight)?result.domain_oracle_postflight:"UNKNOWN",domain_original_oracle_integrity:["MATCH","MISMATCH"].includes(result.domain_original_oracle_integrity)?result.domain_original_oracle_integrity:"UNKNOWN",semantic_verification:"UNKNOWN"}:{}),
-    configured:true,
-    executed:true,
+    configured:!pythonPending,
+    executed:!pythonPending,
     code:result.code,
     exit_code:result.code,
     timed_out:Boolean(result.timed_out),
@@ -90,7 +91,7 @@ function createSandboxVerificationLane({jobRoot=process.env.DEBUG_AI_SANDBOX_JOB
     const checks=configuredChecks(repo),pkg=readPackage(repo),python=discoverPythonChecks(repo),pending=[...discoverNodeDomainChecks(repo,pkg).filter(c=>!c.configured).map(c=>({name:`sandbox:${c.script}`,check_type:c.check_type,status:"NOT_RUN",reason:c.reason})),...pendingPython(python,pkg),...pendingShell(discoverShellBatsChecks(repo))];
     if(pkg&&python.detected&&!checks.some(c=>c.action.startsWith("package."))&&!pending.some(c=>c.name.startsWith("sandbox:test:")))pending.push({name:"sandbox:node",check_type:"UNIT",status:"NOT_RUN",reason:"NODE_CHECKS_NOT_CONFIGURED"});
     if(!checks.length)return {status:"NOT_CONFIGURED",checks:[],...(pending.length?{pending_checks:pending}:{} )};
-    const required=[...new Set([...(pkg?["package.json"]:[]),...checks.flatMap(c=>c.required_paths??["package.json"])])];
+    const required=[...new Set([...(pkg?["package.json"]:[]),...checks.flatMap(c=>c.snapshot_required_paths??c.required_paths??["package.json"])])];
     const out=[];let sourceDigest=null;
     for(const check of checks){
       const job=prepare({sourceRepo:repo,jobRoot,action:check.action,args:check.args||{},timeoutMs:check.timeout_ms,requiredPaths:required});
@@ -108,9 +109,9 @@ function createSandboxVerificationLane({jobRoot=process.env.DEBUG_AI_SANDBOX_JOB
       if(sourceDigest!==null&&sourceDigest!==expected.digest)
         return {status:"NOT_CONFIGURED",reason:"SANDBOX_READ_ONLY_SOURCE_CHANGED_BETWEEN_CHECKS",checks:out};
       sourceDigest=expected.digest;
-      out.push(toEvidence(result,check));
+      const evidence=toEvidence(result,check);out.push(evidence);if(evidence.status==="NOT_RUN")pending.push({name:evidence.name,check_type:evidence.check_type,status:"NOT_RUN",reason:evidence.reason});
     }
-    return {status:out.some(check=>check.status!=="PASS")?"FINAL_INVALID":pending.length?"NOT_CONFIGURED":"FINAL_VALID",checks:out,...(pending.length?{pending_checks:pending}:{})};
+    return {status:out.some(check=>check.status==="FAIL")?"FINAL_INVALID":pending.length?"NOT_CONFIGURED":"FINAL_VALID",checks:out,...(pending.length?{pending_checks:pending}:{})};
   }
   async function collectCandidate(patchCandidate){
     // Validate canonical integrity and current preconditions even if execution is unavailable.
@@ -132,7 +133,7 @@ function createSandboxVerificationLane({jobRoot=process.env.DEBUG_AI_SANDBOX_JOB
     else if(pkg&&(python.detected||pythonChanged)&&!allChecks.some(c=>c.action.startsWith("package."))&&!domainPending.length)pending.push({name:"sandbox:node",check_type:"UNIT",status:"NOT_RUN",reason:"NODE_CHECKS_NOT_CONFIGURED"});
     if(!packageChecks.length)return {...unavailable("CANDIDATE_CHECKS_NOT_CONFIGURED"),...(pending.length?{pending_checks:pending}:{})};
     const checks=[...candidateSyntaxChecks(operations),...packageChecks];
-    const requiredPaths=[...new Set([...(pkg?["package.json"]:[]),...packageChecks.flatMap(c=>c.required_paths??[])])];
+    const requiredPaths=[...new Set([...(pkg?["package.json"]:[]),...packageChecks.flatMap(c=>c.snapshot_required_paths??c.required_paths??[])])];
     const out=[];let baselineDigest=null,candidateDigest=null;
     for(const check of checks){
       const {job}=preparePatchCandidateSandboxJob({patchCandidate,jobRoot,action:check.action,args:check.args||{},timeoutMs:check.timeout_ms,requiredPaths});
@@ -144,14 +145,14 @@ function createSandboxVerificationLane({jobRoot=process.env.DEBUG_AI_SANDBOX_JOB
       // Revalidate the owning source after the check; a stale result cannot qualify it.
       isolatedOperations(patchCandidate);
       if(snapshotInventory(patchCandidate.repo,{requiredPaths}).digest!==baselineDigest)throw new Error("SANDBOX_CANDIDATE_SOURCE_CHANGED_DURING_CHECK");
-      const evidence=toEvidence(result,check);out.push(evidence);
+      const evidence=toEvidence(result,check);out.push(evidence);if(evidence.status==="NOT_RUN")pending.push({name:evidence.name,check_type:evidence.check_type,status:"NOT_RUN",reason:evidence.reason});
       if(check.check_type==="SYNTAX"&&evidence.status==="FAIL"){
         // A failed syntax prerequisite cannot produce a qualified candidate.
         // Save the remaining inventory as NOT_RUN rather than claiming success.
         return {status:"FINAL_INVALID",checks:out,pending_checks:[...checks.slice(out.length).map(c=>({name:"sandbox:"+c.script,check_type:c.check_type,status:"NOT_RUN",reason:"SYNTAX_PREREQUISITE_FAILED"})),...pending],patch_candidate_id:patchCandidate.id,patch_candidate_hash:patchCandidate.candidate_hash,semantic_verification:"UNKNOWN"};
       }
     }
-    return {status:out.some(x=>x.status!=="PASS")?"FINAL_INVALID":pending.length?"NOT_CONFIGURED":"FINAL_VALID",checks:out,...(pending.length?{pending_checks:pending}:{}),patch_candidate_id:patchCandidate.id,patch_candidate_hash:patchCandidate.candidate_hash,semantic_verification:"UNKNOWN"};
+    return {status:out.some(x=>x.status==="FAIL")?"FINAL_INVALID":pending.length?"NOT_CONFIGURED":"FINAL_VALID",checks:out,...(pending.length?{pending_checks:pending}:{}),patch_candidate_id:patchCandidate.id,patch_candidate_hash:patchCandidate.candidate_hash,semantic_verification:"UNKNOWN"};
   }
   return {collect,collectCandidate};
 }
