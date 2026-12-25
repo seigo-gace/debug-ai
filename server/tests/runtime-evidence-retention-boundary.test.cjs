@@ -146,3 +146,14 @@ test("exact pinned runtime receipt lookup applies the filter before the 128-reco
  const exact=store.list("run_a",{types:["ai_invocation"],limit:1,match:r=>r.payload.invocation_id==="old"});assert.equal(exact.length,1);assert.equal(exact[0].id,old.id);assert.equal(exact[0].payload.secret,"[REDACTED]");
  assert.deepEqual(store.list("run_a",{types:["ai_invocation"],match:r=>r.payload.invocation_id==="missing"}),[]);
 });
+
+test("fixed sandbox absence enum retains exact receipt without exposing secret-like fields",()=>{
+ const shape={backend:"sidecar+landlock+seccomp",workspace_mount:"ABSENT",docker_socket:"ABSENT",secret_mounts:"ABSENT"};
+ assert.equal(scrub(shape).secret_mounts,"ABSENT");
+ for(const variant of [{...shape,secret_mounts:"/run/private-mount"},{...shape,secret_mounts:["ABSENT"]},{...shape,secret_mounts:null},{...shape,backend:"other"},{...shape,workspace_mount:"UNKNOWN"},{...shape,docker_socket:"PRESENT"},{secret_mounts:"ABSENT"}])assert.equal(scrub(variant).secret_mounts,"[REDACTED]");
+ assert.equal(scrub({...shape,secret:"fixture-not-real",api_key:"fixture-not-real",password:"ABSENT",token:"ABSENT"}).secret,"[REDACTED]");
+ assert.equal(scrub({...shape,secret:"fixture-not-real",api_key:"fixture-not-real",password:"ABSENT",token:"ABSENT"}).api_key,"[REDACTED]");
+ assert.equal(scrub({...shape,secret:"fixture-not-real",api_key:"fixture-not-real",password:"ABSENT",token:"ABSENT"}).password,"[REDACTED]");
+ assert.equal(scrub({...shape,secret:"fixture-not-real",api_key:"fixture-not-real",password:"ABSENT",token:"ABSENT"}).token,"[REDACTED]");
+ assert.equal(scrub(shape).secret_mounts,"ABSENT");assert.equal(scrub(scrub(shape)).secret_mounts,"ABSENT");
+});

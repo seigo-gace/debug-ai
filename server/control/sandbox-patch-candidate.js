@@ -44,10 +44,25 @@ function sameIsolatedChange(a,b){
 // Only real failed commands from the exact materialized candidate may
 // drive a graph repair. Transport errors, missing checks and timeouts
 // are not evidence of an implementation defect.
+// The fixed original-domain Node runner already distinguishes a genuine
+// assertion failure from process/transport/coverage failures. Only a
+// complete positive failure receipt against both unchanged oracles may
+// drive the existing isolated re-fix path.
+function qualifiedDomainFailure(c){
+ const spec=require("../../orchestrator/node-domain-verification.js").DOMAIN_SPECS.find(d=>d.domain===c.domain&&d.check_type===c.check_type&&c.name==="sandbox:"+d.script);
+ const r=c.node_domain_test_receipt,paths=c.required_paths;
+ if(!spec||c.configured!==true||c.domain_oracle_postflight!=="MATCH"||c.domain_original_oracle_integrity!=="MATCH"||c.process_exit_code!==c.exit_code||c.code!==c.exit_code||
+   c.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||!/^[a-f0-9]{64}$/.test(c.snapshot_manifest_digest||"")||!/^[a-f0-9]{64}$/.test(c.candidate_manifest_digest||"")||
+   c.sandbox?.network!=="LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"||c.sandbox?.workspace_mount!=="ABSENT"||c.sandbox?.secret_mounts!=="ABSENT"||c.sandbox?.docker_socket!=="ABSENT"||
+   !Array.isArray(paths)||!paths.length||paths.length>16||new Set(paths).size!==paths.length||paths.some(p=>typeof p!=="string"||!new RegExp("^tests?/"+spec.domain+"/[A-Za-z0-9_][A-Za-z0-9_.-]*\\.test\\.[cm]?js$").test(p))||
+   c.command!=="node --test --test-reporter=tap "+paths.join(" "))return false;
+ if(!r||r.status!=="FAIL"||r.reason!=="DOMAIN_TEST_NOT_FULLY_EXECUTED"||["tests","pass","fail","cancelled","skipped","todo"].some(k=>!Number.isSafeInteger(r[k])||r[k]<0))return false;
+ return r.fail>0&&r.tests>=paths.length&&r.tests===r.pass+r.fail&&r.cancelled===0&&r.skipped===0&&r.todo===0;
+}
 function qualifiedCandidateFailures(candidate,verification){
  if(!candidate?.id||!candidate?.candidate_hash||verification?.status!=="FINAL_INVALID"||verification.patch_candidate_id!==candidate.id||verification.patch_candidate_hash!==candidate.candidate_hash)return [];
  const failed=(verification.checks||[]).filter(c=>c.status==="FAIL");
- return failed.length&&failed.every(c=>["SYNTAX","LINT","TYPECHECK","UNIT","BUILD"].includes(c.check_type)&&c.executed===true&&c.timed_out===false&&Number.isInteger(c.exit_code)&&c.exit_code>0&&c.sandbox?.backend==="sidecar+landlock+seccomp"&&c.candidate_construction==="MATERIALIZED_VERIFIED"&&c.patch_candidate_id===candidate.id&&c.patch_candidate_hash===candidate.candidate_hash)?failed:[];
+ return failed.length&&failed.every(c=>(["SYNTAX","LINT","TYPECHECK","UNIT","BUILD"].includes(c.check_type)&&!c.domain&&!c.node_domain_test_receipt||qualifiedDomainFailure(c))&&c.executed===true&&c.timed_out===false&&Number.isInteger(c.exit_code)&&c.exit_code>0&&c.sandbox?.backend==="sidecar+landlock+seccomp"&&c.candidate_construction==="MATERIALIZED_VERIFIED"&&c.patch_candidate_id===candidate.id&&c.patch_candidate_hash===candidate.candidate_hash)?failed:[];
 }
 // Existing request string remains the immutable UUID input. A caller may
 // specify a review target without starting the planner or applying a patch.

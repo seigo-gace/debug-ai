@@ -38,6 +38,11 @@ function scrub(value) {
       for (const [key, item] of Object.entries(current)) {
         const reasoningBudget = key === "reasoning_budget_tokens" &&
           Number.isSafeInteger(item) && item >= 1 && item <= 8192;
+        // The fixed Sandbox isolation receipt reports a public absence
+        // enum, not a credential. Retain exactly this literal only in its
+        // known candidate-verification shape; all other secret fields keep
+        // the normal redaction policy.
+        const sandboxAbsence=key==="secret_mounts"&&item==="ABSENT"&&current.backend==="sidecar+landlock+seccomp"&&current.workspace_mount==="ABSENT"&&current.docker_socket==="ABSENT";
         const sensitive = (SECRET_FIELD.test(key) && !isPublicTelemetryMetric(current, key, item) && !reasoningBudget) || PRIVATE_REASONING_FIELD.test(key);
         // Only a schema-bound, validated numeric local capacity envelope is
         // public telemetry. Keep arbitrary token-named values redacted.
@@ -58,7 +63,7 @@ function scrub(value) {
         const coreUsage=key==="ai_core_usage_alignment"?require("./adapters/core-inference-support.js").validateUsageAlignment(item):null;
         const coreContinuation=key==="ai_core_inference_continuation"?require("./adapters/core-continuation.js").validateContinuationReceipt(item):null;
         const generationRecovery=key==="upstream_generation_recovery"&&current.dispatch_mode==="model_gates"&&((current.schema==="debugai.ai-invocation/v1"&&current.phase==="FAILED")||(current.schema==="debugai.execution-failure/v1"&&current.outcome_unknown===true&&current.retryable===false&&current.failure_class==="MODEL_GENERATION_OUTCOME_UNKNOWN"))?require("./adapters/chat-model-gate.js").validateReportedGenerationRecovery(item,current.upstream_reported_code):null;
-        const safeValue = key==="upstream_generation_recovery"?(generationRecovery??"[REDACTED]"):key==="ai_core_inference_continuation"?(coreContinuation??"[REDACTED]"):key==="ai_core_usage_alignment"?(coreUsage??"[REDACTED]"):key==="ai_core_inference_reflection"?(coreReflection??"[REDACTED]"):key==="ai_core_inference_cove"?(coreCove??"[REDACTED]"):key==="ai_core_inference_audit"?(coreAudit??"[REDACTED]"):key==="ai_core_inference_support"?(coreInference??"[REDACTED]"):budget !== null ? budget : sensitive ? "[REDACTED]" : visit(item);
+        const safeValue = key==="upstream_generation_recovery"?(generationRecovery??"[REDACTED]"):key==="ai_core_inference_continuation"?(coreContinuation??"[REDACTED]"):key==="ai_core_usage_alignment"?(coreUsage??"[REDACTED]"):key==="ai_core_inference_reflection"?(coreReflection??"[REDACTED]"):key==="ai_core_inference_cove"?(coreCove??"[REDACTED]"):key==="ai_core_inference_audit"?(coreAudit??"[REDACTED]"):key==="ai_core_inference_support"?(coreInference??"[REDACTED]"):budget !== null ? budget : sandboxAbsence ? "ABSENT" : sensitive ? "[REDACTED]" : visit(item);
         Object.defineProperty(out, String(key), { enumerable: true, configurable: true, writable: true, value: safeValue });
       }
       return out;
