@@ -370,6 +370,12 @@ function runChecks(repo) {
     const check
     of configured
   ) {
+    // The bounded native-TS route belongs to the isolated owner. Never fall
+    // back to an ambient npm/tsc installation for its post-approval proof.
+    if(check.name==="typecheck"){
+      const ts=require("./typescript-native-verification.js").discoverTypeScriptCheck(repo,pkg);
+      if(ts){results.push({...notConfigured(ts.reason??"NATIVE_TYPESCRIPT_OWNER_RECHECK_REQUIRED")[0],name:check.name,check_type:check.check_type});continue;}
+    }
     const r =
       runPackageScript(
         pm,

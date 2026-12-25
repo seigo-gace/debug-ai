@@ -61,7 +61,14 @@ function readContinuationReceipt(response,body,support){
     Object.entries(expected).some(([k,v])=>receipt[k]!==v)||!support||receipt.context_tokens!==support.context_tokens||receipt.input_tokens!==support.input_tokens||receipt.requested_max_tokens!==body.max_tokens||support.purpose!=="model_local_continuation")fail("AI_CORE_CONTINUATION_RECEIPT_INVALID");
   return receipt;
 }
+// Same fixed native provider counters as Core's cache-off observation.
+// Positive explicitly observed counts contradict the request even if another
+// counter disagrees. Missing, malformed or zero counts never prove KV state.
+function hasPositiveNativeCacheObservation(result){
+  return [result?.usage?.prompt_tokens_details?.cached_tokens,result?.timings?.cache_n].some(v=>Number.isSafeInteger(v)&&v>0&&v<=86_400_000);
+}
 function verifyContinuationOutput(receipt,result){
+  if(receipt.cache_prompt_requested===false&&hasPositiveNativeCacheObservation(result))fail("AI_CORE_CONTINUATION_CACHE_OFF_CONTRADICTION");
   const choice=result.choices?.[0],content=choice?.message?.content;
   const status=choice?.finish_reason==="stop"?"VISIBLE_STOP":choice?.finish_reason==="length"?"VISIBLE_OUTPUT_LIMIT":"UNKNOWN";
   const prompt=result.usage?.prompt_tokens,alignment=!count(prompt)?"UNKNOWN":prompt===receipt.input_tokens?"MATCH":"MISMATCH";

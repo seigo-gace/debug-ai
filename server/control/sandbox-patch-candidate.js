@@ -73,10 +73,14 @@ function qualifiedPythonFailure(c){
  const f=r.file_coverage,checked=require("../../orchestrator/python-verification.js").pythonTestReceipt(c.stdout,p,c.python_configuration??null),{contentHash}=require("../../orchestrator/durable-contracts.js");
  return checked.status==="FAIL"&&contentHash(checked)===contentHash(r)&&f?.declared===p.length&&f.nonempty===p.length&&f.fully_executed===p.length;
 }
+function qualifiedTypeScriptFailure(c){
+ const t=require("../../orchestrator/typescript-native-verification.js");
+ return c.configured===true&&c.command===t.COMMAND&&c.check_type==="TYPECHECK"&&c.typescript_oracle_postflight==="MATCH"&&c.typescript_original_oracle_integrity==="MATCH"&&c.typescript_typecheck_receipt?.status==="FAIL"&&t.validateCompilerReceipt(c.typescript_typecheck_receipt,c.typescript_scope,c.exit_code,c.timed_out)&&c.code===c.exit_code&&c.snapshot_qualification==="MATERIALIZED_ENTRIES_MATCH"&&/^[a-f0-9]{64}$/.test(c.snapshot_manifest_digest||"")&&/^[a-f0-9]{64}$/.test(c.candidate_manifest_digest||"")&&c.sandbox?.network==="LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"&&c.sandbox?.workspace_mount==="ABSENT"&&c.sandbox?.secret_mounts==="ABSENT"&&c.sandbox?.docker_socket==="ABSENT";
+}
 function qualifiedCandidateFailures(candidate,verification){
  if(!candidate?.id||!candidate?.candidate_hash||verification?.status!=="FINAL_INVALID"||verification.patch_candidate_id!==candidate.id||verification.patch_candidate_hash!==candidate.candidate_hash)return [];
  const failed=(verification.checks||[]).filter(c=>c.status==="FAIL");
- return failed.length&&failed.every(c=>(["SYNTAX","LINT","TYPECHECK","UNIT","BUILD"].includes(c.check_type)&&!c.domain&&!c.node_domain_test_receipt&&!c.python_test_receipt||qualifiedDomainFailure(c)||qualifiedPythonFailure(c))&&c.executed===true&&c.timed_out===false&&Number.isInteger(c.exit_code)&&c.exit_code>0&&c.sandbox?.backend==="sidecar+landlock+seccomp"&&c.candidate_construction==="MATERIALIZED_VERIFIED"&&c.patch_candidate_id===candidate.id&&c.patch_candidate_hash===candidate.candidate_hash)?failed:[];
+ return failed.length&&failed.every(c=>(["SYNTAX","LINT","TYPECHECK","UNIT","BUILD"].includes(c.check_type)&&!c.domain&&!c.node_domain_test_receipt&&!c.python_test_receipt&&!c.typescript_typecheck_receipt||qualifiedDomainFailure(c)||qualifiedPythonFailure(c)||qualifiedTypeScriptFailure(c))&&c.executed===true&&c.timed_out===false&&Number.isInteger(c.exit_code)&&c.exit_code>0&&c.sandbox?.backend==="sidecar+landlock+seccomp"&&c.candidate_construction==="MATERIALIZED_VERIFIED"&&c.patch_candidate_id===candidate.id&&c.patch_candidate_hash===candidate.candidate_hash)?failed:[];
 }
 // Existing request string remains the immutable UUID input. A caller may
 // specify a review target without starting the planner or applying a patch.

@@ -225,6 +225,8 @@ function testInventory(repo){
   else if(fs.existsSync(path.join(repo,"yarn.lock")))packageManager="yarn";
   else if(fs.existsSync(path.join(repo,"bun.lock"))||fs.existsSync(path.join(repo,"bun.lockb")))packageManager="bun";
   const checks=["lint","typecheck","test","build"].map(name=>({name,configured:typeof scripts[name]==="string"&&scripts[name].trim().length>0,command:typeof scripts[name]==="string"?scripts[name].slice(0,1000):null}));
+  const ts=require("../../orchestrator/typescript-native-verification.js").discoverTypeScriptCheck(repo,pkg);
+  if(ts){const i=checks.findIndex(c=>c.name==="typecheck");checks[i]={name:"typecheck",configured:ts.configured,command:ts.command??null,execution:"NOT_EXECUTED",reason:ts.reason,required_paths:ts.required_paths};}
   const domainChecks=require("../../orchestrator/node-domain-verification.js").discoverNodeDomainChecks(repo,pkg);
   for(const row of domainChecks)checks.push({name:row.script,configured:row.configured,command:row.command??null,check_type:row.check_type,execution:"NOT_EXECUTED",reason:row.reason,required_paths:row.required_paths});
   const python=require("../../orchestrator/python-verification.js").discoverPythonChecks(repo);
@@ -271,7 +273,7 @@ function initialInvestigationEvidence(repo,{request="",failure=null,checks=[],pr
   try{inventory=testInventory(repo);records.push({kind:"initial_test_inventory",value:inventory});}
   catch(error){if(!String(error?.message||"").startsWith("READ_FILE_NOT_FOUND:"))throw error;}
   const configuredTest=inventory?.checks?.find(item=>item.name==="test"&&item.configured);
-  const testPaths=[...(String(configuredTest?.command||"").match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py)\b/g)||[]),...(inventory?.python?.snapshot_required_paths||inventory?.python?.required_paths||[])];
+  const testPaths=[...(String(configuredTest?.command||"").match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py)\b/g)||[]),...(inventory?.python?.snapshot_required_paths||inventory?.python?.required_paths||[]),...(inventory?.checks?.find(item=>item.name==="typecheck"&&item.configured&&item.required_paths)?.required_paths||[])];
   // For candidate work, the declared targets and actual configured caller take
   // priority over path-like strings in untrusted historical failure logs.
   // Keep the existing read bound and normal investigation behavior.
