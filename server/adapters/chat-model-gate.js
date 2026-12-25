@@ -72,6 +72,13 @@ function validateReportedTerminalFailure(value,code){
      value.generation_outcome!=="FAILED"||value.gate_lease_status!=="RELEASED")return null;
   return Object.freeze({schema:value.schema,server_reported:true,generation_outcome:"FAILED",gate_lease_status:"RELEASED"});
 }
+// Shared projection boundary for an already dispatched native request.
+// Even a malformed recovery claim is incompatible with known clearance;
+// only a single uncontradicted terminal report may be retained as FAILED.
+function validateDispatchedTerminalFailure(meta,outcomeUnknown=false){
+  if(!meta||meta.dispatch_mode!=="model_gates"||meta.dispatch_started!==true||meta.retryable!==false||outcomeUnknown===true||meta.outcome_unknown===true||meta.upstream_generation_recovery!=null)return null;
+  return validateReportedTerminalFailure(meta.upstream_terminal_failure,meta.upstream_reported_code);
+}
 function reportedGateTerminalFailure(raw){
   if(typeof raw!=="string"||Buffer.byteLength(raw,"utf8")>1024||raw.includes("\\")||
      (raw.match(/"[^"]*"/g)||[]).length!==7)return null;
@@ -320,4 +327,4 @@ function validatedDispatchPhaseReceipts(value){
   if(value.some((row,i)=>!row||row.phase!==i+1||hashes.some(k=>typeof row[k]!=="string"||! /^[a-f0-9]{64}$/.test(row[k]))||tokens.some(k=>row[k]!=null&&(!Number.isSafeInteger(row[k])||row[k]<0))))return null;
   return value.map(row=>({phase:row.phase,...Object.fromEntries(hashes.map(k=>[k,row[k]])),...Object.fromEntries(tokens.map(k=>[k,row[k]??null]))}));
 }
-module.exports={validateReportedTerminalFailure,validatedDispatchPhaseReceipts,chatDispatchDigests,validateChat,executeChat,readStream,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode,readGateErrorCode,readGateErrorDiagnostics,reportedGateTokenBudget,validateReportedTokenBudget,reportedGateRecovery,validateReportedGenerationRecovery};
+module.exports={validateReportedTerminalFailure,validateDispatchedTerminalFailure,validatedDispatchPhaseReceipts,chatDispatchDigests,validateChat,executeChat,readStream,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode,readGateErrorCode,readGateErrorDiagnostics,reportedGateTokenBudget,validateReportedTokenBudget,reportedGateRecovery,validateReportedGenerationRecovery};

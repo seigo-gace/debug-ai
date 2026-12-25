@@ -20,18 +20,26 @@ function contentDigest(value){
   return typeof value==="string"?crypto.createHash("sha256").update(value).digest("hex"):null;
 }
 
+// Adapter/Gate request receipts are observations of the requested option,
+// not proof that KV cache reuse occurred. Never replace missing evidence with
+// a caller input, or choose one of contradictory echoes.
+function cacheRequestObservation(telemetry,control,requested){
+  const sources=[["TELEMETRY",telemetry.prompt_cache_requested],["CONTROL_PLANE",control.prompt_cache_requested],["NATIVE_SUPPORT_RECEIPT",telemetry.ai_core_inference_support?.cache_prompt_requested]].filter(([,v])=>v!==undefined&&v!==null);
+  const sourceNames=Object.freeze(sources.map(([name])=>name));
+  const status=sources.some(([,v])=>typeof v!=="boolean")?"INVALID":!sources.length?"MISSING":new Set(sources.map(([,v])=>v)).size!==1?"CONTRADICTORY":sources[0][1]===requested?"MATCH":"MISMATCH";
+  return {prompt_cache_requested_input:requested,prompt_cache_requested:["MATCH","MISMATCH"].includes(status)?sources[0][1]:null,prompt_cache_request_observation_status:status,prompt_cache_request_observation_sources:sourceNames};
+}
 function publicTelemetry(reply,requested){
   const telemetry=reply?.telemetry??{};
   const control=reply?.control_plane??{};
+  const {providerUsageTelemetry,providerTimingTelemetry}=require("../adapters/provider-telemetry.js");
+  // A null canonical adapter field is absent, not a contradictory zero.
+  const usage=Object.fromEntries(["prompt_tokens","completion_tokens","total_tokens"].filter(k=>telemetry[k]!==null&&telemetry[k]!==undefined).map(k=>[k,telemetry[k]]));
+  const timings=Object.fromEntries(["prompt_eval_ms","decode_ms","cache_hit_tokens","cache_miss_tokens"].filter(k=>telemetry[k]!==null&&telemetry[k]!==undefined).map(k=>[k,telemetry[k]]));
   return Object.freeze({
-    prompt_cache_requested:typeof control.prompt_cache_requested==="boolean"?control.prompt_cache_requested:requested,
-    prompt_tokens:Number.isFinite(telemetry.prompt_tokens)?telemetry.prompt_tokens:null,
-    completion_tokens:Number.isFinite(telemetry.completion_tokens)?telemetry.completion_tokens:null,
-    total_tokens:Number.isFinite(telemetry.total_tokens)?telemetry.total_tokens:null,
-    prompt_eval_ms:Number.isFinite(telemetry.prompt_eval_ms)?telemetry.prompt_eval_ms:null,
-    decode_ms:Number.isFinite(telemetry.decode_ms)?telemetry.decode_ms:null,
-    cache_hit_tokens:Number.isFinite(telemetry.cache_hit_tokens)?telemetry.cache_hit_tokens:null,
-    cache_miss_tokens:Number.isFinite(telemetry.cache_miss_tokens)?telemetry.cache_miss_tokens:null,
+    ...cacheRequestObservation(telemetry,control,requested),
+    ...providerUsageTelemetry(usage),
+    ...providerTimingTelemetry({usage,timings}),
     finish_reason:typeof reply?.finish_reason==="string"?reply.finish_reason:null,
   });
 }
@@ -44,13 +52,15 @@ function qualityResult(score,mode){
 
 async function runPersonalPromptCachePair({
   adapter,role="code_scout",model="mimo9b",system,user,maxTokens=1024,
-  reasoningBudgetTokens,deadlineMs=600000,score=null,clock=performance,
+  reasoningBudgetTokens,deadlineMs=600000,score=null,clock=performance,order=MODES,
 }={}){
   assertTask({adapter,role,model,system,user,maxTokens,reasoningBudgetTokens,deadlineMs});
   if(score!==null&&typeof score!=="function")throw new Error("PROMPT_CACHE_SCORER_INVALID");
+  if(!Array.isArray(order)||order.length!==2||!(order[0]===MODES[0]&&order[1]===MODES[1]||order[0]===MODES[1]&&order[1]===MODES[0]))throw new Error("PROMPT_CACHE_ORDER_INVALID");
+  const executionOrder=Object.freeze([...order]); // Explicit, immutable, no hidden repeat.
   const started=clock.now();
   const results={};
-  for(const mode of MODES){
+  for(const mode of executionOrder){
     const promptCache=mode==="cache_on";
     const t0=clock.now();
     const options={
@@ -75,6 +85,8 @@ async function runPersonalPromptCachePair({
     completed:true,
     promotion_authorized:false,
     role,model,
+    execution_order:executionOrder,
+    invariant_scope:"CALLER_REQUEST_ONLY",
     invariant:Object.freeze({
       same_model:true,same_role:true,same_input:true,same_sampling:true,
       same_max_tokens:true,same_reasoning_budget:true,exactly_one_axis_changed:true,
@@ -82,6 +94,12 @@ async function runPersonalPromptCachePair({
     }),
     requested:Object.freeze({max_tokens:maxTokens,reasoning_budget_tokens:reasoningBudgetTokens??null,deadline_ms:deadlineMs}),
     cases:Object.freeze({cache_on:on,cache_off:off}),
+    comparison:Object.freeze({
+      cache_request_observations_match:on.telemetry.prompt_cache_request_observation_status==="MATCH"&&off.telemetry.prompt_cache_request_observation_status==="MATCH",
+      provider_cache_counters_status:[on,off].every(c=>c.telemetry.cache_hit_tokens!==null&&c.telemetry.cache_miss_tokens!==null)?"OBSERVED_BOTH_CASES":"INCOMPLETE_OR_INVALID",
+      order_bias_status:"UNCONTROLLED_SINGLE_PAIR",
+      physical_cache_application_status:"UNKNOWN",
+    }),
     quality:Object.freeze({
       available:on.quality!==null&&off.quality!==null,
       cache_on:on.quality?.score??null,

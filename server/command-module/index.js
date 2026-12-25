@@ -340,6 +340,22 @@ function telemetry(value){
   return out;
 }
 function safeCode(error){const code=error?.code;return typeof code==="string"&&/^[A-Z0-9_]{1,100}$/.test(code)?code:"COMMAND_MODEL_CALL_FAILED";}
+// Project a native provider failure as bounded evidence in the existing call
+// observation. It is not a candidate, successful generation or retry/slot
+// authority. A contradictory or malformed terminal claim remains unknown.
+function commandGenerationFailure(model,error){
+  const meta=error?.meta||{},code=error?.code;
+  if(!(model==="qwen35"||isPersonalModel(model))||typeof code!=="string"||! /^(?:COMMAND_GATE_(?:INFERENCE_HTTP|STREAM_INVALID|TRANSPORT_FAILED)|COMMAND_(?:CANCELLED|DEADLINE_EXPIRED))$/.test(code)||meta.dispatch_mode!=="model_gates"||meta.dispatch_started!==true)return null;
+  const adapter=require("../adapters/chat-model-gate.js"),upstream=typeof meta.upstream_reported_code==="string"&&/^[A-Z][A-Z0-9_]{1,63}$/.test(meta.upstream_reported_code)?adapter.reportedGateErrorCode(JSON.stringify({error:{code:meta.upstream_reported_code}})):null;
+  const recovery=adapter.validateReportedGenerationRecovery(meta.upstream_generation_recovery,upstream);
+  const unknown=error?.outcome_unknown===true||meta.outcome_unknown===true||meta.upstream_generation_recovery!=null;
+  const terminal=adapter.validateDispatchedTerminalFailure(meta,error?.outcome_unknown===true);
+  const common={schema:"debugai.execution-failure/v1",code,dispatch_mode:"model_gates",dispatch_started:true,retryable:false,upstream_reported_code:upstream};
+  if(terminal)return {...common,outcome_unknown:false,failure_class:"MODEL_GENERATION_TERMINAL_FAILED",upstream_terminal_failure:terminal};
+  if(unknown||meta.upstream_terminal_failure!=null||meta.upstream_generation_recovery!=null)return {...common,outcome_unknown:true,failure_class:"MODEL_GENERATION_OUTCOME_UNKNOWN",...(recovery?{upstream_generation_recovery:recovery}:{})};
+  return null;
+}
+
 function structuredAgreement(student,teacher){
   const sorted=values=>[...values].sort();
   return student.disposition===teacher.disposition&&
@@ -564,7 +580,8 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
           if(/^model_selection\.work_graph(?:\[\d+\](?:\.(?:task_id|kind|role|depends_on|paths|deliverable|verification|acceptance_ids))?)?$|^model_selection\.acceptance_catalog$/.test(error.validation_field||"")&&/^[a-z_]+$/.test(error.validation_type||""))
             Object.assign(graphDiagnostic,{validation_field:error.validation_field,validation_type:error.validation_type});
         }
-        calls.push({model,status:"FAILED",error_code:safeCode(error),output:null,...(["OUTPUT_LIMIT","REASONING_ONLY","EMPTY_FINAL","UNEXPECTED_TOOL_CALL","OTHER_FINISH"].includes(error?.meta?.completion_kind)?{completion_kind:error.meta.completion_kind}:{}),telemetry:telemetry(response?.telemetry||error?.meta?.telemetry),...provenance(),...diagnostic,...selectionDiagnostic,...deliverableDiagnostic,...graphDiagnostic});
+        const executionFailure=commandGenerationFailure(model,error);
+        calls.push({model,status:"FAILED",error_code:safeCode(error),output:null,...(executionFailure?{execution_failure:executionFailure}:{}),...(["OUTPUT_LIMIT","REASONING_ONLY","EMPTY_FINAL","UNEXPECTED_TOOL_CALL","OTHER_FINISH"].includes(error?.meta?.completion_kind)?{completion_kind:error.meta.completion_kind}:{}),telemetry:telemetry(response?.telemetry||error?.meta?.telemetry),...provenance(),...diagnostic,...selectionDiagnostic,...deliverableDiagnostic,...graphDiagnostic});
         return null;
       }
     }
