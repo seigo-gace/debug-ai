@@ -77,10 +77,21 @@ function qualifiedTypeScriptFailure(c){
  const t=require("../../orchestrator/typescript-native-verification.js");
  return c.configured===true&&c.command===t.COMMAND&&c.check_type==="TYPECHECK"&&c.typescript_oracle_postflight==="MATCH"&&c.typescript_original_oracle_integrity==="MATCH"&&c.typescript_typecheck_receipt?.status==="FAIL"&&t.validateCompilerReceipt(c.typescript_typecheck_receipt,c.typescript_scope,c.exit_code,c.timed_out)&&c.code===c.exit_code&&c.snapshot_qualification==="MATERIALIZED_ENTRIES_MATCH"&&/^[a-f0-9]{64}$/.test(c.snapshot_manifest_digest||"")&&/^[a-f0-9]{64}$/.test(c.candidate_manifest_digest||"")&&c.sandbox?.network==="LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"&&c.sandbox?.workspace_mount==="ABSENT"&&c.sandbox?.secret_mounts==="ABSENT"&&c.sandbox?.docker_socket==="ABSENT";
 }
+function qualifiedShellBatsFailure(c){
+ const {FILE,shellBatsReceipt}=require("../../orchestrator/shell-bats-verification.js"),{contentHash}=require("../../orchestrator/durable-contracts.js"),r=c.shell_bats_receipt,p=c.required_paths;
+ // A fully executed original Bats assertion failure is repair evidence;
+ // empty/skipped suites, unbound output and altered oracles are not.
+ if(c.configured!==true||c.check_type!=="UNIT"||c.shell_oracle_postflight!=="MATCH"||c.shell_original_oracle_integrity!=="MATCH"||c.process_exit_code!==c.exit_code||c.code!==c.exit_code||c.exit_code!==1||
+   c.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||!/^[a-f0-9]{64}$/.test(c.snapshot_manifest_digest||"")||!/^[a-f0-9]{64}$/.test(c.candidate_manifest_digest||"")||
+   c.sandbox?.network!=="LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"||c.sandbox?.workspace_mount!=="ABSENT"||c.sandbox?.secret_mounts!=="ABSENT"||c.sandbox?.docker_socket!=="ABSENT"||
+   !Array.isArray(p)||p.length!==1||typeof p[0]!=="string"||!FILE.test(p[0])||c.name!=="sandbox:shell:"+p[0]||c.command!=="bats --formatter tap "+p[0]||
+   r?.status!=="FAIL"||r.reason!=="SHELL_BATS_NOT_FULLY_EXECUTED"||!["planned","executed","passed","skipped","failed"].every(k=>Number.isSafeInteger(r[k])&&r[k]>=0)||r.planned!==r.executed||r.skipped!==0||r.failed<=0||r.failed+r.passed!==r.executed)return false;
+ return contentHash(shellBatsReceipt(c.stdout))===contentHash(r);
+}
 function qualifiedCandidateFailures(candidate,verification){
  if(!candidate?.id||!candidate?.candidate_hash||verification?.status!=="FINAL_INVALID"||verification.patch_candidate_id!==candidate.id||verification.patch_candidate_hash!==candidate.candidate_hash)return [];
  const failed=(verification.checks||[]).filter(c=>c.status==="FAIL");
- return failed.length&&failed.every(c=>(["SYNTAX","LINT","TYPECHECK","UNIT","BUILD"].includes(c.check_type)&&!c.domain&&!c.node_domain_test_receipt&&!c.python_test_receipt&&!c.typescript_typecheck_receipt||qualifiedDomainFailure(c)||qualifiedPythonFailure(c)||qualifiedTypeScriptFailure(c))&&c.executed===true&&c.timed_out===false&&Number.isInteger(c.exit_code)&&c.exit_code>0&&c.sandbox?.backend==="sidecar+landlock+seccomp"&&c.candidate_construction==="MATERIALIZED_VERIFIED"&&c.patch_candidate_id===candidate.id&&c.patch_candidate_hash===candidate.candidate_hash)?failed:[];
+ return failed.length&&failed.every(c=>(["SYNTAX","LINT","TYPECHECK","UNIT","BUILD"].includes(c.check_type)&&!c.domain&&!c.node_domain_test_receipt&&!c.python_test_receipt&&!c.typescript_typecheck_receipt&&!c.shell_bats_receipt||qualifiedDomainFailure(c)||qualifiedPythonFailure(c)||qualifiedTypeScriptFailure(c)||qualifiedShellBatsFailure(c))&&c.executed===true&&c.timed_out===false&&Number.isInteger(c.exit_code)&&c.exit_code>0&&c.sandbox?.backend==="sidecar+landlock+seccomp"&&c.candidate_construction==="MATERIALIZED_VERIFIED"&&c.patch_candidate_id===candidate.id&&c.patch_candidate_hash===candidate.candidate_hash)?failed:[];
 }
 // Existing request string remains the immutable UUID input. A caller may
 // specify a review target without starting the planner or applying a patch.

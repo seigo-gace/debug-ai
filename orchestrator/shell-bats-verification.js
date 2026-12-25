@@ -4,22 +4,50 @@
 // behind a different passing suite. No caller shell text/flags, no network.
 const fs=require("node:fs"),path=require("node:path");
 const ACTION="shell.bats",COMMAND="/usr/local/lib/debugai-bats/bin/bats",MAX_FILES=32;
-const FILE=/^tests\/shell\/[A-Za-z0-9_][A-Za-z0-9_.-]*\.bats$/;
+const FILE=/^(?:test|tests|tests\/shell)\/[A-Za-z0-9_][A-Za-z0-9_.-]*\.bats$/;
+const ROOTS=["test","tests","tests/shell"],MAX_DISCOVERY_ENTRIES=4096,MAX_DISCOVERY_DEPTH=8;
+const EXCLUDED_DIRS=new Set([".git","node_modules","dist","build","coverage",".next",".cache","runtime","secrets"]);
 function discoverShellBatsChecks(repo){
- const root=fs.realpathSync(repo),dir=path.join(root,"tests","shell");
+ const root=fs.realpathSync(repo),files=[];let scanned=0,hasShellDir=false,ambiguous=false,unsupported=false,incomplete=false;
  const unavailable=(detected,reason)=>({detected,reason,checks:[],execution:"NOT_EXECUTED"});
- try{
-  const tests=fs.lstatSync(path.join(root,"tests"));if(tests.isSymbolicLink())return unavailable(true,"SHELL_BATS_SCOPE_NOT_QUALIFIED");if(!tests.isDirectory())return unavailable(false,"NO_ROOT_TESTS_DIRECTORY");
-  const info=fs.lstatSync(dir);if(!info.isDirectory()||info.isSymbolicLink())return unavailable(true,"SHELL_BATS_SCOPE_NOT_QUALIFIED");
- }catch(e){if(e.code==="ENOENT")return unavailable(false,"NO_SHELL_BATS_DIRECTORY");throw e;}
- const entries=fs.readdirSync(dir,{withFileTypes:true});
- const files=entries.filter(e=>/\.bats$/i.test(e.name));
- // Refuse a linked/nested ambiguous oracle rather than silently omitting it.
- if(entries.some(e=>e.isSymbolicLink()||e.isDirectory())||!files.length||files.length>MAX_FILES||
-    files.some(e=>!e.isFile()||!FILE.test("tests/shell/"+e.name)))return unavailable(true,"SHELL_BATS_SCOPE_NOT_QUALIFIED");
- const checks=files.map(e=>"tests/shell/"+e.name).sort().map(rel=>({action:ACTION,script:"shell:"+rel,check_type:"UNIT",timeout_ms:240000,
+ function visit(rel,depth){
+  const full=path.join(root,rel);
+  let st;try{st=fs.lstatSync(full);}catch(e){if(e.code==="ENOENT")return;throw e;}
+  // The original dedicated shell directory is a strict oracle scope.
+  const dedicated=rel==="tests/shell";
+  if(dedicated)hasShellDir=true;
+  if(st.isSymbolicLink()||!st.isDirectory()){
+   if(dedicated||st.isSymbolicLink()&&ROOTS.includes(rel))unsupported=true;
+   return;
+  }
+  if(depth>MAX_DISCOVERY_DEPTH||fs.realpathSync(full)!==full){incomplete=true;return;}
+  const entries=fs.readdirSync(full,{withFileTypes:true});
+  if((scanned+=entries.length)>MAX_DISCOVERY_ENTRIES){incomplete=true;return;}
+  for(const entry of entries){
+   const child=rel+"/"+entry.name;
+   if(/\.bats$/i.test(entry.name)){
+    if(!entry.isFile()||entry.isSymbolicLink()||!FILE.test(child))unsupported=true;
+    else files.push(child);
+   }else if(entry.isSymbolicLink()){
+    // Never follow aliases. Other frameworks' standalone symlinks need not
+    // create a shell obligation, but a discovered shell suite is ambiguous.
+    ambiguous=true;if(dedicated||child==="tests/shell")unsupported=true;
+   }else if(entry.isDirectory()){
+    if(dedicated){unsupported=true;continue;}
+    if(EXCLUDED_DIRS.has(entry.name))continue;
+    // Detection only under conventional test roots. An unsupported nested
+    // .bats file is never executed or silently omitted beside a passing file.
+    visit(child,depth+1);
+   }else if(child==="tests/shell")unsupported=true;
+  }
+ }
+ // Visit the two conventional roots; tests/shell is reached exactly once.
+ visit("test",0);visit("tests",0);
+ if(unsupported||incomplete||ambiguous&&(files.length||hasShellDir)||hasShellDir&&!files.some(f=>f.startsWith("tests/shell/"))||files.length>MAX_FILES)return unavailable(true,"SHELL_BATS_SCOPE_NOT_QUALIFIED");
+ if(!files.length)return unavailable(false,"NO_BOUNDED_SHELL_BATS_FILES");
+ const checks=files.sort().map(rel=>({action:ACTION,script:"shell:"+rel,check_type:"UNIT",timeout_ms:240000,
   required_paths:[rel],args:{path:rel},command:"bats --formatter tap "+rel,configured:true,execution:"NOT_EXECUTED"}));
- return {detected:true,reason:null,checks,execution:"NOT_EXECUTED",coverage:"BOUNDED_ROOT_TESTS_SHELL_BATS_CONVENTION"};
+ return {detected:true,reason:null,checks,execution:"NOT_EXECUTED",coverage:"BOUNDED_DIRECT_TEST_ROOTS_BATS_CONVENTION"};
 }
 function resolveShellBats(repo,args){
  if(!args||typeof args!=="object"||Array.isArray(args)||Object.keys(args).length!==1||typeof args.path!=="string"||!FILE.test(args.path))throw Error("SANDBOX_SHELL_BATS_ARGS_INVALID");
@@ -47,4 +75,4 @@ function shellBatsReceipt(stdout){
  const complete=passed===count&&skipped===0&&failed===0;
  return {status:complete?"COMPLETED":"FAIL",planned:count,executed,passed,skipped,failed,reason:complete?null:"SHELL_BATS_NOT_FULLY_EXECUTED"};
 }
-module.exports={ACTION,COMMAND,discoverShellBatsChecks,resolveShellBats,shellBatsReceipt};
+module.exports={ACTION,COMMAND,FILE,discoverShellBatsChecks,resolveShellBats,shellBatsReceipt};

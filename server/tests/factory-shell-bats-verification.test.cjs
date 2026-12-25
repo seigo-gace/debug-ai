@@ -22,9 +22,10 @@ function lane(f,observed=[]){return createSandboxVerificationLane({jobRoot:f.job
  return runPreparedSandboxJob({jobDir,sandboxCommand:"TEST_ONLY_SYNTHETIC_OS_TRANSPORT",spawnSyncImpl:(_,argv,opts)=>{
   if(argv[0]==="--probe")return {status:0,stdout:"LANDLOCK_ABI=4"};
   const i=argv.indexOf("--");assert.ok(i>=0);assert.equal(argv.includes("--allow-loopback-tcp"),false);assert.equal(argv.includes("--node-modules"),false);assert.equal(opts.shell,false);
-  assert.equal(argv[i+1],"/usr/local/lib/debugai-bats/bin/bats");
-  const args=argv.slice(i+2);assert.deepEqual(args.slice(0,2),["--formatter","tap"]);
-  const r=cp.spawnSync(bats,args,{cwd:snapshot,encoding:"utf8",timeout:15000,shell:false,env:opts.env});
+  const args=argv.slice(i+2);
+  if(request.action==="shell.bats"){assert.equal(argv[i+1],"/usr/local/lib/debugai-bats/bin/bats");assert.deepEqual(args.slice(0,2),["--formatter","tap"]);}
+  else assert.equal(argv[i+1],process.execPath);
+  const r=cp.spawnSync(request.action==="shell.bats"?bats:argv[i+1],args,{cwd:snapshot,encoding:"utf8",timeout:15000,shell:false,env:opts.env});
   assert.ok(Number.isInteger(r.status),String(r.error||r.stderr));observed.push({action:request.action,code:r.status,command:args});return r;
  }});
 }});}
@@ -74,4 +75,46 @@ test("Bats TAP integrity and mixed dependency obligations cannot become green",a
  const result=await lane(f).collectCandidate(patch);assert.equal(result.status,"NOT_CONFIGURED");
  assert.deepEqual(result.checks.map(c=>c.status),["PASS","PASS"]);
  assert.ok(result.pending_checks.some(x=>x.reason==="CANDIDATE_DEPENDENCIES_NOT_QUALIFIED"));
+});
+
+test("conventional test/*.bats and tests/*.bats are not silently omitted behind an unrelated passing API oracle",async t=>{
+ const f=fixture(t);fs.mkdirSync(path.join(f.repo,"test"));fs.renameSync(path.join(f.repo,"tests/shell/cli.bats"),path.join(f.repo,"test/cli.bats"));fs.renameSync(path.join(f.repo,"tests/shell/exit.bats"),path.join(f.repo,"tests/exit.bats"));fs.rmdirSync(path.join(f.repo,"tests/shell"));
+ fs.mkdirSync(path.join(f.repo,"tests/api"));fs.writeFileSync(path.join(f.repo,"package.json"),JSON.stringify({name:"mixed-cli",scripts:{"test:api":"node --test tests/api/route.test.cjs"}}));fs.writeFileSync(path.join(f.repo,"tests/api/route.test.cjs"),"require('node:test')('unrelated API passes',()=>require('node:assert/strict').equal(new Response('ok').status,200));");
+ const actions=[],l=lane(f,actions),baseline=await l.collect(f.repo);assert.equal(baseline.status,"FINAL_INVALID");assert.deepEqual(actions.map(c=>[c.action,c.code]),[["package.test.api",0],["shell.bats",1],["shell.bats",1]]);
+ const inv=await createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.root})}).execute({role:"code_scout",selectedSkillIds:["evidence-pack-builder"],tool:"test.inventory"});assertToolResultIntegrity(inv);assert.deepEqual(inv.data.checks.filter(c=>c.name.startsWith("shell:")).map(c=>c.name),["shell:test/cli.bats","shell:tests/exit.bats"]);
+ const patch=preparePatchCandidate({repo:f.repo,selectedPaths:["src/cli.sh"],task:"correct original CLI output and exit",requestHash:"8".repeat(64),stage:"debug",result:{operations:[{type:"replace",path:"src/cli.sh",old:"wrong",new:"ready"},{type:"replace",path:"src/cli.sh",old:"else exit 0;",new:"else exit 2;"}]}});
+ const ready=await l.collectCandidate(patch);assert.equal(ready.status,"FINAL_VALID");assert.equal(ready.checks.filter(c=>c.shell_bats_receipt).length,2);assert.ok(ready.checks.filter(c=>c.shell_bats_receipt).every(c=>c.shell_bats_receipt.status==="COMPLETED"));assert.equal(fs.readFileSync(path.join(f.repo,"src/cli.sh"),"utf8"),vulnerable);
+});
+
+test("actual shell candidate may not pass after changing its original Bats helper during a successful command",async t=>{
+ const f=fixture(t),l=lane(f),helper="tests/shell/helpers.bash",helperSource="# original test helper\n";
+ fs.writeFileSync(path.join(f.repo,helper),helperSource);
+ const candidate=(replacement,hash)=>preparePatchCandidate({repo:f.repo,selectedPaths:["src/cli.sh"],task:"fix CLI without altering original test helper",requestHash:hash.repeat(64),stage:"debug",result:{operations:[{type:"replace",path:"src/cli.sh",old:"printf \"%s\\n\" \"wrong\"",new:replacement},{type:"replace",path:"src/cli.sh",old:"else exit 0;",new:"else exit 2;"}]}});
+ const {qualifiedCandidateFailures}=require("../control/sandbox-patch-candidate.js");
+ const failed=candidate('printf "%s\\n" "still wrong"',"3"),failedResult=await l.collectCandidate(failed);assert.equal(failedResult.status,"FINAL_INVALID");assert.equal(qualifiedCandidateFailures(failed,failedResult).length,1);
+ const good=candidate('printf "%s\\n" "ready"',"4");const clean=await l.collectCandidate(good);assert.equal(clean.status,"FINAL_VALID");assert.ok(clean.checks.every(c=>c.shell_oracle_postflight==="MATCH"&&c.shell_original_oracle_integrity==="MATCH"));
+ const drift=candidate('printf "\\n" >> tests/shell/helpers.bash; printf "%s\\n" "ready"',"5"),result=await l.collectCandidate(drift);
+ assert.equal(result.status,"FINAL_INVALID");const row=result.checks.find(c=>c.name.includes("cli.bats"));assert.equal(row.process_exit_code,0);assert.equal(row.shell_bats_receipt.status,"COMPLETED");assert.equal(row.shell_oracle_postflight,"MISMATCH");assert.equal(row.shell_original_oracle_integrity,"MISMATCH");assert.deepEqual(qualifiedCandidateFailures(drift,result),[]);
+ const failDrift=candidate('printf "\\n" >> tests/shell/helpers.bash; printf "%s\\n" "still wrong"',"6"),failDriftResult=await l.collectCandidate(failDrift);assert.equal(failDriftResult.status,"FINAL_INVALID");assert.deepEqual(qualifiedCandidateFailures(failDrift,failDriftResult),[]);
+ assert.equal(fs.readFileSync(path.join(f.repo,helper),"utf8"),helperSource);assert.equal(fs.readFileSync(path.join(f.repo,"src/cli.sh"),"utf8"),vulnerable);
+});
+
+test("unsupported nested or linked Bats tests are pending, not executed or omitted",async t=>{
+ const f=fixture(t);fs.mkdirSync(path.join(f.repo,"test/nested"),{recursive:true});fs.writeFileSync(path.join(f.repo,"test/nested/unsupported.bats"),'@test "must not dispatch" { false; }\n');
+ const l=createSandboxVerificationLane({jobRoot:f.jobRoot,prepare:()=>assert.fail("unqualified shell scope must never dispatch")});
+ assert.equal((await l.collect(f.repo)).status,"NOT_CONFIGURED");assert.deepEqual(configuredChecks(f.repo),[]);assert.throws(()=>resolveAction(f.repo,"shell.bats",{path:"test/nested/unsupported.bats"}),/SANDBOX_SHELL_BATS_ARGS_INVALID/);
+ fs.rmSync(path.join(f.repo,"test/nested"),{recursive:true});fs.symlinkSync("../tests/shell/cli.bats",path.join(f.repo,"test/linked.bats"));
+ assert.equal((await l.collect(f.repo)).status,"NOT_CONFIGURED");assert.deepEqual(configuredChecks(f.repo),[]);
+ fs.unlinkSync(path.join(f.repo,"test/linked.bats"));fs.renameSync(path.join(f.repo,"tests/shell"),path.join(f.repo,"other"));fs.symlinkSync("../other",path.join(f.repo,"tests/shell"));
+ assert.equal((await l.collect(f.repo)).status,"NOT_CONFIGURED");assert.deepEqual(configuredChecks(f.repo),[]);
+});
+
+test("unrelated standalone link cannot create a shell obligation without actual Bats evidence; discovered Bats remains pending",async t=>{
+ const f=fixture(t);fs.rmSync(path.join(f.repo,"tests/shell"),{recursive:true});fs.mkdirSync(path.join(f.repo,"tests/api"));
+ fs.writeFileSync(path.join(f.repo,"tests/api/route.test.cjs"),"require('node:test')('unrelated API passes',()=>require('node:assert/strict').equal(new Response('ok').status,200));");
+ fs.writeFileSync(path.join(f.repo,"package.json"),JSON.stringify({name:"api-only",scripts:{"test:api":"node --test tests/api/route.test.cjs"}}));
+ fs.symlinkSync("api/route.test.cjs",path.join(f.repo,"tests/unrelated-link"));
+ const actions=[],l=lane(f,actions);assert.equal((await l.collect(f.repo)).status,"FINAL_VALID");assert.deepEqual(actions.map(c=>c.action),["package.test.api"]);
+ fs.writeFileSync(path.join(f.repo,"tests/cli.bats"),'@test "must not dispatch with ambiguous linked scope" { true; }\n');
+ const pending=await l.collect(f.repo);assert.equal(pending.status,"NOT_CONFIGURED");assert.ok(pending.pending_checks.some(c=>c.reason==="SHELL_BATS_SCOPE_NOT_QUALIFIED"));assert.deepEqual(actions.map(c=>c.action),["package.test.api","package.test.api"]);
 });
