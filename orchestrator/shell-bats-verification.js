@@ -75,4 +75,31 @@ function shellBatsReceipt(stdout){
  const complete=passed===count&&skipped===0&&failed===0;
  return {status:complete?"COMPLETED":"FAIL",planned:count,executed,passed,skipped,failed,reason:complete?null:"SHELL_BATS_NOT_FULLY_EXECUTED"};
 }
-module.exports={ACTION,COMMAND,FILE,discoverShellBatsChecks,resolveShellBats,shellBatsReceipt};
+// Existing Bash used by the fixed Bats and product host-script checks.
+// Parse only an exact admitted shell source path. No script execution,
+// profile loading, caller flags, shell interpolation, or behavior claim.
+const SYNTAX_ACTION="shell.check",SYNTAX_COMMAND="/bin/bash",SYNTAX_FILE=/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.(?:sh|bash)$/i;
+function assertShellSyntaxPath(args){
+ if(!args||typeof args!=="object"||Array.isArray(args)||Object.keys(args).length!==1||typeof args.path!=="string"||!SYNTAX_FILE.test(args.path)||args.path.split("/").some(x=>[".","..","node_modules",".git","runtime","secrets"].includes(x.toLowerCase())))throw Error("SANDBOX_SHELL_SYNTAX_ARGS_INVALID");
+ return args.path;
+}
+function shellSyntaxLabel(rel){return "bash --noprofile --norc -n -- "+rel;}
+function resolveShellSyntax(repo,args){
+ const rel=assertShellSyntaxPath(args),root=fs.realpathSync(repo),full=path.join(root,rel),st=fs.lstatSync(full);
+ if(!st.isFile()||st.isSymbolicLink()||fs.realpathSync(path.dirname(full))!==path.dirname(full))throw Error("SANDBOX_SHELL_SYNTAX_SOURCE_NOT_QUALIFIED");
+ return {command:SYNTAX_COMMAND,args:["--noprofile","--norc","-n","--",rel],label:shellSyntaxLabel(rel)};
+}
+function shellSyntaxReceipt(rel,result){
+ assertShellSyntaxPath({path:rel});
+ const stdout=String(result?.stdout??""),stderr=String(result?.stderr??""),code=result?.code;
+ const base={schema:"debugai.bash-syntax-receipt/v1",path:rel,parser_only:true,behavior_verified:false};
+ if(result?.timed_out===true)return {...base,status:"NOT_CONFIGURED",reason:"BASH_SYNTAX_TIMEOUT"};
+ const diagnostic=stderr.split(/\r?\n/).filter(line=>line.startsWith(rel+":"));
+ if(code===0&&!stdout.trim()&&!stderr.trim())return {...base,status:"COMPLETED",reason:null};
+ // Bash returns 0 for some unterminated here-doc warnings. Do not call
+ // those scripts clean simply because the parser's process returned 0.
+ if(code===0&&diagnostic.some(line=>/warning: here-document .*delimited by end-of-file/.test(line)))return {...base,status:"FAIL",reason:"BASH_HEREDOC_WARNING"};
+ if(code===2&&diagnostic.some(line=>/syntax error|unexpected EOF|unexpected end of file/.test(line)))return {...base,status:"FAIL",reason:"BASH_SYNTAX_ERROR"};
+ return {...base,status:"NOT_CONFIGURED",reason:"BASH_SYNTAX_RESULT_NOT_QUALIFIED"};
+}
+module.exports={ACTION,COMMAND,FILE,SYNTAX_ACTION,assertShellSyntaxPath,shellSyntaxLabel,resolveShellSyntax,shellSyntaxReceipt,discoverShellBatsChecks,resolveShellBats,shellBatsReceipt};

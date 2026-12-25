@@ -88,10 +88,15 @@ function qualifiedShellBatsFailure(c){
    r?.status!=="FAIL"||r.reason!=="SHELL_BATS_NOT_FULLY_EXECUTED"||!["planned","executed","passed","skipped","failed"].every(k=>Number.isSafeInteger(r[k])&&r[k]>=0)||r.planned!==r.executed||r.skipped!==0||r.failed<=0||r.failed+r.passed!==r.executed)return false;
  return contentHash(shellBatsReceipt(c.stdout))===contentHash(r);
 }
+function qualifiedShellSyntaxFailure(c){
+ const {shellSyntaxLabel,shellSyntaxReceipt}=require("../../orchestrator/shell-bats-verification.js"),{contentHash}=require("../../orchestrator/durable-contracts.js"),p=c.required_paths,r=c.shell_syntax_receipt;
+ if(c.configured!==true||c.check_type!=="SYNTAX"||c.exit_code!==2||c.process_exit_code!==2||c.code!==2||c.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||!/^[a-f0-9]{64}$/.test(c.snapshot_manifest_digest||"")||!/^[a-f0-9]{64}$/.test(c.candidate_manifest_digest||"")||c.sandbox?.network!=="LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"||c.sandbox?.workspace_mount!=="ABSENT"||c.sandbox?.secret_mounts!=="ABSENT"||c.sandbox?.docker_socket!=="ABSENT"||!Array.isArray(p)||p.length!==1||r?.status!=="FAIL"||r.reason!=="BASH_SYNTAX_ERROR"||c.command!==shellSyntaxLabel(p[0]))return false;
+ try{return contentHash(shellSyntaxReceipt(p[0],c))===contentHash(r);}catch{return false;}
+}
 function qualifiedCandidateFailures(candidate,verification){
  if(!candidate?.id||!candidate?.candidate_hash||verification?.status!=="FINAL_INVALID"||verification.patch_candidate_id!==candidate.id||verification.patch_candidate_hash!==candidate.candidate_hash)return [];
  const failed=(verification.checks||[]).filter(c=>c.status==="FAIL");
- return failed.length&&failed.every(c=>(["SYNTAX","LINT","TYPECHECK","UNIT","BUILD"].includes(c.check_type)&&!c.domain&&!c.node_domain_test_receipt&&!c.python_test_receipt&&!c.typescript_typecheck_receipt&&!c.shell_bats_receipt||qualifiedDomainFailure(c)||qualifiedPythonFailure(c)||qualifiedTypeScriptFailure(c)||qualifiedShellBatsFailure(c))&&c.executed===true&&c.timed_out===false&&Number.isInteger(c.exit_code)&&c.exit_code>0&&c.sandbox?.backend==="sidecar+landlock+seccomp"&&c.candidate_construction==="MATERIALIZED_VERIFIED"&&c.patch_candidate_id===candidate.id&&c.patch_candidate_hash===candidate.candidate_hash)?failed:[];
+ return failed.length&&failed.every(c=>(["SYNTAX","LINT","TYPECHECK","UNIT","BUILD"].includes(c.check_type)&&!c.domain&&!c.node_domain_test_receipt&&!c.python_test_receipt&&!c.typescript_typecheck_receipt&&!c.shell_bats_receipt&&!c.shell_syntax_receipt||qualifiedDomainFailure(c)||qualifiedPythonFailure(c)||qualifiedTypeScriptFailure(c)||qualifiedShellBatsFailure(c)||qualifiedShellSyntaxFailure(c))&&c.executed===true&&c.timed_out===false&&Number.isInteger(c.exit_code)&&c.exit_code>0&&c.sandbox?.backend==="sidecar+landlock+seccomp"&&c.candidate_construction==="MATERIALIZED_VERIFIED"&&c.patch_candidate_id===candidate.id&&c.patch_candidate_hash===candidate.candidate_hash)?failed:[];
 }
 // Existing request string remains the immutable UUID input. A caller may
 // specify a review target without starting the planner or applying a patch.
