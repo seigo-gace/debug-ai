@@ -68,6 +68,58 @@ debugai_start
 
 The adapter does not own continuation state; it delegates to the existing runtime. The source regression now locks this as one explicit-run chain: the same caller-supplied/returned `run_id` must be forwarded through status/resume/wait/inspect, execution errors stay fail-closed, and the MCP adapter does not synthesize replacement run identity.
 
+### Optional compact polling (Cursor workflow rule)
+
+- Keep the original user request, exact repository, role and original
+  `request_id` identical; start once with `debugai_develop`. When accepted,
+  reuse the returned exact `run_id`; never start a replacement on timeout.
+- Use `compact:true` on `debugai_develop` lookup, `debugai_status`, or
+  `debugai_wait` if only polling. This is an MCP display option, not an API
+  input or change to the admitted request. Existing behavior is full by default.
+- Read the omitted evidence only when needed using the provided
+  `compact_view.detail_read` (progressive inspection below). For example:
+  `debugai_status({"run_id":"run_exact","compact":true})`, then
+  `debugai_inspect({"run_id":"run_exact","page":{"max_chars":4096}})`.
+  The reference is to the **current retained inspection**, not a saved
+  copy of the previous poll result. Omit compact for exact full output.
+- Do not infer completion from a compact view. State, durable cursor and
+  errors, candidate delivery, requested-result/mission completion and
+  follow-up flags remain exact. Plan-only, unrecognized or blocked states,
+  structured uncertainty and errors, or non-settled graph rows return the
+  existing full result instead. Known bulky admitted graph/catalog and
+  retained graph/scout evidence can be omitted; settled task IDs/statuses
+  remain visible. Other fields (including diagnosis and current review) are
+  not compressed by this option. There is no wire-byte/token cap guarantee.
+
+### Optional progressive inspection (Cursor and other MCP clients)
+
+The existing `debugai_inspect({run_id})` response is unchanged. To limit context,
+request only a page from the existing authorized retained/redacted inspection:
+
+```json
+{"run_id":"run_exact","page":{"artifact":"analysis","max_chars":4096}}
+```
+
+Omit `artifact` to page the full inspection. The response lists observed artifact
+keys (not paths), a `snapshot_sha256`, `json_fragment` and `next_offset_chars`.
+For continuation, pass the same run/artifact, `offset_chars` equal to the last
+`next_offset_chars`, and `expected_sha256` equal to the prior snapshot hash.
+Offsets are UTF-16 character positions; fragments are JSON text, concatenate
+before decoding, and verify SHA-256 of the resulting UTF-8 JSON bytes.
+`page_complete` means only that the final fragment was returned, not that the
+Run or requested mission is complete. The per-page raw text cap is 8192
+UTF-16 units (default 4096), not a model-token or wire-byte guarantee.
+
+Every page uses the original read-only inspect endpoint; no new stored copy,
+Run, tool execution or permission is created. If the retained selected result
+changes, the next page is denied with `MCP_INSPECTION_SNAPSHOT_CHANGED`; restart
+only the read, not the Run. An unobserved artifact or invalid offset fails
+closed. Legacy full inspection and existing error responses remain available.
+This is progressive retrieval from existing evidence, not a guarantee that
+any retained evidence has passed independent review, and not a measured token
+saving in Cursor.
+
+
 ## Mutation boundary
 
 `debugai_patch_candidate` creates a candidate only.
