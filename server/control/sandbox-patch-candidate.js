@@ -55,7 +55,8 @@ function qualifiedDomainFailure(c){
    c.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||!/^[a-f0-9]{64}$/.test(c.snapshot_manifest_digest||"")||!/^[a-f0-9]{64}$/.test(c.candidate_manifest_digest||"")||
    c.sandbox?.network!=="LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"||c.sandbox?.workspace_mount!=="ABSENT"||c.sandbox?.secret_mounts!=="ABSENT"||c.sandbox?.docker_socket!=="ABSENT"||
    !Array.isArray(paths)||!paths.length||paths.length>16||new Set(paths).size!==paths.length||paths.some(p=>!domain.domainTestPath(spec.domain,p))||
-   c.command!=="node --test --test-reporter=tap "+paths.join(" "))return false;
+   c.command!==(c.zod_scope?require("../../orchestrator/zod-api-verification.js").LABEL:"node --test --test-reporter=tap ")+paths.join(" "))return false;
+ if(c.zod_scope||c.zod_owner_import_receipt){if(c.domain!=="api"||!c.zod_scope||c.zod_behavior_test_attempted!==true||c.zod_owner_postflight!=="MATCH"||!require("../../orchestrator/zod-api-verification.js").validImport(c.zod_owner_import_receipt,c.zod_scope))return false;}
  if(paths.some(domain.isNativeTypeScript)&&(c.native_typescript_runtime!=="NODE24_STRIP_ONLY"||c.native_typescript_typechecking!=="NOT_PERFORMED"||c.native_typescript_runtime_attempted!==true||require("../../orchestrator/durable-contracts.js").contentHash(domain.domainTestReceipt(c.stdout,paths))!==require("../../orchestrator/durable-contracts.js").contentHash(r)))return false;
  if(!r||r.status!=="FAIL"||r.reason!=="DOMAIN_TEST_NOT_FULLY_EXECUTED"||["tests","pass","fail","cancelled","skipped","todo"].some(k=>!Number.isSafeInteger(r[k])||r[k]<0))return false;
  return r.fail>0&&r.tests>=paths.length&&r.tests===r.pass+r.fail&&r.cancelled===0&&r.skipped===0&&r.todo===0;

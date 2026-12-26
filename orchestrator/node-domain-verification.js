@@ -41,7 +41,8 @@ function discoverNodeDomainChecks(repo,pkg){
     if(!Object.hasOwn(scripts,spec.script))continue;
     const declared=scripts[spec.script];
     const pending=(reason)=>out.push({...spec,configured:false,execution:"NOT_EXECUTED",reason,required_paths:[]});
-    if(hasDependencies){pending("DEPENDENCY_QUALIFICATION_REQUIRED");continue;}
+    const zod=hasDependencies&&spec.domain==="api"?require("./zod-api-verification.js").discoverZodScope(root,pkg):null;
+    if(hasDependencies&&!zod){pending("DEPENDENCY_QUALIFICATION_REQUIRED");continue;}
     if(typeof declared!=="string"||declared.length>2048){pending("DOMAIN_TEST_COMMAND_NOT_QUALIFIED");continue;}
     const match=/^node --test (.+)$/.exec(declared);
     const files=match?match[1].split(" "):[];
@@ -50,8 +51,8 @@ function discoverNodeDomainChecks(repo,pkg){
     const nativeTs=files.some(isNativeTypeScript);
     if(nativeTs&&!nativeTsConfigurationAllowed(root,pkg,files)){pending("NATIVE_TYPESCRIPT_CONFIGURATION_NOT_QUALIFIED");continue;}
     const sqlite=spec.domain==="db"?require("./sqlite-migration-smoke.js").discoverSQLiteMigrations(root):null;
-    out.push({...spec,...(nativeTs?{native_typescript_runtime:"NODE24_STRIP_ONLY"}:{}),...(sqlite?.detected?{sqlite_migration_scope:sqlite,snapshot_required_paths:[...files,...sqlite.paths]}:{}),...(sqlite?.configured?{timeout_ms:spec.timeout_ms+require("./sqlite-migration-smoke.js").TIMEOUT_MS}:{}),configured:true,execution:"NOT_EXECUTED",reason:null,required_paths:files,
-      command:`node --test --test-reporter=tap ${files.join(" ")}`});
+    out.push({...spec,...(nativeTs?{native_typescript_runtime:"NODE24_STRIP_ONLY"}:{}),...(sqlite?.detected?{sqlite_migration_scope:sqlite,snapshot_required_paths:[...files,...sqlite.paths]}:{}),...(sqlite?.configured?{timeout_ms:spec.timeout_ms+require("./sqlite-migration-smoke.js").TIMEOUT_MS}:{}),...(zod?{zod_scope:zod,snapshot_required_paths:[...files,...zod.required_config_paths],timeout_ms:spec.timeout_ms+require("./zod-api-verification.js").TIMEOUT_MS}:{}),configured:true,execution:"NOT_EXECUTED",reason:null,required_paths:files,
+      command:(zod?require("./zod-api-verification.js").LABEL:"node --test --test-reporter=tap ")+files.join(" ")});
   }
   return out;
 }
@@ -59,7 +60,7 @@ function resolveDomainAction(repo,action,args,pkg){
   if(!specFor(action)||!args||typeof args!=="object"||Array.isArray(args)||Object.keys(args).length)throw Error("SANDBOX_DOMAIN_ACTION_ARGS_INVALID");
   const check=discoverNodeDomainChecks(repo,pkg).find(row=>row.action===action);
   if(!check?.configured)throw Error(`SANDBOX_DOMAIN_TEST_NOT_QUALIFIED:${check?.reason||"NOT_CONFIGURED"}`);
-  return {command:process.execPath,args:["--test","--test-reporter=tap",...check.required_paths],label:check.command,...(check.sqlite_migration_scope?{sqlite_migration_scope:check.sqlite_migration_scope}:{})};
+  return {command:process.execPath,args:["--test","--test-reporter=tap",...check.required_paths],label:check.command,...(check.zod_scope?{zod_scope:check.zod_scope,oracle_required_paths:check.snapshot_required_paths}:{}),...(check.sqlite_migration_scope?{sqlite_migration_scope:check.sqlite_migration_scope}:{})};
 }
 // Parse the Node built-in TAP report only (no npm/shell lifecycle). Truncated,
 // duplicate, empty, all-skip, todo and file-only process exits are not proof.
