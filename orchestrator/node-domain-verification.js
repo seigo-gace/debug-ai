@@ -62,6 +62,25 @@ function resolveDomainAction(repo,action,args,pkg){
   if(!check?.configured)throw Error(`SANDBOX_DOMAIN_TEST_NOT_QUALIFIED:${check?.reason||"NOT_CONFIGURED"}`);
   return {command:process.execPath,args:["--test","--test-reporter=tap",...check.required_paths],label:check.command,...(check.zod_scope?{zod_scope:check.zod_scope,oracle_required_paths:check.snapshot_required_paths}:{}),...(check.sqlite_migration_scope?{sqlite_migration_scope:check.sqlite_migration_scope}:{})};
 }
+// Internal candidate-only addition; never a package lifecycle or arbitrary argv.
+const GENERATED_NODE_TEST_ACTION="node.test.generated";
+function generatedNodeTestCheck(repo,pkg,rel,{staged=false}={}){
+  if(typeof rel!=="string"||!/\.[cm]?js$/.test(rel)||!pkg||!pkg.scripts||typeof pkg.scripts!=="object"||Array.isArray(pkg.scripts))return null;
+  if(Object.keys(pkg.scripts).some(name=>!DOMAIN_SPECS.some(x=>x.script===name)))return null;
+  const checks=discoverNodeDomainChecks(repo,pkg);
+  if(!checks.length||checks.some(c=>!c.configured||c.native_typescript_runtime))return null;
+  const original=checks.find(c=>domainTestPath(c.domain,rel)&&c.required_paths.some(p=>path.posix.dirname(p)===path.posix.dirname(rel))&&!c.required_paths.includes(rel));
+  if(!original||staged&&!regularUnlinked(fs.realpathSync(repo),rel))return null;
+  // New test is not an original oracle; separate result and no automatic
+  // implementation-refix authority from a candidate-authored assertion alone.
+  return {action:GENERATED_NODE_TEST_ACTION,script:"generated-test:"+rel,domain:original.domain,check_type:"INTEGRATION",timeout_ms:120000,required_paths:[rel],args:{path:rel},command:"node --test --test-reporter=tap "+rel,test_origin:"GENERATED_CANDIDATE_TEST"};
+}
+function resolveGeneratedNodeTest(repo,args,pkg){
+  if(!args||Object.keys(args).length!==1||typeof args.path!=="string")throw Error("SANDBOX_GENERATED_TEST_ARGS_INVALID");
+  const check=generatedNodeTestCheck(repo,pkg,args.path,{staged:true});
+  if(!check)throw Error("SANDBOX_GENERATED_TEST_NOT_QUALIFIED");
+  return {command:process.execPath,args:["--test","--test-reporter=tap",args.path],label:check.command};
+}
 // Parse the Node built-in TAP report only (no npm/shell lifecycle). Truncated,
 // duplicate, empty, all-skip, todo and file-only process exits are not proof.
 function domainTestReceipt(stdout,files){
@@ -85,4 +104,4 @@ function domainTestReceipt(stdout,files){
   const completed=counts.tests>=files.length&&counts.pass===counts.tests&&counts.tests>0&&!fileOnly.length;
   return {status:completed?"COMPLETED":"FAIL",...counts,reason:completed?null:fileOnly.length?"DOMAIN_TEST_FILE_ONLY_EXIT":"DOMAIN_TEST_NOT_FULLY_EXECUTED"};
 }
-module.exports={DOMAIN_SPECS,specFor,domainTestPath,isNativeTypeScript,discoverNodeDomainChecks,resolveDomainAction,domainTestReceipt};
+module.exports={GENERATED_NODE_TEST_ACTION,generatedNodeTestCheck,resolveGeneratedNodeTest,DOMAIN_SPECS,specFor,domainTestPath,isNativeTypeScript,discoverNodeDomainChecks,resolveDomainAction,domainTestReceipt};

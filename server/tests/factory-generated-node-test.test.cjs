@@ -1,0 +1,70 @@
+"use strict";
+const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),cp=require("node:child_process"),crypto=require("node:crypto");
+const {createSandboxVerificationLane}=require("../control/sandbox-verification.js"),{preparePatchCandidate}=require("../../orchestrator/patch-core.js"),{makePatchPacket}=require("../control/runtime-packets.js"),{repositorySnapshotId}=require("../control/repository-snapshot.js"),{runPreparedSandboxJob}=require("../control/sandbox-runtime.js");
+const src="src/service.cjs",original="tests/api/original.test.cjs",added="tests/api/generated.test.cjs";
+const hash=s=>crypto.createHash("sha256").update(s).digest("hex");
+const assertion=(expected,label)=>"const test=require('node:test'),assert=require('node:assert/strict');test("+JSON.stringify(label)+",()=>assert.equal(require('../../src/service.cjs').value(),"+expected+"));\n";
+function setup(t,{originalExpected=42,pkgExtra={}}={}){
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"generated-test-")),repo=path.join(root,"repo"),jobRoot=path.join(root,"jobs");t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const contents={"package.json":JSON.stringify({name:"generated-fixture",scripts:{"test:api":"node --test "+original},...pkgExtra}),[src]:"exports.value=()=>42;\n",[original]:assertion(originalExpected,"original oracle")};
+ for(const [p,v] of Object.entries(contents)){const file=path.join(repo,p);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,v)}
+ const invocations=[],lane=createSandboxVerificationLane({jobRoot,wait:async({jobId})=>{
+  const jobDir=path.join(jobRoot,"jobs",jobId),request=JSON.parse(fs.readFileSync(path.join(jobDir,"request.json")));
+  return runPreparedSandboxJob({jobDir,sandboxCommand:"TEST_ONLY_SYNTHETIC_OS_TRANSPORT",spawnSyncImpl:(_,argv,opts)=>{
+   if(argv[0]==="--probe")return{status:0,stdout:"LANDLOCK_ABI=4"};
+   const i=argv.indexOf("--");assert.ok(i>=0);assert.equal(argv[i+1],process.execPath);assert.ok(!argv.includes("--allow-loopback-tcp"));assert.ok(!argv.includes("--node-modules"));
+   const r=cp.spawnSync(argv[i+1],argv.slice(i+2),{cwd:path.join(jobDir,"repo"),encoding:"utf8",env:opts.env,timeout:10000,shell:false});invocations.push({action:request.action,argv:argv.slice(i+1),exit:r.status});return r;
+  }});
+ }});
+ function candidate({body=assertion(42,"new check"),newPath=added,callerPaths=[newPath],packetPaths=[newPath],raw=null,operations=null,noPacket=false}={}){
+  const task="Add a new independent regression check",rawRequest=raw===null?JSON.stringify({task,paths:callerPaths}):raw;
+  const packet=makePatchPacket({runId:"run_newtest",diagnosisRef:"diagnosis_fixture",repositoryRevision:repositorySnapshotId(repo,{allowMissingGitMarker:true}),paths:packetPaths,preconditionHashes:Object.fromEntries(packetPaths.filter(p=>contents[p]).map(p=>[p,hash(contents[p])])),requirementInput:{verbatim_request:rawRequest}});
+  return preparePatchCandidate({repo,selectedPaths:packetPaths,task,requestHash:hash(task),stage:"debug",result:{operations:operations||[{type:"create",path:newPath,content:body}]},...(!noPacket?{requirementBinding:packet}:{})});
+ }
+ return {repo,contents,lane,candidate,invocations,unchanged(){for(const [p,v] of Object.entries(contents))assert.equal(fs.readFileSync(path.join(repo,p),"utf8"),v);assert.ok(!fs.existsSync(path.join(repo,added)))}};
+}
+test("explicit original caller new-path candidate executes original and generated tests separately",async t=>{
+ const f=setup(t),result=await f.lane.collectCandidate(f.candidate());
+ assert.equal(result.status,"FINAL_VALID");const originalRow=result.checks.find(c=>c.name==="sandbox:test:api"),newRow=result.checks.find(c=>c.test_origin==="GENERATED_CANDIDATE_TEST");
+ assert.equal(originalRow.status,"PASS");assert.equal(newRow.status,"PASS");assert.equal(newRow.semantic_verification,"UNKNOWN");assert.equal(newRow.independent_original_oracle,false);assert.equal(newRow.domain_original_oracle_integrity,"MATCH");assert.equal(newRow.domain_oracle_postflight,"MATCH");assert.equal(newRow.node_domain_test_receipt.pass,1);
+ assert.deepEqual(f.invocations.filter(x=>x.argv.includes("--test")).map(x=>x.argv.at(-1)),[original,added]);f.unchanged();
+});
+test("new failed, skipped or zero-test process cannot qualify and original failure remains decisive",async t=>{
+ for(const [oldExpected,body,oldStatus,newStatus] of [[42,assertion(1,"failed new"),"PASS","FAIL"],[42,"const test=require('node:test');test.skip('skipped',()=>{});","PASS","FAIL"],[42,"// no test\n","PASS","FAIL"],[1,assertion(42,"candidate succeeds"),"FAIL","PASS"]]){
+  const f=setup(t,{originalExpected:oldExpected}),result=await f.lane.collectCandidate(f.candidate({body}));
+  assert.equal(result.status,"FINAL_INVALID");assert.equal(result.checks.find(c=>c.name==="sandbox:test:api").status,oldStatus);assert.equal(result.checks.find(c=>c.test_origin==="GENERATED_CANDIDATE_TEST").status,newStatus);f.unchanged();
+ }
+});
+test("generated verification does not grant model-planned paths, old edits, dependencies or hooks",async t=>{
+ const variants=[
+  [{},{noPacket:true}],[{},{raw:"unstructured task"}],[{},{callerPaths:[src]}],[{},{packetPaths:[src]}],[{},{newPath:"tests/api/sub/not.test.cjs"}],
+  [{},{operations:[{type:"replace",path:original,old:assertion(42,"original oracle"),new:assertion(42,"changed oracle")}],packetPaths:[original],callerPaths:[original]}],
+  [{pkgExtra:{dependencies:{example:"1.0.0"}}},{}],[{pkgExtra:{scripts:{"test:api":"node --test "+original,"pretest:api":"node harmless.cjs"}}},{}]
+ ];
+ for(const [opts,candidate] of variants){
+  const f=setup(t,opts);
+  // A nonexistent nested parent is rejected by existing patch preconditions.
+  if(candidate.newPath?.includes("/sub/"))fs.mkdirSync(path.join(f.repo,"tests/api/sub"));
+  const result=await f.lane.collectCandidate(f.candidate(candidate));assert.equal(result.status,"NOT_CONFIGURED");assert.equal(f.invocations.length,0);f.unchanged();
+ }
+});
+
+test("generated candidate test cannot overwrite original during execution or use a bare sandbox action",async t=>{
+ const f=setup(t),body="require('node:fs').appendFileSync('tests/api/original.test.cjs',' ');\n"+assertion(42,"candidate green");
+ const result=await f.lane.collectCandidate(f.candidate({body})),old=result.checks.find(c=>c.name==="sandbox:test:api"),generated=result.checks.find(c=>c.test_origin==="GENERATED_CANDIDATE_TEST");
+ assert.equal(old.status,"PASS");assert.equal(generated.process_exit_code,0);assert.equal(generated.node_domain_test_receipt.pass,1);assert.equal(generated.domain_original_oracle_integrity,"MISMATCH");assert.equal(generated.status,"FAIL");assert.equal(result.status,"FINAL_INVALID");f.unchanged();
+ const {prepareSandboxJob}=require("../control/sandbox-runtime.js"),jobRoot=path.join(f.repo,"..","bare");
+ assert.throws(()=>prepareSandboxJob({sourceRepo:f.repo,jobRoot,action:"node.test.generated",args:{path:added}}),/CANDIDATE_REQUIRED/);
+ const c=f.candidate(),patch_candidate_ref={id:c.id,candidate_hash:c.candidate_hash};
+ for(const args of [{path:original},{path:added,flag:"--test-only"}])assert.throws(()=>prepareSandboxJob({sourceRepo:f.repo,jobRoot,action:"node.test.generated",args,candidate:{patch_candidate_ref,operations:[{type:"create",path:added,content_utf8:body}]}}),/CANDIDATE_REQUIRED/);
+ assert.throws(()=>prepareSandboxJob({sourceRepo:f.repo,jobRoot,action:"node.test.generated",args:{path:added},candidate:{patch_candidate_ref,operations:[{type:"create",path:added,content_utf8:body},{type:"replace",path:original,expected_sha256:hash(f.contents[original]),content_utf8:"// changed"}]}}),/CANDIDATE_REQUIRED/);
+});
+test("real original red-to-green source correction retains and separately executes selected new regression test",async t=>{
+ const f=setup(t,{originalExpected:1}),before=await f.lane.collect(f.repo);assert.equal(before.status,"FINAL_INVALID");
+ const replacement="exports.value=()=>1;\n",operations=[{type:"replace",path:src,old:f.contents[src],new:replacement},{type:"create",path:added,content:assertion(1,"new regression")}];
+ const result=await f.lane.collectCandidate(f.candidate({operations,callerPaths:[src,added],packetPaths:[src,added]}));
+ assert.equal(result.status,"FINAL_VALID");const originals=result.checks.filter(c=>c.name==="sandbox:test:api"),additional=result.checks.filter(c=>c.test_origin==="GENERATED_CANDIDATE_TEST");
+ assert.equal(originals.length,1);assert.equal(additional.length,1);
+ for(const row of [...originals,...additional]){assert.equal(row.status,"PASS");assert.equal(row.domain_original_oracle_integrity,"MATCH");assert.equal(row.node_domain_test_receipt.pass,1);assert.equal(row.candidate_manifest_digest,originals[0].candidate_manifest_digest)}
+ f.unchanged();
+});

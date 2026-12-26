@@ -5,7 +5,7 @@ const {prepareSandboxJob,waitSandboxResult,snapshotInventory,assertSnapshotManif
 
 const {isolatedOperations,preparePatchCandidateSandboxJob}=require("./sandbox-patch-candidate.js");
 const {discoverPythonChecks,isPythonOraclePath,pythonTestReceipt}=require("../../orchestrator/python-verification.js");
-const {discoverNodeDomainChecks,specFor,domainTestReceipt}=require("../../orchestrator/node-domain-verification.js");
+const {GENERATED_NODE_TEST_ACTION,generatedNodeTestCheck,discoverNodeDomainChecks,specFor,domainTestReceipt}=require("../../orchestrator/node-domain-verification.js");
 
 const {ACTION:TS_ACTION,discoverTypeScriptCheck,validateCompilerReceipt}=require("../../orchestrator/typescript-native-verification.js");
 const {ACTION:SHELL_BATS_ACTION,discoverShellBatsChecks,shellBatsReceipt,SYNTAX_ACTION:SHELL_SYNTAX_ACTION,shellSyntaxLabel,shellSyntaxReceipt}=require("../../orchestrator/shell-bats-verification.js");
@@ -48,6 +48,25 @@ function changesVerificationOracle(relative){
     /^(?:eslint|jest|vitest)\.config\.(?:[cm]?[jt]s|json)$/.test(name)||
     /^\.eslintrc(?:\.(?:[cm]?js|json|ya?ml))?$/.test(name);
 }
+// Existing immutable caller-selected patch packet is the authority. Model
+// selected paths or an arbitrary unbound PatchCandidate do not admit tests.
+function admittedGeneratedTest(candidate,operations){
+  const changes=operations.filter(op=>changesVerificationOracle(op.path));
+  if(changes.length!==1||changes[0].type!=="create")return null;
+  const rel=changes[0].path,packet=candidate.requirement_binding;
+  try{
+    if(packet?.schema!=="debugai.patch-packet/v2"||Object.hasOwn(packet.payload?.precondition_hashes||{},rel)||!candidate.preconditions.some(p=>p.path===rel&&p.exists===false)||candidate.operations.filter(op=>op.path===rel).length!==1||candidate.operations.find(op=>op.path===rel)?.type!=="create")return null;
+    const {assertPatchRequirements}=require("./runtime-packets.js"),{repositorySnapshotId}=require("./repository-snapshot.js");
+    assertPatchRequirements(packet,{operations:candidate.operations,repositoryRevision:repositorySnapshotId(candidate.repo,{allowMissingGitMarker:true})});
+    const caller=JSON.parse(packet.payload.requirement_contract.input.verbatim_request);
+    if(!caller||!["paths|task","acceptance_catalog|paths|task"].includes(Object.keys(caller).sort().join("|"))||typeof caller.task!=="string"||!caller.task.trim()||!Array.isArray(caller.paths)||caller.paths.some(p=>typeof p!=="string")||operations.some(op=>!caller.paths.includes(op.path)||!packet.payload.paths.includes(op.path)))return null;
+    // Bounded direct Node JS domain lane only, no generic/hook/project
+    // lifecycle, unsupported tooling/dependencies or existing oracle edits.
+    const check=generatedNodeTestCheck(candidate.repo,readPackage(candidate.repo),rel);
+    if(!check||configuredChecks(candidate.repo).some(c=>!specFor(c.action)))return null;
+    return check;
+  }catch{return null;}
+}
 function pendingSQLite(repo,checks){const sqlite=require("../../orchestrator/sqlite-migration-smoke.js").discoverSQLiteMigrations(repo);return sqlite.detected&&!checks.some(c=>c.action==="package.test.db")?[{name:"sandbox:sqlite:migrations",check_type:"INTEGRATION",status:"NOT_RUN",reason:"SQLITE_ORIGINAL_DB_ORACLE_NOT_CONFIGURED"}]:[];}
 function sqliteEvidence(result,check){
  const expected=check.sqlite_migration_scope;if(!expected)return null;
@@ -72,7 +91,7 @@ function toEvidence(result,check){
   const tsReceipt=check.action===TS_ACTION?result.typescript_typecheck_receipt:null;
   const tsBound=validateCompilerReceipt(tsReceipt,check.scope,result.code,result.timed_out)&&result.typescript_oracle_postflight==="MATCH"&&result.typescript_original_oracle_integrity==="MATCH";
   const tsPending=tsBound&&tsReceipt.status==="NOT_CONFIGURED";
-  const domainReceipt=specFor(check.action)?domainTestReceipt(result.stdout,check.required_paths):null;
+  const domainReceipt=(specFor(check.action)||check.action===GENERATED_NODE_TEST_ACTION)?domainTestReceipt(result.stdout,check.required_paths):null;
   const zodReceipt=check.zod_scope?result.zod_owner_import_receipt:null,zodValid=check.zod_scope&&require("../../orchestrator/zod-api-verification.js").validImport(zodReceipt,check.zod_scope)&&result.zod_behavior_test_attempted===true&&result.zod_owner_postflight==="MATCH";
   const zodPending=check.zod_scope&&zodReceipt?.status==="NOT_CONFIGURED"&&require("../../orchestrator/durable-contracts.js").contentHash(zodReceipt.scope)===require("../../orchestrator/durable-contracts.js").contentHash(check.zod_scope)&&result.zod_behavior_test_attempted===false&&result.code===78&&!result.timed_out&&result.domain_oracle_postflight==="MATCH"&&result.domain_original_oracle_integrity==="MATCH";
   const sqliteReceipt=sqliteEvidence(result,check),sqlitePending=sqliteReceipt?.status==="NOT_CONFIGURED"&&domainReceipt?.status==="COMPLETED"&&result.pass===true&&result.domain_oracle_postflight==="MATCH"&&result.domain_original_oracle_integrity==="MATCH";
@@ -88,7 +107,7 @@ function toEvidence(result,check){
     status:pythonPending||tsPending||shellSyntaxPending||domainPending||sqlitePending||zodPending||zodPathPending?"NOT_RUN":result.pass===true&&result.code===0&&!result.timed_out&&(!pythonReceipt||(pythonReceipt.status==="COMPLETED"&&result.python_oracle_postflight==="MATCH"&&result.python_original_oracle_integrity==="MATCH"))&&(!domainReceipt||(domainReceipt.status==="COMPLETED"&&result.domain_oracle_postflight==="MATCH"&&result.domain_original_oracle_integrity==="MATCH"))&&(!check.zod_scope||zodValid)&&(!sqliteReceipt||sqliteReceipt.status==="COMPLETED")&&(!shellReceipt||(shellReceipt.status==="COMPLETED"&&result.shell_oracle_postflight==="MATCH"&&result.shell_original_oracle_integrity==="MATCH"))&&(check.action!==TS_ACTION||tsBound&&tsReceipt.status==="COMPLETED")&&(!shellSyntax||shellSyntax.status==="COMPLETED")?"PASS":"FAIL",
     ...(pythonReceipt?{python_test_receipt:pythonReceipt,process_exit_code:result.code,required_paths:check.required_paths,...(check.python_package_scope?{python_package_scope:check.python_package_scope}:{}),...(check.python_configuration?{python_configuration:check.python_configuration}:{}),...(pythonReceipt.configuration?{configuration_preflight_executed:true}:{}),...(pythonPending?{reason:pythonReceipt.reason}:{}),python_oracle_postflight:["MATCH","MISMATCH"].includes(result.python_oracle_postflight)?result.python_oracle_postflight:"UNKNOWN",python_original_oracle_integrity:["MATCH","MISMATCH"].includes(result.python_original_oracle_integrity)?result.python_original_oracle_integrity:"UNKNOWN",semantic_verification:"UNKNOWN"}:{}),
     ...(shellReceipt?{shell_bats_receipt:shellReceipt,process_exit_code:result.code,required_paths:check.required_paths,shell_oracle_postflight:["MATCH","MISMATCH"].includes(result.shell_oracle_postflight)?result.shell_oracle_postflight:"UNKNOWN",shell_original_oracle_integrity:["MATCH","MISMATCH"].includes(result.shell_original_oracle_integrity)?result.shell_original_oracle_integrity:"UNKNOWN",semantic_verification:"UNKNOWN"}:{}),
-    ...(domainReceipt?{node_domain_test_receipt:domainReceipt,process_exit_code:result.code,...(check.native_typescript_runtime?{native_typescript_runtime:check.native_typescript_runtime,native_typescript_typechecking:"NOT_PERFORMED",native_typescript_runtime_attempted:true}:{}),...(domainPending?{reason:domainReceipt.reason}:{}),domain:check.domain,required_paths:check.required_paths,domain_oracle_postflight:["MATCH","MISMATCH"].includes(result.domain_oracle_postflight)?result.domain_oracle_postflight:"UNKNOWN",domain_original_oracle_integrity:["MATCH","MISMATCH"].includes(result.domain_original_oracle_integrity)?result.domain_original_oracle_integrity:"UNKNOWN",semantic_verification:"UNKNOWN"}:{}),
+    ...(domainReceipt?{node_domain_test_receipt:domainReceipt,process_exit_code:result.code,...(check.native_typescript_runtime?{native_typescript_runtime:check.native_typescript_runtime,native_typescript_typechecking:"NOT_PERFORMED",native_typescript_runtime_attempted:true}:{}),...(domainPending?{reason:domainReceipt.reason}:{}),domain:check.domain,required_paths:check.required_paths,...(check.test_origin?{test_origin:check.test_origin,independent_original_oracle:false}:{}),domain_oracle_postflight:["MATCH","MISMATCH"].includes(result.domain_oracle_postflight)?result.domain_oracle_postflight:"UNKNOWN",domain_original_oracle_integrity:["MATCH","MISMATCH"].includes(result.domain_original_oracle_integrity)?result.domain_original_oracle_integrity:"UNKNOWN",semantic_verification:"UNKNOWN"}:{}),
     ...(check.zod_scope?{zod_scope:check.zod_scope,zod_owner_import_receipt:zodReceipt??{status:"NOT_VERIFIED"},zod_behavior_test_attempted:result.zod_behavior_test_attempted===true,zod_owner_postflight:result.zod_owner_postflight??"UNKNOWN",domain_behavior_status:result.zod_behavior_test_attempted!==true?"NOT_RUN":zodPathPending?"NOT_QUALIFIED":result.pass===true&&domainReceipt?.status==="COMPLETED"&&result.domain_oracle_postflight==="MATCH"&&result.domain_original_oracle_integrity==="MATCH"?"PASS":"FAIL",...(zodPending?{reason:zodReceipt.reason}:zodPathPending?{reason:"ZOD_IMPORT_PATH_NOT_QUALIFIED"}:{})}:{}),
     ...(sqliteReceipt?{sqlite_migration_scope:check.sqlite_migration_scope,sqlite_migration_receipt:sqliteReceipt,...(sqliteReceipt.failure&&result.candidate_snapshot?{sqlite_migration_repair_snapshot_postflight:result.sqlite_migration_repair_snapshot_postflight??"UNKNOWN",sqlite_migration_snapshot_binding:{required_paths:result.snapshot?.manifest?.required_paths,limits:result.snapshot?.manifest?.limits,changed_paths:result.candidate_snapshot.changed_paths,binding_digest:result.candidate_snapshot.digest}}:{}),domain_behavior_status:result.pass===true&&domainReceipt?.status==="COMPLETED"&&result.domain_oracle_postflight==="MATCH"&&result.domain_original_oracle_integrity==="MATCH"?"PASS":"FAIL",sqlite_migration_postflight:result.sqlite_migration_postflight??"UNKNOWN",...(sqlitePending?{reason:sqliteReceipt.reason}:{})}:{}),
     ...(check.action===TS_ACTION?{typescript_typecheck_receipt:tsReceipt??{status:"NOT_VERIFIED"},typescript_scope:check.scope,typescript_oracle_postflight:result.typescript_oracle_postflight??"UNKNOWN",typescript_original_oracle_integrity:result.typescript_original_oracle_integrity??"UNKNOWN",...(tsPending?{reason:tsReceipt.reason}:{}),semantic_verification:"UNKNOWN"}:{}),
@@ -136,7 +155,7 @@ function createSandboxVerificationLane({jobRoot=process.env.DEBUG_AI_SANDBOX_JOB
       if(result?.schema!=="debugai.sandbox-result/v1"||result.job_id!==job.job_id||result.action!==check.action||
         result.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||
         result.isolation?.backend!=="sidecar+landlock+seccomp"||result.candidate_snapshot||
-        ((specFor(check.action)||check.action===SHELL_BATS_ACTION||check.action==="python.unittest"||check.action===TS_ACTION||check.action===SHELL_SYNTAX_ACTION)&&(result.command!==check.command||result.isolation?.network!=="LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"))||
+        ((specFor(check.action)||check.action===GENERATED_NODE_TEST_ACTION||check.action===SHELL_BATS_ACTION||check.action==="python.unittest"||check.action===TS_ACTION||check.action===SHELL_SYNTAX_ACTION)&&(result.command!==check.command||result.isolation?.network!=="LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"))||
         !Number.isInteger(result.code)||typeof result.timed_out!=="boolean"||result.pass!==(result.code===0&&!result.timed_out)||
         assertSnapshotManifest(result.snapshot?.manifest).digest!==expected.digest)
         throw new Error("SANDBOX_READ_ONLY_RESULT_BINDING_INVALID");
@@ -153,7 +172,8 @@ function createSandboxVerificationLane({jobRoot=process.env.DEBUG_AI_SANDBOX_JOB
     const unavailable=reason=>({status:"NOT_CONFIGURED",reason,checks:[],patch_candidate_id:patchCandidate.id,patch_candidate_hash:patchCandidate.candidate_hash});
     // This bounded slice preserves the baseline oracle. Changed tests/configuration
     // need a separately qualified test-strength/dependency admission path.
-    if(operations.some(x=>changesVerificationOracle(x.path)))return unavailable("CANDIDATE_ORACLE_CHANGE_NOT_QUALIFIED");
+    const generatedTest=operations.some(x=>changesVerificationOracle(x.path))?admittedGeneratedTest(patchCandidate,operations):null;
+    if(operations.some(x=>changesVerificationOracle(x.path))&&!generatedTest)return unavailable("CANDIDATE_ORACLE_CHANGE_NOT_QUALIFIED");
     const syntaxChecks=candidateSyntaxChecks(operations),shellSyntaxRequested=syntaxChecks.some(c=>c.action===SHELL_SYNTAX_ACTION);
     const pkg=readPackage(patchCandidate.repo),python=discoverPythonChecks(patchCandidate.repo),shell=discoverShellBatsChecks(patchCandidate.repo),pythonChanged=operations.some(x=>/\.py$/i.test(x.path));
     if(!pkg&&!python.check&&!shell.checks.length&&!shellSyntaxRequested)return unavailable(shell.detected?"CANDIDATE_SHELL_BATS_SCOPE_NOT_QUALIFIED":python.status==="DEPENDENCY_QUALIFICATION_REQUIRED"?"CANDIDATE_DEPENDENCIES_NOT_QUALIFIED":"CANDIDATE_PACKAGE_NOT_CONFIGURED");
@@ -174,7 +194,7 @@ function createSandboxVerificationLane({jobRoot=process.env.DEBUG_AI_SANDBOX_JOB
     else if(pkg&&(python.detected||pythonChanged)&&!allChecks.some(c=>c.action.startsWith("package.")||c.action===TS_ACTION)&&!domainPending.length)pending.push({name:"sandbox:node",check_type:"UNIT",status:"NOT_RUN",reason:"NODE_CHECKS_NOT_CONFIGURED"});
     if(!packageChecks.length&&!shellSyntaxRequested)return {...unavailable("CANDIDATE_CHECKS_NOT_CONFIGURED"),...(pending.length?{pending_checks:pending}:{})};
     if(shellSyntaxRequested&&!packageChecks.length)pending.push({name:"sandbox:shell:test",check_type:"UNIT",status:"NOT_RUN",reason:"SHELL_BEHAVIORAL_ORACLE_NOT_CONFIGURED"});
-    const checks=[...syntaxChecks,...packageChecks];
+    const checks=[...syntaxChecks,...packageChecks,...(generatedTest?[generatedTest]:[])];
     const requiredPaths=[...new Set([...(pkg?["package.json"]:[]),...packageChecks.flatMap(c=>c.snapshot_required_paths??c.required_paths??[])])];
     const out=[];let baselineDigest=null,candidateDigest=null;
     for(const check of checks){
@@ -183,7 +203,7 @@ function createSandboxVerificationLane({jobRoot=process.env.DEBUG_AI_SANDBOX_JOB
       if(baselineDigest&& (baselineDigest!==expected.source_snapshot.manifest.digest||candidateDigest!==expected.candidate_snapshot.manifest.digest))throw new Error("SANDBOX_CANDIDATE_SOURCE_CHANGED_BETWEEN_CHECKS");
       baselineDigest=expected.source_snapshot.manifest.digest;candidateDigest=expected.candidate_snapshot.manifest.digest;
       const result=await wait({jobRoot,jobId:job.job_id,timeoutMs:check.timeout_ms+15000});
-      if(result?.schema!=="debugai.sandbox-result/v1"||result.job_id!==job.job_id||result.action!==check.action||result.candidate_construction!=="MATERIALIZED_VERIFIED"||result.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||result.isolation?.backend!=="sidecar+landlock+seccomp"||((specFor(check.action)||check.action===SHELL_BATS_ACTION||check.action==="python.unittest"||check.action===TS_ACTION||check.action===SHELL_SYNTAX_ACTION)&&(result.command!==check.command||result.isolation?.network!=="LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"))||!Number.isInteger(result.code)||typeof result.timed_out!=="boolean"||result.pass!==(result.code===0&&!result.timed_out)||assertSnapshotManifest(result.snapshot?.manifest).digest!==baselineDigest||assertSnapshotManifest(result.candidate_snapshot?.manifest).digest!==candidateDigest||result.candidate_snapshot?.digest!==expected.candidate_snapshot.digest||JSON.stringify(result.candidate_snapshot?.changed_paths)!==JSON.stringify(expected.candidate_snapshot.changed_paths)||result.candidate_snapshot?.patch_candidate_ref?.id!==patchCandidate.id||result.candidate_snapshot?.patch_candidate_ref?.candidate_hash!==patchCandidate.candidate_hash)throw new Error("SANDBOX_CANDIDATE_RESULT_BINDING_INVALID");
+      if(result?.schema!=="debugai.sandbox-result/v1"||result.job_id!==job.job_id||result.action!==check.action||result.candidate_construction!=="MATERIALIZED_VERIFIED"||result.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||result.isolation?.backend!=="sidecar+landlock+seccomp"||((specFor(check.action)||check.action===GENERATED_NODE_TEST_ACTION||check.action===SHELL_BATS_ACTION||check.action==="python.unittest"||check.action===TS_ACTION||check.action===SHELL_SYNTAX_ACTION)&&(result.command!==check.command||result.isolation?.network!=="LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"))||!Number.isInteger(result.code)||typeof result.timed_out!=="boolean"||result.pass!==(result.code===0&&!result.timed_out)||assertSnapshotManifest(result.snapshot?.manifest).digest!==baselineDigest||assertSnapshotManifest(result.candidate_snapshot?.manifest).digest!==candidateDigest||result.candidate_snapshot?.digest!==expected.candidate_snapshot.digest||JSON.stringify(result.candidate_snapshot?.changed_paths)!==JSON.stringify(expected.candidate_snapshot.changed_paths)||result.candidate_snapshot?.patch_candidate_ref?.id!==patchCandidate.id||result.candidate_snapshot?.patch_candidate_ref?.candidate_hash!==patchCandidate.candidate_hash)throw new Error("SANDBOX_CANDIDATE_RESULT_BINDING_INVALID");
       // Revalidate the owning source after the check; a stale result cannot qualify it.
       isolatedOperations(patchCandidate);
       if(snapshotInventory(patchCandidate.repo,{requiredPaths}).digest!==baselineDigest)throw new Error("SANDBOX_CANDIDATE_SOURCE_CHANGED_DURING_CHECK");
