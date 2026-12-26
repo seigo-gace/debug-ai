@@ -66,7 +66,7 @@ function resolveDomainAction(repo,action,args,pkg){
 const GENERATED_NODE_TEST_ACTION="node.test.generated";
 function generatedNodeTestCheck(repo,pkg,rel,{staged=false}={}){
   if(typeof rel!=="string"||!/\.[cm]?js$/.test(rel)||!pkg||!pkg.scripts||typeof pkg.scripts!=="object"||Array.isArray(pkg.scripts))return null;
-  if(Object.keys(pkg.scripts).some(name=>!DOMAIN_SPECS.some(x=>x.script===name)))return null;
+  if(Object.keys(pkg.scripts).some(name=>!DOMAIN_SPECS.some(x=>x.script===name))||["dependencies","devDependencies","optionalDependencies","peerDependencies"].some(k=>Object.keys(pkg[k]||{}).length))return null;
   const checks=discoverNodeDomainChecks(repo,pkg);
   if(!checks.length||checks.some(c=>!c.configured||c.native_typescript_runtime))return null;
   const original=checks.find(c=>domainTestPath(c.domain,rel)&&c.required_paths.some(p=>path.posix.dirname(p)===path.posix.dirname(rel))&&!c.required_paths.includes(rel));
@@ -80,6 +80,29 @@ function resolveGeneratedNodeTest(repo,args,pkg){
   const check=generatedNodeTestCheck(repo,pkg,args.path,{staged:true});
   if(!check)throw Error("SANDBOX_GENERATED_TEST_NOT_QUALIFIED");
   return {command:process.execPath,args:["--test","--test-reporter=tap",args.path],label:check.command};
+}
+// Existing package.test may use its existing loopback lane with a directly
+// executable original declaration.  Unsupported package scripts remain the
+// legacy process-only route, never this typed proof. npm lifecycle env differs.
+function discoverFixedGenericNodeTest(repo,pkg){
+  if(process.version!==NATIVE_TS_VERSION||!pkg||!pkg.scripts||typeof pkg.scripts!=="object"||Array.isArray(pkg.scripts)||Object.keys(pkg.scripts).length!==1)return null;
+  if(["dependencies","devDependencies","optionalDependencies","peerDependencies"].some(k=>pkg[k]!==undefined&&(!pkg[k]||typeof pkg[k]!=="object"||Array.isArray(pkg[k])||Object.keys(pkg[k]).length)))return null;
+  if(Object.keys(pkg).some(k=>!["name","version","description","private","license","type","scripts","dependencies","devDependencies","optionalDependencies","peerDependencies"].includes(k))||pkg.type!==undefined&&!["module","commonjs"].includes(pkg.type))return null;
+  const script=pkg.scripts.test,match=typeof script==="string"&&script.length<=2048?/^node --test --test-reporter=tap (.+)$/.exec(script):null;
+  if(!match)return null;
+  const files=match[1].split(" "),root=fs.realpathSync(repo);
+  if(!files.length||files.length>MAX_FILES||new Set(files).size!==files.length||files.some(p=>!/^tests?\/(?:[A-Za-z0-9_][A-Za-z0-9_-]*\/)?[A-Za-z0-9_][A-Za-z0-9_.-]*\.test\.[cm]?js$/.test(p)||!regularUnlinked(root,p))||!regularUnlinked(root,"package.json"))return null;
+  const dirs=new Set([root]);for(const rel of files){let dir=path.dirname(path.join(root,rel));while(dir!==root){dirs.add(dir);dir=path.dirname(dir);}}
+  const config=/^(?:\.npmrc|\.yarnrc(?:\.yml)?|\.pnpmfile\.[cm]?js|\.pnp(?:\.loader)?\.[cm]?js|pnpm-workspace\.yaml|(?:package-lock|npm-shrinkwrap)\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|(?:tsconfig(?:\.[^/]+)?|jsconfig)\.json|\.swcrc|babel\.config\.[^/]+|\.babelrc(?:\.[^/]+)?|(?:eslint|jest|vitest)\.config\.[^/]+)$/i;
+  for(const dir of dirs){let handle;try{handle=fs.opendirSync(dir);let count=0,entry;while((entry=handle.readSync())!==null){if(++count>4096||config.test(entry.name))return null;}}catch{return null;}finally{handle?.closeSync();}}
+  return {action:"package.test",script:"test",check_type:"UNIT",timeout_ms:240000,required_paths:files,command:script,generic_node_test:"ORIGINAL_DECLARED_NODE_ARGV"};
+}
+function fixedGenericNodeScope(check,source,staged){
+  if(check?.generic_node_test!=="ORIGINAL_DECLARED_NODE_ARGV"||!Array.isArray(check.required_paths)||!source||!staged)return null;
+  const entry=(manifest,rel)=>{const e=manifest.entries?.find(x=>x.type==="file"&&x.path===rel);return e&&/^[a-f0-9]{64}$/.test(e.sha256||"")&&Number.isSafeInteger(e.bytes)&&Number.isInteger(e.executable_mode)?{path:rel,sha256:e.sha256,bytes:e.bytes,executable_mode:e.executable_mode}:null};
+  const original_test_files=check.required_paths.map(p=>entry(source,p)),staged_test_files=check.required_paths.map(p=>entry(staged,p)),original_package_file=entry(source,"package.json"),staged_package_file=entry(staged,"package.json");
+  if(original_test_files.some(x=>!x)||staged_test_files.some(x=>!x)||!original_package_file||!staged_package_file||!/^[a-f0-9]{64}$/.test(source.digest||"")||!/^[a-f0-9]{64}$/.test(staged.digest||""))return null;
+  return {execution_identity:"NODE24_DIRECT_DECLARED_ARGV",npm_lifecycle_environment:"NOT_REPRODUCED",command:check.command,source_manifest_digest:source.digest,staged_manifest_digest:staged.digest,original_package_file,staged_package_file,original_test_files,staged_test_files};
 }
 // Parse the Node built-in TAP report only (no npm/shell lifecycle). Truncated,
 // duplicate, empty, all-skip, todo and file-only process exits are not proof.
@@ -104,4 +127,4 @@ function domainTestReceipt(stdout,files){
   const completed=counts.tests>=files.length&&counts.pass===counts.tests&&counts.tests>0&&!fileOnly.length;
   return {status:completed?"COMPLETED":"FAIL",...counts,reason:completed?null:fileOnly.length?"DOMAIN_TEST_FILE_ONLY_EXIT":"DOMAIN_TEST_NOT_FULLY_EXECUTED"};
 }
-module.exports={GENERATED_NODE_TEST_ACTION,generatedNodeTestCheck,resolveGeneratedNodeTest,DOMAIN_SPECS,specFor,domainTestPath,isNativeTypeScript,discoverNodeDomainChecks,resolveDomainAction,domainTestReceipt};
+module.exports={discoverFixedGenericNodeTest,fixedGenericNodeScope,GENERATED_NODE_TEST_ACTION,generatedNodeTestCheck,resolveGeneratedNodeTest,DOMAIN_SPECS,specFor,domainTestPath,isNativeTypeScript,discoverNodeDomainChecks,resolveDomainAction,domainTestReceipt};

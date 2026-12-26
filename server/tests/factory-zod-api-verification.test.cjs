@@ -60,3 +60,15 @@ test("actual original lock mutation and missing/forged owner import or postfligh
  fs.writeFileSync(path.join(f.repo,"tests/api/cjs.test.cjs"),cjs+"require('node:test')('mutation',()=>require('node:fs').appendFileSync('package-lock.json','\\n'));");
  const drift=await lane(f).collectCandidate(c),row=drift.checks.find(x=>x.domain==="api");assert.equal(drift.status,"FINAL_INVALID");assert.equal(row.node_domain_test_receipt.status,"COMPLETED");assert.equal(row.domain_oracle_postflight,"MISMATCH");assert.equal(row.domain_original_oracle_integrity,"MISMATCH");assert.deepEqual(qualifiedCandidateFailures(c,drift),[]);assert.equal(fs.readFileSync(path.join(f.repo,"package-lock.json"),"utf8"),lock);
 });
+
+
+test("original pinned Zod API remains qualified; explicit generated test does not inherit dependency authority",async t=>{
+ const f=fixture(t),calls=[],l=lane(f,calls),fixed=await l.collectCandidate(candidate(f,"z.string()"));
+ assert.equal(fixed.status,"FINAL_VALID");assert.equal(fixed.checks.find(x=>x.domain==="api").zod_owner_import_receipt.status,"COMPLETED");
+ const rel="tests/api/generated.test.cjs",task="propose selected new regression test",raw=JSON.stringify({task,paths:[rel]});
+ const {makePatchPacket}=require("../control/runtime-packets.js"),{repositorySnapshotId}=require("../control/repository-snapshot.js");
+ const packet=makePatchPacket({runId:"zod-generated-denial",diagnosisRef:"fixture",repositoryRevision:repositorySnapshotId(f.repo,{allowMissingGitMarker:true}),paths:[rel],requirementInput:{verbatim_request:raw}});
+ const proposed=preparePatchCandidate({repo:f.repo,selectedPaths:[rel],task,requestHash:"8".repeat(64),stage:"debug",requirementBinding:packet,result:{operations:[{type:"create",path:rel,content:"require('node:test')('self authored',()=>{});"}]}});
+ const before=calls.length,result=await l.collectCandidate(proposed);assert.equal(result.status,"NOT_CONFIGURED");assert.equal(result.reason,"CANDIDATE_ORACLE_CHANGE_NOT_QUALIFIED");assert.equal(calls.length,before);assert.equal(fs.existsSync(path.join(f.repo,rel)),false);
+ for(const [file,text] of Object.entries(f.original))assert.equal(fs.readFileSync(path.join(f.repo,file),"utf8"),text);
+});
