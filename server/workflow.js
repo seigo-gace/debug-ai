@@ -1634,6 +1634,15 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           if(admitted.some(r=>r?.binding_digest!==binding.binding_digest)||!admitted.some(r=>r.kind==="MODEL_REQUEST"))throw Error("NATIVE_MIMO_BUDGET_RECEIPT_REQUIRED");
           const prepared=prepareNativeMiMoCandidate({binding,packet,repo:targetRepo,nativeTask,envelope,patchService,task:input.rawRequest,stage});
           if(!Number.isSafeInteger(prepared.receipt.model_calls)||prepared.receipt.model_calls<1||prepared.receipt.model_calls>admitted.filter(r=>r.kind==="MODEL_REQUEST").length||prepared.receipt.model_calls>admitted.filter(r=>r.kind==="MODEL_USAGE").length)throw Error("NATIVE_MIMO_BUDGET_RECEIPT_MISMATCH");
+          if(nativeMiMoCandidatePort.tool_observation_schema==="debugai.pydantic-tool-observation/v1"&&!prepared.receipt.tool_observation)throw Object.assign(Error("NATIVE_MIMO_TOOL_BUDGET_RECEIPT_MISSING"),{code:"NATIVE_MIMO_TOOL_BUDGET_RECEIPT_MISSING"});
+          if(prepared.receipt.tool_observation){
+            const rows=prepared.receipt.tool_observation.rows,toolBudget=admitted.filter(r=>r.kind==="TOOL_REQUEST");
+            if(prepared.receipt.model_calls!==admitted.filter(r=>r.kind==="MODEL_REQUEST").length||prepared.receipt.model_calls!==admitted.filter(r=>r.kind==="MODEL_USAGE").length||rows.length!==toolBudget.length||rows.some(row=>!toolBudget.some(r=>r.event_id_digest===contentHash(row.event_id)&&r.event_digest===contentHash({kind:"TOOL_REQUEST"}))))throw Object.assign(Error("NATIVE_MIMO_TOOL_BUDGET_RECEIPT_MISMATCH"),{code:"NATIVE_MIMO_TOOL_BUDGET_RECEIPT_MISMATCH"});
+          }
+          if(nativeMiMoCandidatePort.tool_observation_schema==="debugai.pydantic-tool-observation/v1"){
+            const saved=loadEnvelope();
+            if(!saved||contentHash(envelopeCodec.makeOwnerEnvelopePayload(saved,binding))!==contentHash(envelopeCodec.makeOwnerEnvelopePayload(envelope,binding)))throw Object.assign(Error("NATIVE_MIMO_TOOL_ENVELOPE_MISMATCH"),{code:"NATIVE_MIMO_TOOL_ENVELOPE_MISMATCH"});
+          }
           return prepared;
     };
     const nativeRepairFor=(observation,admissionFor)=>observation?.result?.native_mimo_receipt?.public_asset?async({candidate,candidateVerification,repairSystem,repairInput,patchPacket,attempt,stage,persist})=>{

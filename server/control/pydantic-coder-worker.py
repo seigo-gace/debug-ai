@@ -62,11 +62,13 @@ class OwnerWorkspace(AbstractCapability):
         return self.workspace if ref is None or ref==self.workspace.ref else None
 
 class Accounting(AbstractCapability):
-    def __init__(self,skills=None):self.ordinal=0;self.calls=0;self.tools=0;self.skills=skills
-    def account(self,kind,identity=None,**payload):
+    def __init__(self,skills=None,observe_tools=False):self.ordinal=0;self.calls=0;self.tools=0;self.skills=skills;self.observe_tools=observe_tools;self.tool_events={}
+    def account(self,kind,identity=None,tool_name=None,**payload):
         self.ordinal+=1
         suffix=hashlib.sha256(json.dumps(identity,sort_keys=True,default=str).encode()).hexdigest()[:24] if identity is not None else "none"
-        rpc("account",event_id=f"sdk-{self.ordinal}-{suffix}",event=dict(kind=kind,**payload))
+        event_id=f"sdk-{self.ordinal}-tool-{tool_name}-{suffix}" if tool_name is not None else f"sdk-{self.ordinal}-{suffix}"
+        rpc("account",event_id=event_id,event=dict(kind=kind,**payload))
+        return event_id
     async def prepare_model_request(self,ctx,request_context):
         if self.skills is not None:
             rpc("skill_observation",ids=sorted(set(ctx.active_capability_ids)&self.skills))
@@ -74,8 +76,18 @@ class Accounting(AbstractCapability):
     async def after_model_request(self,ctx,*,request_context,response):
         self.account("MODEL_USAGE",total_tokens=response.usage.total_tokens);return response
     async def before_tool_execute(self,ctx,*,call,tool_def,args):
-        self.account("TOOL_REQUEST",identity={"tool":tool_def.name,"call":call.tool_call_id,"args":call.args});self.tools+=1
+        event_id=self.account("TOOL_REQUEST",identity={"tool":tool_def.name,"call":call.tool_call_id,"args":call.args},tool_name=tool_def.name if self.observe_tools else None);self.tools+=1
+        if self.observe_tools:
+            self.tool_events[call.tool_call_id]=event_id
         return args
+    async def after_tool_execute(self,ctx,*,call,tool_def,args,result):
+        if self.observe_tools and call.tool_call_id in self.tool_events:
+            rpc("tool_outcome",event_id=self.tool_events[call.tool_call_id],status="RETURNED",result_sha256=hashlib.sha256(json.dumps(result,sort_keys=True,ensure_ascii=True,default=str).encode()).hexdigest())
+        return result
+    async def on_tool_execute_error(self,ctx,*,call,tool_def,args,error):
+        if self.observe_tools and call.tool_call_id in self.tool_events:
+            rpc("tool_outcome",event_id=self.tool_events[call.tool_call_id],status="RAISED")
+        raise error
 
 def run_scout(model,config,accounting):
     # Native SDK tool loop. Registered Lord runtime tools, not generic FS,
@@ -115,7 +127,7 @@ def main():
             rpc("support",headers={name:response.headers.get(name,"") for name in names})
     client=AsyncOpenAI(base_url=config["gate_url"],api_key=config["api_key"],default_headers={"X-AI-Core-Client":"mimo-harness"},max_retries=0,http_client=httpx2.AsyncClient(trust_env=False,event_hooks={"response":[support_response]}))
     model=TextGateModel(config["model"],provider=OpenAIProvider(openai_client=client),profile=OpenAIModelProfile(openai_chat_supports_max_completion_tokens=False),settings={"max_tokens":config["max_tokens"],**({"extra_body":{"ai_core_inference":config["inference_support"],"cache_prompt":True}} if config["inference_support"] else {})})
-    accounting=Accounting({item["id"] for item in config["procedures"]} if config.get("mode")=="scout" else set(config["skills"]))
+    accounting=Accounting({item["id"] for item in config["procedures"]} if config.get("mode")=="scout" else set(config["skills"]),observe_tools=config.get("mode")!="scout")
     if config.get("mode")=="scout":return run_scout(model,config,accounting)
     scope=OwnerWorkspace(config["binding_digest"])
     coder=Coder(repo_context=False,skills=Skills("/repo/.lord-skills",include=config["skills"]),sub_agents=False,caching=False,max_image_side=None,wrap_up_at_limits=False)

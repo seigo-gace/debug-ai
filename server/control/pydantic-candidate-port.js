@@ -154,13 +154,15 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
      timer=setTimeout(()=>child.kill("SIGKILL"),timeoutMs);
      child.stderr.resume(); // No raw model transcript or secrets into parent logs.
      child.stdin.write(JSON.stringify({...config,gate_url:url.origin+"/v1",api_key:apiKey,model:gate.model_id,max_tokens:gate.max_output_tokens,request_limit:requestLimit,inference_support:workerSupport})+"\n");
-     let final=null,events=0,requests=0,usage=0,tools=0;const supportReceipts=[],observations=[],skillObservations=[];
+     let final=null,events=0,requests=0,usage=0,tools=0;const supportReceipts=[],observations=[],skillObservations=[],toolObservations=new Map();
      for await(const line of readline.createInterface({input:child.stdout})){
        if(line.length>LIMIT*2||final)fail("PYDANTIC_OWNER_PROTOCOL_INVALID");
        const msg=JSON.parse(line);let value=null;
        if(msg.kind==="account"){
          const result=await accountDispatch(msg.event_id,msg.event);if(!result?.authorized)fail("PYDANTIC_OWNER_EVENT_NOT_ADMITTED");
-         events++;if(msg.event.kind==="MODEL_REQUEST")requests++;else if(msg.event.kind==="MODEL_USAGE")usage++;else if(msg.event.kind==="TOOL_REQUEST")tools++;else fail("PYDANTIC_OWNER_PROTOCOL_INVALID");
+         events++;if(msg.event.kind==="MODEL_REQUEST")requests++;else if(msg.event.kind==="MODEL_USAGE")usage++;else if(msg.event.kind==="TOOL_REQUEST"){tools++;if(broker){const m=/^sdk-(\d+)-tool-([A-Za-z0-9_]{1,40})-[a-f0-9]{24}$/.exec(msg.event_id);if(!m||Number(m[1])!==events||toolObservations.has(msg.event_id))fail("PYDANTIC_TOOL_OBSERVATION_INVALID");toolObservations.set(msg.event_id,{event_id:msg.event_id,tool:m[2],status:"NO_RETURN_OBSERVED",result_sha256:null});}}else fail("PYDANTIC_OWNER_PROTOCOL_INVALID");
+       }else if(msg.kind==="tool_outcome"){
+         const row=toolObservations.get(msg.event_id);if(!broker||!row||!["RETURNED","RAISED"].includes(msg.status)||!(row.status==="NO_RETURN_OBSERVED"||row.status==="RAISED"&&msg.status==="RETURNED")||msg.status==="RETURNED"&&!/^[a-f0-9]{64}$/.test(msg.result_sha256??"")||msg.status==="RAISED"&&msg.result_sha256!==undefined)fail("PYDANTIC_TOOL_OBSERVATION_INVALID");row.status=row.status==="RAISED"?"RETURNED_AFTER_ERROR":msg.status;row.result_sha256=msg.result_sha256??null;
        }else if(msg.kind==="support"){
          if(!workerSupport||supportReceipts.length>=requests||!msg.headers||Object.values(msg.headers).some(x=>typeof x!=="string"||x.length>4096))fail("PYDANTIC_SUPPORT_RECEIPT_INVALID");
          const response={headers:{get:key=>msg.headers[key.toLowerCase()]??null}},body={model:gate.model_id,max_tokens:gate.max_output_tokens,ai_core_inference:workerSupport,cache_prompt:true};
@@ -185,7 +187,7 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
        child.stdin.write(JSON.stringify({ok:true,value})+"\n");if(final)child.stdin.end();
      }
      if(await done!==0||!final)fail("PYDANTIC_OWNER_OUTCOME_UNKNOWN");
-     return {final,events,requests,supportReceipts,observations,skillObservations};
+     return {final,events,requests,supportReceipts,observations,skillObservations,toolObservations:[...toolObservations.values()]};
    }finally{clearTimeout(timer);if(child&&child.exitCode===null&&child.signalCode===null)child.kill("SIGKILL");}
  }
  async function dispatch({binding,repo,task,packet,accountDispatch,loadEnvelope,settleEnvelope}){
@@ -218,9 +220,9 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
        }
      }
      const broker=createBroker({source,root,binding,task,phase:nativeCandidateSkillPhase({binding,packet,task}),deleteHashes});
-     const {events,requests,supportReceipts,skillObservations}=await invokeSdk({root,config:{binding_digest:binding.binding_digest,task,selected_paths:[...binding.selected_paths],delete_hashes:deleteHashes,skills:broker.skills,recommended_skills:broker.recommendedSkills},broker,accountDispatch});
+     const {events,requests,supportReceipts,skillObservations,toolObservations}=await invokeSdk({root,config:{binding_digest:binding.binding_digest,task,selected_paths:[...binding.selected_paths],delete_hashes:deleteHashes,skills:broker.skills,recommended_skills:broker.recommendedSkills},broker,accountDispatch});
      if(repositorySnapshotId(source)!==binding.repository_revision)fail("PYDANTIC_SOURCE_REVISION_MISMATCH");
-     const patch_bytes=broker.patch(),receipt_bytes=Buffer.from(JSON.stringify({schema:"ai-core.pydantic-coder-candidate-receipt/v1",public_asset:PYDANTIC_ASSET,task,model:binding.model,source_revision:binding.source_revision,status:"Idle",steps:events,model_calls:requests,execution_identity:{model:binding.model,source_revision:binding.source_revision},candidate:{revision:binding.source_revision,bytes:patch_bytes.length,patch_sha256:sha(patch_bytes)},snapshot_digest:broker.snapshot_digest,skill_observation:{schema:"debugai.pydantic-skill-observation/v1",catalog:broker.skills,recommended:broker.recommendedSkills,active_on_model_request:skillObservations,authority:"PROCEDURE_ACTIVATION_ONLY"},...(support?{support_receipts:supportReceipts}:{}),authority:"CANDIDATE_ONLY_NOT_ACCEPTANCE"}));
+     const patch_bytes=broker.patch(),receipt_bytes=Buffer.from(JSON.stringify({schema:"ai-core.pydantic-coder-candidate-receipt/v1",public_asset:PYDANTIC_ASSET,task,model:binding.model,source_revision:binding.source_revision,status:"Idle",steps:events,model_calls:requests,execution_identity:{model:binding.model,source_revision:binding.source_revision},candidate:{revision:binding.source_revision,bytes:patch_bytes.length,patch_sha256:sha(patch_bytes)},snapshot_digest:broker.snapshot_digest,tool_observation:{schema:"debugai.pydantic-tool-observation/v1",authority:"SDK_EXECUTION_OBSERVATION_ONLY",rows:toolObservations},skill_observation:{schema:"debugai.pydantic-skill-observation/v1",catalog:broker.skills,recommended:broker.recommendedSkills,active_on_model_request:skillObservations,authority:"PROCEDURE_ACTIVATION_ONLY"},...(support?{support_receipts:supportReceipts}:{}),authority:"CANDIDATE_ONLY_NOT_ACCEPTANCE"}));
      const envelope={binding_digest:binding.binding_digest,receipt_sha256:sha(receipt_bytes),patch_sha256:sha(patch_bytes),receipt_bytes,patch_bytes};
      await settleEnvelope(envelope);
      const saved=reconcile({binding,loadEnvelope});
@@ -252,6 +254,6 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
      const saved=await settleEnvelope(receipt);if(!saved||contentHash(saved)!==contentHash(receipt))fail("PYDANTIC_SCOUT_RECEIPT_NOT_OBSERVED");return saved;
    }finally{fs.rmSync(root,{recursive:true,force:true});}
  }
- return Object.freeze({route_binding,public_asset:PYDANTIC_ASSET,dispatch,reconcile,dispatchScout,reconcileScout});
+ return Object.freeze({route_binding,public_asset:PYDANTIC_ASSET,tool_observation_schema:"debugai.pydantic-tool-observation/v1",dispatch,reconcile,dispatchScout,reconcileScout});
 }
 module.exports={nativeCandidateSkillPhase,createPydanticCandidatePort,makeOwnerEnvelopePayload,readOwnerEnvelopePayload,scoutSkillCatalog,validateScoutSkillObservation};

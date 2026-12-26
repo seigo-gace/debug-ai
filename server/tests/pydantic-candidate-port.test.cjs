@@ -40,7 +40,25 @@ if(process.env.PRODUCTION_PY_CANDIDATE_FIXTURE==="1")test("real native SDK owner
  const envelope=await port.dispatch({binding,repo,task:raw,accountDispatch,loadEnvelope,settleEnvelope});
  assert.deepEqual(port.reconcile({binding,loadEnvelope}),envelope);assert.ok([...seen.values()].some(e=>e.kind==="TOOL_REQUEST"));
  const {candidate,receipt}=prepareNativeMiMoCandidate({binding,packet,repo,nativeTask:raw,envelope,patchService,task:raw});
- assert.equal(receipt.authority,"CANDIDATE_ONLY_NOT_ACCEPTANCE");if(process.env.NATIVE_SKILL_SELECTION_FIXTURE==="1"){
+ assert.equal(receipt.authority,"CANDIDATE_ONLY_NOT_ACCEPTANCE");
+ if(process.env.NATIVE_TOOL_EVIDENCE_FIXTURE==="1"){
+   const o=receipt.tool_observation;
+   assert.ok(o,"actual Coder tool selection is absent from durable candidate evidence");
+   assert.deepEqual(o.rows.map(r=>r.tool),["load_capability","list_files","grep","read_file","read_file","write_file","edit_file"]);
+   assert.deepEqual(o.rows.filter(r=>r.status==="RETURNED").map(r=>r.tool),["load_capability","list_files","grep","read_file","read_file","write_file","edit_file"]);
+   // The SDK itself returns a bounded missing-path message, not an exception.
+   assert.equal(o.rows[3].result_sha256,require("node:crypto").createHash("sha256").update(JSON.stringify("Path not found: missing.js")).digest("hex"));
+   assert.notEqual(o.rows[3].result_sha256,o.rows[4].result_sha256);
+   assert.deepEqual(o.rows.map(r=>r.event_id),[...seen].filter(([id,e])=>e.kind==="TOOL_REQUEST").map(([id])=>id));
+   const raw=JSON.parse(envelope.receipt_bytes.toString("utf8"));
+   for(const mutate of [r=>r.rows.pop(),r=>r.rows[0].tool="shell",r=>r.rows[0].status="PASS",r=>r.rows[0].result_sha256="not-a-hash",r=>r.rows[1].event_id=r.rows[0].event_id]){
+     const tampered=structuredClone(raw);mutate(tampered.tool_observation);
+     const receipt_bytes=Buffer.from(JSON.stringify(tampered)),receipt_sha256=require("node:crypto").createHash("sha256").update(receipt_bytes).digest("hex");
+     assert.throws(()=>prepareNativeMiMoCandidate({binding,packet,repo,nativeTask:raw.task,envelope:{...envelope,receipt_bytes,receipt_sha256},patchService,task:raw.task}),/NATIVE_HARNESS_TOOL_RECEIPT_INVALID/);
+   }
+   console.log("NATIVE_CODER_TOOL_OBSERVATION",JSON.stringify({tools:o.rows.map(r=>[r.tool,r.status]),semantic_verified:o.semantic_verified,all_budget_ids_match:true,no_authority_expansion:true}));
+ }
+if(process.env.NATIVE_SKILL_SELECTION_FIXTURE==="1"){
   const o=receipt.skill_observation;
   assert.ok(o.catalog.includes("rollback-plan-builder"));assert.ok(!o.recommended.includes("rollback-plan-builder"));assert.ok(o.activated.includes("rollback-plan-builder"));
   assert.ok(!o.catalog.includes("version-specific-research"));assert.ok(!o.activated.includes("version-specific-research"));assert.ok(!o.catalog.includes("python-edge-semantics"));
