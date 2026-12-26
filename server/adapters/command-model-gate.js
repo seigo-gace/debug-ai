@@ -486,9 +486,9 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     if((localModel(model)||model==="qwen35_teaching")&&(options.aiCoreInference===undefined||options.thinkingOverride!==undefined))body.chat_template_kwargs={enable_thinking:options.thinkingOverride===true};
     if(options.promptCache!==undefined)body.cache_prompt=options.promptCache;
     if(options.mimoRoleStreaming===true||nativeDasd){body.stream=true;body.stream_options={include_usage:true};}
-    if(nativeDasd){if(options.aiCoreInference===undefined){body.temperature=1;body.top_p=1;body.chat_template_kwargs={enable_thinking:true};}body.reasoning_budget_tokens=dispatchMaxTokens-768;}
+    if(nativeDasd){if(options.aiCoreInference===undefined){body.temperature=1;body.top_p=1;body.chat_template_kwargs={enable_thinking:true};}if(options.aiCoreInference?.budget_mode!=="native_ceiling")body.reasoning_budget_tokens=dispatchMaxTokens-768;}
     if(options.aiCoreInference!==undefined)body.ai_core_inference=require("./core-inference-support.js").validateSupportRequest(options.aiCoreInference,model,dispatchMaxTokens);
-    const requestHeaders={...headers,"X-AI-Core-Client":"debug-ai",...(options.mimoRoleStreaming===true||nativeDasd?{accept:"text/event-stream"}:{}),...(nativeDasd?{"X-AI-Core-Answer-Reserve-Tokens":"768"}:{})};
+    const requestHeaders={...headers,"X-AI-Core-Client":"debug-ai",...(options.mimoRoleStreaming===true||nativeDasd?{accept:"text/event-stream"}:{}),...(nativeDasd&&options.aiCoreInference?.budget_mode!=="native_ceiling"?{"X-AI-Core-Answer-Reserve-Tokens":"768"}:{})};
     // Local inference joins the existing bounded admission queue before dispatch.
     // Keep the original absolute deadline; never replay an ambiguous POST.
     const admissionDeadline=()=>Math.min(hardDeadline,deadlineAt+extraAdmission);
@@ -633,7 +633,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
       // Request, reported count and native application are separate claims.
       // Require Core's actual context receipt; a native request sent through
       // an older Gate is not an admitted native advisory result.
-      telemetry.dasd_native_advisory={requested_generation_tokens:dispatchMaxTokens,requested_reasoning_budget_tokens:body.reasoning_budget_tokens,answer_reserve_tokens:768,effective_generation_tokens:localBudget?.effective_max_tokens??null,context_tokens:localBudget?.context_tokens??null,thinking_tokens:telemetry.thinking_tokens??null,provider_claimed_applied:telemetry.claimed_applied??null,application_status:"UNCONFIRMED"};
+      telemetry.dasd_native_advisory={requested_generation_tokens:dispatchMaxTokens,requested_reasoning_budget_tokens:inferenceSupportReceipt?.reasoning_budget_tokens??body.reasoning_budget_tokens,answer_reserve_tokens:inferenceSupportReceipt?.answer_reserve_tokens??768,effective_generation_tokens:localBudget?.effective_max_tokens??null,context_tokens:localBudget?.context_tokens??null,thinking_tokens:telemetry.thinking_tokens??null,provider_claimed_applied:telemetry.claimed_applied??null,application_status:"UNCONFIRMED"};
       if(!localBudget||localBudget.effective_max_tokens<dispatchMaxTokens)reject("COMMAND_DASD_NATIVE_CONTEXT_UNCONFIRMED",{telemetry,dispatch_started:true,retryable:false});
       if(typeof content==="string"&&/<\/?think(?:\s|>)/i.test(content))reject("COMMAND_DASD_NATIVE_REASONING_NOT_SEPARATED",{telemetry,dispatch_started:true,retryable:false});
       // Do not expose plain-text, malformed or raw-thought output to the

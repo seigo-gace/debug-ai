@@ -17,10 +17,10 @@ function normalizeSupportConfig(config,{personalDevelopment=false,dasdNativeAdvi
   const out={};
   for(const name of Object.keys(config).sort()){
     const entry=config[name];
-    if(!personalDevelopment||!isPersonalModel(name)||!Object.hasOwn(gates,name)||!object(entry)||Object.keys(entry).join(",")!=="answer_reserve_tokens"||
+    if(!personalDevelopment||!isPersonalModel(name)||!Object.hasOwn(gates,name)||!object(entry)||!(Object.keys(entry).sort().join(",")==="answer_reserve_tokens"||name==="dasd4b"&&Object.keys(entry).sort().join(",")==="answer_reserve_tokens,native_ceiling"&&entry.native_ceiling===true)||
       !positive(entry.answer_reserve_tokens)||entry.answer_reserve_tokens>=gates[name].max_output_tokens||
       (name==="dasd4b"&&(!dasdNativeAdvisory||entry.answer_reserve_tokens!==768)))fail("AI_CORE_INFERENCE_SUPPORT_CONFIG_INVALID");
-    out[name]=Object.freeze({answer_reserve_tokens:entry.answer_reserve_tokens});
+    out[name]=Object.freeze({answer_reserve_tokens:entry.answer_reserve_tokens,...(Object.hasOwn(entry,"native_ceiling")&&entry.native_ceiling===true?{native_ceiling:true}:{})});
   }
   return Object.freeze(out);
 }
@@ -29,17 +29,17 @@ function supportFor(config,model,taskPurpose,{thinkingOverride,reasoningBudgetTo
   if(!purpose(taskPurpose))fail("AI_CORE_INFERENCE_SUPPORT_CONFIG_INVALID");
   // Auto is a request to Core's admitted difficulty policy, not a calculation
   // in Lord. Explicit values (including deliberate non-thinking) stay explicit.
-  return Object.freeze({schema:SCHEMA,purpose:taskPurpose,budget_mode:model==="mimo9b"&&thinkingOverride!==false&&reasoningBudgetTokens===undefined?"auto":"explicit",answer_reserve_tokens:config[model].answer_reserve_tokens});
+  return Object.freeze({schema:SCHEMA,purpose:taskPurpose,budget_mode:model==="dasd4b"&&taskPurpose==="advisory"&&config[model].native_ceiling===true&&thinkingOverride===undefined&&reasoningBudgetTokens===undefined?"native_ceiling":model==="mimo9b"&&thinkingOverride!==false&&reasoningBudgetTokens===undefined?"auto":"explicit",answer_reserve_tokens:config[model].answer_reserve_tokens});
 }
 function validateSupportRequest(v,model,maxTokens){
   if(!object(v)||Object.keys(v).sort().join(",")!=="answer_reserve_tokens,budget_mode,purpose,schema"||v.schema!==SCHEMA||!isPersonalModel(model)||!purpose(v.purpose)||
-    !["auto","explicit"].includes(v.budget_mode)||(v.budget_mode==="auto"&&model!=="mimo9b")||!positive(v.answer_reserve_tokens)||(v.answer_reserve_tokens>maxTokens||(v.budget_mode==="auto"&&v.answer_reserve_tokens===maxTokens)))
+    !["auto","explicit","native_ceiling"].includes(v.budget_mode)||(v.budget_mode==="auto"&&model!=="mimo9b")||(v.budget_mode==="native_ceiling"&&(model!=="dasd4b"||v.purpose!=="advisory"||v.answer_reserve_tokens!==768||maxTokens<=768))||!positive(v.answer_reserve_tokens)||(v.answer_reserve_tokens>maxTokens||(v.budget_mode==="auto"&&v.answer_reserve_tokens===maxTokens)))
     fail("AI_CORE_INFERENCE_SUPPORT_REQUEST_INVALID");
   return v;
 }
 function validateSupportReceipt(v){
   if(!object(v)||v.schema!==SCHEMA||!isPersonalModel(v.gate_model)||v.model!==PERSONAL_MODEL_IDS[v.gate_model]||!purpose(v.purpose)||
-    !["auto","explicit"].includes(v.budget_mode)||(v.budget_mode==="auto"&&v.gate_model!=="mimo9b")||
+    !["auto","explicit","native_ceiling"].includes(v.budget_mode)||(v.budget_mode==="auto"&&v.gate_model!=="mimo9b")||(v.budget_mode==="native_ceiling"&&(v.gate_model!=="dasd4b"||v.purpose!=="advisory"||v.answer_reserve_tokens!==768||v.requested_answer_reserve_tokens!==768||v.reasoning_budget_tokens!==v.effective_max_tokens-768||v.reasoning_budget_tokens<=0||v.profile_id!=="personal/dasd4b/official-native-request/v1"||v.thinking_requested!==true||v.difficulty_tier!==null))||
     !nonnegative(v.input_tokens)||!positive(v.context_tokens)||!positive(v.requested_max_tokens)||v.effective_max_tokens!==v.requested_max_tokens||
     v.input_tokens+v.effective_max_tokens+32>v.context_tokens||!positive(v.requested_answer_reserve_tokens)||!positive(v.answer_reserve_tokens)||v.answer_reserve_tokens<v.requested_answer_reserve_tokens||v.answer_reserve_tokens>v.effective_max_tokens||
     !(v.reasoning_budget_tokens===null||nonnegative(v.reasoning_budget_tokens))||
@@ -50,6 +50,7 @@ function validateSupportReceipt(v){
   const rules={temperature:[0,2],top_p:[0,1],min_p:[0,1],top_k:[0,2147483647,true],seed:[-1,4294967295,true],presence_penalty:[-2,2],frequency_penalty:[-2,2],repeat_penalty:[0,10]};
   if(!object(v.sampling_requested)||Object.keys(v.sampling_requested).sort().join(",")!==Object.keys(rules).sort().join(","))return null;
   const sampling={};for(const [k,[lo,hi,integer]] of Object.entries(rules)){const n=v.sampling_requested[k];if(n!==null&&(typeof n!=="number"||!Number.isFinite(n)||n<lo||n>hi||integer&&!Number.isSafeInteger(n)||(k==="repeat_penalty"&&n===0)))return null;sampling[k]=n;}
+  if(v.budget_mode==="native_ceiling"&&(sampling.temperature!==1||sampling.top_p!==1))return null;
   if(v.margin_tokens!==undefined&&(!nonnegative(v.margin_tokens)||v.margin_tokens!==32||v.full_request_fits!==true||v.input_reduction_required_tokens!==0))return null;
   if(v.analysis_status!==undefined){
     if(v.semantic_verified!==false)return null;
@@ -87,6 +88,7 @@ function readSupportReceipt(response,model,body,localBudget){
   if(!receipt||receipt.gate_model!==model||receipt.model!==body.model||receipt.purpose!==req.purpose||receipt.budget_mode!==req.budget_mode||
     receipt.requested_max_tokens!==body.max_tokens||receipt.requested_answer_reserve_tokens!==req.answer_reserve_tokens||receipt.answer_reserve_tokens<req.answer_reserve_tokens||
     (req.budget_mode==="explicit"&&(receipt.answer_reserve_tokens!==req.answer_reserve_tokens||receipt.reasoning_budget_tokens!==(body.reasoning_budget_tokens??body.thinking_budget_tokens??null)))||
+    (req.budget_mode==="native_ceiling"&&(Object.hasOwn(body,"reasoning_budget_tokens")||Object.hasOwn(body,"thinking_budget_tokens")))||
     receipt.cache_prompt_requested!==(body.cache_prompt??(req.budget_mode==="auto"?true:null))||!settingsBind(receipt,body,req)||!localBudget||localBudget.context_tokens!==receipt.context_tokens||localBudget.effective_max_tokens!==receipt.effective_max_tokens)fail("AI_CORE_INFERENCE_SUPPORT_RECEIPT_INVALID");
   return receipt;
 }

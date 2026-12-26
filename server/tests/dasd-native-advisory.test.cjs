@@ -158,3 +158,29 @@ test("actual DASD native HTTP preserves candidate content but cannot rehabilitat
  assert.equal(result.telemetry.dasd_native_advisory.thinking_tokens,null);assert.equal(result.telemetry.dasd_native_advisory.provider_claimed_applied,null);assert.equal(result.telemetry.dasd_native_advisory.application_status,"UNCONFIRMED");
  assert.deepEqual(dispatch,[{kind:"MODEL_REQUEST"},{kind:"MODEL_USAGE",total_tokens:null}]);
 });
+
+test("actual Core native ceiling opt-in delegates DASD allocation and old owner remains explicit",{skip:process.env.DASD_CEILING_FIXTURE!=="1"},async()=>{
+ const origin=process.env.DASD_CORE_GATE_URL,calls=[],events=[];
+ const fetchImpl=(url,o)=>{const {dispatcher,...req}=o;if(o.method==="POST")calls.push({body:JSON.parse(o.body),header:o.headers["X-AI-Core-Answer-Reserve-Tokens"]});return fetch(origin+new URL(url).pathname,req);};
+ const before=setup(fetchImpl,{coreInferenceSupport:{dasd4b:{answer_reserve_tokens:768}}}),after=setup(fetchImpl,{coreInferenceSupport:{dasd4b:{answer_reserve_tokens:768,native_ceiling:true}}});
+ assert.notEqual(before.local_role_route_binding,after.local_role_route_binding);
+ const inherited=Object.assign(Object.create({native_ceiling:true}),{answer_reserve_tokens:768});
+ assert.equal(setup(fetchImpl,{coreInferenceSupport:{dasd4b:inherited}}).local_role_route_binding,before.local_role_route_binding);
+ for(const invalid of [{mimo9b:{answer_reserve_tokens:256,native_ceiling:true}},{dasd4b:{answer_reserve_tokens:768,native_ceiling:false}},{dasd4b:{answer_reserve_tokens:256,native_ceiling:true}}])
+   assert.throws(()=>setup(fetchImpl,{coreInferenceSupport:invalid}),{code:"AI_CORE_INFERENCE_SUPPORT_CONFIG_INVALID"});
+ const old=await before.callCommandModel("dasd4b",{...opts(),dispatchBudget:e=>events.push(e)});
+ const result=await after.callCommandModel("dasd4b",{...opts(),dispatchBudget:e=>events.push(e)});
+ assert.equal(calls.length,2);
+ assert.equal(calls[0].body.reasoning_budget_tokens,3328);assert.equal(calls[0].header,"768");assert.equal(calls[0].body.ai_core_inference.budget_mode,"explicit");
+ assert.equal(calls[1].body.reasoning_budget_tokens,undefined);assert.equal(calls[1].header,undefined);assert.equal(calls[1].body.ai_core_inference.budget_mode,"native_ceiling");
+ assert.equal(result.content,old.content);assert.equal(result.content,JSON.stringify(answer));
+ assert.deepEqual(result.telemetry.dasd_native_advisory,old.telemetry.dasd_native_advisory);
+ const receipt=result.telemetry.ai_core_inference_support;assert.equal(receipt.reasoning_budget_tokens,3328);assert.equal(receipt.answer_reserve_tokens,768);assert.equal(receipt.settings_application_status,"UNCONFIRMED");assert.equal(receipt.input_tokens,2000);assert.equal(receipt.weight_identity_status,"NOT_VERIFIED");
+ assert.deepEqual(events.map(e=>e.kind),["MODEL_REQUEST","MODEL_USAGE","MODEL_REQUEST","MODEL_USAGE"]);
+ const {readSupportReceipt}=require("../adapters/core-inference-support.js");
+ for(const bad of [{...receipt,reasoning_budget_tokens:3000},{...receipt,answer_reserve_tokens:700},{...receipt,budget_mode:"explicit"},{...receipt,settings_application_status:"CONFIRMED"}]){
+   assert.throws(()=>readSupportReceipt(new Response("",{headers:{"X-AI-Core-Inference-Support":JSON.stringify(bad)}}),"dasd4b",calls[1].body,{context_tokens:receipt.context_tokens,effective_max_tokens:receipt.effective_max_tokens}),{code:"AI_CORE_INFERENCE_SUPPORT_RECEIPT_INVALID"});
+ }
+ await assert.rejects(after.callCommandModel("dasd4b",{...opts(),reasoningBudgetTokens:100,thinkingOverride:true}),{code:"COMMAND_DASD_NATIVE_ADVISORY_INVALID"});assert.equal(calls.length,2);
+ console.log("DASD_CORE_NATIVE_CEILING",JSON.stringify({old_route_explicit:true,new_route_native_ceiling:true,native_request_budget:receipt.reasoning_budget_tokens,answer_reserve:receipt.answer_reserve_tokens,input:receipt.input_tokens,application_status:receipt.settings_application_status,legacy_same_body:true,dispatches:calls.length}));
+});
