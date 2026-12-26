@@ -25,6 +25,18 @@ function isPublicTelemetryMetric(record, key, value) {
   return TELEMETRY_COMPLETE_FIELDS.has(key) && typeof value === "boolean";
 }
 
+// The fixed migration smoke receipt contains a public aggregate constraint
+// count, not a credential. This is only a redaction exception; the original
+// owner validates receipt, staged source binding, and completion separately.
+function isPublicSQLiteViolationCount(record,key,value){
+  if(key!=="foreign_key_violations"||!(value===null||Number.isSafeInteger(value)&&value>=0)||record.authority!=="IN_MEMORY_MIGRATION_SMOKE_ONLY")return false;
+  const sqlite=require("../orchestrator/sqlite-migration-smoke.js");
+  return record.command===sqlite.SMOKE_COMMAND&&record.script_sha256===sqlite.SMOKE_SCRIPT_SHA256&&
+    ["COMPLETED","FAIL","NOT_CONFIGURED","NOT_VERIFIED"].includes(record.status)&&Array.isArray(record.files)&&record.files.length>0&&record.files.length<=32&&
+    Number.isSafeInteger(record.executed_paths)&&record.executed_paths>=0&&record.executed_paths<=record.files.length&&
+    record.files.every(f=>f&&typeof f.path==="string"&&/^migrations\/sqlite\/\d{3}_[A-Za-z0-9][A-Za-z0-9_.-]{0,80}\.sql$/.test(f.path)&&typeof f.sha256==="string"&&/^[a-f0-9]{64}$/.test(f.sha256)&&Number.isSafeInteger(f.bytes)&&f.bytes>=1&&f.bytes<=65536&&Number.isInteger(f.executable_mode)&&f.executable_mode>=0&&!(f.executable_mode&~0o111));
+}
+
 function scrub(value) {
   const ancestors = new Set();
   function visit(current) {
@@ -43,7 +55,7 @@ function scrub(value) {
         // known candidate-verification shape; all other secret fields keep
         // the normal redaction policy.
         const sandboxAbsence=key==="secret_mounts"&&item==="ABSENT"&&current.backend==="sidecar+landlock+seccomp"&&current.workspace_mount==="ABSENT"&&current.docker_socket==="ABSENT";
-        const sensitive = (SECRET_FIELD.test(key) && !isPublicTelemetryMetric(current, key, item) && !reasoningBudget) || PRIVATE_REASONING_FIELD.test(key);
+        const sensitive = (SECRET_FIELD.test(key) && !isPublicTelemetryMetric(current, key, item) && !isPublicSQLiteViolationCount(current,key,item) && !reasoningBudget) || PRIVATE_REASONING_FIELD.test(key);
         // Only a schema-bound, validated numeric local capacity envelope is
         // public telemetry. Keep arbitrary token-named values redacted.
         const budget = key === "upstream_token_budget" &&

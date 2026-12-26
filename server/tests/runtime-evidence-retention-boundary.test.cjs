@@ -157,3 +157,13 @@ test("fixed sandbox absence enum retains exact receipt without exposing secret-l
  assert.equal(scrub({...shape,secret:"fixture-not-real",api_key:"fixture-not-real",password:"ABSENT",token:"ABSENT"}).token,"[REDACTED]");
  assert.equal(scrub(shape).secret_mounts,"ABSENT");assert.equal(scrub(scrub(shape)).secret_mounts,"ABSENT");
 });
+
+test("exact public SQLite migration count survives durable scrub; credential-like or unrelated key fields do not",()=>{
+ const {scrub}=require("../runtime-evidence.js"),sqlite=require("../../orchestrator/sqlite-migration-smoke.js");
+ const receipt={authority:"IN_MEMORY_MIGRATION_SMOKE_ONLY",command:sqlite.SMOKE_COMMAND,script_sha256:sqlite.SMOKE_SCRIPT_SHA256,status:"COMPLETED",reason:null,engine:"3.53.4",executed_paths:1,files:[{path:"migrations/sqlite/001_init.sql",bytes:43,sha256:"a".repeat(64),executable_mode:0}],integrity_check:"OK",foreign_key_violations:0,process_exit_code:0};
+ assert.deepEqual(scrub(receipt),receipt);assert.deepEqual(scrub(scrub(receipt)),receipt);
+ const failure={...receipt,status:"FAIL",reason:"SQLITE_MIGRATION_EXECUTION_FAILED",executed_paths:0,integrity_check:null,foreign_key_violations:null,process_exit_code:1};assert.deepEqual(scrub(failure),failure);
+ const violations={...receipt,status:"FAIL",reason:"SQLITE_MIGRATION_INTEGRITY_FAILED",foreign_key_violations:3,process_exit_code:1};assert.deepEqual(scrub(violations),violations);
+ for(const bad of [{...receipt,foreign_key_violations:"secret-token-value"},{...receipt,foreign_key_violations:{key:"private"}},{...receipt,foreign_key_violations:-1},{...receipt,foreign_key_violations:1.5},{...receipt,foreign_key_violations:true},{...receipt,authority:"other"},{...receipt,command:"other"},{...receipt,script_sha256:"b".repeat(64)},{...receipt,files:[]},{...receipt,executed_paths:2},{...receipt,status:"other"},{foreign_key_violations:0}])assert.equal(scrub(bad).foreign_key_violations,"[REDACTED]");
+ assert.equal(scrub({...receipt,api_key:"private-value"}).api_key,"[REDACTED]");
+});

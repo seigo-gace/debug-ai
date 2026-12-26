@@ -23,9 +23,9 @@ function discoverSQLiteMigrations(repo){
 const SCRIPT=`(()=>{"use strict";
 const fs=require("node:fs"),crypto=require("node:crypto");
 const files=JSON.parse(process.argv[1]);let executed=0,db=null,denied=false,engine=null;
-function done(status,reason,code,integrity_check=null,foreign_key_violations=null){
- if(db){try{db.close();}catch{status="NOT_CONFIGURED";reason="SQLITE_CLOSE_NOT_QUALIFIED";code=78;}}
- console.log("DEBUGAI_SQLITE_SMOKE="+JSON.stringify({status,reason,files,executed_paths:executed,engine,integrity_check,foreign_key_violations,authority:"IN_MEMORY_MIGRATION_SMOKE_ONLY"}));process.exitCode=code;
+function done(status,reason,code,integrity_check=null,foreign_key_violations=null,failure=null){
+ if(db){try{db.close();}catch{status="NOT_CONFIGURED";reason="SQLITE_CLOSE_NOT_QUALIFIED";code=78;failure=null;}}
+ console.log("DEBUGAI_SQLITE_SMOKE="+JSON.stringify({status,reason,files,executed_paths:executed,engine,integrity_check,foreign_key_violations,authority:"IN_MEMORY_MIGRATION_SMOKE_ONLY",...(failure?{failure}:{})}));process.exitCode=code;
 }
 try{
  const {DatabaseSync,constants:c}=require("node:sqlite");
@@ -45,7 +45,18 @@ try{
   trusted=true;const integrity=db.prepare("PRAGMA integrity_check").all(),fk=db.prepare("PRAGMA foreign_key_check").all();trusted=false;
   const ok=integrity.length===1&&integrity[0].integrity_check==="ok"&&fk.length===0;
   return done(ok?"COMPLETED":"FAIL",ok?null:"SQLITE_MIGRATION_INTEGRITY_FAILED",ok?0:1,integrity.length===1&&integrity[0].integrity_check==="ok"?"OK":"FAIL",fk.length);
- }catch{return done(denied?"NOT_CONFIGURED":"FAIL",denied?"SQLITE_MIGRATION_OPERATION_NOT_QUALIFIED":"SQLITE_MIGRATION_EXECUTION_FAILED",denied?78:1);}
+ }catch(error){
+  // Only known SQLite syntax/schema error classes at a specifically failed
+  // input file; no denied authorization, unknown functions, open transaction,
+  // engine/resource error or whole-chain integrity failure grants refix.
+  let failure=null;
+  if(!denied&&executed<files.length&&error?.code==="ERR_SQLITE_ERROR"&&error.errcode===1&&error.errstr==="SQL logic error"){
+   const message=String(error.message||"");
+   const kind=/^no such table: [^\\r\\n]{1,128}$/.test(message)?"SQLITE_MISSING_TABLE":/^no such column: [^\\r\\n]{1,128}$/.test(message)?"SQLITE_MISSING_COLUMN":message==="incomplete input"||/^near "[^\\r\\n]{1,128}": syntax error$/.test(message)?"SQLITE_SYNTAX_ERROR":/^duplicate column name: [^\\r\\n]{1,128}$/.test(message)||/^table [^\\r\\n]{1,128} already exists$/.test(message)?"SQLITE_DUPLICATE_SCHEMA":null;
+   if(kind)failure={path:files[executed].path,kind,sqlite_error_code:1};
+  }
+  return done(denied?"NOT_CONFIGURED":"FAIL",denied?"SQLITE_MIGRATION_OPERATION_NOT_QUALIFIED":"SQLITE_MIGRATION_EXECUTION_FAILED",denied?78:1,null,null,failure);
+ }
 }catch{return done("NOT_CONFIGURED","SQLITE_ENGINE_OR_SOURCE_NOT_QUALIFIED",78);}
 })();`;
 const SMOKE_COMMAND="node24.sqlite.in-memory-smoke/v1",SMOKE_SCRIPT_SHA256=crypto.createHash("sha256").update(SCRIPT).digest("hex");
@@ -59,6 +70,14 @@ function runSQLiteSmoke(scope,manifest,run,budgetMs=TIMEOUT_MS){
  let receipt;try{const rows=String(r?.stdout??"").trim().split(/\r?\n/);if(rows.length!==1||!rows[0].startsWith("DEBUGAI_SQLITE_SMOKE="))return unknown("SQLITE_MIGRATION_RECEIPT_MISSING",r);receipt=JSON.parse(rows[0].slice("DEBUGAI_SQLITE_SMOKE=".length));}catch{return unknown("SQLITE_MIGRATION_RECEIPT_INVALID",r);}
  const expectedCode={COMPLETED:0,FAIL:1,NOT_CONFIGURED:78}[receipt?.status];
  if(expectedCode===undefined||r.status!==expectedCode||JSON.stringify(receipt.files)!==JSON.stringify(files)||receipt.authority!=="IN_MEMORY_MIGRATION_SMOKE_ONLY"||!Number.isSafeInteger(receipt.executed_paths)||receipt.executed_paths<0||receipt.executed_paths>files.length||receipt.status==="COMPLETED"&&(receipt.executed_paths!==files.length||receipt.integrity_check!=="OK"||receipt.foreign_key_violations!==0||receipt.reason!==null||typeof receipt.engine!=="string"||!/^\d+\.\d+\.\d+$/.test(receipt.engine)))return unknown("SQLITE_MIGRATION_RECEIPT_INVALID",r);
- return {...receipt,process_exit_code:r.status,command:SMOKE_COMMAND,script_sha256:SMOKE_SCRIPT_SHA256};
+ const actual={...receipt,process_exit_code:r.status,command:SMOKE_COMMAND,script_sha256:SMOKE_SCRIPT_SHA256};
+ if(receipt.failure){const raw=String(r.stdout).trim();actual.failure_report=raw;actual.failure_report_sha256=crypto.createHash("sha256").update(raw).digest("hex");if(!validateSQLiteFailure(actual))return unknown("SQLITE_MIGRATION_RECEIPT_INVALID",r);}
+ return actual;
 }
-module.exports={ROOT,FILE,TIMEOUT_MS,SMOKE_COMMAND,SMOKE_SCRIPT_SHA256,discoverSQLiteMigrations,runSQLiteSmoke};
+function validateSQLiteFailure(receipt){
+ if(!receipt||receipt.status!=="FAIL"||receipt.reason!=="SQLITE_MIGRATION_EXECUTION_FAILED"||receipt.process_exit_code!==1||receipt.command!==SMOKE_COMMAND||receipt.script_sha256!==SMOKE_SCRIPT_SHA256||receipt.authority!=="IN_MEMORY_MIGRATION_SMOKE_ONLY"||!Array.isArray(receipt.files)||!Number.isSafeInteger(receipt.executed_paths)||receipt.executed_paths<0||receipt.executed_paths>=receipt.files.length||receipt.integrity_check!==null||receipt.foreign_key_violations!==null||!/^\d+\.\d+\.\d+$/.test(receipt.engine||"")||receipt.failure?.path!==receipt.files[receipt.executed_paths]?.path||receipt.failure?.sqlite_error_code!==1||!["SQLITE_MISSING_TABLE","SQLITE_MISSING_COLUMN","SQLITE_SYNTAX_ERROR","SQLITE_DUPLICATE_SCHEMA"].includes(receipt.failure?.kind))return false;
+ const {failure_report:raw,failure_report_sha256:digest,process_exit_code,command,script_sha256,...observed}=receipt;
+ if(typeof raw!=="string"||raw.length>12000||!raw.startsWith("DEBUGAI_SQLITE_SMOKE=")||crypto.createHash("sha256").update(raw).digest("hex")!==digest)return false;
+ try{return require("./durable-contracts.js").contentHash(JSON.parse(raw.slice("DEBUGAI_SQLITE_SMOKE=".length)))===require("./durable-contracts.js").contentHash(observed);}catch{return false;}
+}
+module.exports={ROOT,FILE,TIMEOUT_MS,SMOKE_COMMAND,SMOKE_SCRIPT_SHA256,discoverSQLiteMigrations,runSQLiteSmoke,validateSQLiteFailure};

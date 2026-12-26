@@ -2,7 +2,7 @@
 const crypto=require("node:crypto");
 const path=require("node:path");
 const {assertAbsentPatchPath,assertCandidateIntegrity}=require("../orchestrator/patch-core.js");
-const {isolatedOperations,sameIsolatedChange,qualifiedCandidateFailures,parseDirectReviewRequest}=require("./control/sandbox-patch-candidate.js");
+const {isolatedOperations,sameIsolatedChange,qualifiedCandidateFailures,sqliteRefixScopeAllowed,parseDirectReviewRequest}=require("./control/sandbox-patch-candidate.js");
 const {PYDANTIC_ASSET,makeNativeMiMoCandidateBinding,prepareNativeMiMoCandidate}=require("./control/native-mimo-candidate.js");
 const {contentHash,stableStringify,WorkflowStepId,StepPhase}=require("../orchestrator/durable-contracts.js");
 const {buildDownstreamInputBundle}=require("../orchestrator/role-result.js");
@@ -3679,6 +3679,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     const reviewOnly=graphRepair&&requireDiagnosis&&reviewRejections.length>0&&candidateVerification.status==="FINAL_VALID"&&candidateVerification.patch_candidate_id===candidate.id&&candidateVerification.patch_candidate_hash===candidate.candidate_hash&&candidateVerification.checks?.length>0&&candidateVerification.checks.every(c=>c.status==="PASS"&&c.executed===true&&c.timed_out===false&&c.patch_candidate_id===candidate.id&&c.patch_candidate_hash===candidate.candidate_hash)&&reviewRejections.every(r=>r.candidate_id===candidate.id&&r.candidate_hash===candidate.candidate_hash&&r.review?.verdict==="FAIL"&&r.coverage?.complete===true&&r.coverage.negative_basis_consistency===true&&r.coverage.negative_basis_required===true);
     if((!reviewOnly&&candidateVerification.status!=="FINAL_INVALID")||!runtimeEvidence?.list||!runtimeEvidence?.write||!patchService?.create)return generated;
     const failures=graphRepair?qualifiedCandidateFailures(candidate,candidateVerification):(candidateVerification.checks||[]).filter(c=>c.status==="FAIL");
+    if(!sqliteRefixScopeAllowed(failures,selectedPaths,patchPacket)||failures.some(c=>c.sqlite_migration_refix)&&candidate.requirement_binding?.packet_digest!==patchPacket?.packet_digest)return generated;
     if(!reviewOnly&&(!failures.length||!graphRepair&&failures.some(c=>c.check_type!=="SYNTAX"||c.executed!==true||c.timed_out||c.sandbox?.backend!=="sidecar+landlock+seccomp"||c.patch_candidate_id!==candidate.id||c.patch_candidate_hash!==candidate.candidate_hash)))return generated;
     const prefix=graphRepair?"graph_candidate_refix":"syntax_refix";
     const prior=runtimeEvidence.list(runId,{types:[prefix+"_attempt"],limit:128});
@@ -3739,6 +3740,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     }
     const repairSystem=graphRepair?(reviewOnly?"CANDIDATE_PHASE=ISOLATED_REVIEW_REFIX\n":"CANDIDATE_PHASE=ISOLATED_REFIX\n")+(reviewOnly?"The actual tests passed; an independent reviewer identified a concrete source/requirement mismatch. Use the reviewed diagnosis and original candidate source to repair that defect. Do not invent a failed test. ":"Debug the actual failed isolated candidate using its executed failing checks and exact prior change. ")+" A patch_packet prompt_projection only aliases repeated identical text; resolve it using verbatim_task. Identify the concrete implementation defect by comparing the caller_evidence exact source and failed_checks with previous_candidate operations. A caller invoking an imported value directly requires a callable export, not merely a named function inside an object; distinguish direct calls, property calls and destructuring from actual source. Do not copy the prior rejected code from the original request or the candidate. The original requirement stays unchanged; the rejected candidate is evidence of failure, not the target output. For a newly created file, create the corrected complete file against the original absent source; do not require that the rejected candidate has been applied. Generate a different complete candidate against the original pinned source. Preserve every original requirement and selected path. Do not weaken or change the test oracle. Never claim a test has executed unless supplied as evidence. JSON only, never apply.":"Repair the concrete syntax defect in the prior isolated candidate only. Preserve the original causal hypothesis, source scope, and requirement contract; do not weaken any test. Produce a complete replacement candidate against the original source. JSON only, never apply.";
     const repairInput=graphRepair?{
+      ...(failures.some(c=>c.sqlite_migration_refix)?{sqlite_migration_refix:failures.find(c=>c.sqlite_migration_refix).sqlite_migration_refix}:{}),
       // Exact failing caller first, candidate and check records once each.
       // Original requirements remain immutable in the patch packet.
       caller_evidence:evidencePromptView(records.filter(r=>r.payload?.kind==="initial_source"||r.payload?.kind==="initial_stack_location"||r.payload?.kind==="initial_test_inventory"||r.payload?.kind==="initial_candidate_caller_coverage")),
@@ -3750,6 +3752,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     try{
       const prepared=nativeRepair?await nativeRepair({candidate,candidateVerification,repairSystem,repairInput,patchPacket,attempt,stage,persist}):await prepareReadOnlyPatchCandidate({runId,system:repairSystem,input:repairInput,toolRuntime:syntaxToolRuntime,baseEvidenceIds:admitted,registeredEvidence:[...new Map([...evidenceRecords,...canonicalToolEvidence(diagnosisTools)].map(r=>[r.evidence_id,r])).values()],targetRepo,selectedPaths,task,patchPacket,stage,persist,previousCandidate:candidate,graphRepair});
       next=prepared.candidate;repairToolEvidence=prepared.receipt?[]:toolEvidenceRecords(prepared.output);
+      if(failures.some(c=>c.sqlite_migration_refix)&&(!sqliteRefixScopeAllowed(failures,next.files,next.requirement_binding)||next.operations.some(op=>op.type!=="replace"||op.path!==selectedPaths[0])||next.requirement_binding?.packet_digest!==patchPacket?.packet_digest))throw Error("SQLITE_MIGRATION_REFIX_SCOPE_INVALID");
       if(prepared.receipt){nativeRepairReceipt=prepared.receipt;runtimeEvidence.write(runId,"native_repair_candidate_receipt",nativeRepairReceipt);}
     }catch(error){
       if(error?.outcome_unknown===true||error?.message!=="PATCH_CANDIDATE_NO_DELTA")throw error;

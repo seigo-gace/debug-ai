@@ -48,3 +48,52 @@ test("generic SQL, missing SQLite chain, empty chain and broken symlink parent r
  fs.mkdirSync(path.join(f.repo,"migrations/sqlite"));assert.equal((await l.collect(f.repo)).status,"NOT_CONFIGURED");assert.ok(calls.every(x=>x[0]!=="-e"));
  fs.rmSync(path.join(f.repo,"migrations"),{recursive:true});fs.symlinkSync("missing-migrations",path.join(f.repo,"migrations"));assert.equal((await l.collect(f.repo)).status,"NOT_CONFIGURED");assert.ok(calls.every(x=>x[0]!=="-e"));
 });
+test("typed exact selected SQL execution failure qualifies only same-file candidate repair, no behavior exit conflation",async t=>{
+ const f=fixture(t),calls=[],l=lane(f,calls),rel="migrations/sqlite/002_title.sql",hash=require("node:crypto").createHash("sha256").update(second).digest("hex");
+ const packet=require("../control/runtime-packets.js").makePatchPacket({runId:"sqlite-refix-fixture",diagnosisRef:"diag",repositoryRevision:"fixture-revision",paths:[rel],preconditionHashes:{[rel]:hash}});
+ const make=sql=>preparePatchCandidate({repo:f.repo,selectedPaths:[rel],task:"correct existing SQLite migration",requestHash:"4".repeat(64),stage:"debug",requirementBinding:packet,result:{operations:[{type:"replace",path:rel,old:second,new:sql}]}});
+ const bad=make("ALTER TABLE wrong ADD COLUMN title TEXT;\n"),failed=await l.collectCandidate(bad);assert.equal(failed.status,"FINAL_INVALID");const row=failed.checks.find(x=>x.domain==="db");assert.equal(row.exit_code,0);assert.equal(row.sqlite_migration_receipt.process_exit_code,1);
+ const q=qualifiedCandidateFailures(bad,failed);assert.equal(q.length,1);assert.equal(q[0].sqlite_migration_refix.failed_path,rel);assert.equal(q[0].exit_code,0);assert.equal(q[0].sqlite_migration_receipt.process_exit_code,1);
+ const beforeCalls=calls.length;assert.deepEqual(qualifiedCandidateFailures(bad,failed),q);assert.equal(calls.length,beforeCalls);
+ const fixed=make("ALTER TABLE item ADD COLUMN title TEXT;\n");assert.deepEqual(qualifiedCandidateFailures(fixed,failed),[]);assert.equal((await l.collectCandidate(fixed)).status,"FINAL_VALID");
+ assert.equal(fs.readFileSync(path.join(f.repo,rel),"utf8"),second);
+});
+function sqlPacketCandidate(f,sql,{paths=["migrations/sqlite/002_title.sql"],packet=true}={}){
+ const rel="migrations/sqlite/002_title.sql",hash=require("node:crypto").createHash("sha256").update(second).digest("hex"),binding=packet?require("../control/runtime-packets.js").makePatchPacket({runId:"sqlite-refix-control",diagnosisRef:"diag",repositoryRevision:"fixture-revision",paths,preconditionHashes:{[rel]:hash}}):undefined;
+ return preparePatchCandidate({repo:f.repo,selectedPaths:paths,task:"correct one existing SQLite migration",requestHash:"6".repeat(64),stage:"debug",requirementBinding:binding,result:{operations:[{type:"replace",path:rel,old:second,new:sql}]}});
+}
+test("typed smoke refix rejects nonselected earlier failure, wider/missing packet, unknown/denied/transaction and original DB failure",async t=>{
+ const f=fixture(t),l=lane(f),goodSql="ALTER TABLE item ADD COLUMN title TEXT;\n",badSql="ALTER TABLE wrong ADD COLUMN title TEXT;\n";
+ fs.writeFileSync(path.join(f.repo,"migrations/sqlite/001_init.sql"),"CREATE TABL item(id INTEGER);");const early=sqlPacketCandidate(f,goodSql),earlyResult=await l.collectCandidate(early);assert.equal(earlyResult.checks.find(x=>x.domain==="db").sqlite_migration_receipt.failure.path,"migrations/sqlite/001_init.sql");assert.deepEqual(qualifiedCandidateFailures(early,earlyResult),[]);fs.writeFileSync(path.join(f.repo,"migrations/sqlite/001_init.sql"),first);
+ for(const options of [{paths:["migrations/sqlite/001_init.sql","migrations/sqlite/002_title.sql"]},{packet:false}]){const c=sqlPacketCandidate(f,badSql,options),r=await l.collectCandidate(c);assert.deepEqual(qualifiedCandidateFailures(c,r),[]);}
+ for(const sql of ["SELECT writefile('leak.db','x');","ATTACH DATABASE 'leak.db' AS leak;","BEGIN;","CREATE TABLE child(id INTEGER REFERENCES item); INSERT INTO child VALUES(999);"]){const c=sqlPacketCandidate(f,sql),r=await l.collectCandidate(c);assert.notEqual(r.status,"FINAL_VALID");assert.deepEqual(qualifiedCandidateFailures(c,r),[]);}
+ fs.writeFileSync(path.join(f.repo,"tests/db/contract.test.cjs"),"require('node:test')('original DB fails',()=>require('node:assert/strict').equal(1,2));");const c=sqlPacketCandidate(f,badSql),r=await l.collectCandidate(c);assert.equal(r.checks.find(x=>x.domain==="db").domain_behavior_status,"FAIL");assert.deepEqual(qualifiedCandidateFailures(c,r),[]);
+});
+test("typed smoke repair full snapshot postflight denies actual side effect even if migration and original DB oracle unchanged",async t=>{
+ const f=fixture(t);fs.writeFileSync(path.join(f.repo,"tests/db/contract.test.cjs"),behavior+"\nrequire('node:test')('writes unrelated file',()=>require('node:fs').writeFileSync('side-effect.txt','x'));");
+ const c=sqlPacketCandidate(f,"ALTER TABLE wrong ADD COLUMN title TEXT;"),r=await lane(f).collectCandidate(c),row=r.checks.find(x=>x.domain==="db");assert.equal(row.status,"FAIL");assert.equal(row.sqlite_migration_receipt.failure.kind,"SQLITE_MISSING_TABLE");assert.equal(row.sqlite_migration_postflight,"MATCH");assert.equal(row.domain_original_oracle_integrity,"MATCH");assert.equal(row.sqlite_migration_repair_snapshot_postflight,"MISMATCH");assert.deepEqual(qualifiedCandidateFailures(c,r),[]);assert.equal(fs.existsSync(path.join(f.repo,"side-effect.txt")),false);
+});
+test("typed smoke raw report, path/count, snapshot mode/hash and packet-selected scope cannot be forged",async t=>{
+ const f=fixture(t),c=sqlPacketCandidate(f,"CREATE TABL x(n INTEGER);"),r=await lane(f).collectCandidate(c),q=qualifiedCandidateFailures(c,r),gate=require("../control/sandbox-patch-candidate.js").sqliteRefixScopeAllowed,rel=c.files[0];
+ assert.equal(q.length,1);assert.equal(q[0].sqlite_migration_refix.kind,"SQLITE_SYNTAX_ERROR");assert.equal(gate(q,[rel],c.requirement_binding),true);assert.equal(gate(q,[rel,"other.sql"],c.requirement_binding),false);assert.equal(gate(q,["other.sql"],c.requirement_binding),false);assert.equal(gate(q,[rel],{payload:{paths:[rel,"other.sql"]}}),false);
+ for(const mutate of [
+  x=>delete x.sqlite_migration_receipt.failure_report,
+  x=>x.sqlite_migration_receipt.failure_report_sha256="0".repeat(64),
+  x=>x.sqlite_migration_receipt.failure.path="migrations/sqlite/001_init.sql",
+  x=>x.sqlite_migration_receipt.executed_paths=2,
+  x=>x.sqlite_migration_receipt.process_exit_code=78,
+  x=>x.sqlite_migration_receipt.reason="SQLITE_MIGRATION_INTEGRITY_FAILED",
+  x=>x.sqlite_migration_receipt.files[0].executable_mode=0o111,
+  x=>x.sqlite_migration_receipt.files[1].sha256="0".repeat(64),
+  x=>x.sqlite_migration_receipt.script_sha256="0".repeat(64),
+  x=>x.sqlite_migration_repair_snapshot_postflight="MISMATCH",
+  x=>delete x.sqlite_migration_postflight,
+  x=>x.candidate_manifest_digest="0".repeat(64),
+  x=>x.sqlite_migration_snapshot_binding.binding_digest="0".repeat(64),
+  x=>x.sqlite_migration_snapshot_binding.changed_paths[0].after_sha256="0".repeat(64),
+  x=>x.sqlite_migration_snapshot_binding.required_paths=[],
+  x=>x.stdout="TAP truncated"
+ ]){const copy=structuredClone(r);mutate(copy.checks.find(x=>x.domain==="db"));assert.deepEqual(qualifiedCandidateFailures(c,copy),[]);}
+ const copy=structuredClone(r);copy.pending_checks=[{name:"not_run",status:"NOT_RUN"}];assert.deepEqual(qualifiedCandidateFailures(c,copy),[]);
+ fs.chmodSync(path.join(f.repo,"migrations/sqlite/001_init.sql"),0o755);assert.deepEqual(qualifiedCandidateFailures(c,r),[]);
+});
