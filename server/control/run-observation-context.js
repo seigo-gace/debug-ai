@@ -66,14 +66,23 @@ function observeAiCalls({aiCore,runId,runtimeEvidence,onEvent=null,authority=nul
           if(dynamicRoute&&typeof value==="string"&&value.length<=256&&/^[A-Za-z0-9_.:/-]+$/.test(value))observedModel=value;
         }
         const invocationId=`call_${crypto.randomBytes(12).toString("hex")}`,startedAt=Date.now();
-        let last=null,eventSequence=0;
+        let last=null,eventSequence=0,adapterInvocationId=null,adapterInvocationConflict=false;
         function persist(event){
+          // The adapter's progress events bind this single wrapped call.
+          // The wrapper's terminal write has no ID of its own. Missing
+          // observations cannot erase a known binding or rehabilitate a
+          // malformed/conflicting adapter-provided identifier.
+          if(event.invocation_id!==undefined&&event.invocation_id!==null){
+            if(typeof event.invocation_id!=="string"||!/^inv_[a-f0-9]{24}$/.test(event.invocation_id)||
+               (adapterInvocationId!==null&&adapterInvocationId!==event.invocation_id))adapterInvocationConflict=true;
+            else if(!adapterInvocationConflict)adapterInvocationId=event.invocation_id;
+          }
           bindObservedModel(event.model);
           // Reuse the existing telemetry projection; never retain prompts, raw
           // backend errors, hidden reasoning or arbitrary provider metadata.
           const telemetry=event.telemetry?require("./tool-loop.js").summarizeAiTelemetry([event.telemetry]):null;
           const upstreamHttp=event.upstream_http_status,upstreamCode=event.upstream_reported_code,mode=event.dispatch_mode;
-          const payload={schema:"debugai.ai-invocation/v1",event_sequence:++eventSequence,invocation_id:invocationId,adapter_invocation_id:event.invocation_id||null,role,model:observedModel,phase:event.phase,event_kind:event.event_kind||"PROGRESS",dispatch_attempt:event.dispatch_attempt??null,started_at:startedAt,last_progress_at:event.last_progress_at??Date.now(),last_observed_at:Date.now(),elapsed_ms:Date.now()-startedAt,phase_elapsed_ms:event.phase_elapsed_ms??null,queue_wait_ms:event.queue_wait_ms??null,prepare_ms:event.prepare_ms??null,backend_phase:null,backend_progress:"UNKNOWN",continuation_assessment:event.continuation_assessment||null,failure_code:event.failure_code||null,timeout_class:event.timeout_class||null,completion_kind:["OUTPUT_LIMIT","UNEXPECTED_TOOL_CALL","REASONING_ONLY","EMPTY_FINAL","OTHER_FINISH"].includes(event.completion_kind)?event.completion_kind:null,upstream_http_status:Number.isInteger(upstreamHttp)&&upstreamHttp>=400&&upstreamHttp<=599?upstreamHttp:null,upstream_reported_code:typeof upstreamCode==="string"&&/^[A-Z][A-Z0-9_]{1,63}$/.test(upstreamCode)?upstreamCode:null,dispatch_mode:["model_gates","legacy"].includes(mode)?mode:null,upstream_token_budget:mode==="model_gates"?validateReportedTokenBudget(event.upstream_token_budget,upstreamCode):null,telemetry};
+          const payload={schema:"debugai.ai-invocation/v1",event_sequence:++eventSequence,invocation_id:invocationId,adapter_invocation_id:adapterInvocationConflict?null:adapterInvocationId,role,model:observedModel,phase:event.phase,event_kind:event.event_kind||"PROGRESS",dispatch_attempt:event.dispatch_attempt??null,started_at:startedAt,last_progress_at:event.last_progress_at??Date.now(),last_observed_at:Date.now(),elapsed_ms:Date.now()-startedAt,phase_elapsed_ms:event.phase_elapsed_ms??null,queue_wait_ms:event.queue_wait_ms??null,prepare_ms:event.prepare_ms??null,backend_phase:null,backend_progress:"UNKNOWN",continuation_assessment:event.continuation_assessment||null,failure_code:event.failure_code||null,timeout_class:event.timeout_class||null,completion_kind:["OUTPUT_LIMIT","UNEXPECTED_TOOL_CALL","REASONING_ONLY","EMPTY_FINAL","OTHER_FINISH"].includes(event.completion_kind)?event.completion_kind:null,upstream_http_status:Number.isInteger(upstreamHttp)&&upstreamHttp>=400&&upstreamHttp<=599?upstreamHttp:null,upstream_reported_code:typeof upstreamCode==="string"&&/^[A-Z][A-Z0-9_]{1,63}$/.test(upstreamCode)?upstreamCode:null,dispatch_mode:["model_gates","legacy"].includes(mode)?mode:null,upstream_token_budget:mode==="model_gates"?validateReportedTokenBudget(event.upstream_token_budget,upstreamCode):null,telemetry};
           const refusal=mode==="model_gates"&&event.phase==="FAILED"&&event.outcome_unknown!==true?require("../adapters/core-inference-support.js").validateContextRefusal(event.upstream_context_refusal,payload.upstream_token_budget,upstreamCode,upstreamHttp):null;
           if(refusal)payload.upstream_context_refusal=refusal;
           const recovery=mode==="model_gates"&&event.phase==="FAILED"?require("../adapters/chat-model-gate.js").validateReportedGenerationRecovery(event.upstream_generation_recovery,upstreamCode):null;
