@@ -306,6 +306,22 @@ function projectMatchedScoutSourceHistory(entries,support,requests,pressureObser
    return Buffer.byteLength(JSON.stringify(pointer),"utf8")<Buffer.byteLength(JSON.stringify(r),"utf8")?pointer:null;
  });
 }
+// The one existing capacity retry may retain a prior measured-pressure
+// reference view and add only genuinely smaller source-page pointers.
+// Never retract an exact-alias promise that another full copy remains.
+function stricterScoutCapacityProjection(rows,prior,proposed,priorPressureBound=false){
+ if(!Array.isArray(rows)||!Array.isArray(prior)||!Array.isArray(proposed)||rows.length>128||rows.length!==prior.length||rows.length!==proposed.length||prior.at(-1)!==null||proposed.at(-1)!==null)return null;
+ const pointerMatches=(p,row)=>p===null||p&&typeof p==="object"&&!Array.isArray(p)&&p.schema==="debugai.scout-source-history-pointer/v1"&&p.authority==="RETAINED_REFERENCE_NOT_SOURCE_PROOF"&&p.evidence_id===row?.evidence_id&&p.digest===row?.integrity?.result_sha256&&!Object.hasOwn(p,"retained_full_copy_in_request");
+ if(prior.some((p,i)=>!pointerMatches(p,rows[i]))||proposed.some((p,i)=>!pointerMatches(p,rows[i]))||prior.some(Boolean)&&!priorPressureBound)return null;
+ let additional=0;
+ const projection=rows.map((row,i)=>{
+   if(prior[i]!==null)return prior[i];
+   const pointer=proposed[i];
+   if(pointer&&Buffer.byteLength(JSON.stringify(pointer))<Buffer.byteLength(JSON.stringify(row))){additional++;return pointer;}
+   return null;
+ });
+ return additional>0?projection:null;
+}
 function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,python="/opt/lord-pydantic/bin/python",timeoutMs=900000,requestLimit=64,inferenceSupport=null,scoutStreaming=false,workerEnv={}}={}){
  if(!repoPolicy||!runtimeEvidence||typeof apiKey!=="string"||!apiKey||!gate||gate.model_id!==PERSONAL_MODEL_IDS.mimo9b||!Number.isSafeInteger(gate.max_output_tokens)||gate.max_output_tokens<1||!path.isAbsolute(python)||!Number.isSafeInteger(timeoutMs)||timeoutMs<1000||timeoutMs>3600000||!Number.isSafeInteger(requestLimit)||requestLimit<1||requestLimit>128)fail("PYDANTIC_OWNER_CONFIGURATION_INVALID");
  const url=new URL(gate.origin);if(url.protocol!=="http:"||url.hostname!=="127.0.0.1"||url.username||url.password||url.pathname!=="/"||url.search||url.hash||!url.port)fail("PYDANTIC_GATE_ORIGIN_INVALID");
@@ -364,16 +380,17 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
          if(!budget||!refusal)fail("PYDANTIC_SCOUT_CAPACITY_REFUSAL_INVALID");
          const proof={schema:"debugai.native-scout-capacity-refusal/v1",authority:"NEXT_REQUEST_PRE_GENERATION_ONLY",model_request:requests,completed_model_usages:usage,completed_tool_observations:observations.length,stream:msg.stream,wire_sha256:msg.wire_sha256,wire_bytes:msg.wire_bytes,token_budget:budget,context_refusal:refusal,...(capacityRefusals.length?{prior_refusals:capacityRefusals.length}:{})};
          await settleCapacityRefusal(proof);capacityRefusals.push(proof);
-         // At most one same-step attempt, only if the exact previous request
-         // had no history projection and this owner view demonstrably shrinks.
-         if(capacityRefusals.length===1&&requests<requestLimit&&historyWireOrder?.model_request===requests&&!historyProjections.some(p=>p.model_request===requests)){
-           // The refused SDK wire used call order, not concurrent arrival
-           // order. Reuse only the exact verified owner references for that
-           // attempted request; absent binding gives no retry projection.
-           const rows=historyWireOrder.rows;
-           const projection=projectScoutSourceHistory(rows,observations,budget,usage+capacityRefusals.length,requests,true).map((p,i)=>p&&Buffer.byteLength(JSON.stringify(p))<Buffer.byteLength(JSON.stringify(rows[i]))?p:null);
-           const projected=projection.filter(Boolean);
-           if(projected.length){value=projection;historyProjections.push({model_request:requests+1,pressure_trigger_request:requests,authority:"REFERENCE_VIEW_ONLY",pages:projected.map(p=>({evidence_id:p.evidence_id,result_sha256:p.digest,source_rehydrate:p.source_rehydrate})),prior_input_tokens:budget.input_tokens,context_tokens:budget.context_tokens});}
+         // At most one same-step attempt. Reuse only the exact preceding
+         // SDK-order owner references and prior view, not arrival order.
+         // A prior measured-pressure projection may only be strengthened
+         // by retaining every old pointer and adding at least one smaller
+         // raw-source pointer. Alias-only promises remain non-retryable.
+         if(capacityRefusals.length===1&&requests<requestLimit&&historyWireOrder?.model_request===requests){
+           const rows=historyWireOrder.rows,prior=historyWireOrder.projection;
+           const priorPressureBound=historyProjections.some(p=>p.model_request===requests&&Number.isSafeInteger(p.pressure_trigger_request)&&p.pressure_trigger_request<requests&&p.authority==="REFERENCE_VIEW_ONLY");
+           const proposed=projectScoutSourceHistory(rows,observations,budget,usage+capacityRefusals.length,requests,true);
+           const projection=stricterScoutCapacityProjection(rows,prior,proposed,priorPressureBound);
+           if(projection){value=projection;historyProjections.push({model_request:requests+1,pressure_trigger_request:requests,authority:"REFERENCE_VIEW_ONLY",pages:projection.filter(Boolean).map(p=>({evidence_id:p.evidence_id,result_sha256:p.digest,source_rehydrate:p.source_rehydrate})),prior_input_tokens:budget.input_tokens,context_tokens:budget.context_tokens});}
          }
        }else if(msg.kind==="capacity_retry_wire"){
          const prior=capacityRefusals[0];
@@ -402,8 +419,8 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
          if(!executeScoutTool||!workerSupport||config.mode!=="scout"||supportReceipts.length!==requests-capacityRefusals.length||usage!==requests-capacityRefusals.length)fail("PYDANTIC_SCOUT_HISTORY_BINDING_MISMATCH");
          const currentSupport=supportReceipts.at(-1)?.support,priorPressure=historyProjections.find(p=>Number.isSafeInteger(p.pressure_trigger_request))?.pressure_trigger_request??null;
          const matched=matchScoutSourceHistory(msg.results,observations,usage+capacityRefusals.length,requests);
-         historyWireOrder={model_request:requests+1,rows:matched.map(entry=>entry.result)};
          value=projectMatchedScoutSourceHistory(matched,currentSupport,requests,priorPressure!==null);
+         historyWireOrder={model_request:requests+1,rows:matched.map(entry=>entry.result),projection:value};
          const projected=value.filter(Boolean);
          if(projected.length)historyProjections.push({model_request:requests+1,pressure_trigger_request:priorPressure??(scoutSourceHistoryPressure(currentSupport)?requests:null),authority:"REFERENCE_VIEW_ONLY",pages:projected.map(p=>({evidence_id:p.evidence_id,result_sha256:p.digest,source_rehydrate:p.source_rehydrate,...(p.retained_full_copy_in_request?{retained_full_copy_in_request:true}:{})})),prior_input_tokens:currentSupport.input_tokens,context_tokens:currentSupport.context_tokens});
        }else if(msg.kind==="role_tool"){
@@ -511,4 +528,4 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
  }
  return Object.freeze({route_binding,public_asset:PYDANTIC_ASSET,repair_overlay_schema:"debugai.pydantic-repair-base/v1",tool_observation_schema:"debugai.pydantic-tool-observation/v1",dispatch,reconcile,dispatchScout,reconcileScout});
 }
-module.exports={projectNativeGraphScoutEvidence,projectScoutSourceHistory,nativeCandidateSkillPhase,projectNativeCandidateTask,projectNativeScoutTask,createPydanticCandidatePort,makeOwnerEnvelopePayload,readOwnerEnvelopePayload,scoutSkillCatalog,validateScoutSkillObservation};
+module.exports={projectNativeGraphScoutEvidence,projectScoutSourceHistory,stricterScoutCapacityProjection,nativeCandidateSkillPhase,projectNativeCandidateTask,projectNativeScoutTask,createPydanticCandidatePort,makeOwnerEnvelopePayload,readOwnerEnvelopePayload,scoutSkillCatalog,validateScoutSkillObservation};

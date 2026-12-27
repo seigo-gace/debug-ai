@@ -16,16 +16,35 @@ test("native Scout pressure preserves freshly requested source pages in one mode
  const req={request_id:randomUUID(),repo,role:"code_scout",request:"Restrict this request to old.js and target.js. Return exact source quotes for each named implementation. Inspect both pages of target.js, read only."};
  await api.start(req);let out;for(let i=0;i<500;i++){out=await api.lookup(req);if(out.execution_finished||["BLOCKED","FAILED","RETRY_WAIT"].includes(out.run_status?.durable?.job_status))break;await new Promise(r=>setTimeout(r,10));}
  console.log("SCOUT_FRESH_BATCH_OWNER",JSON.stringify({state:out.state,status:out.run_status?.durable?.job_status,error:out.run_status?.durable?.last_execution_error,dispatches,pages:pages.map(p=>({path:p.request.arguments.path,offset:p.request.arguments.offset_chars,effect_id:p.effect_id}))}));
- assert.equal(dispatches,1);assert.equal(out.run_status.durable.job_status,"DONE");
- assert.equal(out.state,"READ_ONLY_RESULT_UNVERIFIED");assert.equal(out.complete,false);assert.equal(receipt.model_calls,process.env.AC_SCOUT_BATCH_REFUSAL==="1"?4:3);assert.equal(pages.length,3);assert.equal(new Set(pages.map(p=>p.effect_id)).size,3);
+ assert.equal(dispatches,1);
+ const preprojected=process.env.AC_SCOUT_PREPROJECTED_REFUSAL==="1",refusal=preprojected||process.env.AC_SCOUT_BATCH_REFUSAL==="1",second=process.env.AC_SCOUT_PREPROJECTED_SECOND==="1";
+ if(second){
+  assert.equal(out.run_status.durable.job_status,"RETRY_WAIT");assert.equal(receipt,undefined);assert.equal(out.run_status.durable.last_execution_error,"NATIVE_SCOUT_RECEIPT_OUTCOME_UNKNOWN");
+  const proof=out.run_status.durable.last_execution_failure.native_scout_capacity_refusal;
+  assert.equal(proof.model_request,4);assert.equal(proof.prior_refusals,1);assert.equal(proof.completed_model_usages,2);assert.equal(proof.context_refusal.generation_dispatch_status,"NOT_EXECUTED");
+  assert.equal(pages.length,3);
+  const refs=authority.loadDurable(out.run_id).manifest.workflow_input_refs,refusalKeys=Object.keys(refs).filter(k=>k.startsWith("native_scout_refusal_")).sort();
+  assert.equal(refusalKeys.length,2);assert.deepEqual(authority.readDurableRecord(refs[refusalKeys.at(-1)]).payload.native_scout_capacity_refusal,proof);
+  assert.equal(Boolean(out.run_status.read_only_research),false);assert.equal((await api.start(req)).run_id,out.run_id);await api.recoverPending();await workflow.recoverStartup({awaitCompletion:true});
+  const recovered=await api.lookup(req);assert.equal(recovered.run_id,out.run_id);assert.equal(dispatches,1);assert.equal(pages.length,3);
+  assert.ok(["RETRY_WAIT","BLOCKED"].includes(recovered.run_status.durable.job_status));assert.equal(recovered.run_status.durable.last_execution_error,"NATIVE_SCOUT_RECEIPT_NOT_OBSERVED");
+  assert.deepEqual(recovered.run_status.durable.last_execution_failure.native_scout_capacity_refusal,proof);
+  for(const [p,b] of Object.entries(files))assert.equal(fs.readFileSync(path.join(repo,p),"utf8"),b);
+  console.log("PREPROJECTED_SECOND_REFUSAL",JSON.stringify({request:proof.model_request,prior_refusals:proof.prior_refusals,dispatches,reads:pages.length,recovered:recovered.run_status.durable.job_status}));
+  return;
+ }
+ assert.equal(out.run_status.durable.job_status,"DONE");
+ assert.equal(out.state,"READ_ONLY_RESULT_UNVERIFIED");assert.equal(out.complete,false);assert.equal(receipt.model_calls,refusal?4:3);assert.equal(pages.length,3);assert.equal(new Set(pages.map(p=>p.effect_id)).size,3);
  assert.deepEqual(pages.map(p=>[p.request.arguments.path,p.request.arguments.offset_chars]).sort((a,b)=>a[0].localeCompare(b[0])||a[1]-b[1]),[["old.js",0],["target.js",0],["target.js",1200]]);
- const refusal=process.env.AC_SCOUT_BATCH_REFUSAL==="1",last=process.env.AC_SCOUT_REVERSE_CALLS==="1"?0:1200,research=out.run_status.read_only_research,claims=research.scouts[0].claims;
+ const last=process.env.AC_SCOUT_REVERSE_CALLS==="1"?0:1200,research=out.run_status.read_only_research,claims=research.scouts[0].claims;
  for(const p of pages){const a=p.request.arguments,d=p.result.data;assert.equal(d.content,files[a.path].slice(a.offset_chars,a.offset_chars+a.max_chars));assert.equal(d.sha256,createHash("sha256").update(files[a.path]).digest("hex"));
   assert.ok(research.source_evidence.some(r=>r.evidence_id===p.result.evidence_id&&r.integrity.result_sha256===p.result.integrity.result_sha256&&r.data.content===d.content));
   if(!refusal||a.path==="old.js"||a.offset_chars===last)assert.ok(claims.some(c=>c.comparison?.source_ref===p.result.evidence_id&&c.comparison?.source_quote===d.content.split("\n")[0]&&c.evidence_refs.includes(p.result.evidence_id)));
  }
- const views=receipt.history_projection_observations;assert.equal(views.length,1);assert.equal(views[0].model_request,refusal?4:3);
- assert.deepEqual(views[0].pages.map(p=>[p.source_rehydrate.arguments.path,p.source_rehydrate.arguments.offset_chars]),refusal?[["old.js",0],["target.js",1200-last]]:[["old.js",0]]);
+ const views=receipt.history_projection_observations;assert.equal(views.length,preprojected?2:1);
+ if(preprojected){assert.equal(views[0].model_request,3);assert.deepEqual(views[0].pages.map(p=>[p.source_rehydrate.arguments.path,p.source_rehydrate.arguments.offset_chars]),[["old.js",0]]);}
+ const finalView=views.at(-1);assert.equal(finalView.model_request,refusal?4:3);
+ assert.deepEqual(finalView.pages.map(p=>[p.source_rehydrate.arguments.path,p.source_rehydrate.arguments.offset_chars]),refusal?[["old.js",0],["target.js",1200-last]]:[["old.js",0]]);
  if(refusal){
   assert.equal(receipt.capacity_refusals.length,1);assert.equal(receipt.capacity_retry_wires.length,1);
   assert.equal(receipt.capacity_refusals[0].model_request,3);assert.equal(receipt.capacity_retry_wires[0].model_request,4);
@@ -63,4 +82,19 @@ test("owner fresh batch grouping never overrides existing exact capacity refusal
  assert.ok(ambiguousView[0]);assert.deepEqual(ambiguousView.slice(1),[null,null]);
  assert.throws(()=>projectScoutSourceHistory([rows[0],rows[0],rows[1]],reverseOwner,support,2,2),/PYDANTIC_SCOUT_HISTORY_BINDING_MISMATCH/);
  assert.equal(JSON.stringify(observations),original);
+});
+
+test("preprojected retry needs an additional smaller exact pointer and cannot invalidate alias promises",()=>{
+ const {makeToolResult}=require("../control/read-only-tool-runtime-base"),{projectScoutSourceHistory,stricterScoutCapacityProjection}=require("../control/pydantic-candidate-port");
+ const make=(p,off,n)=>{const args={path:p,max_chars:1600,offset_chars:off},result=makeToolResult("source.read",{path:p,sha256:"a".repeat(64),size:5000,content:"Q".repeat(1600),offset_chars:off,next_offset_chars:off+1600,source_length_chars:5000,truncated:true});return {round:n,model_request:n===1?1:2,results:[{request:{tool:"source.read",arguments:args},result,effect_id:String(n),request_fingerprint:String(n)}]};};
+ const obs=[make("old.js",0,1),make("target.js",0,2),make("target.js",1600,3)],rows=obs.map(x=>x.results[0].result),s={input_tokens:6200,context_tokens:8192,requested_max_tokens:1024};
+ const prior=projectScoutSourceHistory(rows,obs,s,2,2),proposed=projectScoutSourceHistory(rows,obs,s,3,3,true),snapshot=JSON.stringify([rows,prior,proposed]);
+ const stronger=stricterScoutCapacityProjection(rows,prior,proposed,true);
+ assert.equal(stronger[0],prior[0]);assert.equal(stronger[1],proposed[1]);assert.equal(stronger[2],null);
+ assert.equal(stricterScoutCapacityProjection(rows,prior,prior,true),null);
+ assert.equal(stricterScoutCapacityProjection(rows,prior,proposed,false),null);
+ assert.equal(stricterScoutCapacityProjection(rows,[{...prior[0],retained_full_copy_in_request:true},null,null],proposed,true),null);
+ assert.equal(stricterScoutCapacityProjection(rows,[{...prior[0],digest:"f".repeat(64)},null,null],proposed,true),null);
+ assert.equal(stricterScoutCapacityProjection(rows,prior,[proposed[0],proposed[1],proposed[1]],true),null);
+ assert.equal(JSON.stringify([rows,prior,proposed]),snapshot);
 });

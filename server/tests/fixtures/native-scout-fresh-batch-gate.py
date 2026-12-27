@@ -14,7 +14,7 @@ class Driver:
  def healthy(self,spec):return True
  def start(self,spec):raise RuntimeError('no physical start')
  def stop(self,spec):raise RuntimeError('no physical stop')
-counts={'count':0,'gen':0};capacities=[];wire_views=[];observed={};stream=os.getenv('AC_SCOUT_STREAM')=='1';reverse_calls=os.getenv('AC_SCOUT_REVERSE_CALLS')=='1';refusal=os.getenv('AC_SCOUT_BATCH_REFUSAL')=='1'
+counts={'count':0,'gen':0};capacities=[];wire_views=[];wire_preflights=[];observed={};stream=os.getenv('AC_SCOUT_STREAM')=='1';reverse_calls=os.getenv('AC_SCOUT_REVERSE_CALLS')=='1';refusal=os.getenv('AC_SCOUT_BATCH_REFUSAL')=='1';preprojected=os.getenv('AC_SCOUT_PREPROJECTED_REFUSAL')=='1';second=os.getenv('AC_SCOUT_PREPROJECTED_SECOND')=='1';refusal=refusal or preprojected
 def key(row):
  d=row['data'];return (d['path'],d['offset_chars'])
 class Backend(BaseHTTPRequestHandler):
@@ -25,7 +25,13 @@ class Backend(BaseHTTPRequestHandler):
  def do_POST(self):
   d=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
   if self.path=='/v1/chat/completions/input_tokens':
-   counts['count']+=1;sequence=[500,800,7300,6500] if refusal else [500,6200,6500];count=sequence[min(counts['count']-1,len(sequence)-1)];capacities.append(count);self.reply({'input_tokens':count});return
+   counts['count']+=1
+   sequence=([500,6200,7300,7300 if second else 6500] if preprojected else [500,800,7300,6500] if refusal else [500,6200,6500])
+   count=sequence[min(counts['count']-1,len(sequence)-1)];capacities.append(count)
+   rows=[(m['tool_call_id'],json.loads(m['content']),m['content']) for m in d['messages'] if m['role']=='tool']
+   wire_preflights.append({'full':[(id,*key(r)) for id,r,text in rows if r.get('tool')=='source.read' and r.get('status')=='OK'],
+    'pointers':[(id,r['source_rehydrate']['arguments']['path'],r['source_rehydrate']['arguments']['offset_chars'],hashlib.sha256(text.encode()).hexdigest()) for id,r,text in rows if r.get('schema')=='debugai.scout-source-history-pointer/v1']})
+   self.reply({'input_tokens':count});return
   assert self.path=='/v1/chat/completions';counts['gen']+=1;n=counts['gen'];assert n<=3
   assert d.get('stream',False)==stream and d['max_tokens']==1024
   tool_messages=[m for m in d['messages'] if m['role']=='tool']
@@ -73,8 +79,14 @@ try:
  env={**os.environ,'FACTORY_GATE_URL':f'http://127.0.0.1:{gate.server_address[1]}/v1','FACTORY_GATE_KEY':'fixture-only','NO_PROXY':'127.0.0.1,localhost','no_proxy':'127.0.0.1,localhost'}
  env={k:v for k,v in env.items() if not(k.lower().endswith('_proxy') and k.lower()!='no_proxy')}
  result=subprocess.run(sys.argv[1:],env=env)
- print('SCOUT_FRESH_BATCH_WIRE',json.dumps({'views':wire_views,'counts':counts,'active':coordinator.active,'orphaned':sorted(coordinator.orphaned),'stream':stream,'returncode':result.returncode,'reverse_calls':reverse_calls,'refusal':refusal}))
- assert counts=={'count':4 if refusal else 3,'gen':3} and coordinator.active['mimo9b']==0 and not coordinator.orphaned
+ print('SCOUT_FRESH_BATCH_WIRE',json.dumps({'views':wire_views,'counts':counts,'active':coordinator.active,'orphaned':sorted(coordinator.orphaned),'stream':stream,'returncode':result.returncode,'reverse_calls':reverse_calls,'refusal':refusal,'preflight_views':wire_preflights,'preprojected':preprojected,'second':second}))
+ assert counts=={'count':4 if refusal else 3,'gen':2 if second else 3} and coordinator.active['mimo9b']==0 and not coordinator.orphaned
+ if preprojected:
+  prior=wire_preflights[2];retry=wire_preflights[3]
+  assert len(prior['full'])==2 and len(prior['pointers'])==1 and prior['pointers'][0][:3]==('old','old.js',0)
+  assert retry['pointers'][0]==prior['pointers'][0], 'PREPROJECTED_POINTER_CHANGED'
+  assert len(retry['pointers'])==2 and len(retry['full'])==1, 'NO_ADDITIONAL_EXACT_PROJECTION'
+ if second:sys.exit(result.returncode)
  if refusal:
   last=0 if reverse_calls else 1200
   assert wire_views[-1]['full']==[('target.js',last)],'CAPACITY_RETRY_WRONG_WIRE_ORDER'

@@ -480,13 +480,23 @@ def main():
         if set(body)!=set(before) or any(body[k]!=before[k] for k in body if k!="messages"):raise RuntimeError("SCOUT_CAPACITY_RETRY_WIRE_CHANGED")
         old=before["messages"];new=body["messages"];approved=[p for p in retry["projection"] if p is not None]
         if len(old)!=len(new):raise RuntimeError("SCOUT_CAPACITY_RETRY_WIRE_CHANGED")
+        changed=0
         for a,b in zip(old,new):
-            if a==b:continue
+            if a==b:
+                # A previously projected pointer may remain byte-identical
+                # in the refused wire. Consume its exact approved occurrence
+                # without treating it as a new source reduction.
+                if isinstance(a,dict) and a.get("role")=="tool" and isinstance(a.get("content"),str):
+                    try:prior_pointer=_strict_json(a["content"])
+                    except (ValueError,TypeError):prior_pointer=None
+                    if isinstance(prior_pointer,dict) and prior_pointer.get("schema")=="debugai.scout-source-history-pointer/v1" and prior_pointer in approved:
+                        approved.remove(prior_pointer)
+                continue
             if a.get("role")!="tool" or b.get("role")!="tool" or {k:v for k,v in a.items() if k!="content"}!={k:v for k,v in b.items() if k!="content"}:raise RuntimeError("SCOUT_CAPACITY_RETRY_WIRE_CHANGED")
             original=_strict_json(a["content"]);pointer=_strict_json(b["content"])
-            if pointer not in approved or pointer.get("evidence_id")!=original.get("evidence_id") or pointer.get("digest")!=original.get("integrity",{}).get("result_sha256"):raise RuntimeError("SCOUT_CAPACITY_RETRY_WIRE_CHANGED")
-            approved.remove(pointer)
-        if approved:raise RuntimeError("SCOUT_CAPACITY_RETRY_WIRE_CHANGED")
+            if not isinstance(original,dict) or original.get("schema")=="debugai.scout-source-history-pointer/v1" or not isinstance(pointer,dict) or pointer not in approved or pointer.get("evidence_id")!=original.get("evidence_id") or pointer.get("digest")!=original.get("integrity",{}).get("result_sha256"):raise RuntimeError("SCOUT_CAPACITY_RETRY_WIRE_CHANGED")
+            approved.remove(pointer);changed+=1
+        if approved or not changed:raise RuntimeError("SCOUT_CAPACITY_RETRY_WIRE_CHANGED")
         rpc("capacity_retry_wire",wire_sha256=hashlib.sha256(request.content).hexdigest(),wire_bytes=len(request.content),prior_wire_sha256=retry["wire_sha256"],prior_wire_bytes=retry["bytes"])
         retry["sent"]=True
         retry.pop("body",None)

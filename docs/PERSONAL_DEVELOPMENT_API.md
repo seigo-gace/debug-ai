@@ -93,6 +93,12 @@ acceptance entry for a fresh Run.
   source history. The exact refusal is recorded before one bounded SDK
   retry; the actual outbound wire may change only the approved retained-source
   pointers, not the original task, model, reserve, tools or latest source.
+  A prior measured-pressure view may be strengthened once only when all
+  previous pointers remain byte-identical and at least one additional exact
+  source page is replaced by a smaller owner-approved reference. A prior
+  exact-copy alias promise, no further eligible reduction, or an ambiguous
+  old view does not qualify this recovery. The SDK checks the actual refused
+  and retry wire and retains the original source evidence for rehydration.
   Count each admitted MODEL_REQUEST including the refusal; successful usage
   and generation are separate. A later refusal, no eligible smaller view,
   exhausted request limit or unknown result is not success and does not
