@@ -1407,7 +1407,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     return {method:"EXACT_CANDIDATE_SCOPED_REVIEW_V1",from_generation:loaded.state.generation,input_digest:input.record.payload_digest,repository_revision:revision,artifact_binding:artifact,legacy_binding:legacy,prior_refs:priorRefs,review_task:graph.find(t=>t.kind==="review").task_id,stage_index:stageIndex,checkpoint_ref:checkpoint.path,terminal_invocation:terminal.payload.invocation_id,capacity_receipt_digest:contentHash(capacity.payload)};
   }
   // Reuse the existing advisory consultation for ordinary and compound diagnosis.
-  async function consultExistingHypothesis({runId,targetRepo,revision,rawRequest,requirements,initialDiagnosis,allowedRoles,baseRecords,admitted,toolRuntime,feedback,consultationBinding,workTarget=null,stageName=k=>k,writeStage=(k,p,step)=>saveStage(runId,k,p,step),receiptOnly=false,researchHandoff=false}){
+  async function consultExistingHypothesis({runId,targetRepo,revision,rawRequest,requirements,initialDiagnosis,allowedRoles,baseRecords,admitted,toolRuntime,feedback,consultationBinding,workTarget=null,stageName=k=>k,writeStage=(k,p,step)=>saveStage(runId,k,p,step),receiptOnly=false,researchHandoff=false,candidateHandoff=false}){
           const allowed=allowedRoles.filter(r=>["code_scout","causal_scout","researcher"].includes(r));
           // The caller has already observed a material grounded conflict.
           // If no additional read-only specialist is admitted, the existing
@@ -1415,7 +1415,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           // without inventing a tool graph or changing the original role.
           const base=admittedAdvisoryEvidence(baseRecords,admitted),groundedIds=new Set(base.map(r=>r.evidence_id));
           const directAdvisory=!allowed.length&&Number.isSafeInteger(aiCore.dasd_advisory_max_tokens)&&groundedIds.size>=2&&(aiCore.commandModelStatus?.().configured_models||[]).includes("dasd4b");
-          if(receiptOnly&&(!directAdvisory||!(["design","planning"].includes(workTarget?.kind)||researchHandoff&&workTarget?.kind==="research"&&workTarget.role==="researcher")))throw Object.assign(Error("GRAPH_WORK_CONSULT_OUTCOME_UNKNOWN"),{outcome_unknown:true});
+          if(receiptOnly&&(!directAdvisory||!(["design","planning"].includes(workTarget?.kind)||researchHandoff&&workTarget?.kind==="research"&&workTarget.role==="researcher"||candidateHandoff&&workTarget?.kind==="candidate"&&workTarget.role==="patch_engineer")))throw Object.assign(Error("GRAPH_WORK_CONSULT_OUTCOME_UNKNOWN"),{outcome_unknown:true});
           if(!allowed.length&&!directAdvisory)return {state:"NO_ADMITTED_SPECIALIST",authority:"ADVISORY_ONLY",tool_evidence:[]};
           const assertRevision=()=>{if(snapshotRepo(targetRepo)!==revision)throw Error("HYPOTHESIS_FEEDBACK_REPO_MISMATCH");};
           const configuredModels=aiCore.commandModelStatus?.().configured_models||[];
@@ -1474,7 +1474,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           // explicitly expose the selected/observed logical model; a fallback
           // planner or unreported model ID is not physical DASD qualification.
           const modelReceipt=advisoryModelReceipt(arbitration,arbitratorModel);
-          if(receiptOnly&&(!candidate&&!unresolved||modelReceipt.observed_model!=="dasd4b"||modelReceipt.response_status!=="CANDIDATE_VALID"))throw Error("HYPOTHESIS_CONSULT_ARBITRATION_RECEIPT_MISMATCH");
+          if(receiptOnly&&(!candidate&&!unresolved||modelReceipt.observed_model!=="dasd4b"||modelReceipt.response_status!=="CANDIDATE_VALID"||candidateHandoff&&modelReceipt.reported_model_id!==PERSONAL_MODEL_IDS.dasd4b))throw Error("HYPOTHESIS_CONSULT_ARBITRATION_RECEIPT_MISMATCH");
           const outcome={state:candidate?"ARBITRATED":"ARBITRATION_UNRESOLVED",authority:"ADVISORY_ONLY",tasks:statuses,arbitration:candidate,tool_evidence:tools,
             ...(unresolved&&(!savedArbitration||Object.hasOwn(savedArbitration.outcome??{},"unresolved_advice"))?{unresolved_advice:unresolved}:{}),
             ...(!savedArbitration||Object.hasOwn(savedArbitration.outcome??{},"advisory_model_receipt")?{advisory_model_receipt:modelReceipt}:{})};
@@ -1918,6 +1918,29 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const savedCandidate=patchService.load(p.snapshot.candidate_id),checked=p.snapshot.candidateVerification;
       if(savedCandidate.candidate_hash!==p.snapshot.candidate_hash||savedCandidate.repo!==targetRepo||
          savedCandidate.requirement_binding?.payload?.run_id!==runId||savedCandidate.requirement_binding?.packet_digest!==packet?.packet_digest)throw Error("GRAPH_VERIFICATION_PROGRESS_MISMATCH");
+      let secondaryOrigin=null;
+      if(scope&&p.ordinal===2){
+        if(typeof p.secondary_origin_ref!=="string")throw Error("GRAPH_REVIEW_SECONDARY_BINDING_MISMATCH");
+        const firstRecord=loadDurableWorkflowStage({authority,recordPath:p.secondary_origin_ref,expectedKey:index});
+        if(firstRecord.record.run_id!==runId||firstRecord.payload.ordinal!==1||firstRecord.payload.state!=="REPAIR_READY")throw Error("GRAPH_REVIEW_SECONDARY_BINDING_MISMATCH");
+        secondaryOrigin=readVerifyProgress(original,packet,scope,firstRecord);
+        const first=secondaryOrigin.payload,marker=first.secondary_ready;
+        if(secondaryOrigin.record.run_id!==runId||first.state!=="REPAIR_READY"||first.ordinal!==1||first.stopped||
+           marker?.schema!=="debugai.review-secondary-ready/v1"||typeof marker.retest_ref!=="string"||
+           secondaryOrigin.generated.candidateVerification.status!=="FINAL_INVALID"||marker.verification_digest!==contentHash(secondaryOrigin.generated.candidateVerification))
+          throw Error("GRAPH_REVIEW_SECONDARY_BINDING_MISMATCH");
+        const firstRetestRecord=loadDurableWorkflowStage({authority,recordPath:marker.retest_ref,expectedKey:index});
+        if(firstRetestRecord.record.run_id!==runId||firstRetestRecord.payload.ordinal!==1||firstRetestRecord.payload.state!=="REPAIR_RETEST_PENDING")throw Error("GRAPH_REVIEW_SECONDARY_BINDING_MISMATCH");
+        const firstRetest=readVerifyProgress(original,packet,scope,firstRetestRecord);
+        if(firstRetest.record.run_id!==runId||firstRetest.payload.state!=="REPAIR_RETEST_PENDING"||firstRetest.payload.ordinal!==1||
+           firstRetest.generated.candidate.id!==secondaryOrigin.generated.candidate.id||
+           contentHash(finishPreparedGraphRepair(firstRetest.generated,secondaryOrigin.generated.candidateVerification))!==contentHash(secondaryOrigin.generated))
+          throw Error("GRAPH_REVIEW_SECONDARY_BINDING_MISMATCH");
+        const before=first.snapshot.graph_refix_history,after=p.snapshot.graph_refix_history;
+        if(!Array.isArray(before)||before.length!==1||!Array.isArray(after)||contentHash(after.slice(0,1))!==contentHash(before)||
+           (p.state==="REPAIR_PENDING"?(after.length!==1||contentHash(p.snapshot)!==contentHash(first.snapshot)):after.length!==2))
+          throw Error("GRAPH_REVIEW_SECONDARY_BINDING_MISMATCH");
+      }
       const awaitingRetest=["REPAIR_CANDIDATE_READY","REPAIR_RETEST_PENDING"].includes(p.state);
       if(awaitingRetest){
         // Exact native candidate has been materialized, but no verification
@@ -1925,12 +1948,12 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         if(checked!==null||p.stopped||typeof p.repair_origin_ref!=="string")throw Error("GRAPH_VERIFICATION_PROGRESS_MISMATCH");
         const origin=loadDurableWorkflowStage({authority,recordPath:p.repair_origin_ref,expectedKey:index}),q=origin.payload,last=p.snapshot.graph_refix_history?.at(-1);
         if(origin.record.run_id!==runId||q.state!=="REPAIR_PENDING"||q.ordinal!==p.ordinal||Object.entries(identity).some(([k,v])=>q[k]!==v)||
-          (scope?(q.snapshot?.candidate_id!==original.id||q.snapshot?.candidate_hash!==original.candidate_hash||contentHash(q.snapshot?.candidateVerification)!==scope.priorVerification):q.snapshot?.candidateVerification?.status!=="FINAL_INVALID")||!last||last.result_status!=="RETEST_NOT_STARTED"||last.previous_candidate_id!==q.snapshot.candidate_id||last.previous_candidate_hash!==q.snapshot.candidate_hash||last.candidate_id!==savedCandidate.id||last.candidate_hash!==savedCandidate.candidate_hash||!last.native_repair_receipt||last.native_repair_receipt.authority!=="CANDIDATE_ONLY_NOT_ACCEPTANCE")throw Error("GRAPH_VERIFICATION_PROGRESS_MISMATCH");
+          (scope?(p.ordinal===2?(q.secondary_origin_ref!==p.secondary_origin_ref||contentHash(q.snapshot)!==contentHash(secondaryOrigin.payload.snapshot)):(q.snapshot?.candidate_id!==original.id||q.snapshot?.candidate_hash!==original.candidate_hash||contentHash(q.snapshot?.candidateVerification)!==scope.priorVerification)):q.snapshot?.candidateVerification?.status!=="FINAL_INVALID")||!last||last.result_status!=="RETEST_NOT_STARTED"||last.previous_candidate_id!==q.snapshot.candidate_id||last.previous_candidate_hash!==q.snapshot.candidate_hash||last.candidate_id!==savedCandidate.id||last.candidate_hash!==savedCandidate.candidate_hash||!last.native_repair_receipt||last.native_repair_receipt.authority!=="CANDIDATE_ONLY_NOT_ACCEPTANCE")throw Error("GRAPH_VERIFICATION_PROGRESS_MISMATCH");
         const old=patchService.load(q.snapshot.candidate_id);
         if(old.candidate_hash!==q.snapshot.candidate_hash||old.repo!==targetRepo||old.requirement_binding?.packet_digest!==packet.packet_digest||sameIsolatedChange(old,savedCandidate))throw Error("GRAPH_VERIFICATION_PROGRESS_MISMATCH");
         const budgeted=Object.entries(authority.loadDurable(runId).manifest.workflow_input_refs).filter(([k])=>k.startsWith("graph_native_mimo_")).map(([k])=>loadStageRef(runId,k)?.payload?.binding).find(b=>b?.binding_digest===last.native_repair_receipt.binding_digest);
         if(!budgeted||budgeted.packet_digest!==packet.packet_digest||budgeted.work_id!=="repair:"+old.id||budgeted.run_id!==runId||budgeted.repository_revision!==revision||
-          contentHash(budgeted.public_asset)!==contentHash(PYDANTIC_ASSET))throw Error("GRAPH_VERIFICATION_PROGRESS_MISMATCH");
+          contentHash(budgeted.public_asset)!==contentHash(PYDANTIC_ASSET)||scope&&p.ordinal===2&&budgeted.attempt!==3)throw Error("GRAPH_VERIFICATION_PROGRESS_MISMATCH");
         const priorOverlay=budgeted.repair_base??null;
         if(priorOverlay?(priorOverlay.candidate_id!==old.id||priorOverlay.candidate_hash!==old.candidate_hash||contentHash(last.native_repair_receipt.repair_base??null)!==contentHash({...priorOverlay,authority:"PREVIOUS_CANDIDATE_LOCAL_OVERLAY"})):last.native_repair_receipt.repair_base!==undefined)throw Error("GRAPH_VERIFICATION_PROGRESS_MISMATCH");
         const exact=loadStageRef(runId,"native_coder_envelope_"+budgeted.binding_digest.slice(0,40))?.payload;
@@ -1949,7 +1972,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const snapshot={candidate_id:candidate.id,candidate_hash:candidate.candidate_hash,refs:rest.refs,candidateVerification:rest.candidateVerification,
         graph_refix_history:rest.graph_refix_history||[],upstreamRecords:rest.upstreamRecords||[],upstreamTools:rest.upstreamTools||[],
         repairRecords:rest.repairRecords||[],repairTools:rest.repairTools||[],...(rest.diagnosisOutcome?{diagnosisOutcome:rest.diagnosisOutcome}:{})};
-      const index=scope?.index??progressKey(original),payload={...identity,state,ordinal,stopped,snapshot,...(scope&&secondaryReady?{secondary_ready:secondaryReady}:{}),...(state==="REPAIR_CANDIDATE_READY"?{repair_origin_ref:prior?.path}:state==="REPAIR_RETEST_PENDING"?{repair_origin_ref:prior?.payload?.repair_origin_ref}:{})};
+      const index=scope?.index??progressKey(original),payload={...identity,state,ordinal,stopped,snapshot,...(scope&&secondaryReady?{secondary_ready:secondaryReady}:{}),...(scope&&ordinal===2?{secondary_origin_ref:prior?.payload?.ordinal===1?prior.path:prior?.payload?.secondary_origin_ref}:{}),...(state==="REPAIR_CANDIDATE_READY"?{repair_origin_ref:prior?.path}:state==="REPAIR_RETEST_PENDING"?{repair_origin_ref:prior?.payload?.repair_origin_ref}:{})};
       const made=makeDurableWorkflowStage({runId,key:index,payload});
       if(contentHash(made.payload)!==contentHash(payload))throw Error("GRAPH_VERIFICATION_PROGRESS_MISMATCH");
       assertRevision();
@@ -2624,7 +2647,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     // Only an observed material conflict warrants the existing specialist
     // consultation. Ordinary omissions, validation failures and timeouts
     // continue through the original correction path without extra models.
-    async function consultWorkConflict({task,prior,observations,reviewObservations=[],feedback,binding,receiptOnly=false,researchHandoff=false}){
+    async function consultWorkConflict({task,prior,observations,reviewObservations=[],feedback,binding,receiptOnly=false,researchHandoff=false,candidateHandoff=false}){
       if(!personalGraph||typeof aiCore.callCommandModel!=="function"||!runtime)return null;
       const material=[prior,...observations].filter(Boolean),tools=mergeAdvisoryToolEvidence(material.flatMap(o=>o.tool_evidence||[]));
       const rawRecords=material.flatMap(o=>o.records||[]),records=admittedAdvisoryEvidence(rawRecords,evidenceIds(rawRecords));
@@ -2645,13 +2668,13 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       // an exact current summary can prove the new pre-dispatch handoff.
       const currentDirectSummary=!saved||saved.outcome&&Object.hasOwn(saved.outcome,"advisory_model_receipt")&&
         (saved.outcome.state==="ARBITRATED"||saved.outcome.state==="ARBITRATION_UNRESOLVED"&&Object.hasOwn(saved.outcome,"unresolved_advice"));
-      const recoverDirect=receiptOnly&&currentDirectSummary&&(["design","planning"].includes(task.kind)||researchHandoff&&task.kind==="research"&&task.role==="researcher")&&!allowedRoles.length&&Number.isSafeInteger(aiCore.dasd_advisory_max_tokens)&&ids.size>=2&&(aiCore.commandModelStatus?.().configured_models||[]).includes("dasd4b");
+      const recoverDirect=receiptOnly&&currentDirectSummary&&(["design","planning"].includes(task.kind)||researchHandoff&&task.kind==="research"&&task.role==="researcher"||candidateHandoff&&task.kind==="candidate"&&task.role==="patch_engineer")&&!allowedRoles.length&&Number.isSafeInteger(aiCore.dasd_advisory_max_tokens)&&ids.size>=2&&(aiCore.commandModelStatus?.().configured_models||[]).includes("dasd4b");
       if(receiptOnly&&!recoverDirect&&(!saved||saved.binding!==consultationBinding||saved.outcome?.authority!=="ADVISORY_ONLY"||!["ARBITRATED","ARBITRATION_UNRESOLVED"].includes(saved.outcome.state)||!Array.isArray(saved.outcome.tool_evidence)))throw Object.assign(Error("GRAPH_WORK_CONSULT_OUTCOME_UNKNOWN"),{outcome_unknown:true});
       const previous=saved?assertSavedAdvisoryOutcome(saved,consultationBinding,admitted,task):null;
       let outcome=previous,directProof=false;
       if(!previous||recoverDirect){
         try{
-          outcome=await consultExistingHypothesis({runId,targetRepo,revision,rawRequest:input.rawRequest,requirements:assignedAcceptanceRequirements(plan.candidate,task)??input.rawRequest,initialDiagnosis:prior?.result??null,allowedRoles,baseRecords,admitted,toolRuntime:runtime,feedback,consultationBinding,workTarget:task,stageName,writeStage,receiptOnly:recoverDirect,researchHandoff});
+          outcome=await consultExistingHypothesis({runId,targetRepo,revision,rawRequest:input.rawRequest,requirements:assignedAcceptanceRequirements(plan.candidate,task)??input.rawRequest,initialDiagnosis:prior?.result??null,allowedRoles,baseRecords,admitted,toolRuntime:runtime,feedback,consultationBinding,workTarget:task,stageName,writeStage,receiptOnly:recoverDirect,researchHandoff,candidateHandoff});
           directProof=recoverDirect;
         }catch(error){
           // A sealed valid historical summary can still recover an existing
@@ -2665,7 +2688,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const {tool_evidence,...advice}=outcome;
       // Internal proof only: the next normal planning Work has not been
       // admitted unless its own existing command intent is present.
-      return {advice,tool_evidence,...(directProof?{direct_advisory_result_recovered:true}:{}),...(researchHandoff&&advice.advisory_model_receipt?.observed_model==="dasd4b"?{direct_advisory_summary_index:stageName("hypothesis_consult_arbitration"),direct_advisory_summary_ref:loadStageRef(runId,stageName("hypothesis_consult_arbitration"))?.path??null}:{})};
+      return {advice,tool_evidence,...(directProof?{direct_advisory_result_recovered:true}:{}),...((researchHandoff||candidateHandoff)&&advice.advisory_model_receipt?.observed_model==="dasd4b"?{direct_advisory_summary_index:stageName("hypothesis_consult_arbitration"),direct_advisory_summary_ref:loadStageRef(runId,stageName("hypothesis_consult_arbitration"))?.path??null}:{})};
     }
     const researchCorrectionHistory=[...(loadStageRef(runId,"graph_research_correction_history")?.payload.entries||[])];
     const planningCorrectionHistory=[...(loadStageRef(runId,"graph_planning_correction_history")?.payload.entries||[])];
@@ -2888,6 +2911,14 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         const nodes=[{task_id:"repair",depends_on:[]},...(scopedDevelopmentRepair?[{task_id:"auxiliary_phase",depends_on:["repair"],auxiliaryPhase:true}]:[]),...finalTasks.map(t=>({task_id:"review_"+t.task_id,depends_on:scopedDevelopmentRepair?["repair","auxiliary_phase"]:["repair"],original:t.task_id}))];
         const roundKey=t=>"graph_review_cycle_"+contentHash([roundBinding,t.task_id]).slice(0,32);
         const repairReceiptKey="graph_repair_"+roundBinding.slice(0,40);
+        // Only a new first direct candidate conflict round carries a
+        // pre-normal-Work handoff protocol. Existing rounds, other selected
+        // research specialists and already repaired candidates retain their
+        // old recovery boundary.
+        const directCandidateHandoff=personalGraph&&!scopedDevelopmentRepair&&round===0&&candidateTask.role==="patch_engineer"&&executionModelForRun(candidateTask.role,runId)==="mimo9b"&&
+          (receipt.refix_history||[]).length===0&&!plan.candidate.model_selection.roles.some(role=>["code_scout","causal_scout","researcher"].includes(role))&&
+          Number.isSafeInteger(aiCore.dasd_advisory_max_tokens)&&(aiCore.commandModelStatus?.().configured_models||[]).includes("dasd4b");
+        const handoffKey="graph_candidate_advice_handoff_"+roundBinding.slice(0,32);
         const readRepairReceipt=()=>{
           const saved=loadStageRef(runId,repairReceiptKey)?.payload;if(!saved)return null;
           const observed=saved.observation,value=observed?.result;
@@ -2952,9 +2983,11 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
             index:"graph_review_retest_"+roundBinding.slice(0,40),identity:{review_round_binding:roundBinding,review_admission_ref:admission.path},admissionKey,admissionBinding,priorVerification:contentHash(priorVerification)
           }:null;
           let progress=scope?readVerifyProgress(previousCandidate,packet,scope):null,generated,consultedTools;
-          const saveProgress=async (ready,state)=>{progress=await saveVerifyProgress(previousCandidate,packet,ready,state,1,false,progress,scope);};
-          const retest=async (ready,recoveringRetest)=>{
-            if(!recoveringRetest)await saveProgress(ready,"REPAIR_RETEST_PENDING");
+          const candidateHandoff=directCandidateHandoff&&admission?.payload.status==="DISPATCHED"&&admission.payload.binding===admissionBinding&&admission.payload.candidate_advisory_handoff_v1===true;
+          const consultCandidate=receiptOnly=>consultWorkConflict({task:candidateTask,prior:load(candidateTask).observation,reviewObservations:previousReviews.map(r=>r.observation),observations:previousReviews.map(r=>r.observation).concat(results.filter(r=>r.status==="RESULT"&&!previousReviews.includes(r)).map(r=>r.observation)),feedback:{review_rejections:reviewRejections},binding:roundBinding,receiptOnly,candidateHandoff});
+          const saveProgress=async (ready,state,ordinal=1)=>{progress=await saveVerifyProgress(previousCandidate,packet,ready,state,ordinal,false,progress,scope);};
+          const retest=async (ready,recoveringRetest,ordinal=1)=>{
+            if(!recoveringRetest)await saveProgress(ready,"REPAIR_RETEST_PENDING",ordinal);
             const owner=baseSandboxOwner(t,deps,previousCandidate,packet,recoveringRetest,progress,scope);
             return finishPreparedGraphRepair(ready,await verifyCandidateBeforeApproval(runId,ready.candidate,owner));
           };
@@ -2967,9 +3000,25 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
             return bindings.length===2&&initial?.attempt===1&&repaired?.attempt===2&&repaired.work_id==="repair:"+previousCandidate.id&&
               ready.candidate.id===h[0].candidate_id&&ready.candidate.candidate_hash===h[0].candidate_hash&&h[0].previous_candidate_id===previousCandidate.id&&h[0].previous_candidate_hash===previousCandidate.candidate_hash;
           };
-          if(recovering){
-            if(!scope||!progress||progress.payload.ordinal!==1)return null;
-            if(recovering==="stored-role"){
+          // A known native advisory RESULT can repair only the missing
+          // handoff, not an unknown diagnosis/repair model or Sandbox effect.
+          // The read-only lane never admits a new normal Work dispatch.
+          let recoveredAdvice=null;
+          if(recovering==="pending-role"&&candidateHandoff&&!progress&&!loadStageRef(runId,handoffKey)){
+            const known=await consultCandidate(true);
+            if(known?.direct_advisory_result_recovered===true&&known.direct_advisory_summary_ref)recoveredAdvice=known;
+          }
+          if(recovering&&!recoveredAdvice){
+            if(!scope||!progress)return null;
+            if(progress.payload.ordinal===2){
+              // The second repair was already admitted; only its exact
+              // prepared retest receipt can resume. Never dispatch it again
+              // or authorize a third repair, even if the retained check fails.
+              if(recovering!=="stored-role"||progress.payload.state!=="REPAIR_RETEST_PENDING"||
+                 loadStageRef(runId,retestSandboxKey(previousCandidate,packet,progress,0))?.payload?.status!=="PREPARED")return null;
+              generated=await retest(progress.generated,true,2);consultedTools=generated.upstreamTools;
+            }else if(progress.payload.ordinal!==1)return null;
+            else if(recovering==="stored-role"){
               if(progress.payload.state!=="REPAIR_RETEST_PENDING"||
                 loadStageRef(runId,retestSandboxKey(previousCandidate,packet,progress,0))?.payload?.status!=="PREPARED")return null;
               generated=await retest(progress.generated,true);
@@ -2997,11 +3046,22 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
                 return current?.path===progress.path&&current.payload.state==="REPAIR_PENDING"&&current.payload.ordinal===2&&current.payload.snapshot.candidate_id===failed.id&&current.payload.snapshot.candidate_hash===failed.candidate_hash&&
                   contentHash(current.payload.snapshot.candidateVerification)===contentHash(checked)?{index:scope.index,ref:current.path}:null;
               });
-              generated=await repairIsolatedSyntax({runId,analysis:{diagnosis:null},selectedPaths:packet.payload.paths,task:input.rawRequest,generated,stage:"personal-development-graph-refix",graphRepair:true,requireDiagnosis:true,allowedConsultRoles:plan.candidate.model_selection.roles,nativeRepair:secondaryRepair,repairAttemptFloor:1});
+              generated=await repairIsolatedSyntax({runId,analysis:{diagnosis:null},selectedPaths:packet.payload.paths,task:input.rawRequest,generated,stage:"personal-development-graph-refix",graphRepair:true,requireDiagnosis:true,allowedConsultRoles:plan.candidate.model_selection.roles,nativeRepair:secondaryRepair,repairAttemptFloor:1,nativeRetest:async ready=>{
+                await saveProgress(ready,"REPAIR_CANDIDATE_READY",2);
+                return (await retest(ready,false,2)).candidateVerification;
+              }});
             }else return null;
           }else{
             if(progress)throw Object.assign(Error("GRAPH_REVIEW_RETEST_OUTCOME_UNKNOWN"),{outcome_unknown:true});
-            const consultation=await consultWorkConflict({task:candidateTask,prior:load(candidateTask).observation,reviewObservations:previousReviews.map(r=>r.observation),observations:previousReviews.map(r=>r.observation).concat(results.filter(r=>r.status==="RESULT"&&!previousReviews.includes(r)).map(r=>r.observation)),feedback:{review_rejections:reviewRejections},binding:roundBinding});
+            const consultation=recoveredAdvice??await consultCandidate(false);
+            if(candidateHandoff){
+              if(loadStageRef(runId,handoffKey))throw Object.assign(Error("GRAPH_CANDIDATE_ADVICE_HANDOFF_OUTCOME_UNKNOWN"),{outcome_unknown:true});
+              assertRevision();
+              const summaryRef=consultation?.direct_advisory_summary_ref??null;
+              const intent={status:"DISPATCHED",binding:roundBinding,admission_ref:admission.path,task_id:candidateTask.task_id,candidate_id:previousCandidate.id,candidate_hash:previousCandidate.candidate_hash,advisory_ref:summaryRef,advice_digest:contentHash(consultation?.advice??null)};
+              const made=makeDurableWorkflowStage({runId,key:handoffKey,payload:intent});
+              await commitGraphStage(runId,handoffKey,made,{runId,expectedInputRefs:[{index:admissionKey,ref:admission.path},{index:handoffKey,ref:null},...(summaryRef?[{index:consultation.direct_advisory_summary_index,ref:summaryRef}]:[])],manifestPatch:{workflow_input_refs:{[handoffKey]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});
+            }
             consultedTools=[...new Map([...inheritedTools,...(consultation?.tool_evidence||[])].map(r=>[r.evidence_id,r])).values()];
             generated={targetRepo,refs:mergeEvidenceIds(admitted,consultedTools.map(r=>r.evidence_id)),patchPacket:packet,candidate:previousCandidate,candidateVerification:priorVerification,graph_refix_history:[],upstreamRecords:inherited,upstreamTools:consultedTools};
             assertPatchRequirements(packet,{repositoryRevision:revision,sourceHashes:patchPacketSource(targetRepo,packet.payload.paths).preconditionHashes,availableEvidenceIds:admitted});
@@ -3025,7 +3085,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           return saveRepairReceipt({result:{...receipt,candidate_id:c.id,candidate_hash:c.candidate_hash,files:c.files,verification:{status:checked.status,checks:finalChecks},refix_history:[...(receipt.refix_history||[]),...history.map(({failed_checks,failed_candidate,...entry})=>entry)],diagnosis_outcome:generated.diagnosisOutcome??null,patch_applied:false},records,tool_evidence:tools,evidence_refs:mergeEvidenceIds(admitted,evidenceIds(records),tools.map(r=>r.evidence_id))});
         };
         const outcomes=await executeWorkGraph({graph:nodes,load:t=>loadStageRef(runId,roundKey(t))?.payload||null,bindingFor:(t,deps)=>contentHash({roundBinding,t,deps:deps.map(d=>contentHash(d))}),save:async(t,record)=>{
-          assertRevision();const k=roundKey(t),old=loadStageRef(runId,k),made=makeDurableWorkflowStage({runId,key:k,payload:record});
+          assertRevision();const k=roundKey(t),old=loadStageRef(runId,k),made=makeDurableWorkflowStage({runId,key:k,payload:!old&&record.status==="DISPATCHED"&&t.task_id==="repair"&&directCandidateHandoff?{...record,candidate_advisory_handoff_v1:true}:record});
           return await commitGraphStage(runId,k,made,{runId,manifestPatch:{workflow_input_refs:{[k]:made.path}},expectedInputRef:{index:k,ref:old?.path??null},immutableRecords:[{path:made.path,record:made.record}]});
         },concurrency:personalGraph?Object.keys(PERSONAL_MODEL_IDS).length:2,resourceFor:t=>t.original?executionModelForRun("local_reviewer",runId):t.auxiliaryPhase?"mimo9b":null,resourceAvailable:personalGraph?personalGraphResourceAvailable:null,canDispatch:scopedDevelopmentRepair?(t,rows)=>!t.original||["RESULT","NOT_DISPATCHED_NO_CHANGED_CANDIDATE"].includes(rows.get("auxiliary_phase")?.observation?.status):null,reconcile:personalGraph?async(t,deps)=>{try{return await dispatchReviewRound(t,deps,"stored-role");}catch(e){if(e?.outcome_unknown)return null;throw e;}}:null,
           recover:personalGraph?async(t,deps,old)=>old.status==="DISPATCHED"&&(t.original||t.task_id==="repair")?dispatchReviewRound(t,deps,"pending-role"):null:null,recoverNewPending:personalGraph,dispatch:(t,deps)=>dispatchReviewRound(t,deps)});
