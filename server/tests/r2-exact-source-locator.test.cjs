@@ -66,6 +66,32 @@ test("a source window cutting a surrogate pair beside the symbol leaves the iden
  const {execute}=fixture(t,source);
  const a=await execute({tool:"source.read",arguments:{path:rel,max_chars:page,offset_chars:0}});
  assert.ok(scoutSourceIssues(candidate,observations(a)).some(x=>x.reason==="UNSUPPORTED_SYMBOL"));
- const b=await execute({tool:"source.read",arguments:{path:rel,max_chars:page,offset_chars:source.lastIndexOf(symbol)-1}});
+ // Never return a half-surrogate to the SDK. An explicitly split
+ // starting cursor is invalid; the complete previous code point still
+ // shows that the next identifier is not an exact standalone symbol.
+ assert.ok(a.data.content.isWellFormed());
+ assert.equal(a.data.next_offset_chars,page-1);
+ await assert.rejects(()=>execute({tool:"source.read",arguments:{path:rel,max_chars:page,offset_chars:source.lastIndexOf(symbol)-1}}),/READ_SOURCE_OFFSET_INVALID/);
+ const b=await execute({tool:"source.read",arguments:{path:rel,max_chars:page,offset_chars:source.lastIndexOf(symbol)-2}});
+ assert.ok(b.data.content.isWellFormed());
  assert.ok(scoutSourceIssues(candidate,observations(b)).some(x=>x.reason==="UNSUPPORTED_SYMBOL"));
+});
+
+
+test("UTF-16 pages return complete astral code points and never stall a too-small cursor",t=>{
+ const {readText}=require("../control/read-only-tool-runtime-base.js");
+ const body="😀A𐐀B😀", {repo}=fixture(t,body);
+ const hash=require("node:crypto").createHash("sha256").update(body).digest("hex");
+ assert.throws(()=>readText(repo,rel,{maxChars:1,offsetChars:0}),/READ_SOURCE_PAGE_TOO_SMALL/);
+ assert.throws(()=>readText(repo,rel,{maxChars:2,offsetChars:1}),/READ_SOURCE_OFFSET_INVALID/);
+ assert.throws(()=>readText(repo,rel,{maxChars:2,offsetChars:4}),/READ_SOURCE_OFFSET_INVALID/);
+ const hashOnly=readText(repo,rel,{maxChars:1});assert.equal(hashOnly.content,"");assert.equal(hashOnly.truncated,true);assert.equal(hashOnly.sha256,hash);assert.equal(hashOnly.next_offset_chars,undefined);
+ let offset=0,assembled="";
+ for(let i=0;i<5&&offset!==null;i++){
+  const page=readText(repo,rel,{maxChars:2,offsetChars:offset});
+  assert.equal(page.sha256,hash);assert.equal(page.offset_chars,offset);assert.ok(page.content.isWellFormed());assert.ok(page.content.length<=2&&page.content.length>0);
+  assembled+=page.content;assert.ok(page.next_offset_chars===null||page.next_offset_chars===offset+page.content.length);offset=page.next_offset_chars;
+ }
+ assert.equal(offset,null);assert.equal(assembled,body);assert.equal(require("node:crypto").createHash("sha256").update(assembled).digest("hex"),hash);
+ const final=readText(repo,rel,{maxChars:2,offsetChars:body.length});assert.equal(final.content,"");assert.equal(final.next_offset_chars,null);
 });

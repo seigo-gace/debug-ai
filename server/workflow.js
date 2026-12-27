@@ -3196,6 +3196,14 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
                 // Continue through the existing bounded second admission below.
               }else{consultedTools=generated.upstreamTools;readyRetestSettled=true;}
             }
+            if(recovering==="pending-role"&&progress.payload.state==="REPAIR_CANDIDATE_READY"&&progress.payload.ordinal===2){
+              // The validated second READY still precedes every retest
+              // admission. Recover only its exact candidate's first retest
+              // under the current owner, never another repair or an unknown
+              // already-dispatched Sandbox effect. A failing check remains
+              // the final bounded repair result, not a third admission.
+              generated=await retest(progress.generated,false,2);consultedTools=generated.upstreamTools;readyRetestSettled=true;
+            }
             if(readyRetestSettled){/* exact retest observed; publish the existing repair receipt below */}
             else if(progress.payload.ordinal===2){
               // The second repair was already admitted; only its exact

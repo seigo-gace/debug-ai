@@ -59,6 +59,19 @@ function resolveSafeFile(repo,rel){
   const st=fs.statSync(real);if(!st.isFile())throw new Error(`READ_NOT_FILE:${safe}`);
   return {safe,full:real,st};
 }
+// Source positions remain UTF-16 code-unit offsets (including LSP). A
+// bounded JSON/SDK page must not contain an isolated surrogate from a
+// valid UTF-8 source. Shorten only a split end; the returned cursor is the
+// exact next code-unit position, so following it cannot lose any bytes.
+function splitsSourceCodePoint(text,offset){
+  if(offset<=0||offset>=text.length)return false;
+  const left=text.charCodeAt(offset-1),right=text.charCodeAt(offset);
+  return left>=0xD800&&left<=0xDBFF&&right>=0xDC00&&right<=0xDFFF;
+}
+function sourcePageEnd(text,start,maxChars){
+  const end=Math.min(text.length,start+Math.trunc(maxChars));
+  return splitsSourceCodePoint(text,end)?end-1:end;
+}
 function readText(repo,rel,{maxChars=12000,offsetChars=null}={}){
   const {safe,full,st}=resolveSafeFile(repo,rel);if(st.size>1024*1024)throw new Error(`READ_FILE_TOO_LARGE:${safe}`);
   const raw=fs.readFileSync(full);if(raw.includes(0))throw new Error(`READ_BINARY_FILE:${safe}`);
@@ -66,9 +79,10 @@ function readText(repo,rel,{maxChars=12000,offsetChars=null}={}){
   // decoded text as exact source. Preserve UTF-8 BOM and valid U+FFFD; other
   // encodings require an explicitly supported decoder, not approximation.
   let text;try{text=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(raw);}catch{throw new Error(`READ_SOURCE_ENCODING_UNSUPPORTED:${safe}`);}
-  if(offsetChars===null)return {path:safe,sha256:sha256(raw),size:raw.length,content:text.slice(0,maxChars),truncated:text.length>maxChars};
-  if(!Number.isSafeInteger(offsetChars)||offsetChars<0||offsetChars>text.length)throw new Error("READ_SOURCE_OFFSET_INVALID");
-  const end=Math.min(text.length,offsetChars+maxChars);
+  if(offsetChars===null){const end=sourcePageEnd(text,0,maxChars);return {path:safe,sha256:sha256(raw),size:raw.length,content:text.slice(0,end),truncated:end<text.length};}
+  if(!Number.isSafeInteger(offsetChars)||offsetChars<0||offsetChars>text.length||splitsSourceCodePoint(text,offsetChars))throw new Error("READ_SOURCE_OFFSET_INVALID");
+  const end=sourcePageEnd(text,offsetChars,maxChars);
+  if(end<=offsetChars&&offsetChars<text.length)throw new Error("READ_SOURCE_PAGE_TOO_SMALL");
   return {path:safe,sha256:sha256(raw),size:raw.length,content:text.slice(offsetChars,end),truncated:offsetChars>0||end<text.length,offset_chars:offsetChars,next_offset_chars:end<text.length?end:null,source_length_chars:text.length};
 }
 function searchPrefixRoot(repo,prefix){

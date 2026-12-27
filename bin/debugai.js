@@ -242,6 +242,35 @@ function assertControlStatusReceipt(command,body,result){
   }
 }
 
+// The request endpoint creates an existing queue entry before returning.
+// A contradictory acknowledgement is an unknown outcome, never a reason
+// to resend or follow a different command. These are only fields the
+// current producers return, normalized by their existing helpers.
+function assertControlRequestReceipt(command,body,result){
+  const gitops=command==="gitops",fail=()=>{throw Error(gitops?"GITOPS_REQUEST_RECEIPT_MISMATCH_OUTCOME_UNKNOWN":"SERVER_COMMAND_REQUEST_RECEIPT_MISMATCH_OUTCOME_UNKNOWN");};
+  if(!body||typeof body!=="object"||Array.isArray(body)||!result||typeof result!=="object"||Array.isArray(result)||
+    result.schema!==(gitops?"debugai.gitops-request/v1":"debugai.server-command-request/v1")||result.state!=="QUEUED"||
+    typeof result.id!=="string"||!(gitops?/^gitops_[0-9a-f]{24}$/:/^cmd_[0-9a-f]{24}$/).test(result.id)||
+    typeof result.repo!=="string"||!path.posix.isAbsolute(result.repo)||result.repo.includes("\0"))fail();
+  // RepoPolicy returns a server-side realpath; a client cannot infer
+  // lexical-alias identity. The receipt is not proof of repository
+  // canonicalization or same-effect identity beyond the returned fields.
+  try{
+    if(gitops){
+      const {normalizeBranch,normalizeSha}=require("../server/control/gitops-request.js");
+      const action=String(body.action||"").trim();
+      if(!["publish","deploy","reflect"].includes(action)||body.human_approved!==true||result.action!==action||
+        result.branch!==normalizeBranch(body.branch)||result.expected_head!==normalizeSha(body.expected_head,"GITOPS_EXPECTED_HEAD_INVALID"))fail();
+    }else{
+      const {normalizeCommandId,normalizeArguments}=require("../server/control/server-command-request.js");
+      const id=normalizeCommandId(body.command_id),action=id==="canonical.devlog_activate_start"?"write":"read";
+      if(result.command_id!==id||result.action!==action||!Array.isArray(result.arguments)||
+        JSON.stringify(result.arguments)!==JSON.stringify(normalizeArguments(id,body.arguments))||
+        action==="write"&&(body.human_approved!==true||body.master_approved!==true||result.approval_class!=="MASTER"))fail();
+    }
+  }catch{fail();}
+}
+
 async function execute(argv,{env=process.env,cwd=process.cwd()}={}){
   const parsed=parseArgs(argv),command=parsed.positional.shift();if(!command||command==="help"||parsed.flags.help)return{help:usage(),exitCode:command?0:2};const base=serverUrl(parsed.flags,env),sessionFile=stateFile(env),storedSession=(["server-command","gitops","develop"].includes(command)||(["verify","patch","analyze","start"].includes(command)&&Object.hasOwn(parsed.flags,"input-json")))?null:loadState(sessionFile);
   // An implicit session is scoped to its original server. Never send its
@@ -263,6 +292,7 @@ async function execute(argv,{env=process.env,cwd=process.cwd()}={}){
     const body=JSON.parse(parsed.flags["input-json"]);
     result=await request(`/v1/${command}/${operation}`,{method:"POST",body});
     if(operation==="status")assertControlStatusReceipt(command,body,result);
+    else assertControlRequestReceipt(command,body,result);
   }else if(command==="health")result=await request("/health");
   else if(command==="analyze"||command==="start"){
     let instruction,requestedRunId,repo;

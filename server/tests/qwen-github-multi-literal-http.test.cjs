@@ -71,7 +71,18 @@ for(const mode of ["both-negative","one-support"])test('Qwen exact two direct Gi
   const opts={chatOrigin:{chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()},commandMode:'QWEN_ONLY',researchRoles:['researcher','local_reviewer'],commandPlan:{case_id:'chat_dev_0123456789abcdef',planning_deadline_at:null,candidate:plan,graph_execution:'READ_ONLY_V1'}};
   const input={repo,rawRequest:original,executionProfile:'PERSONAL_DEVELOPMENT'},accepted=await workflow.startAnalysis(input,opts);let st;
   for(let i=0;i<400;i++){st=workflow.status(accepted.run_id);if(['DONE','BLOCKED','FAILED'].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,20));}
-  assert.deepEqual(errors,[]);const result=st.read_only_research;assert.ok(result,JSON.stringify(st.durable));
+  const result=st?.read_only_research;
+  if(errors.length||!result?.research){
+   // Keep the precise failed stage observable before the fixture deletes its
+   // isolated authority. Only finite non-secret classifications, never source
+   // text, prompts, tool payloads or arbitrary provider error messages.
+   const code=v=>typeof v==='string'&&/^[A-Z][A-Z0-9_]{0,119}$/.test(v)?v:null;
+   const cursor=st?.durable?.workflow_cursor;
+   console.log("QWEN_MULTI_DIRECT_FAILURE",JSON.stringify({mode,researchCalls,reviewCalls,githubGets:githubGets.length,fixtureErrors:errors.length,
+    job:code(st?.durable?.job_status),step:code(cursor?.step_id),phase:code(cursor?.step_phase),error:code(st?.durable?.last_execution_error),
+    failure:code(st?.durable?.last_execution_failure?.code),active:st?.durable?.active_in_process===true,result_present:Boolean(result),research_present:Boolean(result?.research)}));
+  }
+  assert.deepEqual(errors,[]);assert.ok(result?.research,"QWEN_MULTI_DIRECT_RESEARCH_MISSING");
   console.log("QWEN_MULTI_DIRECT_GIT",JSON.stringify({mode,researchCalls,reviewCalls,wrongReview,githubGets:githubGets.length,answer:result.research.answer,status:st.durable.job_status,complete:result.requested_result_complete,evidence_gap:result.evidence_gap}));
   assert.equal(researchCalls,mode==='both-negative'?5:3);assert.equal(reviewCalls,mode==='both-negative'?0:2);assert.equal(wrongReview,0);
   assert.equal(result.research.research_status,mode==="both-negative"?"INSUFFICIENT_EVIDENCE":"SUPPORTED");
