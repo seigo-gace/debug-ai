@@ -264,12 +264,29 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
   // Only versioned reservations that prove no prior admission intent may
   // start. A prior intent without a known outcome remains UNKNOWN.
   async function recoverPending(){
+    // An unavailable original repository is a request-local refusal, not a
+    // reason to strand unrelated reservations. The shared durable writer,
+    // corrupt request/intent, and other unexpected failures still fail closed.
+    const skipped=[],repositoryRefusals=new Set(["REPO_NOT_FOUND","REPO_NOT_DIRECTORY","REPO_OUTSIDE_WORKSPACE","REPO_NOT_ALLOWLISTED","WORKSPACE_ROOT_NOT_REPO"]);
     for(const input of authority.personalDevelopmentRequests()){
-      const task=normalize(input);
-      if(await workflow.findChatAnalysis(task.origin)||authority.personalDevelopmentOutcome(task.id))continue;
-      while(pending.size>=16)await Promise.race([...pending.values()].map(p=>p.catch(()=>{})));
-      await start(input);
+      try{
+        const task=normalize(input);
+        if(task.repo!==input.repo){
+          // The stored path was canonical when the UUID was reserved. Never
+          // look up or dispatch this reservation on a newly resolved alias.
+          skipped.push({request_id:input.request_id,code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});
+          continue;
+        }
+        if(await workflow.findChatAnalysis(task.origin)||authority.personalDevelopmentOutcome(task.id))continue;
+        while(pending.size>=16)await Promise.race([...pending.values()].map(p=>p.catch(()=>{})));
+        await start(input);
+      }catch(error){
+        if(!repositoryRefusals.has(error?.code))throw error;
+        skipped.push({request_id:input.request_id,code:error.code});
+      }
     }
+    if(skipped.length)console.warn("Personal development intake unavailable repositories",JSON.stringify(skipped));
+    return {skipped};
   }
   return {capabilities,start,lookup,recoverPending};
 }
