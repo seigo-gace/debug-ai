@@ -1454,6 +1454,12 @@ for(const {redFirst,dispute,reviewFirst=false,candidateConflict=false,candidateA
     assert.match(opts.user,explicitDiagnosis==="PASS"?/module.exports=43/:/module.exports=42/);
     if(researchRed==="source"&&reads===2)return {content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:["Need explicit export comparison"]})};
     if(researchRed==="source"){assert.match(opts.user,/research_revision_data_only/);calls.push("source_revision");}
+    if(process.env.C_FACTORY_QUOTE==="1"){
+      const m=require("../control/tool-loop.js").TOOL_OBSERVATION_MARKER,offset=opts.user.indexOf(m);assert.ok(offset>=0);
+      const observed=JSON.parse(opts.user.slice(offset+m.length).split("\n\nRUNTIME_")[0]).evidence_window.items.find(r=>r.range?.path==="a.js");
+      assert.ok(observed);scoutQuoteRef=observed.parent_evidence_id;
+      return {content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[],claims:[{type:"FACT",statement:"a.js exports the original value",evidence_refs:[scoutQuoteRef],comparison:{source_ref:scoutQuoteRef,source_quote:"module.exports=42;"}}]})};
+    }
     return {content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};
    }
    const p=JSON.parse(opts.user.split(/\n\nRUNTIME_[A-Z_]+=/)[0]);
@@ -1560,11 +1566,15 @@ for(const {redFirst,dispute,reviewFirst=false,candidateConflict=false,candidateA
    return result;
   }});
  }
- let nativeDispatches=0,nativeReconciles=0,nativeEnvelope=null,nativeBinding=null;const ownerReceipts=new Map();
+ let scoutQuoteRef;let nativeDispatches=0,nativeReconciles=0,nativeEnvelope=null,nativeBinding=null;const ownerReceipts=new Map();
  const candidateAsset=require("../control/native-mimo-candidate.js").PYDANTIC_ASSET;
  const productionPort=pydanticCandidate&&process.env.PRODUCTION_PY_PARENT_FIXTURE==="1"?require("../control/pydantic-candidate-port.js").createPydanticCandidatePort({repoPolicy:policy,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot),gate:{origin:new URL(process.env.FACTORY_GATE_URL).origin,model_id:require("../roles.js").PERSONAL_MODEL_IDS.mimo9b,max_output_tokens:512},apiKey:process.env.FACTORY_GATE_KEY,python:process.env.FIXTURE_PYTHON,workerEnv:{PYTHONPATH:process.env.PYTHONPATH},requestLimit:10,inferenceSupport:{schema:"gace.ai-core.inference-support/v1",purpose:"patch_engineer",budget_mode:"auto",answer_reserve_tokens:128}}):null;
  const nativeMiMoCandidatePort=nativeCandidate?{route_binding:productionPort?.route_binding??"c".repeat(64),...(pydanticCandidate?{public_asset:candidateAsset}:{}),dispatch:async({binding,repo:target,task,packet,accountDispatch,loadEnvelope,settleEnvelope})=>{
-   nativeDispatches++;const repair=Boolean(pydanticCandidate&&binding.attempt>1);if(!repair)nativeBinding=binding;assert.equal(target,repo);calls.push(repair?"repair":"candidate");
+   nativeDispatches++;const repair=Boolean(pydanticCandidate&&binding.attempt>1);if(!repair)nativeBinding=binding;assert.equal(target,repo);
+   if(process.env.C_FACTORY_QUOTE==="1"&&!repair){
+     assert.ok(scoutQuoteRef);assert.ok(packet.payload.evidence_refs.includes(scoutQuoteRef));const p=JSON.parse(task.slice(task.indexOf("\n{")+1));
+     console.log("TRANSITIVE_QUOTE_AT_NATIVE_BOUNDARY",JSON.stringify({ref:scoutQuoteRef,available:packet.payload.evidence_refs.includes(scoutQuoteRef),present:p.scout_source_quotes_data_only??null,rawQuoteClaim:task.includes(JSON.stringify("source_quote")),rawRef:task.includes(scoutQuoteRef)}));assert.ok(p.scout_source_quotes_data_only?.some(q=>q.evidence_id===scoutQuoteRef&&q.path==="a.js"&&q.source_quote==="module.exports=42;"),"Exact transitive Scout quote missing in native candidate prompt");
+   }calls.push(repair?"repair":"candidate");
    if(productionPort){const artifact=await productionPort.dispatch({binding,repo:target,task,packet,accountDispatch,loadEnvelope,settleEnvelope});if(repair&&lostRepairReply||!repair&&lostNativeReply){new RuntimeEvidenceStore(runtimeRoot,{retentionMs:0}).rotate(Date.now()+1000);throw Error("fixture production owner lost reply");}return artifact;}
    const dir=path.join(root,repair?"native-fixture-repair-"+binding.attempt:"native-fixture"),exec=require("node:child_process").execFileSync,sha=x=>require("node:crypto").createHash("sha256").update(x).digest("hex");
    exec("git",["clone","--quiet","--local",repo,dir],{stdio:"pipe"});

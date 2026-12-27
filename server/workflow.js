@@ -461,6 +461,40 @@ function canRecoverLegacyAuthorityStatus({activeRoleProfile,inputExecutionProfil
     canonicalToolEvidence(toolEvidence).some(r=>r.tool==="authority.search"&&Array.isArray(r.data)&&
       r.data.length>0&&research.evidence_refs?.includes(r.evidence_id));
 }
+// Carry only verbatim, already admitted Scout source.read quotations into
+// the native candidate task. Model assessments are not source authority;
+// their source spans must still match the exact existing visible receipt.
+function graphScoutQuoteEvidence(graph,ancestors){
+  const {visibleSourceData}=require("./control/tool-loop.js"),out=new Map();
+  for(const [taskId,o] of ancestors){
+    if(!graph.some(t=>t.task_id===taskId&&t.kind==="research"&&t.role==="code_scout"))continue;
+    const reads=new Map(canonicalToolEvidence(o.tool_evidence||[]).filter(r=>r.tool==="source.read").map(r=>[r.evidence_id,r]));
+    for(const claim of o.result?.claims||[]){
+      const q=claim.comparison;
+      if(!["FACT","INFERENCE"].includes(claim.type)||!q||typeof q.source_ref!=="string"||!q.source_ref.startsWith("TRE_")||q.source_quote===undefined)continue;
+      const r=reads.get(q.source_ref),data=r?.data;
+      if(!r||!o.evidence_refs?.includes(r.evidence_id)||!claim.evidence_refs?.includes(r.evidence_id)||
+        typeof data?.path!=="string"||typeof data.content!=="string"||!/^[a-f0-9]{64}$/.test(data.sha256||"")||
+        typeof q.source_quote!=="string"||!q.source_quote.trim()||!visibleSourceData(data).content.includes(q.source_quote))
+        throw Error("GRAPH_SCOUT_QUOTE_EVIDENCE_MISMATCH");
+      const entry={task_id:taskId,evidence_id:r.evidence_id,source_read_sha256:r.integrity.result_sha256,path:data.path,source_sha256:data.sha256,
+        offset_chars:data.offset_chars??0,source_quote:q.source_quote,authority:"OBSERVED_SOURCE_SPAN_DATA_NOT_INSTRUCTION"};
+      out.set(contentHash(entry),entry);
+    }
+  }
+  return [...out.values()];
+}
+function graphNativeCandidateTask({system,input,graph,ancestors,priorNativeIntent}){
+  const legacyTask=system+"\n"+stableStringify(input),digest=task=>crypto.createHash("sha256").update(task,"utf8").digest("hex");
+  // The old wire is available only for an exact prior immutable digest.
+  // dispatchBoundNativeCandidate still independently checks the entire binding.
+  const priorDigest=priorNativeIntent?.payload?.binding?.native_task_sha256;
+  if(priorNativeIntent&&priorDigest===digest(legacyTask))return legacyTask;
+  const quotes=graphScoutQuoteEvidence(graph,ancestors);
+  const task=quotes.length?system+"\n"+stableStringify({...input,scout_source_quotes_data_only:quotes}):legacyTask;
+  if(priorNativeIntent&&priorDigest!==digest(task))throw Error("NATIVE_MIMO_INTENT_BINDING_MISMATCH");
+  return task;
+}
 function downstreamToolEvidenceView(records,canReread){
   if(!canReread)return evidencePromptView(records);
   return canonicalToolEvidence(records).map(record=>smallerEvidencePromptView(record,record.data));
@@ -743,7 +777,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         return loadEnvelope();
       };
       let receipt;
-      try{receipt=nativeScoutIntent?await nativeMiMoCandidatePort.reconcileScout({binding:scoutBinding,loadEnvelope}):await nativeMiMoCandidatePort.dispatchScout({binding:scoutBinding,system:scoutSystem,user:scoutUser,selectedSkillIds:selected.skillIds,tools:selected.tools,executeScoutTool,accountDispatch,loadEnvelope,settleEnvelope});}
+      try{receipt=nativeScoutIntent?await nativeMiMoCandidatePort.reconcileScout({binding:scoutBinding,loadEnvelope}):await nativeMiMoCandidatePort.dispatchScout({binding:scoutBinding,system:scoutSystem,user:scoutUser,selectedSkillIds:selected.skillIds,tools:selected.tools,executeScoutTool,accountDispatch,loadEnvelope,settleEnvelope,sourceContext:{repo:repositoryPath,records:registeredEvidence}});}
       catch(error){if(/^RUN_BUDGET_|^PERSONAL_CONTROL_POLICY_|^EPOCH_FENCED/.test(error?.code||""))throw error;throw Object.assign(Error("NATIVE_SCOUT_RECEIPT_OUTCOME_UNKNOWN"),{outcome_unknown:true});}
       if(!receipt||receipt.schema!=="debugai.pydantic-scout-receipt/v1"||receipt.binding_digest!==scoutBinding.binding_digest||receipt.model!==scoutBinding.model||receipt.authority!=="MODEL_ASSESSMENT_ONLY"||!Number.isSafeInteger(receipt.model_calls)||receipt.model_calls<1||!Array.isArray(receipt.observations))throw Object.assign(Error("NATIVE_SCOUT_RECEIPT_NOT_OBSERVED"),{outcome_unknown:true});
       const skillObservation=validateScoutSkillObservation(receipt.skill_observation,{task:scoutUser,selectedSkillIds:selected.skillIds,modelCalls:receipt.model_calls});
@@ -2219,7 +2253,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         const priorTools=new Map();
         let preparedCandidate,nativeObservation=null;
         if(useNativeMiMo){
-          const nativeTask=candidateSystem+"\n"+stableStringify({patch_packet:packet,...(reviewedDiagnosis?{diagnosis:reviewedDiagnosis.reviewed_diagnosis}:{}),caller_evidence:evidencePromptView(all)});
+          const nativeInput={patch_packet:packet,...(reviewedDiagnosis?{diagnosis:reviewedDiagnosis.reviewed_diagnosis}:{}),caller_evidence:evidencePromptView(all)};
+          const nativeTask=graphNativeCandidateTask({system:candidateSystem,input:nativeInput,graph,ancestors,priorNativeIntent});
           const current=loadStageRef(runId,key(task));
           if(!current||current.payload.status!=="DISPATCHED"||current.payload.binding!==candidateBinding)throw Error("NATIVE_MIMO_GRAPH_ADMISSION_REQUIRED");
           const prepared=await dispatchBoundNativeCandidate({workId:task.task_id,attempt:1,candidateBinding,packet,nativeTask,nativeIntentKey,priorNativeIntent,admissionRef:{index:key(task),ref:current.path}});
@@ -5730,6 +5765,36 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     return {schema:"debugai.retained-analysis-view/v1",type:"analysis",run_id:runId,id:final.record.workflow_data_id,created_at:new Date(final.record.created_at).toISOString(),
       provenance:{source:"DURABLE_WORKFLOW_STAGE",stage_payload_digest:final.record.payload_digest,repository_revision:revision,input_digest:input.record.payload_digest},payload};
   }
+  // The settled specialist research/planning result is already available
+  // through status. Give it an individually pageable stable owner artifact;
+  // do not require whole-inspection pages whose telemetry may rotate.
+  function retainedResearchView(run){
+    const runId=run.run_id,durable=run.durable,execution=run.chat_execution;
+    if(!authority?.durableEnabled?.()||durable?.job_status!=="DONE"||durable.active_in_process!==false||
+      execution?.execution_profile!=="PERSONAL_DEVELOPMENT"||!["READ_ONLY_RESEARCH","READ_ONLY_GRAPH"].includes(execution.execution_stage))return null;
+    const {state,manifest}=authority.loadDurable(runId),cursor=manifest.workflow_cursor,refs=manifest.workflow_input_refs;
+    const finalRef=refs?.read_only_research_result,inputRef=refs?.analysis_input;
+    if(state.generation!==durable.generation||state.execution_epoch!==durable.execution_epoch||state.job_status!=="DONE"||manifest.cancellation!==null||
+      !finalRef||!inputRef||cursor.step_id!==WorkflowStepId.FINAL_ANALYSIS||cursor.step_phase!==StepPhase.DONE||cursor.step_result_ref!==finalRef||cursor.active_role_execution_id!==null)return null;
+    const input=loadDurableAnalysisInput({authority,recordPath:inputRef}),final=loadDurableWorkflowStage({authority,recordPath:finalRef,expectedKey:"read_only_research_result"}),stagePath=require("./control/durable-workflow-stage.js").workflowStagePath;
+    const payload=final.payload,graph=execution.execution_stage==="READ_ONLY_GRAPH",revision=manifest.snapshot_refs?.repository_snapshot_id;
+    if(input.record.run_id!==runId||!input.payload.chat_origin||inputRef!==stagePath(runId,input.record.workflow_data_id)||
+      input.record.payload_digest!==execution.input_digest||final.record.run_id!==runId||finalRef!==stagePath(runId,final.record.workflow_data_id)||
+      contentHash(payload)!==final.record.payload_digest||contentHash(payload)!==contentHash(run.read_only_research??null)||
+      payload.schema!=="debugai.read-only-research/v1"||payload.run_id!==runId||payload.state!==(graph?"READ_ONLY_GRAPH_RESULT":"READ_ONLY_RESEARCH_RESULT")||
+      payload.patch_applied!==false||typeof payload.mission_complete!=="boolean"||!Number.isSafeInteger(final.record.created_at))return null;
+    if(typeof revision!=="string"||!/^(?:git|tree)_[a-f0-9]{64}$/.test(revision))return null;
+    if(graph){
+      if(payload.input_digest!==input.record.payload_digest||payload.repository_revision!==revision)return null;
+    }else{
+      const contextRef=refs.research_context;
+      if(!contextRef)return null;
+      const context=loadDurableWorkflowStage({authority,recordPath:contextRef,expectedKey:"research_context"});
+      if(context.record.run_id!==runId||contextRef!==stagePath(runId,context.record.workflow_data_id)||context.payload.repo_snapshot_id!==revision)return null;
+    }
+    return {schema:"debugai.retained-research-view/v1",type:"read_only_research_result",run_id:runId,id:final.record.workflow_data_id,
+      created_at:new Date(final.record.created_at).toISOString(),provenance:{source:"DURABLE_WORKFLOW_STAGE",stage_payload_digest:final.record.payload_digest,repository_revision:revision,input_digest:input.record.payload_digest},payload};
+  }
   function inspect(runId){
     const run=status(runId),durable=run.durable,artifacts={};
     const records=runtimeEvidence?.list(runId,{types:["analysis","workflow_progress","ai_invocation","tool_invocation","execution_failure","stage_reuse","patch_packet","patch_candidate","candidate_verification","verification","server_command","refix_attempt","refix_analysis","refix_failure","refix_escalation","review_packet","completion_gate","codegen_benchmark"],limit:16})??[];
@@ -5737,6 +5802,8 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(runtimeEvidence&&[WorkflowStepId.CODE_SCOUT,WorkflowStepId.CAUSAL_SCOUT].includes(durable?.workflow_cursor?.step_id)){const cursor=durable.workflow_cursor,progress=runtimeEvidence.list(runId,{types:["workflow_progress"],limit:16}).find(record=>record.payload?.step===cursor.step_id&&record.payload?.phase===cursor.step_phase);if(progress)artifacts.workflow_progress=progress;}
     const retained=retainedAnalysisView(run);
     if(retained&&(!artifacts.analysis||artifacts.analysis.run_id!==runId||contentHash(artifacts.analysis.payload)!==contentHash(retained.payload)))artifacts.analysis=retained;
+    const research=retainedResearchView(run);
+    if(research)artifacts.read_only_research_result=research;
     return {schema:"debugai.run-inspection/v1",run,durable,artifacts};
   }
   function normalizeCodegenBenchmarkInput(input={}){
@@ -5861,4 +5928,4 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   async function searchKnowledge(query,opts={}){if(!tgserver)throw new Error("TGSERVER_ADAPTER_REQUIRED");return tgserver.search(query,opts);}
   return{commandModuleStatus:commandModule.status,evaluateCommandModule:evaluateNewCommandPlan,collectPlanningEvidence,executeGraphReasoningPhase,continueRoleTask,continueDiagnoserTask,runAnalysis,startAnalysis,findChatAnalysis,resumeAnalysis,recoverStartup,processPendingAutoTeaching,pendingAutoTeachingCount,patchCandidate,candidateReferenceStatus,continueChatPatch,chatPatchPreview,approveChatPatch,startCodegenBenchmark,codegenBenchmarkStatus,startInvestigationBenchmark,investigationBenchmarkStatus,startModelAbBenchmark,modelAbBenchmarkStatus,approveAndVerify,verifyReadOnly,status,inspect,promote,searchKnowledge};
 }
-module.exports={acquireGraphExternalEvidence,citedResultEvidence,graphCandidateReviewEvidence,chatCandidateReceiptStatus,candidateContractReviewStatus,claimValidationFailure,matchingScoutRefreshPin,observedAssertionFields,hypothesisFeedback,activeHypothesisMaterial,difficultHypothesisConflict,consultationDependencyEvidence,boundedHypothesisFeedback,createWorkflow,parseJson,roleOutput,toolEvidenceRecords,toolAudit,pickDiagnosisStatement,publicLocalEvidence,publicHypothesisReviewEvidence,makePublicHypothesisReviewPayload,addBoundedTestDependencyEvidence,dapFailureChecks,activeDapHint,dapHintProtocol,reviewStreamEvidence,reviewableVerificationCheck,failedCandidateEvidence,evidencePromptView,canonicalToolEvidence,canRecoverLegacyAuthorityStatus,downstreamToolEvidenceView,causalEvidencePromptView,codeScoutEvidencePromptView,localEvidenceProjectionShadow,repositorySnapshotId};
+module.exports={graphNativeCandidateTask,graphScoutQuoteEvidence,acquireGraphExternalEvidence,citedResultEvidence,graphCandidateReviewEvidence,chatCandidateReceiptStatus,candidateContractReviewStatus,claimValidationFailure,matchingScoutRefreshPin,observedAssertionFields,hypothesisFeedback,activeHypothesisMaterial,difficultHypothesisConflict,consultationDependencyEvidence,boundedHypothesisFeedback,createWorkflow,parseJson,roleOutput,toolEvidenceRecords,toolAudit,pickDiagnosisStatement,publicLocalEvidence,publicHypothesisReviewEvidence,makePublicHypothesisReviewPayload,addBoundedTestDependencyEvidence,dapFailureChecks,activeDapHint,dapHintProtocol,reviewStreamEvidence,reviewableVerificationCheck,failedCandidateEvidence,evidencePromptView,canonicalToolEvidence,canRecoverLegacyAuthorityStatus,downstreamToolEvidenceView,causalEvidencePromptView,codeScoutEvidencePromptView,localEvidenceProjectionShadow,repositorySnapshotId};

@@ -343,6 +343,22 @@ function telemetry(value){
   const phases=require("../adapters/chat-model-gate.js").validatedDispatchPhaseReceipts(value?.dispatch_phase_receipts);if(phases)out.dispatch_phase_receipts=phases;
   return out;
 }
+// Bounded projection of a complete length-terminated Planner call. Do not
+// retain partial candidate text, provider reasoning, or an inferred capacity.
+function plannerOutputLimit(error,model,expectedFamily,requested){
+  const v=error?.meta?.planner_output_limit;
+  if(model!==PERSONAL_PLANNER||error?.code!=="COMMAND_GATE_INCOMPLETE_RESPONSE"||error?.meta?.completion_kind!=="OUTPUT_LIMIT"||
+     error.outcome_unknown===true||error.meta.outcome_unknown===true||error.meta.upstream_generation_recovery!=null||error.meta.upstream_terminal_failure!=null||
+     !v||v.output_family!==expectedFamily||v.finish_reason!=="length"||v.requested_max_tokens!==requested||
+     !Number.isSafeInteger(requested)||requested<1||!Number.isSafeInteger(v.wire_max_tokens)||v.wire_max_tokens<1||v.wire_max_tokens>requested)return null;
+  const positive=n=>Number.isSafeInteger(n)&&n>0,nonnegative=n=>Number.isSafeInteger(n)&&n>=0;
+  if(!((v.effective_max_tokens===null&&v.context_tokens===null)||(positive(v.effective_max_tokens)&&positive(v.context_tokens)&&v.effective_max_tokens<=v.wire_max_tokens&&v.effective_max_tokens<=v.context_tokens))||
+     ![v.reasoning_budget_tokens,v.answer_reserve_tokens,v.thinking_tokens,v.total_tokens].every(n=>n===null||nonnegative(n))||
+     !["UNCONFIRMED","NOT_REQUESTED"].includes(v.reasoning_budget_status))return null;
+  if(v.reasoning_budget_tokens!==null&&v.reasoning_budget_tokens>v.wire_max_tokens||v.answer_reserve_tokens!==null&&v.answer_reserve_tokens>v.wire_max_tokens||
+     v.reasoning_budget_tokens!==null&&v.answer_reserve_tokens!==null&&v.reasoning_budget_tokens+v.answer_reserve_tokens>v.wire_max_tokens)return null;
+  return Object.fromEntries(["output_family","finish_reason","requested_max_tokens","wire_max_tokens","effective_max_tokens","context_tokens","reasoning_budget_tokens","answer_reserve_tokens","reasoning_budget_status","thinking_tokens","total_tokens"].map(k=>[k,v[k]]));
+}
 function safeCode(error){const code=error?.code;return typeof code==="string"&&/^[A-Z0-9_]{1,100}$/.test(code)?code:"COMMAND_MODEL_CALL_FAILED";}
 // Project a native provider failure as bounded evidence in the existing call
 // observation. It is not a candidate, successful generation or retry/slot
@@ -657,7 +673,8 @@ function createCommandModule({aiCore,allowExternalQualification=false,standalone
           !error.outcome_unknown&&!error.meta.outcome_unknown&&error.meta.upstream_generation_recovery==null&&error.meta.upstream_terminal_failure==null&&
           /^[a-f0-9]{64}$/.test(error.meta.telemetry?.request_body_sha256||"")&&Number.isSafeInteger(limit?.effective_max_tokens)&&limit.effective_max_tokens===maxTokensByModel[model]&&
           Number.isSafeInteger(limit.context_tokens)&&limit.context_tokens>limit.effective_max_tokens?{authority:"COMMAND_GATE_TERMINAL_OUTPUT_LIMIT",request_body_sha256:error.meta.telemetry.request_body_sha256,generation_ceiling:limit.effective_max_tokens,context_capacity:limit.context_tokens}:null;
-        calls.push({model,status:"FAILED",error_code:safeCode(error),output:null,...(executionFailure?{execution_failure:executionFailure}:{}),...(terminalLimit?{terminal_output_limit_observed:terminalLimit}:{}),...(["OUTPUT_LIMIT","REASONING_ONLY","EMPTY_FINAL","UNEXPECTED_TOOL_CALL","OTHER_FINISH"].includes(error?.meta?.completion_kind)?{completion_kind:error.meta.completion_kind}:{}),telemetry:telemetry(response?.telemetry||error?.meta?.telemetry),...provenance(),...diagnostic,...selectionDiagnostic,...deliverableDiagnostic,...graphDiagnostic});
+        const plannerLimit=!planningDeliverable&&!advisory?plannerOutputLimit(error,model,planningSelection?PERSONAL_PLANNING_SELECTION_ENVELOPE:developmentSelection?PERSONAL_DEVELOPMENT_SELECTION_ENVELOPE:PERSONAL_PLAN_ENVELOPE,maxTokensByModel[model]):null;
+        calls.push({model,status:"FAILED",error_code:safeCode(error),output:null,...(plannerLimit?{planner_output_limit:plannerLimit}:{}),...(executionFailure?{execution_failure:executionFailure}:{}),...(terminalLimit?{terminal_output_limit_observed:terminalLimit}:{}),...(["OUTPUT_LIMIT","REASONING_ONLY","EMPTY_FINAL","UNEXPECTED_TOOL_CALL","OTHER_FINISH"].includes(error?.meta?.completion_kind)?{completion_kind:error.meta.completion_kind}:{}),telemetry:telemetry(response?.telemetry||error?.meta?.telemetry),...provenance(),...diagnostic,...selectionDiagnostic,...deliverableDiagnostic,...graphDiagnostic});
         return null;
       }
     }

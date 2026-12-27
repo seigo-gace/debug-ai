@@ -88,6 +88,33 @@ function projectNativeScoutTask(user){
  const overhead=Math.max(0,duplicateBytes-saved);
  return saved>0&&saved>=overhead?candidate:user;
 }
+// Assigned graph Scout already has canonical originals and a mandatory
+// source.read proof. Reuse the direct Scout's exact source projection only
+// on this request-only view, leaving the admitted user / result identity intact.
+function projectNativeGraphScoutEvidence(user,{records,repo,revision}={}){
+ if(typeof user!=="string"||!Array.isArray(records)||typeof repo!=="string"||typeof revision!=="string")return user;
+ let value;try{value=JSON.parse(user);}catch{return user;}
+ if(value?.task?.assigned_graph_research!==true||!Array.isArray(value.evidence)||Object.hasOwn(value,"scout_source_projection_policy"))return user;
+ const {codeScoutEvidencePromptView,evidencePromptView}=require("../workflow.js"),{assertEvidenceRecord}=require("./evidence-registry.js");
+ const indexed=new Map(),ambiguous=new Set();
+ for(const record of records){
+   if(!record||typeof record.evidence_id!=="string")continue;
+   if(indexed.has(record.evidence_id)&&contentHash(indexed.get(record.evidence_id))!==contentHash(record))ambiguous.add(record.evidence_id);
+   indexed.set(record.evidence_id,record);
+ }
+ let changed=false;const evidence=value.evidence.map(view=>{
+   const id=view?.evidence_id,record=indexed.get(id);
+   if(!record||ambiguous.has(id)||record.source_type!=="LOCAL_RUNTIME")return view;
+   try{assertEvidenceRecord(record);}catch{return view;}
+   if(contentHash(evidencePromptView([record])[0])!==contentHash(view))return view;
+   const projected=codeScoutEvidencePromptView([record],repo,revision)[0];
+   if(projected?.omission_reason!=="BOUNDED_SOURCE_READ")return view;
+   changed=true;return projected;
+ });
+ if(!changed)return user;
+ const out=JSON.stringify({...value,evidence,scout_source_projection_policy:"PARTIAL source projections identify original repository-relative source and version SHA-256; source.read obtains omitted bytes. Projection is not full source or call proof. Preserve original source evidence and exact quotes."});
+ return Buffer.byteLength(out,"utf8")<Buffer.byteLength(user,"utf8")?out:user;
+}
 function createBroker({source,root,binding,task,phase=null,deleteHashes={},repairOperations=[]}){
  const snapshot=path.join(root,"source"),candidate=path.join(root,"candidate");
  const copied=copySnapshot(source,snapshot);verifySnapshotCopy(snapshot,copied.manifest);
@@ -376,7 +403,7 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
    const receipt=loadEnvelope();if(receipt===null)return null;
    if(receipt?.binding_digest!==binding.binding_digest||receipt.schema!=="debugai.pydantic-scout-receipt/v1")fail("PYDANTIC_SCOUT_RECEIPT_INVALID");return receipt;
  }
- async function dispatchScout({binding,system,user,selectedSkillIds,tools,executeScoutTool,accountDispatch,loadEnvelope,settleEnvelope}){
+ async function dispatchScout({binding,system,user,selectedSkillIds,tools,executeScoutTool,accountDispatch,loadEnvelope,settleEnvelope,sourceContext}){
    if(binding.owner_route_binding!==route_binding||binding.model!==gate.model_id||contentHash({system,user,selectedSkillIds,tools,skillCatalog:scoutSkillCatalog(user)})!==binding.input_digest||typeof executeScoutTool!=="function"||typeof accountDispatch!=="function")fail("PYDANTIC_SCOUT_BINDING_MISMATCH");
    if(typeof settleEnvelope!=="function"||reconcileScout({binding,loadEnvelope}))fail("PYDANTIC_SCOUT_ALREADY_SETTLED");
    const root=fs.mkdtempSync(path.join(os.tmpdir(),"lord-scout-"));
@@ -386,7 +413,14 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
      const procedures=scoutSkillCatalog(user);
      if(!Array.isArray(selectedSkillIds)||!selectedSkillIds.length||selectedSkillIds.some(id=>!procedures.some(s=>s.id===id))||new Set(selectedSkillIds).size!==selectedSkillIds.length)fail("PYDANTIC_SCOUT_SKILL_NOT_ADMITTED");
      const workerSupport=support?{...support,purpose:"code_scout"}:null;
-     const {final,requests,supportReceipts,observations,skillObservations,historyProjections}=await invokeSdk({root,config:{mode:"scout",binding_digest:binding.binding_digest,task:projectNativeScoutTask(user),system,procedures,tools,recommended_skills:selectedSkillIds},broker:null,accountDispatch,executeScoutTool,workerSupport});
+     let wireUser=projectNativeScoutTask(user);
+     if(sourceContext&&tools.includes("source.read")){
+       const repo=repoPolicy.assertRepo(sourceContext.repo);
+       const projected=projectNativeGraphScoutEvidence(wireUser,{records:sourceContext.records,repo,revision:binding.repository_revision});
+       if(projected!==wireUser&&repositorySnapshotId(repo,{allowMissingGitMarker:true})!==binding.repository_revision)fail("PYDANTIC_SCOUT_REPOSITORY_BINDING_MISMATCH");
+       wireUser=projected;
+     }
+     const {final,requests,supportReceipts,observations,skillObservations,historyProjections}=await invokeSdk({root,config:{mode:"scout",binding_digest:binding.binding_digest,task:wireUser,system,procedures,tools,recommended_skills:selectedSkillIds},broker:null,accountDispatch,executeScoutTool,workerSupport});
      if(typeof final.result!=="string"||!final.result.trim()||final.result.length>LIMIT)fail("PYDANTIC_SCOUT_RESULT_INVALID");
      const receipt={schema:"debugai.pydantic-scout-receipt/v1",binding_digest:binding.binding_digest,model:binding.model,authority:"MODEL_ASSESSMENT_ONLY",result:final.result,model_calls:requests,tool_calls:final.tool_calls,skill_observation:{schema:"debugai.pydantic-skill-observation/v1",catalog:procedures.map(s=>s.id),recommended:selectedSkillIds,active_on_model_request:skillObservations,authority:"PROCEDURE_ACTIVATION_ONLY"},...(historyProjections.length?{history_projection_observations:historyProjections}:{}),observations:observations.map(o=>({round:o.round,results:o.results.map(({request,effect_id,request_fingerprint,result})=>({request,effect_id,request_fingerprint,result_digest:contentHash(result)}))})),...(workerSupport?{support_observations:supportReceipts.map(r=>({support:r.support,audit:r.audit,...(r.provider_observation?{provider_observation:r.provider_observation}:{})}))}:{})};
      validateScoutSkillObservation(receipt.skill_observation,{task:user,selectedSkillIds,modelCalls:requests});
@@ -395,4 +429,4 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
  }
  return Object.freeze({route_binding,public_asset:PYDANTIC_ASSET,repair_overlay_schema:"debugai.pydantic-repair-base/v1",tool_observation_schema:"debugai.pydantic-tool-observation/v1",dispatch,reconcile,dispatchScout,reconcileScout});
 }
-module.exports={projectScoutSourceHistory,nativeCandidateSkillPhase,projectNativeCandidateTask,projectNativeScoutTask,createPydanticCandidatePort,makeOwnerEnvelopePayload,readOwnerEnvelopePayload,scoutSkillCatalog,validateScoutSkillObservation};
+module.exports={projectNativeGraphScoutEvidence,projectScoutSourceHistory,nativeCandidateSkillPhase,projectNativeCandidateTask,projectNativeScoutTask,createPydanticCandidatePort,makeOwnerEnvelopePayload,readOwnerEnvelopePayload,scoutSkillCatalog,validateScoutSkillObservation};

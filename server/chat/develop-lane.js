@@ -171,7 +171,7 @@ async function runDevelopTurn({aiCore,serverCommand,instruction,commandMode="QWE
   if(executionProfile==="PERSONAL_DEVELOPMENT"&&targetRepo){
     // A free-text fallback cannot admit a durable workflow. Preserve the real
     // failure and bounded validator diagnostics instead of generating a plan-only answer.
-    const validation_diagnostics=(evaluated.calls||[]).filter(c=>c.validation_field||c.completion_kind).map(c=>({model:c.model,error_code:c.error_code,...(c.validation_field?{field:c.validation_field,type:c.validation_type}:{}),...(c.completion_kind?{completion_kind:c.completion_kind,prompt_tokens:c.telemetry?.prompt_tokens??null,completion_tokens:c.telemetry?.completion_tokens??null}:{})}));
+    const validation_diagnostics=(evaluated.calls||[]).filter(c=>c.validation_field||c.completion_kind).map(c=>({model:c.model,error_code:c.error_code,...(c.validation_field?{field:c.validation_field,type:c.validation_type}:{}),...(c.completion_kind?{completion_kind:c.completion_kind,prompt_tokens:c.telemetry?.prompt_tokens??null,completion_tokens:c.telemetry?.completion_tokens??null,...(c.planner_output_limit?{planner_output_limit:c.planner_output_limit}:{})}:{})}));
     return {content:"開発計画の構造化出力が受理されませんでした。実行未開始: "+String(evaluated.reason||evaluated.state),model_id:"debugai-develop-lane",finish_reason:"stop",develop:{planning_weight_identity:planningWeight,command_mode:commandMode,state:evaluated.state,reason:evaluated.reason||null,evidence_ids:evidence.map(e=>e.evidence_id),validation_diagnostics}};
   }
   const observation=evidence.map(item=>"["+item.evidence_id+"]\n"+item.observation).join("\n\n");
