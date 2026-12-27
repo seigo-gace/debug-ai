@@ -136,7 +136,7 @@ for(const acceptance of ['legacy','all-source','one-each','model-only','one-edit
  }finally{if(server.listening){server.closeAllConnections();await new Promise(r=>server.close(r));}lock.close();fs.rmSync(root,{recursive:true,force:true});}
 });
 
-for(const {reviewerReject=false,loss=null} of [{},{reviewerReject:true},{loss:'stored-result'},{loss:'unknown-result'},{loss:'downstream-unknown'},{loss:'legacy'}])test('DASD native advisory returns to original conflicting Qwen research and fresh source review; reviewerReject='+reviewerReject+'; loss='+loss,{timeout:30000},async()=>{
+for(const {reviewerReject=false,loss=null,duplicate=false} of [{},{reviewerReject:true},{loss:'stored-result',duplicate:true},{loss:'stored-result'},{loss:'unknown-result'},{loss:'downstream-unknown'},{loss:'legacy'}])test('DASD native advisory returns to original conflicting Qwen research and fresh source review; reviewerReject='+reviewerReject+'; loss='+loss+'; duplicate='+duplicate,{timeout:30000},async()=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'lord-dasd-qwen-research-')),repo=path.join(root,'repo'),runtimeRoot=path.join(root,'runtime');fs.mkdirSync(repo);fs.writeFileSync(path.join(repo,'a.js'),'module.exports=42;\n');fs.mkdirSync(runtimeRoot,{mode:0o700});
  const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,'durable')}),policy=new RepoPolicy({workspaceRoot:root,allowlist:'repo'}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
  const original='Compare official v1.2.3 --fixture-flag strict validation at the CLI and associated configuration guide; explain the apparently conflicting scope.',sentinel='DASD_ADVISORY_SCOPE: distinguish CLI validation from configuration documentation.',answer='The CLI flag enables strict input validation; the separate guide describes configuration only. The two statements have different scopes.';
@@ -182,7 +182,8 @@ for(const {reviewerReject=false,loss=null} of [{},{reviewerReject:true},{loss:'s
    const packet=p.task,ctx=JSON.parse(packet.context);assert.equal(ctx.assigned_work.task_id,'research');assert.equal(ctx.assigned_work.role,'researcher');assert.equal(ctx.prior_work.research_status,'CONTRADICTORY_EVIDENCE');assert.ok(packet.evidence.filter(r=>JSON.parse(r.observation).source_type==='OFFICIAL_EXTERNAL').length===2);
    const content={disposition:'PLAN',expected_decision:'Source conditions differ; advisory only.',action_plan:['Compare the exact original conditions'],model_selection:{roles:['researcher'],policy:'advisory only',work_graph:[{...ctx.assigned_work,depends_on:[]}]},tool_selection:'existing source',correction:sentinel,verification:'independent original review',completion_criteria:'original requested source comparison',evidence_refs:packet.evidence.map(r=>r.evidence_id),unknowns:[]};
    res.writeHead(200,{'content-type':'text/event-stream','X-AI-Core-Local-Token-Budget':JSON.stringify({context_tokens:32768,effective_max_tokens:4096})});
-   const rows=[{model,choices:[{delta:{reasoning_content:'PRIVATE_FIXTURE_REASONING'},finish_reason:null}]},{model,choices:[{delta:{content:JSON.stringify(content)},finish_reason:'stop'}]},{model,choices:[],usage:{prompt_tokens:100,completion_tokens:1200,total_tokens:1300,thinking_tokens:1030}}];
+   const outputWire=duplicate?JSON.stringify(content).replace('"disposition":"PLAN"','"disposition":"NEEDS_EVIDENCE","disposition":"PLAN"'):JSON.stringify(content);
+   const rows=[{model,choices:[{delta:{reasoning_content:'PRIVATE_FIXTURE_REASONING'},finish_reason:null}]},{model,choices:[{delta:{content:outputWire},finish_reason:'stop'}]},{model,choices:[],usage:{prompt_tokens:100,completion_tokens:1200,total_tokens:1300,thinking_tokens:1030}}];
    res.end(rows.map(r=>'data: '+JSON.stringify(r)+'\n\n').join('')+'data: [DONE]\n\n');return;
  }
  assert.equal(model,PERSONAL_MODEL_IDS.qwen38);
@@ -215,6 +216,19 @@ for(const {reviewerReject=false,loss=null} of [{},{reviewerReject:true},{loss:'s
   if(loss){
    assert.equal(lost,1);assert.equal(arbitrations,1);
    if(receiptRef)assert.deepEqual(authority.readDurableRecord(receiptRef),receipt);
+   if(duplicate){
+    // Complete native HTTP response, known invalid inner advisory, then
+    // simulated loss after the original command result is durably committed.
+    // Recovery must not accept the contradictory advice or start a different
+    // model/candidate on the authority of this invalid result.
+    assert.ok(receipt);assert.equal(receipt.payload.evaluation.state,"BLOCKED");
+    assert.equal(receipt.payload.evaluation.calls[0].error_code,"COMMAND_DASD_NATIVE_ADVISORY_RESPONSE_INVALID");
+    assert.equal(receipt.payload.evaluation.calls[0].output,null);
+    assert.equal(handoffWrites,0);assert.deepEqual(calls,["research","dasd"]);
+    assert.notEqual(st.read_only_research?.requested_result_complete,true);
+    const count=calls.length;assert.equal((await workflow.startAnalysis(input,opts)).run_id,accepted.run_id);await workflow.recoverStartup({awaitCompletion:true});assert.equal(calls.length,count);assert.equal(acquisitions,1);assert.equal(fs.readFileSync(path.join(repo,"a.js"),"utf8"),"module.exports=42;\n");
+    console.log("DASD_DUPLICATE_RETAINED_INVALID",JSON.stringify({run:accepted.run_id,job:st.durable.job_status,calls,acquisitions,handoffWrites,no_repeat:true,physical:false}));return;
+   }
    if(loss!=='stored-result'){
     assert.equal(legacyStripped,loss==='legacy'?1:0);assert.equal(handoffWrites,loss==='downstream-unknown'?1:0);assert.equal(downstreamLost,loss==='downstream-unknown'?1:0);
     assert.deepEqual(calls,loss==='downstream-unknown'?['research','dasd','research']:['research','dasd']);

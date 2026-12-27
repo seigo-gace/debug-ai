@@ -184,3 +184,35 @@ test("actual Core native ceiling opt-in delegates DASD allocation and old owner 
  await assert.rejects(after.callCommandModel("dasd4b",{...opts(),reasoningBudgetTokens:100,thinkingOverride:true}),{code:"COMMAND_DASD_NATIVE_ADVISORY_INVALID"});assert.equal(calls.length,2);
  console.log("DASD_CORE_NATIVE_CEILING",JSON.stringify({old_route_explicit:true,new_route_native_ceiling:true,native_request_budget:receipt.reasoning_budget_tokens,answer_reserve:receipt.answer_reserve_tokens,input:receipt.input_tokens,application_status:receipt.settings_application_status,legacy_same_body:true,dispatches:calls.length}));
 });
+
+test("actual native DASD refuses ambiguous duplicate inner advisory keys before candidate acceptance",async t=>{
+ const canonical=JSON.stringify(answer);
+ const arms=[
+  {name:"contradictory-disposition",wire:canonical.replace('"disposition":"PLAN"','"disposition":"NEEDS_EVIDENCE","disposition":"PLAN"'),valid:false},
+  {name:"escaped-disposition",wire:canonical.replace('"disposition":"PLAN"','"dispo\\u0073ition":"NEEDS_EVIDENCE","disposition":"PLAN"'),valid:false},
+  {name:"nested-role",wire:canonical.replace('"roles":["diagnoser"]','"roles":["patch_engineer"],"roles":["diagnoser"]'),valid:false},
+  {name:"identical-key",wire:canonical.replace('"unknowns":[]','"unknowns":[],"unknowns":[]'),valid:false},
+  {name:"valid-escaped-key",wire:canonical.replace('"disposition":"PLAN"','"dispo\\u0073ition":"PLAN"'),valid:true},
+  {name:"valid-escaped-value",wire:JSON.stringify({...answer,expected_decision:'Literal "disposition": "PLAN" text, evidence only.'}),valid:true}
+ ];
+ let arm,posts=0;
+ const server=http.createServer(async(req,res)=>{
+  if(req.method==="GET"){res.setHeader("content-type","application/json");res.end(JSON.stringify({object:"list",data:[{object:"model",id}]}));return;}
+  posts++;let raw="";for await(const c of req)raw+=c;const body=JSON.parse(raw);
+  assert.equal(body.model,id);assert.equal(body.stream,true);
+  res.writeHead(200,{"content-type":"text/event-stream","X-AI-Core-Local-Token-Budget":JSON.stringify({context_tokens:8192,effective_max_tokens:4096})});
+  res.end(sse(terminal(arm.wire)));
+ });
+ await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(0,"127.0.0.1",resolve);});t.after(()=>new Promise(r=>server.close(r)));
+ const origin="http://127.0.0.1:"+server.address().port;
+ const ai=setup((url,o)=>{const {dispatcher,...req}=o;return fetch(origin+new URL(url).pathname,req);});
+ for(const row of arms){
+  arm=row;const before=posts,account=[];
+  const result=await createCommandModule({aiCore:ai}).evaluate({packet:packet(),mode:"QWEN_ONLY",deadlineAt:Date.now()+5000,maxTokensByModel:{dasd4b:4096},commandModel:"dasd4b",dispatchBudget:event=>account.push(event)});
+  console.log("DASD_ADVISORY_INNER_KEYS",JSON.stringify({name:row.name,state:result.state,candidate:!!result.selected_candidate,posts:posts-before,calls:result.calls.length}));
+  assert.equal(posts-before,1);assert.equal(result.calls.length,1);assert.deepEqual(account,[{kind:"MODEL_REQUEST"},{kind:"MODEL_USAGE",total_tokens:1300}]);
+  assert.equal(result.state,row.valid?"CANDIDATE_ONLY":"BLOCKED");
+  assert.equal(!!result.selected_candidate,row.valid);assert.equal(result.execution_authority,"NONE");
+  if(!row.valid){assert.equal(result.calls[0].error_code,"COMMAND_DASD_NATIVE_ADVISORY_RESPONSE_INVALID");assert.equal(result.calls[0].output,null);}
+ }
+});

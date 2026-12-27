@@ -381,6 +381,35 @@ function scopedPlanningDeliverableFormat(capability,options){
     reject("PERSONAL_PLANNING_REVISION_SCOPE_INVALID");
   return planningDeliverableResponseFormat(capability,scope,{unknowns:prior.unknowns,claims:bindings.map(x=>x?.claim_digest),evidence:packet.task.evidence.map(e=>e?.evidence_id)});
 }
+// Native advisory content is an inner JSON string; the Core envelope JSON
+// validation cannot detect ambiguous keys inside it. Use the native parser
+// for syntax and object shape, then a linear lexical pass over the validated
+// text to reject duplicate decoded keys within each actual object. Quoted
+// delimiters, escaped quotes and distinct sibling-object keys remain legal.
+function parseNativeAdvisoryObject(text){
+  const parsed=JSON.parse(text);
+  if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw Error();
+  const stack=[];
+  for(let i=0;i<text.length;i++){
+    const c=text[i];
+    if(c==="{")stack.push(new Set());
+    else if(c==="[")stack.push(null);
+    else if(c==="}"||c==="]")stack.pop();
+    else if(c==='"'){
+      const start=i++;
+      while(text[i]!=='"'){if(text[i]==="\\")i++;i++;}
+      let end=i+1;
+      while(end<text.length&&" \t\r\n".includes(text[end]))end++;
+      const keys=stack.at(-1);
+      if(keys&&text[end]===":"){
+        const key=JSON.parse(text.slice(start,i+1));
+        if(keys.has(key))throw Error();
+        keys.add(key);
+      }
+    }
+  }
+  return parsed;
+}
 function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dataClass,thinkingOverride,reasoningBudgetTokens,outputEnvelope,reviewPositiveAllowed,reviewNegativeAllowed,reviewEvidenceIds,reviewCitationTarget,scoutWorkItem,scoutPageFinal,scoutRepairScope,reviewSourceScope,reviewSynthesis,researchAcquisition,researchSourceTarget,researchQuoteLineIndices,researchRequirementItemIds,workItemRole,workItemStepKind,workItemEvidenceTools,promptCache,planningRevisionSections,mimoRoleStreaming,dasdNativeAdvisory,aiCoreInference}={},externalQualification){
   if(!spec)reject("COMMAND_MODEL_NOT_CONFIGURED");
   if(aiCoreInference!==undefined){if(dataClass!=="LOCAL_ONLY"||externalQualification!==false||model==="dasd4b"&&dasdNativeAdvisory!==true)reject("AI_CORE_INFERENCE_SUPPORT_REQUEST_INVALID");require("./core-inference-support.js").validateSupportRequest(aiCoreInference,model,maxTokens);}
@@ -645,7 +674,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
       // planner or durable command record. Semantic validation is still owned
       // by the existing PERSONAL_COMMAND_ADVISORY_V1 validator.
       if(choice?.finish_reason==="stop"&&typeof content==="string"&&content.trim()){
-        try{const parsed=JSON.parse(content);if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw Error();}
+        try{parseNativeAdvisoryObject(content);}
         catch{reject("COMMAND_DASD_NATIVE_ADVISORY_RESPONSE_INVALID",{telemetry,dispatch_started:true,retryable:false});}
       }
     }
