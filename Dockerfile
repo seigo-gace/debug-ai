@@ -120,8 +120,17 @@ USER root
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3-venv git ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && python3 -m venv /opt/lord-pydantic \
-    && /opt/lord-pydantic/bin/pip install --no-cache-dir --only-binary=:all: --require-hashes -r /app/server/control/requirements-pydantic-coder-cp311-hashes.txt \
+    && python3 -m venv /opt/lord-pydantic
+# The narrow mount is an always-present tracked directory; the approved
+# owner-provided wheels are ignored by Git and never copied into either image.
+# Only the Python package install can be offline; base/apt/npm remain separate.
+ARG DEBUG_AI_PYDANTIC_OFFLINE_WHEELS=false
+RUN --mount=type=bind,source=.pydantic-wheelhouse,target=/tmp/pydantic-wheelhouse \
+    case "$DEBUG_AI_PYDANTIC_OFFLINE_WHEELS" in \
+      false) /opt/lord-pydantic/bin/pip install --no-cache-dir --only-binary=:all: --require-hashes -r /app/server/control/requirements-pydantic-coder-cp311-hashes.txt ;; \
+      true) sh /app/scripts/install-pydantic-offline-wheels.sh /opt/lord-pydantic/bin/python /tmp/pydantic-wheelhouse/wheels-cp311 /app/server/control/requirements-pydantic-coder-cp311-hashes.txt ;; \
+      *) echo "INVALID_PYDANTIC_OFFLINE_WHEELS" >&2; exit 1 ;; \
+    esac \
     && /opt/lord-pydantic/bin/pip check \
     && /opt/lord-pydantic/bin/python -B -c "import runpy; runpy.run_path('/app/server/control/pydantic-coder-worker.py',run_name='dependency_check')" \
     && chown -R root:root /opt/lord-pydantic /app/server/control/pydantic-coder-worker.py \

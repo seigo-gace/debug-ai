@@ -15,3 +15,38 @@ An explicit controlling parent may add `role: "local_reviewer"` or `role: "code_
 ### Existing native Pydantic runtime option
 
 The current source has an existing optional Docker build target and `compose.pydantic.yml` overlay. It is not enabled by the default image. The authorized Runtime owner must verify the pinned interpreter/SDK and the actual Core support/model identity before using this option. Native Scout streaming follows the existing owner-configured `DEBUG_AI_MIMO_ROLE_STREAMING` flag; do not enable it by default or infer physical performance from a fixture. Both native Scout streaming and the existing Coder SDK streaming require the exact Core terminal marker after the completed transport, before accepting a result or further tool effects. Route identity includes the actual worker source hash and selected Scout stream mode. A change to either does not authorize rebinding a historical intent: retain the original compatible runtime or hold the unresolved Run for existing owner recovery. Use a fresh authorized comparison for new runtime settings; do not resend an unknown request. Idle durable BLOCKED or FAILED status remains incomplete even if the legacy display state is stale.
+
+
+### Optional Pydantic image: preverified local Python wheels (build only)
+
+The normal `debug-ai` image, runtime defaults and existing Core Gate settings
+are unchanged. The existing `compose.pydantic.yml` overlay opts into the
+`debug-ai-pydantic` target and native owner. Its normal build still uses the
+hash-pinned online CP311 wheel lock.
+
+For an authorized owner-provisioned Debian bookworm x86_64/CPython 3.11 wheel
+bundle, verify its original 31-file SHA256 manifest and the repository's
+`server/control/requirements-pydantic-coder-cp311-hashes.txt` before staging
+only `wheels-cp311/` under the Git-ignored `.pydantic-wheelhouse/` directory in
+the isolated build checkout. Do not commit wheel bytes or put secrets or other
+files there. The fixed BuildKit bind mount is read-only by default and mounts
+only this directory for the Python package install; wheels are not copied into
+the app image. Opt in to the existing target's offline Python install:
+
+```sh
+DEBUG_AI_PYDANTIC_OFFLINE_WHEELS=true docker compose -f compose.yaml -f compose.pydantic.yml build debug-ai
+```
+
+This is a build request only, not `up` or permission to replace a running
+container. Use the existing authorized Compose project, environment and
+isolated candidate image naming; verify the exact built image and dependency
+import check before any separately approved startup/qualification. Base
+images, apt, npm and other existing Docker stages may still need their
+previously authorized sources. This flag does not make the whole Docker build
+offline. Missing, extra, symlinked or hash-invalid wheels fail closed; there
+is no online fallback in the true branch. The native owner route now binds
+both the plain declaration and actual wheel hash lock; a changed route is
+not evidence that an old accepted intent can be rebound. Retain the exact
+old qualified owner/image for existing outcomes; do not force recovery on
+a new binding. Actual installed bytes, physical model and R2/E07 acceptance
+remain separate qualifications.

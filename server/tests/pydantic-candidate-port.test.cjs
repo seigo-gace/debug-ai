@@ -12,6 +12,18 @@ test("Pydantic owner rejects non-loopback or non-MiMo route and unadmitted proce
  assert.throws(()=>createPydanticCandidatePort({...params,gate:{...params.gate,model_id:"other"}}),/PYDANTIC_OWNER_CONFIGURATION_INVALID/);
  assert.throws(()=>createPydanticCandidatePort({...params,python:"python"}),/PYDANTIC_OWNER_CONFIGURATION_INVALID/);
 });
+test("native owner route includes the actual declared CP311 wheel hash lock",()=>{
+ const crypto=require("node:crypto"),{contentHash}=require("../../orchestrator/durable-contracts.js");
+ const hash=file=>crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+ const control=path.resolve(__dirname,"../control"),python=process.execPath,gate={origin:"http://127.0.0.1:18189",model_id:PERSONAL_MODEL_IDS.mimo9b,max_output_tokens:512};
+ const port=createPydanticCandidatePort({repoPolicy:{},runtimeEvidence:{},apiKey:"fixture-only",gate,python});
+ const legacy={asset:PYDANTIC_ASSET,worker_sha256:hash(path.join(control,"pydantic-coder-worker.py")),python_executable_sha256:hash(fs.realpathSync(python)),dependency_lock_sha256:hash(path.join(control,"requirements-pydantic-coder.txt")),worker_env_digest:contentHash({}),origin:gate.origin,model:gate.model_id,max_tokens:512,request_limit:64,support:null};
+ const expected={...legacy,dependency_wheel_lock_sha256:hash(path.join(control,"requirements-pydantic-coder-cp311-hashes.txt"))};
+ assert.equal(port.route_binding,contentHash(expected));
+ assert.notEqual(port.route_binding,contentHash(legacy));
+ assert.notEqual(port.route_binding,contentHash({...expected,dependency_wheel_lock_sha256:"f".repeat(64)}));
+ assert.throws(()=>port.reconcile({binding:{owner_route_binding:contentHash(legacy)},loadEnvelope:()=>assert.fail("old identity cannot read receipt")}),/PYDANTIC_OWNER_BINDING_MISMATCH/);
+});
 test("immutable owner envelope codec rejects wrong binding, byte and encoding changes",()=>{
  const {makeOwnerEnvelopePayload,readOwnerEnvelopePayload}=require("../control/pydantic-candidate-port.js");
  const digest=b=>require("node:crypto").createHash("sha256").update(b).digest("hex");

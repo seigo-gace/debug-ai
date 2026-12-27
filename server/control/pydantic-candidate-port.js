@@ -278,7 +278,7 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
  let pythonDigest;try{const real=fs.realpathSync(python);if(!fs.statSync(real).isFile())throw Error();pythonDigest=sha(fs.readFileSync(real));}catch{fail("PYDANTIC_WORKER_UNAVAILABLE");}
  const support=inferenceSupport?require("../adapters/core-inference-support.js").validateSupportRequest(inferenceSupport,"mimo9b",gate.max_output_tokens):null;
  if(typeof scoutStreaming!=="boolean"||scoutStreaming&&!support)fail("PYDANTIC_SCOUT_STREAM_NOT_ADMITTED");
- const route_binding=contentHash({asset:PYDANTIC_ASSET,...(scoutStreaming?{scout_streaming:true}:{}),worker_sha256:sha(fs.readFileSync(WORKER)),python_executable_sha256:pythonDigest,dependency_lock_sha256:sha(fs.readFileSync(path.join(__dirname,"requirements-pydantic-coder.txt"))),worker_env_digest:contentHash(workerEnv),origin:url.origin,model:gate.model_id,max_tokens:gate.max_output_tokens,request_limit:requestLimit,support});
+ const route_binding=contentHash({asset:PYDANTIC_ASSET,...(scoutStreaming?{scout_streaming:true}:{}),worker_sha256:sha(fs.readFileSync(WORKER)),python_executable_sha256:pythonDigest,dependency_lock_sha256:sha(fs.readFileSync(path.join(__dirname,"requirements-pydantic-coder.txt"))),dependency_wheel_lock_sha256:sha(fs.readFileSync(path.join(__dirname,"requirements-pydantic-coder-cp311-hashes.txt"))),worker_env_digest:contentHash(workerEnv),origin:url.origin,model:gate.model_id,max_tokens:gate.max_output_tokens,request_limit:requestLimit,support});
  function reconcile({binding,loadEnvelope}){
    if(binding.owner_route_binding!==route_binding)fail("PYDANTIC_OWNER_BINDING_MISMATCH");
    if(typeof loadEnvelope!=="function")fail("PYDANTIC_OWNER_DURABLE_STORE_REQUIRED");

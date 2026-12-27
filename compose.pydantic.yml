@@ -6,5 +6,7 @@ services:
   debug-ai:
     build:
       target: debug-ai-pydantic
+      args:
+        DEBUG_AI_PYDANTIC_OFFLINE_WHEELS: "${DEBUG_AI_PYDANTIC_OFFLINE_WHEELS:-false}"
     environment:
       DEBUG_AI_NATIVE_PYDANTIC_CODER: "true"
