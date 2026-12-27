@@ -197,6 +197,19 @@ function summary(command,result){
   return "DebugAI command complete";
 }
 
+// Both existing control services normalize the requested id before their
+// authoritative status lookup. A successful transport must not substitute a
+// foreign status receipt. Keep GitOps' historical QUEUED request schema;
+// all other successful status replies use the producer's status schema.
+function assertControlStatusReceipt(command,body,result){
+  const gitops=command==="gitops",id=String(body?.id||"").trim();
+  const expectedSchema=gitops?"debugai.gitops-status/v1":"debugai.server-command-status/v1";
+  const compatibleSchema=result?.schema===expectedSchema||gitops&&result?.state==="QUEUED"&&result?.schema==="debugai.gitops-request/v1";
+  if(!(gitops?/^gitops_[0-9a-f]{24}$/:/^cmd_[0-9a-f]{24}$/).test(id)||!result||typeof result!=="object"||Array.isArray(result)||result.id!==id||!compatibleSchema||!["QUEUED","RUNNING","PASS","FAIL"].includes(result.state)){
+    throw Error(gitops?"GITOPS_STATUS_RECEIPT_MISMATCH":"SERVER_COMMAND_STATUS_RECEIPT_MISMATCH");
+  }
+}
+
 async function execute(argv,{env=process.env,cwd=process.cwd()}={}){
   const parsed=parseArgs(argv),command=parsed.positional.shift();if(!command||command==="help"||parsed.flags.help)return{help:usage(),exitCode:command?0:2};const base=serverUrl(parsed.flags,env),sessionFile=stateFile(env),session=(["server-command","gitops","develop"].includes(command)||(["verify","patch","analyze","start"].includes(command)&&Object.hasOwn(parsed.flags,"input-json")))?null:loadState(sessionFile);let result;
   const request=(route,options={})=>requestJson(base,route,{...options,env});
@@ -214,6 +227,7 @@ async function execute(argv,{env=process.env,cwd=process.cwd()}={}){
     if(typeof parsed.flags["input-json"]!=="string")throw new Error("CONTROL_INPUT_JSON_REQUIRED");
     const body=JSON.parse(parsed.flags["input-json"]);
     result=await request(`/v1/${command}/${operation}`,{method:"POST",body});
+    if(operation==="status")assertControlStatusReceipt(command,body,result);
   }else if(command==="health")result=await request("/health");
   else if(command==="analyze"||command==="start"){
     let instruction,requestedRunId,repo;

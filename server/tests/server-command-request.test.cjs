@@ -77,7 +77,7 @@ test("HTTP and CLI reuse Server Command service request/status and GitOps contra
   const calls=[],request=f.service.request.bind(f.service),status=f.service.status.bind(f.service);
   f.service.request=body=>{calls.push(["request",body]);return request(body);};
   f.service.status=id=>{calls.push(["status",id]);return status(id);};
-  const gitOps={request(body){calls.push(["gitops-request",body]);return{state:"QUEUED"};},status(body){calls.push(["gitops-status",body]);return{state:"QUEUED"};}};
+  const gitOps={request(body){calls.push(["gitops-request",body]);return{state:"QUEUED"};},status(body){calls.push(["gitops-status",body]);return{schema:"debugai.gitops-request/v1",id:body.id,state:"QUEUED"};}};
   const server=createServer({workflow:{},serverCommand:f.service,gitOps});
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
   t.after(()=>new Promise(resolve=>server.close(resolve)));
@@ -91,7 +91,7 @@ test("HTTP and CLI reuse Server Command service request/status and GitOps contra
     await assert.rejects(execute(["server-command","request","--input-json",JSON.stringify(bad)],{env}),/SERVER_COMMAND_NOT_ALLOWED|REPO_NOT_ALLOWLISTED/);
   }
   for(const operation of ["request","status"]){
-    const body={repo:f.repo,id:"gitops_x",action:"publish",human_approved:false,expected_head:"a".repeat(40),files:["a.js"],candidate_id:"patch_x",candidate_hash:"b".repeat(64)};
+    const body={repo:f.repo,id:"gitops_"+"a".repeat(24),action:"publish",human_approved:false,expected_head:"a".repeat(40),files:["a.js"],candidate_id:"patch_x",candidate_hash:"b".repeat(64)};
     await execute(["gitops",operation,"--input-json",JSON.stringify(body)],{env});
     assert.deepEqual(calls.at(-1),[`gitops-${operation}`,body]);
   }
