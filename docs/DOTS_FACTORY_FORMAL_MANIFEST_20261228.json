@@ -6,8 +6,8 @@
     "Lord": {
       "base": "c5fbf843e518a2f272f9d314a1ca04e52b6539e6",
       "base_tree": "8c5d455b38676172713278291a8710fbf9cb7c75",
-      "head": "2142eea53d0d84a83697c678f7ce8c18dcbb2464",
-      "head_tree": "e975cc6657391991cbdd957371632cc9c580d7c7",
+      "head": "1ecc19ccff8108f4771e3c39c4070f13243c9881",
+      "head_tree": "0af0a088ad1805d67bed8270c3b62bd7c2063bce",
       "commits": [
         {
           "commit": "204bf8aa9b3685ff8fd3a982fa37cb43287abf69",
@@ -710,10 +710,200 @@
               }
             }
           ]
+        },
+        {
+          "commit": "c83fe5d6f8756bfe15be8d23885097fcd583a2fc",
+          "parent": "2142eea53d0d84a83697c678f7ce8c18dcbb2464",
+          "subject": "docs(factory): bind complete formal handoff to paired R2 correlation candidate and readback",
+          "classification": "DOCS_ONLY",
+          "patch": "patches/Lord-12-c83fe5d.patch",
+          "patch_sha256": "3de7cddc79960a86ec25ce52a186b2fba9e6ef60af6cacdba3e6654305909748",
+          "files": [
+            {
+              "path": "docs/DOTS_FACTORY_FORMAL_HANDOFF_20261228.md",
+              "before": {
+                "mode": "100644",
+                "blob": "ec2c19a1cbc7e4029cff15f1a2774130408310e4",
+                "sha256": "987ada32e61ce3108344309aa6d6782feaaaf89d610f77f1f142cc52eb95fec3",
+                "bytes": 15708
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "d6245e39ba5427eecdaf4934f1c394bc7092f8ed",
+                "sha256": "dca1e3fafd231763309bf7cf2f9f692babd0736348d3d81a195e48fe42cc42f1",
+                "bytes": 23991
+              }
+            },
+            {
+              "path": "docs/DOTS_FACTORY_FORMAL_MANIFEST_20261228.json",
+              "before": {
+                "mode": "100644",
+                "blob": "f189f98f695315c357021c32f640b85effa7ae3e",
+                "sha256": "4abd40b172f057cd0763e19799a5d1673ae83173180f202d6d4ef66a64bee0fc",
+                "bytes": 44548
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "c7b325cb69fd85b10de53318207d9597546cd88e",
+                "sha256": "bf96c473e4bd17e6c7a6bbcce17a3d7f9402105ab5cad21a4cb3b0baa37050c8",
+                "bytes": 57834
+              }
+            },
+            {
+              "path": "docs/DOTS_FACTORY_FORMAL_READBACK_20261228.json",
+              "before": null,
+              "after": {
+                "mode": "100644",
+                "blob": "ed5c6f7b9c904b4b0bcbcf76470ec934456d6984",
+                "sha256": "cb9a97e4782d33a38228090fcbab08c82070c94beb57153fa2f22e9e2a5cd409",
+                "bytes": 2308
+              }
+            },
+            {
+              "path": "docs/DOTS_PYTHON_FORMAL_DIAGNOSTIC_20261228.cjs",
+              "before": null,
+              "after": {
+                "mode": "100644",
+                "blob": "2cc02fcd17e49ec24d5fdb5f3e79b8964ea8fadb",
+                "sha256": "2514e20caa4e1babf916b0ca44c5f5bd4a1b05c4a40379beaa3fcc795c025a6b",
+                "bytes": 2258
+              }
+            }
+          ]
+        },
+        {
+          "commit": "00c6e319b62cef4704deefc0bfde4ff5c3c4c2b1",
+          "parent": "c83fe5d6f8756bfe15be8d23885097fcd583a2fc",
+          "subject": "test(r2): pin current Core fixture and explicit isolated repo policy",
+          "classification": "TEST_ONLY",
+          "patch": "patches/Lord-13-00c6e31.patch",
+          "patch_sha256": "6e6a515b735f7ff80a5c082cbf938444496d8f46969e7f2fe20bdc0897fc8ad0",
+          "files": [
+            {
+              "path": "server/tests/fixtures/native-scout-fresh-batch-gate.py",
+              "before": {
+                "mode": "100644",
+                "blob": "e892356f1f7f698f06db19eb39379b4da68082c2",
+                "sha256": "1df9e1753d343d3800608ddb7972bd07406dec67f4ad32fdcb94fe46a01bba18",
+                "bytes": 8223
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "e8b732f9549956ae3217e0f8214278680835333d",
+                "sha256": "c3c6cd71b6008af241f983c6bdedce8cb9e8d8a581cbedca45b10b0f39db7f64",
+                "bytes": 8294
+              }
+            },
+            {
+              "path": "server/tests/native-scout-fresh-batch.test.cjs",
+              "before": {
+                "mode": "100644",
+                "blob": "314a3a93fd670b0ecc9aa3b398b006ab0e7c984a",
+                "sha256": "87aa5a32017de2cba50e8ca59bf359af0a9d79bc2684bea9b0856d3a4f875863",
+                "bytes": 13110
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "eee92031e473ac1b7cdc6e1e3356983cee0646de",
+                "sha256": "11cad379c7fc8860cbf8613963a0c583ee1293296720b5cc3a599562fc340aa3",
+                "bytes": 13127
+              }
+            }
+          ]
+        },
+        {
+          "commit": "6e4d36159e1c087ed072aa486f3ba63e57f14a5e",
+          "parent": "00c6e319b62cef4704deefc0bfde4ff5c3c4c2b1",
+          "subject": "fix(lord): bind patch candidate requests to authoritative existing Run repository",
+          "classification": "PRODUCT",
+          "patch": "patches/Lord-14-6e4d361.patch",
+          "patch_sha256": "0db37ad8959a1fa129ec5a5b2e6ca24f21862409368091ce042d988640666794",
+          "files": [
+            {
+              "path": "bin/debugai.js",
+              "before": {
+                "mode": "100644",
+                "blob": "3589e6a486d8723ef12c3b5b126b4295435fb656",
+                "sha256": "7026b461f9e9270f2066f689e3854dbc3a26a8e08158ca1962f822236096dfce",
+                "bytes": 28565
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "82e79297cf623285cd5e9a0b3e74e24994ba5867",
+                "sha256": "b97aaa396f1252b7b60bc059610c5dea8030bc2ac080b2af982b2997860879a8",
+                "bytes": 29315
+              }
+            },
+            {
+              "path": "mcp/tests/mcp-run-receipt-identity.test.mjs",
+              "before": {
+                "mode": "100644",
+                "blob": "8581bee5db329b0b6e44329f025479e12b7efcde",
+                "sha256": "78aadd936bfb42b1dbf5af9143f948f8674c6a73a11e28671f55ce7e8adaf939",
+                "bytes": 5691
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "e7e0e422033e6ed2b04f952f18031724a88a4c23",
+                "sha256": "63f861bc77205d6b1fead7a16a067f88b8d4761c96dfd54fe652f679291417ea",
+                "bytes": 6858
+              }
+            },
+            {
+              "path": "server/tests/patch-run-repository-binding-http.test.cjs",
+              "before": null,
+              "after": {
+                "mode": "100644",
+                "blob": "935eccaea3bbea79d7d5f2eba65a3e0e6436cc4c",
+                "sha256": "27378bb107181bf1fa1d13ed2117ec7cbdc528fc9ab812c6a241bf99065815da",
+                "bytes": 4383
+              }
+            },
+            {
+              "path": "server/workflow.js",
+              "before": {
+                "mode": "100644",
+                "blob": "395de5483e932f96547e8ea7945ba916853e97bd",
+                "sha256": "8312d239dbd0eb98ce3b9032162eb13c47a3d101cb2d1f9cfe4d31d00af0d7b7",
+                "bytes": 704839
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "6a3f0cb965470a918fd18b633f4bc15f9f14f8f2",
+                "sha256": "a33899b43e8494e2c9bd3695a9af80352458432518f6ba36a43e383107608f77",
+                "bytes": 705506
+              }
+            }
+          ]
+        },
+        {
+          "commit": "1ecc19ccff8108f4771e3c39c4070f13243c9881",
+          "parent": "6e4d36159e1c087ed072aa486f3ba63e57f14a5e",
+          "subject": "test(deployment): separate source-only assertions from explicit runtime-image tests",
+          "classification": "TEST_ONLY",
+          "patch": "patches/Lord-15-1ecc19c.patch",
+          "patch_sha256": "5d490f78cb607b7a83f2d40b90bd052e5c1226956cc33663f3499cd55f6fd78f",
+          "files": [
+            {
+              "path": "server/tests/independent-admin-port.test.cjs",
+              "before": {
+                "mode": "100644",
+                "blob": "68080ec1cbe095acadc0f94e7727b080d0fbaf53",
+                "sha256": "4bd9944433d1e5959428a7998a4270790f85f5a6afe167c32827d48ece30ba7d",
+                "bytes": 1768
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "f27b6061fc210b2b7d268a501fc9aef0dcac6c28",
+                "sha256": "206bbfce94ab257241bcf6d5e3f8903d8cddc92cc43c7b13fc26f66dc5e4b72c",
+                "bytes": 2728
+              }
+            }
+          ]
         }
       ],
       "combined_patch": "patches/Lord-combined.patch",
-      "combined_patch_sha256": "d2b4215238678b91b31abb5364803dc37a70509437b9834da5b9bb44ba027865",
+      "combined_patch_sha256": "c69310d9c00f70536c7136fec63fcce9994a0738a10c31c1fd37e54474b5cd27",
       "files": [
         {
           "path": "bin/debugai.js",
@@ -725,9 +915,9 @@
           },
           "after": {
             "mode": "100644",
-            "blob": "3589e6a486d8723ef12c3b5b126b4295435fb656",
-            "sha256": "7026b461f9e9270f2066f689e3854dbc3a26a8e08158ca1962f822236096dfce",
-            "bytes": 28565
+            "blob": "82e79297cf623285cd5e9a0b3e74e24994ba5867",
+            "sha256": "b97aaa396f1252b7b60bc059610c5dea8030bc2ac080b2af982b2997860879a8",
+            "bytes": 29315
           }
         },
         {
@@ -750,9 +940,9 @@
           "before": null,
           "after": {
             "mode": "100644",
-            "blob": "ec2c19a1cbc7e4029cff15f1a2774130408310e4",
-            "sha256": "987ada32e61ce3108344309aa6d6782feaaaf89d610f77f1f142cc52eb95fec3",
-            "bytes": 15708
+            "blob": "d6245e39ba5427eecdaf4934f1c394bc7092f8ed",
+            "sha256": "dca1e3fafd231763309bf7cf2f9f692babd0736348d3d81a195e48fe42cc42f1",
+            "bytes": 23991
           }
         },
         {
@@ -760,9 +950,29 @@
           "before": null,
           "after": {
             "mode": "100644",
-            "blob": "f189f98f695315c357021c32f640b85effa7ae3e",
-            "sha256": "4abd40b172f057cd0763e19799a5d1673ae83173180f202d6d4ef66a64bee0fc",
-            "bytes": 44548
+            "blob": "c7b325cb69fd85b10de53318207d9597546cd88e",
+            "sha256": "bf96c473e4bd17e6c7a6bbcce17a3d7f9402105ab5cad21a4cb3b0baa37050c8",
+            "bytes": 57834
+          }
+        },
+        {
+          "path": "docs/DOTS_FACTORY_FORMAL_READBACK_20261228.json",
+          "before": null,
+          "after": {
+            "mode": "100644",
+            "blob": "ed5c6f7b9c904b4b0bcbcf76470ec934456d6984",
+            "sha256": "cb9a97e4782d33a38228090fcbab08c82070c94beb57153fa2f22e9e2a5cd409",
+            "bytes": 2308
+          }
+        },
+        {
+          "path": "docs/DOTS_PYTHON_FORMAL_DIAGNOSTIC_20261228.cjs",
+          "before": null,
+          "after": {
+            "mode": "100644",
+            "blob": "2cc02fcd17e49ec24d5fdb5f3e79b8964ea8fadb",
+            "sha256": "2514e20caa4e1babf916b0ca44c5f5bd4a1b05c4a40379beaa3fcc795c025a6b",
+            "bytes": 2258
           }
         },
         {
@@ -778,6 +988,21 @@
             "blob": "aba65bdd3fc7cd35575bcdbacbb3a043cbe09200",
             "sha256": "856d2b767057d68a027bb385b586a123d3bc66e7f96d5ec0dc02cbe096851c43",
             "bytes": 11202
+          }
+        },
+        {
+          "path": "mcp/tests/mcp-run-receipt-identity.test.mjs",
+          "before": {
+            "mode": "100644",
+            "blob": "8581bee5db329b0b6e44329f025479e12b7efcde",
+            "sha256": "78aadd936bfb42b1dbf5af9143f948f8674c6a73a11e28671f55ce7e8adaf939",
+            "bytes": 5691
+          },
+          "after": {
+            "mode": "100644",
+            "blob": "e7e0e422033e6ed2b04f952f18031724a88a4c23",
+            "sha256": "63f861bc77205d6b1fead7a16a067f88b8d4761c96dfd54fe652f679291417ea",
+            "bytes": 6858
           }
         },
         {
@@ -1030,9 +1255,9 @@
           },
           "after": {
             "mode": "100644",
-            "blob": "e892356f1f7f698f06db19eb39379b4da68082c2",
-            "sha256": "1df9e1753d343d3800608ddb7972bd07406dec67f4ad32fdcb94fe46a01bba18",
-            "bytes": 8223
+            "blob": "e8b732f9549956ae3217e0f8214278680835333d",
+            "sha256": "c3c6cd71b6008af241f983c6bdedce8cb9e8d8a581cbedca45b10b0f39db7f64",
+            "bytes": 8294
           }
         },
         {
@@ -1045,9 +1270,9 @@
           },
           "after": {
             "mode": "100644",
-            "blob": "68080ec1cbe095acadc0f94e7727b080d0fbaf53",
-            "sha256": "4bd9944433d1e5959428a7998a4270790f85f5a6afe167c32827d48ece30ba7d",
-            "bytes": 1768
+            "blob": "f27b6061fc210b2b7d268a501fc9aef0dcac6c28",
+            "sha256": "206bbfce94ab257241bcf6d5e3f8903d8cddc92cc43c7b13fc26f66dc5e4b72c",
+            "bytes": 2728
           }
         },
         {
@@ -1075,9 +1300,9 @@
           },
           "after": {
             "mode": "100644",
-            "blob": "314a3a93fd670b0ecc9aa3b398b006ab0e7c984a",
-            "sha256": "87aa5a32017de2cba50e8ca59bf359af0a9d79bc2684bea9b0856d3a4f875863",
-            "bytes": 13110
+            "blob": "eee92031e473ac1b7cdc6e1e3356983cee0646de",
+            "sha256": "11cad379c7fc8860cbf8613963a0c583ee1293296720b5cc3a599562fc340aa3",
+            "bytes": 13127
           }
         },
         {
@@ -1113,6 +1338,16 @@
             "blob": "89c65df01e5e48b8a3289d058e5e1fb986bdf955",
             "sha256": "a280d101bb344b5b12af50327a99438d408863c4401daaeb500835f7b4c85206",
             "bytes": 3529
+          }
+        },
+        {
+          "path": "server/tests/patch-run-repository-binding-http.test.cjs",
+          "before": null,
+          "after": {
+            "mode": "100644",
+            "blob": "935eccaea3bbea79d7d5f2eba65a3e0e6436cc4c",
+            "sha256": "27378bb107181bf1fa1d13ed2117ec7cbdc528fc9ab812c6a241bf99065815da",
+            "bytes": 4383
           }
         },
         {
@@ -1190,9 +1425,9 @@
           },
           "after": {
             "mode": "100644",
-            "blob": "395de5483e932f96547e8ea7945ba916853e97bd",
-            "sha256": "8312d239dbd0eb98ce3b9032162eb13c47a3d101cb2d1f9cfe4d31d00af0d7b7",
-            "bytes": 704839
+            "blob": "6a3f0cb965470a918fd18b633f4bc15f9f14f8f2",
+            "sha256": "a33899b43e8494e2c9bd3695a9af80352458432518f6ba36a43e383107608f77",
+            "bytes": 705506
           }
         }
       ],
@@ -1420,12 +1655,79 @@
       "8125482239",
       "8125527464"
     ],
-    "python_formal_generated_failure": "FINAL_INVALID_REPORT_PENDING_EXACT_RECEIPT"
+    "python_formal_generated_failure": "FINAL_INVALID_REPORT_PENDING_EXACT_RECEIPT",
+    "current_report_image": "sha256:fc9f4de7e6ce8ab99f4c987f68a28d365eb3953847534e25632e761c53af134a",
+    "current_report": "Issue124#8126170054",
+    "current_clean_head": "214e57381431a153b082771808f7051e4cf2f19d",
+    "current_dirty_worktree": "EXACT_FULL_SOURCE_NOT_ATTESTED",
+    "qwen_formal_pre_b0ca_source_sha256": "ae33cba484bb8ef2dae6f936cebaee236e68999419b200dd6763c6d5eba926e0",
+    "qwen_formal_sha_correction": "Issue124#8126174074",
+    "python_prior_b3_fingerprint": "UUUU4",
+    "python_exact_current_failure": "PENDING_SOURCE_AND_FAILURE_RECEIPT",
+    "current_latest_report": "Issue124#8126257907",
+    "current_latest_image_prefix": "f6bf31fc",
+    "qwen_conditional_delta_reported_applied": true,
+    "qwen_both_exports_reported": true,
+    "qwen_formal_regression_retest": "NOT_RUN",
+    "mcp_tools_reported": 14,
+    "current_exact_all_source": "NOT_ATTESTED",
+    "python_fc9_fingerprint_guard": "IMAGE_CHANGED_NO_CLASSIFICATION",
+    "python_current_f6bf_readback": "PENDING",
+    "python_earlier_variant_crosswalk_sha256": "f90c5cf430ecacdae3ffa0bc1ccb7025659317aaa721ee6440a646f668ee7037",
+    "python_extended_current": {
+      "image": "sha256:f6bf31fc935e1a9c7aa0ea10eca4f336612be2ff159f926a6c77521e28b76196",
+      "request": "req_0eefcf319b2ba1d2cc7d139a",
+      "request_commit": "a307c980ee2cd3e26a36bab1baa1f534d95b2e95",
+      "workflow": 52145751346,
+      "artifact": 17990532873,
+      "artifact_sha256": "663a4fd203210ea14d05e7897a487b806877c5a6313abf73fda95eeafa4036ee",
+      "receipt": "https://github.com/G-ACE-inc/server-core/issues/446#issuecomment-8126328225",
+      "exit": 0,
+      "stdout_bytes": 22,
+      "stdout_sha256": "b8b04cdcafa84be5649485ee52ded2748a281a1892dbad61416d3578921feb4c",
+      "finite_readback": "PY_FORMAL_EXT F=UUUU4",
+      "exact_git_file_versions_checked": 68,
+      "codebook_sha256": "f90c5cf430ecacdae3ffa0bc1ccb7025659317aaa721ee6440a646f668ee7037",
+      "formal_clean_head_codes": "MaaaM",
+      "guard": "CURRENT_DOCUMENTED_IMAGE_ONLY",
+      "interpretation": "Four formal files differ from every known Git version. Orchestrator matches current candidate. Actual formal implementation and failure receipt still required. No overwrite."
+    },
+    "latest_qwen_repair": {
+      "report": "Issue124#8126257907",
+      "image": "sha256:f6bf31fc935e1a9c7aa0ea10eca4f336612be2ff159f926a6c77521e28b76196",
+      "exact_verifier_sha256": "a41f06459a4a7ca2fda1d75d91ca0307868ff39bf27597ca131b4f7966f9257e",
+      "formal_qwen_full_retest": false,
+      "core_deployed": "NOT_ATTESTED"
+    }
   },
-  "previous_manifest_sha256": "4abd40b172f057cd0763e19799a5d1673ae83173180f202d6d4ef66a64bee0fc",
+  "previous_manifest_sha256": "bf96c473e4bd17e6c7a6bbcce17a3d7f9402105ab5cad21a4cb3b0baa37050c8",
   "paired_product_targets": {
-    "Lord": "2142eea53d0d84a83697c678f7ce8c18dcbb2464",
+    "Lord": "6e4d36159e1c087ed072aa486f3ba63e57f14a5e",
+    "Lord_product_tree": "8541c42d31b6cb95dd7035070af5040fc1101ae8",
+    "Lord_test_target": "1ecc19ccff8108f4771e3c39c4070f13243c9881",
+    "Lord_test_tree": "0af0a088ad1805d67bed8270c3b62bd7c2063bce",
     "Core": "17586bdbe6339598e65d6522e0eed9c0ae2ccb34",
     "future_docs_only_update": "NO_PRODUCT_REBUILD_REQUIRED_IF_PRODUCT_PATH_HASHES_UNCHANGED"
+  },
+  "conditional_existing_qwen_semantic_delta": {
+    "old_commit": "7be93f1a0d6c431107c6bc37974d630909fccd7a",
+    "prerequisite": "b0ca04b5f2f5212a4d6181b1e4478bc006c914b1",
+    "extension": "767d08d2844f6f0a6c6bec2c89ff9c38e96a0d83",
+    "file": "server/control/source-verifier.js",
+    "exact_before": {
+      "mode": "100644",
+      "blob": "ec2194ad8c68cd5c09bdab8dccb5d9f3aab4ec37",
+      "sha256": "ae33cba484bb8ef2dae6f936cebaee236e68999419b200dd6763c6d5eba926e0",
+      "bytes": 23459
+    },
+    "exact_after": {
+      "mode": "100644",
+      "blob": "26d1452fc8b6c7375dc33e3f2f15af46514b57fb",
+      "sha256": "a41f06459a4a7ca2fda1d75d91ca0307868ff39bf27597ca131b4f7966f9257e",
+      "bytes": 26426
+    },
+    "patch_sha256": "e7af283a779c40dcd5163a5cedd91636a7e5de21fa94a56ecb85379d1669c3c1",
+    "apply_check_sha256": "39f8968644026b476f5efe54ee5e53bd4d9306b936b5e920b0eaa3747e8a06f5",
+    "required_condition": "EXACT_FORMAL_CURRENT_PREIMAGE_ON_ISOLATED_CANDIDATE; OTHERWISE_SEMANTIC_MERGE_PRESERVE_FORMAL_CHANGES"
   }
 }
