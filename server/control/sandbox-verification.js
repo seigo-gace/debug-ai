@@ -50,6 +50,16 @@ function changesVerificationOracle(relative){
     /^(?:eslint|jest|vitest)\.config\.(?:[cm]?[jt]s|json)$/.test(name)||
     /^\.eslintrc(?:\.(?:[cm]?js|json|ya?ml))?$/.test(name);
 }
+// Even the legacy process-only package.test route can have an exact
+// original direct Node oracle whose filename is not a conventional test.
+// Recognize only an unambiguous single literal repository-relative script;
+// do not interpret shell pipelines, loaders, options, or arbitrary argv.
+function originalDirectNodeOraclePath(pkg){
+  const declared=pkg?.scripts?.test;
+  if(typeof declared!=="string"||declared.length>2048)return null;
+  const match=/^node (?:\.\/)?((?:[A-Za-z0-9_][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.[cm]?js)$/.exec(declared);
+  return match?match[1]:null;
+}
 // Existing immutable caller-selected patch packet is the authority. Model
 // selected paths or an arbitrary unbound PatchCandidate do not admit tests.
 function admittedGeneratedTest(candidate,operations){
@@ -190,8 +200,10 @@ function createSandboxVerificationLane({jobRoot=process.env.DEBUG_AI_SANDBOX_JOB
     // need a separately qualified test-strength/dependency admission path.
     const generatedTest=operations.some(x=>changesVerificationOracle(x.path))?admittedGeneratedTest(patchCandidate,operations):null;
     if(operations.some(x=>changesVerificationOracle(x.path))&&!generatedTest)return unavailable("CANDIDATE_ORACLE_CHANGE_NOT_QUALIFIED");
+    const pkg=readPackage(patchCandidate.repo),originalDirectOracle=originalDirectNodeOraclePath(pkg);
+    if(originalDirectOracle&&operations.some(op=>op.path===originalDirectOracle))return unavailable("CANDIDATE_ORACLE_CHANGE_NOT_QUALIFIED");
     const syntaxChecks=candidateSyntaxChecks(operations),shellSyntaxRequested=syntaxChecks.some(c=>c.action===SHELL_SYNTAX_ACTION),jsonSyntaxRequested=syntaxChecks.some(c=>c.action===JSON_SYNTAX_ACTION);
-    const pkg=readPackage(patchCandidate.repo),python=discoverPythonChecks(patchCandidate.repo),shell=discoverShellBatsChecks(patchCandidate.repo),pythonChanged=operations.some(x=>/\.py$/i.test(x.path));
+    const python=discoverPythonChecks(patchCandidate.repo),shell=discoverShellBatsChecks(patchCandidate.repo),pythonChanged=operations.some(x=>/\.py$/i.test(x.path));
     if(!pkg&&!python.check&&!shell.checks.length&&!shellSyntaxRequested&&!jsonSyntaxRequested)return unavailable(shell.detected?"CANDIDATE_SHELL_BATS_SCOPE_NOT_QUALIFIED":python.status==="DEPENDENCY_QUALIFICATION_REQUIRED"?"CANDIDATE_DEPENDENCIES_NOT_QUALIFIED":"CANDIDATE_PACKAGE_NOT_CONFIGURED");
     const ts=discoverTypeScriptCheck(patchCandidate.repo,pkg);
     if(ts?.configured&&operations.some(op=>!ts.scope.files.includes(op.path)&&!(python.check&&/\.py$/i.test(op.path))))return unavailable("TYPESCRIPT_CANDIDATE_OUTSIDE_DECLARED_SCOPE");

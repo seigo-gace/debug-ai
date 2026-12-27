@@ -90,8 +90,8 @@ function structuredVerificationInput(raw,env=process.env){
 // A successful HTTP exchange may contain a stale or foreign verification.
 // Validate only existing owner receipt fields; this cannot establish fresh
 // execution against the same identity or authorize any additional action.
-function assertStructuredVerificationReceipt(result,body){
-  const fail=()=>{throw Error("VERIFY_STRUCTURED_RECEIPT_MISMATCH_OUTCOME_UNKNOWN");};
+function assertStructuredVerificationReceipt(result,body,errorCode="VERIFY_STRUCTURED_RECEIPT_MISMATCH_OUTCOME_UNKNOWN"){
+  const fail=()=>{throw Error(errorCode);};
   if(!result||typeof result!=="object"||Array.isArray(result)||
     result.schema!=="debugai.verify-result/v1"||result.repo!==body.repo||
     result.read_only!==true||result.patch_applied!==false||
@@ -207,6 +207,9 @@ async function execute(argv,{env=process.env,cwd=process.cwd()}={}){
     const repo=serverRepo(parsed.flags.repo||session?.repo||cwd,env);
     const body={repo,projectId:path.basename(repo),failure:{message:instruction},localEvidence:[]};if(requestedRunId)body.runId=requestedRunId;
     result=await request(command==="start"?"/v1/runs/start":"/v1/analyze",{method:"POST",body});
+    // A foreign or missing response may follow a real admission. Preserve
+    // the previous local session and report an unknown outcome, never replay.
+    if(typeof result?.run_id!=="string"||! /^[A-Za-z0-9_-]{1,200}$/.test(result.run_id)||requestedRunId&&result.run_id!==requestedRunId)throw Error("ANALYSIS_RUN_RECEIPT_MISMATCH_OUTCOME_UNKNOWN");
     saveState(sessionFile,{server:base,run_id:result.run_id,repo,updated_at:new Date().toISOString()});
   }else if(command==="resume"){
     const runId=String(parsed.flags["run-id"]||parsed.positional[0]||session?.run_id||"");if(!runId)throw new Error("RESUME_RUN_ID_REQUIRED");
@@ -245,7 +248,10 @@ async function execute(argv,{env=process.env,cwd=process.cwd()}={}){
       result=await request("/v1/verify",{method:"POST",body});
       assertStructuredVerificationReceipt(result,body);
     }else{
-      const repo=serverRepo(parsed.flags.repo||cwd,env);result=await request("/v1/verify",{method:"POST",body:{repo,selectedPaths:splitList(parsed.flags.paths),changeScope:splitList(parsed.flags["change-scope"]),task:parsed.positional.join(" ").trim()}});
+      const repo=serverRepo(parsed.flags.repo||cwd,env),body={repo,selectedPaths:splitList(parsed.flags.paths),changeScope:splitList(parsed.flags["change-scope"]),task:parsed.positional.join(" ").trim()};result=await request("/v1/verify",{method:"POST",body});
+      // The legacy baseline entry must not accept a foreign or candidate
+      // PASS receipt either. Keep its legacy path mapping and no apply.
+      assertStructuredVerificationReceipt(result,body,"VERIFY_LEGACY_RECEIPT_MISMATCH_OUTCOME_UNKNOWN");
     }
   }else if(command==="status"||command==="inspect"){
     const runId=String(parsed.positional[0]||parsed.flags["run-id"]||session?.run_id||"");if(!runId)throw new Error("RUN_ID_REQUIRED");result=await request(`/v1/${command}/${encodeURIComponent(runId)}`);if(command==="status"&&result?.run_id!==runId)throw Error("STATUS_RUN_RECEIPT_MISMATCH");if(command==="inspect"&&result?.run?.run_id!==runId)throw Error("INSPECT_RUN_RECEIPT_MISMATCH");

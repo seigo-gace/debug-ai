@@ -78,6 +78,8 @@ Run-scoped continuation must reuse the exact returned `run_id`; do not create a 
 - `verify` exits `0` only for `PASS`;
 - `FAIL`, `UNKNOWN`, and `INSUFFICIENT_EVIDENCE` retain JSON and use a non-zero verdict exit;
 - CLI/HTTP failures use the formal CLI error schema;
+- both legacy and structured verification require an owner receipt for the exact mapped canonical repository and requested baseline/candidate; a foreign receipt is an unknown outcome, not a PASS;
+- analyze/start require a valid returned Run identifier and match any explicit requested Run before updating the local session; an uncertain receipt does not authorize another admission;
 - never place Secrets, tokens, cookies, Authorization headers, or `.env` values in CLI arguments.
 
 ## MCP adapter

@@ -21,7 +21,7 @@ test("debugai CLI is a JSON HTTP client for health, analyze, async start/resume,
     else if(req.url==="/v1/status/run_cli_1")value={schema:"debugai.run-status/v1",run_id:"run_cli_1",state:"RESOLVING",project_dir:"/workspace/repo"};
     else if(req.url==="/v1/inspect/run_cli_1")value={schema:"debugai.run-inspection/v1",run:{run_id:"run_cli_1"},artifacts:{analysis:{payload:analysis}}};
     else if(req.url==="/v1/patch-candidate")value={run_id:"run_cli_1",state:"WAITING_MASTER_APPROVAL",candidate:{id:"patch_1",candidate_hash:"a".repeat(64)}};
-    else if(req.url==="/v1/verify")value={schema:"debugai.verify-result/v1",read_only:true,patch_applied:false,verdict:"PASS"};
+    else if(req.url==="/v1/verify")value={schema:"debugai.verify-result/v1",repo:body.repo,read_only:true,patch_applied:false,verdict:"PASS"};
     else{status=404;value={error:"not_found"};}
     res.writeHead(status,{"content-type":"application/json"});res.end(JSON.stringify(value));
   });await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));const env={DEBUGAI_URL:`http://127.0.0.1:${server.address().port}`,DEBUGAI_STATE_FILE:state,DEBUGAI_SERVER_WORKSPACE_ROOT:"/workspace",DEBUGAI_WORKSPACE_HOST_PATH:root,TEST_CWD:repo};
@@ -42,7 +42,7 @@ test("debugai CLI is a JSON HTTP client for health, analyze, async start/resume,
 });
 
 test("debugai verify preserves JSON output and exits non-zero for non-PASS verdict",async t=>{
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-cli-fail-"));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));const server=http.createServer((_req,res)=>{res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({schema:"debugai.verify-result/v1",read_only:true,patch_applied:false,verdict:"UNKNOWN"}));});await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-cli-fail-"));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));const server=http.createServer((_req,res)=>{res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify({schema:"debugai.verify-result/v1",repo:"/workspace/repo",read_only:true,patch_applied:false,verdict:"UNKNOWN"}));});await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
   const out=await runCli(["verify","--repo","/workspace/repo"],{DEBUGAI_URL:`http://127.0.0.1:${server.address().port}`,DEBUGAI_STATE_FILE:path.join(root,"state.json"),TEST_CWD:root});assert.equal(out.code,2);assert.equal(out.json.verdict,"UNKNOWN");assert.equal(out.json.patch_applied,false);
 });
 
@@ -121,4 +121,36 @@ test("structured verify preserves candidate and literal arrays; invalid mixed fl
   const out=await runCli(invalid,env);assert.equal(out.code,1);assert.equal(out.json.schema,"debugai.cli-error/v1");assert.equal(calls.length,1);
  }
  wrongRepo=true;const mismatch=await runCli(args,env);assert.equal(mismatch.code,1);assert.equal(mismatch.json.error,"VERIFY_STRUCTURED_RECEIPT_MISMATCH_OUTCOME_UNKNOWN");assert.equal(calls.length,2);assert.equal(fs.readFileSync(state,"utf8"),"not json");
+});
+
+test("legacy CLI baseline verification never accepts a foreign repo or candidate PASS receipt",async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-cli-baseline-binding-"));let mode="foreign",calls=[];
+ const server=http.createServer(async(req,res)=>{
+  let raw="";for await(const c of req)raw+=c;const body=JSON.parse(raw);calls.push({url:req.url,body});
+  const value={schema:"debugai.verify-result/v1",repo:mode==="foreign"?"/workspace/other":body.repo,read_only:true,patch_applied:false,verdict:"PASS",...(mode==="candidate"?{review_target:{kind:"ISOLATED_CANDIDATE",candidate_id:"patch_foreign",candidate_hash:"a".repeat(64)}}:{})};
+  res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify(value));
+ });
+ await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+ t.after(()=>{server.closeAllConnections();server.close();fs.rmSync(root,{recursive:true,force:true});});
+ const env={DEBUGAI_URL:"http://127.0.0.1:"+server.address().port,DEBUGAI_STATE_FILE:path.join(root,"state.json"),DEBUGAI_SERVER_WORKSPACE_ROOT:"/workspace",TEST_CWD:root};
+ for(const bad of ["foreign","candidate"]){mode=bad;const out=await runCli(["verify","--repo","/workspace/repo","--paths","src/a.js"],env);assert.equal(out.code,1);assert.equal(out.json.error,"VERIFY_LEGACY_RECEIPT_MISMATCH_OUTCOME_UNKNOWN");}
+ mode="valid";const result=await runCli(["verify","--repo","/workspace/repo","--paths","src/a.js"],env);assert.equal(result.code,0);assert.equal(result.json.repo,"/workspace/repo");
+ assert.equal(calls.length,3);assert.ok(calls.every(c=>c.url==="/v1/verify"&&c.body.repo==="/workspace/repo"&&c.body.selectedPaths[0]==="src/a.js"));
+});
+
+test("explicit legacy analysis Run cannot replace local session with a foreign receipt",async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-cli-analyze-binding-")),state=path.join(root,"state.json");
+ const original={schema:"debugai-cli/v1",server:"http://127.0.0.1",run_id:"run_original",repo:"/workspace/repo",updated_at:"2026-12-27T00:00:00Z"};fs.writeFileSync(state,JSON.stringify(original));const before=fs.readFileSync(state,"utf8");let mode="foreign",calls=[];
+ const server=http.createServer(async(req,res)=>{
+  let raw="";for await(const c of req)raw+=c;const body=JSON.parse(raw);calls.push({url:req.url,body});
+  const value=mode==="missing"?{state:"RUNNING"}:{run_id:mode==="foreign"?"run_other":body.runId||"run_new",state:"RUNNING"};
+  res.writeHead(req.url==="/v1/runs/start"?202:200,{"content-type":"application/json"});res.end(JSON.stringify(value));
+ });
+ await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));t.after(()=>{server.closeAllConnections();server.close();fs.rmSync(root,{recursive:true,force:true});});
+ const env={DEBUGAI_URL:"http://127.0.0.1:"+server.address().port,DEBUGAI_STATE_FILE:state,DEBUGAI_SERVER_WORKSPACE_ROOT:"/workspace",TEST_CWD:root};
+ const result=await runCli(["analyze","original request","--repo","/workspace/repo","--run-id","run_original"],env);
+ assert.equal(result.code,1);assert.equal(result.json.error,"ANALYSIS_RUN_RECEIPT_MISMATCH_OUTCOME_UNKNOWN");assert.equal(fs.readFileSync(state,"utf8"),before);
+ mode="missing";const missing=await runCli(["start","new request","--repo","/workspace/repo"],env);assert.equal(missing.code,1);assert.equal(missing.json.error,"ANALYSIS_RUN_RECEIPT_MISMATCH_OUTCOME_UNKNOWN");assert.equal(fs.readFileSync(state,"utf8"),before);
+ mode="valid";const same=await runCli(["analyze","original request","--repo","/workspace/repo","--run-id","run_original"],env);assert.equal(same.code,0);assert.equal(same.json.run_id,"run_original");assert.equal(JSON.parse(fs.readFileSync(state,"utf8")).run_id,"run_original");
+ assert.equal(calls.length,3);assert.equal(calls[0].body.runId,"run_original");assert.equal(calls[1].body.runId,undefined);
 });

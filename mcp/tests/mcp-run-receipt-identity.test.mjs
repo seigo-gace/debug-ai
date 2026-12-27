@@ -20,6 +20,7 @@ test('actual MCP/CLI preserves the original UUID and Run in status, inspection, 
     else if(req.url.startsWith('/v1/status/'))v={schema:'debugai.run-status/v1',run_id:mode==='foreign-status'?foreign:run_id,state:'COMPLETE',project_dir:repo};
     else if(req.url.startsWith('/v1/inspect/'))v={schema:'debugai.run-inspection/v1',run:{run_id:mode==='foreign-inspect'?foreign:run_id,project_dir:repo},artifacts:{analysis:{run_id:mode==='foreign-artifact'?foreign:run_id,payload:{run_id,external_hypothesis_review:{json:{verdict:'PASS'}}}}}};
     else if(req.url==='/v1/runs/resume')v={schema:'debugai.run-accepted/v1',run_id:mode==='foreign-resume'?foreign:run_id,state:'RUNNING',resumed:true};
+    else if(req.url==='/v1/analyze')v={run_id:mode==='foreign-analysis'?foreign:run_id,state:'HYPOTHESIS_APPROVED'};
     else if(req.url==='/v1/patch-candidate')v={run_id:mode==='foreign-patch'?foreign:run_id,state:'WAITING_APPROVAL',candidate:{id:'patch_fixture'}};
     else {res.writeHead(404,{'content-type':'application/json'});res.end(JSON.stringify({error:'NOT_FOUND'}));return;}
     res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(v));
@@ -42,6 +43,7 @@ test('actual MCP/CLI preserves the original UUID and Run in status, inspection, 
     mode='foreign-artifact';await err(tool('debugai_patch_candidate',{run_id,purpose:'original correction',paths:['a.js']}),'PATCH_ANALYSIS_RUN_RECEIPT_MISMATCH');
     assert.equal(calls.filter(c=>c.path==='/v1/patch-candidate').length,0);assert.equal(fs.existsSync(session),false);
     mode='foreign-patch';await err(tool('debugai_patch_candidate',{run_id,purpose:'original correction',paths:['a.js']}),'PATCH_RUN_RECEIPT_MISMATCH_OUTCOME_UNKNOWN');assert.equal(calls.filter(c=>c.path==='/v1/patch-candidate').length,1);assert.equal(fs.existsSync(session),false);
+    mode='foreign-analysis';await err(tool('debugai_analyze',{run_id,repo,request:'original task'}),'ANALYSIS_RUN_RECEIPT_MISMATCH_OUTCOME_UNKNOWN');assert.equal(fs.existsSync(session),false);
     mode='valid';assert.equal((await ok(tool('debugai_resume',{run_id}))).run_id,run_id);
     const stored=fs.readFileSync(session,'utf8');assert.equal(JSON.parse(stored).run_id,run_id);
     assert.equal((await ok(tool('debugai_status',{run_id}))).run_id,run_id);
