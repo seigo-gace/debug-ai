@@ -432,7 +432,7 @@ function localEvidenceProjectionShadow(records){
   const baseline_bytes=promptJsonBytes(full),candidate_bytes=promptJsonBytes(candidate);
   return {mode:"SHADOW_ONLY",baseline_bytes,candidate_bytes,saved_bytes:baseline_bytes-candidate_bytes,projected_records:candidate.filter(item=>item?.parent_evidence_id).length,record_count:records.length};
 }
-function evidencePromptView(records){return (Array.isArray(records)?records:[]).map(record=>{if(!record||typeof record!=="object")return record;const {integrity,...view}=record;if(record.tool==="source.search"&&integrity?.search_coverage){assertToolResultIntegrity({schema:"debugai.tool-result/v1",status:"OK",...record});return{schema:"debugai.tool-result/v1",status:"OK",...record};}return view;});}
+function evidencePromptView(records){return (Array.isArray(records)?records:[]).map(record=>{if(!record||typeof record!=="object")return record;const {integrity,...view}=record;if(["source.search","knowledge.search"].includes(record.tool)&&integrity?.search_coverage){assertToolResultIntegrity({schema:"debugai.tool-result/v1",status:"OK",...record});return{schema:"debugai.tool-result/v1",status:"OK",...record};}return view;});}
 // Return only the original records actually cited by a result. The caller
 // receives verifiable contents and IDs, not a synthetic link between them.
 // The source/result contracts and authorization remain the existing ones.

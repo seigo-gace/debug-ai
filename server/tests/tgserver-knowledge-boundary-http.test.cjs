@@ -26,3 +26,40 @@ test('existing TGserver actual HTTP malformed response is not empty evidence; re
   await adapter.shutdownLogSink();
  }finally{server.closeAllConnections();await new Promise(r=>server.close(r));fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('registered KB hit and empty coverage survive actual HTTP acquisition, downstream handoff and bounded evidence reread without another query',async t=>{
+ const {downstreamToolEvidenceView}=require('../workflow.js'),{observationPromptView,runRoleWithReadOnlyTools}=require('../control/tool-loop.js');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'lord-kb-handoff-')),repo=path.join(root,'repo');fs.mkdirSync(repo);t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ let hits=[],searches=0;const server=http.createServer(async(req,res)=>{for await(const b of req){};assert.equal(req.url,'/search');searches++;res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({hits,complete:true,total:hits.length}));});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(async()=>{server.closeAllConnections();await new Promise(r=>server.close(r));});
+ const tgserver=createTgserverAdapter({baseUrl:'http://127.0.0.1:'+server.address().port,logProjectId:'fixture-log',kbProjectId:'fixture-kb',maxRetries:0});
+ const runtime=createReadOnlyToolRuntime({repo,repoPolicy:new RepoPolicy({workspaceRoot:root}),tgserver});
+ const acquire=async rows=>{hits=rows;return runtime.execute({role:'researcher',selectedSkillIds:['evidence-first-research'],tool:'knowledge.search',arguments:{query:'known dependency contract'},evidenceContext:runtime.createEvidenceContext()});};
+ const empty=await acquire([]),hit=await acquire([{id:'K1',version:'1.2',message:'Exact retained dependency contract v1.2'}]),foreign=await acquire([{id:'K2',message:'Foreign registered context'}]);
+ for(const record of [empty,hit])await t.test('same immutable receipt '+record.integrity.search_coverage.returned_hits,async sub=>{
+  const snapshot=JSON.stringify(record),coverage=record.integrity.search_coverage;
+  const observations=[{round:1,results:[{request:{tool:'knowledge.search',arguments:{query:'known dependency contract'}},result:record}]}];
+  const immediate=observationPromptView(observations).evidence_window.items.find(x=>x.parent_evidence_id===record.evidence_id);
+  await sub.test("immediate scope",()=>{assert.ok(immediate);assert.match(immediate.excerpt,/TGSERVER_RETURNED_HITS_ONLY/);assert.match(immediate.excerpt,/"absence_proven":false/);});
+  await sub.test("owner handoff",async()=>{
+  for(const reread of [false,true]){
+   const view=downstreamToolEvidenceView([record],reread)[0];
+   assert.doesNotThrow(()=>runtime.createEvidenceContext({user:JSON.stringify({evidence:[view]}),baseEvidenceIds:[record.evidence_id]}));
+   assert.deepEqual(view.integrity.search_coverage,coverage);
+   assert.equal(assertToolResultIntegrity(view),true);
+   assert.equal(JSON.stringify(record),snapshot);
+  }
+  let calls=0;
+  const out=await runRoleWithReadOnlyTools({role:'causal_scout',toolRuntime:runtime,registeredEvidence:[record,foreign],baseEvidenceIds:[record.evidence_id],user:JSON.stringify({task:'failure evidence taxonomy',evidence:downstreamToolEvidenceView([record,foreign],true)}),aiCore:{call:async(_role,opts)=>{
+   ++calls;if(calls===1)return{content:JSON.stringify({tool_requests:[{tool:'evidence.read',arguments:{evidence_id:record.evidence_id},reason:'Reread retained immutable KB hit'}]})};
+   assert.match(opts.user,/TGSERVER_RETURNED_HITS_ONLY/);return{content:JSON.stringify({claims:[{type:'UNKNOWN',statement:'KB returned hits only, coverage unknown'}]})};
+  }}});
+  assert.equal(calls,2);const rr=out.tool_loop.observations[0].results[0].result;assertToolResultIntegrity(rr);assert.equal(rr.data.parent_evidence_id,record.evidence_id);assert.equal(rr.data.parent_digest,record.integrity.result_sha256);assert.equal(rr.data.claim_support_status,'UNKNOWN');assert.equal(rr.data.applicability_status,'UNKNOWN');
+  const ctx=runtime.createEvidenceContext({user:JSON.stringify({evidence:downstreamToolEvidenceView([record,foreign],true)}),baseEvidenceIds:[record.evidence_id]});
+  await assert.rejects(runtime.execute({role:'causal_scout',selectedSkillIds:['failure-taxonomy-router'],tool:'evidence.read',arguments:{evidence_id:foreign.evidence_id},evidenceContext:ctx}),/EVIDENCE_READ_NOT_REGISTERED/);
+  await assert.rejects(runtime.execute({role:'code_scout',selectedSkillIds:['source-contract-mismatch'],tool:'evidence.read',arguments:{evidence_id:record.evidence_id},evidenceContext:ctx}),/TOOL_NOT/);
+  });
+ });
+ assert.equal(searches,3);
+ await tgserver.shutdownLogSink();
+});
