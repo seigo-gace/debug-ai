@@ -801,11 +801,23 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       };
       const unknownScoutOutcome=(code,ownerError=null)=>{
         const proof=loadCapacityRefusals().at(-1),timeout=loadTransportFailure();
-        const ownerFailure=require("./control/native-scout-owner-failure.js").makeNativeScoutOwnerFailure(scoutBinding.binding_digest,ownerError?.code);
+        const ownerContract=require("./control/native-scout-owner-failure.js");
+        const ownerFailure=ownerContract.makeNativeScoutOwnerFailure(scoutBinding.binding_digest,ownerError?.code);
+        // These are only finite observations of the local worker. Bound
+        // counts to the admitted durable events; lack of a hook observation
+        // is not proof that the remote backend did not execute.
+        const localBudget=ownerFailure?.owner_error_code==="PYDANTIC_OWNER_OUTCOME_UNKNOWN"?
+          Object.keys(authority.loadDurable(runId).manifest.workflow_input_refs).filter(k=>k.startsWith(budgetPrefix)).map(k=>loadStageRef(runId,k)?.payload):[];
+        const budgetBound=localBudget.every(r=>r?.binding_digest===scoutBinding.binding_digest);
+        const localCount=kind=>localBudget.filter(r=>r.kind===kind&&r.origin==="SDK").length;
+        const lifecycle=ownerFailure?.owner_error_code==="PYDANTIC_OWNER_OUTCOME_UNKNOWN"?ownerContract.validateNativeScoutOwnerLifecycle(ownerError?.native_scout_owner_lifecycle):null;
+        const worker=ownerFailure?.owner_error_code==="PYDANTIC_OWNER_OUTCOME_UNKNOWN"?ownerContract.validateNativeScoutWorkerFailure(ownerError?.native_scout_worker_failure):null;
+        const boundLifecycle=budgetBound&&lifecycle?.binding_digest===scoutBinding.binding_digest&&lifecycle.model_requests<=localCount("MODEL_REQUEST")&&lifecycle.completed_model_usages<=localCount("MODEL_USAGE")&&lifecycle.tool_requests<=localCount("TOOL_REQUEST")?lifecycle:null;
+        const boundWorker=budgetBound&&worker?.binding_digest===scoutBinding.binding_digest&&worker.model_request===localCount("MODEL_REQUEST")&&(!boundLifecycle||worker.model_request===boundLifecycle.model_requests)?worker:null;
         const terminalEmpty=ownerFailure?.owner_error_code==="PYDANTIC_SCOUT_TERMINAL_EMPTY"?
           require("./control/native-scout-terminal-empty.js").validateNativeScoutTerminalEmpty(ownerError?.native_scout_terminal_empty):null;
         return Object.assign(Error(code),{outcome_unknown:true,native_scout_binding_digest:scoutBinding.binding_digest,
-          ...(ownerFailure?{native_scout_owner_failure:ownerFailure}:{}),...(terminalEmpty?{native_scout_terminal_empty:terminalEmpty}:{}),...(proof?{native_scout_capacity_refusal:proof}:{}),...(timeout?{native_scout_transport_failure:timeout}:{})});
+          ...(ownerFailure?{native_scout_owner_failure:ownerFailure}:{}),...(boundLifecycle?{native_scout_owner_lifecycle:boundLifecycle}:{}),...(boundWorker?{native_scout_worker_failure:boundWorker}:{}),...(terminalEmpty?{native_scout_terminal_empty:terminalEmpty}:{}),...(proof?{native_scout_capacity_refusal:proof}:{}),...(timeout?{native_scout_transport_failure:timeout}:{})});
       };
       const scoutResultIndex="native_scout_result_"+directBinding.slice(0,32);
       const loadEnvelope=()=>{
@@ -1376,6 +1388,15 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const localOwner=[validateOwner(prior?.native_scout_owner_failure),validateOwner(error.native_scout_owner_failure)]
         .find(x=>x&&x.binding_digest===error.native_scout_binding_digest);
       if(localOwner)failure.native_scout_owner_failure=localOwner;
+      if(localOwner?.owner_error_code==="PYDANTIC_OWNER_OUTCOME_UNKNOWN"){
+        const contract=require("./control/native-scout-owner-failure.js");
+        const same=(record)=>{const owner=validateOwner(record?.native_scout_owner_failure);return owner?.binding_digest===localOwner.binding_digest&&owner.owner_error_code===localOwner.owner_error_code;};
+        const priorOrCurrent=[prior,error].filter(same);
+        const lifecycle=priorOrCurrent.map(r=>contract.validateNativeScoutOwnerLifecycle(r.native_scout_owner_lifecycle)).find(v=>v?.binding_digest===localOwner.binding_digest);
+        const worker=priorOrCurrent.map(r=>contract.validateNativeScoutWorkerFailure(r.native_scout_worker_failure)).find(v=>v?.binding_digest===localOwner.binding_digest&&(!lifecycle||v.model_request===lifecycle.model_requests));
+        if(lifecycle)failure.native_scout_owner_lifecycle=lifecycle;
+        if(worker)failure.native_scout_worker_failure=worker;
+      }
       if(localOwner?.owner_error_code==="PYDANTIC_SCOUT_TERMINAL_EMPTY"){
         const validateEmpty=require("./control/native-scout-terminal-empty.js").validateNativeScoutTerminalEmpty;
         const samePrior=validateOwner(prior?.native_scout_owner_failure);

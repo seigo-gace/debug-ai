@@ -337,19 +337,37 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
  }
  async function invokeSdk({root,config,broker,accountDispatch,executeScoutTool=null,workerSupport=support,settleCapacityRefusal=null,settleTransportFailure=null}){
    const skillCatalog=broker?.skills??(config.mode==="scout"?config.procedures.map(s=>s.id):null);
-   let child,timer;
+   let child,timer,termination=null,spawned=false,spawnFailed=false,childError=false,stdinWriteFailed=false,ownerTimeout=false,workerFailure=null;
+   let final=null,events=0,requests=0,usage=0,tools=0,transportFailureObserved=false,historyWireOrder=null,terminalEmpty=null;const supportReceipts=[],observations=[],skillObservations=[],historyProjections=[],capacityRefusals=[],capacityRetryWires=[],toolObservations=new Map();
+   function ownerUnknown(){
+     const error=Object.assign(Error("PYDANTIC_OWNER_OUTCOME_UNKNOWN"),{code:"PYDANTIC_OWNER_OUTCOME_UNKNOWN"});
+     if(config.mode!=="scout")return error;
+     const signal=termination?.signal??null,rawExit=termination?.code,exitCode=Number.isSafeInteger(rawExit)&&rawExit>=0&&rawExit<=255?rawExit:null;
+     const exitKind=spawnFailed?"SPAWN_FAILED":ownerTimeout&&signal==="SIGKILL"?"OWNER_TIMEOUT":stdinWriteFailed?"STDIN_WRITE_FAILED":signal!==null?"SIGNAL":exitCode===0&&!final?"EXIT_ZERO_WITHOUT_FINAL":exitCode!==null&&exitCode>0?"EXIT_NONZERO":null;
+     const {validateNativeScoutOwnerLifecycle}=require("./native-scout-owner-failure.js");
+     const proof=exitKind&&validateNativeScoutOwnerLifecycle({schema:"debugai.native-scout-owner-lifecycle/v1",authority:"OWNER_SUBPROCESS_OBSERVATION_ONLY",binding_digest:config.binding_digest,exit_kind:exitKind,exit_code:exitCode,signal:signal===null?null:["SIGKILL","SIGTERM","SIGINT"].includes(signal)?signal:"OTHER",model_requests:requests,completed_model_usages:usage,tool_requests:tools,support_receipts:supportReceipts.length,skill_observations:skillObservations.length});
+     if(proof)error.native_scout_owner_lifecycle=proof;
+     if(workerFailure&&exitCode===1&&!spawnFailed&&!childError&&!stdinWriteFailed&&!ownerTimeout)error.native_scout_worker_failure=workerFailure;
+     return error;
+   }
    try{
      // Fixed runtime entry point, no caller executable, shell, cwd or inherited
      // secrets. SDK sees only broker RPC paths. Optional workerEnv used by
      // credential-free dependency fixture and fixed deployment configuration.
-     child=cp.spawn(python,[WORKER],{cwd:root,stdio:["pipe","pipe","pipe"],env:{PATH:process.env.PATH||"/usr/bin:/bin",HOME:root,PYTHONNOUSERSITE:"1",PYDANTIC_AI_NO_VERSION_CHECK:"1",PYDANTIC_AI_NO_BANNER:"1",...workerEnv},shell:false});
-     let exited=false;const done=new Promise((resolve,reject)=>{child.once("error",reject);child.once("exit",code=>{exited=true;resolve(code);});});done.catch(()=>{});
-     timer=setTimeout(()=>child.kill("SIGKILL"),timeoutMs);
+     try{child=cp.spawn(python,[WORKER],{cwd:root,stdio:["pipe","pipe","pipe"],env:{PATH:process.env.PATH||"/usr/bin:/bin",HOME:root,PYTHONNOUSERSITE:"1",PYDANTIC_AI_NO_VERSION_CHECK:"1",PYDANTIC_AI_NO_BANNER:"1",...workerEnv},shell:false});}
+     catch{spawnFailed=true;throw ownerUnknown();}
+     child.once("spawn",()=>{spawned=true;});
+     child.on("error",()=>{if(!spawned)spawnFailed=true;else childError=true;});
+     // The child may exit before reading its config or any ACK. A pipe error
+     // must never become an unhandled process-level error in the Lord owner.
+     child.stdin.on("error",()=>{stdinWriteFailed=true;});
+     const done=new Promise(resolve=>child.once("close",(code,signal)=>{termination={code,signal};resolve(termination);}));
+     timer=setTimeout(()=>{if(child.exitCode===null&&child.signalCode===null){ownerTimeout=true;child.kill("SIGKILL");}},timeoutMs);
      child.stderr.resume(); // No raw model transcript or secrets into parent logs.
      child.stdin.write(JSON.stringify({...config,gate_url:url.origin+"/v1",api_key:apiKey,model:gate.model_id,max_tokens:gate.max_output_tokens,request_limit:requestLimit,inference_support:workerSupport})+"\n");
-     let final=null,events=0,requests=0,usage=0,tools=0,transportFailureObserved=false,historyWireOrder=null,terminalEmpty=null;const supportReceipts=[],observations=[],skillObservations=[],historyProjections=[],capacityRefusals=[],capacityRetryWires=[],toolObservations=new Map();
      for await(const line of readline.createInterface({input:child.stdout})){
-       if(line.length>LIMIT*2||final||transportFailureObserved||terminalEmpty)fail("PYDANTIC_OWNER_PROTOCOL_INVALID");
+       if(spawnFailed||childError||stdinWriteFailed||ownerTimeout){child.stdout.resume();break;}
+       if(line.length>LIMIT*2||final||transportFailureObserved||terminalEmpty||workerFailure)fail("PYDANTIC_OWNER_PROTOCOL_INVALID");
        const msg=JSON.parse(line);let value=null;
        if(msg.kind==="account"){
          if(config.mode==="scout"&&msg.event?.kind==="MODEL_REQUEST"&&requests>=requestLimit)fail("PYDANTIC_SCOUT_REQUEST_LIMIT");
@@ -406,6 +424,10 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
             !supportReceipts.length||Object.hasOwn(supportReceipts.at(-1),"provider_observation"))fail("PYDANTIC_SUPPORT_RECEIPT_INVALID");
          const row=supportReceipts.at(-1);
          row.provider_observation=require("../adapters/provider-telemetry.js").nativeCoderObservation(msg.events,row.support);
+       }else if(msg.kind==="scout_worker_failure"){
+         if(config.mode!=="scout"||Object.keys(msg).sort().join("|")!=="http_status|kind|model_request|phase|wire_sha256"||msg.model_request!==requests||requests<1||usage>requests||supportReceipts.length>requests||skillObservations.length!==requests||capacityRefusals.some(r=>r.model_request===requests)||msg.phase==="SSE_TERMINAL_OBSERVED"&&!scoutStreaming)fail("PYDANTIC_OWNER_PROTOCOL_INVALID");
+         workerFailure=require("./native-scout-owner-failure.js").validateNativeScoutWorkerFailure({schema:"debugai.native-scout-worker-failure/v1",authority:"SDK_WORKER_OBSERVATION_ONLY",binding_digest:config.binding_digest,phase:msg.phase,model_request:requests,http_status:msg.http_status,wire_sha256:msg.wire_sha256});
+         if(!workerFailure)fail("PYDANTIC_OWNER_PROTOCOL_INVALID");
        }else if(msg.kind==="scout_terminal_empty"){
          if(config.mode!=="scout"||!scoutStreaming||!workerSupport||Object.keys(msg).sort().join("|")!=="finish_reason|kind|model_request"||!["stop","length"].includes(msg.finish_reason)||msg.model_request!==requests||requests<1||usage!==requests||tools!==0||observations.length!==0||capacityRefusals.length!==0||capacityRetryWires.length!==0||supportReceipts.length!==requests||skillObservations.length!==requests||!supportReceipts.every(r=>Object.hasOwn(r,"provider_observation")))fail("PYDANTIC_SCOUT_TERMINAL_EMPTY_INVALID");
          terminalEmpty=require("./native-scout-terminal-empty.js").validateNativeScoutTerminalEmpty({schema:"debugai.native-scout-terminal-empty/v1",authority:"SDK_TERMINAL_OBSERVATION_ONLY",stream:true,model_request:requests,completed_model_usages:usage,completed_tool_requests:0,finish_reason:msg.finish_reason});
@@ -437,9 +459,9 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
        }else fail("PYDANTIC_OWNER_PROTOCOL_INVALID");
        child.stdin.write(JSON.stringify({ok:true,value})+"\n");if(final)child.stdin.end();
      }
-     const exitCode=await done;
-     if(terminalEmpty&&exitCode===1&&!final)throw Object.assign(Error("PYDANTIC_SCOUT_TERMINAL_EMPTY"),{code:"PYDANTIC_SCOUT_TERMINAL_EMPTY",native_scout_terminal_empty:terminalEmpty});
-     if(exitCode!==0||!final)fail("PYDANTIC_OWNER_OUTCOME_UNKNOWN");
+     const {code:exitCode}=await done;
+     if(terminalEmpty&&exitCode===1&&!final&&!spawnFailed&&!childError&&!stdinWriteFailed&&!ownerTimeout)throw Object.assign(Error("PYDANTIC_SCOUT_TERMINAL_EMPTY"),{code:"PYDANTIC_SCOUT_TERMINAL_EMPTY",native_scout_terminal_empty:terminalEmpty});
+     if(exitCode!==0||!final||spawnFailed||childError||stdinWriteFailed||ownerTimeout||workerFailure)throw ownerUnknown();
      return {final,events,requests,supportReceipts,observations,skillObservations,historyProjections,capacityRefusals,capacityRetryWires,toolObservations:[...toolObservations.values()]};
    }finally{clearTimeout(timer);if(child&&child.exitCode===null&&child.signalCode===null)child.kill("SIGKILL");}
  }

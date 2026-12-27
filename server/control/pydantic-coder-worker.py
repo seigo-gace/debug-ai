@@ -210,6 +210,9 @@ class TextGateModel(OpenAIChatModel):
         return super()._process_response(response,*args,**kwargs)
     def reset_native_observation(self):
         self.native_stream=None;self.native_nonstream=None;self.scout_terminal=None
+        # Local, per-attempt observations only. Never infer backend execution
+        # from a request hook or completed provider-side work from HTTP status.
+        self.scout_failure_observation={"request":None,"wire":None,"http_status":None,"special":False,"sdk_response":False,"ambiguous":False}
     def assert_scout_terminal(self):
         if self.scout_terminal is None or not self.scout_terminal.verified or self.native_stream is None or self.native_stream.native_metrics is None:
             raise RuntimeError("PYDANTIC_SCOUT_STREAM_TERMINAL_UNVERIFIED")
@@ -316,6 +319,8 @@ class Accounting(AbstractCapability):
         # alone, must prove the same Core release marker before usage/tools.
         if self.terminal_model is not None and (self.scout_streaming or self.observe_tools and self.terminal_model.native_stream is not None):
             self.terminal_model.assert_scout_terminal()
+        if self.terminal_model is not None:
+            self.terminal_model.scout_failure_observation["sdk_response"]=True
         if self.model_observer is not None:
             rpc("provider_observation",events=self.model_observer.take_native_observation())
         self.account("MODEL_USAGE",total_tokens=response.usage.total_tokens)
@@ -326,6 +331,7 @@ class Accounting(AbstractCapability):
         if (self.scout_streaming and self.tools==0 and response.finish_reason in ("stop","length")
                 and all(isinstance(p,ThinkingPart) or isinstance(p,TextPart) and not p.content for p in response.parts)):
             rpc("scout_terminal_empty",finish_reason=response.finish_reason,model_request=self.calls)
+            self.terminal_model.scout_failure_observation["special"]=True
             raise RuntimeError("PYDANTIC_SCOUT_TERMINAL_EMPTY")
         return response
     async def before_tool_execute(self,ctx,*,call,tool_def,args):
@@ -400,7 +406,29 @@ def main():
     scout_streaming=config.get("scout_streaming",False)
     if type(scout_streaming) is not bool or scout_streaming and (config.get("mode")!="scout" or not config.get("inference_support")):
         raise RuntimeError("PYDANTIC_SCOUT_STREAM_NOT_ADMITTED")
+    def admitted_scout_wire(raw):
+        try:
+            body=_strict_json(raw)
+            if not isinstance(body,dict) or body.get("model")!=config["model"] or body.get("max_tokens")!=config["max_tokens"] or body.get("ai_core_inference")!=config["inference_support"] or body.get("cache_prompt") is not True or type(body.get("stream",False)) is not bool or body.get("stream",False)!=scout_streaming:return None
+            return hashlib.sha256(raw).hexdigest()
+        except (TypeError,ValueError,UnicodeError):return None
+    async def observe_scout_request(request):
+        if config.get("mode")!="scout" or not config["inference_support"]:return
+        observation=model.scout_failure_observation
+        # Capture immutable bytes from the actual request hook. Validate and
+        # hash only on failure; do not repeatedly parse successful prompts.
+        try:raw=request.content
+        except httpx2.RequestNotRead:raw=None
+        if request.method!="POST" or str(request.url)!=config["gate_url"].rstrip("/")+"/chat/completions" or type(raw) is not bytes or observation["request"] is not None:
+            observation["ambiguous"]=True
+            return
+        observation["request"]=request;observation["wire"]=raw
     async def support_response(response):
+        if config.get("mode")=="scout" and config["inference_support"]:
+            observation=model.scout_failure_observation
+            if response.request is not observation["request"] or response.request.content!=observation["wire"] or observation["http_status"] is not None or type(response.status_code) is not int or not 100<=response.status_code<=599:
+                observation["ambiguous"]=True
+            else:observation["http_status"]=response.status_code
         # A native timeout is NOT a capacity refusal, result, lease clearance
         # or permission to repeat. Only the exact private Gate error envelope.
         if config.get("mode")=="scout" and config["inference_support"] and response.status_code==503 and response.request.method=="POST" and str(response.request.url)==config["gate_url"].rstrip("/")+"/chat/completions":
@@ -420,6 +448,7 @@ def main():
             # No response body, prompt, provider message or hidden reasoning
             # crosses RPC; the SDK still handles this original HTTP failure.
             rpc("transport_failure",status=503,code="UPSTREAM_UNAVAILABLE",stream=body.get("stream",False),wire_sha256=hashlib.sha256(response.request.content).hexdigest(),transport_failure_phase=payload["transport_failure_phase"])
+            model.scout_failure_observation["special"]=True
         # Only the existing bounded authenticated Gate refusal. Never
         # infer a terminal whole-worker outcome from a denied next attempt.
         if config.get("mode")=="scout" and config["inference_support"] and response.status_code==422 and response.request.url.path.endswith("/chat/completions"):
@@ -441,6 +470,7 @@ def main():
             except (TypeError,ValueError,UnicodeError):
                 return
             approved=rpc("capacity_refusal",status=422,code="LOCAL_CHAT_CONTEXT_INSUFFICIENT",stream=body.get("stream",False),wire_sha256=hashlib.sha256(response.request.content).hexdigest(),wire_bytes=len(response.request.content),token_budget=payload.get("token_budget"),context_refusal_header=header)
+            model.scout_failure_observation["special"]=True
             if approved and getattr(model,"capacity_retry",None) is None:
                 model.capacity_retry={"body":body,"wire_sha256":hashlib.sha256(response.request.content).hexdigest(),"bytes":len(response.request.content),"projection":approved,"started":False,"projected":False}
 
@@ -468,6 +498,7 @@ def main():
                             if not isinstance(body,dict) or body.get("model")!=config["model"] or body.get("max_tokens")!=config["max_tokens"] or body.get("ai_core_inference")!=config["inference_support"] or body.get("cache_prompt") is not True or body.get("stream") is not True:return
                         except (TypeError,ValueError,UnicodeError):return
                         rpc("transport_failure",status=200,code="UPSTREAM_STREAM_INTERRUPTED",stream=True,wire_sha256=hashlib.sha256(request_content).hexdigest(),transport_failure_phase="SSE_BODY")
+                        model.scout_failure_observation["special"]=True
                 model.scout_terminal=ScoutTerminalStream(response.stream,on_timeout=on_timeout)
                 response.stream=model.scout_terminal
             if config["inference_support"]:
@@ -500,10 +531,27 @@ def main():
         rpc("capacity_retry_wire",wire_sha256=hashlib.sha256(request.content).hexdigest(),wire_bytes=len(request.content),prior_wire_sha256=retry["wire_sha256"],prior_wire_bytes=retry["bytes"])
         retry["sent"]=True
         retry.pop("body",None)
-    client=AsyncOpenAI(base_url=config["gate_url"],api_key=config["api_key"],default_headers={"X-AI-Core-Client":"mimo-harness"},max_retries=0,http_client=httpx2.AsyncClient(trust_env=False,event_hooks={"response":[support_response],"request":[verify_retry_wire]}))
+    client=AsyncOpenAI(base_url=config["gate_url"],api_key=config["api_key"],default_headers={"X-AI-Core-Client":"mimo-harness"},max_retries=0,http_client=httpx2.AsyncClient(trust_env=False,event_hooks={"response":[support_response],"request":[verify_retry_wire,observe_scout_request]}))
     model=TextGateModel(config["model"],provider=OpenAIProvider(openai_client=client),profile=OpenAIModelProfile(openai_chat_supports_max_completion_tokens=False),settings={"max_tokens":config["max_tokens"],**({"extra_body":{"ai_core_inference":config["inference_support"],"cache_prompt":True}} if config["inference_support"] else {})})
     accounting=Accounting({item["id"] for item in config["procedures"]} if config.get("mode")=="scout" else set(config["skills"]),observe_tools=config.get("mode")!="scout",model_observer=model if config["inference_support"] else None,scout_streaming=scout_streaming,terminal_model=model)
-    if config.get("mode")=="scout":return run_scout(model,config,accounting)
+    if config.get("mode")=="scout":
+        try:
+            return run_scout(model,config,accounting)
+        except Exception:
+            # Never relay exception messages, response text, provider IDs or
+            # model output. Existing exact timeout/refusal/terminal proof has
+            # priority; this finite local observation is not a retry grant.
+            o=getattr(model,"scout_failure_observation",None)
+            if config["inference_support"] and accounting.calls>0 and o and not o["special"] and not o["ambiguous"]:
+                wire,status=admitted_scout_wire(o["wire"]) if o["wire"] is not None else None,o["http_status"]
+                if o["wire"] is not None and wire is None:raise
+                if wire is None:phase="REQUEST_HOOK_NOT_OBSERVED"
+                elif status is None:phase="REQUEST_HOOK_OBSERVED"
+                elif status==200 and o["sdk_response"]:phase="SDK_RESPONSE_OBSERVED"
+                elif status==200 and getattr(model.scout_terminal,"verified",False):phase="SSE_TERMINAL_OBSERVED"
+                else:phase="RESPONSE_HEADERS_OBSERVED"
+                rpc("scout_worker_failure",phase=phase,model_request=accounting.calls,http_status=status,wire_sha256=wire)
+            raise
     scope=OwnerWorkspace(config["binding_digest"])
     repo_context=RepoContext(filenames=("AGENTS.md",),walk_up=None,nested_inject="pointer",tools=(),asset_roots=())
     coder=Coder(repo_context=repo_context,skills=Skills("/repo/.lord-skills",include=config["skills"]),sub_agents=False,caching=False,max_image_side=None,wrap_up_at_limits=False)
