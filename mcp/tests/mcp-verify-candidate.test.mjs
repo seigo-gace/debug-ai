@@ -70,6 +70,74 @@ test('real MCP stdio -> CLI -> HTTP verify preserves isolated candidate, paths a
       assert.match(denied.content[0].text,/VERIFY_.*RECEIPT_.*OUTCOME_UNKNOWN/);
       assert.equal(requests.length,count+1,'one verify POST, no replay');
     }
+    // Current producer includes the exact scope even for a failed result.
+    const file=p=>({path:p,sha256:'d'.repeat(64),size:1});
+    const scope={mode:'FILES',files:input.paths.map(file),change_scope:input.change_scope};
+    for(const foreignScope of [
+      {...scope,files:[file('src/foreign.js')]},
+      {...scope,files:[file(input.paths[0])]},
+      {...scope,change_scope:['other change']},
+      {mode:'REPOSITORY',files:[],change_scope:input.change_scope},
+    ]){
+      replacement=x=>({...x,verdict:'PASS',scope:foreignScope});
+      const count=requests.length,denied=await client.callTool({name:'debugai_verify',arguments:input});
+      assert.equal(denied.isError,true,denied.content[0].text);
+      assert.match(denied.content[0].text,/VERIFY_.*RECEIPT_.*OUTCOME_UNKNOWN/);
+      assert.equal(requests.length,count+1,'one verification POST, no retry');
+    }
+    const scopeContradictions=[
+      {...scope,files:[...scope.files,file('src/foreign.js')]},
+      {...scope,mode:'REPOSITORY'},
+      {...scope,unavailable_paths:[{path:'src/foreign.js',reason:'READ_FILE_NOT_FOUND'}]},
+    ];
+    const scopeChecks=[];
+    for(const foreignScope of scopeContradictions){
+      replacement=x=>({...x,verdict:'PASS',scope:foreignScope});
+      const count=requests.length,denied=await client.callTool({name:'debugai_verify',arguments:input});
+      scopeChecks.push(denied.isError===true);
+      assert.equal(requests.length,count+1,'one verification POST, no retry');
+    }
+    console.log('EXACT_SCOPE_CONTRADICTIONS',JSON.stringify(scopeChecks));
+    assert.deepEqual(scopeChecks,[true,true,true]);
+    replacement=x=>({...x,verdict:'PASS',scope});
+    const scoped=await client.callTool({name:'debugai_verify',arguments:input});
+    assert.notEqual(scoped.isError,true,scoped.content[0].text);
+    assert.equal(JSON.parse(scoped.content[0].text).exit_code,0);
+    // Candidate-created files need not exist in the baseline scope; plain
+    // missing source may only be reported as an actual non-PASS observation.
+    replacement=x=>({...x,verdict:'PASS',scope:{...scope,files:[file(input.paths[1])]}});
+    const candidateCreated=await client.callTool({name:'debugai_verify',arguments:input});
+    assert.notEqual(candidateCreated.isError,true,candidateCreated.content[0].text);
+    // All selected candidate-created files can be absent from baseline.
+    const createdOnly={...input,paths:[input.paths[0]]};
+    replacement=x=>({...x,verdict:'PASS',scope:{mode:'REPOSITORY',files:[],change_scope:input.change_scope}});
+    const allCreated=await client.callTool({name:'debugai_verify',arguments:createdOnly});
+    assert.notEqual(allCreated.isError,true,allCreated.content[0].text);
+    assert.equal(JSON.parse(allCreated.content[0].text).exit_code,0);
+    // A candidate's own other existing file is allowed in the producer union.
+    replacement=x=>({...x,verdict:'PASS',scope:{...scope,files:[file(input.paths[0]),file(input.paths[1])]}});
+    const otherCandidatePath=await client.callTool({name:'debugai_verify',arguments:{...input,paths:[input.paths[1]]}});
+    assert.notEqual(otherCandidatePath.isError,true,otherCandidatePath.content[0].text);
+    replacement=x=>({...x,verdict:'INSUFFICIENT_EVIDENCE',scope:{...scope,files:[file(input.paths[0])],unavailable_paths:[{path:input.paths[1],reason:'READ_FILE_NOT_FOUND'}]}});
+    const unavailable=await client.callTool({name:'debugai_verify',arguments:input});
+    assert.notEqual(unavailable.isError,true,unavailable.content[0].text);
+    assert.equal(JSON.parse(unavailable.content[0].text).exit_code,2);
+    replacement=x=>({...x,verdict:'PASS',scope:{...scope,files:[file(input.paths[0])],unavailable_paths:[{path:input.paths[1],reason:'READ_FILE_NOT_FOUND'}]}});
+    const wrongPass=await client.callTool({name:'debugai_verify',arguments:input});
+    assert.equal(wrongPass.isError,true);
+    // Baseline explicit path normalisation is lexical, never another
+    // repository read. A different same-repository file is not covered.
+    const baseline={repo:'/workspace/repo',paths:['./src/one,two.js'],change_scope:['literal scope']};
+    replacement=x=>({...x,verdict:'PASS',scope:{mode:'FILES',files:[file('src/one,two.js')],change_scope:baseline.change_scope}});
+    const normalized=await client.callTool({name:'debugai_verify',arguments:baseline});
+    assert.notEqual(normalized.isError,true,normalized.content[0].text);
+    replacement=x=>({...x,verdict:'PASS',scope:{mode:'FILES',files:[file('src/foreign.js')],change_scope:baseline.change_scope}});
+    const wrongBaseline=await client.callTool({name:'debugai_verify',arguments:baseline});
+    assert.equal(wrongBaseline.isError,true);
+    // No explicit path/candidate means server-inferred named source is valid.
+    replacement=x=>({...x,verdict:'PASS',scope:{mode:'FILES',files:[file('src/inferred.js')],change_scope:[]}});
+    const inferred=await client.callTool({name:'debugai_verify',arguments:{repo:'/workspace/repo',task:'inspect src/inferred.js'}});
+    assert.notEqual(inferred.isError,true,inferred.content[0].text);
     const count=requests.length;replacement=x=>({...x,verdict:'PASS',candidate_ref:{...candidate_ref,diff_hash:'c'.repeat(64),files:['foreign.js']}});
     const denied=await client.callTool({name:'debugai_verify',arguments:{repo:'/workspace/repo'}});
     assert.equal(denied.isError,true);assert.match(denied.content[0].text,/VERIFY_.*RECEIPT_.*OUTCOME_UNKNOWN/);assert.equal(requests.length,count+1);

@@ -98,6 +98,38 @@ function assertStructuredVerificationReceipt(result,body,errorCode="VERIFY_STRUC
     result.schema!=="debugai.verify-result/v1"||result.repo!==body.repo||
     result.read_only!==true||result.patch_applied!==false||
     !["PASS","FAIL","UNKNOWN","INSUFFICIENT_EVIDENCE"].includes(result.verdict))fail();
+  // Current verifyReadOnly receipts name their reporting scope. A known
+  // same-repo/candidate receipt for different requested files or change
+  // scope is not evidence for this verification. Historical receipts without
+  // this optional projection retain their existing compatibility.
+  if(Object.hasOwn(result,"scope")){
+    const scope=result.scope;
+    if(!scope||!["FILES","REPOSITORY"].includes(scope.mode)||!Array.isArray(scope.files)||
+      !Array.isArray(scope.change_scope)||JSON.stringify(scope.change_scope)!==JSON.stringify(body.changeScope)||
+      Object.hasOwn(scope,"unavailable_paths")&&!Array.isArray(scope.unavailable_paths))fail();
+    // Same repository-relative lexical semantics as the server source reader;
+    // never resolve a client-local path or treat traversal as another path.
+    const relative=p=>{
+      if(typeof p!=="string"||!p.length||p.includes("\0"))return null;
+      const rel=p.replace(/\\/g,"/");
+      if(path.posix.isAbsolute(rel)||/^[A-Za-z]:\//.test(rel)||rel.split("/").includes(".."))return null;
+      const normalized=path.posix.normalize(rel);
+      return normalized==="."?null:normalized;
+    };
+    const requested=body.selectedPaths.map(relative),observed=scope.files.map(row=>relative(row?.path)),unavailable=(scope.unavailable_paths??[]).map(row=>relative(row?.path));
+    // Candidate-created paths can legitimately be absent from baseline
+    // scope.files. Their exact candidate identity is checked below.
+    const candidatePaths=body.candidateRef&&Array.isArray(result.candidate_ref?.files)?result.candidate_ref.files.map(relative):[];
+    const allowed=new Set([...requested,...candidatePaths]);
+    // The producer reports FILES for observed or explicitly unavailable
+    // baseline paths, otherwise REPOSITORY. Its explicit candidate scope is
+    // selected paths plus candidate files, not other observed source.
+    if([...requested,...observed,...unavailable,...candidatePaths].some(p=>p===null)||
+      scope.mode!==(observed.length||unavailable.length?"FILES":"REPOSITORY")||
+      (requested.length||body.candidateRef)&&[...observed,...unavailable].some(p=>!allowed.has(p))||
+      result.verdict==="PASS"&&unavailable.length||
+      requested.some(p=>!observed.includes(p)&&!candidatePaths.includes(p)&&!(result.verdict!=="PASS"&&unavailable.includes(p))))fail();
+  }
   if(!body.candidateRef){
     if(Object.hasOwn(result,"candidate_ref")||Object.hasOwn(result,"review_target")&&
       (!result.review_target||Object.keys(result.review_target).sort().join("|")!=="kind"||result.review_target.kind!=="BASELINE_SOURCE"))fail();
