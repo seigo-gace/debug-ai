@@ -77,9 +77,77 @@ function projectRolePrompt({task,step,previousProgress,evidence,views,structured
   if(refs.length)out.evidence_reference_policy="Each task field containing registered_evidence_refs denotes exactly those complete records in registered_evidence, in the listed order. The records are supplied once; use their full contents and IDs. This is lossless deduplication, not missing evidence.";
   return out;
 }
+const PLANNING_REVIEW_ARTIFACT_REFERENCE_POLICY="Resolve planning_deliverable.deliverable_ref and request_ref to the exact registered planning_deliverable_model_output and planning_original_requirement evidence records. The artifact is model-authored; its factual claims need actual source evidence. No text or requirement was omitted.";
+function projectPlanningRequestLiteral(obj,allowed,known,ambiguous,{role,registeredEvidence}={}){
+  // Only the established independently reviewed planning artifact has a
+  // full, canonical registered original request in this same model input.
+  // This operates on the wire copy, never the original durable role binding.
+  const d=obj.planning_deliverable;
+  if(role!=="local_reviewer"||obj.artifact_reference_policy!==PLANNING_REVIEW_ARTIFACT_REFERENCE_POLICY||
+     typeof obj.raw_request!=="string"||!d||typeof d!=="object"||Array.isArray(d)||
+     Object.keys(d).sort().join("|")!=="capability|deliverable_ref|repository_revision|request_ref"||
+     !["design","planning"].includes(d.capability)||typeof d.repository_revision!=="string"||
+     !Array.isArray(obj.evidence)||!Array.isArray(registeredEvidence))return false;
+  const {assertEvidenceRecord}=require("./evidence-registry.js");
+  const exactRecord=id=>{
+    if(!allowed.has(id)||ambiguous.has(id))return null;
+    const records=registeredEvidence.filter(r=>r?.evidence_id===id),views=obj.evidence.filter(r=>r?.evidence_id===id);
+    if(!records.length||views.length!==1)return null;
+    try{for(const r of records)assertEvidenceRecord(r);}catch{return null;}
+    if(records.some(r=>contentHash(r)!==contentHash(records[0])))return null;
+    const {integrity,...exact}=records[0];
+    if(known.get(id)!==contentHash(exact)||contentHash(views[0])!==contentHash(exact))return null;
+    return records[0];
+  };
+  const req=exactRecord(d.request_ref),artifact=exactRecord(d.deliverable_ref);
+  if(req?.source_type!=="LOCAL_RUNTIME"||artifact?.source_type!=="LOCAL_RUNTIME"||
+     req.payload?.kind!=="planning_original_requirement"||req.payload.value?.raw_request!==obj.raw_request||
+     req.payload.value?.repository_revision!==d.repository_revision||
+     artifact.payload?.kind!=="planning_deliverable_model_output"||artifact.payload.value?.request_ref!==d.request_ref||
+     artifact.payload.value?.capability!==d.capability||artifact.payload.value?.repository_revision!==d.repository_revision)return false;
+  const pointer={registered_evidence_ref:d.request_ref};
+  const policy=PLANNING_REVIEW_ARTIFACT_REFERENCE_POLICY+" raw_request.registered_evidence_ref identifies payload.value.raw_request in that full record; use its verbatim text.";
+  if(Buffer.byteLength(JSON.stringify(pointer)+JSON.stringify(policy))>=Buffer.byteLength(JSON.stringify(obj.raw_request)+JSON.stringify(obj.artifact_reference_policy)))return false;
+  obj.raw_request=pointer;obj.artifact_reference_policy=policy;return true;
+}
+// Candidate review already carries its original requirement in the exact
+// admitted file_change_scope evidence. Factor only that identical literal;
+// leave the owner task, records, candidate proof and all checks untouched.
+function projectDevelopmentReviewRequirement(obj,allowed,known,ambiguous,{role,registeredEvidence}={}){
+  const input=obj.requirement_input,id=input?.evidence_id;
+  if(role!=="local_reviewer"||Object.hasOwn(obj,"requirement_reference_policy")||
+     !input||typeof input!=="object"||Array.isArray(input)||
+     Object.keys(input).sort().join("|")!=="evidence_id|raw_request"||
+     typeof input.raw_request!=="string"||!input.raw_request.trim()||typeof id!=="string"||
+     !allowed.has(id)||ambiguous.has(id)||!Array.isArray(obj.verification_evidence)||!Array.isArray(registeredEvidence))return false;
+  const views=obj.verification_evidence.filter(r=>r?.evidence_id===id);
+  // Leave the full record here, not a second pointer created by the existing
+  // group deduplication. An ambiguous or repeated view remains literal.
+  if(views.length!==1||GROUPS.some(k=>k!=="verification_evidence"&&Array.isArray(obj[k])&&obj[k].some(r=>r?.evidence_id===id)))return false;
+  const records=registeredEvidence.filter(r=>r?.evidence_id===id);
+  if(!records.length)return false;
+  const {assertEvidenceRecord}=require("./evidence-registry.js");
+  try{for(const r of records)assertEvidenceRecord(r);}catch{return false;}
+  if(records.some(r=>contentHash(r)!==contentHash(records[0])))return false;
+  const {integrity,...exact}=records[0],scope=exact.payload?.value;
+  if(exact.source_type!=="LOCAL_RUNTIME"||exact.payload?.kind!=="file_change_scope"||scope?.review_mode!=="TEST_REQUIRED"||
+     scope.task!==input.raw_request||!Array.isArray(scope.selected_paths)||!Array.isArray(scope.change_scope)||
+     known.get(id)!==contentHash(exact)||contentHash(views[0])!==contentHash(exact)||
+     !obj.verification_evidence.some(r=>r?.payload?.kind==="isolated_candidate_change")||
+     !obj.verification_evidence.some(r=>r?.payload?.kind==="deterministic_sandbox_check"))return false;
+  const pointer={registered_evidence_ref:id};
+  const policy="Resolve requirement_input.raw_request.registered_evidence_ref to the exact full verification_evidence record's payload.value.task. Use that verbatim requirement; no evidence or instruction was omitted.";
+  const before=Buffer.byteLength(JSON.stringify(obj),"utf8");
+  const candidate={...obj,requirement_input:{...input,raw_request:pointer},requirement_reference_policy:policy};
+  const saved=before-Buffer.byteLength(JSON.stringify(candidate),"utf8"),duplicated=Buffer.byteLength(JSON.stringify(input.raw_request),"utf8")-2;
+  // A small model should not resolve an alias for a tiny reduction. The
+  // net serialized byte savings must cover the reference overhead itself.
+  if(saved<=0||saved<duplicated-saved)return false;
+  obj.requirement_input=candidate.requirement_input;obj.requirement_reference_policy=policy;return true;
+}
 // Preserve every field and its ordering. A repeated record may become a pointer
 // only when its identical, admitted full view remains in this same prompt.
-function deduplicateRoleEvidence(user,baseEvidenceIds){
+function deduplicateRoleEvidence(user,baseEvidenceIds,wireContext){
   const unchanged={user,baseline_bytes:Buffer.byteLength(user,"utf8"),candidate_bytes:Buffer.byteLength(user,"utf8"),deduplicated_records:0};
   let obj;try{obj=JSON.parse(user);}catch{return unchanged;}
   if(!obj||typeof obj!=="object"||Array.isArray(obj)||Object.hasOwn(obj,"evidence_reference_policy"))return unchanged;
@@ -90,6 +158,7 @@ function deduplicateRoleEvidence(user,baseEvidenceIds){
     if(known.has(id)&&known.get(id)!==hash)ambiguous.add(id);
     known.set(id,hash);
   }
+  const requestProjected=projectPlanningRequestLiteral(obj,allowed,known,ambiguous,wireContext)||projectDevelopmentReviewRequirement(obj,allowed,known,ambiguous,wireContext);
   const seen=new Set();let count=0;
   for(const key of GROUPS){
     if(!Array.isArray(obj[key]))continue;
@@ -100,10 +169,10 @@ function deduplicateRoleEvidence(user,baseEvidenceIds){
       count++;return {registered_evidence_ref:id};
     });
   }
-  if(!count)return unchanged;
-  obj.evidence_reference_policy="A registered_evidence_ref points to the identical complete record supplied elsewhere in this input. Resolve it using that record; this is lossless deduplication, not absent evidence.";
+  if(!count&&!requestProjected)return unchanged;
+  if(count)obj.evidence_reference_policy="A registered_evidence_ref points to the identical complete record supplied elsewhere in this input. Resolve it using that record; this is lossless deduplication, not absent evidence.";
   const compact=JSON.stringify(obj),bytes=Buffer.byteLength(compact,"utf8");
-  return bytes<unchanged.baseline_bytes?{...unchanged,user:compact,candidate_bytes:bytes,deduplicated_records:count}:unchanged;
+  return bytes<unchanged.baseline_bytes?{...unchanged,user:compact,candidate_bytes:bytes,deduplicated_records:count,...(requestProjected?{deduplicated_request_literals:1}:{})}:unchanged;
 }
 // Exact local observations, not another source of facts or a diagnosis.
 function diagnosticObservationAnchors(records,allowedIds){
@@ -168,6 +237,6 @@ function planningReviewPromptView({deliverable,rawRequest,records,dependencies=[
     return false;
   });
   const {evidencePromptView}=require("./role-work-item/evidence.js");
-  return {raw_request:rawRequest,planning_deliverable:{capability:deliverable.capability,deliverable_ref:artifactId,request_ref:deliverable.request_ref,repository_revision:deliverable.repository_revision},dependencies:remaining,evidence:evidencePromptView([...byId.values()]),artifact_reference_policy:"Resolve planning_deliverable.deliverable_ref and request_ref to the exact registered planning_deliverable_model_output and planning_original_requirement evidence records. The artifact is model-authored; its factual claims need actual source evidence. No text or requirement was omitted."};
+  return {raw_request:rawRequest,planning_deliverable:{capability:deliverable.capability,deliverable_ref:artifactId,request_ref:deliverable.request_ref,repository_revision:deliverable.repository_revision},dependencies:remaining,evidence:evidencePromptView([...byId.values()]),artifact_reference_policy:PLANNING_REVIEW_ARTIFACT_REFERENCE_POLICY};
 }
 module.exports={GROUPS,projectRolePrompt,deduplicateRoleEvidence,diagnosticObservationAnchors,attachDiagnosticObservationAnchors,planningReviewPromptView};

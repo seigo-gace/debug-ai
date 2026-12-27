@@ -3,7 +3,7 @@ const test=require("node:test"),assert=require("node:assert/strict");
 const {createAiCoreAdapter}=require("../adapters/ai-core.js");
 const {PERSONAL_MODEL_IDS,PERSONAL_MODEL_PORTS}=require("../roles.js");
 const gates=Object.fromEntries(Object.entries(PERSONAL_MODEL_IDS).map(([k,model_id])=>[k,{model_id,origin:"http://127.0.0.1:"+PERSONAL_MODEL_PORTS[k],runtime_context_tokens:8192,max_output_tokens:2048}]));
-function setup({alter=x=>x,alterCove=x=>x,config={mimo9b:{answer_reserve_tokens:256}},headers=true}={}){
+function setup({alter=x=>x,alterCove=x=>x,config={mimo9b:{answer_reserve_tokens:256}},headers=true,workItem=false}={}){
  const bodies=[];
  const fetchImpl=async(url,o)=>{
   const k=Object.keys(gates).find(k=>url.startsWith(gates[k].origin)),model=gates[k].model_id;
@@ -18,7 +18,7 @@ function setup({alter=x=>x,alterCove=x=>x,config={mimo9b:{answer_reserve_tokens:
    const f=b.ai_core_reflection;
    h["X-AI-Core-Inference-Reflection"]=JSON.stringify({schema:"gace.ai-core.reflection-observation/v1",phase_schema:"gace.ai-core.reflection/v1",phase:f.phase,question_sha256:f.question_sha256,draft_sha256:f.draft_sha256,critique_sha256:f.critique_sha256??null,deterministic_issue_count:1,critique_issue_count:0,gate_single_dispatch_observed:true,cache_prompt_requested:false,physical_context_isolation_status:"UNCONFIRMED",semantic_verified:false,formal_acceptance_claimed:false,model_self_correction_verified:false,analysis_status:"ANALYZED",model_reported_verdict:f.phase==="self_check"?"CONTRADICTION_FOUND":null,candidate_issue_count:f.phase==="self_check"?1:0,...(f.phase==="revision"?{candidate_audit_status:"NO_CANDIDATE_ISSUES_NOT_VERIFIED"}:{})});
   }
-  return Response.json({model,choices:[{finish_reason:"stop",message:{content:JSON.stringify({relevant_files:[],call_path:[],excluded_files:[],unknowns:[],contract_mismatch:null})}}],usage:{prompt_tokens:800,completion_tokens:10,total_tokens:810}},{headers:h});
+  return Response.json({model,choices:[{finish_reason:"stop",message:{content:JSON.stringify(workItem?{status:"BLOCKED",reason:"bounded fixture"}:{relevant_files:[],call_path:[],excluded_files:[],unknowns:[],contract_mismatch:null})}}],usage:{prompt_tokens:800,completion_tokens:10,total_tokens:810}},{headers:h});
  };
  const ai=createAiCoreAdapter({baseUrl:"http://127.0.0.1:18187",apiKey:"test",dispatchMode:"model_gates",commandModelGates:gates,personalDevelopment:true,runtimeContextTokens:8192,dispatcher:{},fetchImpl,coreInferenceSupport:config});
  return {ai,bodies};
@@ -86,4 +86,14 @@ test("provider usage/preflight mismatch is a distinct validated receipt, not tru
  assert.equal(out.telemetry.ai_core_usage_alignment.status,"MATCH");
  const mismatch=usageAlignment(r,{prompt_tokens:999});assert.equal(mismatch.status,"MISMATCH");assert.equal(mismatch.physical_application_verified,false);
  assert.equal(usageAlignment(r,{}).status,"UNKNOWN");assert.equal(scrub({ai_core_usage_alignment:mismatch}).ai_core_usage_alignment.provider_prompt_tokens,999);
+});
+
+test("native support keeps the explicit caller work-item ceiling above legacy step cap",async()=>{
+ const {WORK_ITEM_ENVELOPE}=require("../control/invocation-compiler.js");
+ const {ai,bodies}=setup({workItem:true,config:{mimo9b:{answer_reserve_tokens:1536}}});
+ const args={...roleArgs(),maxTokens:2048,outputEnvelope:WORK_ITEM_ENVELOPE,scoutWorkItem:true};
+ const out=await ai.callRoleModel("code_scout","mimo9b",args);
+ assert.equal(bodies.length,1);assert.equal(bodies[0].max_tokens,2048);assert.equal(bodies[0].ai_core_inference.answer_reserve_tokens,1536);
+ assert.equal(out.local_context_budget.effective_max_tokens,2048);assert.equal(out.telemetry.ai_core_inference_support.reasoning_budget_status,"UNCONFIRMED");
+ const old=setup({workItem:true,config:{}});await old.ai.callRoleModel("code_scout","mimo9b",args);assert.equal(old.bodies[0].max_tokens,1280);
 });

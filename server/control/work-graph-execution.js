@@ -256,6 +256,47 @@ function activeHypothesisMaterial(value){
     falsification_condition:String(h.falsification_condition||"").trim().replace(/\s+/g," ")
   })).sort((a,b)=>stableStringify(a).localeCompare(stableStringify(b)));
 }
+// An independently rejected hypothesis is immutable analytical history.
+// A revision cannot silently omit it or change its identity/old refutation.
+// Reopening the proposition needs an actual newly admitted Tool observation
+// plus a fresh independent comparison; a new evidence ID alone proves no cause.
+function rejectedHypothesisHistory(initial,revised,availableEvidenceIds=[],toolEvidence=[]){
+  const history=(initial?.hypotheses||[]).filter(h=>h?.status==="REJECTED");
+  if(!history.length)return [];
+  const next=Array.isArray(revised?.hypotheses)?revised.hypotheses:[],known=new Set(availableEvidenceIds),fresh=new Set(),reopened=[];
+  const normalized=v=>typeof v==="string"?v.trim().replace(/\s+/g," "):"";
+  const statement=h=>normalized(concreteHypothesisStatement(h));
+  for(const h of initial.hypotheses||[])for(const id of [...(h.evidence_refs||[]),...(h.counter_evidence_refs||[])])known.add(id);
+  for(const receipt of toolEvidence||[]){
+    try{
+      const full={schema:"debugai.tool-result/v1",status:"OK",...receipt};
+      require("./read-only-tool-runtime.js").assertToolResultIntegrity(full);
+      // A re-read or verification wrapper of existing evidence is not an
+      // independent new witness merely because its Tool ID changed.
+      if(!known.has(full.evidence_id)&&!["evidence.read","source.verify","history.read"].includes(full.tool))fresh.add(full.evidence_id);
+    }catch{ /* No valid actual new witness. */ }
+  }
+  const covers=(refs,required)=>Array.isArray(refs)&&required.every(id=>refs.includes(id));
+  for(const old of history){
+    const original=next.find(h=>h?.id===old.id),priorStatement=statement(old),counters=old.counter_evidence_refs||[];
+    if(!original||!counters.length||statement(original)!==priorStatement||normalized(original.falsification_condition)!==normalized(old.falsification_condition)||!covers(original.counter_evidence_refs,counters))return null;
+    if(original.status==="REJECTED"&&!covers(original.evidence_refs,old.evidence_refs||[]))return null;
+    // An exact renamed duplicate must not evade the same rejected proposition.
+    const candidates=next.filter(h=>h?.status!=="REJECTED"&&(h.id===old.id||priorStatement&&statement(h)===priorStatement));
+    for(const h of candidates){
+      const witnesses=(h.evidence_refs||[]).filter(id=>fresh.has(id)&&!counters.includes(id)&&!(h.counter_evidence_refs||[]).includes(id));
+      if(!priorStatement||!covers(h.counter_evidence_refs,counters)||!witnesses.length)return null;
+      reopened.push({counter_refs:counters,witnesses});
+    }
+  }
+  return reopened;
+}
+function reviewedRejectedHypothesisHistory(requirements,review){
+  if(requirements===null)return false;
+  if(!requirements.length)return true;
+  if(review?.verdict!=="PASS"||review.decision!=="DONE"||!Array.isArray(review.claims))return false;
+  return requirements.every(row=>review.claims.some(c=>["FACT","INFERENCE"].includes(c?.type)&&typeof c.statement==="string"&&c.statement.trim()&&Array.isArray(c.evidence_refs)&&row.witnesses.some(id=>c.evidence_refs.includes(id))&&row.counter_refs.every(id=>c.evidence_refs.includes(id)||(Array.isArray(c.counter_evidence_refs)&&c.counter_evidence_refs.includes(id)))));
+}
 function graphDiagnosisQualified(observation){
   const value=observation?.result,failed=new Set(observation?.failure_evidence_ids||[]),active=activeHypothesisMaterial(value);
   return Boolean(observation?.diagnosis_performed&&failed.size&&!analysisReviewBlockReason(value)&&active.length&&active.every(h=>h.statement&&h.falsification_condition&&h.evidence_refs.some(id=>failed.has(id))));
@@ -281,6 +322,8 @@ function graphDiagnosisReviewSupported({observation,review,artifactRef}){
 function graphSavedDiagnosisReviewSupported(source,review){
   if(!source?.diagnosis_ref||review?.diagnosis_ref!==source.diagnosis_ref||review.diagnosis_review_complete!==true||!review.reviewed_diagnosis||!Array.isArray(review.evidence_refs))return false;
   const value=review.reviewed_diagnosis,artifactRef=review.reviewed_diagnosis_ref;
+  const history=rejectedHypothesisHistory(source.result,value,source.evidence_refs||[],review.tool_evidence||[]);
+  if(!reviewedRejectedHypothesisHistory(history,review.result))return false;
   if(typeof artifactRef!=="string"||!review.evidence_refs.includes(artifactRef))return false;
   const artifact=require("./evidence-registry.js").makeEvidenceRecord("LOCAL_RUNTIME",{kind:"graph_diagnosis_model_output",value:{diagnosis:value,authority:"MODEL_ASSESSMENT_NOT_RUNTIME_OBSERVATION"}});
   return artifact.evidence_id===artifactRef&&graphDiagnosisReviewSupported({observation:{...source,result:value},review:review.result,artifactRef});
@@ -339,4 +382,4 @@ function graphDispatchPolicy(plan,rawRequest){
   const canDispatch=(compoundPlanning||requiredResearch.length||diagnosisTasks.length)?(task,records)=>blockers(task,records).length===0:null;
   return {byTask,ancestorsOf,reviewersFor,researchQualified,requiredResearch,planningArtifacts,blockers,canDispatch};
 }
-module.exports={executeWorkGraph,prepareGraphCandidate,graphJobStatus,graphDispatchPolicy,activeHypothesisMaterial,graphDiagnosisQualified,graphDiagnosisReviewSupported,graphSavedDiagnosisReviewSupported,pickDiagnosisStatement,reviewHypothesisTarget,reviewableHypothesisStatement,analysisReviewBlockReason};
+module.exports={executeWorkGraph,prepareGraphCandidate,graphJobStatus,graphDispatchPolicy,activeHypothesisMaterial,graphDiagnosisQualified,graphDiagnosisReviewSupported,graphSavedDiagnosisReviewSupported,rejectedHypothesisHistory,reviewedRejectedHypothesisHistory,pickDiagnosisStatement,reviewHypothesisTarget,reviewableHypothesisStatement,analysisReviewBlockReason};

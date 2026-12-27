@@ -32,7 +32,7 @@ test("only recognized outage permits independent source fallback",()=>{assert.eq
 test("graph external acquisition checkpoints adopted evidence and reuses the exact bound receipt",async()=>{
  const {acquireGraphExternalEvidence}=require("../workflow.js");
  let checkpoint=null,calls=0;
- const actual={official:[{source_ref:"kb",excerpt:"original"}],evidenceGap:true,evidenceStatus:"COLLECTION_COMPLETE",collection:{missing_conditions:[{condition_id:"c2",status:"NO_MATCH"}]}};
+ const collected=await adapter().collect({query:"primary version"});const actual={official:collected.official,evidenceGap:collected.evidence_gap,evidenceStatus:"COLLECTION_COMPLETE",collection:collected};
  const ports={binding:"bound-graph-task",load:()=>checkpoint,save:async x=>(checkpoint=x),acquire:async()=>{calls++;return actual;}};
  assert.deepEqual(await acquireGraphExternalEvidence(ports),actual);
  assert.deepEqual(await acquireGraphExternalEvidence(ports),actual);
@@ -334,4 +334,110 @@ test("required edition comparisons cannot normalize identifiers; optional editio
  const result=await adapter(e=>{e.collection.candidates[0].version="V1.2.3";}).collect({query:"contextual edition",conditions:[core,{condition_id:"c2",class:"OPTIONAL",field:"version",operator:"EQ",expected_value:"v1.2.3"}]});
  assert.equal(result.official[0].version,"V1.2.3");
  assert.equal(result.evidence_gap,true);
+});
+
+test("recovered COLLECT_ONLY receipt cannot label KB_SUPPORTED with no admitted supporting candidate as closed",async()=>{
+ const {collectionToolEvidence}=require("../adapters/evidence-search.js"),{makeToolResult,collectionEvidenceRecords,assertToolResultIntegrity,createReadOnlyToolRuntime}=require("../control/read-only-tool-runtime.js");
+ const result=await adapter(e=>{e.collection.status="COLLECTED";e.collection.assessment.conditions[0].supporting_candidate_ids=[];}).collect({query:"primary version"});
+ assert.equal(result.evidence_gap,true);assert.equal(result.missing_conditions[0].reason,"ADMITTED_SOURCE_BINDING_MISSING");
+ const original=collectionToolEvidence(result),tre=makeToolResult("authority.search",original);
+ const [child]=collectionEvidenceRecords(tre);assert.equal(child.payload.version,"v1.2.3");
+ const runtime=createReadOnlyToolRuntime({repo:"fixture",repoPolicy:{assertRepo:p=>p},authoritySearchMode:"COLLECT_ONLY"}),context=runtime.createEvidenceContext({user:JSON.stringify({task:"Verify exact original evidence",evidence:[child]}),baseEvidenceIds:[child.evidence_id]});
+ const verified=await runtime.execute({role:"local_reviewer",selectedSkillIds:["claim-evidence-review"],tool:"source.verify",arguments:{evidence_id:child.evidence_id,expected_source_ref:"kb",expected_version:"v1.2.3",required_quote:"Exact primary text."},evidenceContext:context});
+ assert.equal(verified.data.required_quote_status,"VERIFIED");assert.equal(original.evidence_gap,true,"one admitted original is not full condition coverage");
+ // Reproduce a coherent old persisted TRE which has the upstream reported
+ // status but lacks the adopted support binding. Local digest is valid.
+ const stale=makeToolResult("authority.search",{...original,evidence_gap:false,missing_conditions:[]});
+ assert.equal(assertToolResultIntegrity(stale),true);
+ assert.throws(()=>collectionEvidenceRecords(stale),{code:"EVIDENCE_SEARCH_COLLECTION_CONTRACT"});
+ assert.deepEqual(collectionEvidenceRecords(tre),[child]);assert.equal(tre.data.evidence_gap,true);
+});
+test("recovered general agreement requires actual independent witnesses and exact covered IDs",async()=>{
+ const {collectionToolEvidence}=require("../adapters/evidence-search.js"),{makeToolResult,collectionEvidenceRecords,assertToolResultIntegrity}=require("../control/read-only-tool-runtime.js");
+ const collected=await adapter(e=>{const c=e.collection,a=c.assessment;c.candidates=[candidate("a","a.example"),candidate("b","b.example")];c.status="COLLECTED";a.accepted_candidate_ids=["a","b"];a.candidate_decisions=["a","b"].map(id=>({candidate_id:id,status:"ACCEPTED_AS_SOURCE",reasons:["INDEPENDENT_GENERAL_AGREEMENT:c1"]}));a.conditions=[{condition_id:"c1",status:"MULTIPLE_SOURCE_AGREEMENT",supporting_candidate_ids:["a","b"],contradicting_candidate_ids:[],registered_kb_candidate_ids:[],general_agreement_candidate_ids:["a","b"],independent_pairs:[["a","b"]]}];}).collect({query:"comparison"});
+ const original=collectionToolEvidence(collected);
+ assert.equal(original.evidence_gap,false);assert.equal(collectionEvidenceRecords(makeToolResult("authority.search",original)).length,2);
+ const missing=structuredClone(original);missing.raw_collection.assessment.conditions[0].supporting_candidate_ids=["a"];
+ const sameSite=structuredClone(original);sameSite.raw_collection.candidates[1].canonical_locator.url="https://a.example/other";sameSite.official[1].url="https://a.example/other";
+ for(const stale of [missing,sameSite]){
+  const tre=makeToolResult("authority.search",stale);assert.equal(assertToolResultIntegrity(tre),true);assert.throws(()=>collectionEvidenceRecords(tre),{code:"EVIDENCE_SEARCH_COLLECTION_CONTRACT"});
+ }
+});
+
+function recoveryAcquisition(collected){return {official:collected.official,evidenceGap:collected.evidence_gap,evidenceStatus:"COLLECTION_COMPLETE",collection:collected};}
+async function replayAcquisition(actual,{conditions=null,collectionQuery}={}){
+ const {acquireGraphExternalEvidence}=require("../workflow.js");
+ const original=structuredClone(actual),stored={binding:"bound-graph-task",acquisition:actual};
+ const observed=await acquireGraphExternalEvidence({binding:stored.binding,load:()=>stored,save:async()=>assert.fail("no history rewrite"),acquire:async()=>assert.fail("no blind reacquisition"),collectionConditions:conditions,collectionQuery});
+ assert.deepEqual(actual,original);return observed;
+}
+test("historical B3 recovery repairs false closed witness without changing prior evidence or saved receipt",async()=>{
+ const c=await adapter(e=>{e.collection.status="COLLECTED";e.collection.assessment.conditions[0].supporting_candidate_ids=[];}).collect({query:"primary version"});
+ const stale=recoveryAcquisition(c);stale.evidenceGap=false;stale.collection.evidence_gap=false;stale.collection.missing_conditions=[];
+ const observed=await replayAcquisition(stale);
+ assert.equal(observed.evidenceGap,true);assert.equal(observed.collection.evidence_gap,true);
+ assert.deepEqual(observed.official,c.official);assert.equal(observed.collection.missing_conditions[0].reason,"ADMITTED_SOURCE_BINDING_MISSING");
+});
+test("historical B3 recovery rejects forged outer official or forged inner source projection",async()=>{
+ const c=await adapter(e=>{e.collection.status="COLLECTED";}).collect({query:"primary version"});
+ for(const variant of ["outer","inner","both"]){
+  const actual=structuredClone(recoveryAcquisition(c));
+  if(variant!=="inner")actual.official=[{...actual.official[0],excerpt:"forged"}];
+  if(variant!=="outer")actual.collection.official=[{...actual.collection.official[0],excerpt:"forged"}];
+  // Both projected copies forged still cannot match the preserved raw candidate.
+  await assert.rejects(replayAcquisition(actual),{code:"EVIDENCE_SEARCH_COLLECTION_CONTRACT"});
+ }
+});
+test("historical B3 recovery preserves supported originals, explicit removed condition, and old partial state",async()=>{
+ const conditions=[{condition_id:"c1",class:"CORE",field:"text",operator:"CONTAINS",expected_value:"Exact primary text."},{condition_id:"c2",class:"CORE",field:"text",operator:"CONTAINS",expected_value:"additional condition"}];
+ const c=await adapter(e=>{e.collection.status="COLLECTED";}).collect({query:"primary version",conditions});
+ const stale=recoveryAcquisition(c);stale.evidenceGap=false;stale.collection.evidence_gap=false;stale.collection.missing_conditions=[];
+ const observed=await replayAcquisition(stale,{conditions});assert.equal(observed.evidenceGap,true);assert.deepEqual(observed.collection.missing_conditions,[{condition_id:"c2",status:"NO_MATCH"}]);
+ const good=recoveryAcquisition(await adapter(e=>{e.collection.status="COLLECTED";}).collect({query:"primary version"}));
+ assert.deepEqual(await replayAcquisition(good),good);
+ const priorPartial=structuredClone(good);priorPartial.evidenceGap=true;priorPartial.collection.evidence_gap=true;
+ assert.equal((await replayAcquisition(priorPartial)).evidenceGap,true);
+});
+test("historical B3 recovery rejects missing raw collection and same-domain substituted agreement witness",async()=>{
+ const c=await adapter(e=>{const c=e.collection,a=c.assessment;c.candidates=[candidate("a","a.example"),candidate("b","b.example")];c.status="COLLECTED";a.accepted_candidate_ids=["a","b"];a.candidate_decisions=["a","b"].map(id=>({candidate_id:id,status:"ACCEPTED_AS_SOURCE",reasons:["INDEPENDENT_GENERAL_AGREEMENT:c1"]}));a.conditions=[{condition_id:"c1",status:"MULTIPLE_SOURCE_AGREEMENT",supporting_candidate_ids:["a","b"],contradicting_candidate_ids:[],registered_kb_candidate_ids:[],general_agreement_candidate_ids:["a","b"],independent_pairs:[["a","b"]]}];}).collect({query:"comparison"});
+ const broken=structuredClone(recoveryAcquisition(c));broken.collection.collection.candidates[1].canonical_locator.url="https://a.example/other";broken.collection.official[1].url="https://a.example/other";broken.official[1].url="https://a.example/other";
+ await assert.rejects(replayAcquisition(broken),{code:"EVIDENCE_SEARCH_COLLECTION_CONTRACT"});
+ const missing=structuredClone(recoveryAcquisition(c));delete missing.collection;
+ await assert.rejects(replayAcquisition(missing),{code:"EVIDENCE_SEARCH_COLLECTION_CONTRACT"});
+});
+
+test("historical B3 recovery honors real durable WorkGraph acquisition receipt, same Run and no replay",async t=>{
+ const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
+ const {RunAuthority}=require("../run-authority.js"),{DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js");
+ const {makeDurableWorkflowStage,loadDurableWorkflowStage}=require("../control/durable-workflow-stage.js"),{contentHash}=require("../../orchestrator/durable-contracts.js"),{acquireGraphExternalEvidence}=require("../workflow.js");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"historical-b3-workgraph-"));
+ const lock=DurableWriterLock.acquire({root:path.join(root,"durable")});
+ t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const io=new DurableFileIO({writerLock:lock}),authority=new RunAuthority({runtimeRoot:root,durableIo:io});
+ const run=authority.start({rawRequest:"primary version",repo:root,projectId:"fixture"});await authority.initializeDurable(run);
+ const runId=run.run_id,key="graph_external_"+contentHash("research").slice(0,32),binding=contentHash({graphBinding:"fixture",task:{task_id:"research"},dependencies:[]});
+ const c=await adapter(e=>{e.coverage=null;e.collection.status="COLLECTED";e.collection.assessment.conditions[0].supporting_candidate_ids=[];}).collect({query:"primary version"});
+ const historical=recoveryAcquisition(c);historical.evidenceGap=false;historical.collection.evidence_gap=false;historical.collection.missing_conditions=[];
+ const made=makeDurableWorkflowStage({runId,key,payload:{binding,acquisition:historical}});
+ await authority.commitDurable({runId,manifestPatch:{workflow_input_refs:{[key]:made.path}},expectedInputRef:{index:key,ref:null},immutableRecords:[{path:made.path,record:made.record}]});
+ const pre=authority.loadDurable(runId),prior=authority.readDurableRecord(made.path);
+ const reopened=new RunAuthority({runtimeRoot:root,durableIo:io});
+ let reads=0;
+ const replay=()=>acquireGraphExternalEvidence({binding,load:()=>{reads++;return loadDurableWorkflowStage({authority:reopened,recordPath:reopened.loadDurable(runId).manifest.workflow_input_refs[key],expectedKey:key}).payload;},save:async()=>assert.fail("no history rewrite"),acquire:async()=>assert.fail("no blind reacquisition")});
+ const result=await replay();assert.equal(result.evidenceGap,true);assert.equal(result.collection.evidence_gap,true);assert.deepEqual(result.official,c.official);
+ assert.deepEqual(await replay(),result);assert.equal(reads,2);
+ assert.deepEqual(reopened.readDurableRecord(made.path),prior);assert.equal(reopened.loadDurable(runId).state.generation,pre.state.generation);
+ assert.equal(reopened.loadDurable(runId).manifest.workflow_input_refs[key],made.path);
+});
+
+test("final B3 recovery preserves exact local requested edition and rejects stale or missing edition binding",async()=>{
+ const {buildStructuredEvidenceQuery}=require("../adapters/evidence-search.js");
+ const query=buildStructuredEvidenceQuery({rawRequest:"Find exact primary version v1.2.3"});
+ const c=await adapter(e=>{e.collection.status="COLLECTED";}).collect(query);
+ assert.equal(c.official[0].source_assessment.local_required_edition,"v1.2.3");
+ const valid=recoveryAcquisition(c);assert.deepEqual(await replayAcquisition(valid,{collectionQuery:query,conditions:query.conditions}),valid);
+ const stale=structuredClone(valid);delete stale.official[0].source_assessment.local_required_edition;delete stale.collection.official[0].source_assessment.local_required_edition;
+ await assert.rejects(replayAcquisition(stale,{collectionQuery:query,conditions:query.conditions}),{code:"EVIDENCE_SEARCH_COLLECTION_CONTRACT"});
+ const other=buildStructuredEvidenceQuery({rawRequest:"Find exact primary version v1.2.4"});
+ await assert.rejects(replayAcquisition(valid,{collectionQuery:other,conditions:other.conditions}),{code:"EVIDENCE_SEARCH_COLLECTION_CONTRACT"});
 });

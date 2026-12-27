@@ -211,3 +211,90 @@ test("legacy external evidence cannot relabel a registered locator without chang
   assert.doesNotThrow(()=>context(f.runtime,legacyAlias));
  }finally{f.cleanup();}
 });
+
+
+test("direct Personal Qwen cannot finish an exact checked collection edition with repeated wrong literal binding",async()=>{
+ const f=fixture();try{
+  const record=makeEvidenceRecord("OFFICIAL_EXTERNAL",{source_ref:"primary",title:"Fixture",excerpt:"Original required text.",version:"v1.2.3",authority:"REGISTERED_PUBLIC_KB",source_assessment:{policy:"REGISTERED_KB_OR_INDEPENDENT_GENERAL_V1",candidate_id:"primary",request_id:"debugai_"+"a".repeat(36),result_hash:"a".repeat(64)}});
+  let calls=0;
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{
+   calls++;
+   if(calls===1)return{content:JSON.stringify({tool_requests:[{tool:"source.verify",arguments:{evidence_id:record.evidence_id,expected_source_ref:"primary",expected_version:"v1.2.3",required_quote:record.payload.excerpt,claim:record.payload.excerpt},reason:"Exact original"}]})};
+   if(calls===3){assert.match(opts.system,/RESEARCH_BOUND_EDITION_MISMATCH/);assert.deepEqual(opts.availableTools,[]);}
+   return{content:JSON.stringify({research_status:"SUPPORTED",answer:record.payload.excerpt,evidence_refs:[record.evidence_id],rejected_source_refs:[],contradictions:[],bound_version:"V1.2.3"})};
+  }};
+  await assert.rejects(runRoleWithReadOnlyTools({aiCore,role:"researcher",executionModel:"qwen38",system:"Return exact source edition",user:JSON.stringify({evidence:[record]}),toolRuntime:f.runtime,baseEvidenceIds:[record.evidence_id],registeredEvidence:[record],strictEvidenceRefs:true,maxToolRounds:2,maxToolCalls:2}),error=>{
+   assert.match(error.message,/RESEARCH_BOUND_EDITION_MISMATCH/);assert.equal(error.roleArtifactValidation,"ROLE_SEMANTIC_INVALID");assert.equal(error.roleContinuationState.total_calls,1);assert.equal(error.roleContinuationState.observations.length,1);return true;
+  });
+  assert.equal(calls,3);
+ }finally{f.cleanup();}
+});
+
+test("explicit local edition metadata constrains negative consistency but does not promote unknown or multi-edition research",()=>{
+ const {researchCollectionEditionMismatch}=require("../control/source-verifier.js");
+ const collection=(id,version,local)=>makeEvidenceRecord("OFFICIAL_EXTERNAL",{source_ref:id,excerpt:"Fixture",version,authority:"REGISTERED_PUBLIC_KB",source_assessment:{policy:"REGISTERED_KB_OR_INDEPENDENT_GENERAL_V1",candidate_id:id,request_id:"debugai_"+"b".repeat(36),result_hash:"b".repeat(64),...(local?{local_required_edition:version}:{})}});
+ const a=collection("a","v1.2.3",true),b=collection("b","v2.0.0",false),c=collection("c","v1.2.3",false);
+ const r={research_status:"SUPPORTED",bound_version:"V1.2.3",evidence_refs:[a.evidence_id]};
+ assert.equal(researchCollectionEditionMismatch(r,[a],[]),true);
+ assert.equal(researchCollectionEditionMismatch({...r,bound_version:null},[a],[]),true);
+ assert.equal(researchCollectionEditionMismatch({...r,bound_version:"v1.2.3"},[a],[]),false);
+ assert.equal(researchCollectionEditionMismatch({...r,research_status:"INSUFFICIENT_EVIDENCE"},[a],[]),false);
+ assert.equal(researchCollectionEditionMismatch({...r,evidence_refs:[a.evidence_id,b.evidence_id],bound_version:null},[a,b],[]),false);
+ assert.equal(researchCollectionEditionMismatch({...r,evidence_refs:[c.evidence_id]},[c],[]),false);
+});
+
+test("direct Qwen rejects repeated unsupported literal quote with preserved exact partial original and no Tool replay",async()=>{
+ const f=fixture();try{
+  const record=makeEvidenceRecord("OFFICIAL_EXTERNAL",{source_ref:"primary",title:"Fixture",excerpt:"Actual original text.",version:"v1.2.3",authority:"REGISTERED_PUBLIC_KB",source_assessment:{policy:"REGISTERED_KB_OR_INDEPENDENT_GENERAL_V1",candidate_id:"primary",request_id:"debugai_"+"c".repeat(36),result_hash:"c".repeat(64)}});
+  const quote="Not present in the bounded excerpt.";let calls=0;
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{
+   calls++;
+   if(calls===1)return{content:JSON.stringify({tool_requests:[{tool:"source.verify",arguments:{evidence_id:record.evidence_id,expected_source_ref:"primary",expected_version:"v1.2.3",required_quote:quote,claim:quote},reason:"Check requested exact literal"}]})};
+   if(calls===3){assert.match(opts.system,/RESEARCH_BOUND_QUOTE_UNVERIFIED/);assert.deepEqual(opts.availableTools,[]);}
+   return{content:JSON.stringify({research_status:"SUPPORTED",answer:quote,evidence_refs:[record.evidence_id],rejected_source_refs:[],contradictions:[],bound_version:"v1.2.3"})};
+  }};
+  await assert.rejects(runRoleWithReadOnlyTools({aiCore,role:"researcher",executionModel:"qwen38",system:"Return exact literal source quote",user:JSON.stringify({evidence:[record]}),toolRuntime:f.runtime,baseEvidenceIds:[record.evidence_id],registeredEvidence:[record],strictEvidenceRefs:true,maxToolRounds:2,maxToolCalls:2}),error=>{
+   assert.match(error.message,/RESEARCH_BOUND_QUOTE_UNVERIFIED/);assert.equal(error.roleArtifactValidation,"ROLE_SEMANTIC_INVALID");assert.equal(error.roleContinuationState.total_calls,1);
+   const observed=error.roleContinuationState.observations[0].results[0].result;assert.equal(observed.status,"OK");assert.equal(observed.data.required_quote_status,"UNKNOWN");assert.equal(observed.data.version_applicability_status,"VERIFIED");return true;
+  });
+  assert.equal(calls,3);
+ }finally{f.cleanup();}
+});
+
+test("exact negative quote guard never infers whole-document absence or rejects unrelated multi-source/semantic findings",async()=>{
+ const f=fixture();try{
+  const mk=(id,excerpt)=>makeEvidenceRecord("OFFICIAL_EXTERNAL",{source_ref:id,title:"Fixture",excerpt,version:"v1.2.3",authority:"REGISTERED_PUBLIC_KB",source_assessment:{policy:"REGISTERED_KB_OR_INDEPENDENT_GENERAL_V1",candidate_id:id,request_id:"debugai_"+"d".repeat(36),result_hash:"d".repeat(64)}});
+  const source=mk("one","Actual original text."),other=mk("two","Required quote is here.");
+  const quote=other.payload.excerpt,evidenceContext=context(f.runtime,source);
+  const checked=await f.runtime.execute({role:"researcher",selectedSkillIds:["source-verifier"],tool:"source.verify",arguments:{evidence_id:source.evidence_id,expected_version:"v1.2.3",required_quote:quote,claim:quote},evidenceContext});
+  const {researchCollectionQuoteUnverified}=require("../control/source-verifier.js");
+  const r={research_status:"SUPPORTED",answer:quote,evidence_refs:[source.evidence_id]};
+  assert.equal(checked.data.required_quote_status,"UNKNOWN");
+  assert.equal(researchCollectionQuoteUnverified(r,[source],[checked]),true);
+  assert.equal(researchCollectionQuoteUnverified({...r,evidence_refs:[source.evidence_id,checked.evidence_id]},[source],[checked]),true);
+  assert.equal(researchCollectionQuoteUnverified({...r,evidence_refs:[source.evidence_id,other.evidence_id]},[source,other],[checked]),false);
+  assert.equal(researchCollectionQuoteUnverified({...r,answer:"A different semantic explanation."},[source],[checked]),false);
+  assert.equal(researchCollectionQuoteUnverified({...r,answer:source.payload.excerpt},[source],[checked]),false);
+  assert.equal(researchCollectionQuoteUnverified({...r,research_status:"INSUFFICIENT_EVIDENCE"},[source],[checked]),false);
+  assert.equal(researchCollectionQuoteUnverified(r,[source],[]),false);
+ }finally{f.cleanup();}
+});
+
+test("all cited collected primary originals with same exact negative researcher literal checks cannot be SUPPORTED",async()=>{
+ const f=fixture();try{
+  const mk=(id,excerpt)=>makeEvidenceRecord("OFFICIAL_EXTERNAL",{source_ref:id,title:"Fixture",excerpt,version:"v1.2.3",authority:"REGISTERED_PUBLIC_KB",source_assessment:{policy:"REGISTERED_KB_OR_INDEPENDENT_GENERAL_V1",candidate_id:id,request_id:"debugai_"+"d".repeat(36),result_hash:"d".repeat(64)}});
+  const a=mk("one","Actual original A text."),b=mk("two","Actual original B text."),supported=mk("three","The literal is here.");
+  const quote=supported.payload.excerpt,ctx=f.runtime.createEvidenceContext({user:JSON.stringify({evidence:[a,b,supported]}),baseEvidenceIds:[a.evidence_id,b.evidence_id,supported.evidence_id],observations:[]});
+  const check=(r,role="researcher",evidenceContext=ctx)=>f.runtime.execute({role,selectedSkillIds:["source-verifier"],tool:"source.verify",arguments:{evidence_id:r.evidence_id,expected_source_ref:r.source_ref,expected_version:"v1.2.3",required_quote:quote,claim:quote},evidenceContext});
+  const [x,y,z]=await Promise.all([check(a),check(b),check(supported)]);
+  assert.equal(x.data.required_quote_status,"UNKNOWN");assert.equal(y.data.required_quote_status,"UNKNOWN");assert.equal(z.data.required_quote_status,"VERIFIED");
+  const {researchCollectionQuoteUnverified}=require("../control/source-verifier.js"),r={research_status:"SUPPORTED",answer:quote,evidence_refs:[a.evidence_id,b.evidence_id,x.evidence_id,y.evidence_id]};
+  assert.equal(researchCollectionQuoteUnverified(r,[a,b],[x,y]),true);
+  assert.equal(researchCollectionQuoteUnverified({...r,evidence_refs:[a.evidence_id,b.evidence_id]},[a,b],[x]),false);
+  assert.equal(researchCollectionQuoteUnverified({...r,evidence_refs:[a.evidence_id,b.evidence_id,supported.evidence_id]},[a,b,supported],[x,y,z]),false);
+  assert.equal(researchCollectionQuoteUnverified({...r,answer:"A distinct semantic explanation."},[a,b],[x,y]),false);
+  const other=await check(b,"researcher",context(f.runtime,b));assert.notEqual(other.data.request_binding.task_context_sha256,x.data.request_binding.task_context_sha256);
+  assert.equal(researchCollectionQuoteUnverified({...r,evidence_refs:[a.evidence_id,b.evidence_id]},[a,b],[x,other]),false);
+  const reviewer=await check(b,"local_reviewer");assert.equal(researchCollectionQuoteUnverified({...r,evidence_refs:[a.evidence_id,b.evidence_id]},[a,b],[x,reviewer]),false);
+ }finally{f.cleanup();}
+});

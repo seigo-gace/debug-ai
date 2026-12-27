@@ -191,7 +191,9 @@ function createChatHandler({aiCore,runtimeRoot,token,access=null,teachingBudgets
           }
           if(mode==="develop"){
             active.preview="Contaboサーバー状態を読み取り中...\n";
-            const result=await runDevelopTurn({aiCore,serverCommand,instruction:turn.user,commandMode,deadlineAt:Date.now()+600000,signal:controller.signal,workflow,targetRepo,chatOrigin:{chat_id:item.id,turn_id:turn.id},onAccepted:meta=>{turn.develop_meta=meta;item.updated_at=new Date().toISOString();save(item);}});
+            // Use the existing Personal scoped selection on this entry too.
+            // The shared lane still admits only exact caller scope and QWEN_ONLY.
+            const result=await runDevelopTurn({aiCore,serverCommand,instruction:turn.user,commandMode,deadlineAt:Date.now()+600000,signal:controller.signal,workflow,targetRepo,compactScopedDevelopment:commandMode==="QWEN_ONLY",chatOrigin:{chat_id:item.id,turn_id:turn.id},onAccepted:meta=>{turn.develop_meta=meta;item.updated_at=new Date().toISOString();save(item);}});
             Object.assign(turn,{state:result.finish_reason==="length"?"partial":"complete",answer:result.content,model_id:result.model_id,weight_identity:result.weight_identity??null,develop_meta:result.develop,queue_wait_ms:null,elapsed_ms:null});
             active.preview=result.content;return;
           }

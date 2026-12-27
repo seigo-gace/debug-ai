@@ -34,7 +34,7 @@ test('MCP inputs map to existing CLI contract without a second workflow', () => 
 
   assert.deepEqual(buildCliArgs('debugai_patch_candidate', {
     purpose: 'fix root cause', run_id: 'run-2', paths: ['a.js', 'b.js'],
-  }), ['patch', 'fix root cause', '--run-id', 'run-2', '--paths', 'a.js,b.js']);
+  }), ['patch','--input-json',JSON.stringify({purpose:'fix root cause',run_id:'run-2',paths:['a.js','b.js']})]);
 
   assert.deepEqual(buildCliArgs('debugai_verify', {
     repo: '/repo/a', task: 'verify fix', paths: ['a.js'], change_scope: ['a.js', 'test/a.test.js'],

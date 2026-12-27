@@ -113,19 +113,21 @@ function developmentGraphCandidateObserved({candidate,evidenceGap,checks,reviews
 // same admitted graph proof. This function never grants mutation authority.
 // Criterion assessment must cite the actual requirement and artifact.
 // Citation coverage is necessary, not semantic proof by itself.
-function evaluateAcceptanceReview({requirements,review,anchorIds,availableEvidenceIds}={}){
+function evaluateAcceptanceReview({requirements,review,anchorIds,availableEvidenceIds,requiredSourceGroups=[]}={}){
   if(requirements==null)return null;
   const available=new Set(availableEvidenceIds||[]),anchors=[...new Set(anchorIds||[])],ids=requirements.map(r=>r.acceptance_id),claims=Array.isArray(review?.claims)?review.claims:[];
   const criterionPrefix=id=>"ACCEPTANCE "+id+":";
+  const groupsValid=Array.isArray(requiredSourceGroups)&&requiredSourceGroups.every(g=>g&&ids.includes(g.acceptance_id)&&typeof g.task_id==="string"&&g.task_id.trim()&&Array.isArray(g.evidence_ids)&&g.evidence_ids.length>0&&g.evidence_ids.every(ref=>available.has(ref)));
+  const citesPrimary=(id,refs)=>groupsValid&&requiredSourceGroups.filter(g=>g.acceptance_id===id).every(g=>g.evidence_ids.some(ref=>refs.includes(ref)));
   // A cited positive claim cannot erase an explicitly unresolved assessment
   // of that same criterion. Return the affected ID to the existing repair path.
   const unresolved=ids.filter(id=>claims.some(c=>["UNKNOWN","HYPOTHESIS","REJECTED"].includes(c?.type)&&typeof c.statement==="string"&&c.statement.startsWith(criterionPrefix(id))));
   const covered=ids.filter(id=>!unresolved.includes(id)&&claims.some(c=>{
     const prefix=criterionPrefix(id);
-    return ["FACT","INFERENCE"].includes(c?.type)&&typeof c.statement==="string"&&c.statement.startsWith(prefix)&&c.statement.slice(prefix.length).trim().length>0&&Array.isArray(c.evidence_refs)&&anchors.length>=2&&anchors.every(ref=>available.has(ref)&&c.evidence_refs.includes(ref))&&c.evidence_refs.every(ref=>available.has(ref));
+    return ["FACT","INFERENCE"].includes(c?.type)&&typeof c.statement==="string"&&c.statement.startsWith(prefix)&&c.statement.slice(prefix.length).trim().length>0&&Array.isArray(c.evidence_refs)&&anchors.length>=2&&anchors.every(ref=>available.has(ref)&&c.evidence_refs.includes(ref))&&c.evidence_refs.every(ref=>available.has(ref))&&citesPrimary(id,c.evidence_refs);
   }));
   const missing=ids.filter(id=>!covered.includes(id));
-  return {complete:ids.length>0&&new Set(ids).size===ids.length&&ids.every(id=>typeof id==="string"&&id.trim().length>0)&&missing.length===0&&review?.verdict==="PASS"&&review?.decision==="DONE"&&!claims.some(c=>c.type==="UNKNOWN"),covered,missing,anchor_ids:anchors};
+  return {complete:groupsValid&&ids.length>0&&new Set(ids).size===ids.length&&ids.every(id=>typeof id==="string"&&id.trim().length>0)&&missing.length===0&&review?.verdict==="PASS"&&review?.decision==="DONE"&&!claims.some(c=>c.type==="UNKNOWN"),covered,missing,anchor_ids:anchors,...(Array.isArray(requiredSourceGroups)&&requiredSourceGroups.length?{required_source_groups:requiredSourceGroups}:{})};
 }
 function mergeAcceptanceReviewCorrection(prior,next){
   if(!prior||!next||!Array.isArray(prior.claims)||!Array.isArray(next.claims))throw Error("ACCEPTANCE_REVIEW_CORRECTION_INVALID");
@@ -143,7 +145,7 @@ function developmentAcceptanceReviewCoverage(plan,rows){
   if(byId.size!==(rows||[]).length||new Set(catalog.map(c=>c.acceptance_id)).size!==catalog.length)return {complete:false,covered:[],missing:catalog.map(c=>c.acceptance_id),unqualified_reviews:reviews.map(t=>t.task_id)};
   for(const t of reviews){
     const row=byId.get(t.task_id),proof=row?.acceptance_review,requirements=catalog.filter(c=>t.acceptance_ids.includes(c.acceptance_id)),assigned=requirements.map(c=>c.acceptance_id);
-    const recomputed=Array.isArray(row?.evidence_refs)?evaluateAcceptanceReview({requirements,review:row.result,anchorIds:proof?.anchor_ids,availableEvidenceIds:row.evidence_refs}):null;
+    const recomputed=Array.isArray(row?.evidence_refs)?evaluateAcceptanceReview({requirements,review:row.result,anchorIds:proof?.anchor_ids,availableEvidenceIds:row.evidence_refs,requiredSourceGroups:proof?.required_source_groups}):null;
     if(row?.status!=="RESULT"||proof?.complete!==true||recomputed?.complete!==true||row.result?.verdict!=="PASS"||row.result?.decision!=="DONE"||!assigned.length||assigned.some(id=>!proof.covered?.includes(id))||
       (!Array.isArray(row.result.claims)||row.result.claims.some(c=>c?.type==="UNKNOWN"||["HYPOTHESIS","REJECTED"].includes(c?.type)&&typeof c.statement==="string"&&assigned.some(id=>c.statement.startsWith("ACCEPTANCE "+id+":"))))){unqualified.push(t.task_id);continue;}
     for(const id of assigned)covered.add(id);

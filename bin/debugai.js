@@ -5,6 +5,7 @@ const fs=require("node:fs");
 const os=require("node:os");
 const path=require("node:path");
 const {fetch,Agent}=require("undici");
+const {validateRepositoryRevisionBlock}=require("../server/control/repository-revision-gate.js");
 
 const VERSION="debugai-cli/v1";
 
@@ -16,6 +17,7 @@ function usage(){return [
   'debugai resume [--run-id <id>] [--recovery-json <exact server recovery contract> | --field-directive-json <scoped clarification; requires exact run ID>]',
   'debugai wait [<run-id>] [--interval-ms <n>] [--timeout-ms <n>]',
   'debugai patch "<purpose>" [--run-id <id>] [--paths <a,b>]',
+  'debugai patch --input-json <exact run_id/purpose/paths JSON>',
   "debugai verify [--repo <server-visible-path>] [--paths <a,b>]",
   'debugai verify --input-json <exact repo/paths/change_scope/task/candidate_ref JSON>',
   "debugai status <run-id>",
@@ -85,6 +87,18 @@ function structuredVerificationInput(raw,env=process.env){
   return {repo,selectedPaths:paths("paths"),changeScope:paths("change_scope"),task:body.task??"",...(candidateRef?{candidateRef}:{})};
 }
 
+// Structured MCP candidate intake preserves the exact path array and literal
+// purpose. Existing server Run/candidate/RepoPolicy checks remain authoritative.
+// The packet codec trims outer path whitespace: reject it instead of retargeting.
+function structuredPatchInput(raw){
+  let body;try{if(typeof raw!=="string")throw Error();body=JSON.parse(raw);}catch{throw Error("PATCH_STRUCTURED_INPUT_INVALID");}
+  if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["run_id","purpose","paths"].includes(k))||
+    typeof body.run_id!=="string"||!body.run_id.trim()||body.run_id.includes("\0")||typeof body.purpose!=="string"||!body.purpose.trim()||
+    Object.hasOwn(body,"paths")&&(!Array.isArray(body.paths)||body.paths.length>200||body.paths.some(p=>typeof p!=="string"||!p.length||p!==p.trim()||p.includes("\0"))))
+    throw Error("PATCH_STRUCTURED_INPUT_INVALID");
+  return {runId:body.run_id,task:body.purpose,selectedPaths:body.paths??[]};
+}
+
 function httpTimeoutMs(env=process.env){
   const value=Number(env.DEBUGAI_HTTP_TIMEOUT_MS||1800000);
   if(!Number.isFinite(value)||value<1000||value>3600000)throw new Error("DEBUGAI_HTTP_TIMEOUT_INVALID");
@@ -118,6 +132,11 @@ async function requestJson(base,route,{method="GET",body,env=process.env,deadlin
       const error=new Error(String(value?.error||`DEBUGAI_HTTP_${response.status}`));
       error.status=response.status;
       error.response=value;
+      if(route==="/v1/runs/resume"&&method==="POST"&&response.status===400&&value?.code==="DURABLE_REPOSITORY_REVISION_BLOCKED"&&value.run_id===body?.runId&&
+         typeof body.runId==="string"&&/^[A-Za-z0-9_-]{1,200}$/.test(body.runId)){
+        const block=validateRepositoryRevisionBlock(value.repository_revision_gate,value.error);
+        if(block){error.run_id=body.runId;error.repository_revision_gate=block;}
+      }
       throw error;
     }
     return value;
@@ -142,13 +161,16 @@ function summary(command,result){
 }
 
 async function execute(argv,{env=process.env,cwd=process.cwd()}={}){
-  const parsed=parseArgs(argv),command=parsed.positional.shift();if(!command||command==="help"||parsed.flags.help)return{help:usage(),exitCode:command?0:2};const base=serverUrl(parsed.flags,env),sessionFile=stateFile(env),session=(["server-command","gitops","develop"].includes(command)||(command==="verify"&&Object.hasOwn(parsed.flags,"input-json")))?null:loadState(sessionFile);let result;
+  const parsed=parseArgs(argv),command=parsed.positional.shift();if(!command||command==="help"||parsed.flags.help)return{help:usage(),exitCode:command?0:2};const base=serverUrl(parsed.flags,env),sessionFile=stateFile(env),session=(["server-command","gitops","develop"].includes(command)||(["verify","patch"].includes(command)&&Object.hasOwn(parsed.flags,"input-json")))?null:loadState(sessionFile);let result;
   const request=(route,options={})=>requestJson(base,route,{...options,env});
   if(command==="develop"){
     const operation=parsed.positional[0];if(!["start","lookup"].includes(operation))throw Error("DEVELOP_OPERATION_INVALID");
     if(typeof parsed.flags["input-json"]!=="string")throw Error("DEVELOP_INPUT_JSON_REQUIRED");
     const body=JSON.parse(parsed.flags["input-json"]);if(!body||typeof body!=="object"||Array.isArray(body))throw Error("DEVELOP_INPUT_INVALID");body.repo=developServerRepo(body.repo,env);
     result=await request("/v1/develop/"+operation,{method:"POST",body});
+    const unknown=operation==="start"?"_OUTCOME_UNKNOWN":"";
+    if(typeof body.request_id!=="string"||result?.request_id!==body.request_id)throw Error("DEVELOP_REQUEST_RECEIPT_MISMATCH"+unknown);
+    if(result.run_status!=null&&(typeof result.run_id!=="string"||result.run_status?.run_id!==result.run_id))throw Error("DEVELOP_RUN_RECEIPT_MISMATCH"+unknown);
   }else if(command==="server-command"||command==="gitops"){
     const operation=parsed.positional[0];
     if(!["request","status"].includes(operation))throw new Error("CONTROL_OPERATION_INVALID");
@@ -181,9 +203,18 @@ async function execute(argv,{env=process.env,cwd=process.cwd()}={}){
       if(body.recovery||typeof parsed.flags["run-id"]!=="string"||!parsed.flags["run-id"].trim()||typeof parsed.flags["field-directive-json"]!=="string")throw Error("FIELD_DIRECTIVE_INVALID");
       try{body.field_directive=JSON.parse(parsed.flags["field-directive-json"]);}catch{throw Error("FIELD_DIRECTIVE_INVALID");}
     }
-    result=await request("/v1/runs/resume",{method:"POST",body});const repo=session?.repo||null;saveState(sessionFile,{server:base,run_id:runId,repo,updated_at:new Date().toISOString()});
+    result=await request("/v1/runs/resume",{method:"POST",body});if(result?.run_id!==runId)throw Error("RESUME_RUN_RECEIPT_MISMATCH_OUTCOME_UNKNOWN");const repo=session?.repo||null;saveState(sessionFile,{server:base,run_id:runId,repo,updated_at:new Date().toISOString()});
   }else if(command==="patch"){
-    const task=parsed.positional.join(" ").trim();if(!task)throw new Error("PATCH_PURPOSE_REQUIRED");const runId=String(parsed.flags["run-id"]||session?.run_id||"");if(!runId)throw new Error("PATCH_RUN_ID_REQUIRED");const [inspection,status]=await Promise.all([request(`/v1/inspect/${encodeURIComponent(runId)}`),request(`/v1/status/${encodeURIComponent(runId)}`)]);const analysis=inspection?.artifacts?.analysis?.payload;if(!analysis)throw new Error("PATCH_ANALYSIS_ARTIFACT_REQUIRED");result=await request("/v1/patch-candidate",{method:"POST",body:{runId,analysis,repo:status.project_dir,selectedPaths:splitList(parsed.flags.paths),context:task,task}});saveState(sessionFile,{server:base,run_id:runId,repo:status.project_dir,updated_at:new Date().toISOString()});
+    let task,runId,selectedPaths;
+    if(Object.hasOwn(parsed.flags,"input-json")){
+      if(parsed.positional.length||Object.keys(parsed.flags).some(k=>!["input-json","url","no-summary"].includes(k)))throw Error("PATCH_STRUCTURED_FLAG_CONFLICT");
+      ({task,runId,selectedPaths}=structuredPatchInput(parsed.flags["input-json"]));
+    }else{
+      task=parsed.positional.join(" ").trim();if(!task)throw Error("PATCH_PURPOSE_REQUIRED");
+      runId=String(parsed.flags["run-id"]||session?.run_id||"");if(!runId)throw Error("PATCH_RUN_ID_REQUIRED");
+      selectedPaths=splitList(parsed.flags.paths);
+    }
+    const [inspection,status]=await Promise.all([request(`/v1/inspect/${encodeURIComponent(runId)}`),request(`/v1/status/${encodeURIComponent(runId)}`)]);if(status?.run_id!==runId)throw Error("PATCH_STATUS_RUN_RECEIPT_MISMATCH");if(inspection?.run?.run_id!==runId)throw Error("PATCH_INSPECT_RUN_RECEIPT_MISMATCH");const record=inspection?.artifacts?.analysis,analysis=record?.payload;if(!analysis)throw new Error("PATCH_ANALYSIS_ARTIFACT_REQUIRED");if(Object.hasOwn(record,"run_id")&&record.run_id!==runId||Object.hasOwn(analysis,"run_id")&&analysis.run_id!==runId)throw Error("PATCH_ANALYSIS_RUN_RECEIPT_MISMATCH");result=await request("/v1/patch-candidate",{method:"POST",body:{runId,analysis,repo:status.project_dir,selectedPaths,context:task,task}});if(result?.run_id!==runId)throw Error("PATCH_RUN_RECEIPT_MISMATCH_OUTCOME_UNKNOWN");saveState(sessionFile,{server:base,run_id:runId,repo:status.project_dir,updated_at:new Date().toISOString()});
   }else if(command==="verify"){
     if(Object.hasOwn(parsed.flags,"input-json")){
       if(parsed.positional.length||Object.keys(parsed.flags).some(k=>!["input-json","url","no-summary"].includes(k)))throw Error("VERIFY_STRUCTURED_FLAG_CONFLICT");
@@ -192,16 +223,19 @@ async function execute(argv,{env=process.env,cwd=process.cwd()}={}){
       const repo=serverRepo(parsed.flags.repo||cwd,env);result=await request("/v1/verify",{method:"POST",body:{repo,selectedPaths:splitList(parsed.flags.paths),changeScope:splitList(parsed.flags["change-scope"]),task:parsed.positional.join(" ").trim()}});
     }
   }else if(command==="status"||command==="inspect"){
-    const runId=String(parsed.positional[0]||parsed.flags["run-id"]||session?.run_id||"");if(!runId)throw new Error("RUN_ID_REQUIRED");result=await request(`/v1/${command}/${encodeURIComponent(runId)}`);
+    const runId=String(parsed.positional[0]||parsed.flags["run-id"]||session?.run_id||"");if(!runId)throw new Error("RUN_ID_REQUIRED");result=await request(`/v1/${command}/${encodeURIComponent(runId)}`);if(command==="status"&&result?.run_id!==runId)throw Error("STATUS_RUN_RECEIPT_MISMATCH");if(command==="inspect"&&result?.run?.run_id!==runId)throw Error("INSPECT_RUN_RECEIPT_MISMATCH");
   }else if(command==="wait"){
-    const runId=String(parsed.positional[0]||parsed.flags["run-id"]||session?.run_id||"");if(!runId)throw new Error("RUN_ID_REQUIRED");const interval=Number(parsed.flags["interval-ms"]||1000),timeout=Number(parsed.flags["timeout-ms"]||httpTimeoutMs(env));if(!Number.isFinite(interval)||interval<10||interval>60000)throw new Error("WAIT_INTERVAL_INVALID");if(!Number.isFinite(timeout)||timeout<1000||timeout>3600000)throw new Error("WAIT_TIMEOUT_INVALID");const deadline=performance.now()+timeout,terminal=new Set(["DONE","CANCELLED","BLOCKED","FAILED"]);for(;;){if(performance.now()>=deadline)throw Error("WAIT_TIMEOUT");result=await request(`/v1/status/${encodeURIComponent(runId)}`,{deadline});if(performance.now()>=deadline)throw Error("WAIT_TIMEOUT");if(terminal.has(result?.durable?.job_status)||["COMPLETE","BLOCKED"].includes(result?.state))break;const remaining=deadline-performance.now();if(interval>=remaining){if(remaining>0)await new Promise(resolve=>setTimeout(resolve,Math.ceil(remaining)));throw Error("WAIT_TIMEOUT");}await new Promise(resolve=>setTimeout(resolve,interval));}
+    // The current durable owner supersedes the legacy projection. A saved
+    // terminal job can still have in-process continuation/recovery work.
+    // Poll only the exact requested Run; no second dispatch or implicit retry.
+    const runId=String(parsed.positional[0]||parsed.flags["run-id"]||session?.run_id||"");if(!runId)throw new Error("RUN_ID_REQUIRED");const interval=Number(parsed.flags["interval-ms"]||1000),timeout=Number(parsed.flags["timeout-ms"]||httpTimeoutMs(env));if(!Number.isFinite(interval)||interval<10||interval>60000)throw new Error("WAIT_INTERVAL_INVALID");if(!Number.isFinite(timeout)||timeout<1000||timeout>3600000)throw new Error("WAIT_TIMEOUT_INVALID");const deadline=performance.now()+timeout,terminal=new Set(["DONE","CANCELLED","BLOCKED","FAILED"]);for(;;){if(performance.now()>=deadline)throw Error("WAIT_TIMEOUT");result=await request(`/v1/status/${encodeURIComponent(runId)}`,{deadline});if(performance.now()>=deadline)throw Error("WAIT_TIMEOUT");if(result?.run_id!==runId)throw Error("WAIT_RUN_ID_MISMATCH");if(result.durable!=null){if(typeof result.durable!=="object"||Array.isArray(result.durable)||!["QUEUED","RUNNING","RETRY_WAIT","PAUSED","DONE","CANCELLED","BLOCKED","FAILED"].includes(result.durable.job_status)||Object.hasOwn(result.durable,"active_in_process")&&typeof result.durable.active_in_process!=="boolean")throw Error("WAIT_DURABLE_STATUS_INVALID");if(terminal.has(result.durable.job_status)&&result.durable.active_in_process!==true)break;}else if(["COMPLETE","BLOCKED"].includes(result.state))break;const remaining=deadline-performance.now();if(interval>=remaining){if(remaining>0)await new Promise(resolve=>setTimeout(resolve,Math.ceil(remaining)));throw Error("WAIT_TIMEOUT");}await new Promise(resolve=>setTimeout(resolve,interval));}
   }else throw new Error(`COMMAND_INVALID:${command}`);
   return{command,result,exitCode:command==="verify"&&result.verdict!=="PASS"?2:0};
 }
 
 async function main(){
   try{const out=await execute(process.argv.slice(2));if(out.help){process.stdout.write(`${out.help}\n`);process.exitCode=out.exitCode;return;}process.stdout.write(`${JSON.stringify(out.result,null,2)}\n`);if(!process.argv.includes("--no-summary"))process.stderr.write(`${summary(out.command,out.result)}\n`);process.exitCode=out.exitCode;}
-  catch(error){process.stdout.write(`${JSON.stringify({schema:"debugai.cli-error/v1",ok:false,error:String(error?.message||error),status:error?.status||null},null,2)}\n`);process.stderr.write(`DebugAI CLI error: ${String(error?.message||error)}\n`);process.exitCode=1;}
+  catch(error){process.stdout.write(`${JSON.stringify({schema:"debugai.cli-error/v1",ok:false,error:String(error?.message||error),status:error?.status||null,...(error?.repository_revision_gate?{run_id:error.run_id,repository_revision_gate:error.repository_revision_gate}:{})},null,2)}\n`);process.stderr.write(`DebugAI CLI error: ${String(error?.message||error)}\n`);process.exitCode=1;}
 }
 
 if(require.main===module)void main();

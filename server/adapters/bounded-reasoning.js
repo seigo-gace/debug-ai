@@ -46,7 +46,7 @@ async function readReasoningPhaseOneStream(response,modelId,onDelta,{onChunk=nul
   if(!response.body)fail("CHAT_STREAM_INCOMPLETE");
   const decoder=new TextDecoder("utf-8",{fatal:true});
   let pending="",content="",reasoning="",finish=null,done=false,bytes=0,usage=null,timings=null;
-  const numbers=(value,keys)=>Object.fromEntries(keys.filter(k=>typeof value?.[k]==="number"&&Number.isFinite(value[k])&&value[k]>=0).map(k=>[k,value[k]]));
+  const terminalObservation=includeMetrics?require("./provider-telemetry.js").createTerminalProviderMetrics():null;
   function event(raw){
     const lines=raw.replace(/\r\n/g,"\n").split("\n");
     const data=lines.filter(x=>x.startsWith("data:")).map(x=>x.slice(5).trimStart()).join("\n");
@@ -61,9 +61,8 @@ async function readReasoningPhaseOneStream(response,modelId,onDelta,{onChunk=nul
     let v;try{v=JSON.parse(data);}catch{fail("CHAT_STREAM_JSON_INVALID");}
     if(v?.error)fail("CHAT_STREAM_UPSTREAM_FAILED");
     if(v.model!==modelId||!Array.isArray(v.choices)||v.choices.length>1)fail("CHAT_STREAM_IDENTITY_INVALID");
-    if(includeMetrics&&(finish!==null||v.choices[0]?.finish_reason!=null)){
-      if(Object.hasOwn(v,"usage"))usage=require("./provider-telemetry.js").normalizeProviderUsage(v.usage);
-      if(Object.hasOwn(v,"timings"))timings=v.timings&&typeof v.timings==="object"&&!Array.isArray(v.timings)?numbers(v.timings,["prompt_ms","prompt_eval_ms","predicted_ms","decode_ms","cache_hit_tokens","cached_tokens","cache_n","cache_miss_tokens","prompt_n"]):null;
+    if(terminalObservation&&(finish!==null||v.choices[0]?.finish_reason!=null)){
+      terminalObservation.ingest(v);({usage,timings}=terminalObservation.snapshot());
     }
     if(!v.choices.length)return;
     const choice=v.choices[0],d=choice?.delta;

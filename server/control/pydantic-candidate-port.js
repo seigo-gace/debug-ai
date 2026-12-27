@@ -8,7 +8,7 @@ const {blockedReadPath,resolveSafeFile}=require("./read-only-tool-runtime.js");
 const {repositorySnapshotId}=require("./repository-snapshot.js");
 const {compileInvocation,taskEligibleSkills,compileCandidateSkillProcedure,trustedInvocationPhase}=require("./invocation-compiler.js");
 const {getSkill}=require("./skill-registry.js");
-const {contentHash}=require("../../orchestrator/durable-contracts.js");
+const {contentHash,stableStringify}=require("../../orchestrator/durable-contracts.js");
 const {PYDANTIC_ASSET}=require("./native-mimo-candidate.js");
 const {PERSONAL_MODEL_IDS}=require("../roles.js");
 const sha=b=>crypto.createHash("sha256").update(b).digest("hex");
@@ -37,7 +37,58 @@ function nativeCandidateSkillPhase({binding,packet,task}){
  }
  return packet.payload.basis_kind==="DEVELOPMENT_PLAN"?"CANDIDATE_PHASE=DEVELOPMENT_PLAN":null;
 }
-function createBroker({source,root,binding,task,phase=null,deleteHashes={}}){
+// Keep the original owner task and packet digest for admission, skill
+// selection, settlement and reconciliation. Only reuse the existing lossless
+// graph prompt projection for the exact native new-development wire shape.
+function projectNativeCandidateTask(task,packet,binding){
+ if(!packet||packet.payload?.basis_kind!=="DEVELOPMENT_PLAN"||packet.packet_digest!==binding?.packet_digest||
+    typeof binding?.work_id!=="string"||binding.work_id.startsWith("repair:")||
+    trustedInvocationPhase("patch_engineer",task)!=="CANDIDATE_PHASE=DEVELOPMENT_PLAN")return task;
+ const split=task.lastIndexOf("\n");if(split<0)return task;
+ const suffix=task.slice(split+1);let payload;
+ try{payload=JSON.parse(suffix);}catch{return task;}
+ if(!payload||typeof payload!=="object"||Array.isArray(payload)||Object.keys(payload).sort().join("|")!=="caller_evidence|patch_packet"||
+    !Array.isArray(payload.caller_evidence)||stableStringify(payload)!==suffix||contentHash(payload.patch_packet)!==contentHash(packet))return task;
+ const view=require("./runtime-packets.js").graphPatchPromptView(packet);
+ if(view===packet)return task;
+ // Preserve the original field order within the projection's JSON.stringify
+ // encoding; stable sorting here could alter the verbatim caller request.
+ const projected=task.slice(0,split+1)+JSON.stringify({...payload,patch_packet:view});
+ return Buffer.byteLength(projected,"utf8")<Buffer.byteLength(task,"utf8")?projected:task;
+}
+// The native Scout owner has already bound the unmodified user, selected
+// skills, tools and catalog before invoking this wire-only view. Recognize
+// only the exact internally assembled assigned-graph task. Preserve the
+// original requirement and literal path prefix; never infer equivalence.
+function projectNativeScoutTask(user){
+ if(typeof user!=="string")return user;
+ let value;try{value=JSON.parse(user);}catch{return user;}
+ if(!value||typeof value!=="object"||Array.isArray(value)||
+    (JSON.stringify(value)!==user&&stableStringify(value)!==user)||
+    Object.hasOwn(value,"scout_task_reference_policy")||!Array.isArray(value.evidence)||
+    !Object.hasOwn(value,"initial_scope"))return user;
+ const task=value.task;
+ if(!task||typeof task!=="object"||Array.isArray(task)||
+    Object.keys(task).sort().join("|")!=="assigned_graph_research|dependency_analyses|original_request|task"||
+    task.assigned_graph_research!==true||!Array.isArray(task.dependency_analyses)||
+    typeof task.original_request!=="string"||!task.original_request.trim()||typeof task.task!=="string")return user;
+ const split=task.task.indexOf("\n");
+ const prefix=split<0?"":task.task.slice(0,split+1);
+ if(task.task!==prefix+task.original_request)return user;
+ // Model sees the exact reconstructible assignment, not a rewritten or
+ // abbreviated task. Every evidence row and other owner field is untouched.
+ const projected={...value,task:{...task,task:{prefix,append_ref:"original_request"}},
+    scout_task_reference_policy:"Resolve task.task as its prefix followed by task.original_request verbatim."};
+ const candidate=JSON.stringify(projected);
+ const saved=Buffer.byteLength(user,"utf8")-Buffer.byteLength(candidate,"utf8");
+ const duplicateBytes=Buffer.byteLength(JSON.stringify(task.original_request),"utf8")-2;
+ // Do not ask a small model to resolve a pointer for a tiny net reduction:
+ // the saved bytes must at least pay for the reference overhead itself.
+ // This is serialized-wire accounting, not a tokenizer or speed estimate.
+ const overhead=Math.max(0,duplicateBytes-saved);
+ return saved>0&&saved>=overhead?candidate:user;
+}
+function createBroker({source,root,binding,task,phase=null,deleteHashes={},repairOperations=[]}){
  const snapshot=path.join(root,"source"),candidate=path.join(root,"candidate");
  const copied=copySnapshot(source,snapshot);verifySnapshotCopy(snapshot,copied.manifest);
  const entries=new Map(copied.manifest.entries.filter(e=>!blockedReadPath(e.path)&&!e.path.startsWith(".lord-skills")).map(e=>[e.path,e]));
@@ -60,7 +111,7 @@ function createBroker({source,root,binding,task,phase=null,deleteHashes={}}){
  if(recommendedSkills.some(id=>!skills.includes(id)))fail("PYDANTIC_SKILL_NOT_ADMITTED");
  const extras=new Map();
  for(const id of skills){const skill=getSkill(id);if(!skill.allowed_roles.includes("patch_engineer"))fail("PYDANTIC_SKILL_NOT_ADMITTED");extras.set(".lord-skills/"+id+"/SKILL.md",Buffer.from("---\nname: "+id+"\ndescription: "+JSON.stringify(skill.purpose)+"\n---\n"+compileCandidateSkillProcedure(id,phase)+"\n"));}
- const removed=new Set(),overlay=new Map(),dirs=new Set(["",...copied.manifest.entries.filter(e=>e.type==="directory"&&entries.has(e.path)).map(e=>e.path)]);
+ const discardHashes=Object.create(null),removed=new Set(),overlay=new Map(),dirs=new Set(["",...copied.manifest.entries.filter(e=>e.type==="directory"&&entries.has(e.path)).map(e=>e.path)]);
  function addParents(rel){let p=path.posix.dirname(rel);while(p!=="."){dirs.add(p);p=path.posix.dirname(p);}}
  for(const rel of extras.keys())addParents(rel);
  const meta=rel=>{
@@ -92,6 +143,14 @@ function createBroker({source,root,binding,task,phase=null,deleteHashes={}}){
       const bytes=checkedUtf8(Buffer.from(msg.data,"base64"));if(bytes.toString("base64")!==msg.data)fail("ACCESS_DENIED");
       const file=path.join(candidate,rel);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,bytes,{mode:0o600|(entries.get(rel)?.executable_mode??0)});overlay.set(rel,bytes);removed.delete(rel);addParents(rel);return null;
     }
+    case "discard_prior_create":{
+      // Revoke only a still-exact previously created scratch overlay file.
+      // No original source entry exists; this can never delete tracked source
+      // or authorize removing a different/newly edited candidate file.
+      const expected=discardHashes[rel];
+      if(!selected.has(rel)||!Object.hasOwn(discardHashes,rel)||msg.expected_sha256!==expected||entries.has(rel)||dirs.has(rel)||removed.has(rel)||!overlay.has(rel)||sha(read(rel))!==expected)fail("ACCESS_DENIED");
+      fs.unlinkSync(path.join(candidate,rel));overlay.delete(rel);removed.add(rel);return null;
+    }
     case "remove":{
       // Explicitly admitted original text file only. The model must cite the
       // exact packet-bound original SHA; never delete a directory or source.
@@ -102,8 +161,22 @@ function createBroker({source,root,binding,task,phase=null,deleteHashes={}}){
     default:fail("ACCESS_DENIED");
    }
  }
+ // The parent supplied and validated the prior candidate against original
+ // source. Materialize this deterministic overlay after committing exactly
+ // the original baseline. SDK effects remain restricted to selected paths;
+ // the final Git diff therefore contains the full corrected candidate.
+ for(const op of repairOperations){
+   const rel=op.path;if(!selected.has(rel))fail("PYDANTIC_REPAIR_BASE_MISMATCH");
+   if(op.type==="create"){if(meta(rel)!==null)fail("PYDANTIC_REPAIR_BASE_MISMATCH");}
+   else if(!["replace","delete"].includes(op.type)||sha(read(rel))!==op.expected_sha256)fail("PYDANTIC_REPAIR_BASE_MISMATCH");
+   if(op.type==="delete")operate({op:"remove",path:"/repo/"+rel,expected_sha256:op.expected_sha256});
+   else{
+     operate({op:"write",path:"/repo/"+rel,data:Buffer.from(op.content_utf8,"utf8").toString("base64")});
+     if(op.type==="create")discardHashes[rel]=sha(read(rel));
+   }
+ }
  function patch(){verifySnapshotCopy(snapshot,copied.manifest);git(candidate,["add","-f","--","."]);const b=git(candidate,["diff","--cached","--no-ext-diff","--no-textconv","--no-renames","--binary","HEAD"]);if(!b.length||b.length>PATCH_LIMIT)fail("PYDANTIC_CANDIDATE_DIFF_INVALID");return b;}
- return {operate,patch,skills,recommendedSkills,snapshot_digest:copied.manifest.digest};
+ return {operate,patch,skills,recommendedSkills,discardHashes,snapshot_digest:copied.manifest.digest};
 }
 // Exact opaque candidate and receipt bytes, no transcript or reasoning capture.
 function makeOwnerEnvelopePayload(envelope,binding){
@@ -130,6 +203,47 @@ function validateScoutSkillObservation(observation,{task,selectedSkillIds,modelC
  if(!observation||observation.schema!=="debugai.pydantic-skill-observation/v1"||observation.authority!=="PROCEDURE_ACTIVATION_ONLY"||contentHash(observation.catalog)!==contentHash(catalog)||contentHash(observation.recommended)!==contentHash(selectedSkillIds)||!Array.isArray(observation.active_on_model_request)||observation.active_on_model_request.length!==modelCalls||observation.active_on_model_request.some(ids=>!Array.isArray(ids)||ids.some(id=>!catalog.includes(id))||new Set(ids).size!==ids.length))fail("PYDANTIC_SCOUT_SKILL_OBSERVATION_INVALID");
  return {schema:observation.schema,authority:observation.authority,catalog,recommended:[...selectedSkillIds],active_on_model_request:observation.active_on_model_request.map(ids=>[...ids]),activated:[...new Set(observation.active_on_model_request.flat())].sort(),semantic_verified:false};
 }
+// Project only previously observed successful source pages in the SDK's
+// next request. The raw Tool Ledger result remains authoritative. Core's
+// last accepted exact input count (not a character/token estimate) gates the
+// existing context-compression policy against reserved input capacity.
+function scoutSourceHistoryPressure(support){
+ const policy=require("./context-compression.js");
+ return Number.isSafeInteger(support?.input_tokens)&&Number.isSafeInteger(support?.context_tokens)&&Number.isSafeInteger(support?.requested_max_tokens)&&
+   policy.shouldCompactFromTelemetry({prompt_tokens:support.input_tokens},{contextLimitTokens:support.context_tokens-support.requested_max_tokens-32});
+}
+function projectScoutSourceHistory(results,observations,support,usage,requests,pressureObserved=false){
+ if(!Array.isArray(results)||results.length>128||usage!==requests)fail("PYDANTIC_SCOUT_HISTORY_BINDING_MISMATCH");
+ const entries=observations.flatMap(o=>o.results.map(item=>({round:o.round,tool:item.request?.tool,item,result:item.result}))).filter(e=>e.tool==="source.read"&&e.result?.status==="OK");
+ if(results.length!==entries.length||results.some((r,i)=>contentHash(r)!==contentHash(entries[i].result)))fail("PYDANTIC_SCOUT_HISTORY_BINDING_MISMATCH");
+ const policy=require("./context-compression.js");
+ if(!support||!Number.isSafeInteger(support.input_tokens)||!Number.isSafeInteger(support.context_tokens)||!Number.isSafeInteger(support.requested_max_tokens))return results.map(()=>null);
+ const pressure=pressureObserved||scoutSourceHistoryPressure(support);
+ return entries.map((entry,i)=>{
+   // Preserve the latest source page. Without measured pressure, a pointer is
+   // permitted only when an exact later reuse of this same completed effect
+   // remains fully expanded in this request. This is aliasing, not truncation.
+   if(i===entries.length-1)return null;
+   const r=entry.result,a=entry.item.request.arguments,d=r.data;
+   const exactLaterCopy=!pressure&&typeof entry.item.effect_id==="string"&&entry.item.effect_id.length>0&&
+     typeof entry.item.request_fingerprint==="string"&&entry.item.request_fingerprint.length>0&&entries.slice(i+1).some(other=>
+       other.item.reused===true&&other.item.effect_id===entry.item.effect_id&&other.item.request_fingerprint===entry.item.request_fingerprint&&
+       contentHash(other.item.request)===contentHash(entry.item.request)&&contentHash(other.result)===contentHash(r));
+   if(!pressure&&!exactLaterCopy)return null;
+   require("./read-only-tool-runtime.js").assertToolResultIntegrity(r);
+   if(!a||typeof a.path!=="string"||a.path!==d?.path||!Number.isSafeInteger(a.max_chars)||a.max_chars<1||
+      !Number.isSafeInteger(a.offset_chars)||a.offset_chars!==d.offset_chars||! /^[a-f0-9]{64}$/.test(d.sha256??"")||
+      typeof d.content!=="string"||typeof d.truncated!=="boolean"||
+      Object.keys(a).some(k=>!["path","max_chars","offset_chars","expected_sha256"].includes(k))||
+      Object.hasOwn(a,"expected_sha256")&&a.expected_sha256!==d.sha256)return null;
+   const compact=policy.compactHistoricalResult(entry);
+   const pointer={schema:"debugai.scout-source-history-pointer/v1",round:compact.round,tool:compact.tool,evidence_id:compact.evidence_id,digest:compact.digest,
+     authority:"RETAINED_REFERENCE_NOT_SOURCE_PROOF",source_rehydrate:{tool:"source_read",arguments:a,expected_sha256:d.sha256},
+     ...(exactLaterCopy?{retained_full_copy_in_request:true}:{}),
+     instruction:exactLaterCopy?"An exact later full source.read return with this evidence_id and digest remains in this request. Use that original text; this pointer is not source text.":"Earlier complete page remains in owner evidence. Reissue the exact recorded arguments if needed; check returned hash before quoting. Pointer is not source text."};
+   return Buffer.byteLength(JSON.stringify(pointer),"utf8")<Buffer.byteLength(JSON.stringify(r),"utf8")?pointer:null;
+ });
+}
 function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,python="/opt/lord-pydantic/bin/python",timeoutMs=900000,requestLimit=64,inferenceSupport=null,workerEnv={}}={}){
  if(!repoPolicy||!runtimeEvidence||typeof apiKey!=="string"||!apiKey||!gate||gate.model_id!==PERSONAL_MODEL_IDS.mimo9b||!Number.isSafeInteger(gate.max_output_tokens)||gate.max_output_tokens<1||!path.isAbsolute(python)||!Number.isSafeInteger(timeoutMs)||timeoutMs<1000||timeoutMs>3600000||!Number.isSafeInteger(requestLimit)||requestLimit<1||requestLimit>128)fail("PYDANTIC_OWNER_CONFIGURATION_INVALID");
  const url=new URL(gate.origin);if(url.protocol!=="http:"||url.hostname!=="127.0.0.1"||url.username||url.password||url.pathname!=="/"||url.search||url.hash||!url.port)fail("PYDANTIC_GATE_ORIGIN_INVALID");
@@ -154,7 +268,7 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
      timer=setTimeout(()=>child.kill("SIGKILL"),timeoutMs);
      child.stderr.resume(); // No raw model transcript or secrets into parent logs.
      child.stdin.write(JSON.stringify({...config,gate_url:url.origin+"/v1",api_key:apiKey,model:gate.model_id,max_tokens:gate.max_output_tokens,request_limit:requestLimit,inference_support:workerSupport})+"\n");
-     let final=null,events=0,requests=0,usage=0,tools=0;const supportReceipts=[],observations=[],skillObservations=[],toolObservations=new Map();
+     let final=null,events=0,requests=0,usage=0,tools=0;const supportReceipts=[],observations=[],skillObservations=[],historyProjections=[],toolObservations=new Map();
      for await(const line of readline.createInterface({input:child.stdout})){
        if(line.length>LIMIT*2||final)fail("PYDANTIC_OWNER_PROTOCOL_INVALID");
        const msg=JSON.parse(line);let value=null;
@@ -164,15 +278,28 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
        }else if(msg.kind==="tool_outcome"){
          const row=toolObservations.get(msg.event_id);if(!broker||!row||!["RETURNED","RAISED"].includes(msg.status)||!(row.status==="NO_RETURN_OBSERVED"||row.status==="RAISED"&&msg.status==="RETURNED")||msg.status==="RETURNED"&&!/^[a-f0-9]{64}$/.test(msg.result_sha256??"")||msg.status==="RAISED"&&msg.result_sha256!==undefined)fail("PYDANTIC_TOOL_OBSERVATION_INVALID");row.status=row.status==="RAISED"?"RETURNED_AFTER_ERROR":msg.status;row.result_sha256=msg.result_sha256??null;
        }else if(msg.kind==="support"){
-         if(!workerSupport||supportReceipts.length>=requests||!msg.headers||Object.values(msg.headers).some(x=>typeof x!=="string"||x.length>4096))fail("PYDANTIC_SUPPORT_RECEIPT_INVALID");
-         const response={headers:{get:key=>msg.headers[key.toLowerCase()]??null}},body={model:gate.model_id,max_tokens:gate.max_output_tokens,ai_core_inference:workerSupport,cache_prompt:true};
+         if(!workerSupport||supportReceipts.length>=requests||typeof msg.stream!=="boolean"||!msg.headers||Object.values(msg.headers).some(x=>typeof x!=="string"||x.length>4096))fail("PYDANTIC_SUPPORT_RECEIPT_INVALID");
+         const response={headers:{get:key=>msg.headers[key.toLowerCase()]??null}},body={model:gate.model_id,max_tokens:gate.max_output_tokens,ai_core_inference:workerSupport,cache_prompt:true,stream:msg.stream};
          const contract=require("../adapters/core-inference-support.js"),local=require("../adapters/chat-model-gate.js").readLocalTokenBudget(response,body.max_tokens);
          supportReceipts.push({support:contract.readSupportReceipt(response,"mimo9b",body,local),audit:contract.readAuditReceipt(response,body,"mimo9b")});
+       }else if(msg.kind==="provider_observation"){
+         // One observed terminal numeric projection bound to the current
+         // already validated support receipt, before its MODEL_USAGE event.
+         if(!workerSupport||supportReceipts.length!==requests||usage!==requests-1||
+            !supportReceipts.length||Object.hasOwn(supportReceipts.at(-1),"provider_observation"))fail("PYDANTIC_SUPPORT_RECEIPT_INVALID");
+         const row=supportReceipts.at(-1);
+         row.provider_observation=require("../adapters/provider-telemetry.js").nativeCoderObservation(msg.events,row.support);
        }else if(msg.kind==="skill_observation"){
          // SDK-observed active capabilities only. The worker cannot enlarge
          // the fixed catalog; knowledge of a procedure grants no tool scope.
          if(!skillCatalog||!Array.isArray(msg.ids)||msg.ids.some(id=>!skillCatalog.includes(id))||new Set(msg.ids).size!==msg.ids.length||skillObservations.length!==requests)fail("PYDANTIC_SKILL_OBSERVATION_INVALID");
          skillObservations.push([...msg.ids].sort());
+       }else if(msg.kind==="scout_history_projection"){
+         if(!executeScoutTool||!workerSupport||config.mode!=="scout"||supportReceipts.length!==requests||usage!==requests)fail("PYDANTIC_SCOUT_HISTORY_BINDING_MISMATCH");
+         const currentSupport=supportReceipts.at(-1)?.support,priorPressure=historyProjections.find(p=>Number.isSafeInteger(p.pressure_trigger_request))?.pressure_trigger_request??null;
+         value=projectScoutSourceHistory(msg.results,observations,currentSupport,usage,requests,priorPressure!==null);
+         const projected=value.filter(Boolean);
+         if(projected.length)historyProjections.push({model_request:requests+1,pressure_trigger_request:priorPressure??(scoutSourceHistoryPressure(currentSupport)?requests:null),authority:"REFERENCE_VIEW_ONLY",pages:projected.map(p=>({evidence_id:p.evidence_id,result_sha256:p.digest,source_rehydrate:p.source_rehydrate,...(p.retained_full_copy_in_request?{retained_full_copy_in_request:true}:{})})),prior_input_tokens:currentSupport.input_tokens,context_tokens:currentSupport.context_tokens});
        }else if(msg.kind==="role_tool"){
          if(!executeScoutTool||typeof msg.tool!=="string"||!msg.arguments||typeof msg.arguments!=="object"||Array.isArray(msg.arguments))fail("PYDANTIC_SCOUT_TOOL_INVALID");
          const record=await executeScoutTool(msg.tool,msg.arguments);
@@ -187,10 +314,10 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
        child.stdin.write(JSON.stringify({ok:true,value})+"\n");if(final)child.stdin.end();
      }
      if(await done!==0||!final)fail("PYDANTIC_OWNER_OUTCOME_UNKNOWN");
-     return {final,events,requests,supportReceipts,observations,skillObservations,toolObservations:[...toolObservations.values()]};
+     return {final,events,requests,supportReceipts,observations,skillObservations,historyProjections,toolObservations:[...toolObservations.values()]};
    }finally{clearTimeout(timer);if(child&&child.exitCode===null&&child.signalCode===null)child.kill("SIGKILL");}
  }
- async function dispatch({binding,repo,task,packet,accountDispatch,loadEnvelope,settleEnvelope}){
+ async function dispatch({binding,repo,task,packet,accountDispatch,loadEnvelope,settleEnvelope,previousCandidate=null}){
    if(binding.owner_route_binding!==route_binding||contentHash(binding.public_asset)!==contentHash(PYDANTIC_ASSET)||binding.model!==gate.model_id||sha(task)!==binding.native_task_sha256||typeof accountDispatch!=="function")fail("PYDANTIC_OWNER_BINDING_MISMATCH");
    if(typeof settleEnvelope!=="function")fail("PYDANTIC_OWNER_DURABLE_STORE_REQUIRED");
    if(reconcile({binding,loadEnvelope}))fail("PYDANTIC_OWNER_ALREADY_SETTLED");
@@ -219,10 +346,22 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
          }
        }
      }
-     const broker=createBroker({source,root,binding,task,phase:nativeCandidateSkillPhase({binding,packet,task}),deleteHashes});
-     const {events,requests,supportReceipts,skillObservations,toolObservations}=await invokeSdk({root,config:{binding_digest:binding.binding_digest,task,selected_paths:[...binding.selected_paths],delete_hashes:deleteHashes,skills:broker.skills,recommended_skills:broker.recommendedSkills},broker,accountDispatch});
+     let repairOperations=[],repairBase=null;
+     if(binding.repair_base){
+       const prior=binding.repair_base;
+       if(!packet||!previousCandidate||Object.keys(prior).sort().join(",")!=="candidate_hash,candidate_id"||binding.work_id!=="repair:"+prior.candidate_id||binding.attempt<2||previousCandidate.id!==prior.candidate_id||previousCandidate.candidate_hash!==prior.candidate_hash||previousCandidate.repo!==source||previousCandidate.requirement_binding?.packet_digest!==packet.packet_digest||previousCandidate.requirement_binding?.payload?.run_id!==binding.run_id)fail("PYDANTIC_REPAIR_BASE_MISMATCH");
+       require("../../orchestrator/patch-plan-core.js").assertBoundCandidatePlans(previousCandidate);
+       require("./runtime-packets.js").assertPatchRequirements(packet,{operations:previousCandidate.operations,repositoryRevision:repositorySnapshotId(source)});
+       repairOperations=require("./sandbox-patch-candidate.js").isolatedOperations(previousCandidate).operations;
+       if(repairOperations.some(op=>!binding.selected_paths.includes(op.path)||(op.type==="create"?Object.hasOwn(packet.payload.precondition_hashes,op.path):op.expected_sha256!==packet.payload.precondition_hashes[op.path])||(op.type==="delete"&&deleteHashes[op.path]!==op.expected_sha256)))fail("PYDANTIC_REPAIR_BASE_MISMATCH");
+       repairBase={...prior,authority:"PREVIOUS_CANDIDATE_LOCAL_OVERLAY"};
+     }else if(previousCandidate!==null)fail("PYDANTIC_REPAIR_BASE_MISMATCH");
+     const broker=createBroker({source,root,binding,task,phase:nativeCandidateSkillPhase({binding,packet,task}),deleteHashes,repairOperations});
+     const assessment=require("./native-repair-assessment.js"),assessmentScope=assessment.scopeFor(binding,task);
+     const {final,events,requests,supportReceipts,skillObservations,toolObservations}=await invokeSdk({root,config:{binding_digest:binding.binding_digest,task:projectNativeCandidateTask(task,packet,binding),selected_paths:[...binding.selected_paths],delete_hashes:deleteHashes,discard_prior_create_hashes:broker.discardHashes,skills:broker.skills,recommended_skills:broker.recommendedSkills,...(assessmentScope?{repair_assessment:assessmentScope}:{})},broker,accountDispatch});
+     const repairAssessment=assessment.fromVisibleOutput(binding,task,final.result);
      if(repositorySnapshotId(source)!==binding.repository_revision)fail("PYDANTIC_SOURCE_REVISION_MISMATCH");
-     const patch_bytes=broker.patch(),receipt_bytes=Buffer.from(JSON.stringify({schema:"ai-core.pydantic-coder-candidate-receipt/v1",public_asset:PYDANTIC_ASSET,task,model:binding.model,source_revision:binding.source_revision,status:"Idle",steps:events,model_calls:requests,execution_identity:{model:binding.model,source_revision:binding.source_revision},candidate:{revision:binding.source_revision,bytes:patch_bytes.length,patch_sha256:sha(patch_bytes)},snapshot_digest:broker.snapshot_digest,tool_observation:{schema:"debugai.pydantic-tool-observation/v1",authority:"SDK_EXECUTION_OBSERVATION_ONLY",rows:toolObservations},skill_observation:{schema:"debugai.pydantic-skill-observation/v1",catalog:broker.skills,recommended:broker.recommendedSkills,active_on_model_request:skillObservations,authority:"PROCEDURE_ACTIVATION_ONLY"},...(support?{support_receipts:supportReceipts}:{}),authority:"CANDIDATE_ONLY_NOT_ACCEPTANCE"}));
+     const patch_bytes=broker.patch(),receipt_bytes=Buffer.from(JSON.stringify({schema:"ai-core.pydantic-coder-candidate-receipt/v1",public_asset:PYDANTIC_ASSET,task,model:binding.model,source_revision:binding.source_revision,status:"Idle",steps:events,model_calls:requests,execution_identity:{model:binding.model,source_revision:binding.source_revision},candidate:{revision:binding.source_revision,bytes:patch_bytes.length,patch_sha256:sha(patch_bytes)},snapshot_digest:broker.snapshot_digest,...(repairBase?{repair_base:repairBase}:{}),tool_observation:{schema:"debugai.pydantic-tool-observation/v1",authority:"SDK_EXECUTION_OBSERVATION_ONLY",rows:toolObservations},skill_observation:{schema:"debugai.pydantic-skill-observation/v1",catalog:broker.skills,recommended:broker.recommendedSkills,active_on_model_request:skillObservations,authority:"PROCEDURE_ACTIVATION_ONLY"},...(support?{support_receipts:supportReceipts}:{}),...(repairAssessment?{repair_assessment:repairAssessment}:{}),authority:"CANDIDATE_ONLY_NOT_ACCEPTANCE"}));
      const envelope={binding_digest:binding.binding_digest,receipt_sha256:sha(receipt_bytes),patch_sha256:sha(patch_bytes),receipt_bytes,patch_bytes};
      await settleEnvelope(envelope);
      const saved=reconcile({binding,loadEnvelope});
@@ -247,13 +386,13 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
      const procedures=scoutSkillCatalog(user);
      if(!Array.isArray(selectedSkillIds)||!selectedSkillIds.length||selectedSkillIds.some(id=>!procedures.some(s=>s.id===id))||new Set(selectedSkillIds).size!==selectedSkillIds.length)fail("PYDANTIC_SCOUT_SKILL_NOT_ADMITTED");
      const workerSupport=support?{...support,purpose:"code_scout"}:null;
-     const {final,requests,supportReceipts,observations,skillObservations}=await invokeSdk({root,config:{mode:"scout",binding_digest:binding.binding_digest,task:user,system,procedures,tools,recommended_skills:selectedSkillIds},broker:null,accountDispatch,executeScoutTool,workerSupport});
+     const {final,requests,supportReceipts,observations,skillObservations,historyProjections}=await invokeSdk({root,config:{mode:"scout",binding_digest:binding.binding_digest,task:projectNativeScoutTask(user),system,procedures,tools,recommended_skills:selectedSkillIds},broker:null,accountDispatch,executeScoutTool,workerSupport});
      if(typeof final.result!=="string"||!final.result.trim()||final.result.length>LIMIT)fail("PYDANTIC_SCOUT_RESULT_INVALID");
-     const receipt={schema:"debugai.pydantic-scout-receipt/v1",binding_digest:binding.binding_digest,model:binding.model,authority:"MODEL_ASSESSMENT_ONLY",result:final.result,model_calls:requests,tool_calls:final.tool_calls,skill_observation:{schema:"debugai.pydantic-skill-observation/v1",catalog:procedures.map(s=>s.id),recommended:selectedSkillIds,active_on_model_request:skillObservations,authority:"PROCEDURE_ACTIVATION_ONLY"},observations:observations.map(o=>({round:o.round,results:o.results.map(({request,effect_id,request_fingerprint,result})=>({request,effect_id,request_fingerprint,result_digest:contentHash(result)}))})),...(workerSupport?{support_observations:supportReceipts.map(r=>({support:r.support,audit:r.audit}))}:{})};
+     const receipt={schema:"debugai.pydantic-scout-receipt/v1",binding_digest:binding.binding_digest,model:binding.model,authority:"MODEL_ASSESSMENT_ONLY",result:final.result,model_calls:requests,tool_calls:final.tool_calls,skill_observation:{schema:"debugai.pydantic-skill-observation/v1",catalog:procedures.map(s=>s.id),recommended:selectedSkillIds,active_on_model_request:skillObservations,authority:"PROCEDURE_ACTIVATION_ONLY"},...(historyProjections.length?{history_projection_observations:historyProjections}:{}),observations:observations.map(o=>({round:o.round,results:o.results.map(({request,effect_id,request_fingerprint,result})=>({request,effect_id,request_fingerprint,result_digest:contentHash(result)}))})),...(workerSupport?{support_observations:supportReceipts.map(r=>({support:r.support,audit:r.audit,...(r.provider_observation?{provider_observation:r.provider_observation}:{})}))}:{})};
      validateScoutSkillObservation(receipt.skill_observation,{task:user,selectedSkillIds,modelCalls:requests});
      const saved=await settleEnvelope(receipt);if(!saved||contentHash(saved)!==contentHash(receipt))fail("PYDANTIC_SCOUT_RECEIPT_NOT_OBSERVED");return saved;
    }finally{fs.rmSync(root,{recursive:true,force:true});}
  }
- return Object.freeze({route_binding,public_asset:PYDANTIC_ASSET,tool_observation_schema:"debugai.pydantic-tool-observation/v1",dispatch,reconcile,dispatchScout,reconcileScout});
+ return Object.freeze({route_binding,public_asset:PYDANTIC_ASSET,repair_overlay_schema:"debugai.pydantic-repair-base/v1",tool_observation_schema:"debugai.pydantic-tool-observation/v1",dispatch,reconcile,dispatchScout,reconcileScout});
 }
-module.exports={nativeCandidateSkillPhase,createPydanticCandidatePort,makeOwnerEnvelopePayload,readOwnerEnvelopePayload,scoutSkillCatalog,validateScoutSkillObservation};
+module.exports={projectScoutSourceHistory,nativeCandidateSkillPhase,projectNativeCandidateTask,projectNativeScoutTask,createPydanticCandidatePort,makeOwnerEnvelopePayload,readOwnerEnvelopePayload,scoutSkillCatalog,validateScoutSkillObservation};

@@ -40,8 +40,8 @@ function advisoryModelReceipt(evaluation,model){
     response_status:observed?.status??"NOT_VERIFIED",output_digest:observed?.status==="CANDIDATE_VALID"&&typeof observed.output_digest==="string"?observed.output_digest:null,
     execution_authority:"NONE",physical_qualification:"NOT_VERIFIED",semantic_quality:"NOT_VERIFIED"});
 }
-function exactAdvisoryCandidate(evaluation,model,evidenceIds,workTarget=null){
-  const candidate=evaluation?.selected_candidate,selected=candidate?.model_selection,next=selected?.work_graph;
+function exactAdvisoryOutput(evaluation,model,evidenceIds){
+  const candidate=evaluation?.selected_candidate;
   try{
     if(evaluation?.state!=="CANDIDATE_ONLY"||evaluation.execution_authority!=="NONE"||evaluation.quality_status!=="NOT_VERIFIED"||
        !Array.isArray(evaluation.calls)||evaluation.calls.length!==1)return null;
@@ -49,13 +49,35 @@ function exactAdvisoryCandidate(evaluation,model,evidenceIds,workTarget=null){
     if(receipt.observed_model!==model||call.status!=="CANDIDATE_VALID"||
        call.invocation_phase!=="ARBITRATION"||call.output_digest!==contentHash(candidate)||contentHash(call.output)!==call.output_digest)return null;
     const ids=new Set(evidenceIds);
-    if(candidate?.disposition!=="PLAN"||candidate.unknowns?.length!==0||!Array.isArray(candidate.evidence_refs)||!candidate.evidence_refs.length||
-       candidate.evidence_refs.some(id=>!ids.has(id))||
+    if(!Array.isArray(candidate?.evidence_refs)||candidate.evidence_refs.some(id=>!ids.has(id)))return null;
+    return candidate;
+  }catch{return null;}
+}
+function exactAdvisoryCandidate(evaluation,model,evidenceIds,workTarget=null){
+  const candidate=exactAdvisoryOutput(evaluation,model,evidenceIds),selected=candidate?.model_selection,next=selected?.work_graph;
+  try{
+    if(candidate?.disposition!=="PLAN"||candidate.unknowns?.length!==0||!candidate.evidence_refs.length||
        selected.roles?.length!==1||selected.roles[0]!== (workTarget?.role??"diagnoser")||selected.role_models?.length||selected.acceptance_catalog||selected.delivery_intent||
        next?.length!==1||next[0].depends_on.length!==0||
        !(workTarget?contentHash(next[0])===contentHash({...workTarget,depends_on:[]}):next[0].kind==="diagnosis"&&next[0].role==="diagnoser")||
        validateWorkGraph(next,selected.roles,"PLAN")!==next)return null;
     return candidate;
+  }catch{return null;}
+}
+// NEEDS_EVIDENCE is an observed advisory refusal, not a failed or
+// unobserved generation. Preserve only its exact missing observations and
+// registered reference IDs. No proposed action, role, Tool, or approval is
+// transferred to the original Work; that owner decides what can be obtained.
+function exactUnresolvedAdvisory(evaluation,model,evidenceIds,workTarget=null){
+  const candidate=exactAdvisoryOutput(evaluation,model,evidenceIds),selected=candidate?.model_selection;
+  try{
+    if(candidate?.disposition!=="NEEDS_EVIDENCE"||!Array.isArray(candidate.unknowns)||!candidate.unknowns.length||
+       !Array.isArray(selected?.roles)||selected.roles.some(r=>r!==(workTarget?.role??"diagnoser"))||
+       !Array.isArray(selected.work_graph)||selected.work_graph.length||
+       Object.keys(selected).sort().join("|")!=="policy|roles|work_graph")return null;
+    require("../command-module/index.js").validateCandidate(JSON.stringify(candidate),{evidence:evidenceIds.map(evidence_id=>({evidence_id}))},{personal:true});
+    return Object.freeze({schema:"debugai.advisory-unresolved/v1",authority:"ADVISORY_ONLY",
+      missing_observations:[...candidate.unknowns],evidence_refs:[...candidate.evidence_refs],execution_authority:"NONE"});
   }catch{return null;}
 }
 function assertSavedAdvisoryOutcome(saved,binding,evidenceIds,workTarget=null){
@@ -67,8 +89,11 @@ function assertSavedAdvisoryOutcome(saved,binding,evidenceIds,workTarget=null){
   // A recovered receipt may add only its original successful tool
   // observations to current admitted evidence; never infer a missing effect.
   const tools=mergeAdvisoryToolEvidence(outcome.tool_evidence);
-  const candidate=exactAdvisoryCandidate(decision,model,[...evidenceIds,...tools.map(r=>r.evidence_id)],workTarget);
-  if((outcome.state==="ARBITRATED"&&(!candidate||contentHash(outcome.arbitration)!==contentHash(candidate)))||
+  const admitted=[...evidenceIds,...tools.map(r=>r.evidence_id)];
+  const candidate=exactAdvisoryCandidate(decision,model,admitted,workTarget);
+  const unresolved=Object.hasOwn(outcome,"unresolved_advice")?exactUnresolvedAdvisory(decision,model,admitted,workTarget):null;
+  if((Object.hasOwn(outcome,"unresolved_advice")&&(outcome.state!=="ARBITRATION_UNRESOLVED"||!unresolved||contentHash(outcome.unresolved_advice)!==contentHash(unresolved)))||
+     (outcome.state==="ARBITRATED"&&(!candidate||contentHash(outcome.arbitration)!==contentHash(candidate)))||
      (outcome.state==="ARBITRATION_UNRESOLVED"&&outcome.arbitration!==null)||
      (Object.hasOwn(outcome,"advisory_model_receipt")&&contentHash(outcome.advisory_model_receipt)!==contentHash(advisoryModelReceipt(decision,model))))
     throw Error("HYPOTHESIS_CONSULT_ARBITRATION_RECEIPT_MISMATCH");
@@ -76,4 +101,4 @@ function assertSavedAdvisoryOutcome(saved,binding,evidenceIds,workTarget=null){
   // lacking the new informational model field. Do not promote UNKNOWN.
   return outcome;
 }
-module.exports={admittedAdvisoryEvidence,mergeAdvisoryToolEvidence,groundedAdvisoryClaim,advisoryModelReceipt,exactAdvisoryCandidate,assertSavedAdvisoryOutcome};
+module.exports={admittedAdvisoryEvidence,mergeAdvisoryToolEvidence,groundedAdvisoryClaim,advisoryModelReceipt,exactAdvisoryCandidate,exactUnresolvedAdvisory,assertSavedAdvisoryOutcome};

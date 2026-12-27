@@ -97,6 +97,11 @@ test("settled read-only result is explicit, does not create a new run or claim m
  gap=false;const insufficient=await api.start(input);assert.equal(insufficient.state,"READ_ONLY_RESULT_UNVERIFIED");assert.equal(insufficient.requested_result_complete,false);assert.equal(insufficient.followup_required,true);
  const unverified=workflow.findChatAnalysis;workflow.findChatAnalysis=origin=>{const run=unverified(origin);return run?{...run,read_only_research:{...run.read_only_research,requested_result_complete:true,acceptance_review:{complete:true},patch_applied:false,pending_reconciliation:false}}:null;};
  const reviewed=await api.lookup(input);assert.equal(reviewed.state,"READ_ONLY_RESULT_REVIEWED");assert.equal(reviewed.requested_result_complete,true);assert.equal(reviewed.followup_required,false);assert.equal(reviewed.complete,false);
+ const oldReviewed=workflow.findChatAnalysis;
+ for(const followup of [[{task_id:"scout",acceptance_id:"A1",phase:"independent_cove",reason:"AUXILIARY_DISAGREEMENT_UNASSESSED"}],null]){
+  workflow.findChatAnalysis=origin=>{const run=oldReviewed(origin);return run?{...run,read_only_research:{...run.read_only_research,graph_reasoning_followup_required:followup}}:null;};
+  const unresolved=await api.lookup(input);assert.equal(unresolved.requested_result_complete,false);assert.equal(unresolved.followup_required,true);assert.equal(unresolved.complete,false);assert.equal(unresolved.run_id,reviewed.run_id);
+ }
  assert.equal(calls.length,1);
 });
 test("read-only test verdict is reported without granting mission or apply authority",async()=>{
@@ -226,12 +231,12 @@ for(const capability of ["design","planning"]){
   const {runDevelopTurn}=require("../chat/develop-lane.js");const request=JSON.stringify({capability,task:"Design or plan a read-only inventory for this repository."});
   const t=(task_id,kind,role,depends_on=[])=>({task_id,kind,role,depends_on,paths:[],deliverable:kind,verification:"actual evidence",acceptance_ids:["A1"]});
   const proposed={disposition:"PLAN",expected_decision:"read-only inventory",action_plan:["Inspect source","Define interface"],model_selection:{roles:["code_scout","researcher","local_reviewer"],policy:"only necessary roles",work_graph:[t("research","research","code_scout"),t("design","design","researcher",["research"]),t("review","review","local_reviewer",["design"])]},tool_selection:"source tools",correction:"no mutation",verification:"independent evidence",completion_criteria:"requested deliverable",evidence_refs:[],unknowns:[]};
-  const {api,workflow,makeApi}=fixture(runDevelopTurn);let calls=0,dispatch=0,accepted=null,settled=false,verified=false,blocked=false;
+  const {api,workflow,makeApi}=fixture(runDevelopTurn);let calls=0,dispatch=0,accepted=null,settled=false,verified=false,blocked=false,auxiliaryGap=false;
   workflow.collectPlanningEvidence=async x=>{assert.equal(x.request,request);return [];};
   workflow.evaluateCommandModule=async ({packet,planningSelection})=>{calls++;assert.equal(planningSelection,true);assert.equal(packet.instruction,request);assert.match(packet.context,new RegExp("Explicit "+capability));return {state:"CANDIDATE_ONLY",selected_candidate:proposed,calls:[]};};
   workflow.startAnalysis=async(args,internal)=>{dispatch++;assert.equal(args.rawRequest,request);assert.equal(internal.commandPlan.graph_execution,"READ_ONLY_V1");assert.deepEqual(internal.researchRoles,proposed.model_selection.roles);assert.deepEqual(internal.commandPlan.candidate,proposed);accepted={origin:internal.chatOrigin,run_id:"plan_a",state:"RUNNING",schema:"debugai.run-accepted/v1"};return accepted;};
-  workflow.findChatAnalysis=origin=>JSON.stringify(origin)===JSON.stringify(accepted?.origin)?{...accepted,...(settled?{durable:{job_status:blocked?"BLOCKED":"DONE",active_in_process:false},read_only_research:{schema:"debugai.read-only-research/v1",run_id:"plan_a",planning_capability:capability,mission_complete:verified,patch_applied:false,planning_completion:{schema:"debugai.planning-completion/v1",capability,complete:verified}}}:{})}:null;
-  const input2={...input,request};await api.start(input2);await new Promise(r=>setImmediate(r));assert.equal((await api.lookup(input2)).run_id,"plan_a");assert.equal((await api.lookup(input2)).complete,false);settled=true;assert.equal((await api.lookup(input2)).state,"PLANNING_DELIVERABLE_UNVERIFIED");blocked=true;const incomplete=await api.lookup(input2);assert.equal(incomplete.state,"PLANNING_DELIVERABLE_UNVERIFIED");assert.equal(incomplete.complete,false);assert.equal(incomplete.execution_finished,false);assert.equal(incomplete.followup_required,true);verified=true;assert.equal((await api.lookup(input2)).complete,false);blocked=false;assert.equal((await api.lookup(input2)).state,"PLANNING_DELIVERABLE_COMPLETE");assert.equal((await api.lookup(input2)).complete,true);assert.equal(calls,1);assert.equal(dispatch,1);await makeApi().recoverPending();assert.equal(calls,1);
+  workflow.findChatAnalysis=origin=>JSON.stringify(origin)===JSON.stringify(accepted?.origin)?{...accepted,...(settled?{durable:{job_status:blocked?"BLOCKED":"DONE",active_in_process:false},read_only_research:{schema:"debugai.read-only-research/v1",run_id:"plan_a",planning_capability:capability,mission_complete:verified,patch_applied:false,evidence_gap:auxiliaryGap,pending_reconciliation:false,graph_reasoning_followup_required:auxiliaryGap?[{task_id:"research",acceptance_id:"A1",phase:"self_check",reason:"AUXILIARY_CONTRADICTION_UNASSESSED"}]:[],planning_completion:{schema:"debugai.planning-completion/v1",capability,complete:verified}}}:{})}:null;
+  const input2={...input,request};await api.start(input2);await new Promise(r=>setImmediate(r));assert.equal((await api.lookup(input2)).run_id,"plan_a");assert.equal((await api.lookup(input2)).complete,false);settled=true;assert.equal((await api.lookup(input2)).state,"PLANNING_DELIVERABLE_UNVERIFIED");blocked=true;const incomplete=await api.lookup(input2);assert.equal(incomplete.state,"PLANNING_DELIVERABLE_UNVERIFIED");assert.equal(incomplete.complete,false);assert.equal(incomplete.execution_finished,false);assert.equal(incomplete.followup_required,true);verified=true;assert.equal((await api.lookup(input2)).complete,false);blocked=false;assert.equal((await api.lookup(input2)).state,"PLANNING_DELIVERABLE_COMPLETE");assert.equal((await api.lookup(input2)).complete,true);auxiliaryGap=true;const stale=await api.lookup(input2);assert.equal(stale.complete,false);assert.equal(stale.requested_result_complete,false);assert.equal(stale.followup_required,true);assert.equal(stale.state,"PLANNING_DELIVERABLE_UNVERIFIED");assert.equal(calls,1);assert.equal(dispatch,1);await makeApi().recoverPending();assert.equal(calls,1);
  });
 }
 
@@ -262,6 +267,10 @@ test("MCP stdio reaches the actual Lord HTTP API with stable role binding and ho
   const first=await call("start");assert.notEqual(first.isError,true);
   const lookup=await call("lookup");assert.notEqual(lookup.isError,true);
   const actual=await api.lookup(direct);assert.equal(actual.run_id,"scout_stdio");assert.equal(actual.state,"READ_ONLY_INSUFFICIENT_EVIDENCE");assert.equal(actual.complete,false);assert.equal(actual.execution_finished,true);
+  accepted.read_only_research={...accepted.read_only_research,evidence_gap:false,research:{research_status:"SUPPORTED"},requested_result_complete:true,acceptance_review:{complete:true},patch_applied:false,pending_reconciliation:false,graph_reasoning_followup_required:[]};
+  const reviewed=JSON.parse((await call("lookup",{compact:true})).content[0].text).result;assert.equal(reviewed.requested_result_complete,true);assert.equal(reviewed.followup_required,false);
+  accepted.read_only_research.graph_reasoning_followup_required=[{task_id:"scout",acceptance_id:"A1",phase:"independent_cove",reason:"AUXILIARY_DISAGREEMENT_UNASSESSED"}];
+  const unresolved=JSON.parse((await call("lookup",{compact:true})).content[0].text).result;assert.equal(unresolved.run_id,"scout_stdio");assert.equal(unresolved.requested_result_complete,false);assert.equal(unresolved.followup_required,true);assert.equal(unresolved.compact_view,undefined);assert.deepEqual(unresolved.run_status.read_only_research.graph_reasoning_followup_required,accepted.read_only_research.graph_reasoning_followup_required);
   const again=await call("start");assert.notEqual(again.isError,true);
   const conflict=await call("lookup",{request:"Different scope"});assert.equal(conflict.isError,true);
   assert.equal(starts,1);assert.equal(calls.length,0);assert.equal(authority.personalDevelopmentRequests().length,1);
@@ -270,12 +279,13 @@ test("MCP stdio reaches the actual Lord HTTP API with stable role binding and ho
 test("same UUID exposes idle failed and blocked runs without fabricating a result or restarting",async()=>{
  const {api,calls,release,workflow}=fixture();
  await api.start(input);release();await new Promise(resolve=>setImmediate(resolve));
- const find=workflow.findChatAnalysis;let status="FAILED";
- workflow.findChatAnalysis=origin=>{const value=find(origin);return value?{...value,state:"RESOLVING",durable:{job_status:status,active_in_process:false}}:null;};
+ const find=workflow.findChatAnalysis;let status="FAILED",active=false;
+ workflow.findChatAnalysis=origin=>{const value=find(origin);return value?{...value,state:"RESOLVING",durable:{job_status:status,active_in_process:active}}:null;};
  const failed=await api.lookup(input);
  assert.equal(failed.run_id,"run_a");assert.equal(failed.execution_finished,true);assert.equal(failed.followup_required,true);assert.equal(failed.complete,false);
  status="BLOCKED";const blocked=await api.start(input);
  assert.equal(blocked.run_id,"run_a");assert.equal(blocked.execution_finished,false);assert.equal(blocked.followup_required,true);assert.equal(blocked.complete,false);
+ status="CANCELLED";active=true;const inFlight=await api.lookup(input);assert.equal(inFlight.state,"RESOLVING");assert.notEqual(inFlight.execution_finished,true);assert.equal(inFlight.complete,false);
  assert.equal(calls.length,1);
 });
 
@@ -300,6 +310,7 @@ test("candidate-only API delivers exact graph evidence without granting mission 
  for(const bad of [
    {...graph,pending_reconciliation:true},
    {...graph,evidence_gap:true},
+   {...graph,evidence_gap:false,graph_reasoning_followup_required:[{task_id:"candidate",acceptance_id:"A1",phase:"revision",reason:"AUXILIARY_REVISION_UNASSESSED"}]},
    {...graph,result_evidence:[]},
    {...graph,result_evidence:[{...evidence,payload:{...evidence.payload,value:{...evidence.payload.value,operations:[{type:"create",path:"src/index.cjs",content:"changed"}]}}}]},
    {...graph,graph_results:graph.graph_results.map(x=>x.task_id==="review"?{...x,review_coverage:{complete:false}}:x)},
@@ -324,7 +335,7 @@ test("new direct catalog binds decoded original requirements, rejects self-refer
 test("catalog-less new direct request uses only existing semantic selection catalog, not its role or scope",async()=>{
  const {api,workflow}=fixture();const task="Export a callable value; preserve caller";const request=JSON.stringify({task,paths:["src/index.cjs"]}),direct={...input,role:"patch_engineer",request};let starts=0,extract=0;
  const reqs=[{acceptance_id:"value",requirement:"Export a callable value",verification:"callable export"},{acceptance_id:"caller",requirement:"preserve caller",verification:"existing caller"}];
- workflow.evaluateCommandModule=async({packet})=>{extract++;assert.equal(packet.instruction,task);return {selected_candidate:{disposition:"PLAN",expected_decision:task,action_plan:["Read caller"],model_selection:{roles:["code_scout"],policy:"selection",work_graph:[{task_id:"source",kind:"research",role:"code_scout",paths:["unrelated.cjs"],depends_on:[],deliverable:"Inspect source",verification:"Evidence",acceptance_ids:["value","caller"]}],acceptance_catalog:reqs},tool_selection:"read only",correction:"no apply",verification:"compare",completion_criteria:task,evidence_refs:[],unknowns:[]}};};
+ workflow.evaluateCommandModule=async({packet,developmentSelection})=>{extract++;assert.equal(packet.instruction,request);assert.equal(developmentSelection,true);return {selected_candidate:{disposition:"PLAN",expected_decision:task,action_plan:["Read caller"],model_selection:{roles:["code_scout"],policy:"selection",work_graph:[{task_id:"source",kind:"research",role:"code_scout",paths:["unrelated.cjs"],depends_on:[],deliverable:"Inspect source",verification:"Evidence",acceptance_ids:["value","caller"]}],acceptance_catalog:reqs},tool_selection:"read only",correction:"no apply",verification:"compare",completion_criteria:task,evidence_refs:[],unknowns:[]}};};
  workflow.startAnalysis=async(args,internal)=>{starts++;assert.equal(args.rawRequest,request);const p=internal.commandPlan.candidate;assert.deepEqual(p.model_selection.roles,["patch_engineer","local_reviewer"]);assert.deepEqual(p.model_selection.work_graph[0].paths,["src/index.cjs"]);assert.deepEqual(p.model_selection.acceptance_catalog,reqs);return {state:"RUNNING",run_id:"catalog_run"};};
  await api.start(direct);await new Promise(r=>setImmediate(r));assert.equal(extract,1);assert.equal(starts,1);
 });
@@ -354,4 +365,50 @@ test("catalog-less direct debug preserves planner requirement assignment for int
  };
  await api.start(direct);await new Promise(r=>setImmediate(r));
  assert.equal((await api.lookup(direct)).run_id,"debug_assignment");
+});
+
+test("actual MCP wait and Personal receipt agree on an idle cancelled accepted Run without replay", {timeout:20000},async()=>{
+ const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),crypto=require("node:crypto");
+ const {Client}=await import("@modelcontextprotocol/client"),{StdioClientTransport}=await import("@modelcontextprotocol/client/stdio");
+ const {RunAuthority}=require("../run-authority.js"),{RepoPolicy}=require("../repo-policy.js"),{createWorkflow}=require("../workflow.js");
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js"),{makeDurableAnalysisInput}=require("../control/durable-workflow-input.js");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"lord-cancelled-receipt-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+ fs.mkdirSync(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});
+ const repoPolicy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy,durableIo:new DurableFileIO({writerLock:lock})});
+ const request={request_id:crypto.randomUUID(),repo,request:"Inspect the original source"};
+ const origin={chat_id:request.request_id,turn_id:crypto.createHash("sha256").update(JSON.stringify([repo,request.request])).digest("hex").slice(0,36)};
+ const effects=[];
+ const forbidden=async()=>{effects.push("dispatch");throw Error("CANCELLED_RUN_REDISPATCH");};
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:forbidden,callRoleModel:forbidden,callCommandModel:forbidden};
+ const workflow=createWorkflow({authority,repoPolicy,aiCore,patchService:{apply:forbidden}});
+ const api=createPersonalDevelopmentApi({authority,repoPolicy,aiCore,workflow,develop:forbidden});
+ const server=createServer({workflow,personalDevelopmentApi:api}),client=new Client({name:"cancelled-authority-test",version:"1.0.0"});
+ let listening=false;
+ try{
+   // Existing durable cancellation contract, original accepted identity preserved.
+   authority.bindPersonalDevelopmentRequest({requestId:request.request_id,repo,rawRequest:request.request,claim:true});
+   const run=authority.start({rawRequest:request.request,repo}),runId=run.run_id;
+   for(const state of ["PARSED","CONTEXT_READY","VERIFYING","FAILED","RESOLVING"])authority.transition(run,state);
+   await authority.initializeDurable(run,{initialAnalysisInput:makeDurableAnalysisInput({runId,rawRequest:request.request,chatOrigin:origin})});
+   authority.retainChatOrigin(runId);
+   await authority.commitDurable({runId,manifestPatch:{job:{status:"CANCELLED"},cancellation:{reason:"user"}},runStatePatch:{job_status:"CANCELLED"}});
+   const before=authority.loadDurable(runId);assert.equal(before.state.job_status,"CANCELLED");
+   const recovery=await workflow.recoverStartup({awaitCompletion:true});assert.deepEqual(recovery.claimed,[]);assert.deepEqual(recovery.terminal,[{run_id:runId,reason:"CANCELLED"}]);
+   await api.recoverPending();
+   server.listen(0,"127.0.0.1");await once(server,"listening");listening=true;
+   await client.connect(new StdioClientTransport({command:process.execPath,args:["bin/debugai-mcp.mjs"],cwd:process.cwd(),env:{DEBUGAI_URL:"http://127.0.0.1:"+server.address().port,DEBUGAI_STATE_FILE:path.join(root,"cli.json"),DEBUGAI_SERVER_WORKSPACE_ROOT:root,DEBUGAI_HTTP_TIMEOUT_MS:"3000"}}));
+   const call=async(name,args)=>{const out=await client.callTool({name,arguments:args});assert.notEqual(out.isError,true,out.content[0].text);return JSON.parse(out.content[0].text).result;};
+   const wait=await call("debugai_wait",{run_id:runId,interval_ms:10,timeout_ms:3000});
+   assert.equal(wait.run_id,runId);assert.equal(wait.state,"RESOLVING");assert.equal(wait.durable.job_status,"CANCELLED");assert.equal(wait.durable.active_in_process,false);
+   const lookup=await call("debugai_develop",{operation:"lookup",...request,compact:true});
+   const repeated=await call("debugai_develop",{operation:"start",...request});
+   assert.equal(lookup.run_id,runId);assert.deepEqual(repeated,lookup);
+   assert.equal(lookup.run_status.state,"RESOLVING");assert.equal(lookup.run_status.durable.job_status,"CANCELLED");
+   assert.equal(lookup.complete,false);assert.equal(lookup.compact_view,undefined);assert.deepEqual(effects,[]);
+   assert.deepEqual(authority.loadDurable(runId),before);assert.equal(authority.listRunIds().length,1);
+   console.log("cancelled receipt",JSON.stringify({state:lookup.state,finished:lookup.execution_finished,followup:lookup.followup_required}));
+   assert.equal(lookup.state,"CANCELLED");assert.equal(lookup.execution_finished,true);
+   assert.equal(lookup.requested_result_complete,false);assert.equal(lookup.followup_required,true);
+ }finally{await client.close().catch(()=>{});if(listening)await new Promise(resolve=>server.close(resolve));lock.close();fs.rmSync(root,{recursive:true,force:true});}
 });

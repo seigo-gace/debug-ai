@@ -82,3 +82,18 @@ test("staged test development can execute but cannot confer original-oracle veri
   assert.equal(fs.existsSync(path.join(f.repo,added)),false);assert.equal(fs.readFileSync(path.join(f.repo,"package.json"),"utf8"),pkg);
  }
 });
+test("actual saved plain Node assertion failure rebinds TAP and candidate identity before repair",async t=>{
+ const f=fixture(t),original=f.original;
+ // Append after original so the fixed declared actual test fails.
+ const broken=preparePatchCandidate({repo:f.repo,selectedPaths:["src/service.cjs"],task:"validate API candidate",requestHash:"8".repeat(64),stage:"debug",result:{operations:[{type:"replace",path:"src/service.cjs",old:original,new:original+"exports.answer=()=>0;\n"}]}});
+ const actual=await f.lane.collectCandidate(broken),row=actual.checks.find(x=>x.domain==="api");
+ const {qualifiedCandidateFailures}=require("../control/sandbox-patch-candidate.js"),qualify=check=>qualifiedCandidateFailures(broken,{...actual,checks:actual.checks.map(c=>c===row?check:c)});
+ assert.equal(actual.status,"FINAL_INVALID");assert.equal(row.node_domain_test_receipt.fail,1);assert.equal(qualify(row).length,1);
+ for(const delta of [
+  {stdout:""},{stdout:row.stdout.replace("# fail 1","# fail 0")},{node_domain_test_receipt:{...row.node_domain_test_receipt,tests:2,pass:1}},
+  {snapshot_manifest_digest:"3".repeat(64)},{candidate_manifest_digest:"4".repeat(64)},{candidate_changed_paths:[]},{required_paths:["tests/api/helper.test.cjs"],command:"node --test --test-reporter=tap tests/api/helper.test.cjs"},
+  {exit_code:2,code:2,process_exit_code:2}
+ ])assert.deepEqual(qualify({...row,...delta}),[],JSON.stringify(delta));
+ fs.appendFileSync(path.join(f.repo,"tests/api/helper.cjs")," ");
+ assert.deepEqual(qualify(row),[]);
+});

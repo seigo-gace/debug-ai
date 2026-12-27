@@ -39,7 +39,7 @@ function setup(t,{body=oracle,source=redSource,pkg={},extra={}}={}){
    const r=cp.spawnSync(actual,args,{cwd:snapshot,env:{...opts.env,PATH:path.dirname(process.execPath)+":"+opts.env.PATH,npm_config_offline:"true",npm_config_audit:"false",npm_config_fund:"false",NO_PROXY:"127.0.0.1,localhost"},encoding:"utf8",timeout:10000,shell:false});assert.ok(Number.isInteger(r.status),String(r.error||r.stderr));calls.push({action:rq.action,actual,args,code:r.status});return r;
   }});results.push(result);return result;
  }});
- const candidate=()=>preparePatchCandidate({repo,selectedPaths:[src],task:"repair exact local HTTP contract",requestHash:sha("contract"),stage:"debug",result:{operations:[{type:"replace",path:src,old:source,new:greenSource}]}});
+ const candidate=(next=greenSource)=>preparePatchCandidate({repo,selectedPaths:[src],task:"repair exact local HTTP contract",requestHash:sha("contract"),stage:"debug",result:{operations:[{type:"replace",path:src,old:source,new:next}]}});
  return{repo,originals,lane,calls,results,candidate,unchanged(){for(const [p,v] of Object.entries(originals))assert.equal(fs.readFileSync(path.join(repo,p),"utf8"),v)}};
 }
 const actualRow=r=>r.checks.find(c=>c.name==="sandbox:test");
@@ -83,4 +83,25 @@ test("unsupported declarations preserve generic fallback without typed claim; no
 test("direct Node test does not fabricate npm lifecycle environment or retry failing original test",async t=>{
  const body="require('node:test')('npm lifecycle not reproduced',()=>require('node:assert/strict').equal(process.env.npm_lifecycle_event,'test'));";
  const f=setup(t,{body}),result=await f.lane.collect(f.repo),row=actualRow(result);assert.equal(result.status,"FINAL_INVALID");assert.equal(row.generic_node_test_receipt.status,"FAIL");assert.equal(row.generic_node_test_receipt.npm_lifecycle_environment,"NOT_REPRODUCED");assert.equal(f.calls.length,1);assert.equal(f.calls[0].actual,process.execPath);f.unchanged();
+});
+
+test("typed original generic Node candidate failures require exact real TAP, oracle and snapshot receipt before refix",async t=>{
+ const f=setup(t),candidate=f.candidate(redSource+"// incomplete candidate\n"),actual=await f.lane.collectCandidate(candidate);
+ assert.equal(actual.status,"FINAL_INVALID");const row=actualRow(actual);assert.equal(row.generic_node_test_receipt.status,"FAIL");assert.equal(row.exit_code,1);assert.equal(row.generic_node_oracle_postflight,"MATCH");assert.equal(row.generic_node_original_oracle_integrity,"MATCH");assert.equal(row.generic_node_snapshot_postflight,"MATCH");
+ const {qualifiedCandidateFailures}=require("../control/sandbox-patch-candidate.js"),qualify=check=>qualifiedCandidateFailures(candidate,{...actual,checks:actual.checks.map(c=>c.name===row.name?check:c)});
+ assert.deepEqual(qualify(row),[row]);
+ for(const delta of [
+   {generic_node_oracle_postflight:"MISMATCH"},{generic_node_original_oracle_integrity:"UNKNOWN"},{generic_node_snapshot_postflight:"MISMATCH"},
+   {generic_node_test_receipt:{status:"NOT_VERIFIED",reason:"GENERIC_NODE_TEST_SCOPE_BINDING_INVALID"}},
+   {generic_node_test_receipt:{...row.generic_node_test_receipt,pass:0,fail:5}},
+   {generic_node_test_receipt:{...row.generic_node_test_receipt,source_manifest_digest:"a".repeat(64)}},
+   {generic_node_test_receipt:{...row.generic_node_test_receipt,original_test_files:[{...row.generic_node_test_receipt.original_test_files[0],sha256:"a".repeat(64)}]}},
+   {generic_node_test_receipt:{...row.generic_node_test_receipt,npm_lifecycle_environment:"REPRODUCED"}},
+   {stdout:"TAP version 13\n# tests 0\n# pass 0\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0"},
+   {stdout:"truncated"},{exit_code:2,process_exit_code:2,code:2},{sandbox:{...row.sandbox,network:"UNKNOWN"}}
+ ])assert.deepEqual(qualify({...row,...delta}),[],JSON.stringify(delta));
+ const missing={...row};for(const key of Object.keys(missing))if(key.startsWith("generic_node_"))delete missing[key];
+ assert.deepEqual(qualify(missing),[],"lost typed receipt cannot fall back to legacy UNIT");
+ assert.deepEqual(qualify({...missing,command:"npm run test"}),[],"fixed original declaration cannot be relabelled as legacy UNIT");
+ f.unchanged();console.log("GENERIC_TYPED_REFIX_QUALIFICATION",JSON.stringify({actual_failure:row.generic_node_test_receipt.fail,scope:row.generic_node_snapshot_postflight,candidate:row.patch_candidate_id,original_unchanged:true}));
 });

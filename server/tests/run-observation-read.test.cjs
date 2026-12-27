@@ -236,16 +236,37 @@ test("revised graph observation uses the same bound revision as execution and re
  const {makeWorkflowData,contentHash}=require("../../orchestrator/durable-contracts.js");
  const {workflowInputPath}=require("../control/durable-workflow-input.js");
  const {makeDurableWorkflowStage,loadEffectiveGraphRevision}=require("../control/durable-workflow-stage.js");
- const runId="run_revised_graph",node=id=>({task_id:id,kind:"research",role:"code_scout",depends_on:[],acceptance_ids:["original_request"]});
- const candidate={model_selection:{work_graph:[node("old")]}};
- const input=makeWorkflowData({run_id:runId,kind:"INPUT_MANIFEST",payload:{command_plan:{graph_execution:"READ_ONLY_V1",candidate}},refs:{purpose:"analysis-resume/v1"}});
- const inputRef=workflowInputPath(runId,input.workflow_data_id),next={...candidate,model_selection:{work_graph:[node("new")]}};
- const stage=makeDurableWorkflowStage({runId,key:"graph_plan_revision",payload:{input_digest:input.payload_digest,repository_revision:"rev",ordinal:1,candidate:next,retired:[],context_refs:{}}});
+ const runId="run_revised_graph",node=id=>({task_id:id,kind:"research",role:"code_scout",depends_on:[],paths:["src.js"],deliverable:"Inspect exact "+id+" source condition",verification:"Read source",acceptance_ids:["original_request"]});
+ const candidate={disposition:"PLAN",unknowns:[],model_selection:{roles:["code_scout"],work_graph:[node("old")]}};
+ const input=makeWorkflowData({run_id:runId,kind:"INPUT_MANIFEST",payload:{raw_request:"Inspect source",command_plan:{graph_execution:"READ_ONLY_V1",candidate}},refs:{purpose:"analysis-resume/v1"}});
+ const inputRef=workflowInputPath(runId,input.workflow_data_id),next={...candidate,model_selection:{...candidate.model_selection,work_graph:[node("new")]}};
+ const retired=makeDurableWorkflowStage({runId,key:"graph_task_"+contentHash("old").slice(0,32),payload:{status:"RESULT",observation:{result:{unknowns:["missing exact source"]}}}});
+ const stage=makeDurableWorkflowStage({runId,key:"graph_plan_revision",payload:{input_digest:input.payload_digest,repository_revision:"rev",ordinal:1,prior_plan_ref:null,candidate:next,retired:[{task:node("old"),ref:retired.path}],context_refs:{new:[retired.path]}}});
  const final=makeDurableWorkflowStage({runId,key:"read_only_research_result",payload:{run_id:runId,graph_results:[{task_id:"new",status:"RESULT"}],state:"COMPLETE"}});
- const records=new Map([[inputRef,input],[stage.path,stage.record],[final.path,final.record]]),authority={readDurableRecord:ref=>records.get(ref)};
+ const records=new Map([[inputRef,input],[stage.path,stage.record],[retired.path,retired.record],[final.path,final.record]]),authority={readDurableRecord:ref=>records.get(ref)};
  const manifest={workflow_input_refs:{analysis_input:inputRef,graph_plan_revision:stage.path,read_only_research_result:final.path},snapshot_refs:{repository_snapshot_id:"rev"},workflow_cursor:{step_id:"FINAL_ANALYSIS",step_result_ref:final.path}};
  assert.deepEqual(loadEffectiveGraphRevision({authority,runId,inputRecord:input,manifest}).payload.candidate,next);
  const view=projectGraphState({runId,manifest,authority});assert.deepEqual(view.tasks.map(x=>[x.task_id,x.status]),[["new","RESULT"]]);
  assert.equal(view.acceptance_status,"NOT_EVALUATED_BY_STATE_PROJECTION");
  assert.throws(()=>projectGraphState({runId,manifest:{...manifest,snapshot_refs:{repository_snapshot_id:"different"}},authority}),/GRAPH_PLAN_REVISION_BINDING_MISMATCH/);
+});
+
+// A previously complete independent review is not sufficient after a new
+// auxiliary phase leaves an admitted, unresolved evidence gap.
+test("current graph observation cannot project MET from a pre-auxiliary review when final evidence is unresolved",()=>{
+ const {projectGraphState}=require("../control/run-observation-provider.js");
+ const {makeWorkflowData,contentHash}=require("../../orchestrator/durable-contracts.js");
+ const {workflowInputPath}=require("../control/durable-workflow-input.js");
+ const {makeDurableWorkflowStage}=require("../control/durable-workflow-stage.js");
+ const runId="run_auxiliary_projection",request="Inspect actual source.",catalog=[{acceptance_id:"A",requirement:request,verification:"Read original source"}];
+ const graph=[{task_id:"scout",kind:"research",role:"code_scout",depends_on:[],acceptance_ids:["A"]},{task_id:"review",kind:"review",role:"local_reviewer",depends_on:["scout"],acceptance_ids:["A"]}];
+ const candidate={disposition:"PLAN",model_selection:{roles:["code_scout","local_reviewer"],work_graph:graph,acceptance_catalog:catalog,reasoning_phases:[{task_id:"scout",acceptance_id:"A",phase:"independent_cove"}]}},input=makeWorkflowData({run_id:runId,kind:"INPUT_MANIFEST",payload:{raw_request:request,command_plan:{graph_execution:"READ_ONLY_V1",candidate}},refs:{purpose:"analysis-resume/v1"}}),inputRef=workflowInputPath(runId,input.workflow_data_id);
+ const refs={analysis_input:inputRef},records=new Map([[inputRef,input]]),authority={readDurableRecord:ref=>records.get(ref)},manifest={workflow_input_refs:refs,snapshot_refs:{repository_snapshot_id:"rev"}};
+ const anchorIds=["EVI_REQ","EVI_ARTIFACT"],rows=[{task_id:"scout",status:"RESULT",result:{research_status:"SUPPORTED"}},{task_id:"review",status:"RESULT",evidence_refs:anchorIds,result:{verdict:"PASS",decision:"DONE",claims:[{type:"FACT",statement:"ACCEPTANCE A: original evidence observed",evidence_refs:anchorIds}]},acceptance_review:{complete:true,covered:["A"],anchor_ids:anchorIds}}];
+ function project(extra){const st=makeDurableWorkflowStage({runId,key:"read_only_research_result",payload:{run_id:runId,state:"READ_ONLY_GRAPH_RESULT",mission_complete:false,patch_applied:false,pending_reconciliation:false,graph_results:rows,acceptance_review:{complete:true,covered:["A"]},...extra}});records.set(st.path,st.record);refs.read_only_research_result=st.path;manifest.workflow_cursor={step_id:"FINAL_ANALYSIS",step_result_ref:st.path};return projectGraphState({runId,manifest,authority});}
+ const benign=project({evidence_gap:false,graph_reasoning_followup_required:[]});assert.equal(benign.acceptance[0].status,"MET");
+ const gap=project({evidence_gap:true,graph_reasoning_followup_required:[{task_id:"scout",acceptance_id:"A",phase:"independent_cove",receipt_ref:"internal-receipt",reason:"AUXILIARY_DISAGREEMENT_UNASSESSED",visible_output:"do not copy model prose"}]});
+ assert.equal(gap.acceptance[0].status,"UNKNOWN");assert.equal(gap.final_observation.evidence_gap,true);assert.deepEqual(gap.final_observation.reasoning_followup_acceptance_ids,["A"]);assert.ok(!JSON.stringify(gap).includes("do not copy model prose"));
+ const forged=project({evidence_gap:false,graph_reasoning_followup_required:[{task_id:"scout",acceptance_id:"A",phase:"independent_cove",reason:"AUXILIARY_DISAGREEMENT_UNASSESSED"}]});assert.equal(forged.acceptance[0].status,"UNKNOWN");
+ for(const bad of [{}, {evidence_gap:false,pending_reconciliation:true}])assert.equal(project(bad).acceptance[0].status,"UNKNOWN");
 });

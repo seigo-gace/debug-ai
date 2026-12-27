@@ -60,6 +60,30 @@ function validateAcceptanceCatalog(catalog,graph,instruction,disposition){
   if(catalog.some(row=>!assigned.has(row.acceptance_id)))fail("PERSONAL_WORK_GRAPH_ACCEPTANCE_CATALOG_INVALID",field,"unassigned_requirement");
   return catalog;
 }
+// Explicit auxiliary owner selection, never a Work task/evidence verdict or
+// a planner-provided budget. Only the existing graph owner may dispatch it.
+const REASONING_PHASES=Object.freeze(["independent_cove","self_check","revision","model_local_continuation"]);
+function graphReasoningSelection(candidate){
+  const sel=candidate?.model_selection,selected=sel?.reasoning_phases;
+  if(selected===undefined)return [];
+  const invalid=()=>fail("PERSONAL_GRAPH_REASONING_SELECTION_INVALID","model_selection.reasoning_phases","invalid_or_unbound_phase");
+  if(candidate?.disposition!=="PLAN"||!Array.isArray(selected)||!selected.length||selected.length>2||
+     !Array.isArray(sel.work_graph)||!Array.isArray(sel.acceptance_catalog))invalid();
+  const {executionModelForRole}=require("../roles.js");
+  for(const step of selected){
+    if(!step||typeof step!=="object"||Array.isArray(step)||Object.keys(step).sort().join("|")!=="acceptance_id|phase|task_id"||
+       !id(step.task_id)||!id(step.acceptance_id)||!REASONING_PHASES.includes(step.phase))invalid();
+    const task=sel.work_graph.find(t=>t.task_id===step.task_id),row=sel.acceptance_catalog.find(r=>r.acceptance_id===step.acceptance_id);
+    if(!task||!row||!["research","diagnosis"].includes(task.kind)||!["code_scout","causal_scout","researcher","diagnoser"].includes(task.role)||
+       !task.acceptance_ids?.includes(step.acceptance_id)||!sel.roles?.includes(task.role))invalid();
+    if((sel.role_models?.find(r=>r.role===task.role)?.model??executionModelForRole(task.role,"PERSONAL_DEVELOPMENT"))!=="mimo9b")invalid();
+  }
+  if(selected.length===1&&selected[0].phase==="revision"||selected.length===2&&
+     (selected[0].phase!=="self_check"||selected[1].phase!=="revision"||
+      selected[0].task_id!==selected[1].task_id||selected[0].acceptance_id!==selected[1].acceptance_id))invalid();
+  return selected;
+}
+function graphReasoningSelectionSchema(){const str={type:"string"};return {type:"array",minItems:1,maxItems:2,items:{type:"object",properties:{task_id:str,acceptance_id:str,phase:{type:"string",enum:[...REASONING_PHASES]}},required:["task_id","acceptance_id","phase"],additionalProperties:false}};}
 function acceptanceCatalogSchema(){
   const str={type:"string"};return {type:"array",items:{type:"object",properties:{acceptance_id:str,requirement:str,verification:str},required:["acceptance_id","requirement","verification"],additionalProperties:false}};
 }
@@ -185,6 +209,10 @@ function validateDevelopmentGraphRevision({previous,next,request,boundIds=[],fie
   if(planning&&old.filter(t=>t.kind!=="research").some(t=>!graph.some(n=>same({...t,depends_on:[]},{...n,depends_on:[]}))))return false;
   const byId=new Map(graph.map(t=>[t.task_id,t])),oldById=new Map(old.map(t=>[t.task_id,t])),retirable=new Set(retirableIds),reserved=new Set(reservedIds);
   if(!same(before.role_models??[],after.role_models??[])||!same(before.delivery_intent??null,after.delivery_intent??null))return false;
+  try{
+    const phases=graphReasoningSelection(previous),nextPhases=graphReasoningSelection(next);
+    if(!same(phases,nextPhases)||phases.some(row=>retirable.has(row.task_id)||!byId.has(row.task_id)||!same(oldById.get(row.task_id),byId.get(row.task_id))))return false;
+  }catch{return false;}
   const candidate=tasks=>tasks.find(t=>t.kind==="candidate");
   if(development&&!same([...candidate(old).paths].sort(),[...candidate(graph).paths].sort()))return false;
   const oldCatalog=before.acceptance_catalog,newCatalog=after.acceptance_catalog;
@@ -410,6 +438,7 @@ function developmentSelectionResponseFormat(instruction){
     requirements:{type:"array",items:{type:"object",properties:{join_previous:{type:"boolean"},verification:str},required:["join_previous","verification"],additionalProperties:false}},
     tasks:{type:"array",items:{type:"object",properties:{key:str,capability:{type:"string",enum:Object.keys(SCOPED_CAPABILITIES)},task:str,depends_on:strings,paths:strings,requirements:strings},required:["key","capability","task","depends_on","paths","requirements"],additionalProperties:false}},
     delivery:{type:"object",properties:{mode:{type:"string",enum:["UNSPECIFIED","CANDIDATE_ONLY","APPLY_REQUIRED"]},requirement_id:str},required:["mode","requirement_id"],additionalProperties:false},
+    reasoning_phases:{type:"array",minItems:1,maxItems:2,items:{type:"object",properties:{task_key:str,requirement_id:str,phase:{type:"string",enum:[...REASONING_PHASES]}},required:["task_key","requirement_id","phase"],additionalProperties:false}},
     unknowns:strings},required:["disposition","requirements","tasks","delivery","unknowns"],additionalProperties:false}};
   if(instruction===undefined)return format;
   const inventory=scopedDevelopmentRequirementInventory(instruction);
@@ -422,7 +451,8 @@ function developmentSelectionResponseFormat(instruction){
     p.disposition.enum=isPlan?["PLAN"]:["NEEDS_EVIDENCE","ABSTAIN"];
     p.requirements.minItems=rows;p.requirements.maxItems=rows;
     p.tasks.minItems=isPlan?1:0;
-    if(!isPlan)p.tasks.maxItems=0;
+    if(!isPlan){p.tasks.maxItems=0;delete p.reasoning_phases;}
+    else p.reasoning_phases.items.properties.requirement_id={type:"string",enum:originalIds};
     p.tasks.items.properties.requirements={type:"array",minItems:1,items:{type:"string",enum:originalIds}};
     p.delivery.properties.requirement_id={type:"string",enum:["",...originalIds]};
     if(isPlan)p.unknowns.maxItems=0;else p.unknowns.minItems=1;
@@ -435,7 +465,8 @@ function developmentSelectionResponseFormat(instruction){
 // fields are generated here, not produced by the model. The old builder
 // remains the final structural validator and historical plan adapter.
 function normalizeDevelopmentSelection(selection,instruction){
-  selectionShape(selection,["disposition","requirements","tasks","delivery","unknowns"],"selection");
+  const hasReasoning=Object.hasOwn(selection??{},"reasoning_phases");
+  selectionShape(selection,["disposition","requirements","tasks","delivery","unknowns",...(hasReasoning?["reasoning_phases"]:[])],"selection");
   const inventory=scopedDevelopmentRequirementInventory(instruction);
   const bad=(field,type)=>{throw planningSelectionError(field,type);};
   if(!inventory||!Array.isArray(selection.requirements)||!Array.isArray(selection.tasks))bad("selection","invalid_fields");
@@ -463,13 +494,28 @@ function normalizeDevelopmentSelection(selection,instruction){
   });
   selectionShape(delivery,["mode","requirement_id"],"delivery");
   if(delivery.mode==="UNSPECIFIED"?delivery.requirement_id!=="":!catalogById.has(delivery.requirement_id))bad("delivery","unknown_original_requirement");
+  let phases;
+  if(hasReasoning){
+    const selected=selection.reasoning_phases;
+    if(disposition!=="PLAN"||!Array.isArray(selected)||!selected.length||selected.length>2)bad("reasoning_phases","invalid_or_unbound_phase");
+    phases=selected.map((row,i)=>{
+      const field="reasoning_phases["+i+"]";selectionShape(row,["task_key","requirement_id","phase"],field);
+      const taskIndex=taskKeys.get(row.task_key),requirementIndex=catalogById.get(row.requirement_id);
+      // A joined catalog row must not accidentally authorize a phase on
+      // an original span that was not actually assigned to this task.
+      if(taskIndex===undefined||requirementIndex===undefined||!tasks[taskIndex].requirements.includes(row.requirement_id)||!REASONING_PHASES.includes(row.phase))bad(field,"invalid_or_unbound_phase");
+      return {task_index:taskIndex,requirement_index:requirementIndex,phase:row.phase};
+    });
+    if(selected.length===2&&(selected[0].task_key!==selected[1].task_key||selected[0].requirement_id!==selected[1].requirement_id))bad("reasoning_phases","invalid_or_unbound_phase");
+  }
   return {disposition,requirements:groups.map(g=>({...g,verification:[...new Set(g.verification)].join("; ")})),tasks:normalizedTasks,
-    delivery:{mode:delivery.mode,requirement:delivery.mode==="UNSPECIFIED"?-1:catalogById.get(delivery.requirement_id)},unknowns};
+    delivery:{mode:delivery.mode,requirement:delivery.mode==="UNSPECIFIED"?-1:catalogById.get(delivery.requirement_id)},unknowns,...(hasReasoning?{reasoning_phases:phases}:{})};
 }
 function buildDevelopmentSelectionCandidate(selection,instruction){
   const scope=scopedDevelopmentRequest(instruction);
   if(!scope)throw planningSelectionError("instruction","invalid_scope");
-  selectionShape(selection,["disposition","requirements","tasks","delivery","unknowns"],"selection");
+  const hasReasoning=Object.hasOwn(selection??{},"reasoning_phases");
+  selectionShape(selection,["disposition","requirements","tasks","delivery","unknowns",...(hasReasoning?["reasoning_phases"]:[])],"selection");
   const {disposition,requirements,tasks,delivery,unknowns}=selection;
   const bad=(field,type)=>{throw planningSelectionError(field,type);};
   if(!["PLAN","NEEDS_EVIDENCE","ABSTAIN"].includes(disposition)||!Array.isArray(requirements)||!Array.isArray(tasks)||!uniqueStrings(unknowns))bad("selection","invalid_fields");
@@ -517,6 +563,21 @@ function buildDevelopmentSelectionCandidate(selection,instruction){
   const roles=[...new Set(graph.filter(t=>t.role!=="tool").map(t=>t.role))];
   validateWorkGraph(graph,roles,disposition);
   validateAcceptanceCatalog(catalog,graph,scope.task,disposition);
-  return {disposition,expected_decision:scope.task,action_plan:graph.map(t=>t.deliverable),model_selection:{roles,policy:SCOPED_DEVELOPMENT_POLICY,work_graph:graph,acceptance_catalog:catalog,...(delivery.mode!=="UNSPECIFIED"?{delivery_intent:{mode:delivery.mode,acceptance_id:ids[delivery.requirement]}}:{})},tool_selection:"Existing selected specialist and isolated verification tools only.",correction:"Preserve original scope and actual evidence; application requires existing approval.",verification:"Independent comparison of every original requirement against actual outputs and checks.",completion_criteria:scope.task,evidence_refs:[],unknowns};
+  const candidate={disposition,expected_decision:scope.task,action_plan:graph.map(t=>t.deliverable),model_selection:{roles,policy:SCOPED_DEVELOPMENT_POLICY,work_graph:graph,acceptance_catalog:catalog,...(delivery.mode!=="UNSPECIFIED"?{delivery_intent:{mode:delivery.mode,acceptance_id:ids[delivery.requirement]}}:{})},tool_selection:"Existing selected specialist and isolated verification tools only.",correction:"Preserve original scope and actual evidence; application requires existing approval.",verification:"Independent comparison of every original requirement against actual outputs and checks.",completion_criteria:scope.task,evidence_refs:[],unknowns};
+  if(hasReasoning){
+    const phases=selection.reasoning_phases;
+    if(disposition!=="PLAN"||!Array.isArray(phases)||!phases.length||phases.length>2)bad("reasoning_phases","invalid_or_unbound_phase");
+    candidate.model_selection.reasoning_phases=phases.map((row,i)=>{
+      const field="reasoning_phases["+i+"]";selectionShape(row,["task_index","requirement_index","phase"],field);
+      if(!Number.isSafeInteger(row.task_index)||row.task_index<0||!tasks[row.task_index]||
+         !Number.isSafeInteger(row.requirement_index)||row.requirement_index<0||!ids[row.requirement_index]||
+         !tasks[row.task_index].requirements.includes(row.requirement_index)||!REASONING_PHASES.includes(row.phase))bad(field,"invalid_or_unbound_phase");
+      return {task_id:"work_"+row.task_index,acceptance_id:ids[row.requirement_index],phase:row.phase};
+    });
+    // Use the original owner phase policy (role/model, pair order, binding)
+    // rather than introducing different authorization for compact selection.
+    try{graphReasoningSelection(candidate);}catch(error){if(error?.code!=="PERSONAL_GRAPH_REASONING_SELECTION_INVALID")throw error;bad("reasoning_phases","invalid_or_unbound_phase");}
+  }
+  return candidate;
 }
-module.exports={normalizeDevelopmentSelection,SCOPED_DEVELOPMENT_POLICY,scopedDevelopmentRequirementInventory,scopedDevelopmentRequest,developmentSelectionResponseFormat,buildDevelopmentSelectionCandidate,developmentDiagnosisReviewTarget,validateDevelopmentGraphRevision,validateAcceptanceCatalog,acceptanceCatalogSchema,assignedAcceptanceRequirements,developmentAcceptanceCoverage,supportsDevelopmentPlanning,developmentPlanningReviewTarget,developmentPlanningReady,consultationResearchGraph,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,extractPlanningTaskPaths,mergePlanningResearchByScope,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};
+module.exports={graphReasoningSelection,graphReasoningSelectionSchema,normalizeDevelopmentSelection,SCOPED_DEVELOPMENT_POLICY,scopedDevelopmentRequirementInventory,scopedDevelopmentRequest,developmentSelectionResponseFormat,buildDevelopmentSelectionCandidate,developmentDiagnosisReviewTarget,validateDevelopmentGraphRevision,validateAcceptanceCatalog,acceptanceCatalogSchema,assignedAcceptanceRequirements,developmentAcceptanceCoverage,supportsDevelopmentPlanning,developmentPlanningReviewTarget,developmentPlanningReady,consultationResearchGraph,planningSelectionError,planningSelectionResponseFormat,buildPlanningSelectionCandidate,extractPlanningTaskPaths,mergePlanningResearchByScope,planningCapability,supportsPlanningGraph,validateWorkGraph,workGraphSchema,permitsReadOnlyResearch,permitsReadOnlyVerification,declaredCandidatePaths,supportsReadOnlyGraph,supportsDevelopmentGraph};

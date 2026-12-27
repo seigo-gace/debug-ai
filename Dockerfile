@@ -56,6 +56,7 @@ COPY --from=durable-native-builder /src/build/native/debugai-durable-lock.node .
 COPY --from=durable-native-builder /src/build/native/debugai-durable-lock.provenance.json ./build/native/debugai-durable-lock.provenance.json
 RUN chmod 0555 /app/build/native/debugai-durable-lock.node \
     && chmod 0444 /app/build/native/debugai-durable-lock.provenance.json
+RUN node server/main.js --check-imports
 ENV DEBUG_AI_SANDBOX_COMMAND=/usr/local/bin/debugai-sandbox-exec
 
 FROM app-base AS sandbox-runner

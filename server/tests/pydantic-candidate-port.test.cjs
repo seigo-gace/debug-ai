@@ -40,6 +40,28 @@ if(process.env.PRODUCTION_PY_CANDIDATE_FIXTURE==="1")test("real native SDK owner
  const envelope=await port.dispatch({binding,repo,task:raw,accountDispatch,loadEnvelope,settleEnvelope});
  assert.deepEqual(port.reconcile({binding,loadEnvelope}),envelope);assert.ok([...seen.values()].some(e=>e.kind==="TOOL_REQUEST"));
  const {candidate,receipt}=prepareNativeMiMoCandidate({binding,packet,repo,nativeTask:raw,envelope,patchService,task:raw});
+ if(process.env.NATIVE_PROVIDER_OBSERVATION_FIXTURE==="1"){
+   const observations=receipt.inference_support_observations.provider_observations;
+   assert.ok(Array.isArray(observations),"native cache and timing receipt missing from real Coder");
+   assert.equal(observations.length,5);
+   assert.deepEqual(observations.map(o=>o.backend_prefill_ms),[6,7,8,null,10]);
+   assert.deepEqual(observations.map(o=>o.backend_decode_ms),[8,9,10,null,12]);
+   assert.deepEqual(observations.map(o=>o.cache_observation_status),["PREFILL_PARTITION_MATCH_REPORTED","PREFILL_PARTITION_MATCH_REPORTED","CONTRADICTORY","INCOMPLETE","PREFILL_PARTITION_MATCH_REPORTED"]);
+   assert.deepEqual(observations.map(o=>o.cache?.matched_cached_tokens??null),[0,100,null,null,100]);
+   assert.ok(observations.every(o=>o.physical_cache_verified===false&&o.source==="SDK_PARSED_PROVIDER_OBSERVATION_ONLY"));
+   assert.deepEqual(observations.map(o=>o.reasoning_tokens),[3,3,3,null,3]);
+   const rawReceipt=JSON.parse(envelope.receipt_bytes.toString("utf8"));
+   assert.deepEqual(rawReceipt.support_receipts.map(r=>r.provider_observation),observations);
+   assert.ok(!JSON.stringify(observations).includes("module.exports"));
+   for(const mutate of [o=>o.physical_cache_verified=true,o=>o.preflight_input_tokens++,o=>o.backend_prefill_ms="fake",o=>o.cache_observation_status="PREFILL_PARTITION_MATCH_REPORTED"]){
+     const altered=structuredClone(rawReceipt);mutate(altered.support_receipts[2].provider_observation);
+     const receipt_bytes=Buffer.from(JSON.stringify(altered)),receipt_sha256=require("node:crypto").createHash("sha256").update(receipt_bytes).digest("hex");
+     assert.throws(()=>prepareNativeMiMoCandidate({binding,packet,repo,nativeTask:raw,envelope:{...envelope,receipt_bytes,receipt_sha256},patchService,task:raw}),/NATIVE_HARNESS_SUPPORT_RECEIPT_INVALID/);
+   }
+
+   console.log("NATIVE_PROVIDER_OBSERVATIONS",JSON.stringify(observations.map(o=>({prefill:o.backend_prefill_ms,decode:o.backend_decode_ms,status:o.cache_observation_status}))));
+ }
+
  assert.equal(receipt.authority,"CANDIDATE_ONLY_NOT_ACCEPTANCE");
  if(process.env.NATIVE_TOOL_EVIDENCE_FIXTURE==="1"){
    const o=receipt.tool_observation;

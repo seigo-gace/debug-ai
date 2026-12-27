@@ -104,6 +104,16 @@ function projectGraphState({runId,manifest,authority}){
   const catalog=plan.candidate.model_selection.acceptance_catalog??null;
   if(catalog!==null)require("../command-module/work-graph.js").validateAcceptanceCatalog(catalog,graph,input.payload.raw_request,plan.candidate.disposition);
   const acceptanceIds=catalog===null?[...new Set(tasks.flatMap(t=>t.acceptance_ids))]:catalog.map(row=>row.acceptance_id);
+  // Existing completion gates require explicit absence of evidence gaps. A
+  // previously good independent review can precede a newly admitted auxiliary
+  // contradiction or revision; the read-only projection must not mark MET.
+  const followups=final?.graph_reasoning_followup_required;
+  const reasoningFollowup=followups!==undefined&&(!Array.isArray(followups)||followups.length>0);
+  const followupIds=Array.isArray(followups)?[...new Set(followups.filter(row=>{
+    const task=byId.get(row?.task_id);
+    return task&&task.acceptance_ids?.includes(row.acceptance_id)&&acceptanceIds.includes(row.acceptance_id);
+  }).map(row=>row.acceptance_id))]:[];
+  const settledEvidence=final?.evidence_gap===false&&final?.pending_reconciliation===false&&!reasoningFollowup;
   const acceptance=acceptanceIds.map(id=>{
     const assigned=tasks.filter(t=>t.acceptance_ids.includes(id));
     const failed=assigned.filter(t=>{
@@ -114,12 +124,12 @@ function projectGraphState({runId,manifest,authority}){
     const planningMet=acceptanceIds.length===1&&id==="original_request"&&final?.mission_complete===true&&final?.planning_completion?.complete===true&&final?.patch_applied===false;
     const proof=final&&catalog!==null?require("./completion-gate.js").developmentAcceptanceReviewCoverage(plan.candidate,final.graph_results):null;
     const reviewed=proof?.complete===true&&final?.acceptance_review?.complete===true&&proof.covered.includes(id)&&final.acceptance_review.covered?.includes(id)&&final.pending_reconciliation===false;
-    const met=(planningMet||reviewed)&&!failed.length&&!pending.length;
+    const met=settledEvidence&&(planningMet||reviewed)&&!failed.length&&!pending.length;
     const requirement=catalog?.find(row=>row.acceptance_id===id);
     return {acceptance_id:id,...(requirement?{requirement:requirement.requirement,verification:requirement.verification}:{}),task_ids:assigned.map(t=>t.task_id),failed_task_ids:failed,pending_task_ids:pending,status:met?"MET":failed.length?"UNMET":"UNKNOWN"};
   });
   return {execution:plan.graph_execution,original_request_digest:input.payload_digest,...(revision?{graph_revision:revision.payload.ordinal}:{}),...(catalog===null?{}:{goal}),tasks,acceptance,
-    final_observation:final?{state:final.state,mission_complete:final.mission_complete===true,pending_reconciliation:final.pending_reconciliation===true}:null,
+    final_observation:final?{state:final.state,mission_complete:final.mission_complete===true,pending_reconciliation:final.pending_reconciliation===true,evidence_gap:final.evidence_gap===true?true:final.evidence_gap===false?false:null,...(reasoningFollowup?{reasoning_followup_required:true,reasoning_followup_acceptance_ids:followupIds}:{})}:null,
     ready_task_ids:tasks.filter(t=>t.status==="READY").map(t=>t.task_id),
     unresolved_effect_task_ids:tasks.filter(t=>t.status==="DISPATCHED").map(t=>t.task_id),
     failed_task_ids:tasks.filter(t=>t.status==="FAILED").map(t=>t.task_id),

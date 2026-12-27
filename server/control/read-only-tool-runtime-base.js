@@ -3,7 +3,7 @@ const fs=require("node:fs");
 const path=require("node:path");
 const crypto=require("node:crypto");
 const {RepoPolicy}=require("../repo-policy.js");
-const {TypeScript7LspClient,exactSymbolAt}=require("../adapters/typescript-lsp.js");
+const {TypeScript7LspClient,exactSymbolAt,utf16PositionOffset,normalizeLocations}=require("../adapters/typescript-lsp.js");
 const {scrub}=require("../runtime-evidence.js");
 const {extractSpecifiers}=require("../../orchestrator/context-core.js");
 const {getRoleContract}=require("./role-contracts.js");
@@ -13,7 +13,18 @@ const {makeEvidenceRecord,assertEvidenceRecord}=require("./evidence-registry.js"
 const {makeEvidenceProjection}=require("./evidence-projection.js");
 const {PARENT_OWNED_SOURCE_ROOTS,isParentOwnedSourcePath}=require("../../orchestrator/source-scope.js");
 
-const SEARCH_EXT=/\.(?:[cm]?[jt]sx?|json|md|py|go|rs|java|kt|kts|cs|cpp|cc|c|h|hpp|rb|php|swift|vue|svelte|toml|ya?ml|css|scss|html)$/i;
+// Reuse the same admitted, bounded source reader for the existing multi-domain
+// verification equipment. Exact conventional names only; no generic text,
+// configuration-directory expansion or new access authority.
+const SEARCH_EXT=/\.(?:[cm]?[jt]sx?|json|md|py|go|rs|java|kt|kts|cs|cpp|cc|c|h|hpp|rb|php|swift|vue|svelte|toml|ya?ml|css|scss|html|sh|bash|bats|sql|ps1|psm1|psd1|mk)$/i;
+const SEARCH_FILE_NAMES=/^(?:(?:Dockerfile|Containerfile)(?:\.[A-Za-z0-9_-]+)*|(?:GNU)?[Mm]akefile|Jenkinsfile|Procfile|requirements(?:[-_.][A-Za-z0-9_.-]+)?\.txt)$/;
+// Named source evidence and explicit Scout scope use the same existing
+// searchable text-file extension policy (including docs/Swift/config/etc.).
+// A name is a locator, not admission; source.read still owns path and access.
+function namedSourcePaths(text){
+  const tokens=String(text||"").match(/[A-Za-z0-9_./-]+/g)||[];
+  return [...new Set(tokens.map(value=>value.replace(/\.+$/,"")).filter(value=>SEARCH_EXT.test(value)||SEARCH_FILE_NAMES.test(path.posix.basename(value))))];
+}
 const TS_JS_EXT=/\.(?:[cm]?[jt]sx?)$/i;
 const SKIP_DIRS=new Set([".git","node_modules","dist","build","coverage",".next",".cache","runtime"]);
 const {readPublicGitHubSource,matchesPublicGitHubSource}=require("../adapters/public-github-source.js");
@@ -51,25 +62,37 @@ function resolveSafeFile(repo,rel){
 function readText(repo,rel,{maxChars=12000,offsetChars=null}={}){
   const {safe,full,st}=resolveSafeFile(repo,rel);if(st.size>1024*1024)throw new Error(`READ_FILE_TOO_LARGE:${safe}`);
   const raw=fs.readFileSync(full);if(raw.includes(0))throw new Error(`READ_BINARY_FILE:${safe}`);
-  const text=raw.toString("utf8");
+  // Hash identifies original bytes, so never register silently replacement-
+  // decoded text as exact source. Preserve UTF-8 BOM and valid U+FFFD; other
+  // encodings require an explicitly supported decoder, not approximation.
+  let text;try{text=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(raw);}catch{throw new Error(`READ_SOURCE_ENCODING_UNSUPPORTED:${safe}`);}
   if(offsetChars===null)return {path:safe,sha256:sha256(raw),size:raw.length,content:text.slice(0,maxChars),truncated:text.length>maxChars};
   if(!Number.isSafeInteger(offsetChars)||offsetChars<0||offsetChars>text.length)throw new Error("READ_SOURCE_OFFSET_INVALID");
   const end=Math.min(text.length,offsetChars+maxChars);
   return {path:safe,sha256:sha256(raw),size:raw.length,content:text.slice(offsetChars,end),truncated:offsetChars>0||end<text.length,offset_chars:offsetChars,next_offset_chars:end<text.length?end:null,source_length_chars:text.length};
 }
-function walkFiles(repo,{maxFiles=500,coverage=null}={}){
-  const out=[];const stack=[repo];
-  while(stack.length&&out.length<maxFiles){
+function searchPrefixRoot(repo,prefix){
+  if(prefix===undefined)return repo;
+  if(typeof prefix!=="string"||!prefix||prefix.length>512||/[\x00-\x1f\x7f:\\]/.test(prefix)||path.posix.isAbsolute(prefix)||prefix.split("/").some(part=>!part||part==="."||part===".."))throw Error("SOURCE_SEARCH_PREFIX_INVALID");
+  if(blockedReadPath(prefix)||prefix.split("/").some(part=>SKIP_DIRS.has(part)||part.toLowerCase()==="secrets")||dependencyPathHasSymlink(repo,prefix))throw Error("SOURCE_SEARCH_PREFIX_NOT_ADMITTED");
+  const full=path.join(fs.realpathSync(repo),prefix);
+  try{if(!fs.lstatSync(full).isDirectory())throw Error();if(fs.realpathSync(full)!==full)throw Error();}catch{throw Error("SOURCE_SEARCH_PREFIX_UNAVAILABLE");}
+  return full;
+}
+function walkFiles(repo,{maxFiles=500,coverage=null,pathPrefix=undefined,jsTsOnly=false,pythonOnly=false,maxDirectories=Infinity}={}){
+  const out=[];const stack=[searchPrefixRoot(repo,pathPrefix)];let directories=0;
+  while(stack.length&&out.length<maxFiles&&directories<maxDirectories){
+    directories++;
     const dir=stack.pop();let entries=[];try{entries=fs.readdirSync(dir,{withFileTypes:true});}catch{if(coverage)coverage.directory_errors++;continue;}
     entries.sort((a,b)=>a.name.localeCompare(b.name));
     for(const e of entries){
       if(out.length>=maxFiles)break;
-      if(e.isDirectory()){const rel=path.relative(repo,path.join(dir,e.name)).replace(/\\/g,"/");if(SKIP_DIRS.has(e.name)||isParentOwnedSourcePath(rel))continue;stack.push(path.join(dir,e.name));continue;}
+      if(e.isDirectory()){const rel=path.relative(repo,path.join(dir,e.name)).replace(/\\/g,"/");if(SKIP_DIRS.has(e.name)||isParentOwnedSourcePath(rel)||(pythonOnly&&blockedReadPath(rel)))continue;stack.push(path.join(dir,e.name));continue;}
       if(!e.isFile())continue;
-      const rel=path.relative(repo,path.join(dir,e.name)).replace(/\\/g,"/");if(blockedReadPath(rel)||!SEARCH_EXT.test(rel))continue;out.push(rel);
+      const rel=path.relative(repo,path.join(dir,e.name)).replace(/\\/g,"/");if(blockedReadPath(rel)||(pythonOnly?!rel.endsWith(".py"):jsTsOnly?!TS_JS_EXT.test(rel):(!SEARCH_EXT.test(rel)&&!SEARCH_FILE_NAMES.test(e.name))))continue;out.push(rel);
     }
   }
-  if(coverage)coverage.file_limit_reached=out.length>=maxFiles;
+  if(coverage){coverage.file_limit_reached=out.length>=maxFiles;if(pythonOnly){coverage.directories_inspected=directories;coverage.directory_limit_reached=stack.length>0&&directories>=maxDirectories;}}
   return out;
 }
 // Reuse the admitted source-file inventory as a compact planning locator.
@@ -96,10 +119,10 @@ function planningSourceLocators(repo,request){
     additional_candidates:Math.max(0,ranked.length-24),candidates:ranked.slice(0,24).map(({score,...r})=>r)};
 }
 function excerpt(text,index,limit=900){const start=Math.max(0,index-250),end=Math.min(text.length,start+limit);return text.slice(start,end);}
-function searchSource(repo,query,{limit=12,maxFiles=500,coverage=null,allMatches=false}={}){
+function searchSource(repo,query,{limit=12,maxFiles=500,coverage=null,allMatches=false,pathPrefix=undefined}={}){
   const q=String(query||"").trim().toLowerCase();if(q.length<2)throw new Error("SOURCE_SEARCH_QUERY_REQUIRED");const hits=[];
-  const receipt={schema:"debugai.source-search-coverage/v1",state:"INCOMPLETE",scope:"SEARCHABLE_REGULAR_FILES_ONLY",repository_absence_proven:false,query:q,max_files:maxFiles,match_limit:limit,max_content_chars:128000,file_limit_reached:false,match_limit_reached:false,directory_errors:0,read_errors:0,truncated_files:0,inspected_paths:[],excluded_directories:[...SKIP_DIRS],excluded_root_directories:[...PARENT_OWNED_SOURCE_ROOTS],search_extensions:SEARCH_EXT.source};
-  const files=walkFiles(repo,{maxFiles,coverage:receipt}),additional=[];
+  const receipt={schema:"debugai.source-search-coverage/v1",state:"INCOMPLETE",scope:"SEARCHABLE_REGULAR_FILES_ONLY",repository_absence_proven:false,query:q,max_files:maxFiles,match_limit:limit,max_content_chars:128000,file_limit_reached:false,match_limit_reached:false,directory_errors:0,read_errors:0,truncated_files:0,inspected_paths:[],excluded_directories:[...SKIP_DIRS],excluded_root_directories:[...PARENT_OWNED_SOURCE_ROOTS],search_extensions:SEARCH_EXT.source,search_file_names:SEARCH_FILE_NAMES.source};
+  const files=walkFiles(repo,{maxFiles,coverage:receipt,pathPrefix}),additional=[];if(pathPrefix!==undefined)receipt.path_prefix=pathPrefix;
   if(allMatches)receipt.occurrence_mode="ALL_WITHIN_BOUNDED_SCOPE";
   for(const rel of files){
     if(hits.length>=limit){receipt.match_limit_reached=true;break;}
@@ -169,12 +192,9 @@ function dependencyPathHasSymlink(repo,rel){
   }
   return false;
 }
-function localDependencyMap(repo,sourcePath){
-  const source=readText(repo,sourcePath,{maxChars:100000});
-  const specifiers=extractSpecifiers(source.content).slice(0,128);
-  const local_candidates=specifiers.map(specifier=>{
+function resolveLocalDependencyCandidate(repo,sourcePath,specifier){
     if(!specifier.startsWith("."))return{specifier,status:"NOT_LOCAL"};
-    const options=dependencyCandidatePaths(source.path,specifier);
+    const options=dependencyCandidatePaths(sourcePath,specifier);
     if(!options)return{specifier,status:"BLOCKED_OUTSIDE_REPO"};
     const matches=[];let unverified=false;
     for(const rel of options){
@@ -193,7 +213,145 @@ function localDependencyMap(repo,sourcePath){
     if(matches.length>1)return{specifier,status:"AMBIGUOUS_LOCAL_CANDIDATES",candidates:matches};
     if(matches.length===1)return{specifier,status:"SINGLE_LOCAL_CANDIDATE",...matches[0]};
     return{specifier,status:"UNRESOLVED_WITHIN_BOUNDED_SCOPE"};
+}
+// Python's existing CP311 standard-library parser is used as a locator only.
+const PYTHON_AST_LOCATOR=String.raw`import ast,io,json,sys,tokenize
+if sys.version_info[:2] != (3,11):
+    sys.exit(3)
+source=sys.stdin.buffer.read(100001)
+if len(source)>100000:
+    sys.exit(4)
+try:
+    encoding,_=tokenize.detect_encoding(io.BytesIO(source).readline)
+    if encoding!="utf-8":
+        sys.exit(6)
+    tree=ast.parse(source.decode("utf-8"),filename="<admitted-source>",mode="exec")
+except (SyntaxError,ValueError,RecursionError,UnicodeError):
+    sys.exit(5)
+rows=[]
+for n in ast.walk(tree):
+    if isinstance(n,(ast.Import,ast.ImportFrom)):
+        rows.append(dict(kind=type(n).__name__,module=getattr(n,"module",None),level=getattr(n,"level",0),names=[a.name for a in n.names],line=n.lineno,col=n.col_offset,endline=n.end_lineno,endcol=n.end_col_offset))
+rows.sort(key=lambda r:(r["line"],r["col"]))
+print(json.dumps(dict(count=len(rows),rows=rows[:128]),ensure_ascii=True,separators=(",",":")))
+`;
+function pythonImportOffset(source,line,col){
+  const lines=source.match(/[^\r\n]*(?:\r\n|\r|\n|$)/g);
+  if(!Number.isSafeInteger(line)||line<1||line>lines.length||!Number.isSafeInteger(col)||col<0)throw Error("PYTHON_IMPORT_POSITION_INVALID");
+  const current=lines[line-1],bytes=Buffer.from(current,"utf8");
+  if(col>bytes.length)throw Error("PYTHON_IMPORT_POSITION_INVALID");
+  const segment=new TextDecoder("utf8",{fatal:true}).decode(bytes.subarray(0,col));
+  return lines.slice(0,line-1).reduce((n,s)=>n+s.length,0)+segment.length;
+}
+function assertPythonImportPath(repo,rel){
+  if(typeof rel!=="string"||!rel.endsWith(".py")||rel.split("/").some(p=>!p||p==="."||p===".."||SKIP_DIRS.has(p))||/[\x00-\x1f\x7f:\\]/.test(rel)||blockedReadPath(rel)||dependencyPathHasSymlink(repo,rel))throw Error("PYTHON_IMPORT_PATH_NOT_ADMITTED");
+}
+// An explicit source root is a caller-selected lookup scope, not evidence
+// that Python will use that root at runtime. Reuse the existing directory
+// admission checks; "." explicitly denotes the already admitted repo.
+function pythonAbsoluteSourceRoot(repo,root){
+  if(root===undefined)return null;
+  if(root===".")return root;
+  searchPrefixRoot(repo,root);return root;
+}
+function pythonImportMap(repo,args,{targetPath=null,timeoutMs=3000,probeBudget=null,deadline=Infinity}={}){
+  const rel=args.path;assertPythonImportPath(repo,rel);
+  const sourceRoot=pythonAbsoluteSourceRoot(repo,args.source_root);
+  if(!/^[a-f0-9]{64}$/.test(args.expected_sha256||""))throw Error("PYTHON_IMPORT_SOURCE_HASH_REQUIRED");
+  const source=readText(repo,rel,{maxChars:100000});
+  if(source.sha256!==args.expected_sha256)throw Error("PYTHON_IMPORT_SOURCE_HASH_MISMATCH");
+  if(source.truncated||source.size>100000||sha256(Buffer.from(source.content,"utf8"))!==source.sha256)throw Error("PYTHON_IMPORT_SOURCE_ENCODING_OR_LIMIT");
+  // Owner-only runtime path, never from the Tool request. The original
+  // debug-ai image may lack Python; fail closed rather than execute a fallback.
+  const interpreter=process.env.DEBUG_AI_PYTHON_AST_COMMAND||"/opt/lord-pydantic/bin/python";
+  if(!path.isAbsolute(interpreter))throw Error("PYTHON_IMPORT_PARSER_UNAVAILABLE");
+  const parseWindow=deadline-Date.now();if(parseWindow<=0)throw Error("PYTHON_IMPORT_WINDOW_EXHAUSTED");
+  const result=require("node:child_process").spawnSync(interpreter,["-I","-S","-B","-c",PYTHON_AST_LOCATOR],{cwd:__dirname,input:source.content,encoding:"utf8",env:{PATH:"/usr/bin:/bin",LC_ALL:"C.UTF-8"},timeout:Math.min(timeoutMs,parseWindow),maxBuffer:256*1024,shell:false});
+  if(result.status!==0||result.error)throw Error(result.status===5?"PYTHON_IMPORT_PARSE_FAILED":result.status===6?"PYTHON_IMPORT_SOURCE_ENCODING_OR_LIMIT":"PYTHON_IMPORT_PARSER_UNAVAILABLE");
+  let parsed;try{parsed=JSON.parse(result.stdout);}catch{throw Error("PYTHON_IMPORT_PARSER_OUTPUT_INVALID");}
+  if(!Number.isSafeInteger(parsed.count)||parsed.count<0||!Array.isArray(parsed.rows)||parsed.rows.length!==Math.min(parsed.count,128))throw Error("PYTHON_IMPORT_PARSER_OUTPUT_INVALID");
+  let remainingProbes=128,candidate_limit_reached=false;
+  const imports=parsed.rows.map(row=>{
+    const offset_chars=pythonImportOffset(source.content,row.line,row.col),end_offset_chars=pythonImportOffset(source.content,row.endline,row.endcol);
+    if(end_offset_chars<=offset_chars||end_offset_chars>source.content.length)throw Error("PYTHON_IMPORT_POSITION_INVALID");
+    const record={kind:row.kind,module:row.module,level:row.level,names:row.names.slice(0,128),names_truncated:row.names.length>128,offset_chars,end_offset_chars,candidates:[],status:"ABSOLUTE_IMPORT_UNRESOLVED"};
+    const absolute=row.level===0;
+    if(absolute&&sourceRoot===null||!absolute&&row.kind!=="ImportFrom")return record;
+    let base=absolute?sourceRoot:path.posix.dirname(rel);
+    if(!absolute)for(let i=1;i<row.level;i++){if(base==="."){record.status="BLOCKED_OUTSIDE_REPO";return record;}base=path.posix.dirname(base);}
+    // Only literal module locations are proposed. Absolute imports require
+    // an explicit repo directory; never apply sys.path or import a module.
+    // Names in from-import may be attributes, and remain unverified.
+    const modules=absolute?(row.kind==="Import"?row.names:row.module?[row.module]:[]):(row.module?[row.module]:["",...row.names.filter(n=>n!=="*")]);
+    const candidateOptions=mod=>{const stem=path.posix.join(base,mod.replace(/\./g,"/"));return mod?[stem+".py",stem+"/__init__.py"]:[path.posix.join(stem,"__init__.py")];};
+    let unverified=false,limited=modules.length>128;
+    if(targetPath&&!modules.slice(0,128).some(mod=>candidateOptions(mod).includes(targetPath))){record.status="NOT_TARGET_LITERAL_CANDIDATE";return record;}
+    for(const mod of modules.slice(0,128)){
+      const options=candidateOptions(mod);
+      for(const p of options){
+        if(Date.now()>=deadline||remainingProbes<=0||probeBudget&&probeBudget.remaining<=0){limited=true;break;}remainingProbes--;if(probeBudget)probeBudget.remaining--;
+        if(blockedReadPath(p)||p.split("/").some(x=>SKIP_DIRS.has(x))||dependencyPathHasSymlink(repo,p)){unverified=true;continue;}
+        try{const target=readText(repo,p,{maxChars:1});record.candidates.push({path:target.path,sha256:target.sha256});}catch(e){if(!String(e.message).startsWith("READ_FILE_NOT_FOUND:"))unverified=true;}
+      }
+    }
+    if(limited){candidate_limit_reached=true;record.candidate_limit_reached=true;}
+    // Do not publish candidates from a partially blocked resolution.
+    if(unverified){record.candidates=[];record.status="BLOCKED_OR_UNVERIFIED";}
+    else record.status=limited?"CANDIDATE_PROBE_LIMIT_REACHED":record.candidates.length?(absolute?"BOUNDED_EXPLICIT_ROOT_ABSOLUTE_MODULE_CANDIDATES":"BOUNDED_RELATIVE_MODULE_CANDIDATES"):"UNRESOLVED_WITHIN_BOUNDED_SCOPE";
+    return record;
   });
+  if(dependencyPathHasSymlink(repo,rel)||readText(repo,rel,{maxChars:1}).sha256!==source.sha256)throw Error("PYTHON_IMPORT_SOURCE_CHANGED");
+  return {schema:"debugai.python-import-locator/v1",path:source.path,sha256:source.sha256,parser:"CPython-3.11-ast.parse",imports,coverage:{state:"INCOMPLETE",scope:"EXACT_SOURCE_STATIC_IMPORT_STATEMENTS",...(sourceRoot===null?{}:{absolute_candidate_source_root:sourceRoot}),source_import_statements:parsed.count,returned_import_statements:imports.length,statement_limit_reached:parsed.count>imports.length,max_source_bytes:100000,max_statements:128,max_candidate_probes:128,candidate_probes:128-remainingProbes,candidate_limit_reached,runtime_import_verified:false,source_semantics_verified:false,repository_absence_proven:false,note:"AST statements and literal candidate files only; package roots, attributes, dynamic imports, transitive relations and execution remain unverified."}};
+}
+// Incoming Python lookup uses the same CP311 AST and candidate resolver,
+ // but only probes actual literal relative or explicitly rooted absolute statements that might name this target.
+function incomingPythonImportMap(repo,args){
+  assertPythonImportPath(repo,args.path);
+  const sourceRoot=pythonAbsoluteSourceRoot(repo,args.source_root);
+  if(!/^[a-f0-9]{64}$/.test(args.expected_sha256||""))throw Error("PYTHON_IMPORT_SOURCE_HASH_REQUIRED");
+  if(typeof args.path_prefix!=="string"||!args.path_prefix)throw Error("PYTHON_INCOMING_SCOPE_REQUIRED");
+  if(args.max_files!==undefined&&(!Number.isSafeInteger(args.max_files)||args.max_files<1||args.max_files>20)||args.limit!==undefined&&(!Number.isSafeInteger(args.limit)||args.limit<1||args.limit>20))throw Error("PYTHON_INCOMING_BUDGET_INVALID");
+  const target=readText(repo,args.path,{maxChars:1});
+  if(target.sha256!==args.expected_sha256)throw Error("PYTHON_IMPORT_SOURCE_HASH_MISMATCH");
+  const maxFiles=args.max_files??12,limit=args.limit??12,deadline=Date.now()+6000,incoming_candidates=[],probeBudget={remaining:128};
+  const coverage={state:"INCOMPLETE",scope:sourceRoot===null?"BOUNDED_INCOMING_PYTHON_RELATIVE_AST_IMPORT_CANDIDATES":"BOUNDED_INCOMING_PYTHON_AST_IMPORT_CANDIDATES",...(sourceRoot===null?{}:{absolute_candidate_source_root:sourceRoot}),path_prefix:args.path_prefix,max_files:maxFiles,max_directories:128,max_parser_attempts:maxFiles,parser_attempts:0,max_parser_window_ms:6000,max_candidate_probes:128,candidate_limit:limit,candidate_limit_reached:false,directory_errors:0,unverified_source_files:0,source_statement_limit_files:0,source_candidate_limit_files:0,unverified_target_statements:0,parser_window_reached:false,inspected_paths:[],runtime_import_verified:false,source_semantics_verified:false,repository_absence_proven:false,call_edges_verified:false};
+  const files=walkFiles(repo,{maxFiles:maxFiles+1,coverage,pathPrefix:args.path_prefix,pythonOnly:true,maxDirectories:128});
+  // The extra discovery entry records a real cap, not a parser call.
+  coverage.file_limit_reached=files.length>maxFiles;
+  for(const rel of files.slice(0,maxFiles)){
+    if(incoming_candidates.length>=limit){coverage.candidate_limit_reached=true;break;}
+    const remaining=deadline-Date.now();if(remaining<=0){coverage.parser_window_reached=true;break;}
+    if(rel===target.path)continue;
+    let source,mapped;
+    try{
+      assertPythonImportPath(repo,rel);
+      source=readText(repo,rel,{maxChars:1});
+      coverage.parser_attempts++;
+      mapped=pythonImportMap(repo,{path:rel,expected_sha256:source.sha256,...(sourceRoot===null?{}:{source_root:sourceRoot})},{targetPath:target.path,timeoutMs:Math.min(3000,remaining),probeBudget,deadline});
+    }catch(error){
+      if(error?.message==="PYTHON_IMPORT_PARSER_UNAVAILABLE"&&Date.now()<deadline)throw error;
+      coverage.unverified_source_files++;continue;
+    }
+    coverage.inspected_paths.push({path:rel,sha256:source.sha256});
+    if(mapped.coverage.statement_limit_reached)coverage.source_statement_limit_files++;
+    if(mapped.coverage.candidate_limit_reached)coverage.source_candidate_limit_files++;
+    for(const row of mapped.imports){
+      if(incoming_candidates.length>=limit){coverage.candidate_limit_reached=true;break;}
+      if(row.status==="BLOCKED_OR_UNVERIFIED"||row.status==="CANDIDATE_PROBE_LIMIT_REACHED"){coverage.unverified_target_statements++;continue;}
+      const hit=row.candidates.find(item=>item.path===target.path);if(!hit)continue;
+      if(hit.sha256!==target.sha256)throw Error("PYTHON_IMPORT_TARGET_CHANGED");
+      incoming_candidates.push({source_path:rel,source_sha256:source.sha256,target_path:target.path,target_sha256:target.sha256,module:row.module,level:row.level,names:row.names,names_truncated:row.names_truncated,offset_chars:row.offset_chars,end_offset_chars:row.end_offset_chars,resolution_candidates:row.candidates,authority:row.level===0?"STATIC_AST_ABSOLUTE_MODULE_CANDIDATE_NOT_RUNTIME_IMPORT":"STATIC_AST_RELATIVE_MODULE_CANDIDATE_NOT_RUNTIME_IMPORT"});
+    }
+  }
+  if(Date.now()>=deadline)coverage.parser_window_reached=true;
+  if(dependencyPathHasSymlink(repo,target.path)||readText(repo,target.path,{maxChars:1}).sha256!==target.sha256)throw Error("PYTHON_IMPORT_TARGET_CHANGED");
+  coverage.candidate_probes=128-probeBudget.remaining;coverage.candidate_probe_budget_exhausted=probeBudget.remaining===0;coverage.discovered_files=files.length;coverage.inspected_files=coverage.inspected_paths.length;coverage.candidates=incoming_candidates.length;
+  return {schema:"debugai.python-incoming-import-locator/v1",path:target.path,sha256:target.sha256,direction:"incoming",parser:"CPython-3.11-ast.parse",incoming_candidates,coverage};
+}
+function localDependencyMap(repo,sourcePath){
+  const source=readText(repo,sourcePath,{maxChars:100000});
+  const specifiers=extractSpecifiers(source.content).slice(0,128);
+  const local_candidates=specifiers.map(specifier=>resolveLocalDependencyCandidate(repo,source.path,specifier));
   return{
     path:source.path,sha256:source.sha256,specifiers,local_candidates,
     coverage:{
@@ -204,6 +362,41 @@ function localDependencyMap(repo,sourcePath){
       note:"Regex specifiers and bounded extension checks yield file candidates only, not confirmed imports, transitive closure or call paths."
     }
   };
+}
+// Reverse navigation reuses the existing exact literal candidate resolver.
+// Even a single candidate is NOT proof of a resolved compiler/runtime edge.
+function incomingDependencyMap(repo,targetPath,{maxFiles=500,limit=12,pathPrefix=undefined}={}){
+  if(typeof targetPath!=="string"||!targetPath||/[\x00-\x1f\x7f:\\]/.test(targetPath)||targetPath.split("/").some(p=>!p||p==="."||p===".."))throw Error("DEPENDENCY_MAP_TARGET_INVALID");
+  const normalized=normalizeRel(targetPath);
+  if(blockedReadPath(normalized)||normalized.split("/").some(p=>SKIP_DIRS.has(p))||dependencyPathHasSymlink(repo,normalized))throw Error("DEPENDENCY_MAP_TARGET_NOT_ADMITTED");
+  const target=readText(repo,normalized,{maxChars:100000});
+  const coverage={schema:"debugai.dependency-map-coverage/v1",state:"INCOMPLETE",scope:"INCOMING_LITERAL_RELATIVE_IMPORT_JS_TS_HEURISTIC",...(pathPrefix!==undefined?{path_prefix:pathPrefix}:{}),
+    repository_absence_proven:false,source_semantics_verified:false,call_edges_verified:false,max_files:maxFiles,candidate_limit:limit,max_content_chars:100000,max_specifiers_per_file:128,file_limit_reached:false,candidate_limit_reached:false,directory_errors:0,read_errors:0,truncated_files:0,observed_unique_specifier_ceiling_files:0,extractor_coverage:"BOUNDED_DEDUPLICATED_LITERAL_SPECIFIERS_NOT_COMPLETENESS",unverified_target_specifiers:0,inspected_paths:[],
+    note:"Bounded direct lexical import or re-export candidates only; inspect actual importer source and use existing LSP for semantic relationships. Comments, compiler aliases, dynamic imports, unsearched files, ambiguity and execution remain unknown."};
+  const files=walkFiles(repo,{maxFiles,coverage,pathPrefix,jsTsOnly:true}),incoming_candidates=[];
+  for(const rel of files){
+    if(incoming_candidates.length>=limit){coverage.candidate_limit_reached=true;break;}
+    if(rel===target.path)continue;
+    let source;try{source=readText(repo,rel,{maxChars:coverage.max_content_chars});}catch{coverage.read_errors++;continue;}
+    coverage.inspected_paths.push(rel);if(source.truncated)coverage.truncated_files++;
+    const specifiers=extractSpecifiers(source.content).slice(0,coverage.max_specifiers_per_file);
+    if(specifiers.length>=coverage.max_specifiers_per_file)coverage.observed_unique_specifier_ceiling_files++;
+    for(const specifier of specifiers){
+      if(incoming_candidates.length>=limit){coverage.candidate_limit_reached=true;break;}
+      if(!specifier.startsWith(".")||!dependencyCandidatePaths(source.path,specifier)?.includes(target.path))continue;
+      const resolved=resolveLocalDependencyCandidate(repo,source.path,specifier);
+      if(resolved.status==="BLOCKED_OR_UNVERIFIED"){coverage.unverified_target_specifiers++;continue;}
+      const candidates=resolved.status==="SINGLE_LOCAL_CANDIDATE"?[{path:resolved.path,sha256:resolved.sha256}]:resolved.status==="AMBIGUOUS_LOCAL_CANDIDATES"?resolved.candidates:[];
+      const match=candidates.find(c=>c.path===target.path);
+      if(!match){coverage.unverified_target_specifiers++;continue;}
+      if(match.sha256!==target.sha256)throw Error("DEPENDENCY_MAP_TARGET_CHANGED");
+      incoming_candidates.push({source_path:source.path,source_sha256:source.sha256,specifier,status:resolved.status,target_path:target.path,target_sha256:target.sha256,...(resolved.status==="AMBIGUOUS_LOCAL_CANDIDATES"?{resolution_candidates:candidates}:{}),authority:"LEXICAL_INCOMING_CANDIDATE_NOT_CALL_EDGE"});
+    }
+  }
+  if(incoming_candidates.length>=limit)coverage.candidate_limit_reached=true;
+  if(dependencyPathHasSymlink(repo,normalized)||readText(repo,normalized,{maxChars:1}).sha256!==target.sha256)throw Error("DEPENDENCY_MAP_TARGET_CHANGED");
+  coverage.discovered_files=files.length;coverage.inspected_files=coverage.inspected_paths.length;coverage.candidates=incoming_candidates.length;
+  return {path:target.path,sha256:target.sha256,direction:"incoming",incoming_candidates,coverage};
 }
 function testInventory(repo){
   const shell=require("../../orchestrator/shell-bats-verification.js").discoverShellBatsChecks(repo);
@@ -268,7 +461,7 @@ function observedStackLocations(repo,checks,{maxFrames=8,jobRoot=process.env.DEB
 }
 function initialInvestigationEvidence(repo,{request="",failure=null,checks=[],preferNamedSource=false,candidatePaths=null}={}){
   const explicit=[...(Array.isArray(failure?.source_paths)?failure.source_paths:[]),...(Array.isArray(failure?.test_paths)?failure.test_paths:[])];
-  const mentioned=String(request||failure?.message||"").match(/[A-Za-z0-9_./-]+\.(?:[cm]?[jt]sx?|py|go|rs|java|rb|php)\b/g)||[];
+  const mentioned=namedSourcePaths(request||failure?.message||"");
   const records=[],unavailable=[];let inventory=null;
   try{inventory=testInventory(repo);records.push({kind:"initial_test_inventory",value:inventory});}
   catch(error){if(!String(error?.message||"").startsWith("READ_FILE_NOT_FOUND:"))throw error;}
@@ -362,14 +555,85 @@ function sanitizeSymbols(items,limit=128){
   };
   visit(items);return out;
 }
+// An LSP range is navigation, not proof of a runtime call. On explicit
+// request, verify the actual target token and exact source hash at that range.
+function bindTargetLocations(root,locations,symbol,cache=new Map()){
+  let matched=0,unverified=0;
+  const rows=locations.map(location=>{
+    const unavailable=reason=>{unverified++;return {...location,target_binding:{status:"UNVERIFIED_TARGET_RANGE",reason}};};
+    if(!TS_JS_EXT.test(location.path))return unavailable("TARGET_LANGUAGE_UNSUPPORTED");
+    if(!cache.has(location.path)){
+      let source=null;
+      try{if(!dependencyPathHasSymlink(root,location.path))source=readText(root,location.path,{maxChars:1024*1024});}catch{}
+      cache.set(location.path,source&&!source.truncated?source:null);
+    }
+    const source=cache.get(location.path);if(!source)return unavailable("TARGET_SOURCE_UNAVAILABLE");
+    const start=utf16PositionOffset(source.content,location.range?.start),end=utf16PositionOffset(source.content,location.range?.end);
+    if(start===null||end===null||end!==start+symbol.length||!exactSymbolAt(source.content,symbol,start))return unavailable("LSP_RANGE_SYMBOL_MISMATCH");
+    matched++;
+    return {...location,target_binding:{status:"EXACT_TARGET_IDENTIFIER_RANGE",sha256:source.sha256,offset_chars:start,end_offset_chars:end,authority:"EXACT_LSP_TARGET_BYTES_NOT_CALL_EDGE"}};
+  });
+  return {rows,matched,unverified};
+}
+// Use the existing TS7 call-hierarchy provider only with its own prepared
+// item. All local names and call-site ranges must bind exact source bytes.
+// This is a compiler-reported static relation, never observed runtime work.
+function bindHierarchyItem(root,item,cache){
+  if(typeof item?.name!=="string"||!item.name||item.name.length>300||typeof item.uri!=="string"||!item.uri.startsWith("file:"))return null;
+  let location;try{location=repoRelativeLocation(root,normalizeLocations({uri:item.uri,range:item.selectionRange})[0]);}catch{return null;}
+  if(!location)return null;
+  const binding=bindTargetLocations(root,[location],item.name,cache).rows[0].target_binding;
+  if(binding.status!=="EXACT_TARGET_IDENTIFIER_RANGE")return null;
+  const source=cache.get(location.path),start=utf16PositionOffset(source.content,item.range?.start),end=utf16PositionOffset(source.content,item.range?.end);
+  if(start===null||end===null||start>binding.offset_chars||end<binding.end_offset_chars)return null;
+  return {path:location.path,name:item.name,sha256:binding.sha256,offset_chars:binding.offset_chars,end_offset_chars:binding.end_offset_chars,body_start_chars:start,body_end_chars:end};
+}
+async function boundCallHierarchy(root,client,file,symbol,sourceBinding,mode){
+  if(client.callHierarchySupported!==true||typeof client.prepareCallHierarchy!=="function"||typeof client[mode==="incoming_calls"?"incomingCalls":"outgoingCalls"]!=="function")throw Error("SYMBOL_CALL_HIERARCHY_UNSUPPORTED");
+  const authority="LSP_STATIC_CALL_HIERARCHY_SOURCE_BOUND_NOT_RUNTIME_CALL",cache=new Map();
+  const coverage={schema:"debugai.lsp-static-call-hierarchy-coverage/v1",repository_absence_proven:false,runtime_call_verified:false,max_edges:128,max_call_sites:128,prepared_items:0,unverified_edges:0,unverified_call_sites:0,edge_limit_reached:false,call_site_limit_reached:false};
+  const result={authority,status:"ROOT_UNVERIFIED",root:null,edges:[],coverage};
+  const prepared=await client.prepareCallHierarchy(file,symbol,sourceBinding.source_offset_chars);
+  if(!Array.isArray(prepared)){return result;}
+  coverage.prepared_items=prepared.length;
+  if(prepared.length!==1){result.status=prepared.length>1?"ROOT_AMBIGUOUS":"ROOT_UNVERIFIED";return result;}
+  const raw=prepared[0],entry=raw?.name===symbol?bindHierarchyItem(root,raw,cache):null;
+  if(!entry)return result;
+  result.root=entry;
+  const incoming=mode==="incoming_calls",calls=await client[incoming?"incomingCalls":"outgoingCalls"](raw);
+  if(!Array.isArray(calls)){result.status="CALL_HIERARCHY_UNVERIFIED";return result;}
+  coverage.returned_edges=calls.length;coverage.edge_limit_reached=calls.length>coverage.max_edges;
+  let attemptedSites=0;
+  for(const call of calls.slice(0,coverage.max_edges)){
+    const other=bindHierarchyItem(root,incoming?call?.from:call?.to,cache);
+    if(!other||!Array.isArray(call?.fromRanges)||!call.fromRanges.length){coverage.unverified_edges++;continue;}
+    const caller=incoming?other:entry,callee=incoming?entry:other,sites=[];
+    for(const range of call.fromRanges){
+      if(attemptedSites>=coverage.max_call_sites){coverage.call_site_limit_reached=true;break;}
+      attemptedSites++;
+      const b=bindTargetLocations(root,[{path:caller.path,range}],callee.name,cache).rows[0].target_binding;
+      if(b.status!=="EXACT_TARGET_IDENTIFIER_RANGE"||b.sha256!==caller.sha256||b.offset_chars<caller.body_start_chars||b.end_offset_chars>caller.body_end_chars){coverage.unverified_call_sites++;continue;}
+      sites.push({path:caller.path,sha256:b.sha256,offset_chars:b.offset_chars,end_offset_chars:b.end_offset_chars,symbol:callee.name,authority:"EXACT_LSP_STATIC_CALL_SITE_BYTES_NOT_RUNTIME_CALL"});
+    }
+    if(!sites.length){coverage.unverified_edges++;continue;}
+    result.edges.push({caller,callee,call_sites:sites,authority});
+  }
+  if(readText(root,entry.path,{maxChars:1}).sha256!==entry.sha256)throw Error("SYMBOL_CALL_HIERARCHY_ROOT_CHANGED");
+  result.status=result.edges.length?"STATIC_CALL_SITES_BOUND":"NO_BOUND_STATIC_CALL_SITES_OBSERVED";
+  return result;
+}
 async function symbolLookup(root,args,{lspFactory=(options)=>new TypeScript7LspClient(options)}={}){
   const mode=String(args?.mode||"definition");
-  if(!["definition","references","document_symbols"].includes(mode))throw new Error(`SYMBOL_MODE_INVALID:${mode}`);
+  if(!["definition","references","document_symbols","incoming_calls","outgoing_calls"].includes(mode))throw new Error(`SYMBOL_MODE_INVALID:${mode}`);
   const item=resolveSafeFile(root,args?.path);
   if(!TS_JS_EXT.test(item.safe))throw new Error(`SYMBOL_LANGUAGE_UNSUPPORTED:${item.safe}`);
   const symbol=String(args?.symbol||"").trim();
   if(mode!=="document_symbols"&&!symbol)throw new Error("SYMBOL_NAME_REQUIRED");
   const hasOffset=Object.hasOwn(args,"offset_chars"),hasHash=Object.hasOwn(args,"expected_sha256");
+  if(args.bind_locations!==undefined&&typeof args.bind_locations!=="boolean")throw Error("SYMBOL_TARGET_BINDING_INVALID");
+  const bindLocations=args.bind_locations===true,callHierarchy=mode==="incoming_calls"||mode==="outgoing_calls";
+  if(callHierarchy&&(!hasOffset||!hasHash))throw Error("SYMBOL_CALL_HIERARCHY_REQUIRES_SOURCE");
+  if(bindLocations&&(mode==="document_symbols"||!hasOffset||!hasHash))throw Error("SYMBOL_TARGET_BINDING_REQUIRES_SOURCE");
   let sourceBinding=null;
   if(hasOffset||hasHash){
     if(mode==="document_symbols"||!hasOffset||!hasHash||!Number.isSafeInteger(args.offset_chars)||args.offset_chars<0||!/^[a-f0-9]{64}$/.test(args.expected_sha256||""))throw new Error("SYMBOL_SOURCE_BINDING_INVALID");
@@ -381,17 +645,28 @@ async function symbolLookup(root,args,{lspFactory=(options)=>new TypeScript7LspC
   if(!client||typeof client.start!=="function"||typeof client.stop!=="function")throw new Error("SYMBOL_LSP_FACTORY_INVALID");
   try{
     await client.start();
+    if((bindLocations||callHierarchy)&&client.positionEncoding!=="utf-16")throw Error("SYMBOL_TARGET_POSITION_ENCODING_UNSUPPORTED");
     if(typeof client.open==="function")client.open(item.full,languageIdFor(item.safe));
     if(mode==="document_symbols"){
       const symbols=await client.documentSymbols(item.full);
       return {path:item.safe,mode,symbols:sanitizeSymbols(symbols)};
+    }
+    if(callHierarchy){
+      const hierarchy=await boundCallHierarchy(root,client,item.full,symbol,sourceBinding,mode);
+      if(readText(root,item.safe,{maxChars:1}).sha256!==sourceBinding.source_sha256)throw Error("SYMBOL_SOURCE_CHANGED_DURING_LOOKUP");
+      return {path:item.safe,mode,symbol:symbol.slice(0,300),...sourceBinding,hierarchy};
     }
     const offset=sourceBinding?.source_offset_chars??null;
     const locations=mode==="definition"?await client.definition(item.full,symbol,offset):await client.references(item.full,symbol,offset);
     if(sourceBinding&&readText(root,item.safe,{maxChars:1024*1024}).sha256!==sourceBinding.source_sha256)throw new Error("SYMBOL_SOURCE_CHANGED_DURING_LOOKUP");
     const normalized=[];let outsideRepoOmitted=0;
     for(const location of Array.isArray(locations)?locations:[]){const safe=repoRelativeLocation(root,location);if(safe)normalized.push(safe);else outsideRepoOmitted++;}
-    return {path:item.safe,mode,symbol:symbol.slice(0,300),locations:normalized.slice(0,128),outside_repo_omitted:outsideRepoOmitted,...(sourceBinding||{})};
+    const bounded=normalized.slice(0,128);
+    if(bindLocations){
+      const binding=bindTargetLocations(root,bounded,symbol);
+      return {path:item.safe,mode,symbol:symbol.slice(0,300),locations:binding.rows,outside_repo_omitted:outsideRepoOmitted,...sourceBinding,target_binding_summary:{schema:"debugai.lsp-target-source-binding/v1",position_encoding:"utf-16",matched:binding.matched,unverified:binding.unverified,locations_truncated:normalized.length>bounded.length,repository_absence_proven:false,call_edges_verified:false}};
+    }
+    return {path:item.safe,mode,symbol:symbol.slice(0,300),locations:bounded,outside_repo_omitted:outsideRepoOmitted,...(sourceBinding||{})};
   }finally{await client.stop();}
 }
 function skillAllowsTool(role,selectedSkillIds,tool){for(const id of selectedSkillIds||[]){const s=getSkill(id);if(require("./tool-risk.js").skillToolAdmitted(getRoleContract(role),s,tool))return s;}return null;}
@@ -448,7 +723,7 @@ function evidenceProjection(record,{maxChars=6000,offsetChars=undefined}={}){
     return makeEvidenceProjection({parentEvidenceId:record.evidence_id,parentDigest:record.integrity.content_sha256,evidenceKind:`EVIDENCE_RECORD:${record.source_type}`,source:record.source_ref||record.source_type,content,maxExcerptChars:bounded,...options,provenanceStatus:"VERIFIED",applicabilityStatus:"UNKNOWN",executionStatus:"NOT_APPLICABLE",observedOutcome:"UNKNOWN",claimSupportStatus:"UNKNOWN",projectionCompleteness:truncated?"PARTIAL":"COMPLETE",omittedCount:truncated?1:0,omissionReason:truncated?"BOUNDED_EVIDENCE_READ":null});
   }
   const coverage=record.integrity?.search_coverage||null;
-  const coverageHeader=coverage?JSON.stringify({search_coverage:{state:coverage.state,scope:coverage.scope,repository_absence_proven:false,inspected_files:coverage.inspected_files,discovered_files:coverage.discovered_files,max_files:coverage.max_files,match_limit:coverage.match_limit,max_content_chars:coverage.max_content_chars,file_limit_reached:coverage.file_limit_reached,match_limit_reached:coverage.match_limit_reached,read_errors:coverage.read_errors,directory_errors:coverage.directory_errors,truncated_files:coverage.truncated_files}})+"\n":"";
+  const coverageHeader=coverage?JSON.stringify({search_coverage:{state:coverage.state,scope:coverage.scope,...(Object.hasOwn(coverage,"path_prefix")?{path_prefix:coverage.path_prefix}:{}),repository_absence_proven:false,inspected_files:coverage.inspected_files,discovered_files:coverage.discovered_files,max_files:coverage.max_files,match_limit:coverage.match_limit,max_content_chars:coverage.max_content_chars,file_limit_reached:coverage.file_limit_reached,match_limit_reached:coverage.match_limit_reached,read_errors:coverage.read_errors,directory_errors:coverage.directory_errors,truncated_files:coverage.truncated_files}})+"\n":"";
   const content=coverageHeader+stableStringify({tool:record.tool,data:record.data,...(coverage?{search_coverage:coverage}:{})}),{truncated,options}=page(content);
   return makeEvidenceProjection({parentEvidenceId:record.evidence_id,parentDigest:record.integrity.result_sha256,evidenceKind:`TOOL_RESULT:${record.tool}`,source:record.tool,content,maxExcerptChars:bounded,...options,provenanceStatus:"VERIFIED",applicabilityStatus:"UNKNOWN",executionStatus:"EXECUTED",observedOutcome:"UNKNOWN",claimSupportStatus:"UNKNOWN",projectionCompleteness:truncated?"PARTIAL":"COMPLETE",omittedCount:truncated?1:0,omissionReason:truncated?"BOUNDED_EVIDENCE_READ":null});
 }
@@ -521,10 +796,30 @@ function createReadOnlyToolRuntime({repo,repoPolicy=new RepoPolicy(),tgserver=nu
   async function execute({role,selectedSkillIds,tool,arguments:args={},evidenceContext=null}={}){
     if(!AVAILABLE_TOOLS.includes(tool))throw new Error(`TOOL_IMPLEMENTATION_UNAVAILABLE:${tool}`);admit({role,selectedSkillIds,tool});
     let data,searchCoverage=null;
-    if(tool==="source.read")data=readText(root,args.path,{maxChars:Math.max(500,Math.min(20000,Number(args.max_chars)||12000)),offsetChars:args.offset_chars??0});
-    else if(tool==="source.search"){if(args.all_matches!==undefined&&typeof args.all_matches!=="boolean")throw Error("SOURCE_SEARCH_MODE_INVALID");searchCoverage={};data=searchSource(root,args.query,{limit:Math.max(1,Math.min(20,Number(args.limit)||12)),maxFiles:Math.max(50,Math.min(1000,Number(args.max_files)||500)),coverage:searchCoverage,allMatches:args.all_matches===true});}
+    if(tool==="source.read"){
+      if(args.expected_sha256!==undefined&&(typeof args.expected_sha256!=="string"||!/^[a-f0-9]{64}$/.test(args.expected_sha256)))throw Error("READ_SOURCE_HASH_INVALID");
+      data=readText(root,args.path,{maxChars:Math.max(500,Math.min(20000,Number(args.max_chars)||12000)),offsetChars:args.offset_chars??0});
+      if(args.expected_sha256!==undefined&&data.sha256!==args.expected_sha256)throw Error("READ_SOURCE_HASH_MISMATCH");
+    }
+    else if(tool==="source.search"){if(args.all_matches!==undefined&&typeof args.all_matches!=="boolean")throw Error("SOURCE_SEARCH_MODE_INVALID");searchCoverage={};data=searchSource(root,args.query,{limit:Math.max(1,Math.min(20,Number(args.limit)||12)),maxFiles:Math.max(50,Math.min(1000,Number(args.max_files)||500)),coverage:searchCoverage,allMatches:args.all_matches===true,pathPrefix:args.path_prefix});}
     else if(tool==="symbol.lookup")data=await symbolLookup(root,args,{lspFactory:lspFactory||((options)=>new TypeScript7LspClient(options))});
-    else if(tool==="dependency.map")data=localDependencyMap(root,args.path);
+    else if(tool==="dependency.map"){
+      if(args.language==="python"){
+        if(args.direction==="incoming"){
+          if(Object.keys(args).some(k=>!["language","path","expected_sha256","direction","path_prefix","max_files","limit","source_root"].includes(k)))throw Error("PYTHON_IMPORT_ARGUMENTS_INVALID");
+          data=incomingPythonImportMap(root,args);
+        }else{
+          if(Object.keys(args).some(k=>!["language","path","expected_sha256","direction","source_root"].includes(k))||args.direction!==undefined&&args.direction!=="outgoing")throw Error("PYTHON_IMPORT_ARGUMENTS_INVALID");
+          data=pythonImportMap(root,args);
+        }
+      }
+      else if(args.language!==undefined||args.expected_sha256!==undefined||args.source_root!==undefined)throw Error("DEPENDENCY_MAP_LANGUAGE_INVALID");
+      else if(args.direction==="incoming"){
+        if(args.max_files!==undefined&&(!Number.isSafeInteger(args.max_files)||args.max_files<1)||args.limit!==undefined&&(!Number.isSafeInteger(args.limit)||args.limit<1))throw Error("DEPENDENCY_MAP_BUDGET_INVALID");
+        data=incomingDependencyMap(root,args.path,{maxFiles:Math.max(50,Math.min(1000,args.max_files??500)),limit:Math.max(1,Math.min(20,args.limit??12)),pathPrefix:args.path_prefix});
+      }
+      else{if(args.direction!==undefined&&args.direction!=="outgoing"||args.path_prefix!==undefined||args.max_files!==undefined||args.limit!==undefined)throw Error("DEPENDENCY_MAP_DIRECTION_INVALID");data=localDependencyMap(root,args.path);}
+    }
     else if(tool==="source.structure")data=require("./project-structure-equipment.js").projectStructure(root,args,resolveSafeFile);
     else if(tool==="test.inventory")data=testInventory(root);
     else if(tool==="evidence.read"){
@@ -562,4 +857,4 @@ function createReadOnlyToolRuntime({repo,repoPolicy=new RepoPolicy(),tgserver=nu
   const availableTools=AVAILABLE_TOOLS.filter(tool=>tool==="source.structure"?(require("./project-structure-equipment.js").available()||require("./project-structure-equipment.js").docsAvailable()):tool==="knowledge.search"?typeof tgserver?.search==="function":tool==="authority.search"?typeof evidenceSearch?.[searchMethod]==="function":tool==="authority.github.read"?typeof publicGitHubFetch==="function":true);
   return {repo:root,availableTools,createEvidenceContext,addEvidenceToContext,execute};
 }
-module.exports={AVAILABLE_TOOLS,stableStringify,normalizeRel,blockedReadPath,resolveSafeFile,readText,walkFiles,planningSourceLocators,searchSource,localDependencyMap,testInventory,observedStackLocations,initialInvestigationEvidence,languageIdFor,repoRelativeLocation,sanitizeSymbols,symbolLookup,toolResultHash,makeToolResult,assertToolResultIntegrity,collectionEvidenceRecords,collectionEvidenceIds,normalizeRegisteredEvidence,evidenceProjection,evidenceViewCandidates,addEvidenceToContext,createEvidenceContext,createReadOnlyToolRuntime};
+module.exports={AVAILABLE_TOOLS,stableStringify,normalizeRel,blockedReadPath,resolveSafeFile,readText,walkFiles,planningSourceLocators,namedSourcePaths,searchSource,localDependencyMap,testInventory,observedStackLocations,initialInvestigationEvidence,languageIdFor,repoRelativeLocation,sanitizeSymbols,symbolLookup,toolResultHash,makeToolResult,assertToolResultIntegrity,collectionEvidenceRecords,collectionEvidenceIds,normalizeRegisteredEvidence,evidenceProjection,evidenceViewCandidates,addEvidenceToContext,createEvidenceContext,createReadOnlyToolRuntime};

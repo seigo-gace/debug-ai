@@ -234,4 +234,94 @@ function verifiedPublicResearchBoundary(research,records){
   if(!sources.length)return false;
   return sources.every(r=>strictVersionStatus(r.data,research.bound_version)===STATUS.VERIFIED&&records.some(v=>verifiedPublicSourceReceipt(r,v)));
 }
-module.exports={verifiedPublicSourceReceipt,verifiedPublicResearchBoundary,STATUS,DECISION,MAX_TEXT,MAX_VALUES,normalize,directTextCandidates,authoritativeClaimCandidates,contradictionCandidates,versionCandidates,sourceIdentityStatus,versionStatus,quoteStatus,claimSupportStatus,verificationDecision,verifySourceBoundary};
+// A single exact edition checked by the researcher cannot be renamed (or
+// dropped) in its own SUPPORTED output. This is a negative consistency guard,
+// not a semantic source qualification or a requirement to use a particular Tool.
+function researchCollectionEditionMismatch(research,records,toolResults){
+  if(research?.research_status!=="SUPPORTED"||!Array.isArray(research.evidence_refs))return false;
+  const {assertEvidenceRecord}=require("./evidence-registry.js");
+  const {assertToolResultIntegrity}=require("./read-only-tool-runtime.js");
+  const ids=new Set(research.evidence_refs);
+  const sources=records.filter(r=>ids.has(r?.evidence_id)&&collectionSource(r.payload,r.source_type));
+  if(!sources.length)return false;
+  for(const r of sources)assertEvidenceRecord(r);
+  const versions=new Set(sources.map(r=>r.payload.version));
+  // A multi-edition comparison has its own semantic contract. Do not infer
+  // a single target version for it from the first observed source.
+  if(versions.size!==1||typeof [...versions][0]!=="string"||![...versions][0])return false;
+  const version=[...versions][0];
+  const explicit=sources.some(r=>r.payload.source_assessment.local_required_edition===version);
+  const checked=sources.some(r=>toolResults.some(v=>{
+    const d=v?.data,b=d?.request_binding;
+    if(v?.status!=="OK"||v.tool!=="source.verify"||d?.evidence_id!==r.evidence_id||
+       d.integrity_digest!==r.integrity.content_sha256||d.source_type!=="OFFICIAL_EXTERNAL"||
+       d.source_ref!==r.source_ref||d.version_applicability_status!==STATUS.VERIFIED||
+       b?.actor_role!=="researcher"||b.expected_version_sha256!==requestFieldDigest("expected_version",version))return false;
+    assertToolResultIntegrity(v);return true;
+  }));
+  return (explicit||checked)&&strictVersionStatus({version},research.bound_version)!==STATUS.VERIFIED;
+}
+// A wholly cited one-edition direct Git source scope can establish this
+// exact negative consistency check. Mixed/unverified evidence and actual
+// multi-edition comparisons remain outside the guard.
+function researchPublicEditionMismatch(research,toolResults){
+  if(research?.research_status!=="SUPPORTED"||!Array.isArray(research.evidence_refs)||!Array.isArray(toolResults))return false;
+  const ids=new Set(research.evidence_refs);
+  const sources=toolResults.filter(r=>r?.tool==="authority.github.read"&&ids.has(r.evidence_id));
+  if(!sources.length)return false;
+  const verified=(source,receipt)=>receipt?.data?.request_binding?.actor_role==="researcher"&&verifiedPublicSourceReceipt(source,receipt);
+  if(sources.some(source=>!toolResults.some(receipt=>verified(source,receipt))))return false;
+  if([...ids].some(id=>!sources.some(source=>source.evidence_id===id)&&!toolResults.some(receipt=>receipt.evidence_id===id&&sources.some(source=>verified(source,receipt)))))return false;
+  const versions=new Set(sources.map(source=>source.data.version));
+  if(versions.size!==1)return false;
+  const version=[...versions][0];
+  return typeof version==="string"&&version.length>0&&strictVersionStatus({version},research.bound_version)!==STATUS.VERIFIED;
+}
+// An exact literal cannot be claimed as the answer when every cited,
+// admitted collection original was checked for that same literal and none
+// of the observed excerpts verifies it. This is not document-wide absence
+// or a semantic judgment; unchecked or independently supporting evidence
+// must not be rejected by this negative consistency guard.
+function researchCollectionQuoteUnverified(research,records,toolResults){
+  if(research?.research_status!=="SUPPORTED"||typeof research.answer!=="string"||
+     !research.answer.trim()||research.answer.length>MAX_TEXT||!Array.isArray(research.evidence_refs))return false;
+  const ids=new Set(research.evidence_refs);
+  const sources=new Map(records.filter(r=>ids.has(r?.evidence_id)&&collectionSource(r.payload,r.source_type)).map(r=>[r.evidence_id,r]));
+  if(!sources.size)return false;
+  const multi=sources.size>1;
+  // Extend only exact registered primary originals; legacy sole-original
+  // handling remains unchanged. General agreement is not primary authority.
+  if(multi&&[...sources.values()].some(r=>r.payload.authority!=="REGISTERED_PUBLIC_KB"))return false;
+  const {assertEvidenceRecord}=require("./evidence-registry.js");
+  const {assertToolResultIntegrity}=require("./read-only-tool-runtime.js");
+  for(const source of sources.values())assertEvidenceRecord(source);
+  const digest=requestFieldDigest("required_quote",research.answer);
+  const sameSourceCheck=(v,source)=>v?.status==="OK"&&v.tool==="source.verify"&&
+    v.data?.evidence_id===source.evidence_id&&v.data.integrity_digest===source.integrity.content_sha256&&
+    v.data.source_type==="OFFICIAL_EXTERNAL"&&v.data.source_ref===source.source_ref&&
+    v.data.request_binding?.actor_role==="researcher";
+  // Other cited material may support a semantic explanation; do not infer
+  // that this collection exhausts the researcher's evidence.
+  if([...ids].some(id=>!sources.has(id)&&!toolResults.some(v=>v.evidence_id===id&&
+    (!multi||v.data?.request_binding?.required_quote_sha256===digest)&&
+    [...sources.values()].some(source=>sameSourceCheck(v,source)))))return false;
+  let contexts=null;
+  for(const source of sources.values()){
+    if(quoteStatus(source.payload,research.answer,source.source_type)===STATUS.VERIFIED)return false;
+    const exactChecks=toolResults.filter(v=>sameSourceCheck(v,source)&&v.data.request_binding.required_quote_sha256===digest);
+    for(const v of exactChecks)assertToolResultIntegrity(v);
+    if(exactChecks.some(v=>v.data.required_quote_status===STATUS.VERIFIED))return false;
+    const negatives=exactChecks.filter(v=>[STATUS.UNKNOWN,STATUS.FAIL].includes(v.data.required_quote_status));
+    if(!negatives.length)return false;
+    if(multi){
+      // Same real role-input context, not separately executed past research
+      // or the independent reviewer's observations.
+      const bound=new Set(negatives.map(v=>v.data.request_binding.task_context_sha256).filter(x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x)));
+      contexts=contexts===null?bound:new Set([...contexts].filter(x=>bound.has(x)));
+      if(!contexts.size)return false;
+    }
+  }
+  return true;
+}
+
+module.exports={researchCollectionQuoteUnverified,researchCollectionEditionMismatch,researchPublicEditionMismatch,verifiedPublicSourceReceipt,verifiedPublicResearchBoundary,STATUS,DECISION,MAX_TEXT,MAX_VALUES,normalize,directTextCandidates,authoritativeClaimCandidates,contradictionCandidates,versionCandidates,sourceIdentityStatus,versionStatus,quoteStatus,claimSupportStatus,verificationDecision,verifySourceBoundary};

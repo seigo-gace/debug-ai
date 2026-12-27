@@ -138,14 +138,54 @@ function graphReviewClaimRecoveryPin(authority,runId,manifest,pin,failure){
 function loadEffectiveGraphRevision({authority,runId,inputRecord,manifest}){
   const ref=manifest.workflow_input_refs?.graph_plan_revision;
   if(!ref)return null;
-  const stage=loadDurableWorkflowStage({authority,recordPath:ref,expectedKey:"graph_plan_revision"});
-  const p=stage.payload,original=inputRecord.payload.command_plan;
-  if(stage.record.run_id!==runId||ref!==workflowStagePath(runId,stage.record.workflow_data_id)||
-     !["DEVELOPMENT_V1","READ_ONLY_V1"].includes(original?.graph_execution)||p.input_digest!==inputRecord.payload_digest||
-     p.repository_revision!==manifest.snapshot_refs?.repository_snapshot_id||
-     !Number.isSafeInteger(p.ordinal)||p.ordinal<1||!Array.isArray(p.retired)||!p.context_refs||!Array.isArray(p.candidate?.model_selection?.work_graph))
-    throw Error("GRAPH_PLAN_REVISION_BINDING_MISMATCH");
-  return {...stage,path:ref};
+  const original=inputRecord.payload.command_plan;
+  const fail=()=>{throw Error("GRAPH_PLAN_REVISION_BINDING_MISMATCH");};
+  const same=(a,b)=>contentHash(a)===contentHash(b);
+  const read=(path)=>{
+    const stage=loadDurableWorkflowStage({authority,recordPath:path,expectedKey:"graph_plan_revision"}),p=stage.payload;
+    if(stage.record.run_id!==runId||path!==workflowStagePath(runId,stage.record.workflow_data_id)||
+       !["DEVELOPMENT_V1","READ_ONLY_V1"].includes(original?.graph_execution)||p.input_digest!==inputRecord.payload_digest||
+       p.repository_revision!==manifest.snapshot_refs?.repository_snapshot_id||
+       !Number.isSafeInteger(p.ordinal)||p.ordinal<1||!Array.isArray(p.retired)||!p.context_refs||typeof p.context_refs!=="object"||Array.isArray(p.context_refs)||!Array.isArray(p.candidate?.model_selection?.work_graph))fail();
+    return {...stage,path};
+  };
+  // Reuse the actual admission predicate on each saved revision. A valid
+  // digest alone cannot qualify an older, weaker graph. Never re-run a
+  // planner or rewrite old records. Historical dispatch-at-admission facts
+  // not carried by this receipt remain checked by the existing effect owner.
+  const latest=read(ref),chain=[latest],seen=new Set([ref]);
+  let cursor=latest;
+  while(cursor.payload.ordinal>1){
+    const priorRef=cursor.payload.prior_plan_ref;
+    if(typeof priorRef!=="string"||seen.has(priorRef))fail();
+    const prior=read(priorRef);
+    if(prior.payload.ordinal!==cursor.payload.ordinal-1)fail();
+    seen.add(priorRef);chain.push(prior);cursor=prior;
+  }
+  if(cursor.payload.prior_plan_ref!==null)fail();
+  const {validateDevelopmentGraphRevision}=require("../command-module/work-graph.js");
+  const {graphDispatchPolicy}=require("./work-graph-execution.js");
+  const retiredPreviously=[];let previous=original.candidate;
+  for(const node of chain.reverse()){
+    const p=node.payload,old=previous?.model_selection?.work_graph;
+    if(!Array.isArray(old)||p.retired.length<=retiredPreviously.length||!same(p.retired.slice(0,retiredPreviously.length),retiredPreviously))fail();
+    const added=p.retired.slice(retiredPreviously.length),ids=added.map(x=>x?.task?.task_id);
+    const reserved=retiredPreviously.map(x=>x.task.task_id);
+    if(new Set([...reserved,...ids]).size!==reserved.length+ids.length||
+       !validateDevelopmentGraphRevision({previous,next:p.candidate,request:inputRecord.payload.raw_request,retirableIds:ids,reservedIds:reserved}))fail();
+    const {researchQualified}=graphDispatchPolicy({...original,candidate:previous},inputRecord.payload.raw_request);
+    for(const item of added){
+      const task=old.find(t=>t.task_id===item?.task?.task_id);
+      if(!task||!["code_scout","researcher"].includes(task.role)||!same(task,item.task)||typeof item.ref!=="string"||p.retired.filter(x=>x.ref===item.ref).length!==1)fail();
+      const stage=loadDurableWorkflowStage({authority,recordPath:item.ref,expectedKey:"graph_task_"+contentHash(task.task_id).slice(0,32)});
+      if(stage.record.run_id!==runId||item.ref!==workflowStagePath(runId,stage.record.workflow_data_id)||
+         !(stage.payload.status==="RESULT"&&stage.payload.observation&&!researchQualified(task,stage.payload.observation)||stage.payload.status==="FAILED"&&typeof stage.payload.code==="string"))fail();
+    }
+    const taskIds=new Set(p.candidate.model_selection.work_graph.map(t=>t.task_id)),refs=new Set(p.retired.map(x=>x.ref));
+    if(Object.entries(p.context_refs).some(([id,list])=>!taskIds.has(id)||!Array.isArray(list)||!list.length||new Set(list).size!==list.length||list.some(x=>!refs.has(x))))fail();
+    retiredPreviously.push(...added);previous=p.candidate;
+  }
+  return latest;
 }
 // A single admitted view, projected from the existing immutable input and revision.
 function effectiveGraphView({authority,runId,inputRecord,manifest}){

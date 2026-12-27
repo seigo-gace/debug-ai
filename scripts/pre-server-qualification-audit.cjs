@@ -25,7 +25,9 @@ function auditPreServerQualification({root=path.resolve(__dirname,".."),packageJ
   const scripts=Object.fromEntries(REQUIRED_SCRIPTS.map(name=>[name,typeof pkg?.scripts?.[name]==="string"&&pkg.scripts[name].trim().length>0]));
   const docs=Object.fromEntries(REQUIRED_DOCS.map(rel=>[rel,Boolean(fileExists(path.join(root,rel)))]));
   let exposedTools=[];try{exposedTools=extractMcpTools(readFile(path.join(root,"mcp/server.mjs"),"utf8"));}catch{}
+  let fixedProjectStructureSource=false;try{fixedProjectStructureSource=require("../server/control/project-structure-equipment.js").verifyProjectStructureSource(root).status==="SOURCE_CLOSURE_VERIFIED";}catch{}
   const checks=Object.freeze({
+    fixed_project_structure_source:fixedProjectStructureSource,
     local_reviewer_runner:typeof runLocalReviewerBenchmark==="function",
     six_role_skill_suite:typeof runSkillEffectSuite==="function"&&sameArray(SKILL_ROLES,EXPECTED_ROLES),
     model_ab_runner:typeof runModelAbBenchmark==="function"&&sameArray(MODEL_ROLES,EXPECTED_ROLES)&&sameArray(AXES,EXPECTED_AXES),

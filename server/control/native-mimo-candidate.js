@@ -35,7 +35,7 @@ function safePath(rel){
   if(typeof rel!=="string"||!rel||rel.includes("\\")||/[\x00-\x1f\x7f]/.test(rel)||path.posix.isAbsolute(rel)||rel.includes(":")||rel.split("/").some(x=>!x||x==="."||x==="..")||blockedReadPath(rel))fail("NATIVE_MIMO_PATH_NOT_ADMITTED");
   return rel;
 }
-function makeNativeMiMoCandidateBinding({runId,workId,attempt=1,graphBinding,packet,repo,nativeTask,ownerRouteBinding,publicAsset=null}){
+function makeNativeMiMoCandidateBinding({runId,workId,attempt=1,graphBinding,packet,repo,nativeTask,ownerRouteBinding,publicAsset=null,repairBase=null}){
   assertPatchPacket(packet);
   if(publicAsset!==null&&contentHash(publicAsset)!==contentHash(PYDANTIC_ASSET))fail("NATIVE_HARNESS_ASSET_NOT_ADMITTED");
   if(packet.schema!=="debugai.patch-packet/v2"||packet.payload.run_id!==runId||typeof workId!=="string"||!workId.trim()||!Number.isSafeInteger(attempt)||attempt<1||
@@ -43,13 +43,14 @@ function makeNativeMiMoCandidateBinding({runId,workId,attempt=1,graphBinding,pac
   assertPatchRequirements(packet,{repositoryRevision:repositorySnapshotId(repo)});
   const selected=packet.payload.paths.map(safePath);
   if(new Set(selected).size!==selected.length)fail("NATIVE_MIMO_PATH_NOT_ADMITTED");
+  if(repairBase!==null&&(!publicAsset||attempt<2||typeof repairBase!=="object"||Array.isArray(repairBase)||Object.keys(repairBase).sort().join(",")!=="candidate_hash,candidate_id"||!isHash(repairBase.candidate_hash)||repairBase.candidate_id!=="patch_"+repairBase.candidate_hash.slice(0,24)||workId!=="repair:"+repairBase.candidate_id))fail("NATIVE_MIMO_REPAIR_BASE_MISMATCH");
   const body={schema:SCHEMA,run_id:runId,work_id:workId,attempt,graph_binding:graphBinding,packet_digest:packet.packet_digest,owner_route_binding:ownerRouteBinding,
-    repository_revision:packet.payload.repository_revision,source_revision:cleanGitRevision(repo),model:PERSONAL_MODEL_IDS.mimo9b,native_task_sha256:digest(nativeTask),selected_paths:selected,...(publicAsset?{public_asset:PYDANTIC_ASSET}:{})};
+    repository_revision:packet.payload.repository_revision,source_revision:cleanGitRevision(repo),model:PERSONAL_MODEL_IDS.mimo9b,native_task_sha256:digest(nativeTask),selected_paths:selected,...(publicAsset?{public_asset:PYDANTIC_ASSET}:{}),...(repairBase?{repair_base:{candidate_id:repairBase.candidate_id,candidate_hash:repairBase.candidate_hash}}:{})};
   return Object.freeze({...body,binding_digest:contentHash(body)});
 }
 function checkBinding({binding,packet,repo,nativeTask}){
   if(!binding||typeof binding!=="object")fail("NATIVE_MIMO_BINDING_INVALID");
-  const expected=makeNativeMiMoCandidateBinding({runId:binding.run_id,workId:binding.work_id,attempt:binding.attempt,graphBinding:binding.graph_binding,packet,repo,nativeTask,ownerRouteBinding:binding.owner_route_binding,publicAsset:binding.public_asset??null});
+  const expected=makeNativeMiMoCandidateBinding({runId:binding.run_id,workId:binding.work_id,attempt:binding.attempt,graphBinding:binding.graph_binding,packet,repo,nativeTask,ownerRouteBinding:binding.owner_route_binding,publicAsset:binding.public_asset??null,repairBase:binding.repair_base??null});
   if(contentHash(expected)!==contentHash(binding))fail("NATIVE_MIMO_BINDING_MISMATCH");
 }
 function decodeUtf8(bytes,limit,code){
@@ -67,6 +68,10 @@ function verifiedNativeReceipt(envelope,binding,nativeTask){
     receipt.task!==nativeTask||receipt.model!==binding.model||receipt.source_revision!==binding.source_revision||
     receipt.execution_identity?.model!==binding.model||receipt.execution_identity?.source_revision!==binding.source_revision||
     receipt.candidate?.revision!==binding.source_revision||receipt.candidate.patch_sha256!==envelope.patch_sha256||receipt.candidate.bytes!==envelope.patch_bytes.length)fail("NATIVE_MIMO_RECEIPT_BINDING_MISMATCH");
+  // A restored prior candidate is an isolated workspace observation only.
+  // Its identity must be present in the exact owner binding and receipt.
+  const repairBase=binding.repair_base?{...binding.repair_base,authority:"PREVIOUS_CANDIDATE_LOCAL_OVERLAY"}:null;
+  if(repairBase?contentHash(receipt.repair_base??null)!==contentHash(repairBase):receipt.repair_base!==undefined)fail("NATIVE_MIMO_REPAIR_BASE_MISMATCH");
   // An Idle native loop means a candidate may exist; never model or test acceptance.
   if(receipt.status!=="Idle"||receipt.failure!=null)fail("NATIVE_MIMO_CANDIDATE_NOT_COMPLETE");
   decodeUtf8(envelope.patch_bytes,MAX_PATCH,"NATIVE_MIMO_PATCH_NOT_TEXT");
@@ -77,9 +82,13 @@ function verifiedNativeReceipt(envelope,binding,nativeTask){
   if(binding.public_asset&&receipt.support_receipts!==undefined){
     const rows=receipt.support_receipts,contract=require("../adapters/core-inference-support.js");
     if(!Array.isArray(rows)||rows.length!==receipt.model_calls||!rows.length||rows.length>128)fail("NATIVE_HARNESS_SUPPORT_RECEIPT_INVALID");
-    const validated=rows.map(row=>({support:contract.validateSupportReceipt(row?.support),audit:contract.validateAuditReceipt(row?.audit)}));
-    if(validated.some(r=>!r.support||!r.audit||r.support.model!==binding.model||r.support.gate_model!=="mimo9b"))fail("NATIVE_HARNESS_SUPPORT_RECEIPT_INVALID");
-    supportSummary={requests:validated.length,auto_requests:validated.filter(r=>r.support.budget_mode==="auto").length,audit_statuses:validated.map(r=>r.audit.audit_status),settings_application_status:"UNCONFIRMED",semantic_verified:false,receipts_sha256:contentHash(validated)};
+    const hasProvider=rows.some(row=>Object.hasOwn(row??{},"provider_observation"));
+    const validated=rows.map(row=>{
+      const support=contract.validateSupportReceipt(row?.support),audit=contract.validateAuditReceipt(row?.audit);
+      return {support,audit,...(hasProvider?{provider_observation:support&&require("../adapters/provider-telemetry.js").validateNativeCoderObservation(row?.provider_observation,support)}:{})};
+    });
+    if(validated.some(r=>!r.support||!r.audit||r.support.model!==binding.model||r.support.gate_model!=="mimo9b"||hasProvider&&!r.provider_observation))fail("NATIVE_HARNESS_SUPPORT_RECEIPT_INVALID");
+    supportSummary={requests:validated.length,auto_requests:validated.filter(r=>r.support.budget_mode==="auto").length,audit_statuses:validated.map(r=>r.audit.audit_status),settings_application_status:"UNCONFIRMED",semantic_verified:false,receipts_sha256:contentHash(validated),...(hasProvider?{provider_observations:validated.map(r=>r.provider_observation)}:{})};
   }
   let skillObservation=null;
   if(binding.public_asset&&receipt.skill_observation!==undefined){
@@ -99,10 +108,15 @@ function verifiedNativeReceipt(envelope,binding,nativeTask){
     }))fail("NATIVE_HARNESS_TOOL_RECEIPT_INVALID");
     toolObservation={schema:o.schema,authority:o.authority,rows:o.rows,semantic_verified:false};
   }
+  let repairAssessment=null;
+  if(binding.public_asset&&receipt.repair_assessment!==undefined){
+    repairAssessment=require("./native-repair-assessment.js").validateAssessment(binding,nativeTask,receipt.repair_assessment);
+    if(!repairAssessment)fail("NATIVE_MIMO_REPAIR_ASSESSMENT_INVALID");
+  }
   const reportedWeight=receipt.execution_identity.model_weight_digest;
   return Object.freeze({schema:"debugai.native-mimo-candidate-observation/v1",authority:"CANDIDATE_ONLY_NOT_ACCEPTANCE",binding_digest:binding.binding_digest,
     receipt_sha256:envelope.receipt_sha256,patch_sha256:envelope.patch_sha256,source_revision:binding.source_revision,repository_revision:binding.repository_revision,model:binding.model,public_asset_revision:binding.public_asset?.revision??MIMO_REVISION,...(binding.public_asset?{public_asset:binding.public_asset}:{}),
-    ...(supportSummary?{inference_support_observations:supportSummary}:{}),...(skillObservation?{skill_observation:skillObservation}:{}),...(toolObservation?{tool_observation:toolObservation}:{}),reported_model_weight_digest:isHash(reportedWeight)?reportedWeight:null,weight_identity_verified:false,steps:Number.isSafeInteger(receipt.steps)&&receipt.steps>=0?receipt.steps:null,model_calls:Number.isSafeInteger(receipt.model_calls)&&receipt.model_calls>=0?receipt.model_calls:null});
+    ...(repairBase?{repair_base:repairBase}:{}),...(repairAssessment?{repair_assessment:repairAssessment}:{}),...(supportSummary?{inference_support_observations:supportSummary}:{}),...(skillObservation?{skill_observation:skillObservation}:{}),...(toolObservation?{tool_observation:toolObservation}:{}),reported_model_weight_digest:isHash(reportedWeight)?reportedWeight:null,weight_identity_verified:false,steps:Number.isSafeInteger(receipt.steps)&&receipt.steps>=0?receipt.steps:null,model_calls:Number.isSafeInteger(receipt.model_calls)&&receipt.model_calls>=0?receipt.model_calls:null});
 }
 function safeFile(repo,rel){
   let current=repo;

@@ -89,3 +89,29 @@ test("capacity retry never replays unclassified, invalid, unchanged or repeated 
     assert.equal(calls,expected);
   }
 });
+
+test("exact positive partial Core refusal enters existing one-shot smaller evidence window; never replays tools",async()=>{
+  const {history,continuationState}=capacityFixture(), calls=[];
+  const budget={context_tokens:8192,input_tokens:3000,requested_max_tokens:7000,effective_max_tokens:5160};
+  const error=capacityError({upstream_token_budget:budget});
+  const {validateReportedTokenBudget}=require("../adapters/chat-model-gate.js");
+  assert.deepEqual(validateReportedTokenBudget(budget,"LOCAL_CHAT_CONTEXT_INSUFFICIENT"),budget);
+  const aiCore={call:async(role,opts)=>{
+    calls.push(opts);
+    if(calls.length===1)throw error;
+    assert.ok(Buffer.byteLength(opts.user)<Buffer.byteLength(calls[0].user));
+    assert.equal(opts.deadlineAt,calls[0].deadlineAt);
+    assert.equal(opts.system,calls[0].system);
+    return {content:JSON.stringify({claims:[{type:"FACT",text:"fixture inspected",evidence_refs:[history.at(-1).evidence_id]}],decision:"HANDOFF"})};
+  }};
+  const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",system:"Code Scout JSON only",user:'{"failure":"alpha"}',toolRuntime:{availableTools:["source.read"],execute:async()=>assert.fail("no tool replay")},continuationState});
+  assert.equal(calls.length,2);assert.equal(out.tool_loop.observations.length,8);
+  for(const bad of [{...budget,effective_max_tokens:0},{...budget,effective_max_tokens:5159},{...budget,effective_max_tokens:5161},{...budget,requested_max_tokens:512,effective_max_tokens:512},{...budget,input_tokens:100}])
+    assert.equal(validateReportedTokenBudget(bad,"LOCAL_CHAT_CONTEXT_INSUFFICIENT"),null);
+  for(const overrides of [{outcome_unknown:true},{status:400}]){
+    const uncertain=capacityError({upstream_token_budget:budget,...overrides});
+    const {continuationState:state}=capacityFixture();let attempted=0;
+    await assert.rejects(()=>runRoleWithReadOnlyTools({aiCore:{call:async()=>{attempted++;throw uncertain;}},role:"code_scout",system:"Code Scout JSON only",user:'{"failure":"alpha"}',toolRuntime:{availableTools:["source.read"],execute:async()=>assert.fail("no tool replay")},continuationState:state}),e=>e===uncertain);
+    assert.equal(attempted,1);
+  }
+});

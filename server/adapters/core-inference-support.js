@@ -92,6 +92,39 @@ function readSupportReceipt(response,model,body,localBudget){
     receipt.cache_prompt_requested!==(body.cache_prompt??(req.budget_mode==="auto"?true:null))||!settingsBind(receipt,body,req)||!localBudget||localBudget.context_tokens!==receipt.context_tokens||localBudget.effective_max_tokens!==receipt.effective_max_tokens)fail("AI_CORE_INFERENCE_SUPPORT_RECEIPT_INVALID");
   return receipt;
 }
+// Optional typed evidence for a known full-reserve refusal. The original
+// numeric error body remains the compatibility contract. The hash is Gate
+// reported for the prepared provider request, not a local reconstruction,
+// and is never a dispatch/retry permit.
+const CONTEXT_REFUSAL_SCHEMA="gace.ai-core.context-refusal/v1",CONTEXT_REFUSAL_HEADER="X-AI-Core-Context-Refusal";
+const CONTEXT_REFUSAL_KEYS=["schema","gate_model","model","purpose","budget_mode","prepared_request_sha256","input_count_method","requested_max_tokens","effective_max_tokens","requested_answer_reserve_tokens","answer_reserve_tokens","reasoning_budget_tokens","reasoning_budget_status","generation_dispatch_status","generation_authorized","semantic_verified"];
+function validateContextRefusal(v,budget,code,status){
+  if(status!==422||code!=="LOCAL_CHAT_CONTEXT_INSUFFICIENT"||!object(v)||Object.keys(v).sort().join(",")!==[...CONTEXT_REFUSAL_KEYS].sort().join(",")||
+    v.schema!==CONTEXT_REFUSAL_SCHEMA||!isPersonalModel(v.gate_model)||v.model!==PERSONAL_MODEL_IDS[v.gate_model]||!purpose(v.purpose)||
+    !["auto","explicit","native_ceiling"].includes(v.budget_mode)||(v.budget_mode==="auto"&&v.gate_model!=="mimo9b")||
+    !["NATIVE_CHAT_INPUT_TOKENS","APPLY_TEMPLATE_TOKENIZE"].includes(v.input_count_method)||typeof v.prepared_request_sha256!=="string"||!/^[a-f0-9]{64}$/.test(v.prepared_request_sha256)||
+    !positive(v.requested_max_tokens)||!nonnegative(v.effective_max_tokens)||v.effective_max_tokens>=v.requested_max_tokens||
+    !positive(v.requested_answer_reserve_tokens)||!positive(v.answer_reserve_tokens)||v.answer_reserve_tokens<v.requested_answer_reserve_tokens||v.answer_reserve_tokens>v.requested_max_tokens||
+    !(v.reasoning_budget_tokens===null||nonnegative(v.reasoning_budget_tokens))||
+    (v.reasoning_budget_tokens!==null&&v.reasoning_budget_tokens>v.requested_max_tokens-v.answer_reserve_tokens)||
+    v.reasoning_budget_status!==(v.reasoning_budget_tokens===null?"NOT_REQUESTED":"UNCONFIRMED")||
+    (v.budget_mode==="explicit"&&v.answer_reserve_tokens!==v.requested_answer_reserve_tokens)||
+    (v.budget_mode==="auto"&&!positive(v.reasoning_budget_tokens))||
+    (v.budget_mode==="native_ceiling"&&(v.gate_model!=="dasd4b"||v.purpose!=="advisory"||v.requested_answer_reserve_tokens!==768||v.answer_reserve_tokens!==768||v.reasoning_budget_tokens!==v.requested_max_tokens-768||!positive(v.reasoning_budget_tokens)))||
+    v.generation_dispatch_status!=="NOT_EXECUTED"||v.generation_authorized!==false||v.semantic_verified!==false)return null;
+  const measured=require("./chat-model-gate.js").validateReportedTokenBudget(budget,code);
+  if(!measured||v.requested_max_tokens!==measured.requested_max_tokens||v.effective_max_tokens!==measured.effective_max_tokens)return null;
+  return Object.freeze(Object.fromEntries(CONTEXT_REFUSAL_KEYS.map(k=>[k,v[k]])));
+}
+function readContextRefusal(response,model,body,budget,code){
+  const req=body?.ai_core_inference,raw=response?.headers?.get?.(CONTEXT_REFUSAL_HEADER);
+  if(!req||typeof raw!=="string"||Buffer.byteLength(raw,"utf8")>1024||raw.includes("\\")||(raw.match(/"[^"]+"\s*:/g)||[]).length!==CONTEXT_REFUSAL_KEYS.length)return null;
+  let receipt;try{receipt=validateContextRefusal(JSON.parse(raw),budget,code,response.status);}catch{return null;}
+  if(!receipt||receipt.gate_model!==model||receipt.model!==body.model||receipt.purpose!==req.purpose||receipt.budget_mode!==req.budget_mode||
+     receipt.requested_max_tokens!==body.max_tokens||receipt.requested_answer_reserve_tokens!==req.answer_reserve_tokens||
+     (req.budget_mode==="explicit"&&receipt.reasoning_budget_tokens!==(body.reasoning_budget_tokens??body.thinking_budget_tokens??null)))return null;
+  return receipt;
+}
 function validateAuditReceipt(v){
   const statuses=["NOT_EVALUATED","NOT_EVALUATED_STREAM","NOT_EVALUATED_HELPER_ERROR","NOT_EVALUATED_OUTPUT_INCOMPLETE","CANDIDATE_ISSUES","NO_CANDIDATE_ISSUES_NOT_VERIFIED"];
   if(!object(v)||v.schema!==AUDIT_SCHEMA||!statuses.includes(v.audit_status)||v.semantic_verified!==false||v.independent_review_performed!==false||v.model_self_correction_verified!==false||v.formal_acceptance_claimed!==false||v.cove_dispatch_status!=="NOT_EXECUTED")return null;
@@ -167,4 +200,4 @@ function validateUsageAlignment(v){
     v.status!==(v.provider_prompt_tokens===null?"UNKNOWN":v.provider_prompt_tokens===v.preflight_input_tokens?"MATCH":"MISMATCH"))return null;
   return Object.freeze({schema:v.schema,preflight_input_tokens:v.preflight_input_tokens,provider_prompt_tokens:v.provider_prompt_tokens,status:v.status,physical_application_verified:false});
 }
-module.exports={SCHEMA,HEADER,normalizeSupportConfig,supportFor,validateSupportRequest,validateSupportReceipt,readSupportReceipt,validateAuditReceipt,readAuditReceipt,coveEnvelope,validateCoveReceipt,readCoveReceipt,reflectionEnvelope,validateReflectionReceipt,readReflectionReceipt,usageAlignment,validateUsageAlignment};
+module.exports={SCHEMA,HEADER,normalizeSupportConfig,supportFor,validateSupportRequest,validateSupportReceipt,readSupportReceipt,validateContextRefusal,readContextRefusal,validateAuditReceipt,readAuditReceipt,coveEnvelope,validateCoveReceipt,readCoveReceipt,reflectionEnvelope,validateReflectionReceipt,readReflectionReceipt,usageAlignment,validateUsageAlignment};

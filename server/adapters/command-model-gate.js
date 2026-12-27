@@ -458,7 +458,11 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
   // local authority and advisory constraints in the same system message.
   const wireSystem=nativeDasd&&options.aiCoreInference===undefined?"You are a helpful assistant.\n"+system:system;
   let dispatchMaxTokens=maxTokens;
-  if(options.outputEnvelope===WORK_ITEM_ENVELOPE&&maxTokens===spec.max_output_tokens){
+  // The admitted Core owns native request context/Thinking capacity. Its
+  // exact requested ceiling must survive the wire; the old static step
+  // clamp is only a legacy compatibility policy. Structural work-item
+  // output bounds, explicit lower ceilings, wall and admission remain.
+  if(options.aiCoreInference===undefined&&options.outputEnvelope===WORK_ITEM_ENVELOPE&&maxTokens===spec.max_output_tokens){
     const stepRole=resolveWorkItemStepRole(options);
     const stepKind=resolveWorkItemStepKind(options);
     try{dispatchMaxTokens=Math.min(maxTokens,workItemStepMaxTokens(stepRole,stepKind));}
@@ -574,9 +578,10 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
         if(response?.ok&&response.status===200){deadlineAt=attemptDeadline;break;}
         if(model==="deepseek"){await response?.body?.cancel?.();reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null});}
         const diagnostic=await readGateErrorDiagnostics(response),code=diagnostic.code;
-        const measured=localModel(model)&&response?.status===422&&diagnostic.token_budget?.requested_max_tokens===maxTokens?diagnostic.token_budget:null;
+        const measured=localModel(model)&&response?.status===422&&diagnostic.token_budget?.requested_max_tokens===dispatchMaxTokens?diagnostic.token_budget:null;
+        const contextRefusal=localModel(model)&&measured?require("./core-inference-support.js").readContextRefusal(response,model,body,measured,code):null;
         const eligible=localModel(model)&&response?.status===429&&diagnostic.confirmed_admission===true&&waitMs>0&&!abort.aborted&&admissionDeadline()-Date.now()>1000;
-        if(!eligible){const ambiguousCompletion=!body.stream&&isPersonalModel(model)&&response?.status===502&&code==="UPSTREAM_COMPLETION_CONTRACT_INVALID";reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null,upstream_reported_code:code,...(localModel(model)?{dispatch_mode:"model_gates",upstream_token_budget:measured,...(diagnostic.recovery?{upstream_generation_recovery:diagnostic.recovery,dispatch_started:true,retryable:false}:ambiguousCompletion?{dispatch_started:true,retryable:false,outcome_unknown:true}:{})}:{})});}
+        if(!eligible){const ambiguousCompletion=isPersonalModel(model)&&response?.status===502&&(!body.stream&&code==="UPSTREAM_COMPLETION_CONTRACT_INVALID"||body.stream&&code==="UPSTREAM_STREAM_CONTRACT_INVALID");reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null,upstream_reported_code:code,...(localModel(model)?{dispatch_mode:"model_gates",upstream_token_budget:measured,...(contextRefusal?{upstream_context_refusal:contextRefusal}:{}),...(diagnostic.recovery?{upstream_generation_recovery:diagnostic.recovery,dispatch_started:true,retryable:false}:ambiguousCompletion?{dispatch_started:true,retryable:false,outcome_unknown:true}:{})}:{})});}
         // Only an exact pre-dispatch refusal may debit the existing queue
         // allowance. A successful, cancelled or ambiguous POST is never replayed.
         // The original aggregate wall boundary remains fixed.

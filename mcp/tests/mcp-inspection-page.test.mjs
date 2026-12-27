@@ -116,12 +116,18 @@ test('actual stdio compact polling preserves original input, status and terminal
     const n=requests.length,wait=compactResult(await call('debugai_wait',{run_id,compact:true,interval_ms:10,timeout_ms:1000}));
     assert.equal(wait.durable.job_status,'DONE');assert.equal(wait.state,'CONTEXT_READY');assert.equal(requests.length,n+1);
     assert.deepEqual(requests.at(-1),{method:'GET',url:'/v1/status/'+run_id,body:null});
+    status={...current("QUEUED"),durable:{...current("QUEUED").durable,active_in_process:false}};
+    const queued=compactResult(await call("debugai_status",{run_id,compact:true}));
+    assert.equal(queued.durable.job_status,"QUEUED");assert.equal(queued.durable.active_in_process,false);
     // Exact raw fallback for error/unknown, blocked, explicit follow-up and plan-only.
     for(const variant of [
       {...current(),state:'FUTURE_UNKNOWN_STATE'},
       {...current(),durable:{...current().durable,last_execution_error:'ORIGINAL_FAILURE'}},
+      {...current(),durable:{...current().durable,active_in_process:false}}, // actual persisted RUNNING after native-owner crash
       {...current('DONE'),development_graph:{...graph,graph_results:[{status:'RESULT',result:{verdict:'FAIL'}}]}},
       {...current('DONE'),development_graph:{...graph,evidence_gap:true}},
+      {...current('DONE'),development_graph:{...graph,evidence_gap:false,graph_reasoning_followup_required:[{task_id:'candidate',acceptance_id:'A1',phase:'revision',reason:'AUXILIARY_REVISION_UNASSESSED'}]}},
+      {...current('DONE'),development_graph:{...graph,evidence_gap:false,graph_reasoning_followup_required:null}},
       {...current('DONE'),development_graph:{...graph,graph_results:[{task_id:'candidate',status:'FUTURE_NEW_STATE'}]}},
       {...current('DONE'),durable:{...current('DONE').durable,job_status:'BLOCKED'}},
     ]){

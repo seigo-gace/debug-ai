@@ -104,19 +104,47 @@ function fixedGenericNodeScope(check,source,staged){
   if(original_test_files.some(x=>!x)||staged_test_files.some(x=>!x)||!original_package_file||!staged_package_file||!/^[a-f0-9]{64}$/.test(source.digest||"")||!/^[a-f0-9]{64}$/.test(staged.digest||""))return null;
   return {execution_identity:"NODE24_DIRECT_DECLARED_ARGV",npm_lifecycle_environment:"NOT_REPRODUCED",command:check.command,source_manifest_digest:source.digest,staged_manifest_digest:staged.digest,original_package_file,staged_package_file,original_test_files,staged_test_files};
 }
+// Existing process-only fallback may run an exact plain Node test declaration
+// through npm. Keep that execution and its lifecycle semantics; only observe
+// a recognizable native TAP zero/all-skip report as negative-only evidence.
+function discoverLegacyNodeTapCheck(repo,pkg){
+ const scripts=pkg?.scripts,declared=scripts?.test;
+ if(process.version!==NATIVE_TS_VERSION||typeof declared!=="string"||declared.length>2048||Object.hasOwn(scripts,"pretest")||Object.hasOwn(scripts,"posttest"))return null;
+ const match=/^node --test(?: --test-reporter=tap)?(?: (.+))?$/.exec(declared);if(!match)return null;
+ const files=match[1]?match[1].split(" "):[],root=fs.realpathSync(repo);
+ if(files.length>MAX_FILES||new Set(files).size!==files.length||files.some(p=>!/^tests?\/(?:[A-Za-z0-9_][A-Za-z0-9_-]*\/)?[A-Za-z0-9_][A-Za-z0-9_.-]*\.test\.[cm]?js$/.test(p)||!regularUnlinked(root,p))||!regularUnlinked(root,"package.json"))return null;
+ // No implicit project runner flags or npm shell/loader configuration.
+ for(const rel of [".npmrc",".yarnrc",".pnpmfile.cjs",".pnp.cjs"])if(fs.existsSync(path.join(root,rel)))return null;
+ return {declared_command:declared};
+}
+function nodeTapCounts(lines){
+ if(lines[0]!=="TAP version 13")return null;
+ const counts={};
+ for(const field of ["tests","pass","fail","cancelled","skipped","todo"]){
+   const rows=lines.filter(line=>line.startsWith(`# ${field} `));
+   if(rows.length!==1||!new RegExp(`^# ${field} [0-9]+$`).test(rows[0]))return null;
+   const n=Number(rows[0].slice(field.length+3));if(!Number.isSafeInteger(n))return null;counts[field]=n;
+ }
+ return counts.tests===counts.pass+counts.fail+counts.cancelled+counts.skipped+counts.todo?counts:null;
+}
+function legacyNodeTapNegative(result,scope){
+ if(!scope||result?.command!=="npm run test"||result.pass!==true||result.code!==0||result.timed_out!==false||typeof result.stdout!=="string")return null;
+ const lines=result.stdout.split(/\r?\n/),starts=lines.flatMap((line,i)=>line==="TAP version 13"?[i]:[]);
+ if(starts.length!==1)return null;
+ const prefix=lines.slice(0,starts[0]).filter(x=>x.trim());
+ if(prefix.length!==2||!/^> (?:[^\r\n]+ )?test$/.test(prefix[0])||prefix[1]!=="> "+scope.declared_command)return null;
+ const tap=lines.slice(starts[0]),counts=nodeTapCounts(tap);if(!counts)return null;
+ const zero=counts.tests===0&&tap.includes("1..0"),allSkipped=counts.tests>0&&counts.skipped===counts.tests&&counts.pass===0&&counts.fail===0&&counts.cancelled===0&&counts.todo===0;
+ if(!zero&&!allSkipped)return null;
+ return {status:"NOT_VERIFIED",reason:zero?"LEGACY_NODE_TAP_ZERO_TESTS":"LEGACY_NODE_TAP_ALL_SKIPPED",authority:"NEGATIVE_ONLY_NOT_TYPED_ORACLE",declared_command:scope.declared_command,...counts};
+}
 // Parse the Node built-in TAP report only (no npm/shell lifecycle). Truncated,
 // duplicate, empty, all-skip, todo and file-only process exits are not proof.
 function domainTestReceipt(stdout,files){
   const fail=reason=>({status:"NOT_VERIFIED",reason});
   const raw=String(stdout??""),lines=raw.split(/\r?\n/);
   if(lines[0]!=="TAP version 13"||!Array.isArray(files)||!files.length)return fail("DOMAIN_TEST_REPORT_MISSING_OR_TRUNCATED");
-  const counts={};
-  for(const field of ["tests","pass","fail","cancelled","skipped","todo"]){
-    const rows=lines.filter(line=>line.startsWith(`# ${field} `));
-    if(rows.length!==1||!new RegExp(`^# ${field} [0-9]+$`).test(rows[0]))return fail("DOMAIN_TEST_REPORT_COUNTS_INVALID");
-    const n=Number(rows[0].slice(field.length+3));if(!Number.isSafeInteger(n))return fail("DOMAIN_TEST_REPORT_COUNTS_INVALID");counts[field]=n;
-  }
-  if(counts.tests!==counts.pass+counts.fail+counts.cancelled+counts.skipped+counts.todo)return fail("DOMAIN_TEST_REPORT_COUNTS_INVALID");
+  const counts=nodeTapCounts(lines);if(!counts)return fail("DOMAIN_TEST_REPORT_COUNTS_INVALID");
   const fileOnly=lines.flatMap(line=>{
     const match=/^\s*# Subtest: (.+)$/.exec(line);if(!match)return [];
     const name=match[1].replace(/\\/g,"/");return files.filter(file=>name===file||name.endsWith(`/${file}`));
@@ -127,4 +155,4 @@ function domainTestReceipt(stdout,files){
   const completed=counts.tests>=files.length&&counts.pass===counts.tests&&counts.tests>0&&!fileOnly.length;
   return {status:completed?"COMPLETED":"FAIL",...counts,reason:completed?null:fileOnly.length?"DOMAIN_TEST_FILE_ONLY_EXIT":"DOMAIN_TEST_NOT_FULLY_EXECUTED"};
 }
-module.exports={discoverFixedGenericNodeTest,fixedGenericNodeScope,GENERATED_NODE_TEST_ACTION,generatedNodeTestCheck,resolveGeneratedNodeTest,DOMAIN_SPECS,specFor,domainTestPath,isNativeTypeScript,discoverNodeDomainChecks,resolveDomainAction,domainTestReceipt};
+module.exports={discoverLegacyNodeTapCheck,legacyNodeTapNegative,discoverFixedGenericNodeTest,fixedGenericNodeScope,GENERATED_NODE_TEST_ACTION,generatedNodeTestCheck,resolveGeneratedNodeTest,DOMAIN_SPECS,specFor,domainTestPath,isNativeTypeScript,discoverNodeDomainChecks,resolveDomainAction,domainTestReceipt};

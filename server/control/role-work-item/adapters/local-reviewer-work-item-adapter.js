@@ -1,7 +1,7 @@
 "use strict";
 const {continueRoleWorkItem}=require("../adapter.js");
 const {ContinuationError}=require("../continuation.js");
-const {isOutputLimit,isReviewContextLimit,reviewerCorrectionData}=require("../../tool-loop.js");
+const {isOutputLimit,isReviewContextLimit,reviewerCorrectionData,citedSourceComplete}=require("../../tool-loop.js");
 const {assertToolResultIntegrity,normalizeRegisteredEvidence}=require("../../read-only-tool-runtime.js");
 const isReviewLimit=error=>isOutputLimit(error)||isReviewContextLimit(error);
 const {parseAndValidateRoleOutput,validateEvidenceBindings,validateRequiredRoleShape,assessReviewerEvidenceCoverage,REVIEW_NEGATIVE_COMPARISON_POLICY}=require("../../role-output-validator.js");
@@ -146,6 +146,11 @@ function scopedCheckObservation(record){
 const SOURCE_SCOPE_POLICY="SOURCE_SCOPE_OBSERVATION_BOUNDARY: The supplied source text is observed, but its predicted behavior is not an executed test. Every behavior claim is INFERENCE, not FACT. Trace each requested input separately: begin at entry, account for each actual invocation, and stop immediately at the first return or terminal throw. For success, report the actual return value and number of reached calls; for failure, identify the exact last error and reached calls. Do not equate a maximum bound to a reached count. Do not claim a test ran. The runtime retains the exact source; use the existing INFERENCE claim with an exact source quote to support each behavioral deduction. For each INFERENCE, include the existing comparison object with condition, expected, observed, requirement_quote, source_quote and source_ref. Quote the exact raw_request and visible source; cite source_ref in evidence_refs. Equal expected and observed are valid positive comparisons. If the original requirement or source is not available, use UNKNOWN instead. The model does not author runtime FACT in this source-only scope. If no reliable conclusion is possible, state UNKNOWN.";
 const SOURCE_SCOPE_MARKERS="For a one-record source scope, you may set comparison.source_ref to SOURCE_EVIDENCE and comparison.requirement_quote to ASSIGNED_REQUIREMENT. The runtime binds those structural markers to the exact admitted source record and raw requirement. You still must provide condition, expected, observed, an exact visible source_quote, an INFERENCE statement, and the source evidence ID in evidence_refs. These markers do not add semantic evidence or authorize a PASS.";
 function sourceScopeTexts(record){
+  // Source acquired via the admitted read-only Tool is the same actual
+  // material as an initial_source record, not merely its locator.
+  if(record?.schema==="debugai.tool-result/v1"&&record.status==="OK"&&record.tool==="source.read"&&typeof record.data?.content==="string"){
+    assertToolResultIntegrity(record);return [record.data.content];
+  }
   const p=record?.payload;
   if(!p)return null;
   if(p.kind==="observed_candidate_source"&&Array.isArray(p.value?.files))return p.value.files.map(f=>f.source).filter(t=>typeof t==="string");
@@ -577,6 +582,56 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[],{su
       const initialCoverage=assess(output.result);
       if(initialCoverage.negative_basis_required){
         const rejected={...output.result,claims:uniqueClaims([...prior,...validatedClaims(output.result.claims,ids)])};
+        // A fully reviewed SOURCE_ONLY scope already lost aggregate capacity.
+        // Recheck one exact source-grounded negative comparison with its
+        // original requirement anchor, not the entire rejected input again.
+        // This is still the existing independent reviewer, no new tools/Run.
+        const anchor=verificationRecords.find(r=>r.payload?.kind==="file_change_scope");
+        const inventory=verificationRecords.find(r=>r.payload?.kind==="test_inventory");
+        const completed=scopeState?.completed??[];
+        const negativeScopes=completed.filter(r=>["FAIL","REJECTED","BLOCKED"].includes(r.verdict));
+        const candidates=rejected.claims.filter(c=>{
+          const b=c?.comparison,raw=anchor?.payload?.value?.task;
+          return c?.type==="INFERENCE"&&b&&[b.condition,b.expected,b.observed,b.requirement_quote,b.source_quote,b.source_ref].every(x=>typeof x==="string"&&x.trim())&&
+            b.expected.trim().replace(/\s+/g," ")!==b.observed.trim().replace(/\s+/g," ")&&typeof raw==="string"&&raw.includes(b.requirement_quote)&&c.evidence_refs?.includes(b.source_ref);
+        });
+        const selected=candidates.length===1?candidates[0]:null;
+        const negativeSource=selected&&scope?.records.find(r=>r.evidence_id===selected.comparison.source_ref);
+        const sourceTexts=negativeSource&&sourceScopeTexts(negativeSource);
+        const selectedPaths=anchor?.payload?.value?.selected_paths;
+        const cited=refsForClaims(rejected.claims.filter(c=>["FACT","INFERENCE","REJECTED"].includes(c.type)));
+        // Do not extend a negative scope on a source sample or mixed version:
+        // use exactly the whole-file citation coverage already required by
+        // the final verifier, including all observed later pages.
+        const exactSourceCoverage=Array.isArray(selectedPaths)&&selectedPaths.length>0&&selectedPaths.every(path=>{
+          const sources=[...(scope?.records??[]).filter(r=>r.tool==="source.read").map(r=>r.data),
+            ...verificationRecords.filter(r=>r.payload?.kind==="initial_source").map(r=>r.payload.value)].filter(v=>v?.path===path);
+          const first=sources[0];
+          return first&&/^[a-f0-9]{64}$/.test(first.sha256??"")&&Number.isSafeInteger(first.size)&&first.size>=0&&
+            sources.every(v=>v.sha256===first.sha256&&v.size===first.size)&&citedSourceComplete({path,sha256:first.sha256,size:first.size},toolResults,cited,verificationRecords);
+        });
+        const scopedNegative=exactSourceCoverage&&anchor?.payload?.value?.review_mode==="SOURCE_ONLY"&&inventory?.payload?.value?.review_mode==="SOURCE_ONLY"&&
+          inventory.payload.value.verification_status==="NOT_REQUESTED"&&inventory.payload.value.executed_check_count===0&&
+          scope?.target?.kind==="BASELINE_SOURCE"&&completed.length===scope.records.length&&negativeScopes.length===1&&
+          negativeSource?.schema==="debugai.tool-result/v1"&&negativeSource.tool==="source.read"&&negativeScopes[0].evidence_id===negativeSource.evidence_id&&
+          sourceTexts?.some(text=>text.includes(selected.comparison.source_quote));
+        if(scopedNegative){
+          const allowed=[anchor.evidence_id,negativeSource.evidence_id];
+          const packet={...original,system:original.system+"\nREVIEW_NEGATIVE_RECHECK: Recompute this exact proposed negative outcome independently using the original requirement and the single observed source page. Cite BOTH the requirement anchor and the actual source ID in the comparison claim. Use the actual quoted source and expected/observed outcome for the same condition. Return COMPLETE with a supported FAIL, or honest insufficiency; never assert runtime execution or approval. No new tools.",user:JSON.stringify({requirement_input:scope.requirement,review_target:scope.target,verification_evidence:[anchor,negativeSource],registered_evidence_ids:allowed,negative_review_data_only:selected})};
+          const corrected=await invoke(packet,ctx,true,false,{texts:sourceTexts,id:negativeSource.evidence_id,requirement:scope.requirement});
+          if(corrected?.status!=="COMPLETE")throw new ContinuationError("REVIEW_NEGATIVE_RECHECK_INCOMPLETE");
+          const checked=assessReviewerEvidenceCoverage(corrected.result,verificationRecords,toolIds,toolResults);
+          const fresh=corrected.result?.claims;
+          // The second observation must independently confirm the same
+          // allegation, not substitute another defect or silently retract it.
+          const sameComparison=Array.isArray(fresh)&&fresh.length===1&&fresh[0]?.type==="INFERENCE"&&
+            ["condition","expected","observed","requirement_quote","source_quote","source_ref"].every(k=>fresh[0].comparison?.[k]===selected.comparison[k]);
+          if(!sameComparison||checked.verdict!=="FAIL"||!checked.negative_basis_required||!checked.negative_basis_consistency||!checked.deterministic_consistency)throw new ContinuationError("REVIEW_NEGATIVE_BASIS_UNSUPPORTED");
+          // Replace only the independently rechecked allegation; preserve all
+          // other immutable scoped findings and their original cited evidence.
+          prior=uniqueClaims(rejected.claims.filter(c=>stableStringify(c)!==stableStringify(selected)));
+          output=corrected;
+        }else{
         const data=reviewerCorrectionData(rejected,verificationRecords);
         const packet={...original,...(!initialCoverage.negative_basis_consistency?{reviewNegativeAllowed:false}:{}),system:original.system+"\nREVIEW_NEGATIVE_RECHECK: Independently evaluate the alleged defect for the exact condition. "+REVIEW_NEGATIVE_COMPARISON_POLICY+" Return COMPLETE with the corrected verdict and all still-supported material findings. Explicitly retract an unestablished defect. If prior failure lacked a valid comparison, report any newly discovered defect with its comparison in claims even when FAIL is not available. Missing required checks is INSUFFICIENT_EVIDENCE, not uncertainty about whether the checks were executed. No new tools.",user:JSON.stringify({...JSON.parse(original.user),runtime_rejected_review_data_only:data})};
         let corrected=await invoke(packet,ctx);
@@ -588,6 +643,7 @@ function makeReviewerContinuationInvoke(callModel,ids,verificationRecords=[],{su
         const checked=assessReviewerEvidenceCoverage(corrected.result,verificationRecords,toolIds,toolResults);
         if(!checked.negative_basis_consistency||!checked.deterministic_consistency)throw new ContinuationError("REVIEW_NEGATIVE_BASIS_UNSUPPORTED");
         prior=[];output=corrected;
+        }
       }
       const coverage=assess(output.result);
       if(["PASS","FAIL","INSUFFICIENT_EVIDENCE"].includes(coverage.verdict)&&(!coverage.deterministic_consistency||!coverage.negative_basis_consistency||coverage.missing_evidence_ids.length)){

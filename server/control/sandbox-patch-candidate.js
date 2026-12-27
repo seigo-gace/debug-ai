@@ -48,22 +48,99 @@ function sameIsolatedChange(a,b){
 // assertion failure from process/transport/coverage failures. Only a
 // complete positive failure receipt against both unchanged oracles may
 // drive the existing isolated re-fix path.
-function qualifiedDomainFailure(c){
+function qualifiedDomainFailure(candidate,c){
  const spec=require("../../orchestrator/node-domain-verification.js").DOMAIN_SPECS.find(d=>d.domain===c.domain&&d.check_type===c.check_type&&c.name==="sandbox:"+d.script);
  const r=c.node_domain_test_receipt,paths=c.required_paths,domain=require("../../orchestrator/node-domain-verification.js");
- if(!spec||c.configured!==true||(c.sqlite_migration_scope||c.sqlite_migration_receipt)&&(c.sqlite_migration_receipt?.status!=="COMPLETED"||c.sqlite_migration_postflight!=="MATCH"||c.sqlite_migration_receipt.command!==require("../../orchestrator/sqlite-migration-smoke.js").SMOKE_COMMAND||c.sqlite_migration_receipt.script_sha256!==require("../../orchestrator/sqlite-migration-smoke.js").SMOKE_SCRIPT_SHA256)||c.domain_oracle_postflight!=="MATCH"||c.domain_original_oracle_integrity!=="MATCH"||c.process_exit_code!==c.exit_code||c.code!==c.exit_code||
+ if(!spec||c.configured!==true||c.exit_code!==1||(c.sqlite_migration_scope||c.sqlite_migration_receipt)&&(c.sqlite_migration_receipt?.status!=="COMPLETED"||c.sqlite_migration_postflight!=="MATCH"||c.sqlite_migration_receipt.command!==require("../../orchestrator/sqlite-migration-smoke.js").SMOKE_COMMAND||!require("../../orchestrator/sqlite-migration-smoke.js").knownSmokeScript(c.sqlite_migration_receipt.script_sha256)||!require("../../orchestrator/sqlite-migration-smoke.js").validSQLiteSchemaObservation(c.sqlite_migration_receipt))||c.domain_oracle_postflight!=="MATCH"||c.domain_original_oracle_integrity!=="MATCH"||c.process_exit_code!==c.exit_code||c.code!==c.exit_code||
    c.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||!/^[a-f0-9]{64}$/.test(c.snapshot_manifest_digest||"")||!/^[a-f0-9]{64}$/.test(c.candidate_manifest_digest||"")||
    c.sandbox?.network!=="LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"||c.sandbox?.workspace_mount!=="ABSENT"||c.sandbox?.secret_mounts!=="ABSENT"||c.sandbox?.docker_socket!=="ABSENT"||
    !Array.isArray(paths)||!paths.length||paths.length>16||new Set(paths).size!==paths.length||paths.some(p=>!domain.domainTestPath(spec.domain,p))||
    c.command!==(c.zod_scope?require("../../orchestrator/zod-api-verification.js").LABEL:"node --test --test-reporter=tap ")+paths.join(" "))return false;
  if(c.zod_scope||c.zod_owner_import_receipt){if(c.domain!=="api"||!c.zod_scope||c.zod_behavior_test_attempted!==true||c.zod_owner_postflight!=="MATCH"||!require("../../orchestrator/zod-api-verification.js").validImport(c.zod_owner_import_receipt,c.zod_scope))return false;}
- if(paths.some(domain.isNativeTypeScript)&&(c.native_typescript_runtime!=="NODE24_STRIP_ONLY"||c.native_typescript_typechecking!=="NOT_PERFORMED"||c.native_typescript_runtime_attempted!==true||require("../../orchestrator/durable-contracts.js").contentHash(domain.domainTestReceipt(c.stdout,paths))!==require("../../orchestrator/durable-contracts.js").contentHash(r)))return false;
+ if(paths.some(domain.isNativeTypeScript)&&(c.native_typescript_runtime!=="NODE24_STRIP_ONLY"||c.native_typescript_typechecking!=="NOT_PERFORMED"||c.native_typescript_runtime_attempted!==true))return false;
  if(!r||r.status!=="FAIL"||r.reason!=="DOMAIN_TEST_NOT_FULLY_EXECUTED"||["tests","pass","fail","cancelled","skipped","todo"].some(k=>!Number.isSafeInteger(r[k])||r[k]<0))return false;
- return r.fail>0&&r.tests>=paths.length&&r.tests===r.pass+r.fail&&r.cancelled===0&&r.skipped===0&&r.todo===0;
+ if(!(r.fail>0&&r.tests>=paths.length&&r.tests===r.pass+r.fail&&r.cancelled===0&&r.skipped===0&&r.todo===0))return false;
+ // Reparse the exact retained TAP for JS as well as native TS. The
+ // original check label alone cannot turn a missing report into a repair.
+ const {contentHash}=require("../../orchestrator/durable-contracts.js");
+ if(contentHash(domain.domainTestReceipt(c.stdout,paths))!==contentHash(r))return false;
+ try{
+  const checks=require("./sandbox-verification.js").configuredChecks(candidate.repo);
+  const pkg=JSON.parse(fs.readFileSync(path.join(candidate.repo,"package.json"),"utf8").replace(/^\uFEFF/,""));
+  const declared=checks.find(x=>x.action===spec.action);
+  if(!declared||declared.command!==c.command||contentHash(declared.required_paths)!==contentHash(paths)||
+    contentHash(declared.sqlite_migration_scope??null)!==contentHash(c.sqlite_migration_scope??null)||
+    contentHash(declared.zod_scope??null)!==contentHash(c.zod_scope??null))return false;
+  // Mirror the existing lane's original admitted package inventory under
+  // its dependency-qualified mode; no new tests or authority are admitted.
+  const typedTS=checks.some(x=>x.action===require("../../orchestrator/typescript-native-verification.js").ACTION);
+  const nodeDependencies=!typedTS&&["dependencies","devDependencies","optionalDependencies","peerDependencies"].some(k=>Object.keys(pkg[k]||{}).length);
+  const packageChecks=nodeDependencies?checks.filter(x=>x.action==="python.unittest"||x.action===require("../../orchestrator/shell-bats-verification.js").ACTION||x.action==="package.test.api"&&x.zod_scope):checks;
+  const requiredPaths=[...new Set(["package.json",...packageChecks.flatMap(x=>x.snapshot_required_paths??x.required_paths??[])])];
+  const baseline=snapshotInventory(candidate.repo,{requiredPaths}),operations=isolatedOperations(candidate).operations;
+  if(baseline.digest!==c.snapshot_manifest_digest||!Array.isArray(c.candidate_changed_paths)||contentHash([...c.candidate_changed_paths].sort())!==contentHash(operations.map(op=>op.path).sort()))return false;
+  // Reconstruct only the pure identity of the already materialized
+  // candidate, not its execution. The staging owner preserves directories,
+  // retains replacement executable bits, creates mode0 files, and drops
+  // baseline exclusions when copying the bounded snapshot.
+  const entries=new Map(baseline.entries.map(x=>[x.path,x])),hash=x=>require("node:crypto").createHash("sha256").update(x).digest("hex");
+  for(const op of operations){
+   const before=entries.get(op.path),parent=path.posix.dirname(op.path);
+   if(parent!=="."&&entries.get(parent)?.type!=="directory"||op.type==="create"&&before||op.type!=="create"&&(!before||before.type!=="file"||before.sha256!==op.expected_sha256))return false;
+   if(op.type==="delete"){entries.delete(op.path);continue;}
+   const data=Buffer.from(op.content_utf8,"utf8");
+   entries.set(op.path,{path:op.path,type:"file",executable_mode:before?.executable_mode??0,bytes:data.length,sha256:hash(data)});
+  }
+  const rows=[...entries.values()].sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0),files=rows.filter(x=>x.type==="file");
+  if(requiredPaths.some(p=>!entries.has(p)))return false;
+  const {digest,...body}=baseline;
+  const staged={...body,entries:rows,exclusions:[],entry_count:rows.length,files:files.length,bytes:files.reduce((n,x)=>n+x.bytes,0)};
+  return hash(JSON.stringify(staged))===c.candidate_manifest_digest;
+ }catch{return false;}
 }
 // Python native unittest failures qualify a source repair only when every
 // admitted file's suite actually executed and the original oracle remained
 // unchanged. Missing/empty/skipped suites or unclassified runner/import errors are coverage gaps, not qualified assertion failures.
+// The fixed generic Node argv is an original oracle, not an arbitrary
+// legacy process exit. When that declaration is available the saved typed
+// receipt must rebind to the exact source, staged identity and TAP failure.
+function fixedGenericRefixContext(candidate){
+ try{
+  if(typeof candidate?.repo!=="string")return null;
+  const checks=require("./sandbox-verification.js").configuredChecks(candidate.repo);
+  const declared=checks.find(c=>c.action==="package.test"&&c.generic_node_test==="ORIGINAL_DECLARED_NODE_ARGV");
+  return declared?{declared,checks}:null;
+ }catch{return null;}
+}
+function genericNodeTypedCheck(c,context){
+ return Object.keys(c||{}).some(k=>k.startsWith("generic_node_"))||
+   (c?.check_type==="UNIT"&&(Boolean(context)||typeof c.command==="string"&&c.command.startsWith("node --test --test-reporter=tap ")));
+}
+function qualifiedGenericNodeFailure(candidate,c,context){
+ const r=c.generic_node_test_receipt,domain=require("../../orchestrator/node-domain-verification.js"),{contentHash}=require("../../orchestrator/durable-contracts.js");
+ if(!context||c.name!=="sandbox:test"||c.check_type!=="UNIT"||c.configured!==true||
+   c.exit_code!==1||c.process_exit_code!==1||c.code!==1||c.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||
+   c.generic_node_oracle_postflight!=="MATCH"||c.generic_node_original_oracle_integrity!=="MATCH"||c.generic_node_snapshot_postflight!=="MATCH"||
+   c.sandbox?.network!=="CONTAINER_NETWORK_NONE+SANDBOX_LOOPBACK_TCP_PROFILE"||c.sandbox?.workspace_mount!=="ABSENT"||c.sandbox?.secret_mounts!=="ABSENT"||c.sandbox?.docker_socket!=="ABSENT"||
+   !/^[a-f0-9]{64}$/.test(c.snapshot_manifest_digest||"")||!/^[a-f0-9]{64}$/.test(c.candidate_manifest_digest||"")||
+   r?.execution_identity!=="NODE24_DIRECT_DECLARED_ARGV"||r.npm_lifecycle_environment!=="NOT_REPRODUCED"||
+   c.command!==context.declared.command||JSON.stringify(c.required_paths)!==JSON.stringify(context.declared.required_paths)||
+   r.source_manifest_digest!==c.snapshot_manifest_digest||r.staged_manifest_digest!==c.candidate_manifest_digest)return false;
+ try{
+  const paths=context.declared.required_paths,oraclePaths=new Set(["package.json",...paths]),operations=isolatedOperations(candidate).operations;
+  if(operations.some(op=>oraclePaths.has(op.path))||!Array.isArray(c.candidate_changed_paths)||contentHash([...c.candidate_changed_paths].sort())!==contentHash(operations.map(op=>op.path).sort()))return false;
+  const requiredPaths=[...new Set(["package.json",...context.checks.flatMap(x=>x.snapshot_required_paths??x.required_paths??[])])];
+  const baseline=snapshotInventory(candidate.repo,{requiredPaths});
+  if(baseline.digest!==c.snapshot_manifest_digest)return false;
+  // Only prove current original bytes here. The existing candidate receipt
+  // already owns the staged manifest digest and both postflight checks;
+  // original/staged oracle identity must be exact, not re-materialized.
+  const original=domain.fixedGenericNodeScope(context.declared,baseline,baseline),tap=domain.domainTestReceipt(c.stdout,paths);
+  if(!original||tap.status!=="FAIL"||tap.reason!=="DOMAIN_TEST_NOT_FULLY_EXECUTED"||tap.fail<=0||
+    tap.cancelled!==0||tap.skipped!==0||tap.todo!==0||tap.tests<paths.length||tap.tests!==tap.pass+tap.fail)return false;
+  return contentHash({...tap,...original,staged_manifest_digest:c.candidate_manifest_digest})===contentHash(r);
+ }catch{return false;}
+}
 function qualifiedPythonFailure(c){
  const r=c.python_test_receipt,p=c.required_paths,python=require("../../orchestrator/python-verification.js");
  if(c.configured!==true||c.python_oracle_postflight!=="MATCH"||c.python_original_oracle_integrity!=="MATCH"||c.process_exit_code!==c.exit_code||c.code!==c.exit_code||
@@ -94,6 +171,17 @@ function qualifiedShellSyntaxFailure(c){
  const {shellSyntaxLabel,shellSyntaxReceipt}=require("../../orchestrator/shell-bats-verification.js"),{contentHash}=require("../../orchestrator/durable-contracts.js"),p=c.required_paths,r=c.shell_syntax_receipt;
  if(c.configured!==true||c.check_type!=="SYNTAX"||c.exit_code!==2||c.process_exit_code!==2||c.code!==2||c.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||!/^[a-f0-9]{64}$/.test(c.snapshot_manifest_digest||"")||!/^[a-f0-9]{64}$/.test(c.candidate_manifest_digest||"")||c.sandbox?.network!=="LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"||c.sandbox?.workspace_mount!=="ABSENT"||c.sandbox?.secret_mounts!=="ABSENT"||c.sandbox?.docker_socket!=="ABSENT"||!Array.isArray(p)||p.length!==1||r?.status!=="FAIL"||r.reason!=="BASH_SYNTAX_ERROR"||c.command!==shellSyntaxLabel(p[0]))return false;
  try{return contentHash(shellSyntaxReceipt(p[0],c))===contentHash(r);}catch{return false;}
+}
+function jsonTypedCheck(c){return Boolean(c.json_syntax_receipt)||String(c.name||"").startsWith("sandbox:node JSON.parse -- ")||String(c.command||"").startsWith("node JSON.parse -- ");}
+function qualifiedJsonSyntaxFailure(candidate,c){
+ const json=require("../../orchestrator/json-syntax-verification.js"),{contentHash}=require("../../orchestrator/durable-contracts.js"),p=c.required_paths,r=c.json_syntax_receipt;
+ if(c.configured!==true||c.check_type!=="SYNTAX"||c.exit_code!==1||c.process_exit_code!==1||c.code!==1||c.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||!/^[a-f0-9]{64}$/.test(c.snapshot_manifest_digest||"")||!/^[a-f0-9]{64}$/.test(c.candidate_manifest_digest||"")||c.sandbox?.network!=="LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"||c.sandbox?.workspace_mount!=="ABSENT"||c.sandbox?.secret_mounts!=="ABSENT"||c.sandbox?.docker_socket!=="ABSENT"||!Array.isArray(p)||p.length!==1||r?.status!=="FAIL"||!["JSON_PARSE_INVALID","JSON_UTF8_INVALID"].includes(r.reason)||c.command!==json.jsonSyntaxLabel(p[0])||c.name!=="sandbox:"+c.command)return false;
+ try{
+   const op=isolatedOperations(candidate).operations.find(x=>x.path===p[0]&&x.type!=="delete");
+   if(!op||!Array.isArray(c.candidate_changed_paths)||!c.candidate_changed_paths.includes(p[0]))return false;
+   const data=Buffer.from(op.content_utf8,"utf8"),expected={bytes:data.length,sha256:require("node:crypto").createHash("sha256").update(data).digest("hex")};
+   return contentHash(json.jsonSyntaxReceipt(p[0],c,expected))===contentHash(r);
+ }catch{return false;}
 }
 // Strict new evidence category inside the existing candidate-only repair
 // authority. The original DB test succeeded; only the fixed SQLite smoke
@@ -131,7 +219,8 @@ function qualifiedCandidateFailures(candidate,verification){
  if(failed.length===1&&!verification.pending_checks?.length&&verification.checks.every(c=>c.patch_candidate_id===candidate.id&&c.patch_candidate_hash===candidate.candidate_hash&&(c===failed[0]||c.status==="PASS"&&c.executed===true&&c.timed_out===false))){
   const c=failed[0],typed=qualifiedSQLiteMigrationFailure(candidate,c);if(typed)return [{...c,sqlite_migration_refix:typed}];
  }
- return failed.length&&failed.every(c=>(["SYNTAX","LINT","TYPECHECK","UNIT","BUILD"].includes(c.check_type)&&!c.domain&&!c.node_domain_test_receipt&&!c.python_test_receipt&&!c.typescript_typecheck_receipt&&!c.shell_bats_receipt&&!c.shell_syntax_receipt||qualifiedDomainFailure(c)||qualifiedPythonFailure(c)||qualifiedTypeScriptFailure(c)||qualifiedShellBatsFailure(c)||qualifiedShellSyntaxFailure(c))&&c.executed===true&&c.timed_out===false&&Number.isInteger(c.exit_code)&&c.exit_code>0&&c.sandbox?.backend==="sidecar+landlock+seccomp"&&c.candidate_construction==="MATERIALIZED_VERIFIED"&&c.patch_candidate_id===candidate.id&&c.patch_candidate_hash===candidate.candidate_hash)?failed:[];
+ const genericContext=failed.some(c=>c.check_type==="UNIT")?fixedGenericRefixContext(candidate):null;
+ return failed.length&&failed.every(c=>(["SYNTAX","LINT","TYPECHECK","UNIT","BUILD"].includes(c.check_type)&&!c.domain&&!c.node_domain_test_receipt&&!c.python_test_receipt&&!c.typescript_typecheck_receipt&&!c.shell_bats_receipt&&!c.shell_syntax_receipt&&!genericNodeTypedCheck(c,genericContext)&&!jsonTypedCheck(c)||qualifiedJsonSyntaxFailure(candidate,c)||qualifiedGenericNodeFailure(candidate,c,genericContext)||qualifiedDomainFailure(candidate,c)||qualifiedPythonFailure(c)||qualifiedTypeScriptFailure(c)||qualifiedShellBatsFailure(c)||qualifiedShellSyntaxFailure(c))&&c.executed===true&&c.timed_out===false&&Number.isInteger(c.exit_code)&&c.exit_code>0&&c.sandbox?.backend==="sidecar+landlock+seccomp"&&c.candidate_construction==="MATERIALIZED_VERIFIED"&&c.patch_candidate_id===candidate.id&&c.patch_candidate_hash===candidate.candidate_hash)?failed:[];
 }
 // Existing request string remains the immutable UUID input. A caller may
 // specify a review target without starting the planner or applying a patch.

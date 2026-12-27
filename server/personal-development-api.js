@@ -99,10 +99,14 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
   async function admitDirectPlan(task,plan){
     if(Array.isArray(plan.model_selection.acceptance_catalog))return plan;
     if(typeof workflow.evaluateCommandModule!=="function")fail("PERSONAL_DIRECT_ACCEPTANCE_CATALOG_REQUIRED");
-    const original=JSON.parse(task.rawRequest).task;
-    const packet=localTaskPacket({case_id:"chat_dev_"+hash(task.origin).slice(0,16),instruction:original,
-      context:"Extract all distinct mandatory requirements verbatim with concrete verification conditions into the existing acceptance_catalog. The caller already selected the direct "+task.role+" lane and exact paths; do not expand scope. Only the catalog is consumed from the proposed plan. Do not omit constraints or claim evidence or execution.",evidence:[],data_class:"LOCAL_ONLY"});
-    const result=await workflow.evaluateCommandModule({packet,mode:"QWEN_ONLY",maxTokensByModel:{[PERSONAL_PLANNER]:Number.isSafeInteger(aiCore.local_thinking_max_tokens)&&aiCore.local_thinking_max_tokens>0?aiCore.local_thinking_max_tokens:1024},deadlineAt:Date.now()+600000});
+    // Both direct request forms have already been validated. Project explicit
+    // debug into the existing scoped selector without rewriting the bound
+    // original request; the direct lane still owns its original graph.
+    const original=JSON.parse(task.rawRequest);
+    const instruction=task.role==="diagnoser"?JSON.stringify({task:original.task,paths:original.paths}):task.rawRequest;
+    const packet=localTaskPacket({case_id:"chat_dev_"+hash(task.origin).slice(0,16),instruction,
+      context:"Extract all distinct mandatory requirements verbatim with concrete verification conditions into the existing acceptance_catalog. The caller already selected the direct "+task.role+" lane and exact paths; do not expand scope. Only the catalog and semantic intermediate research/diagnosis requirement assignments are consumed from the proposed selection. The caller's existing direct workflow owns execution, deterministic verification and independent review. Do not omit constraints or claim evidence or execution.",evidence:[],data_class:"LOCAL_ONLY"});
+    const result=await workflow.evaluateCommandModule({packet,mode:"QWEN_ONLY",developmentSelection:true,maxTokensByModel:{[PERSONAL_PLANNER]:Number.isSafeInteger(aiCore.local_thinking_max_tokens)&&aiCore.local_thinking_max_tokens>0?aiCore.local_thinking_max_tokens:1024},deadlineAt:Date.now()+600000});
     const chosen=result?.selected_candidate;
     if(chosen?.disposition!=="PLAN"||chosen.unknowns?.length!==0||!Array.isArray(chosen.model_selection?.acceptance_catalog))fail("PERSONAL_DIRECT_ACCEPTANCE_CATALOG_REQUIRED");
     validateCandidate(JSON.stringify(chosen),packet,{personal:true});
@@ -112,16 +116,29 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
   // The admitted immutable graph, not a task-count heuristic or a model's
   // self-report, determines which candidate, checks and reviews belong together.
   // A delivered candidate never grants apply authority or mission completion.
+  function graphHasUnsettledEvidence(graph){
+    if(!graph)return false;
+    // A previously accepted review may predate a newly admitted auxiliary
+    // contradiction or revision. The public receipt must not upgrade it.
+    const followup=graph.graph_reasoning_followup_required;
+    return graph.evidence_gap===true||graph.pending_reconciliation===true||
+      (Object.hasOwn(graph,"graph_reasoning_followup_required")&&(!Array.isArray(followup)||followup.length>0));
+  }
   function candidateDelivery(task,graph,settled,execution){
     const admitted=execution?.admitted_work_graph;
     const plan=admitted===undefined?null:{disposition:"PLAN",unknowns:[],model_selection:{roles:execution.selected_roles,work_graph:admitted,...(Array.isArray(execution.admitted_acceptance_catalog)?{acceptance_catalog:execution.admitted_acceptance_catalog}:{})}};
-    return qualifyDevelopmentGraphDelivery({plan,graph,settled,directPaths:task.patchPlan?.model_selection.work_graph[0].paths??null,strictPlanning:true});
+    return qualifyDevelopmentGraphDelivery({plan,graph,settled:settled&&!graphHasUnsettledEvidence(graph),directPaths:task.patchPlan?.model_selection.work_graph[0].paths??null,strictPlanning:true});
   }
   function receipt(task,found){
     // A completed read-only stage is not necessarily an accepted mission.
     // Preserve the authoritative state, expose the actual terminal result to
     // clients and do not treat a stopped investigation as an active run.
-    const complete=found.state==="COMPLETE"&&found.chat_execution?.patch_continuation?.mission_complete===true;
+    // Cancellation is terminal in RunAuthority and CLI wait. It may retain
+    // an older legacy RESOLVING projection; do not give it success or replay.
+    if(found.durable?.job_status==="CANCELLED"&&found.durable?.active_in_process===false)
+      return {schema:"debugai.personal-development/v1",request_id:task.id,state:"CANCELLED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:false,requested_result_complete:false,execution_finished:true,followup_required:true};
+    const complete=found.state==="COMPLETE"&&found.durable?.active_in_process!==true&&found.chat_execution?.patch_continuation?.mission_complete===true&&
+      !graphHasUnsettledEvidence(found.development_graph)&&!graphHasUnsettledEvidence(found.read_only_research);
     const settled=found.durable?.job_status==="DONE"&&found.durable?.active_in_process===false;
     const research=found.read_only_research,verification=found.read_only_verification?.verification;
     let readOnlyOutcome=null;
@@ -139,11 +156,11 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     }
     const capability=task.role===null?planningCapability(task.rawRequest):null;
     if(capability&&(settled||found.durable?.job_status==="BLOCKED"&&found.durable?.active_in_process===false)&&research?.schema==="debugai.read-only-research/v1"&&research.run_id===found.run_id&&research.planning_capability===capability){
-      const g=research.planning_completion,done=settled&&research.mission_complete===true&&research.patch_applied===false&&g?.schema==="debugai.planning-completion/v1"&&g.capability===capability&&g.complete===true;
+      const g=research.planning_completion,done=settled&&!graphHasUnsettledEvidence(research)&&research.mission_complete===true&&research.patch_applied===false&&g?.schema==="debugai.planning-completion/v1"&&g.capability===capability&&g.complete===true;
       return {schema:"debugai.personal-development/v1",request_id:task.id,state:done?"PLANNING_DELIVERABLE_COMPLETE":"PLANNING_DELIVERABLE_UNVERIFIED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",planning_capability:capability,complete:done,requested_result_complete:done,execution_finished:settled,followup_required:!done};
     }
     if(settled&&research?.schema==="debugai.read-only-research/v1"&&research.run_id===found.run_id){
-      if(research.requested_result_complete===true&&research.acceptance_review?.complete===true&&research.evidence_gap===false&&research.patch_applied===false&&research.pending_reconciliation===false)return {schema:"debugai.personal-development/v1",request_id:task.id,state:"READ_ONLY_RESULT_REVIEWED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:false,requested_result_complete:true,execution_finished:true,followup_required:false};
+      if(!graphHasUnsettledEvidence(research)&&research.requested_result_complete===true&&research.acceptance_review?.complete===true&&research.evidence_gap===false&&research.patch_applied===false&&research.pending_reconciliation===false)return {schema:"debugai.personal-development/v1",request_id:task.id,state:"READ_ONLY_RESULT_REVIEWED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:false,requested_result_complete:true,execution_finished:true,followup_required:false};
       readOnlyOutcome=research.evidence_gap===true||research.source_result_status==="INSUFFICIENT_EVIDENCE"||research.research?.research_status==="INSUFFICIENT_EVIDENCE"||research.local_review?.verdict==="INSUFFICIENT_EVIDENCE"?"READ_ONLY_INSUFFICIENT_EVIDENCE":"READ_ONLY_RESULT_UNVERIFIED";
     }else if(settled&&found.read_only_verification?.schema==="debugai.chat-read-only-verification/v1"&&found.read_only_verification.run_id===found.run_id&&verification?.schema==="debugai.verify-result/v1"){
       if(verification.review_mode==="SOURCE_ONLY")readOnlyOutcome=verification.source_review_verdict==="FAIL"?"READ_ONLY_SOURCE_REVIEW_FAILED":verification.source_review_verdict==="PASS"?"READ_ONLY_SOURCE_REVIEW_PASSED":"READ_ONLY_INSUFFICIENT_EVIDENCE";

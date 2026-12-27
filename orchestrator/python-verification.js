@@ -223,4 +223,37 @@ function pythonTestReceipt(stdout,expectedPaths,configuration=null){
  const complete=discovered===executed&&passed>0&&passed===executed&&failures===0&&errors===0&&unexpected_successes===0&&successfully_executed===declared;
  return {status:complete?"COMPLETED":"FAIL",discovered,executed,skipped,expected_failures,failures,errors,unexpected_successes,passed,file_coverage,...(configReceipt?{configuration:configReceipt}:{}),reason:complete?null:"PYTHON_UNITTEST_NOT_SUCCESSFULLY_EXECUTED"};
 }
-module.exports={TEST_ACTION,TEST_LABEL,CONFIG_LABEL,PACKAGE_SCOPE,pythonTestLabel,SYNTAX_SCRIPT,discoverPythonChecks,isPythonOraclePath,resolvePythonTest,pythonTestReceipt};
+// The existing npm process-only lane may invoke a standard unittest suite
+// outside the typed root-tests convention (for example a JS project with a
+// Python integration oracle in checks/). Do not replace that execution or
+// turn a passing legacy exit into a typed Python receipt. Observe only a
+// recognizable, unambiguous no-tests/all-skipped standard report.
+function discoverLegacyPythonUnittestCheck(repo,pkg){
+ const scripts=pkg?.scripts,declared=scripts?.test;
+ if(typeof declared!=="string"||declared.length>512||Object.hasOwn(scripts,"pretest")||Object.hasOwn(scripts,"posttest"))return null;
+ const match=/^python3(?: -I)?(?: -B)? -m unittest discover -s ([A-Za-z0-9_][A-Za-z0-9_-]*(?:\/[A-Za-z0-9_][A-Za-z0-9_-]*)*)$/.exec(declared);
+ if(!match)return null;
+ try{
+  const root=fs.realpathSync(repo),start=path.join(root,match[1]),manifest=path.join(root,"package.json");
+  if(fs.realpathSync(start)!==start||!fs.lstatSync(start).isDirectory()||fs.realpathSync(manifest)!==manifest||!fs.lstatSync(manifest).isFile())return null;
+  for(const rel of [".npmrc",".yarnrc",".pnpmfile.cjs",".pnp.cjs","unittest.py","unittest"])if(fs.existsSync(path.join(root,rel)))return null;
+  return {declared_command:declared};
+ }catch{return null;}
+}
+function legacyPythonUnittestNegative(result,scope){
+ if(!scope||result?.command!=="npm run test"||result.pass!==true||result.code!==0||result.timed_out!==false||typeof result.stdout!=="string"||typeof result.stderr!=="string")return null;
+ const prefix=result.stdout.split(/\r?\n/).filter(x=>x.trim());
+ if(prefix.length!==2||!/^> (?:[^\r\n]+ )?test$/.test(prefix[0])||prefix[1]!=="> "+scope.declared_command)return null;
+ const lines=result.stderr.split(/\r?\n/).filter(x=>x.trim()),divider="-".repeat(70);
+ const separators=lines.flatMap((line,i)=>line===divider?[i]:[]);
+ if(separators.length!==1)return null;
+ const i=separators[0],total=/^Ran ([0-9]+) tests? in [0-9]+(?:\.[0-9]+)?s$/.exec(lines[i+1]||"");
+ if(!total||lines.length!==i+3)return null;
+ const tests=Number(total[1]);if(!Number.isSafeInteger(tests))return null;
+ const zero=tests===0&&i===0&&lines[i+2]==="OK";
+ const count=/^OK \(skipped=([0-9]+)\)$/.exec(lines[i+2]||"");
+ const allSkipped=tests>0&&i===1&&/^s+$/.test(lines[0]||"")&&lines[0].length===tests&&count&&Number(count[1])===tests;
+ if(!zero&&!allSkipped)return null;
+ return {status:"NOT_VERIFIED",reason:zero?"LEGACY_PYTHON_UNITTEST_ZERO_TESTS":"LEGACY_PYTHON_UNITTEST_ALL_SKIPPED",authority:"NEGATIVE_ONLY_NOT_TYPED_ORACLE",declared_command:scope.declared_command,tests,skipped:allSkipped?tests:0};
+}
+module.exports={discoverLegacyPythonUnittestCheck,legacyPythonUnittestNegative,TEST_ACTION,TEST_LABEL,CONFIG_LABEL,PACKAGE_SCOPE,pythonTestLabel,SYNTAX_SCRIPT,discoverPythonChecks,isPythonOraclePath,resolvePythonTest,pythonTestReceipt};

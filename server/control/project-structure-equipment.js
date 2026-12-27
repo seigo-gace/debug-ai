@@ -38,6 +38,31 @@ function fixedBytes(file,maxBytes,sha256=null,exactSize=null){
   return bytes;
  }finally{fs.closeSync(fd);}
 }
+// Source checkout readiness is distinct from optional installed runtime
+// availability. A successful locator in /opt must never mask missing
+// Docker COPY inputs in a merged checkout.
+function verifyProjectStructureSource(repo=path.resolve(__dirname,"../..")){
+ const files={
+  "docs-list.ts":DOCS_BINDING.sha256,"map.ts":PIN,
+  "SKILL.md":"c1ae8a4973ee5c6032932625abdcae9b2b38ef1765ca01117d8d672bc358e587",
+  "LICENSE":"14293556b79940745123d0160c71d27ed0e9fe9b8a848093f3ed78f4853caafe",
+  "DEBUGAI_PROVENANCE.json":"527f61e0b64d54fa45d4fd1851f47cd8b3f9e5f4e2de7ae86a5164d4750aa2ac",
+  "package.json":"2b880589f62f70c0ff36e55177831c6e6b5208366d57777cc4c767cc368eb986",
+  "package-lock.json":"bdda069023571c5d8a0c662abe4045f434d53355b3716f6eb1ae0c0b84c9f149"
+ };
+ try{
+  const root=fs.realpathSync(repo),relative="vendor/agent-scripts-project-structure",dir=path.join(root,relative);
+  if(fs.realpathSync(dir)!==dir||!fs.lstatSync(dir).isDirectory())fail();
+  for(const [name,pin] of Object.entries(files))fixedBytes(path.join(dir,name),128*1024,pin);
+  // This is an exact existing single-line COPY contract, not a general
+  // Dockerfile parser or a successful build/dependency-install assertion.
+  const docker=fixedBytes(path.join(root,"Dockerfile"),128*1024).toString("utf8");
+  const target="/opt/debugai-project-structure/",copy=docker.split(/\r?\n/).map(line=>line.trim().split(/\s+/)).filter(words=>words[0]==="COPY"&&words.at(-1)===target);
+  const expected=Object.keys(files).map(name=>relative+"/"+name).sort();
+  if(copy.length!==1||JSON.stringify(copy[0].slice(1,-1).sort())!==JSON.stringify(expected))fail();
+  return {status:"SOURCE_CLOSURE_VERIFIED",files:expected.length,runtime_verified:false};
+ }catch{throw Error("PROJECT_STRUCTURE_SOURCE_CLOSURE_INVALID");}
+}
 function equipmentPaths(){
  const parser=fs.realpathSync(path.join(ROOT,"node_modules/typescript"));
  return {mapper:path.join(ROOT,"map.ts"),lock:path.join(ROOT,"package-lock.json"),package:path.join(parser,"package.json"),entry:path.join(parser,"lib/typescript.js")};
@@ -137,4 +162,4 @@ function projectStructure(root,args,resolveSafeFile){
   return {schema:"debugai.project-structure-locator/v1",asset:ASSET_BINDING,authority:"SYMBOL_LOCATOR_ONLY_NOT_CALL_EDGE",files,scanned_files_reported:stats.files,emitted_files_reported:stats.emitted,unscanned_selected_count:files.length-stats.files,requested_files:files.length,coverage:"BOUNDED_SELECTED_PATHS_ONLY",repository_absence_proven:false,source_semantics_verified:false,mode:args.mode??"dense",swift_members:args.members===true,total_chars:text.length,truncated:text.length>MAX_OUTPUT,map_sha256:hash(text),content:text.slice(0,MAX_OUTPUT)};
  }finally{fs.rmSync(temp,{recursive:true,force:true});}
 }
-module.exports={ASSET_BINDING,DOCS_BINDING,available,docsAvailable,projectStructure};
+module.exports={ASSET_BINDING,DOCS_BINDING,available,docsAvailable,projectStructure,verifyProjectStructureSource};

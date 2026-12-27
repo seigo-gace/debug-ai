@@ -95,3 +95,22 @@ test("requirement repair preserves earlier claims and refuses unresolved or fore
  const contradicted=mergeAcceptanceReviewCorrection(merged,{verdict:"INSUFFICIENT_EVIDENCE",decision:"INSUFFICIENT_EVIDENCE",claims:[{type:"UNKNOWN",statement:"ACCEPTANCE A: contradiction remains"}]});assert.equal(assess(contradicted).complete,false);
  assert.equal(assess(mergeAcceptanceReviewCorrection(contradicted,review([claim("A")]))).complete,false);
 });
+
+test("research acceptance source groups are criterion-local and recomputed from saved proof",()=>{
+ const {evaluateAcceptanceReview,developmentAcceptanceReviewCoverage}=require("../control/completion-gate.js");
+ const requirements=[{acceptance_id:"compare"},{acceptance_id:"other"}],anchorIds=["request","artifact"],availableEvidenceIds=["request","artifact","a","a2","b"];
+ const groups=[{acceptance_id:"compare",task_id:"r0",evidence_ids:["a","a2"]},{acceptance_id:"compare",task_id:"r1",evidence_ids:["b"]}];
+ const claim=(id,refs)=>({type:"INFERENCE",statement:"ACCEPTANCE "+id+": concrete assessment",evidence_refs:[...anchorIds,...refs]});
+ const review={verdict:"PASS",decision:"DONE",claims:[claim("compare",["a2","b"]),claim("other",[])]};
+ const input={requirements,review,anchorIds,availableEvidenceIds,requiredSourceGroups:groups};
+ const proof=evaluateAcceptanceReview(input);assert.equal(proof.complete,true);assert.deepEqual(proof.required_source_groups,groups);
+ const plan={model_selection:{acceptance_catalog:requirements,work_graph:[{task_id:"review",kind:"review",acceptance_ids:["compare","other"]}]}};
+ const row={task_id:"review",status:"RESULT",result:review,acceptance_review:proof,evidence_refs:availableEvidenceIds};
+ assert.equal(developmentAcceptanceReviewCoverage(plan,[row]).complete,true);
+ const missing={...review,claims:[claim("compare",["a"]),claim("other",["b"])]};
+ assert.deepEqual(evaluateAcceptanceReview({...input,review:missing}).missing,["compare"]);
+ assert.equal(developmentAcceptanceReviewCoverage(plan,[{...row,result:missing}]).complete,false);
+ assert.equal(evaluateAcceptanceReview({...input,review:{...review,claims:[...review.claims,{type:"UNKNOWN",statement:"ACCEPTANCE compare: contradictory evidence remains"}]}}).complete,false);
+ assert.equal(evaluateAcceptanceReview({...input,availableEvidenceIds:availableEvidenceIds.filter(x=>x!=="b")}).complete,false);
+ assert.equal(evaluateAcceptanceReview({...input,requiredSourceGroups:[]}).complete,true);
+});

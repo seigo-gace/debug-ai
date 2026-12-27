@@ -25,6 +25,18 @@ const {sweepPatchRetention}=require("./control/patch-retention-gc.js");
 const {DurableWriterLock}=require("../orchestrator/durable-writer-lock.js");
 const {DurableFileIO}=require("../orchestrator/durable-file-io.js");
 
+// Build/CI smoke: load exactly the normal top-level dependency graph, and
+// check its directly consumed callable exports before acquiring any runtime
+// lock, reading configuration, opening listeners or creating clients.
+if(process.argv.length===3&&process.argv[2]==="--check-imports"){
+  for(const [name,value] of Object.entries({createAiCoreAdapter,createEvidenceSearchAdapter,createTgserverAdapter,createExternalReviewAdapter,PatchService,RuntimeEvidenceStore,RunAuthority,RepoPolicy,createWorkflow,createServer,createChatHandler,createAccessVerifier,sourceGate,createSandboxVerificationLane,horizontalRoleHooksForMode,createDapEvidenceLane,GitOpsRequestService,ServerCommandRequestService,archiveTerminalRuns,gcArchivedTerminalRuns,summarizeRetentionErrorClasses,formatRetentionErrorHistogram,sweepPatchRetention,DurableWriterLock,DurableFileIO})){
+    if(typeof value!=="function")throw Error("STARTUP_IMPORT_INVALID:"+name);
+  }
+  if(typeof DurableWriterLock.acquire!=="function")throw Error("STARTUP_IMPORT_INVALID:DurableWriterLock.acquire");
+  console.log("STARTUP_IMPORTS_LOADED");
+  return;
+}
+
 function envInt(name,fallback,{min=1,max=Number.MAX_SAFE_INTEGER}={}){const raw=process.env[name];if(raw===undefined||raw==="")return fallback;const value=Number(raw);if(!Number.isSafeInteger(value)||value<min||value>max)throw new Error(`${name}_INVALID`);return value;}
 function requiredEnvInt(name,{min=1,max=Number.MAX_SAFE_INTEGER}={}){const raw=process.env[name];if(raw===undefined||raw==="")throw new Error(`${name}_REQUIRED`);const value=Number(raw);if(!Number.isSafeInteger(value)||value<min||value>max)throw new Error(`${name}_INVALID`);return value;}
 

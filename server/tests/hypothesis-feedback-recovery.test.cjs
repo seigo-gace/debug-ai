@@ -194,3 +194,98 @@ test("saved arbitration receipt recovery revalidates exact bound model/evidence 
   assert.throws(()=>assertSavedAdvisoryOutcome(bad,"bound",[ref]),/RECEIPT_|TOOL_RESULT_/);
  }
 });
+
+const rejectedHistory=()=>({id:"H_REJECTED",status:"REJECTED",statement:"Serializer causes the failure.",evidence_refs:["EVI_1"],counter_evidence_refs:["EVI_2"],falsification_condition:"Observe failing invocation without entering serializer."});
+function withHistory(h){
+ h.args.initialDiagnosis.hypotheses.push(rejectedHistory());
+ return h;
+}
+test("revised diagnosis cannot discard or resurrect a previously rejected cause using old evidence",async()=>{
+ for(const revised of [
+  diagnosis("different cause",ids),
+  {...diagnosis("different cause",ids),hypotheses:[diagnosis("different cause",ids).hypotheses[0],{...rejectedHistory(),status:"HYPOTHESIS"}]},
+  {...diagnosis("different cause",ids),hypotheses:[diagnosis("different cause",ids).hypotheses[0],rejectedHistory(),{...rejectedHistory(),id:"H_RENAMED",status:"HYPOTHESIS"}]}
+ ]){
+  const h=withHistory(harness({revised}));
+  const out=await boundedHypothesisFeedback(h.args);assert.equal(out.accepted,false);assert.equal(out.state,"REJECTED_HYPOTHESIS_HISTORY_UNVERIFIED");assert.equal(h.calls.review,0);
+  assert.deepEqual(await boundedHypothesisFeedback(h.args),out);assert.deepEqual(h.calls,{diagnose:1,review:0});
+ }
+});
+test("a valid revised independent review retains previous rejected hypothesis and original counter-evidence",async()=>{
+ const revised=diagnosis("different cause",ids);revised.hypotheses.push(rejectedHistory());
+ const h=withHistory(harness({revised}));const out=await boundedHypothesisFeedback(h.args);
+ assert.equal(out.accepted,true);assert.deepEqual(out.diagnosis.hypotheses[1],rejectedHistory());
+ assert.deepEqual(await boundedHypothesisFeedback(h.args),out);assert.deepEqual(h.calls,{diagnose:1,review:1});
+});
+test("reactivation requires actual fresh Tool receipt and independent claim binding both new and rejection evidence",async t=>{
+ const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"deepseek-rejected-history-"));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ fs.writeFileSync(path.join(root,"serializer.js"),"exports.revised = input => JSON.stringify(input);\n");
+ const {createReadOnlyToolRuntime}=require("../control/read-only-tool-runtime.js"),runtime=createReadOnlyToolRuntime({repo:root,repoPolicy:{assertRepo:p=>p}});
+ const receipt=await runtime.execute({role:"diagnoser",selectedSkillIds:["hypothesis-falsification"],tool:"source.read",arguments:{path:"serializer.js"},evidenceContext:runtime.createEvidenceContext()});
+ const fresh=receipt.evidence_id;assert.match(receipt.data.content,/JSON\.stringify/);
+ const context=runtime.createEvidenceContext({baseEvidenceIds:[fresh],observations:[{results:[{result:receipt}]}]});
+ const derived=await runtime.execute({role:"diagnoser",selectedSkillIds:["hypothesis-falsification"],tool:"evidence.read",arguments:{evidence_id:fresh},evidenceContext:context});
+ for(const variant of ["missing-receipt","derived-only","missing-comparison","valid"]){
+  const witness=variant==="derived-only"?derived:receipt;
+  const revived={...rejectedHistory(),status:"HYPOTHESIS",evidence_refs:[witness.evidence_id],counter_evidence_refs:["EVI_2"]};
+  const revised=diagnosis("different cause",ids);revised.hypotheses.push(revived);
+  const h=withHistory(harness({revised}));h.args.diagnose=async()=>{h.calls.diagnose++;return {diagnosis:revised,evidenceIds:[witness.evidence_id],toolEvidence:variant==="missing-receipt"?[]:[witness]};};
+  h.args.review=async()=>{h.calls.review++;return {local:{provider:"local_reviewer",json:{verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"Compare new source observation against old rejection, with original case limits.",evidence_refs:[witness.evidence_id],counter_evidence_refs:variant==="valid"?["EVI_2"]:[]}]}}};};
+  const result=await boundedHypothesisFeedback(h.args);assert.equal(result.accepted,variant==="valid");assert.equal(h.calls.review,["missing-receipt","derived-only"].includes(variant)?0:1);
+  const prior=await boundedHypothesisFeedback(h.args);assert.deepEqual(prior,result);assert.equal(h.calls.diagnose,1);
+ }
+});
+test("historical accepted feedback missing rejected evidence cannot be reused as approval or replayed",async()=>{
+ const {contentHash}=require("../../orchestrator/durable-contracts.js"),{hypothesisFeedback}=require("../workflow.js");
+ const h=withHistory(harness()),feedback=hypothesisFeedback({...h.args.initialReview,availableEvidenceIds:ids});
+ const binding=contentHash({binding:h.args.binding,diagnosis:h.args.initialDiagnosis,feedback,evidence_refs:[...new Set(ids)].sort()});
+ const prior={binding,state:"REVISED_HYPOTHESIS_APPROVED",accepted:true,diagnosis:diagnosis("different cause",ids),review:{local:{json:{verdict:"PASS"}}},tool_evidence:[]};
+ h.store.set("hypothesis_feedback_outcome",prior);
+ await assert.rejects(boundedHypothesisFeedback(h.args),/REJECTED_HYPOTHESIS_HISTORY_UNVERIFIED/);
+ assert.deepEqual(h.store.get("hypothesis_feedback_outcome"),prior);assert.deepEqual(h.calls,{diagnose:0,review:0});
+});
+
+test("saved graph diagnosis review cannot lose a rejected branch in the scheduler's existing receipt gate",()=>{
+ const {graphSavedDiagnosisReviewSupported}=require("../control/work-graph-execution.js"),{makeEvidenceRecord}=require("../control/evidence-registry.js");
+ const initial=diagnosis("first cause");initial.hypotheses.push(rejectedHistory());
+ const source={result:initial,diagnosis_ref:"EVI_DIAGNOSIS",diagnosis_performed:true,failure_evidence_ids:["EVI_1"],evidence_refs:ids};
+ const make=retained=>{
+  const value=diagnosis("different cause");if(retained)value.hypotheses.push(rejectedHistory());
+  const artifact=makeEvidenceRecord("LOCAL_RUNTIME",{kind:"graph_diagnosis_model_output",value:{diagnosis:value,authority:"MODEL_ASSESSMENT_NOT_RUNTIME_OBSERVATION"}});
+  return {diagnosis_ref:source.diagnosis_ref,diagnosis_review_complete:true,reviewed_diagnosis:value,reviewed_diagnosis_ref:artifact.evidence_id,evidence_refs:[...ids,artifact.evidence_id],tool_evidence:[],result:{verdict:"PASS",decision:"DONE",claims:[{type:"INFERENCE",statement:"The actual failure supports this retained candidate.",evidence_refs:["EVI_1",artifact.evidence_id]}]}};
+ };
+ const bad=make(false),before=JSON.stringify(bad);
+ assert.equal(graphSavedDiagnosisReviewSupported(source,bad),false);assert.equal(JSON.stringify(bad),before);
+ assert.equal(graphSavedDiagnosisReviewSupported(source,make(true)),true);
+});
+
+test("unresolved DASD advice retains only exact missing observations from the bound valid response and cannot expand Work or rewrite an old receipt",()=>{
+ const {exactUnresolvedAdvisory,assertSavedAdvisoryOutcome,advisoryModelReceipt}=require("../control/advisory-evidence.js"),{contentHash}=require("../../orchestrator/durable-contracts.js"),{PERSONAL_MODEL_IDS}=require("../roles.js");
+ const model="dasd4b",ref="EVI_"+"a".repeat(24),missing="Observe the actual differing return value.";
+ const candidate={disposition:"NEEDS_EVIDENCE",expected_decision:"Cannot settle",action_plan:["Proposed observation, not an admitted action"],model_selection:{roles:[],policy:"advisory only",work_graph:[]},tool_selection:"none",correction:"normal Work only",verification:"actual observation required",completion_criteria:"not resolved",evidence_refs:[ref],unknowns:[missing]};
+ const wrap=c=>({state:"CANDIDATE_ONLY",execution_authority:"NONE",quality_status:"NOT_VERIFIED",selected_candidate:c,calls:[{model,model_id:PERSONAL_MODEL_IDS[model],status:"CANDIDATE_VALID",invocation_phase:"ARBITRATION",output:c,output_digest:contentHash(c)}]});
+ const decision=wrap(candidate),advice=exactUnresolvedAdvisory(decision,model,[ref]);
+ assert.deepEqual(advice,{schema:"debugai.advisory-unresolved/v1",authority:"ADVISORY_ONLY",missing_observations:[missing],evidence_refs:[ref],execution_authority:"NONE"});
+ assert.equal(exactUnresolvedAdvisory(decision,model,[]),null);
+ for(const changed of ["wrong_model","wrong_digest","wrong_phase","two_calls","claimed_approval"]){
+  const bad=structuredClone(decision);
+  if(changed==="wrong_model")bad.calls[0].model="deepseek4b";
+  if(changed==="wrong_digest")bad.calls[0].output_digest="0".repeat(64);
+  if(changed==="wrong_phase")bad.calls[0].invocation_phase="COMMAND_PLAN";
+  if(changed==="two_calls")bad.calls.push({...bad.calls[0]});
+  if(changed==="claimed_approval")bad.execution_authority="APPLY";
+  assert.equal(exactUnresolvedAdvisory(bad,model,[ref]),null,changed);
+ }
+ const task={task_id:"wrong",kind:"candidate",role:"patch_engineer",depends_on:[],paths:["a.js"],deliverable:"Never authorized",verification:"none",acceptance_ids:["A"]};
+ for(const selection of [{...candidate.model_selection,roles:["patch_engineer"]},{...candidate.model_selection,role_models:[]},{...candidate.model_selection,roles:["patch_engineer"],work_graph:[task]}])
+  assert.equal(exactUnresolvedAdvisory(wrap({...candidate,model_selection:selection}),model,[ref]),null);
+ assert.equal(exactUnresolvedAdvisory(wrap({...candidate,unknowns:[]}),model,[ref]),null);
+ const outcome={state:"ARBITRATION_UNRESOLVED",authority:"ADVISORY_ONLY",tasks:[],arbitration:null,tool_evidence:[],unresolved_advice:advice,advisory_model_receipt:advisoryModelReceipt(decision,model)};
+ const saved={binding:"bound",decision,outcome,arbitrator_model:model};
+ assert.equal(assertSavedAdvisoryOutcome(saved,"bound",[ref]),outcome);
+ const old=structuredClone(saved);delete old.outcome.unresolved_advice;const oldDigest=contentHash(old);
+ assert.equal(assertSavedAdvisoryOutcome(old,"bound",[ref]),old.outcome);assert.equal(contentHash(old),oldDigest);
+ const altered=structuredClone(saved);altered.outcome.unresolved_advice.missing_observations=["not the observed answer"];
+ assert.throws(()=>assertSavedAdvisoryOutcome(altered,"bound",[ref]),/RECEIPT_MISMATCH/);
+});

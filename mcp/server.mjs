@@ -6,15 +6,12 @@ import * as z from 'zod/v4';
 const require = createRequire(import.meta.url);
 const { execute: defaultExecute } = require('../bin/debugai.js');
 const { PERSONAL_DIRECT_ROLES } = require('../server/roles.js');
+const { validateRepositoryRevisionBlock } = require('../server/control/repository-revision-gate.js');
 
 export const MCP_SERVER_INFO = Object.freeze({
   name: 'debugai',
   version: '0.3.0-server',
 });
-
-function listToFlag(values) {
-  return Array.isArray(values) && values.length ? values.join(',') : null;
-}
 
 export function buildCliArgs(toolName, input = {}) {
   switch (toolName) {
@@ -52,10 +49,7 @@ export function buildCliArgs(toolName, input = {}) {
       return args;
     }
     case 'debugai_patch_candidate': {
-      const args = ['patch', input.purpose, '--run-id', input.run_id];
-      const paths = listToFlag(input.paths);
-      if (paths) args.push('--paths', paths);
-      return args;
+      return ['patch','--input-json',JSON.stringify(input)];
     }
     case 'debugai_verify':
       return ['verify', '--input-json', JSON.stringify(input)];
@@ -143,6 +137,9 @@ function hasUnresolvedStatus(value){
       if(nonEmpty&&['error','error_code','failure','failure_code','last_execution_error','last_execution_failure','blocked_recovery_evidence','unknown','unknowns','evidence_gap','pending_reconciliation','followup_required'].includes(key))return true;
       // Canonical claim-evidence UNKNOWN is unresolved even without a status field.
       if(key==='type'&&x==='UNKNOWN')return true;
+      // The explicit phase follow-up is an unresolved evidence boundary,
+      // even if an older projected receipt still says evidence_gap=false.
+      if(key==='graph_reasoning_followup_required'&&(!Array.isArray(x)||x.length>0))return true;
       if(typeof x==='string'&&/(?:^|_)(?:state|status|verdict|decision)$/.test(key)&&riskState.test(x))return true;
       if(x&&typeof x==='object')stack.push(x);
     }
@@ -154,6 +151,9 @@ function compactStatus(value,runId){
      !safeRunStates.has(value.state)||!knownJobStates.has(value.durable?.job_status)||
      typeof value.durable.active_in_process!=='boolean'||
      !Number.isSafeInteger(value.durable.generation)||
+     // A retained RUNNING state without the current owner may be an actual
+     // interrupted dispatch/retest frontier. Keep the original status visible.
+     value.durable.job_status==='RUNNING'&&!value.durable.active_in_process||
      value.durable.job_status==='DONE'&&value.durable.active_in_process||
      hasUnresolvedStatus(value)||Object.hasOwn(value,'compact_view'))return null;
   const projected={...value},omitted=[],graphTaskStatuses={};
@@ -219,6 +219,7 @@ export async function invokeDebugAITool(toolName, input, { execute = defaultExec
     if (['server-command', 'gitops'].includes(cliArgs[0]) && output.exitCode !== 0) result.isError = true;
     return result;
   } catch (error) {
+    const revisionBlock=toolName==='debugai_resume'&&error?.run_id===input.run_id?validateRepositoryRevisionBlock(error.repository_revision_gate,error.message):null;
     return {
       isError: true,
       content: [{
@@ -228,6 +229,7 @@ export async function invokeDebugAITool(toolName, input, { execute = defaultExec
           tool: toolName,
           error: String(error?.message || error),
           status: error?.status ?? null,
+          ...(revisionBlock?{run_id:input.run_id,repository_revision_gate:revisionBlock}:{}),
         }, null, 2),
       }],
     };

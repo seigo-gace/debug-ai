@@ -29,6 +29,7 @@ function normalizeCommandPlan(value,{rawRequest,localEvidence,selected,profile,o
   const evidence=localEvidence.filter(item=>item?.kind==="chat_host_observation").map(item=>item.value);
   if(evidence.some(item=>!item||typeof item.evidence_id!=="string"||typeof item.observation!=="string")||new Set(evidence.map(item=>item.evidence_id)).size!==evidence.length)throw new Error("DURABLE_COMMAND_EVIDENCE_INVALID");
   const candidate=validateCandidate(JSON.stringify(value.candidate),{evidence,instruction:rawRequest},{personal:profile==="PERSONAL_DEVELOPMENT"});
+  if(candidate.model_selection.reasoning_phases!==undefined&&(!["READ_ONLY_V1","DEVELOPMENT_V1"].includes(value.graph_execution)||profile!=="PERSONAL_DEVELOPMENT"))throw new Error("GRAPH_REASONING_SELECTION_NOT_ADMITTED");
   const explicit=profile==="PERSONAL_DEVELOPMENT"&&planningCapability(rawRequest);
   const planning=Boolean(explicit&&value.graph_execution==="READ_ONLY_V1"&&supportsPlanningGraph(candidate));
   const research=planning?candidate.model_selection.roles:selectResearchRoles(candidate,{executionProfile:profile});

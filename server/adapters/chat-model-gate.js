@@ -38,6 +38,7 @@ const KNOWN_CORE_GATE_ERROR_CODES=new Set([
   "LOCAL_CHAT_TOKEN_USAGE_MISMATCH","LOCAL_CHAT_UPSTREAM_REJECTED",
   // Exact model_gate.py rejection codes; diagnostic only, never retry permission.
   "DASD_ON_DEMAND_ADVISORY_REQUIRED","MODEL_LOCAL_CONTINUATION_CACHE_OFF_CONTRADICTION",
+  "MODEL_LOCAL_CONTINUATION_COUNT_METHOD_CHANGED",
   "NATIVE_DIRECT_OUTPUT_BUDGET_ALIAS_FORBIDDEN","NATIVE_DIRECT_COMPLETION_COUNT_INVALID",
   "NATIVE_DIRECT_CONTEXT_OVERRIDE_NOT_AUTHORIZED","NATIVE_DIRECT_REASONING_TAG_OVERRIDE_FORBIDDEN",
   "INVALID_REQUEST_SIZE","INVALID_STREAM_FLAG","INVALID_WAIT_DEADLINE",
@@ -102,7 +103,12 @@ function validateReportedTokenBudget(value,code){
   const {context_tokens:c,input_tokens:i,requested_max_tokens:r,effective_max_tokens:e}=value;
   if(![c,i,r,e].every(Number.isSafeInteger)||c<1||i<1||r<1||e<0)return null;
   const available=c-i-32,enough=available>=Math.min(256,r);
-  if(code==="LOCAL_CHAT_CONTEXT_INSUFFICIENT"?enough||e!==0:!enough||e!==Math.min(r,available))return null;
+  if(!Number.isSafeInteger(available))return null;
+  // Common native requests require the entire requested reserve. Their
+  // measured positive partial fit is still a pre-generation refusal, not
+  // an authorized smaller dispatch. Preserve exact legacy zero refusals.
+  const expected=enough?Math.min(r,available):0;
+  if(e!==expected||(code==="LOCAL_CHAT_CONTEXT_INSUFFICIENT"?e>=r:!enough))return null;
   return {context_tokens:c,input_tokens:i,requested_max_tokens:r,effective_max_tokens:e};
 }
 function reportedGateTokenBudget(body,code){
@@ -308,7 +314,7 @@ async function executeChat({spec,model="qwen35",options,fetchImpl,apiKey,transpo
   const serialized=JSON.stringify(body),dispatch=(options.aiCoreCove||options.aiCoreReflection||options.aiCoreContinuation)?{request_body_sha256:createHash("sha256").update(serialized).digest("hex"),user_prompt_sha256:(body.ai_core_cove||body.ai_core_reflection)?.question_sha256??body.ai_core_continuation?.continuation_sha256}:chatDispatchDigests(body,serialized);
   if(options.aiCoreCove||options.aiCoreReflection||options.aiCoreContinuation)await options.dispatchBudget({kind:"MODEL_REQUEST"});
   let response;try{response=await fetchImpl(spec.origin+"/v1/chat/completions",{...req,method:"POST",body:serialized});}catch{fail("CHAT_GATE_TRANSPORT_FAILED",{dispatch_mode:"model_gates",dispatch_started:true,retryable:false,outcome_unknown:true});}
-  if(!response?.ok||response.status!==200){const diagnostic=await readGateErrorDiagnostics(response);const ambiguousCompletion=!body.stream&&require("../roles.js").isPersonalModel(model)&&response?.status===502&&(diagnostic.code==="UPSTREAM_COMPLETION_CONTRACT_INVALID"||Boolean(options.aiCoreContinuation)&&diagnostic.code==="MODEL_LOCAL_CONTINUATION_CACHE_OFF_CONTRADICTION");fail(body.stream?"CHAT_STREAM_HTTP":"CHAT_GATE_HTTP",{status:response?.status??null,dispatch_mode:"model_gates",upstream_reported_code:diagnostic.code,...(diagnostic.recovery?{upstream_generation_recovery:diagnostic.recovery,dispatch_started:true,retryable:false}:ambiguousCompletion?{dispatch_started:true,retryable:false,outcome_unknown:true}:{})});}
+  if(!response?.ok||response.status!==200){const diagnostic=await readGateErrorDiagnostics(response);const contextRefusal=require("./core-inference-support.js").readContextRefusal(response,model,body,diagnostic.token_budget,diagnostic.code);const ambiguousCompletion=require("../roles.js").isPersonalModel(model)&&response?.status===502&&(!body.stream&&(diagnostic.code==="UPSTREAM_COMPLETION_CONTRACT_INVALID"||Boolean(options.aiCoreContinuation)&&diagnostic.code==="MODEL_LOCAL_CONTINUATION_CACHE_OFF_CONTRADICTION")||body.stream&&diagnostic.code==="UPSTREAM_STREAM_CONTRACT_INVALID");fail(body.stream?"CHAT_STREAM_HTTP":"CHAT_GATE_HTTP",{status:response?.status??null,dispatch_mode:"model_gates",upstream_reported_code:diagnostic.code,...(contextRefusal?{upstream_token_budget:diagnostic.token_budget,upstream_context_refusal:contextRefusal}:{}),...(diagnostic.recovery?{upstream_generation_recovery:diagnostic.recovery,dispatch_started:true,retryable:false}:ambiguousCompletion?{dispatch_started:true,retryable:false,outcome_unknown:true}:{})});}
   let weightIdentity=null,localBudget=null,inferenceSupportReceipt=null,inferenceAuditReceipt=null,inferenceCoveReceipt=null,inferenceReflectionReceipt=null,inferenceContinuationReceipt=null;
   if(response?.ok){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);localBudget=readLocalTokenBudget(response,body.max_tokens);if(options.aiCoreInference!==undefined){inferenceSupportReceipt=require("./core-inference-support.js").readSupportReceipt(response,model,body,localBudget);if(options.aiCoreCove)inferenceCoveReceipt=require("./core-inference-support.js").readCoveReceipt(response,body);else if(options.aiCoreReflection)inferenceReflectionReceipt=require("./core-inference-support.js").readReflectionReceipt(response,body);else if(options.aiCoreContinuation)inferenceContinuationReceipt=require("./core-continuation.js").readContinuationReceipt(response,body,inferenceSupportReceipt);else inferenceAuditReceipt=require("./core-inference-support.js").readAuditReceipt(response,body,model);}}catch(e){await response.body?.cancel?.();if(body.stream&&require("../roles.js").isPersonalModel(model)&&options.aiCoreInference!==undefined)fail(e.code||"AI_CORE_INFERENCE_SUPPORT_RECEIPT_INVALID",{dispatch_mode:"model_gates",dispatch_started:true,retryable:false,outcome_unknown:true});throw e;}}
   if(body.stream){
