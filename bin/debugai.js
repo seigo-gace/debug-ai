@@ -14,6 +14,8 @@ function usage(){return [
   'debugai develop <start|lookup> --input-json <request-id/repo/request JSON>',
   'debugai analyze "<request>" [--repo <server-visible-path>] [--run-id <id>]',
   'debugai start "<request>" [--repo <server-visible-path>]',
+  'debugai analyze --input-json <exact request/repo/run_id JSON>',
+  'debugai start --input-json <exact request/repo JSON>',
   'debugai resume [--run-id <id>] [--recovery-json <exact server recovery contract> | --field-directive-json <scoped clarification; requires exact run ID>]',
   'debugai wait [<run-id>] [--interval-ms <n>] [--timeout-ms <n>]',
   'debugai patch "<purpose>" [--run-id <id>] [--paths <a,b>]',
@@ -110,6 +112,18 @@ function assertStructuredVerificationReceipt(result,body,errorCode="VERIFY_STRUC
     !Array.isArray(ref.files)||!ref.files.length||ref.files.some(p=>typeof p!=="string"||!p.length||p.includes("\0")))fail();
 }
 
+// Structured MCP analysis uses the same legacy repository mapping and
+// HTTP endpoint. The original request is data, not another CLI flag.
+function structuredAnalysisInput(raw,command,env){
+  let body;try{if(typeof raw!=="string")throw Error();body=JSON.parse(raw);}catch{throw Error("ANALYSIS_STRUCTURED_INPUT_INVALID");}
+  const allowed=command==="analyze"?["request","repo","run_id"]:["request","repo"];
+  if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!allowed.includes(k))||
+    typeof body.request!=="string"||!body.request.trim()||typeof body.repo!=="string"||!body.repo.trim()||body.repo.includes("\0")||
+    Object.hasOwn(body,"run_id")&&(typeof body.run_id!=="string"||!body.run_id.trim()||body.run_id.includes("\0")))
+    throw Error("ANALYSIS_STRUCTURED_INPUT_INVALID");
+  return {instruction:body.request,requestedRunId:body.run_id??"",repo:serverRepo(body.repo,env)};
+}
+
 // Structured MCP candidate intake preserves the exact path array and literal
 // purpose. Existing server Run/candidate/RepoPolicy checks remain authoritative.
 // The packet codec trims outer path whitespace: reject it instead of retargeting.
@@ -184,7 +198,7 @@ function summary(command,result){
 }
 
 async function execute(argv,{env=process.env,cwd=process.cwd()}={}){
-  const parsed=parseArgs(argv),command=parsed.positional.shift();if(!command||command==="help"||parsed.flags.help)return{help:usage(),exitCode:command?0:2};const base=serverUrl(parsed.flags,env),sessionFile=stateFile(env),session=(["server-command","gitops","develop"].includes(command)||(["verify","patch"].includes(command)&&Object.hasOwn(parsed.flags,"input-json")))?null:loadState(sessionFile);let result;
+  const parsed=parseArgs(argv),command=parsed.positional.shift();if(!command||command==="help"||parsed.flags.help)return{help:usage(),exitCode:command?0:2};const base=serverUrl(parsed.flags,env),sessionFile=stateFile(env),session=(["server-command","gitops","develop"].includes(command)||(["verify","patch","analyze","start"].includes(command)&&Object.hasOwn(parsed.flags,"input-json")))?null:loadState(sessionFile);let result;
   const request=(route,options={})=>requestJson(base,route,{...options,env});
   if(command==="develop"){
     const operation=parsed.positional[0];if(!["start","lookup"].includes(operation))throw Error("DEVELOP_OPERATION_INVALID");
@@ -202,9 +216,15 @@ async function execute(argv,{env=process.env,cwd=process.cwd()}={}){
     result=await request(`/v1/${command}/${operation}`,{method:"POST",body});
   }else if(command==="health")result=await request("/health");
   else if(command==="analyze"||command==="start"){
-    const instruction=parsed.positional.join(" ").trim();if(!instruction)throw new Error("ANALYZE_REQUEST_REQUIRED");
-    const requestedRunId=String(parsed.flags["run-id"]||"");
-    const repo=serverRepo(parsed.flags.repo||session?.repo||cwd,env);
+    let instruction,requestedRunId,repo;
+    if(Object.hasOwn(parsed.flags,"input-json")){
+      if(parsed.positional.length||Object.keys(parsed.flags).some(k=>!["input-json","url","no-summary"].includes(k)))throw Error("ANALYSIS_STRUCTURED_FLAG_CONFLICT");
+      ({instruction,requestedRunId,repo}=structuredAnalysisInput(parsed.flags["input-json"],command,env));
+    }else{
+      instruction=parsed.positional.join(" ").trim();if(!instruction)throw new Error("ANALYZE_REQUEST_REQUIRED");
+      requestedRunId=String(parsed.flags["run-id"]||"");
+      repo=serverRepo(parsed.flags.repo||session?.repo||cwd,env);
+    }
     const body={repo,projectId:path.basename(repo),failure:{message:instruction},localEvidence:[]};if(requestedRunId)body.runId=requestedRunId;
     result=await request(command==="start"?"/v1/runs/start":"/v1/analyze",{method:"POST",body});
     // A foreign or missing response may follow a real admission. Preserve

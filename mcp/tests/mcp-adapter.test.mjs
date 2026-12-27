@@ -30,7 +30,9 @@ test('MCP surface exposes guarded tools but no approve/apply shortcut', () => {
 test('MCP inputs map to existing CLI contract without a second workflow', () => {
   assert.deepEqual(buildCliArgs('debugai_analyze', {
     request: 'find the failure', repo: '/repo/a', run_id: 'run-1',
-  }), ['analyze', 'find the failure', '--repo', '/repo/a', '--run-id', 'run-1']);
+  }), ['analyze','--input-json',JSON.stringify({request:'find the failure',repo:'/repo/a',run_id:'run-1'})]);
+  assert.deepEqual(buildCliArgs('debugai_start',{request:'ordinary start',repo:'/repo/a'}),
+    ['start','--input-json',JSON.stringify({request:'ordinary start',repo:'/repo/a'})]);
 
   assert.deepEqual(buildCliArgs('debugai_patch_candidate', {
     purpose: 'fix root cause', run_id: 'run-2', paths: ['a.js', 'b.js'],

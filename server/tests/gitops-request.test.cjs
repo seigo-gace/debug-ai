@@ -109,3 +109,36 @@ test("source-only reflection enqueues only a persistent registered-target delega
   assert.equal(requested.delegation.operation_id, q.id);
   assert.equal(service.status({ repo, id: q.id }).state, "QUEUED");
 });
+
+test("actual GitOps status HTTP only exposes the requested terminal receipt identity", async t => {
+  const { repo, service } = fixture(), { createServer } = require('../http.js'), { once } = require('node:events');
+  const server = createServer({ workflow: {}, gitOps: service });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  t.after(async () => { server.closeAllConnections(); await new Promise(r => server.close(r)); fs.rmSync(repo, { recursive: true, force: true }); });
+  const request = { ...base(repo), action: 'deploy', sha: base(repo).expected_head };
+  const queued = service.request(request), foreign = service.request(request), root = service.queueRoot(repo);
+  const target = path.join(root,'status',`${queued.id}.json`), processing = path.join(root,'processing',`${queued.id}.json`);
+  const actual = { schema:'debugai.gitops-status/v1', id:queued.id, action:'deploy', started_at:1, finished_at:2, state:'PASS', result:{ exact:'fixture-only' }, authorization:{} };
+  const observe = async () => { const r = await fetch(`http://127.0.0.1:${server.address().port}/v1/gitops/status`, {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({repo,id:queued.id})}); return {status:r.status,body:await r.json()}; };
+  assert.equal((await observe()).body.state,'QUEUED');
+  fs.mkdirSync(path.dirname(processing));fs.renameSync(path.join(root,'requests',`${queued.id}.json`),processing);
+  assert.deepEqual(await observe(),{status:200,body:{schema:'debugai.gitops-status/v1',id:queued.id,state:'RUNNING'}});
+  fs.mkdirSync(path.dirname(target));const original=fs.readFileSync(processing);
+  for(const [label,raw] of [
+    ['foreign id',JSON.stringify({...actual,id:foreign.id,result:{secret:'FOREIGN_RESULT_DO_NOT_EXPOSE'}})],
+    ['foreign schema',JSON.stringify({...actual,schema:'debugai.server-command-status/v1'})],
+    ['missing id',JSON.stringify({...actual,id:undefined})],
+    ['null','null'],['array','[]'],['malformed','{"PRIVATE_STATUS_DO_NOT_EXPOSE": invalid}']
+  ])await t.test(label,async()=>{
+    fs.writeFileSync(target,raw);
+    assert.deepEqual(await observe(),{status:400,body:{error:'GITOPS_STATUS_SCHEMA_INVALID',code:'GITOPS_STATUS_SCHEMA_INVALID'}});
+    assert.throws(()=>service.status({repo,id:queued.id}),{code:'GITOPS_STATUS_SCHEMA_INVALID'});
+    assert.equal(fs.readFileSync(target,'utf8'),raw);assert.deepEqual(fs.readFileSync(processing),original);
+  });
+  // Do not require any newly invented terminal fields on existing receipts.
+  for(const terminal of [actual,{schema:'debugai.gitops-status/v1',id:queued.id,state:'FAIL',error:'DEPLOY_HOST_APPROVAL_REQUIRED'}]){
+    fs.writeFileSync(target,JSON.stringify(terminal));
+    assert.deepEqual(service.status({repo,id:queued.id}),terminal);
+    assert.deepEqual(await observe(),{status:200,body:terminal});
+  }
+});

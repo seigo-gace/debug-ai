@@ -5,7 +5,7 @@ import { buildCliArgs, invokeDebugAITool } from '../server.mjs';
 test('MCP durable continuation tools map to the existing explicit-run CLI contract', () => {
   assert.deepEqual(buildCliArgs('debugai_start', {
     request: 'find the durable failure', repo: '/repo/a',
-  }), ['start', 'find the durable failure', '--repo', '/repo/a']);
+  }), ['start','--input-json',JSON.stringify({request:'find the durable failure',repo:'/repo/a'})]);
   assert.deepEqual(buildCliArgs('debugai_resume', { run_id: 'run-42' }), [
     'resume', '--run-id', 'run-42',
   ]);
@@ -50,7 +50,7 @@ test('MCP continuation keeps one explicit run id across start status resume wait
   }
 
   assert.deepEqual(calls, [
-    ['start', 'find the durable failure', '--repo', '/repo/a'],
+    ['start','--input-json',JSON.stringify({request:'find the durable failure',repo:'/repo/a'})],
     ['status', 'run-42'],
     ['resume', '--run-id', 'run-42'],
     ['wait', 'run-42', '--interval-ms', '250', '--timeout-ms', '120000'],

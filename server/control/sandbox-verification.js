@@ -52,12 +52,14 @@ function changesVerificationOracle(relative){
 }
 // Even the legacy process-only package.test route can have an exact
 // original direct Node oracle whose filename is not a conventional test.
-// Recognize only an unambiguous single literal repository-relative script;
-// do not interpret shell pipelines, loaders, options, or arbitrary argv.
+// Recognize only an unambiguous literal repository-relative script, with
+// optional simple literal arguments after that script. This identifies the
+// existing oracle for protection only; no shell parsing, loader/Node option
+// interpretation, or new executable/argv authority.
 function originalDirectNodeOraclePath(pkg){
   const declared=pkg?.scripts?.test;
   if(typeof declared!=="string"||declared.length>2048)return null;
-  const match=/^node (?:\.\/)?((?:[A-Za-z0-9_][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.[cm]?js)$/.exec(declared);
+  const match=/^node[ \t]+(?:\.\/)?((?:[A-Za-z0-9_][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.[cm]?js)(?:[ \t]+[A-Za-z0-9_./:@=+,-]+)*$/.exec(declared);
   return match?match[1]:null;
 }
 // Existing immutable caller-selected patch packet is the authority. Model

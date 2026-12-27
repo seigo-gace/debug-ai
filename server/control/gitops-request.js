@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const SCHEMA = "debugai.gitops-request/v1";
+const STATUS_SCHEMA = "debugai.gitops-status/v1";
 const ACTIONS = new Set(["publish", "deploy", "reflect"]);
 const GIT_SHA_RE = /^[0-9a-f]{40}$/;
 const HASH_RE = /^[0-9a-f]{64}$/;
@@ -140,9 +141,18 @@ class GitOpsRequestService {
     if (!REQUEST_ID_RE.test(id)) fail("GITOPS_REQUEST_ID_INVALID");
     const root = this.queueRoot(repo);
     const statusFile = path.join(root, "status", `${id}.json`);
-    if (fs.existsSync(statusFile)) return JSON.parse(fs.readFileSync(statusFile, "utf8"));
+    if (fs.existsSync(statusFile)) {
+      const raw = fs.readFileSync(statusFile, "utf8");
+      let status;
+      try { status = JSON.parse(raw); } catch { fail("GITOPS_STATUS_SCHEMA_INVALID"); }
+      // The Host runner owns the terminal receipt. A filename alone does
+      // not bind that receipt to this request; never report a foreign PASS
+      // or hide a malformed receipt behind the existing queue fallback.
+      if (!status || typeof status !== "object" || Array.isArray(status) || status.schema !== STATUS_SCHEMA || status.id !== id) fail("GITOPS_STATUS_SCHEMA_INVALID");
+      return status;
+    }
     const processingFile = path.join(root, "processing", `${id}.json`);
-    if (fs.existsSync(processingFile)) return { schema: "debugai.gitops-status/v1", id, state: "RUNNING" };
+    if (fs.existsSync(processingFile)) return { schema: STATUS_SCHEMA, id, state: "RUNNING" };
     const requestFile = path.join(root, "requests", `${id}.json`);
     if (fs.existsSync(requestFile)) return { schema: SCHEMA, id, state: "QUEUED" };
     fail("GITOPS_REQUEST_NOT_FOUND");

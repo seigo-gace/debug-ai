@@ -29,13 +29,10 @@ export function buildCliArgs(toolName, input = {}) {
     }
     case 'debugai_health':
       return ['health'];
-    case 'debugai_analyze': {
-      const args = ['analyze', input.request, '--repo', input.repo];
-      if (input.run_id) args.push('--run-id', input.run_id);
-      return args;
-    }
+    case 'debugai_analyze':
+      return ['analyze', '--input-json', JSON.stringify(input)];
     case 'debugai_start':
-      return ['start', input.request, '--repo', input.repo];
+      return ['start', '--input-json', JSON.stringify(input)];
     case 'debugai_resume': {
       const args=['resume','--run-id',input.run_id];
       if(input.recovery!==undefined)args.push('--recovery-json',JSON.stringify(input.recovery));
