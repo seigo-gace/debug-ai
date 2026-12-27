@@ -177,8 +177,11 @@ const LOCAL_DEPENDENCY_EXT=Object.freeze([".ts",".tsx",".js",".jsx",".mts",".cts
 function dependencyCandidatePaths(sourcePath,specifier){
   const rel=path.posix.normalize(path.posix.join(path.posix.dirname(sourcePath),specifier));
   if(!rel||rel==="."||rel===".."||rel.startsWith("../")||path.posix.isAbsolute(rel))return null;
-  const hasExt=Boolean(path.posix.extname(rel));
-  const options=hasExt?[rel]:[rel,...LOCAL_DEPENDENCY_EXT.map(ext=>rel+ext),...LOCAL_DEPENDENCY_EXT.map(ext=>rel+"/index"+ext)];
+  // A dot in an extensionless module stem (user.service, schema.v2)
+  // is not a known explicit file suffix. Preserve exact source/data names
+  // while considering the same bounded JS/TS alternatives for other stems.
+  const explicitExt=SEARCH_EXT.test(rel)||/\.(?:txt|csv|xml|node|wasm|svg|png|jpe?g|gif|webp|ico|pdf|less|sass|styl|map)$/i.test(rel);
+  const options=explicitExt?[rel]:[rel,...LOCAL_DEPENDENCY_EXT.map(ext=>rel+ext),...LOCAL_DEPENDENCY_EXT.map(ext=>rel+"/index"+ext)];
   return [...new Set(options)];
 }
 // Candidate evidence is not an import proof: reject symlinks in every ancestor,
@@ -198,6 +201,9 @@ function resolveLocalDependencyCandidate(repo,sourcePath,specifier){
     if(!options)return{specifier,status:"BLOCKED_OUTSIDE_REPO"};
     const matches=[];let unverified=false;
     for(const rel of options){
+      // An already verified exact regular file cannot contain index children.
+      // Do not mistake ENOTDIR underneath it for an unverified competing path.
+      if(matches[0]?.path===options[0]&&rel.startsWith(options[0]+"/"))continue;
       if(rel.split("/").some(segment=>SKIP_DIRS.has(segment))||blockedReadPath(rel)){unverified=true;continue;}
       if(dependencyPathHasSymlink(repo,rel)){unverified=true;continue;}
       const candidate=path.join(repo,...rel.split("/"));

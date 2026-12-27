@@ -32,3 +32,43 @@ test('bounded legacy projection retains incoming candidates and scope before a l
  const f=fixture(t,many),args={path:'src/impl.ts',direction:'incoming',path_prefix:'src',max_files:100},r=await f.call(args),view=load('server/control/tool-loop.js').observationPromptView([{round:1,results:[{request:{tool:'dependency.map',arguments:args},result:r}]}]);
  const p=view.evidence_window.items.find(x=>x.parent_evidence_id===r.evidence_id);assert.ok(p);assert.match(p.excerpt,/src\/caller.ts/);assert.match(p.excerpt,/"path_prefix":"src"/);assert.equal(p.projection_completeness,'PARTIAL');assert.equal(r.data.coverage.inspected_paths.length>80,true);
 });
+
+test('dot-suffixed relative module stems retain bounded actual forward and reverse candidates, not runtime resolution',async t=>{
+ const originals={
+  'src/main.ts':'import "./user.service";\nexport {x} from "./pair.part";\nimport "./nested.impl";\nimport "./explicit.ts";\nimport "./config.json";\nimport "./notes.txt";\nimport "./opaque.png";\nimport "./blocked.service";\nimport "../../outside.service";\nimport "pkg.user.service";\n',
+  'src/user.service.ts':'export const user=1;\n',
+  'src/pair.part':'literal file',
+  'src/pair.part.ts':'export const x=1;\n',
+  'src/nested.impl/index.ts':'export const nested=1;\n',
+  'src/explicit.ts':'export const explicit=1;\n',
+  'src/explicit.ts.ts':'export const decoy=1;\n',
+  'src/config.json':'{"version":1}',
+  'src/config.json.ts':'export const decoy=1;\n',
+  'src/notes.txt.ts':'export const decoy=1;\n',
+  'src/opaque.png.ts':'export const decoy=1;\n',
+  'src/blocked.service.js':'export const decoy=1;\n',
+  'src/secrets/private.ts':'PRIVATE_DOTTED_FIXTURE',
+  'outside/consumer.ts':'import "../src/user.service";\n'
+ };
+ const f=fixture(t,originals);fs.symlinkSync('secrets/private.ts',path.join(f.repo,'src','blocked.service.ts'));
+ const out=await f.call({path:'src/main.ts'});assertToolResultIntegrity(out);
+ const find=s=>out.data.local_candidates.find(r=>r.specifier===s);
+ await t.test('forward dotted stem',()=>{assert.deepEqual(find('./user.service'),{specifier:'./user.service',status:'SINGLE_LOCAL_CANDIDATE',path:'src/user.service.ts',sha256:digest(originals['src/user.service.ts'])});assert.equal(find('./nested.impl').path,'src/nested.impl/index.ts');});
+ await t.test('exact competing file is ambiguity, not an asserted resolution',()=>{const r=find('./pair.part');assert.equal(r.status,'AMBIGUOUS_LOCAL_CANDIDATES');assert.deepEqual(r.candidates.map(c=>c.path),['src/pair.part','src/pair.part.ts']);assert.ok(r.candidates.every(c=>c.sha256===digest(originals[c.path])));});
+ await t.test('known explicit extensions, protected, escaped and unrelated literal controls',()=>{
+  for(const [specifier,p] of [['./explicit.ts','src/explicit.ts'],['./config.json','src/config.json']])assert.deepEqual(find(specifier),{specifier,status:'SINGLE_LOCAL_CANDIDATE',path:p,sha256:digest(originals[p])});
+  for(const specifier of ['./notes.txt','./opaque.png'])assert.equal(find(specifier).status,'UNRESOLVED_WITHIN_BOUNDED_SCOPE');
+  assert.equal(find('./blocked.service').status,'BLOCKED_OR_UNVERIFIED');assert.equal(find('../../outside.service').status,'BLOCKED_OUTSIDE_REPO');assert.equal(find('pkg.user.service').status,'NOT_LOCAL');assert.doesNotMatch(JSON.stringify(out),/PRIVATE_DOTTED_FIXTURE/);
+  assert.equal(out.data.coverage.repository_absence_proven,false);assert.equal(out.data.coverage.source_semantics_verified,false);
+ });
+ await t.test('reverse actual same candidate and hash; no unscoped or semantic claims',async()=>{
+  for(const p of ['src/user.service.ts','src/pair.part.ts','src/pair.part','src/nested.impl/index.ts']){
+   const r=await f.call({path:p,direction:'incoming',path_prefix:'src',limit:1});assertToolResultIntegrity(r);assert.equal(r.data.incoming_candidates.length,1);
+   const row=r.data.incoming_candidates[0];assert.equal(row.source_path,'src/main.ts');assert.equal(row.source_sha256,digest(originals['src/main.ts']));assert.equal(row.target_path,p);assert.equal(row.target_sha256,digest(originals[p]));assert.equal(row.authority,'LEXICAL_INCOMING_CANDIDATE_NOT_CALL_EDGE');assert.equal(r.data.coverage.candidate_limit_reached,true);assert.equal(r.data.coverage.call_edges_verified,false);assert.equal(r.data.coverage.repository_absence_proven,false);
+  }
+  for(const p of ['src/explicit.ts.ts','src/config.json.ts','src/notes.txt.ts','src/opaque.png.ts','src/blocked.service.js'])assert.deepEqual((await f.call({path:p,direction:'incoming',path_prefix:'src'})).data.incoming_candidates,[]);
+  await assert.rejects(f.call({path:'src/blocked.service.ts',direction:'incoming'}),/DEPENDENCY_MAP_TARGET_NOT_ADMITTED/);
+ });
+ const original=await f.runtime.execute({role:'code_scout',selectedSkillIds:['source-call-path-trace'],tool:'source.read',arguments:{path:'src/user.service.ts'}});assert.equal(original.data.sha256,digest(originals['src/user.service.ts']));assert.equal(original.data.content,originals['src/user.service.ts']);
+ for(const [p,s] of Object.entries(originals))assert.equal(fs.readFileSync(path.join(f.repo,p),'utf8'),s);
+});
