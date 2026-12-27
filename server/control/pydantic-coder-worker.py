@@ -85,23 +85,36 @@ def _metric_event(chunk):
     return out
 
 class ScoutTerminalStream(httpx2.AsyncByteStream):
-    """Observe only the existing Gate terminal marker, not model events.
+    """Observe only exact Gate terminal markers and bounded timeout diagnostics.
 
     OpenAI SDK hides [DONE] and accepts ordinary EOF. Hold the raw chunk
     completing one standalone marker until transport EOF; a premature EOF
     or any later bytes cannot qualify a Scout tool/result. Original chunks
-    are yielded unchanged, with no content/JSON parsing or unbounded buffer.
+    are yielded unchanged; normal model content is never parsed or buffered.
     """
     _markers=(b"data: [DONE]",b"data:[DONE]")
-    def __init__(self,inner):
-        self.inner=inner;self.verified=False
+    def __init__(self,inner,on_timeout=None):
+        self.inner=inner;self.verified=False;self.on_timeout=on_timeout
         self._line=b"";self._overlong=False;self._event_lines=0;self._marker=False
+        self._error_event=False;self._timeout=False
+    @staticmethod
+    def _timeout_data(line):
+        # Only one exact bounded Core error data line, never normal model data.
+        if not line.startswith(b"data: "):return False
+        raw=line[6:]
+        if not 1<=len(raw)<=1024 or b"\\" in raw:return False
+        try:
+            value=_strict_json(raw)
+            return value=={"error":{"code":"UPSTREAM_STREAM_INTERRUPTED"},"generation_outcome":"UNKNOWN","backend_slot_status":"RECOVERY_PENDING","transport_failure_kind":"UPSTREAM_TIMEOUT","transport_failure_phase":"SSE_BODY"}
+        except (TypeError,ValueError,UnicodeError):return False
     def _feed(self,chunk):
-        # Only retain a bounded possible marker/CR, never a source/output line.
+        # Ordinary lines still retain only a possible marker/CR. Permit a
+        # bounded data line solely after the first exact event:error line.
         pieces=chunk.split(b"\n")
         for index,piece in enumerate(pieces):
             if not self._overlong:
-                if len(self._line)+len(piece)>13:self._line=b"";self._overlong=True
+                limit=1031 if self._error_event and self._event_lines==1 else 13
+                if len(self._line)+len(piece)>limit:self._line=b"";self._overlong=True
                 else:self._line+=piece
             if index==len(pieces)-1:break
             line=self._line[:-1] if self._line.endswith(b"\r") else self._line
@@ -109,22 +122,33 @@ class ScoutTerminalStream(httpx2.AsyncByteStream):
                 if self._marker:
                     if self._event_lines!=1 or index!=len(pieces)-2 or pieces[-1]:
                         raise RuntimeError("PYDANTIC_SCOUT_STREAM_TERMINAL_INVALID")
-                    return True
-                self._event_lines=0
+                    return "DONE"
+                if self._timeout and self._event_lines==2:
+                    # Error diagnostics never qualify a completion marker.
+                    # Do not attribute a phase if later bytes contradict EOF.
+                    if index!=len(pieces)-2 or pieces[-1]:
+                        raise RuntimeError("PYDANTIC_SCOUT_STREAM_TERMINAL_INVALID")
+                    return "TIMEOUT"
+                self._event_lines=0;self._error_event=False;self._timeout=False
             else:
                 self._event_lines+=1
                 if not self._overlong and line in self._markers:self._marker=True
+                if self.on_timeout is not None and not self._overlong:
+                    if self._event_lines==1:self._error_event=line==b"event: error"
+                    elif self._event_lines==2 and self._error_event:self._timeout=self._timeout_data(line)
             self._line=b"";self._overlong=False
         return False
     async def __aiter__(self):
         iterator=self.inner.__aiter__()
         async for chunk in iterator:
-            if self._feed(chunk):
-                # The Gate emits this marker only after completion/release.
-                # Drain the same transport before handing it to the SDK.
+            terminal=self._feed(chunk)
+            if terminal:
+                # Read EOF before either completion or an error observation.
+                # An error never sets verified, even if the SDK returns.
                 async for trailing in iterator:
                     if trailing:raise RuntimeError("PYDANTIC_SCOUT_STREAM_TERMINAL_INVALID")
-                self.verified=True
+                if terminal=="DONE":self.verified=True
+                else:self.on_timeout()
                 yield chunk
                 return
             yield chunk
@@ -418,7 +442,18 @@ def main():
             if actual_stream and (scout_streaming or config.get("mode")!="scout"):
                 if response.headers.get("content-type","").split(";")[0].strip().lower()!="text/event-stream" or response.headers.get("content-encoding","identity").lower()!="identity" or not isinstance(response.stream,httpx2.AsyncByteStream):
                     raise RuntimeError("PYDANTIC_SCOUT_STREAM_TERMINAL_INVALID")
-                model.scout_terminal=ScoutTerminalStream(response.stream)
+                on_timeout=None
+                if config.get("mode")=="scout" and config["inference_support"] and scout_streaming and response.request.method=="POST" and str(response.request.url)==config["gate_url"].rstrip("/")+"/chat/completions" and response.headers.get_list("content-type")==["text/event-stream"] and response.headers.get_list("content-encoding") in ([],["identity"]):
+                    request_content=response.request.content
+                    def on_timeout():
+                        # Do not reparse or hash successful generation traffic.
+                        # Bind only a complete observed error to the actual request.
+                        try:
+                            body=_strict_json(request_content)
+                            if not isinstance(body,dict) or body.get("model")!=config["model"] or body.get("max_tokens")!=config["max_tokens"] or body.get("ai_core_inference")!=config["inference_support"] or body.get("cache_prompt") is not True or body.get("stream") is not True:return
+                        except (TypeError,ValueError,UnicodeError):return
+                        rpc("transport_failure",status=200,code="UPSTREAM_STREAM_INTERRUPTED",stream=True,wire_sha256=hashlib.sha256(request_content).hexdigest(),transport_failure_phase="SSE_BODY")
+                model.scout_terminal=ScoutTerminalStream(response.stream,on_timeout=on_timeout)
                 response.stream=model.scout_terminal
             if config["inference_support"]:
                 rpc("support",stream=actual_stream,headers={name:response.headers.get(name,"") for name in names})

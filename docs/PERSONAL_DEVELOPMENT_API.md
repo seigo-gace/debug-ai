@@ -97,5 +97,8 @@ acceptance entry for a fresh Run.
   and generation are separate. A later refusal, no eligible smaller view,
   exhausted request limit or unknown result is not success and does not
   authorize further replay. Preserve source/intent and both capacity and
-  timeout evidence when applicable. Native HTTP timeout phase is an optional
-  trusted pre-SSE diagnostic; a missing native SSE-body phase remains unknown.
+  timeout evidence when applicable. Native timeout phase is an optional trusted pre-SSE HTTP or complete
+  canonical SSE_BODY diagnostic; a missing or ambiguous phase stays unknown.
+  An initial capacity refusal has no retained tool history to safely shrink.
+  Preserve its exact pre-generation proof and hold the original Run; inspect
+  the actual initial wire and context evidence before changing any policy.

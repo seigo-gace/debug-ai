@@ -16,7 +16,7 @@ class Driver:
  def healthy(self,spec):return True
  def start(self,spec):raise RuntimeError('unexpected physical launch')
  def stop(self,spec):raise RuntimeError('unexpected stop')
-retry=os.getenv('C_NATIVE_TIMEOUT_AFTER_REFUSAL')=='1';counts={'count':0,'gen':0};stream_modes=[];actual_counts=[];request_digests=[]
+sse_body=os.getenv('C_NATIVE_TIMEOUT_SSE_BODY')=='1';retry=os.getenv('C_NATIVE_TIMEOUT_AFTER_REFUSAL')=='1';counts={'count':0,'gen':0};stream_modes=[];actual_counts=[];request_digests=[];sse_observed={'partial':0,'timeout':0}
 class Backend(BaseHTTPRequestHandler):
  def log_message(self,*_):pass
  def reply(self,payload):
@@ -33,7 +33,12 @@ class Backend(BaseHTTPRequestHandler):
   assert self.path=='/v1/chat/completions';counts['gen']+=1;n=counts['gen'];assert n<=3
   stream_modes.append(d.get('stream',False));assert stream_modes[-1] == (os.getenv('C_NATIVE_TIMEOUT_STREAM')=='1')
   if n==3:
-   time.sleep(0.5) # fixture socket expires before response headers, no real model
+   if sse_body:
+    assert d.get('stream') is True
+    part={'id':'fixture-3','created':int(time.time()),'model':MODEL,'object':'chat.completion.chunk','choices':[{'index':0,'delta':{'content':'PRIVATE_PARTIAL_PROGRESS_FIXTURE'},'finish_reason':None}]}
+    raw=('data: '+json.dumps(part)+'\n\n').encode()
+    self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers();self.wfile.write(raw);self.wfile.flush()
+   time.sleep(0.5) # fixture socket inactivity only, no real model
    return
   file=('a.js','b.js')[n-1];msg={'role':'assistant','content':None,'tool_calls':[{'id':f'call_{n}','type':'function','function':{'name':'source_read','arguments':json.dumps({'path':file})}}]};finish='tool_calls'
   base={'id':f'fixture-{n}','created':int(time.time()),'model':MODEL};usage={'prompt_tokens':500,'completion_tokens':20,'total_tokens':520}
@@ -52,6 +57,30 @@ def fixture_connection(spec,*,timeout=3,upstream=False):
 exact_gate.backend_http_connection=fixture_connection
 OriginalHandler=make_handler(coordinator,'mimo9b','fixture-only')
 class Gate(OriginalHandler):
+ def setup(self):
+  super().setup()
+  if not sse_body:return
+  original=self.wfile;mode=os.getenv('C_NATIVE_TIMEOUT_WIRE','canonical')
+  class Writer:
+   def __getattr__(self,name):return getattr(original,name)
+   def write(self,raw):
+    if b'PRIVATE_PARTIAL_PROGRESS_FIXTURE' in raw:sse_observed['partial']+=1
+    if b'event: error\ndata: ' in raw and b'"transport_failure_phase": "SSE_BODY"' in raw:
+     sse_observed['timeout']+=1
+     # Mutate only the real Core terminal diagnostic for negative tests;
+     # never invent the upstream fault or touch the preceding progress.
+     if mode=='duplicate':raw=raw[:-3]+b',"transport_failure_phase":"SSE_BODY"}\n\n'
+     elif mode=='foreign':raw=raw.replace(b'SSE_BODY',b'RESPONSE_HEADERS')
+     elif mode=='legacy':raw=raw.replace(b', "transport_failure_phase": "SSE_BODY"',b'')
+     elif mode=='oversize':raw=raw[:-3]+b',"padding":"'+b'x'*1024+b'"}\n\n'
+     elif mode=='truncated':raw=raw[:-1]
+     elif mode=='trailing':raw+=b'data: [DONE]\n\n'
+     elif mode=='split':
+      for chunk in (raw[:13],raw[13:27],raw[27:]):original.write(chunk);original.flush();time.sleep(0.02)
+      return len(raw)
+     elif mode!='canonical':raise AssertionError(mode)
+    return original.write(raw)
+  self.wfile=Writer()
  def _send(self,status,payload,*,headers=()):
   mode=os.getenv('C_NATIVE_TIMEOUT_WIRE','canonical')
   if status==503 and payload.get('transport_failure_phase')=='RESPONSE_HEADERS' and mode!='canonical':
@@ -67,6 +96,7 @@ gate=ThreadingHTTPServer(('127.0.0.1',0),Gate)
 for x in (backend,gate):threading.Thread(target=x.serve_forever,daemon=True).start()
 try:
  env={**os.environ,'FACTORY_GATE_URL':f'http://127.0.0.1:{gate.server_address[1]}/v1','FACTORY_GATE_KEY':'fixture-only','NO_PROXY':'127.0.0.1,localhost','no_proxy':'127.0.0.1,localhost'};env={k:v for k,v in env.items() if not(k.lower().endswith('_proxy') and k.lower()!='no_proxy')};p=subprocess.run(sys.argv[1:],env=env)
+ if sse_body:assert sse_observed=={'partial':1,'timeout':1};print('OBSERVED_CORE_SSE',json.dumps(sse_observed))
  print('NATIVE_TIMEOUT_SUMMARY',json.dumps({'counts':counts,'active':coordinator.active,'orphaned':sorted(coordinator.orphaned),'returncode':p.returncode}));assert counts=={'count':4 if retry else 3,'gen':3} and coordinator.active['mimo9b']==0 and coordinator.orphaned=={'mimo9b'};print('TIMEOUT_COUNTS',json.dumps({'counts':actual_counts,'request_digests':request_digests,'model_dispatches':counts['gen']}));print('SCOUT_STREAM_MODES',json.dumps(stream_modes));sys.exit(p.returncode)
 finally:
  for x in (gate,backend):x.shutdown();x.server_close()

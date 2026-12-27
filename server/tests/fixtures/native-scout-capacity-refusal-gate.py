@@ -27,7 +27,7 @@ class Backend(BaseHTTPRequestHandler):
   if self.path=='/v1/chat/completions/input_tokens':
    counts['count']+=1
    assert d['max_tokens']==4096
-   count=[500,3800 if projected else 800,5720,5720 if second else 3600][min(counts['count']-1,3)]
+   count=5720 if os.getenv('C_NATIVE_422_INITIAL')=='1' else [500,3800 if projected else 800,5720,5720 if second else 3600][min(counts['count']-1,3)]
    actual_counts.append(count);request_digests.append(hashlib.sha256(json.dumps(d,sort_keys=True).encode()).hexdigest())
    self.reply({'input_tokens':count});return
   assert self.path=='/v1/chat/completions';counts['gen']+=1;n=counts['gen'];assert n<=(3 if retry else 2)
@@ -70,6 +70,6 @@ gate=ThreadingHTTPServer(('127.0.0.1',0),FixtureGate)
 for x in (backend,gate):threading.Thread(target=x.serve_forever,daemon=True).start()
 try:
  env={**os.environ,'FACTORY_GATE_URL':f'http://127.0.0.1:{gate.server_address[1]}/v1','FACTORY_GATE_KEY':'fixture-only','NO_PROXY':'127.0.0.1,localhost','no_proxy':'127.0.0.1,localhost'};env={k:v for k,v in env.items() if not(k.lower().endswith('_proxy') and k.lower()!='no_proxy')};p=subprocess.run(sys.argv[1:],env=env)
- print('B40_NATIVE_SUMMARY',json.dumps({'counts':counts,'active':coordinator.active,'orphaned':sorted(coordinator.orphaned),'returncode':p.returncode}));assert counts==({'count':4,'gen':2} if second else {'count':4,'gen':3} if retry and not bad and not projected and not os.getenv('C_NATIVE_422_LIMIT') else {'count':3,'gen':2}) and coordinator.active['mimo9b']==0 and not coordinator.orphaned;print('CAPACITY_REFUSAL_COUNTS',json.dumps({'counts':actual_counts,'request_digests':request_digests,'model_dispatches':counts['gen']}));print('SCOUT_STREAM_MODES',json.dumps(stream_modes));sys.exit(p.returncode)
+ print('B40_NATIVE_SUMMARY',json.dumps({'counts':counts,'active':coordinator.active,'orphaned':sorted(coordinator.orphaned),'returncode':p.returncode}));assert counts==({'count':1,'gen':0} if os.getenv('C_NATIVE_422_INITIAL')=='1' else {'count':4,'gen':2} if second else {'count':4,'gen':3} if retry and not bad and not projected and not os.getenv('C_NATIVE_422_LIMIT') else {'count':3,'gen':2}) and coordinator.active['mimo9b']==0 and not coordinator.orphaned;print('CAPACITY_REFUSAL_COUNTS',json.dumps({'counts':actual_counts,'request_digests':request_digests,'model_dispatches':counts['gen']}));print('SCOUT_STREAM_MODES',json.dumps(stream_modes));sys.exit(p.returncode)
 finally:
  for x in (gate,backend):x.shutdown();x.server_close()
