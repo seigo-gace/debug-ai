@@ -87,6 +87,29 @@ function structuredVerificationInput(raw,env=process.env){
   return {repo,selectedPaths:paths("paths"),changeScope:paths("change_scope"),task:body.task??"",...(candidateRef?{candidateRef}:{})};
 }
 
+// A successful HTTP exchange may contain a stale or foreign verification.
+// Validate only existing owner receipt fields; this cannot establish fresh
+// execution against the same identity or authorize any additional action.
+function assertStructuredVerificationReceipt(result,body){
+  const fail=()=>{throw Error("VERIFY_STRUCTURED_RECEIPT_MISMATCH_OUTCOME_UNKNOWN");};
+  if(!result||typeof result!=="object"||Array.isArray(result)||
+    result.schema!=="debugai.verify-result/v1"||result.repo!==body.repo||
+    result.read_only!==true||result.patch_applied!==false||
+    !["PASS","FAIL","UNKNOWN","INSUFFICIENT_EVIDENCE"].includes(result.verdict))fail();
+  if(!body.candidateRef){
+    if(Object.hasOwn(result,"candidate_ref")||Object.hasOwn(result,"review_target")&&
+      (!result.review_target||Object.keys(result.review_target).sort().join("|")!=="kind"||result.review_target.kind!=="BASELINE_SOURCE"))fail();
+    return;
+  }
+  const ref=result.candidate_ref,target=result.review_target;
+  if(Object.hasOwn(result,"review_target")&&(!target||target.kind!=="ISOLATED_CANDIDATE"||
+    target.candidate_id!==body.candidateRef.id||target.candidate_hash!==body.candidateRef.candidate_hash))fail();
+  if(!ref||typeof ref!=="object"||Array.isArray(ref)||
+    ref.id!==body.candidateRef.id||ref.candidate_hash!==body.candidateRef.candidate_hash||
+    typeof ref.diff_hash!=="string"||!/^[a-f0-9]{64}$/.test(ref.diff_hash)||
+    !Array.isArray(ref.files)||!ref.files.length||ref.files.some(p=>typeof p!=="string"||!p.length||p.includes("\0")))fail();
+}
+
 // Structured MCP candidate intake preserves the exact path array and literal
 // purpose. Existing server Run/candidate/RepoPolicy checks remain authoritative.
 // The packet codec trims outer path whitespace: reject it instead of retargeting.
@@ -218,7 +241,9 @@ async function execute(argv,{env=process.env,cwd=process.cwd()}={}){
   }else if(command==="verify"){
     if(Object.hasOwn(parsed.flags,"input-json")){
       if(parsed.positional.length||Object.keys(parsed.flags).some(k=>!["input-json","url","no-summary"].includes(k)))throw Error("VERIFY_STRUCTURED_FLAG_CONFLICT");
-      result=await request("/v1/verify",{method:"POST",body:structuredVerificationInput(parsed.flags["input-json"],env)});
+      const body=structuredVerificationInput(parsed.flags["input-json"],env);
+      result=await request("/v1/verify",{method:"POST",body});
+      assertStructuredVerificationReceipt(result,body);
     }else{
       const repo=serverRepo(parsed.flags.repo||cwd,env);result=await request("/v1/verify",{method:"POST",body:{repo,selectedPaths:splitList(parsed.flags.paths),changeScope:splitList(parsed.flags["change-scope"]),task:parsed.positional.join(" ").trim()}});
     }

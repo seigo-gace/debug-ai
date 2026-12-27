@@ -468,6 +468,17 @@ function summarizeAiTelemetry(items,{toolWallMs=0,toolCallsExecutedCurrent=0,too
   const out={schema:"debugai.role-runtime-telemetry/v2",scope:"CURRENT_INVOCATION",llm_calls:calls.length,llm_calls_with_telemetry:measuredCalls,tool_wall_ms_current:Math.max(0,Math.floor(Number(toolWallMs)||0)),tool_calls_executed_current:Math.max(0,Math.floor(Number(toolCallsExecutedCurrent)||0)),tool_calls_reused_current:Math.max(0,Math.floor(Number(toolCallsReusedCurrent)||0))};
   for(const key of ["queue_wait_ms","prepare_ms","upstream_request_wall_ms","parse_validate_ms","role_wall_ms","request_bytes","response_bytes","prompt_eval_ms","decode_ms","cache_hit_tokens","cache_miss_tokens"]){const m=telemetryKnownSum(calls,key);out[`${key}_known_sum`]=m.sum;out[`${key}_measured_calls`]=m.measured;}
   for(const key of ["prompt_tokens","completion_tokens","total_tokens"]){const m=telemetryKnownSum(calls,key);out[`${key}_known_sum`]=m.sum;out[`${key}_measured_calls`]=m.measured;out[`${key}_complete`]=calls.length>0&&m.measured===calls.length;}
+  // Reasoning usage is a subset of observed completion tokens, not an
+  // estimate or a proof of provider budget application. Retain partial
+  // coverage separately so unknown calls cannot look like zero reasoning.
+  const observedThinking=calls.map(item=>{
+    const n=item?.thinking_tokens,c=item?.completion_tokens;
+    return Number.isSafeInteger(n)&&n>=0&&Number.isSafeInteger(c)&&c>=n?{thinking_tokens:n}:null;
+  });
+  const thinking=telemetryKnownSum(observedThinking,"thinking_tokens");
+  out.thinking_tokens_known_sum=Number.isSafeInteger(thinking.sum)?thinking.sum:null;
+  out.thinking_tokens_measured_calls=thinking.measured;
+  out.thinking_tokens_complete=calls.length>0&&thinking.measured===calls.length&&out.thinking_tokens_known_sum!==null;
   const cacheHits=telemetryKnownSum(calls,"cache_hit_tokens"),cacheMisses=telemetryKnownSum(calls,"cache_miss_tokens");
   out.cache_telemetry_complete=calls.length>0&&cacheHits.measured===calls.length&&cacheMisses.measured===calls.length;
   const cacheObserved=out.cache_telemetry_complete?(cacheHits.sum+cacheMisses.sum):null;

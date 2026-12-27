@@ -39,3 +39,16 @@ test("single-shot role exposes telemetry through existing workflow-visible progr
   assert.deepEqual(out.tool_loop.progress.runtime_telemetry,out.tool_loop.telemetry);
   assert.equal(out.tool_loop.telemetry.tool_calls_executed_current,0);
 });
+test("role aggregate retains only observed thinking counts across complete, partial and invalid calls",()=>{
+  for (const [calls,sum,measured,complete] of [
+    [[{thinking_tokens:0,completion_tokens:4},{thinking_tokens:3,completion_tokens:7}],3,2,true],
+    [[{thinking_tokens:3,completion_tokens:7},{thinking_tokens:null,completion_tokens:7},{}],3,1,false],
+    [[{thinking_tokens:8,completion_tokens:7},{thinking_tokens:-1,completion_tokens:7},{thinking_tokens:1.5,completion_tokens:7},{thinking_tokens:2}],null,0,false],
+    [[],null,0,false],
+  ]) {
+    const r=summarizeAiTelemetry(calls);
+    assert.equal(r.thinking_tokens_known_sum,sum);
+    assert.equal(r.thinking_tokens_measured_calls,measured);
+    assert.equal(r.thinking_tokens_complete,complete);
+  }
+});

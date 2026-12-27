@@ -13,10 +13,10 @@ const TEMP_FILENAME = /^\.runtime-evidence-[a-f0-9]{32}\.tmp$/;
 const DEFAULT_MAX_RECORD_BYTES = 2 * 1024 * 1024;
 const FORBIDDEN_PERMISSION_MASK = 0o077;
 const TELEMETRY_COUNT_FIELDS = new Set([
-  "prompt_tokens", "completion_tokens", "total_tokens", "cache_hit_tokens", "cache_miss_tokens",
+  "prompt_tokens", "completion_tokens", "total_tokens", "cache_hit_tokens", "cache_miss_tokens", "thinking_tokens",
 ].flatMap(name => [`${name}_known_sum`, `${name}_measured_calls`]));
 const TELEMETRY_COMPLETE_FIELDS = new Set([
-  "prompt_tokens_complete", "completion_tokens_complete", "total_tokens_complete",
+  "prompt_tokens_complete", "completion_tokens_complete", "total_tokens_complete", "thinking_tokens_complete",
 ]);
 
 function isPublicTelemetryMetric(record, key, value) {
