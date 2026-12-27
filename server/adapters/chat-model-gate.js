@@ -97,6 +97,20 @@ function reportedGateRecovery(body,code){
   if(typeof body!=="string"||Buffer.byteLength(body,"utf8")>1024||!GENERATION_RECOVERY_CODES.has(code)||reportedGateErrorCode(body)!==code)return null;
   try{const v=JSON.parse(body);return validateReportedGenerationRecovery({schema:"debugai.ai-core-generation-recovery/v1",server_reported:true,generation_outcome:v.generation_outcome,backend_slot_status:v.backend_slot_status,transport_failure_kind:v.transport_failure_kind===undefined?null:v.transport_failure_kind},code);}catch{return null;}
 }
+// Optional transport phase is diagnostic only; the v1 recovery receipt
+// remains exactly unchanged for old producers and readers.
+function validateReportedTransportFailurePhase(phase,recovery,code){
+  if(validateReportedGenerationRecovery(recovery,code)?.transport_failure_kind!=="UPSTREAM_TIMEOUT")return null;
+  return (code==="UPSTREAM_UNAVAILABLE"&&["REQUEST_DISPATCH","RESPONSE_HEADERS","RESPONSE_BODY"].includes(phase)||code==="UPSTREAM_STREAM_INTERRUPTED"&&phase==="SSE_BODY")?phase:null;
+}
+function reportedGateTransportFailurePhase(raw,code,recovery){
+  // The new Core wire is a fixed five-field plain-string envelope. Do not
+  // infer phase from ambiguous JSON, escaped keys, extra values or old bodies.
+  if(typeof raw!=="string"||Buffer.byteLength(raw,"utf8")>1024||raw.includes("\\")||(raw.match(/"[^"]*"/g)||[]).length!==11)return null;
+  try{const v=JSON.parse(raw);if(!v||Array.isArray(v)||Object.keys(v).sort().join(",")!=="backend_slot_status,error,generation_outcome,transport_failure_kind,transport_failure_phase"||!v.error||Array.isArray(v.error)||Object.keys(v.error).join(",")!=="code")return null;
+    return validateReportedTransportFailurePhase(v.transport_failure_phase,recovery,code);
+  }catch{return null;}
+}
 function validateReportedTokenBudget(value,code){
   if(!["LOCAL_CHAT_CONTEXT_INSUFFICIENT","LOCAL_CHAT_UPSTREAM_REJECTED"].includes(code)||!value||
      Object.keys(value).sort().join(",")!=="context_tokens,effective_max_tokens,input_tokens,requested_max_tokens")return null;
@@ -133,7 +147,8 @@ async function readGateErrorDiagnostics(response){
     // use the parsed shape alone: JSON.parse silently discards duplicate
     // keys, including escaped aliases that overwrite a contradictory error.
     const confirmed_admission=code==="ADMISSION_DEADLINE_EXPIRED"&&parsed&&/^[ \t\r\n]*\{[ \t\r\n]*"error"[ \t\r\n]*:[ \t\r\n]*\{[ \t\r\n]*"code"[ \t\r\n]*:[ \t\r\n]*"ADMISSION_DEADLINE_EXPIRED"[ \t\r\n]*\}[ \t\r\n]*\}[ \t\r\n]*$/.test(raw);
-    return {code,token_budget:reportedGateTokenBudget(raw,code),confirmed_admission:Boolean(confirmed_admission),recovery:reportedGateRecovery(raw,code)};
+    const recovery=reportedGateRecovery(raw,code),transport_failure_phase=reportedGateTransportFailurePhase(raw,code,recovery);
+    return {code,token_budget:reportedGateTokenBudget(raw,code),confirmed_admission:Boolean(confirmed_admission),recovery,...(transport_failure_phase?{transport_failure_phase}:{})};
   }catch{return empty;}
 }
 async function readGateErrorCode(response){return (await readGateErrorDiagnostics(response)).code;}
@@ -212,7 +227,7 @@ async function readStream(r,modelId,onDelta,{onChunk=null,includeMetrics=false,c
       const terminal=trustTerminalFailure&&lines.length===2&&/^event: ?error$/.test(lines[0])&&lines[1].startsWith("data:")?reportedGateTerminalFailure(data):null;
       if(terminal){terminalFailure=terminal;return;}
       const code=reportedGateErrorCode(data),recovery=reportedGateRecovery(data,code);
-      if(recovery)fail("CHAT_STREAM_UPSTREAM_FAILED",{dispatch_mode:"model_gates",upstream_reported_code:code,upstream_generation_recovery:recovery,dispatch_started:true,retryable:false});
+      if(recovery){const phase=reportedGateTransportFailurePhase(data,code,recovery);fail("CHAT_STREAM_UPSTREAM_FAILED",{dispatch_mode:"model_gates",upstream_reported_code:code,upstream_generation_recovery:recovery,...(phase?{upstream_transport_failure_phase:phase}:{}),dispatch_started:true,retryable:false});}
     }
     if(commandEnvelope&&lines.some(line=>/^event(?::|$)/.test(line)&&line.slice(6).replace(/^ /,"")!=="message"))fail("CHAT_STREAM_EVENT_INVALID");
     if(!data){if(lines.some(x=>x.startsWith("event:")&&!x.includes("message")))fail("CHAT_STREAM_EVENT_INVALID");return;}
@@ -317,7 +332,7 @@ async function executeChat({spec,model="qwen35",options,fetchImpl,apiKey,transpo
   const serialized=JSON.stringify(body),dispatch=(options.aiCoreCove||options.aiCoreReflection||options.aiCoreContinuation)?{request_body_sha256:createHash("sha256").update(serialized).digest("hex"),user_prompt_sha256:(body.ai_core_cove||body.ai_core_reflection)?.question_sha256??body.ai_core_continuation?.continuation_sha256}:chatDispatchDigests(body,serialized);
   if(options.aiCoreCove||options.aiCoreReflection||options.aiCoreContinuation)await options.dispatchBudget({kind:"MODEL_REQUEST"});
   let response;try{response=await fetchImpl(spec.origin+"/v1/chat/completions",{...req,method:"POST",body:serialized});}catch{fail("CHAT_GATE_TRANSPORT_FAILED",{dispatch_mode:"model_gates",dispatch_started:true,retryable:false,outcome_unknown:true});}
-  if(!response?.ok||response.status!==200){const diagnostic=await readGateErrorDiagnostics(response);const contextRefusal=require("./core-inference-support.js").readContextRefusal(response,model,body,diagnostic.token_budget,diagnostic.code);const ambiguousCompletion=require("../roles.js").isPersonalModel(model)&&response?.status===502&&(!body.stream&&(diagnostic.code==="UPSTREAM_COMPLETION_CONTRACT_INVALID"||Boolean(options.aiCoreContinuation)&&diagnostic.code==="MODEL_LOCAL_CONTINUATION_CACHE_OFF_CONTRADICTION")||body.stream&&diagnostic.code==="UPSTREAM_STREAM_CONTRACT_INVALID");fail(body.stream?"CHAT_STREAM_HTTP":"CHAT_GATE_HTTP",{status:response?.status??null,dispatch_mode:"model_gates",upstream_reported_code:diagnostic.code,...(contextRefusal?{upstream_token_budget:diagnostic.token_budget,upstream_context_refusal:contextRefusal}:{}),...(diagnostic.recovery?{upstream_generation_recovery:diagnostic.recovery,dispatch_started:true,retryable:false}:ambiguousCompletion||require("../roles.js").isPersonalModel(model)&&response?.status===429&&diagnostic.code==="ADMISSION_DEADLINE_EXPIRED"&&!diagnostic.confirmed_admission?{dispatch_started:true,retryable:false,outcome_unknown:true}:{})});}
+  if(!response?.ok||response.status!==200){const diagnostic=await readGateErrorDiagnostics(response);const contextRefusal=require("./core-inference-support.js").readContextRefusal(response,model,body,diagnostic.token_budget,diagnostic.code);const ambiguousCompletion=require("../roles.js").isPersonalModel(model)&&response?.status===502&&(!body.stream&&(diagnostic.code==="UPSTREAM_COMPLETION_CONTRACT_INVALID"||Boolean(options.aiCoreContinuation)&&diagnostic.code==="MODEL_LOCAL_CONTINUATION_CACHE_OFF_CONTRADICTION")||body.stream&&diagnostic.code==="UPSTREAM_STREAM_CONTRACT_INVALID");fail(body.stream?"CHAT_STREAM_HTTP":"CHAT_GATE_HTTP",{status:response?.status??null,dispatch_mode:"model_gates",upstream_reported_code:diagnostic.code,...(contextRefusal?{upstream_token_budget:diagnostic.token_budget,upstream_context_refusal:contextRefusal}:{}),...(diagnostic.recovery?{upstream_generation_recovery:diagnostic.recovery,...(diagnostic.transport_failure_phase?{upstream_transport_failure_phase:diagnostic.transport_failure_phase}:{}),dispatch_started:true,retryable:false}:ambiguousCompletion||require("../roles.js").isPersonalModel(model)&&response?.status===429&&diagnostic.code==="ADMISSION_DEADLINE_EXPIRED"&&!diagnostic.confirmed_admission?{dispatch_started:true,retryable:false,outcome_unknown:true}:{})});}
   let weightIdentity=null,localBudget=null,inferenceSupportReceipt=null,inferenceAuditReceipt=null,inferenceCoveReceipt=null,inferenceReflectionReceipt=null,inferenceContinuationReceipt=null;
   if(response?.ok){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);localBudget=readLocalTokenBudget(response,body.max_tokens);if(options.aiCoreInference!==undefined){inferenceSupportReceipt=require("./core-inference-support.js").readSupportReceipt(response,model,body,localBudget);if(options.aiCoreCove)inferenceCoveReceipt=require("./core-inference-support.js").readCoveReceipt(response,body);else if(options.aiCoreReflection)inferenceReflectionReceipt=require("./core-inference-support.js").readReflectionReceipt(response,body);else if(options.aiCoreContinuation)inferenceContinuationReceipt=require("./core-continuation.js").readContinuationReceipt(response,body,inferenceSupportReceipt);else inferenceAuditReceipt=require("./core-inference-support.js").readAuditReceipt(response,body,model);}}catch(e){await response.body?.cancel?.();if(body.stream&&require("../roles.js").isPersonalModel(model)&&options.aiCoreInference!==undefined)fail(e.code||"AI_CORE_INFERENCE_SUPPORT_RECEIPT_INVALID",{dispatch_mode:"model_gates",dispatch_started:true,retryable:false,outcome_unknown:true});throw e;}}
   if(body.stream){
@@ -348,4 +363,4 @@ function validatedDispatchPhaseReceipts(value){
   if(value.some((row,i)=>!row||row.phase!==i+1||hashes.some(k=>typeof row[k]!=="string"||! /^[a-f0-9]{64}$/.test(row[k]))||tokens.some(k=>row[k]!=null&&(!Number.isSafeInteger(row[k])||row[k]<0))))return null;
   return value.map(row=>({phase:row.phase,...Object.fromEntries(hashes.map(k=>[k,row[k]])),...Object.fromEntries(tokens.map(k=>[k,row[k]??null]))}));
 }
-module.exports={validateReportedTerminalFailure,validateDispatchedTerminalFailure,validatedDispatchPhaseReceipts,chatDispatchDigests,validateChat,executeChat,readStream,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode,readGateErrorCode,readGateErrorDiagnostics,reportedGateTokenBudget,validateReportedTokenBudget,reportedGateRecovery,validateReportedGenerationRecovery};
+module.exports={validateReportedTransportFailurePhase,reportedGateTransportFailurePhase,validateReportedTerminalFailure,validateDispatchedTerminalFailure,validatedDispatchPhaseReceipts,chatDispatchDigests,validateChat,executeChat,readStream,CHAT_SYSTEM_PROMPTS,readInferenceWeightIdentity,validateInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,reportedGateErrorCode,readGateErrorCode,readGateErrorDiagnostics,reportedGateTokenBudget,validateReportedTokenBudget,reportedGateRecovery,validateReportedGenerationRecovery};

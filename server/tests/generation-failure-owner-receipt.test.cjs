@@ -13,10 +13,11 @@ for(const [code,upstream,confirmed] of [["COMMAND_GATE_STREAM_INVALID","UPSTREAM
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));fs.mkdirSync(repo);fs.writeFileSync(path.join(repo,"a.js"),"module.exports=42;\n");
   const io=new FixtureIo(),policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io}),records=[];
   let dispatches=0;
+  const phase=code==="COMMAND_GATE_INFERENCE_HTTP"?"RESPONSE_HEADERS":undefined,reported=phase?{...receipt,transport_failure_kind:"UPSTREAM_TIMEOUT"}:receipt;
   const aiCore={call:async role=>{
     if(role==="causal_scout"){
       dispatches++;
-      throw Object.assign(Error(code),{code,outcome_unknown:true,meta:{role,dispatch_mode:"model_gates",dispatch_started:true,upstream_reported_code:upstream,...(code==="COMMAND_GATE_INFERENCE_HTTP"?{status:503}:{}),...(confirmed?{upstream_generation_recovery:receipt}:{}),private_body:"never output me"}});
+      throw Object.assign(Error(code),{code,outcome_unknown:true,meta:{role,dispatch_mode:"model_gates",dispatch_started:true,upstream_reported_code:upstream,...(code==="COMMAND_GATE_INFERENCE_HTTP"?{status:503}:{}),...(confirmed?{upstream_generation_recovery:reported,...(phase?{upstream_transport_failure_phase:phase}:{})}:{}),private_body:"never output me"}});
     }
     return{content:JSON.stringify({relevant_files:[],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};
   }};
@@ -26,8 +27,8 @@ for(const [code,upstream,confirmed] of [["COMMAND_GATE_STREAM_INVALID","UPSTREAM
   let current;for(let i=0;i<100;i++){current=authority.loadDurable(accepted.run_id);if(["BLOCKED","RETRY_WAIT","DONE"].includes(current.state.job_status))break;await new Promise(r=>setTimeout(r,10));}
   assert.equal(current.state.job_status,"BLOCKED");const saved=io.readRecord(current.manifest.workflow_input_refs.last_execution_failure).payload;
   assert.equal(saved.outcome_unknown,true);assert.equal(saved.retryable,false);assert.equal(saved.failure_class,"MODEL_GENERATION_OUTCOME_UNKNOWN");assert.equal(saved.upstream_reported_code,upstream);
-  assert.deepEqual(saved.upstream_generation_recovery,confirmed?receipt:undefined);
-  assert.deepEqual(records.find(r=>r.type==="execution_failure").payload.upstream_generation_recovery,saved.upstream_generation_recovery);
+  assert.deepEqual(saved.upstream_generation_recovery,confirmed?reported:undefined);assert.equal(saved.upstream_transport_failure_phase,phase);
+  assert.deepEqual(records.find(r=>r.type==="execution_failure").payload.upstream_generation_recovery,saved.upstream_generation_recovery);assert.equal(records.find(r=>r.type==="execution_failure").payload.upstream_transport_failure_phase,phase);
   assert.doesNotMatch(JSON.stringify(saved),/never output me/);
   const restarted=make(new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:io}));
   const recovery=await restarted.recoverStartup({awaitCompletion:true});

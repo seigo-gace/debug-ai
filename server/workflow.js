@@ -1338,6 +1338,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       if(candidateRecovery){
         failure.upstream_reported_code=meta.upstream_reported_code;
         failure.upstream_generation_recovery=candidateRecovery;
+        const phase=require("./adapters/chat-model-gate.js").validateReportedTransportFailurePhase(meta.upstream_transport_failure_phase,candidateRecovery,meta.upstream_reported_code);if(phase)failure.upstream_transport_failure_phase=phase;
       }
     }else if(terminal){
       Object.assign(failure,terminal);

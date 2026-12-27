@@ -24,6 +24,17 @@ test("Gate error SSE is an unknown generation, not a completed response, in both
   }
   await assert.rejects(readStream(stream(payload("UNAUTHORIZED")),"fixture",()=>{}, {commandEnvelope:true}),e=>e.code==="CHAT_STREAM_EVENT_INVALID"&&!e.outcome_unknown);
 });
+test("phase is retained only for canonical matching native timeout SSE and bound durable record",async()=>{
+  const body={error:{code:"UPSTREAM_STREAM_INTERRUPTED"},generation_outcome:"UNKNOWN",backend_slot_status:"RECOVERY_PENDING",transport_failure_kind:"UPSTREAM_TIMEOUT",transport_failure_phase:"SSE_BODY"};
+  for(const commandEnvelope of [false,true]){
+    for(const [value,phase] of [[body,"SSE_BODY"],[{...body,transport_failure_phase:"RESPONSE_HEADERS"},undefined],[{...body,transport_failure_kind:null},undefined],[{...body,error:{...body.error,message:"PRIVATE_PHASE"}},undefined]]){
+      await assert.rejects(readStream(stream(value),"fixture",()=>assert.fail("error is not content"),{commandEnvelope}),e=>{assert.equal(e.code,"CHAT_STREAM_UPSTREAM_FAILED");assert.equal(e.outcome_unknown,true);assert.equal(e.meta.retryable,false);assert.equal(e.meta.upstream_transport_failure_phase,phase);assert.doesNotMatch(JSON.stringify(e),/PRIVATE_PHASE/);return true;});
+    }
+  }
+  const row={schema:"debugai.execution-failure/v1",failure_class:"MODEL_GENERATION_OUTCOME_UNKNOWN",dispatch_mode:"model_gates",outcome_unknown:true,retryable:false,upstream_reported_code:"UPSTREAM_STREAM_INTERRUPTED",upstream_generation_recovery:expected("UPSTREAM_TIMEOUT"),upstream_transport_failure_phase:"SSE_BODY"};
+  assert.equal(scrub(row).upstream_transport_failure_phase,"SSE_BODY");
+  for(const bad of [{dispatch_mode:"legacy"},{outcome_unknown:false},{retryable:true},{upstream_transport_failure_phase:"PRIVATE_PHASE"},{upstream_generation_recovery:expected()},{upstream_reported_code:"UPSTREAM_UNAVAILABLE"}])assert.equal(scrub({...row,...bad}).upstream_transport_failure_phase,"[REDACTED]");
+});
 const gates=Object.fromEntries(Object.entries(PERSONAL_MODEL_IDS).map(([k,model_id])=>[k,{model_id,origin:"http://127.0.0.1:"+PERSONAL_MODEL_PORTS[k],runtime_context_tokens:8192,max_output_tokens:2048}]));
 function adapter(fetchImpl,extra={}){return createAiCoreAdapter({baseUrl:"http://127.0.0.1:18187",apiKey:"LOCAL_FIXTURE_KEY",dispatchMode:"model_gates",commandModelGates:gates,personalDevelopment:true,runtimeContextTokens:8192,fetchImpl,...extra});}
 test("command and chat never repeat ambiguous native generation, and role observation preserves an exact receipt",async()=>{

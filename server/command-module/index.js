@@ -372,7 +372,7 @@ function commandGenerationFailure(model,error){
   const terminal=adapter.validateDispatchedTerminalFailure(meta,error?.outcome_unknown===true);
   const common={schema:"debugai.execution-failure/v1",code,dispatch_mode:"model_gates",dispatch_started:true,retryable:false,upstream_reported_code:upstream};
   if(terminal)return {...common,outcome_unknown:false,failure_class:"MODEL_GENERATION_TERMINAL_FAILED",upstream_terminal_failure:terminal};
-  if(unknown||meta.upstream_terminal_failure!=null||meta.upstream_generation_recovery!=null)return {...common,outcome_unknown:true,failure_class:"MODEL_GENERATION_OUTCOME_UNKNOWN",...(recovery?{upstream_generation_recovery:recovery}:{})};
+  if(unknown||meta.upstream_terminal_failure!=null||meta.upstream_generation_recovery!=null)return {...common,outcome_unknown:true,failure_class:"MODEL_GENERATION_OUTCOME_UNKNOWN",...(recovery?{upstream_generation_recovery:recovery,...(adapter.validateReportedTransportFailurePhase(meta.upstream_transport_failure_phase,recovery,upstream)?{upstream_transport_failure_phase:meta.upstream_transport_failure_phase}:{})}:{})};
   return null;
 }
 

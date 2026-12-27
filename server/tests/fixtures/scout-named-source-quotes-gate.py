@@ -9,7 +9,7 @@ import runtime.model_gate as exact_gate
 assert Path(exact_gate.__file__).resolve()==(CORE/'runtime/model_gate.py').resolve()
 gate_source_sha=hashlib.sha256(Path(exact_gate.__file__).read_bytes()).hexdigest()
 # Explicit known source candidates only; retain old proof reproducibility.
-assert gate_source_sha in ('a4f8cdf1d93dc666797946289db5981f1670b121914c45fa83c7734adef328aa','f38f8e52d24133b5766a8e3be0d66e549c0ae25e0e5b1b4cd0d8dffb6ec622c8')
+assert gate_source_sha in ('a4f8cdf1d93dc666797946289db5981f1670b121914c45fa83c7734adef328aa','f38f8e52d24133b5766a8e3be0d66e549c0ae25e0e5b1b4cd0d8dffb6ec622c8','cb41fcbe8a2a2f5c7fb70e41b09d0dd32e67f63781d1edacf4ad5064da5431d1')
 # Test-only time compression of the actual native upstream socket. No
 # product timeout, SDK setting, lease policy, or model parameter changes.
 progress_compare=os.getenv("B40_SCOUT_PROGRESS_COMPARE")=="1"

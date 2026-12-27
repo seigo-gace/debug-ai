@@ -7,7 +7,7 @@ const {
   readInferenceWeightIdentity,
   bindExpectedWeight,
   readLocalTokenBudget,
-  readGateErrorDiagnostics,chatDispatchDigests,reportedGateErrorCode,reportedGateRecovery
+  readGateErrorDiagnostics,chatDispatchDigests,reportedGateErrorCode,reportedGateRecovery,reportedGateTransportFailurePhase
 }=require("./chat-model-gate.js");
 
 async function readJson(r,limit){
@@ -52,7 +52,7 @@ async function readReasoningPhaseOneStream(response,modelId,onDelta,{onChunk=nul
     const data=lines.filter(x=>x.startsWith("data:")).map(x=>x.slice(5).trimStart()).join("\n");
     if(!done&&lines.filter(x=>/^event(?::|$)/.test(x)).length===1&&lines.some(x=>/^event: ?error$/.test(x))){
       const code=reportedGateErrorCode(data),recovery=reportedGateRecovery(data,code);
-      if(recovery)fail("CHAT_STREAM_UPSTREAM_FAILED",{dispatch_mode:"model_gates",upstream_reported_code:code,upstream_generation_recovery:recovery,dispatch_started:true,retryable:false});
+      if(recovery){const phase=reportedGateTransportFailurePhase(data,code,recovery);fail("CHAT_STREAM_UPSTREAM_FAILED",{dispatch_mode:"model_gates",upstream_reported_code:code,upstream_generation_recovery:recovery,...(phase?{upstream_transport_failure_phase:phase}:{}),dispatch_started:true,retryable:false});}
     }
     if(lines.some(line=>/^event(?::|$)/.test(line)&&line.slice(6).replace(/^ /,"")!=="message"))fail("CHAT_STREAM_EVENT_INVALID");
     if(!data){if(lines.some(x=>x.startsWith("event:")&&!x.includes("message")))fail("CHAT_STREAM_EVENT_INVALID");return;}
@@ -92,7 +92,7 @@ async function dispatchCompletion({fetchImpl,url,req,headers,body,expectStream,p
   let response;try{response=await fetchImpl(url,{...req,method:"POST",headers,body:JSON.stringify(body)});}catch{fail("CHAT_GATE_TRANSPORT_FAILED",{phase,dispatch_mode:"model_gates",dispatch_started:true,retryable:false,outcome_unknown:true});}
   if(!response?.ok||response.status!==200){
     const diagnostic=await readGateErrorDiagnostics(response);
-    fail(expectStream?"CHAT_STREAM_HTTP":"CHAT_GATE_HTTP",{phase,status:response?.status??null,upstream_reported_code:diagnostic.code,confirmed_admission:diagnostic.confirmed_admission,...(diagnostic.recovery?{dispatch_mode:"model_gates",upstream_generation_recovery:diagnostic.recovery,dispatch_started:true,retryable:false}:{})});
+    fail(expectStream?"CHAT_STREAM_HTTP":"CHAT_GATE_HTTP",{phase,status:response?.status??null,upstream_reported_code:diagnostic.code,confirmed_admission:diagnostic.confirmed_admission,...(diagnostic.recovery?{dispatch_mode:"model_gates",upstream_generation_recovery:diagnostic.recovery,...(diagnostic.transport_failure_phase?{upstream_transport_failure_phase:diagnostic.transport_failure_phase}:{}),dispatch_started:true,retryable:false}:{})});
   }
   return response;
 }
