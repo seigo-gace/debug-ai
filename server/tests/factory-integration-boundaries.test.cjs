@@ -6,7 +6,7 @@ const {executeWorkGraph}=require("../control/work-graph-execution.js");
 const {buildCompletionGateInput,evaluateCompletionGate}=require("../control/completion-gate.js");
 const profile="PERSONAL_DEVELOPMENT",roleModel=role=>role==="tool"?null:executionModelForRole(role,profile);
 test("Factory capability entrance preserves four responsibilities, seven capabilities and physical-model resource contract",()=>{
- const noop=()=>{},api=createPersonalDevelopmentApi({aiCore:{active_role_profile:profile},workflow:{findChatAnalysis:noop},repoPolicy:{},authority:{bindPersonalDevelopmentRequest:noop,personalDevelopmentRequests:noop,personalDevelopmentOutcome:noop,assertPersonalDevelopmentRevision:noop}});
+ const noop=()=>{},api=createPersonalDevelopmentApi({aiCore:{active_role_profile:profile},workflow:{findChatAnalysis:noop},repoPolicy:{},authority:{bindPersonalDevelopmentRequest:noop,personalDevelopmentRequests:noop,personalDevelopmentOutcome:noop,assertPersonalDevelopmentRevision:noop,personalDevelopmentAdmissionIntent:()=>assert.fail("capabilities must not claim")}});
  const c=api.capabilities(),cap=c.capability_contracts;
  assert.equal(Object.keys(cap).length,7);assert.equal(new Set(Object.values(cap).map(x=>x.responsibility)).size,4);
  assert.deepEqual(new Set(c.models),new Set(Object.keys(PERSONAL_MODEL_IDS)));assert.equal(c.models.length,4);

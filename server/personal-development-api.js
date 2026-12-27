@@ -76,7 +76,7 @@ function directDebugPlan(raw){
 }
 function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,develop=runDevelopTurn}={}){
   if(aiCore?.active_role_profile!=="PERSONAL_DEVELOPMENT")return null;
-  if(!workflow||typeof workflow.findChatAnalysis!=="function"||!repoPolicy||["bindPersonalDevelopmentRequest","personalDevelopmentRequests","personalDevelopmentOutcome","assertPersonalDevelopmentRevision"].some(key=>typeof authority?.[key]!=="function"))fail("PERSONAL_DEVELOPMENT_API_CONFIG_INVALID");
+  if(!workflow||typeof workflow.findChatAnalysis!=="function"||!repoPolicy||["bindPersonalDevelopmentRequest","personalDevelopmentRequests","personalDevelopmentOutcome","assertPersonalDevelopmentRevision","personalDevelopmentAdmissionIntent"].some(key=>typeof authority?.[key]!=="function"))fail("PERSONAL_DEVELOPMENT_API_CONFIG_INVALID");
   const pending=new Map();
   // Only pre-admission transport receipts. Accepted runs remain exclusively
   // owned by the existing durable RunAuthority. Bound inactive receipts.
@@ -141,7 +141,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     // an older legacy RESOLVING projection; do not give it success or replay.
     if(found.durable?.job_status==="CANCELLED"&&found.durable?.active_in_process===false)
       return {schema:"debugai.personal-development/v1",request_id:task.id,state:"CANCELLED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete:false,requested_result_complete:false,execution_finished:true,followup_required:true};
-    const complete=found.state==="COMPLETE"&&found.durable?.active_in_process!==true&&found.chat_execution?.patch_continuation?.mission_complete===true&&
+    const complete=found.state==="COMPLETE"&&found.durable?.active_in_process!==true&&!["BLOCKED","FAILED","CANCELLED"].includes(found.durable?.job_status)&&found.chat_execution?.patch_continuation?.mission_complete===true&&
       !graphHasUnsettledEvidence(found.development_graph)&&!graphHasUnsettledEvidence(found.read_only_research);
     const settled=found.durable?.job_status==="DONE"&&found.durable?.active_in_process===false;
     const research=found.read_only_research,verification=found.read_only_verification?.verification;
@@ -177,7 +177,7 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     const idle=found.durable?.active_in_process===false;
     const terminal=idle&&["DONE","FAILED"].includes(found.durable?.job_status);
     const blocked=idle&&found.durable?.job_status==="BLOCKED";
-    return {schema:"debugai.personal-development/v1",request_id:task.id,state:readOnlyOutcome??found.state??"ACCEPTED",run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete,...(readOnlyOutcome||terminal||blocked?{requested_result_complete:Boolean(complete||qualifiedReview),execution_finished:Boolean(readOnlyOutcome||terminal),followup_required:!complete&&!qualifiedReview}:{})};
+    return {schema:"debugai.personal-development/v1",request_id:task.id,state:readOnlyOutcome??(blocked?"BLOCKED":idle&&found.durable?.job_status==="FAILED"?"FAILED":found.state??"ACCEPTED"),run_id:found.run_id,run_status:found,execution_profile:"PERSONAL_DEVELOPMENT",complete,...(readOnlyOutcome||terminal||blocked?{requested_result_complete:Boolean(complete||qualifiedReview),execution_finished:Boolean(readOnlyOutcome||terminal),followup_required:!complete&&!qualifiedReview}:{})};
   }
   function capabilities(){return {schema:"debugai.personal-development-capabilities/v1",product_name:"Lord",profile:"PERSONAL_DEVELOPMENT",planner:PERSONAL_PLANNER,models:Object.keys(PERSONAL_MODEL_IDS),roles:ROLE_EXECUTION_PROFILES.PERSONAL_DEVELOPMENT,transport:"local_api",direct_roles:[...PERSONAL_DIRECT_ROLES],capability_contracts:{
     design:{responsibility:"planning",route:"planner",request:{capability:"design",task:"string"},deliverable:"requirements, architecture, contracts, technology and reuse choices"},
@@ -188,9 +188,15 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     debug:{responsibility:"development",role:"diagnoser",supporting_roles:["causal_scout","code_scout","patch_engineer"],diagnosis_only:"plain task",repair_request:{capability:"debug",task:"string",paths:"repository-relative edit scope",acceptance_catalog:"optional existing acceptance catalog; required before admission"},apply:"existing_approval_required"},
     independent_review:{responsibility:"review",role:"local_reviewer"}
   },combined_route:"existing planner and work graph; necessary dependencies only",direct_review_request:{plain_text:true,structured:{task:"string",paths:"optional repository-relative paths",candidate_id:"optional existing candidate ID",candidate_hash:"required with candidate_id",review_mode:"optional TEST_REQUIRED (default) or SOURCE_ONLY"},candidate_effect:"isolated verification only"},external_teacher:false,continuation:"existing_run_authority",patch_apply:"existing_approval_required"};}
+  function admissionUnknown(task){return {schema:"debugai.personal-development/v1",request_id:task.id,state:"PLANNING_FAILED_OR_UNCERTAIN",run_id:null,error_code:"PERSONAL_DEVELOPMENT_PLANNING_DISPATCH_OUTCOME_UNKNOWN",execution_profile:"PERSONAL_DEVELOPMENT",complete:false,requested_result_complete:false,execution_finished:false,followup_required:true};}
   async function lookup(input){
-    const task=normalize(input);bind(task);const found=await workflow.findChatAnalysis(task.origin);
-    return found?receipt(task,found):outcomes.get(task.key)??authority.personalDevelopmentOutcome(task.id)??{schema:"debugai.personal-development/v1",request_id:task.id,state:pending.has(task.key)?"PLANNING":"NO_ACCEPTED_RUN",run_id:null,complete:false};
+    const task=normalize(input),binding=bind(task),found=await workflow.findChatAnalysis(task.origin);
+    if(found)return receipt(task,found);
+    const previous=outcomes.get(task.key)??authority.personalDevelopmentOutcome(task.id);
+    if(previous)return previous;
+    if(pending.has(task.key))return {schema:"debugai.personal-development/v1",request_id:task.id,state:"PLANNING",run_id:null,complete:false};
+    if(binding&&authority.personalDevelopmentAdmissionIntent(binding)!=="NOT_STARTED")return admissionUnknown(task);
+    return {schema:"debugai.personal-development/v1",request_id:task.id,state:"NO_ACCEPTED_RUN",run_id:null,complete:false};
   }
   async function start(input){
     const task=normalize(input);bind(task);
@@ -204,11 +210,17 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     if(previous)return previous;
     if(pending.size>=16)fail("PERSONAL_DEVELOPMENT_PLANNING_BUSY");
     const binding=bind(task,true);
+    if(authority.personalDevelopmentAdmissionIntent(binding)!=="NOT_STARTED"){
+      const unresolved=admissionUnknown(task);remember(task.key,unresolved);return unresolved;
+    }
     const operation=async()=>{
       try{
         const found=await workflow.findChatAnalysis(task.origin);
         if(found){remember(task.key,receipt(task,found));return;}
         const expectedRepositorySnapshotId=authority.assertPersonalDevelopmentRevision(binding);
+        // Seal before any pre-Run inference or admission. An exception after
+        // this point never entitles startup to repeat the same UUID.
+        if(authority.personalDevelopmentAdmissionIntent(binding,{claim:true})!=="CLAIMED"){remember(task.key,admissionUnknown(task));return;}
         if(task.patchPlan){
           const candidate=await admitDirectPlan(task,task.patchPlan);
           authority.assertPersonalDevelopmentRevision(binding);
@@ -249,8 +261,8 @@ function createPersonalDevelopmentApi({aiCore,workflow,repoPolicy,authority,deve
     return planning;
   }
   // Invoked once by the existing server lifecycle after accepted-run recovery.
-  // Only unadmitted requests without an outcome are replanned; no new worker
-  // or duplicate accepted run is created.
+  // Only versioned reservations that prove no prior admission intent may
+  // start. A prior intent without a known outcome remains UNKNOWN.
   async function recoverPending(){
     for(const input of authority.personalDevelopmentRequests()){
       const task=normalize(input);

@@ -17,6 +17,7 @@ function minimalApi(repoPolicy,overrides={}){
     personalDevelopmentRequests:()=>[],
     personalDevelopmentOutcome:()=>null,
     assertPersonalDevelopmentRevision:()=>"git_fixture",
+    personalDevelopmentAdmissionIntent:()=>assert.fail("denied intake must not claim"),
     ...overrides.authority,
   };
   return createPersonalDevelopmentApi({

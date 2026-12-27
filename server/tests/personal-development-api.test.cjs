@@ -8,7 +8,7 @@ function fixture(developOverride=null){
  const accepted=new Map(),bindings=new Map(),outcomes=new Map(),calls=[];let release;
  const gate=new Promise(resolve=>{release=resolve;});
  const workflow={findChatAnalysis:origin=>accepted.get(JSON.stringify(origin))??null};
- const authority={bindPersonalDevelopmentRequest({requestId,repo,rawRequest,role=null,claim}){const key=JSON.stringify([repo,rawRequest,role]),prior=bindings.get(requestId);if(prior&&prior.key!==key)throw Object.assign(Error("PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});if(claim&&!prior)bindings.set(requestId,{key,request_id:requestId,repo,request:rawRequest,...(role?{role}:{})});return bindings.get(requestId)??null;},personalDevelopmentRequests:()=>[...bindings.values()].map(({key,...input})=>input),personalDevelopmentOutcome(id,value=null){if(value)outcomes.set(id,value);return outcomes.get(id)??null;},assertPersonalDevelopmentRevision:()=>"git_fixture"};
+ const authority={bindPersonalDevelopmentRequest({requestId,repo,rawRequest,role=null,claim}){const key=JSON.stringify([repo,rawRequest,role]),prior=bindings.get(requestId);if(prior&&prior.key!==key)throw Object.assign(Error("PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"),{code:"PERSONAL_DEVELOPMENT_REQUEST_CONFLICT"});if(claim&&!prior)bindings.set(requestId,{key,request_id:requestId,repo,request:rawRequest,...(role?{role}:{})});return bindings.get(requestId)??null;},_admissionIntents:new Set(),personalDevelopmentAdmissionIntent(binding,{claim=false}={}){if(this._admissionIntents.has(binding.request_id))return "INTENT_PRESENT";if(!claim)return "NOT_STARTED";this._admissionIntents.add(binding.request_id);return "CLAIMED";},personalDevelopmentRequests:()=>[...bindings.values()].map(({key,...input})=>input),personalDevelopmentOutcome(id,value=null){if(value)outcomes.set(id,value);return outcomes.get(id)??null;},assertPersonalDevelopmentRevision:()=>"git_fixture"};
  const makeApi=()=>createPersonalDevelopmentApi({authority,aiCore:{active_role_profile:"PERSONAL_DEVELOPMENT"},workflow,repoPolicy:{assertRepo:p=>{assert.equal(p,input.repo);return p}},develop:developOverride??(async args=>{calls.push(args);await gate;accepted.set(JSON.stringify(args.chatOrigin),{run_id:"run_a",state:"RUNNING"});return {content:"plan",develop:{run_id:"run_a",workflow_state:"RUNNING"}}})});
  return {api:makeApi(),calls,release,workflow,makeApi,authority};
 }
@@ -279,13 +279,14 @@ test("MCP stdio reaches the actual Lord HTTP API with stable role binding and ho
 test("same UUID exposes idle failed and blocked runs without fabricating a result or restarting",async()=>{
  const {api,calls,release,workflow}=fixture();
  await api.start(input);release();await new Promise(resolve=>setImmediate(resolve));
- const find=workflow.findChatAnalysis;let status="FAILED",active=false;
- workflow.findChatAnalysis=origin=>{const value=find(origin);return value?{...value,state:"RESOLVING",durable:{job_status:status,active_in_process:active}}:null;};
+ const find=workflow.findChatAnalysis;let status="FAILED",active=false,legacyState="RESOLVING";
+ workflow.findChatAnalysis=origin=>{const value=find(origin);return value?{...value,state:legacyState,durable:{job_status:status,active_in_process:active},...(legacyState==="COMPLETE"?{chat_execution:{patch_continuation:{mission_complete:true}}}:{})}:null;};
  const failed=await api.lookup(input);
- assert.equal(failed.run_id,"run_a");assert.equal(failed.execution_finished,true);assert.equal(failed.followup_required,true);assert.equal(failed.complete,false);
+ assert.equal(failed.run_id,"run_a");assert.equal(failed.state,"FAILED");assert.equal(failed.execution_finished,true);assert.equal(failed.followup_required,true);assert.equal(failed.complete,false);
  status="BLOCKED";const blocked=await api.start(input);
- assert.equal(blocked.run_id,"run_a");assert.equal(blocked.execution_finished,false);assert.equal(blocked.followup_required,true);assert.equal(blocked.complete,false);
- status="CANCELLED";active=true;const inFlight=await api.lookup(input);assert.equal(inFlight.state,"RESOLVING");assert.notEqual(inFlight.execution_finished,true);assert.equal(inFlight.complete,false);
+ assert.equal(blocked.run_id,"run_a");assert.equal(blocked.state,"BLOCKED");assert.equal(blocked.execution_finished,false);assert.equal(blocked.followup_required,true);assert.equal(blocked.complete,false);
+ legacyState="COMPLETE";for(const actual of ["BLOCKED","FAILED"]){status=actual;const stale=await api.lookup(input);assert.equal(stale.state,actual);assert.equal(stale.complete,false);assert.equal(stale.requested_result_complete,false);assert.equal(stale.followup_required,true);}
+ legacyState="RESOLVING";status="CANCELLED";active=true;const inFlight=await api.lookup(input);assert.equal(inFlight.state,"RESOLVING");assert.notEqual(inFlight.execution_finished,true);assert.equal(inFlight.complete,false);
  assert.equal(calls.length,1);
 });
 

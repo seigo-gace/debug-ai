@@ -85,7 +85,7 @@ class RunAuthority{
     if(!claim)return null;
     this.store.saveRequest(request);
     const snapshot=repositorySnapshotId(projectDir,{allowMissingGitMarker:Boolean(this.repoPolicy)});
-    const record={schema,request_id:requestId,project_dir:projectDir,request_hash:request.request_hash,repository_snapshot_id:snapshot,...(role===null?{}:{role})};
+    const record={schema,request_id:requestId,project_dir:projectDir,request_hash:request.request_hash,repository_snapshot_id:snapshot,admission_intent_version:1,...(role===null?{}:{role})};
     this._requireDurable().io.writeImmutableRecord(recordPath,record);
     return record;
   }
@@ -105,6 +105,26 @@ class RunAuthority{
     const current=repositorySnapshotId(record.project_dir,{allowMissingGitMarker:Boolean(this.repoPolicy)});
     if(current!==record.repository_snapshot_id)throw chatOriginError("PERSONAL_DEVELOPMENT_REPOSITORY_REVISION_MISMATCH");
     return current;
+  }
+  // Existing UUID receipt plus an immutable before-effect intent. The old
+  // pre-intent schema does not prove that an interrupted Planner never ran.
+  personalDevelopmentAdmissionIntent(binding,{claim=false}={}){
+    const id=binding?.request_id;
+    if(typeof id!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id))
+      throw chatOriginError("PERSONAL_DEVELOPMENT_REQUEST_INVALID");
+    const current=this.readDurableRecord(`durable/personal-development-request/${id}.json`,{expectedSchema:"debugai.personal-development-request/v1"});
+    if(current.request_id!==id||contentHash(current)!==contentHash(binding))throw chatOriginError("PERSONAL_DEVELOPMENT_RECEIPT_INVALID");
+    if(!Object.hasOwn(current,"admission_intent_version"))return "HISTORICAL_UNKNOWN";
+    if(current.admission_intent_version!==1)throw chatOriginError("PERSONAL_DEVELOPMENT_RECEIPT_INVALID");
+    const schema="debugai.personal-development-admission-intent/v1",recordPath=`durable/personal-development-admission-intent/${id}.json`,expected={schema,request_id:id,request_binding_digest:contentHash(current)};
+    const prior=this.readDurableRecord(recordPath,{expectedSchema:schema,allowMissing:true});
+    if(prior!==null){
+      if(contentHash(prior)!==contentHash(expected))throw chatOriginError("PERSONAL_DEVELOPMENT_RECEIPT_INVALID");
+      return "INTENT_PRESENT";
+    }
+    if(!claim)return "NOT_STARTED";
+    this._requireDurable().io.writeImmutableRecord(recordPath,expected);
+    return "CLAIMED";
   }
   personalDevelopmentOutcome(requestId,outcome=null){
     if(typeof requestId!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(requestId))
