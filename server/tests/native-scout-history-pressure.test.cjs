@@ -41,7 +41,9 @@ test("source history view is conditional, exact, excludes latest/non-source, pre
  assert.deepEqual(projectScoutSourceHistory(rows,observations,{...support,input_tokens:100},3,3),[null,null]);
  const view=projectScoutSourceHistory(rows,observations,support,3,3);assert.equal(view[1],null);assert.equal(view[0].authority,"RETAINED_REFERENCE_NOT_SOURCE_PROOF");assert.deepEqual(view[0].source_rehydrate.arguments,a.request.arguments);assert.equal(view[0].digest,a.result.integrity.result_sha256);assert.equal(JSON.stringify(observations),full);
  assert.deepEqual(projectScoutSourceHistory(rows,observations,{...support,input_tokens:100},3,3,true),view);
- assert.throws(()=>projectScoutSourceHistory([b.result,a.result],observations,support,3,3),/PYDANTIC_SCOUT_HISTORY_BINDING_MISMATCH/);
+ const reordered=projectScoutSourceHistory([b.result,a.result],observations,support,3,3);
+ assert.equal(reordered[0].evidence_id,b.result.evidence_id);assert.deepEqual(reordered[0].source_rehydrate.arguments,b.request.arguments);assert.equal(reordered[1],null);
+ assert.throws(()=>projectScoutSourceHistory([a.result,a.result],observations,support,3,3),/PYDANTIC_SCOUT_HISTORY_BINDING_MISMATCH/);
  assert.throws(()=>projectScoutSourceHistory([{...a.result,data:{...a.result.data,content:"invented"}},b.result],observations,support,3,3),/PYDANTIC_SCOUT_HISTORY_BINDING_MISMATCH/);
  assert.throws(()=>projectScoutSourceHistory(rows,observations,support,2,3),/PYDANTIC_SCOUT_HISTORY_BINDING_MISMATCH/);
  const bad=structuredClone(observations);bad[0].results[0].result.integrity.result_sha256="f".repeat(64);assert.throws(()=>projectScoutSourceHistory([bad[0].results[0].result,b.result],bad,support,3,3),/TOOL_RESULT_HASH_MISMATCH/);

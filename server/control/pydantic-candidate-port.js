@@ -239,18 +239,53 @@ function scoutSourceHistoryPressure(support){
  return Number.isSafeInteger(support?.input_tokens)&&Number.isSafeInteger(support?.context_tokens)&&Number.isSafeInteger(support?.requested_max_tokens)&&
    policy.shouldCompactFromTelemetry({prompt_tokens:support.input_tokens},{contextLimitTokens:support.context_tokens-support.requested_max_tokens-32});
 }
-function projectScoutSourceHistory(results,observations,support,usage,requests,pressureObserved=false){
+function matchScoutSourceHistory(results,observations,usage,requests){
  if(!Array.isArray(results)||results.length>128||usage!==requests)fail("PYDANTIC_SCOUT_HISTORY_BINDING_MISMATCH");
- const entries=observations.flatMap(o=>o.results.map(item=>({round:o.round,tool:item.request?.tool,item,result:item.result}))).filter(e=>e.tool==="source.read"&&e.result?.status==="OK");
- if(results.length!==entries.length||results.some((r,i)=>contentHash(r)!==contentHash(entries[i].result)))fail("PYDANTIC_SCOUT_HISTORY_BINDING_MISMATCH");
+ const entries=observations.flatMap(o=>o.results.map(item=>({round:o.round,model_request:o.model_request,tool:item.request?.tool,item,result:item.result}))).filter(e=>e.tool==="source.read"&&e.result?.status==="OK");
+ if(results.length!==entries.length)fail("PYDANTIC_SCOUT_HISTORY_BINDING_MISMATCH");
+ // Native SDK returns tool messages in its call order; concurrent broker
+ // arrivals may differ. Match exact result bytes/canonical digest as a
+ // bounded multiset with one consumed owner occurrence per SDK row.
+ // Identical result bytes do not alone prove an identical effect/request;
+ // if the occurrence cannot be disambiguated, keep the whole group full.
+ const groups=new Map();
+ for(const entry of entries){
+   const key=contentHash(entry.result),group=groups.get(key)||[];
+   group.push(entry);groups.set(key,group);
+ }
+ const queues=new Map();
+ for(const [key,group] of groups){
+   const first=group[0].item;
+   const ambiguous=group.length>1&&(!(typeof first.effect_id==="string"&&first.effect_id&&typeof first.request_fingerprint==="string"&&first.request_fingerprint)||
+     group.some(e=>e.item.effect_id!==first.effect_id||e.item.request_fingerprint!==first.request_fingerprint||contentHash(e.item.request)!==contentHash(first.request)));
+   queues.set(key,{group,ambiguous,next:0});
+ }
+ const matched=results.map(result=>{
+   const queue=queues.get(contentHash(result));
+   if(!queue||queue.next>=queue.group.length)fail("PYDANTIC_SCOUT_HISTORY_BINDING_MISMATCH");
+   return {...queue.group[queue.next++],projection_ambiguous:queue.ambiguous};
+ });
+ if([...queues.values()].some(queue=>queue.next!==queue.group.length))fail("PYDANTIC_SCOUT_HISTORY_BINDING_MISMATCH");
+ return matched;
+}
+function projectScoutSourceHistory(results,observations,support,usage,requests,pressureObserved=false){
+ return projectMatchedScoutSourceHistory(matchScoutSourceHistory(results,observations,usage,requests),support,requests,pressureObserved);
+}
+function projectMatchedScoutSourceHistory(entries,support,requests,pressureObserved=false){
  const policy=require("./context-compression.js");
- if(!support||!Number.isSafeInteger(support.input_tokens)||!Number.isSafeInteger(support.context_tokens)||!Number.isSafeInteger(support.requested_max_tokens))return results.map(()=>null);
+ if(!support||!Number.isSafeInteger(support.input_tokens)||!Number.isSafeInteger(support.context_tokens)||!Number.isSafeInteger(support.requested_max_tokens))return entries.map(()=>null);
  const pressure=pressureObserved||scoutSourceHistoryPressure(support);
  return entries.map((entry,i)=>{
-   // Preserve the latest source page. Without measured pressure, a pointer is
-   // permitted only when an exact later reuse of this same completed effect
-   // remains fully expanded in this request. This is aliasing, not truncation.
-   if(i===entries.length-1)return null;
+   // Keep the latest source page and every page freshly returned by the
+   // same completed model request. Otherwise a multi-call SDK batch can
+   // project a page away before the model has ever seen its contents.
+   // The model_request tag is assigned by the owner at actual role_tool
+   // return, not supplied by the model or inferred from page order.
+   // On a known pre-generation refusal requests has already advanced;
+   // no page belongs to that refused attempt, so the existing bounded
+   // capacity-retry policy is unchanged. Without measured pressure, only
+   // an exact later reuse may be projected (lossless aliasing).
+   if(entry.projection_ambiguous||i===entries.length-1||pressure&&Number.isSafeInteger(entry.model_request)&&entry.model_request===requests)return null;
    const r=entry.result,a=entry.item.request.arguments,d=r.data;
    const exactLaterCopy=!pressure&&typeof entry.item.effect_id==="string"&&entry.item.effect_id.length>0&&
      typeof entry.item.request_fingerprint==="string"&&entry.item.request_fingerprint.length>0&&entries.slice(i+1).some(other=>
@@ -296,9 +331,9 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
      timer=setTimeout(()=>child.kill("SIGKILL"),timeoutMs);
      child.stderr.resume(); // No raw model transcript or secrets into parent logs.
      child.stdin.write(JSON.stringify({...config,gate_url:url.origin+"/v1",api_key:apiKey,model:gate.model_id,max_tokens:gate.max_output_tokens,request_limit:requestLimit,inference_support:workerSupport})+"\n");
-     let final=null,events=0,requests=0,usage=0,tools=0,transportFailureObserved=false;const supportReceipts=[],observations=[],skillObservations=[],historyProjections=[],capacityRefusals=[],capacityRetryWires=[],toolObservations=new Map();
+     let final=null,events=0,requests=0,usage=0,tools=0,transportFailureObserved=false,historyWireOrder=null,terminalEmpty=null;const supportReceipts=[],observations=[],skillObservations=[],historyProjections=[],capacityRefusals=[],capacityRetryWires=[],toolObservations=new Map();
      for await(const line of readline.createInterface({input:child.stdout})){
-       if(line.length>LIMIT*2||final||transportFailureObserved)fail("PYDANTIC_OWNER_PROTOCOL_INVALID");
+       if(line.length>LIMIT*2||final||transportFailureObserved||terminalEmpty)fail("PYDANTIC_OWNER_PROTOCOL_INVALID");
        const msg=JSON.parse(line);let value=null;
        if(msg.kind==="account"){
          if(config.mode==="scout"&&msg.event?.kind==="MODEL_REQUEST"&&requests>=requestLimit)fail("PYDANTIC_SCOUT_REQUEST_LIMIT");
@@ -331,8 +366,11 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
          await settleCapacityRefusal(proof);capacityRefusals.push(proof);
          // At most one same-step attempt, only if the exact previous request
          // had no history projection and this owner view demonstrably shrinks.
-         if(capacityRefusals.length===1&&requests<requestLimit&&!historyProjections.some(p=>p.model_request===requests)){
-           const rows=observations.flatMap(o=>o.results).filter(r=>r.request?.tool==="source.read"&&r.result?.status==="OK").map(r=>r.result);
+         if(capacityRefusals.length===1&&requests<requestLimit&&historyWireOrder?.model_request===requests&&!historyProjections.some(p=>p.model_request===requests)){
+           // The refused SDK wire used call order, not concurrent arrival
+           // order. Reuse only the exact verified owner references for that
+           // attempted request; absent binding gives no retry projection.
+           const rows=historyWireOrder.rows;
            const projection=projectScoutSourceHistory(rows,observations,budget,usage+capacityRefusals.length,requests,true).map((p,i)=>p&&Buffer.byteLength(JSON.stringify(p))<Buffer.byteLength(JSON.stringify(rows[i]))?p:null);
            const projected=projection.filter(Boolean);
            if(projected.length){value=projection;historyProjections.push({model_request:requests+1,pressure_trigger_request:requests,authority:"REFERENCE_VIEW_ONLY",pages:projected.map(p=>({evidence_id:p.evidence_id,result_sha256:p.digest,source_rehydrate:p.source_rehydrate})),prior_input_tokens:budget.input_tokens,context_tokens:budget.context_tokens});}
@@ -351,6 +389,10 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
             !supportReceipts.length||Object.hasOwn(supportReceipts.at(-1),"provider_observation"))fail("PYDANTIC_SUPPORT_RECEIPT_INVALID");
          const row=supportReceipts.at(-1);
          row.provider_observation=require("../adapters/provider-telemetry.js").nativeCoderObservation(msg.events,row.support);
+       }else if(msg.kind==="scout_terminal_empty"){
+         if(config.mode!=="scout"||!scoutStreaming||!workerSupport||Object.keys(msg).sort().join("|")!=="finish_reason|kind|model_request"||!["stop","length"].includes(msg.finish_reason)||msg.model_request!==requests||requests<1||usage!==requests||tools!==0||observations.length!==0||capacityRefusals.length!==0||capacityRetryWires.length!==0||supportReceipts.length!==requests||skillObservations.length!==requests||!supportReceipts.every(r=>Object.hasOwn(r,"provider_observation")))fail("PYDANTIC_SCOUT_TERMINAL_EMPTY_INVALID");
+         terminalEmpty=require("./native-scout-terminal-empty.js").validateNativeScoutTerminalEmpty({schema:"debugai.native-scout-terminal-empty/v1",authority:"SDK_TERMINAL_OBSERVATION_ONLY",stream:true,model_request:requests,completed_model_usages:usage,completed_tool_requests:0,finish_reason:msg.finish_reason});
+         if(!terminalEmpty)fail("PYDANTIC_SCOUT_TERMINAL_EMPTY_INVALID");
        }else if(msg.kind==="skill_observation"){
          // SDK-observed active capabilities only. The worker cannot enlarge
          // the fixed catalog; knowledge of a procedure grants no tool scope.
@@ -359,14 +401,17 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
        }else if(msg.kind==="scout_history_projection"){
          if(!executeScoutTool||!workerSupport||config.mode!=="scout"||supportReceipts.length!==requests-capacityRefusals.length||usage!==requests-capacityRefusals.length)fail("PYDANTIC_SCOUT_HISTORY_BINDING_MISMATCH");
          const currentSupport=supportReceipts.at(-1)?.support,priorPressure=historyProjections.find(p=>Number.isSafeInteger(p.pressure_trigger_request))?.pressure_trigger_request??null;
-         value=projectScoutSourceHistory(msg.results,observations,currentSupport,usage+capacityRefusals.length,requests,priorPressure!==null);
+         const matched=matchScoutSourceHistory(msg.results,observations,usage+capacityRefusals.length,requests);
+         historyWireOrder={model_request:requests+1,rows:matched.map(entry=>entry.result)};
+         value=projectMatchedScoutSourceHistory(matched,currentSupport,requests,priorPressure!==null);
          const projected=value.filter(Boolean);
          if(projected.length)historyProjections.push({model_request:requests+1,pressure_trigger_request:priorPressure??(scoutSourceHistoryPressure(currentSupport)?requests:null),authority:"REFERENCE_VIEW_ONLY",pages:projected.map(p=>({evidence_id:p.evidence_id,result_sha256:p.digest,source_rehydrate:p.source_rehydrate,...(p.retained_full_copy_in_request?{retained_full_copy_in_request:true}:{})})),prior_input_tokens:currentSupport.input_tokens,context_tokens:currentSupport.context_tokens});
        }else if(msg.kind==="role_tool"){
-         if(!executeScoutTool||typeof msg.tool!=="string"||!msg.arguments||typeof msg.arguments!=="object"||Array.isArray(msg.arguments))fail("PYDANTIC_SCOUT_TOOL_INVALID");
+         if(!executeScoutTool||typeof msg.tool!=="string"||!msg.arguments||typeof msg.arguments!=="object"||Array.isArray(msg.arguments)||
+            requests<1||usage!==requests-capacityRefusals.length)fail("PYDANTIC_SCOUT_TOOL_INVALID");
          const record=await executeScoutTool(msg.tool,msg.arguments);
          if(!record||record.request?.tool!==msg.tool||contentHash(record.request.arguments)!==contentHash(msg.arguments)||!record.effect_id)fail("PYDANTIC_SCOUT_TOOL_RECEIPT_INVALID");
-         observations.push({round:observations.length+1,results:[record]});value=record.result;
+         observations.push({round:observations.length+1,model_request:requests,results:[record]});value=record.result;
        }else if(msg.kind==="fs"){
          if(!broker)fail("PYDANTIC_SCOUT_FILESYSTEM_FORBIDDEN");try{value=broker.operate(msg);}catch(error){if(["ACCESS_DENIED","NOT_FOUND"].includes(error.code)){child.stdin.write(JSON.stringify({ok:false,code:error.code})+"\n");continue;}throw error;}
        }else if(msg.kind==="complete"){
@@ -375,7 +420,9 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
        }else fail("PYDANTIC_OWNER_PROTOCOL_INVALID");
        child.stdin.write(JSON.stringify({ok:true,value})+"\n");if(final)child.stdin.end();
      }
-     if(await done!==0||!final)fail("PYDANTIC_OWNER_OUTCOME_UNKNOWN");
+     const exitCode=await done;
+     if(terminalEmpty&&exitCode===1&&!final)throw Object.assign(Error("PYDANTIC_SCOUT_TERMINAL_EMPTY"),{code:"PYDANTIC_SCOUT_TERMINAL_EMPTY",native_scout_terminal_empty:terminalEmpty});
+     if(exitCode!==0||!final)fail("PYDANTIC_OWNER_OUTCOME_UNKNOWN");
      return {final,events,requests,supportReceipts,observations,skillObservations,historyProjections,capacityRefusals,capacityRetryWires,toolObservations:[...toolObservations.values()]};
    }finally{clearTimeout(timer);if(child&&child.exitCode===null&&child.signalCode===null)child.kill("SIGKILL");}
  }

@@ -798,7 +798,14 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         const intent=loadStageRef(runId,nativeScoutIndex);if(!intent||contentHash(intent.payload.binding)!==contentHash(scoutBinding))throw Error("NATIVE_SCOUT_INTENT_MISSING");
         await commitGraphStage(runId,timeoutIndex,made,{runId,expectedInputRef:{index:timeoutIndex,ref:null},expectedInputRefs:[{index:nativeScoutIndex,ref:intent.path}],manifestPatch:{workflow_input_refs:{[timeoutIndex]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});
       };
-      const unknownScoutOutcome=code=>{const proof=loadCapacityRefusals().at(-1),timeout=loadTransportFailure();return Object.assign(Error(code),{outcome_unknown:true,...(proof?{native_scout_capacity_refusal:proof}:{}),...(timeout?{native_scout_transport_failure:timeout}:{})});};
+      const unknownScoutOutcome=(code,ownerError=null)=>{
+        const proof=loadCapacityRefusals().at(-1),timeout=loadTransportFailure();
+        const ownerFailure=require("./control/native-scout-owner-failure.js").makeNativeScoutOwnerFailure(scoutBinding.binding_digest,ownerError?.code);
+        const terminalEmpty=ownerFailure?.owner_error_code==="PYDANTIC_SCOUT_TERMINAL_EMPTY"?
+          require("./control/native-scout-terminal-empty.js").validateNativeScoutTerminalEmpty(ownerError?.native_scout_terminal_empty):null;
+        return Object.assign(Error(code),{outcome_unknown:true,native_scout_binding_digest:scoutBinding.binding_digest,
+          ...(ownerFailure?{native_scout_owner_failure:ownerFailure}:{}),...(terminalEmpty?{native_scout_terminal_empty:terminalEmpty}:{}),...(proof?{native_scout_capacity_refusal:proof}:{}),...(timeout?{native_scout_transport_failure:timeout}:{})});
+      };
       const scoutResultIndex="native_scout_result_"+directBinding.slice(0,32);
       const loadEnvelope=()=>{
         const saved=loadStageRef(runId,scoutResultIndex)?.payload;if(!saved)return null;
@@ -817,7 +824,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       };
       let receipt;
       try{receipt=nativeScoutIntent?await nativeMiMoCandidatePort.reconcileScout({binding:scoutBinding,loadEnvelope}):await nativeMiMoCandidatePort.dispatchScout({binding:scoutBinding,system:scoutSystem,user:scoutUser,selectedSkillIds:selected.skillIds,tools:selected.tools,executeScoutTool,accountDispatch,loadEnvelope,settleEnvelope,settleCapacityRefusal,settleTransportFailure,sourceContext:{repo:repositoryPath,records:registeredEvidence}});}
-      catch(error){if(/^RUN_BUDGET_|^PERSONAL_CONTROL_POLICY_|^EPOCH_FENCED/.test(error?.code||""))throw error;throw unknownScoutOutcome("NATIVE_SCOUT_RECEIPT_OUTCOME_UNKNOWN");}
+      catch(error){if(/^RUN_BUDGET_|^PERSONAL_CONTROL_POLICY_|^EPOCH_FENCED/.test(error?.code||""))throw error;throw unknownScoutOutcome("NATIVE_SCOUT_RECEIPT_OUTCOME_UNKNOWN",error);}
       if(loadTransportFailure()||!receipt||receipt.schema!=="debugai.pydantic-scout-receipt/v1"||receipt.binding_digest!==scoutBinding.binding_digest||receipt.model!==scoutBinding.model||receipt.authority!=="MODEL_ASSESSMENT_ONLY"||!Number.isSafeInteger(receipt.model_calls)||receipt.model_calls<1||!Array.isArray(receipt.observations))throw unknownScoutOutcome("NATIVE_SCOUT_RECEIPT_NOT_OBSERVED");
       const skillObservation=validateScoutSkillObservation(receipt.skill_observation,{task:scoutUser,selectedSkillIds:selected.skillIds,modelCalls:receipt.model_calls});
       const budget=Object.keys(authority.loadDurable(runId).manifest.workflow_input_refs).filter(k=>k.startsWith(budgetPrefix)).map(k=>loadStageRef(runId,k)?.payload);
@@ -1361,6 +1368,21 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const proof=require("./control/native-scout-capacity.js").validateNativeScoutCapacityRefusal(error.native_scout_capacity_refusal);
       if(proof){failure.native_scout_capacity_refusal=proof;failure.outcome_unknown=true;}
       const timeout=require("./control/native-scout-transport-failure.js").validateNativeScoutTransportFailure(error.native_scout_transport_failure);if(timeout){failure.native_scout_transport_failure=timeout;failure.outcome_unknown=true;}
+      // Preserve the first classified local owner error across a later
+      // receipt-only reconciliation for this exact native Scout binding.
+      // It is diagnostic metadata; never transport proof or permission.
+      const validateOwner=require("./control/native-scout-owner-failure.js").validateNativeScoutOwnerFailure;
+      const localOwner=[validateOwner(prior?.native_scout_owner_failure),validateOwner(error.native_scout_owner_failure)]
+        .find(x=>x&&x.binding_digest===error.native_scout_binding_digest);
+      if(localOwner)failure.native_scout_owner_failure=localOwner;
+      if(localOwner?.owner_error_code==="PYDANTIC_SCOUT_TERMINAL_EMPTY"){
+        const validateEmpty=require("./control/native-scout-terminal-empty.js").validateNativeScoutTerminalEmpty;
+        const samePrior=validateOwner(prior?.native_scout_owner_failure);
+        const sameCurrent=validateOwner(error.native_scout_owner_failure);
+        const empty=[samePrior?.binding_digest===localOwner.binding_digest&&samePrior.owner_error_code===localOwner.owner_error_code?validateEmpty(prior?.native_scout_terminal_empty):null,
+          sameCurrent?.binding_digest===localOwner.binding_digest&&sameCurrent.owner_error_code===localOwner.owner_error_code?validateEmpty(error.native_scout_terminal_empty):null].find(Boolean);
+        if(empty)failure.native_scout_terminal_empty=empty;
+      }
     }
     if(failure.code==="DURABLE_REPOSITORY_REVISION_BLOCKED"){
       const block=require("./control/repository-revision-gate.js").validateRepositoryRevisionBlock(error?.repository_revision_gate,error?.message);

@@ -1,11 +1,11 @@
 """Trusted SDK worker. Repository I/O is owner RPC only; no command backend."""
-import base64, hashlib, importlib.metadata, json, math, os, sys
+import base64, hashlib, importlib.metadata, json, math, os, sys, threading
 from dataclasses import replace
 from pydantic_ai import Agent, RetryModelRequest
 from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.tools import ToolAnnotations
 from pydantic_ai.capabilities import AbstractCapability, Capability
-from pydantic_ai.messages import WorkspaceRef, ModelRequest, ToolReturnPart
+from pydantic_ai.messages import WorkspaceRef, ModelRequest, ToolReturnPart, TextPart, ThinkingPart
 from pydantic_ai.workspaces import AuthorityWorkspace, FileEntry, Workspace
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIStreamedResponse
 from pydantic_ai.profiles.openai import OpenAIModelProfile
@@ -18,9 +18,15 @@ from pydantic_ai_harness.repo_context import RepoContext
 from openai import AsyncOpenAI
 import httpx2
 
+# The owner RPC has one ordered request/response stream. Public SDK sync
+# tools may execute in different threads; serialize one existing exchange
+# so a response cannot be consumed by a different tool call.
+_rpc_lock = threading.Lock()
+
 def rpc(kind,**payload):
-    print(json.dumps(dict(kind=kind,**payload),ensure_ascii=True),flush=True)
-    response=json.loads(sys.stdin.readline())
+    with _rpc_lock:
+        print(json.dumps(dict(kind=kind,**payload),ensure_ascii=True),flush=True)
+        response=json.loads(sys.stdin.readline())
     if not response.get("ok"):
         code=response.get("code","OWNER_REJECTED")
         if code=="NOT_FOUND":raise FileNotFoundError(code)
@@ -312,7 +318,16 @@ class Accounting(AbstractCapability):
             self.terminal_model.assert_scout_terminal()
         if self.model_observer is not None:
             rpc("provider_observation",events=self.model_observer.take_native_observation())
-        self.account("MODEL_USAGE",total_tokens=response.usage.total_tokens);return response
+        self.account("MODEL_USAGE",total_tokens=response.usage.total_tokens)
+        # The pinned SDK would otherwise issue its default output retry for a
+        # completed thinking-only/empty stop. For this narrow zero-tool Scout
+        # outcome report the verified terminal observation, not a new hidden
+        # generation or a successful role result.
+        if (self.scout_streaming and self.tools==0 and response.finish_reason in ("stop","length")
+                and all(isinstance(p,ThinkingPart) or isinstance(p,TextPart) and not p.content for p in response.parts)):
+            rpc("scout_terminal_empty",finish_reason=response.finish_reason,model_request=self.calls)
+            raise RuntimeError("PYDANTIC_SCOUT_TERMINAL_EMPTY")
+        return response
     async def before_tool_execute(self,ctx,*,call,tool_def,args):
         event_id=self.account("TOOL_REQUEST",identity={"tool":tool_def.name,"call":call.tool_call_id,"args":call.args},tool_name=tool_def.name if self.observe_tools else None);self.tools+=1
         if self.observe_tools:
