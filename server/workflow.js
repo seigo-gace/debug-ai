@@ -760,6 +760,45 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         await commitGraphStage(runId,index,made,{runId,expectedInputRef:{index,ref:null},manifestPatch:{workflow_input_refs:{[index]:made.path}},immutableRecords:[{path:made.path,record:made.record}],budgetEvent:event});
         return {authorized:true,already_accounted:false};
       };
+      const refusalIndex="native_scout_refusal_"+directBinding.slice(0,32);
+      const {validateNativeScoutCapacityRefusal}=require("./control/native-scout-capacity.js");
+      const loadCapacityRefusals=()=>{
+        const refs=authority.loadDurable(runId).manifest.workflow_input_refs,keys=Object.keys(refs).filter(k=>k===refusalIndex||k===refusalIndex+"_2").sort(),rows=[];
+        for(const key of keys){const saved=loadStageRef(runId,key)?.payload,proof=validateNativeScoutCapacityRefusal(saved?.native_scout_capacity_refusal);
+          if(saved?.binding_digest!==scoutBinding.binding_digest||!proof||(proof.prior_refusals??0)!==rows.length||rows.length&&proof.model_request!==rows[0].model_request+1)throw Error("NATIVE_SCOUT_CAPACITY_REFUSAL_BINDING_MISMATCH");rows.push(proof);}
+        return rows;
+      };
+      const settleCapacityRefusal=async value=>{
+        assertScoutRevision();const proof=validateNativeScoutCapacityRefusal(value),already=loadCapacityRefusals();
+        const budget=Object.keys(authority.loadDurable(runId).manifest.workflow_input_refs).filter(k=>k.startsWith(budgetPrefix)).map(k=>loadStageRef(runId,k)?.payload);
+        if(!proof||already.length>1||(proof.prior_refusals??0)!==already.length||already.length&&proof.model_request!==already[0].model_request+1||budget.some(r=>r?.binding_digest!==scoutBinding.binding_digest)||
+          proof.model_request!==budget.filter(r=>r.kind==="MODEL_REQUEST").length||proof.completed_model_usages!==budget.filter(r=>r.kind==="MODEL_USAGE").length||
+          proof.completed_tool_observations>budget.filter(r=>r.kind==="TOOL_REQUEST"&&r.origin==="SDK").length)throw Error("NATIVE_SCOUT_CAPACITY_REFUSAL_BINDING_MISMATCH");
+        const payload={binding_digest:scoutBinding.binding_digest,native_scout_capacity_refusal:proof},index=already.length?refusalIndex+"_2":refusalIndex;
+        const made=makeDurableWorkflowStage({runId,key:index,payload});
+        if(contentHash(made.payload)!==contentHash(payload))throw Error("NATIVE_SCOUT_CAPACITY_REFUSAL_BINDING_MISMATCH");
+        const intent=loadStageRef(runId,nativeScoutIndex);if(!intent||contentHash(intent.payload.binding)!==contentHash(scoutBinding))throw Error("NATIVE_SCOUT_INTENT_MISSING");
+        await commitGraphStage(runId,index,made,{runId,expectedInputRef:{index,ref:null},expectedInputRefs:[{index:nativeScoutIndex,ref:intent.path}],manifestPatch:{workflow_input_refs:{[index]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});
+      };
+      const timeoutIndex="native_scout_timeout_"+directBinding.slice(0,32);
+      const {validateNativeScoutTransportFailure}=require("./control/native-scout-transport-failure.js");
+      const loadTransportFailure=()=>{
+        const saved=loadStageRef(runId,timeoutIndex)?.payload;if(!saved)return null;
+        const proof=validateNativeScoutTransportFailure(saved.native_scout_transport_failure);
+        if(saved.binding_digest!==scoutBinding.binding_digest||!proof)throw Error("NATIVE_SCOUT_TRANSPORT_FAILURE_BINDING_MISMATCH");
+        return proof;
+      };
+      const settleTransportFailure=async value=>{
+        assertScoutRevision();const proof=validateNativeScoutTransportFailure(value),already=loadTransportFailure(),refusals=loadCapacityRefusals();
+        const budget=Object.keys(authority.loadDurable(runId).manifest.workflow_input_refs).filter(k=>k.startsWith(budgetPrefix)).map(k=>loadStageRef(runId,k)?.payload);
+        if(!proof||already||proof.prior_refusals!==refusals.length||refusals.some(r=>r.model_request>=proof.model_request||r.wire_sha256===proof.retry_wire_sha256)||budget.some(r=>r?.binding_digest!==scoutBinding.binding_digest)||proof.model_request!==budget.filter(r=>r.kind==="MODEL_REQUEST").length||proof.completed_model_usages!==budget.filter(r=>r.kind==="MODEL_USAGE").length||proof.completed_tool_observations>budget.filter(r=>r.kind==="TOOL_REQUEST"&&r.origin==="SDK").length)throw Error("NATIVE_SCOUT_TRANSPORT_FAILURE_BINDING_MISMATCH");
+        const payload={binding_digest:scoutBinding.binding_digest,native_scout_transport_failure:proof};
+        const made=makeDurableWorkflowStage({runId,key:timeoutIndex,payload});
+        if(contentHash(made.payload)!==contentHash(payload))throw Error("NATIVE_SCOUT_TRANSPORT_FAILURE_BINDING_MISMATCH");
+        const intent=loadStageRef(runId,nativeScoutIndex);if(!intent||contentHash(intent.payload.binding)!==contentHash(scoutBinding))throw Error("NATIVE_SCOUT_INTENT_MISSING");
+        await commitGraphStage(runId,timeoutIndex,made,{runId,expectedInputRef:{index:timeoutIndex,ref:null},expectedInputRefs:[{index:nativeScoutIndex,ref:intent.path}],manifestPatch:{workflow_input_refs:{[timeoutIndex]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});
+      };
+      const unknownScoutOutcome=code=>{const proof=loadCapacityRefusals().at(-1),timeout=loadTransportFailure();return Object.assign(Error(code),{outcome_unknown:true,...(proof?{native_scout_capacity_refusal:proof}:{}),...(timeout?{native_scout_transport_failure:timeout}:{})});};
       const scoutResultIndex="native_scout_result_"+directBinding.slice(0,32);
       const loadEnvelope=()=>{
         const saved=loadStageRef(runId,scoutResultIndex)?.payload;if(!saved)return null;
@@ -768,7 +807,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         return JSON.parse(raw.toString("utf8"));
       };
       const settleEnvelope=async(receipt)=>{
-        assertScoutRevision();const prior=loadEnvelope();if(prior){if(contentHash(prior)!==contentHash(receipt))throw Error("NATIVE_SCOUT_RESULT_BINDING_MISMATCH");return prior;}
+        assertScoutRevision();if(loadTransportFailure())throw Error("NATIVE_SCOUT_TRANSPORT_FAILURE_RESULT_CONFLICT");const prior=loadEnvelope();if(prior){if(contentHash(prior)!==contentHash(receipt))throw Error("NATIVE_SCOUT_RESULT_BINDING_MISMATCH");return prior;}
         const payload={binding_digest:scoutBinding.binding_digest,receipt_digest:contentHash(receipt),receipt_b64:Buffer.from(JSON.stringify(receipt)).toString("base64")};
         const made=makeDurableWorkflowStage({runId,key:scoutResultIndex,payload});
         if(contentHash(made.payload)!==contentHash(payload))throw Error("NATIVE_SCOUT_RESULT_BINDING_MISMATCH");
@@ -777,12 +816,16 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         return loadEnvelope();
       };
       let receipt;
-      try{receipt=nativeScoutIntent?await nativeMiMoCandidatePort.reconcileScout({binding:scoutBinding,loadEnvelope}):await nativeMiMoCandidatePort.dispatchScout({binding:scoutBinding,system:scoutSystem,user:scoutUser,selectedSkillIds:selected.skillIds,tools:selected.tools,executeScoutTool,accountDispatch,loadEnvelope,settleEnvelope,sourceContext:{repo:repositoryPath,records:registeredEvidence}});}
-      catch(error){if(/^RUN_BUDGET_|^PERSONAL_CONTROL_POLICY_|^EPOCH_FENCED/.test(error?.code||""))throw error;throw Object.assign(Error("NATIVE_SCOUT_RECEIPT_OUTCOME_UNKNOWN"),{outcome_unknown:true});}
-      if(!receipt||receipt.schema!=="debugai.pydantic-scout-receipt/v1"||receipt.binding_digest!==scoutBinding.binding_digest||receipt.model!==scoutBinding.model||receipt.authority!=="MODEL_ASSESSMENT_ONLY"||!Number.isSafeInteger(receipt.model_calls)||receipt.model_calls<1||!Array.isArray(receipt.observations))throw Object.assign(Error("NATIVE_SCOUT_RECEIPT_NOT_OBSERVED"),{outcome_unknown:true});
+      try{receipt=nativeScoutIntent?await nativeMiMoCandidatePort.reconcileScout({binding:scoutBinding,loadEnvelope}):await nativeMiMoCandidatePort.dispatchScout({binding:scoutBinding,system:scoutSystem,user:scoutUser,selectedSkillIds:selected.skillIds,tools:selected.tools,executeScoutTool,accountDispatch,loadEnvelope,settleEnvelope,settleCapacityRefusal,settleTransportFailure,sourceContext:{repo:repositoryPath,records:registeredEvidence}});}
+      catch(error){if(/^RUN_BUDGET_|^PERSONAL_CONTROL_POLICY_|^EPOCH_FENCED/.test(error?.code||""))throw error;throw unknownScoutOutcome("NATIVE_SCOUT_RECEIPT_OUTCOME_UNKNOWN");}
+      if(loadTransportFailure()||!receipt||receipt.schema!=="debugai.pydantic-scout-receipt/v1"||receipt.binding_digest!==scoutBinding.binding_digest||receipt.model!==scoutBinding.model||receipt.authority!=="MODEL_ASSESSMENT_ONLY"||!Number.isSafeInteger(receipt.model_calls)||receipt.model_calls<1||!Array.isArray(receipt.observations))throw unknownScoutOutcome("NATIVE_SCOUT_RECEIPT_NOT_OBSERVED");
       const skillObservation=validateScoutSkillObservation(receipt.skill_observation,{task:scoutUser,selectedSkillIds:selected.skillIds,modelCalls:receipt.model_calls});
       const budget=Object.keys(authority.loadDurable(runId).manifest.workflow_input_refs).filter(k=>k.startsWith(budgetPrefix)).map(k=>loadStageRef(runId,k)?.payload);
-      if(budget.some(r=>r?.binding_digest!==scoutBinding.binding_digest)||receipt.model_calls!==budget.filter(r=>r.kind==="MODEL_REQUEST").length||receipt.model_calls!==budget.filter(r=>r.kind==="MODEL_USAGE").length||receipt.tool_calls!==budget.filter(r=>r.kind==="TOOL_REQUEST"&&r.origin==="SDK").length)throw Error("NATIVE_SCOUT_BUDGET_RECEIPT_MISMATCH");
+      const capacityRefusals=loadCapacityRefusals(),retryWires=receipt.capacity_retry_wires??[];
+      if(contentHash(receipt.capacity_refusals??[])!==contentHash(capacityRefusals)||capacityRefusals.length>1||!Array.isArray(retryWires)||retryWires.length!==capacityRefusals.length||
+         capacityRefusals.some((r,i)=>{const w=retryWires[i];return !w||w.model_request!==r.model_request+1||w.model_request>receipt.model_calls||w.prior_wire_sha256!==r.wire_sha256||w.wire_sha256===r.wire_sha256||typeof w.wire_sha256!=="string"||!/^[a-f0-9]{64}$/.test(w.wire_sha256)||
+         !Number.isSafeInteger(w.wire_bytes)||!Number.isSafeInteger(w.prior_wire_bytes)||w.wire_bytes<1||w.wire_bytes>=w.prior_wire_bytes||w.prior_wire_bytes!==r.wire_bytes;}))throw Error("NATIVE_SCOUT_CAPACITY_RETRY_RECEIPT_MISMATCH");
+      if(budget.some(r=>r?.binding_digest!==scoutBinding.binding_digest)||receipt.model_calls!==budget.filter(r=>r.kind==="MODEL_REQUEST").length||receipt.model_calls!==budget.filter(r=>r.kind==="MODEL_USAGE").length+capacityRefusals.length||receipt.tool_calls!==budget.filter(r=>r.kind==="TOOL_REQUEST"&&r.origin==="SDK").length)throw Error("NATIVE_SCOUT_BUDGET_RECEIPT_MISMATCH");
       let observations=[];
       for(const [i,o] of receipt.observations.entries()){
         if(o.round!==i+1||!Array.isArray(o.results)||o.results.length!==1)throw Error("NATIVE_SCOUT_OBSERVATION_INVALID");
@@ -1314,6 +1357,11 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   async function recordExecutionFailure(runId,error){
     const meta=error?.meta||{},isWorkItemPending=isRoleWorkItemPending(error?.code),prior=authority?.durableEnabled?.()?loadStageRef(runId,"last_execution_failure")?.payload:null,priorRetries=Number.isInteger(prior?.autonomous_retry_attempt)?prior.autonomous_retry_attempt:0;
     const failure={code:String(error?.code||error?.message||"EXECUTION_ERROR").split(":")[0].slice(0,80),role:meta.role||null,model:meta.model||null,invocation_id:meta.invocation_id||null,timeout_class:meta.timeout_class||null,completion_kind:["OUTPUT_LIMIT","UNEXPECTED_TOOL_CALL","REASONING_ONLY","EMPTY_FINAL","OTHER_FINISH"].includes(meta.completion_kind)?meta.completion_kind:null,attempts:Number.isInteger(meta.attempts)?meta.attempts:null,retryable:typeof meta.retryable==="boolean"?meta.retryable:null,upstream_http_status:Number.isInteger(meta.status)&&meta.status>=400&&meta.status<=599?meta.status:null,upstream_reported_code:((error?.code==="AI_CORE_HTTP"&&meta.dispatch_mode==="model_gates")||error?.code==="COMMAND_GATE_INFERENCE_HTTP")&&typeof meta.upstream_reported_code==="string"&&/^[A-Z][A-Z0-9_]{1,63}$/.test(meta.upstream_reported_code)?meta.upstream_reported_code:null,dispatch_mode:["model_gates","legacy"].includes(meta.dispatch_mode)?meta.dispatch_mode:null,failed_at:Date.now(),autonomous_retry_attempt:isWorkItemPending?priorRetries:priorRetries+1,telemetry:meta.telemetry?require("./control/tool-loop.js").summarizeAiTelemetry([meta.telemetry]):null};
+    if(["NATIVE_SCOUT_RECEIPT_OUTCOME_UNKNOWN","NATIVE_SCOUT_RECEIPT_NOT_OBSERVED"].includes(failure.code)&&error?.outcome_unknown===true){
+      const proof=require("./control/native-scout-capacity.js").validateNativeScoutCapacityRefusal(error.native_scout_capacity_refusal);
+      if(proof){failure.native_scout_capacity_refusal=proof;failure.outcome_unknown=true;}
+      const timeout=require("./control/native-scout-transport-failure.js").validateNativeScoutTransportFailure(error.native_scout_transport_failure);if(timeout){failure.native_scout_transport_failure=timeout;failure.outcome_unknown=true;}
+    }
     if(failure.code==="DURABLE_REPOSITORY_REVISION_BLOCKED"){
       const block=require("./control/repository-revision-gate.js").validateRepositoryRevisionBlock(error?.repository_revision_gate,error?.message);
       if(block)failure.repository_revision_gate=block;

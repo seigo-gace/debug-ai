@@ -1,0 +1,43 @@
+"use strict";
+const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path");
+const {RepoPolicy}=require("../repo-policy.js"),{createReadOnlyToolRuntime}=require("../control/read-only-tool-runtime.js"),{runRoleWithReadOnlyTools,TOOL_OBSERVATION_MARKER}=require("../control/tool-loop.js");
+if(process.env.C_NATIVE_TIMEOUT_FIXTURE==='1')test('native MiMo late timeout retains exact phase evidence without replay',async t=>{
+ const crypto=require('node:crypto'),{DurableWriterLock}=require('../../orchestrator/durable-writer-lock.js'),{DurableFileIO}=require('../../orchestrator/durable-file-io.js'),{RunAuthority}=require('../run-authority.js'),{RuntimeEvidenceStore}=require('../runtime-evidence.js'),{createWorkflow}=require('../workflow.js'),{createPersonalDevelopmentApi}=require('../personal-development-api.js'),{createPydanticCandidatePort}=require('../control/pydantic-candidate-port.js'),{PERSONAL_MODEL_IDS}=require('../roles.js');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'native-named-quotes-')),repo=path.join(root,'repo'),rt=path.join(root,'runtime');fs.mkdirSync(repo);fs.mkdirSync(rt,{mode:0o700});const retry=process.env.C_NATIVE_TIMEOUT_AFTER_REFUSAL==='1';const files={'a.js':'module.exports = 42;\n'+(retry?'// '+('abcdef012345'.repeat(120))+'\n':''),'b.js':'module.exports = 7;\n'};for(const [p,b] of Object.entries(files))fs.writeFileSync(path.join(repo,p),b);
+ const lock=DurableWriterLock.acquire({root:path.join(rt,'durable')});t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot:rt,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})}),runtimeEvidence=new RuntimeEvidenceStore(rt);
+ const config={repoPolicy:policy,runtimeEvidence,gate:{origin:new URL(process.env.FACTORY_GATE_URL).origin,model_id:PERSONAL_MODEL_IDS.mimo9b,max_output_tokens:4096},apiKey:process.env.FACTORY_GATE_KEY,python:process.env.FIXTURE_PYTHON,workerEnv:{PYTHONPATH:''},requestLimit:8,inferenceSupport:{schema:'gace.ai-core.inference-support/v1',purpose:'patch_engineer',budget_mode:'auto',answer_reserve_tokens:768}};
+ const streaming=process.env.C_NATIVE_TIMEOUT_STREAM==='1';
+ const actual=createPydanticCandidatePort({...config,scoutStreaming:streaming}),otherRoute=createPydanticCandidatePort({...config,scoutStreaming:!streaming});
+ assert.notEqual(actual.route_binding,otherRoute.route_binding);
+ assert.throws(()=>actual.reconcileScout({binding:{owner_route_binding:otherRoute.route_binding},loadEnvelope:()=>assert.fail('foreign route cannot load receipt')}),/PYDANTIC_SCOUT_BINDING_MISMATCH/);
+ let dispatches=0,receipt,reads=[];const port={...actual,dispatchScout:async options=>{dispatches++;const run=options.executeScoutTool;receipt=await actual.dispatchScout({...options,executeScoutTool:async(...args)=>{const r=await run(...args);if(r.request?.tool==='source.read')reads.push({path:r.request.arguments.path,effect:r.effect_id,digest:r.result.integrity?.result_sha256});return r;}});return receipt;}};
+ const aiCore={active_role_profile:'PERSONAL_DEVELOPMENT',planning_model:'deepseek4b',local_role_route_binding:'a'.repeat(64),commandModelStatus:()=>({configured_models:['deepseek4b','qwen38','mimo9b','dasd4b']}),callCommandModel:async()=>assert.fail('no planner'),callRoleModel:async()=>assert.fail('no model substitution')};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,runtimeEvidence,nativeMiMoCandidatePort:port,sandboxVerification:{collect:async()=>assert.fail('read only')}}),api=createPersonalDevelopmentApi({aiCore,authority,repoPolicy:policy,workflow,develop:async()=>assert.fail('direct Scout')});
+ const req={request_id:crypto.randomUUID(),repo,role:'code_scout',request:'Restrict this request to a.js and b.js. Return exact source quotes for each named implementation file.'};await api.start(req);let out;for(let i=0;i<400;i++){out=await api.lookup(req);if(out.execution_finished||['BLOCKED','FAILED','RETRY_WAIT'].includes(out.run_status?.durable?.job_status))break;await new Promise(r=>setTimeout(r,10));}
+ console.log('NATIVE_TIMEOUT',JSON.stringify({state:out.state,status:out.run_status?.durable?.job_status,error:out.run_status?.durable?.last_execution_error,dispatches,reads}));
+ assert.equal(dispatches,1);assert.equal(reads.length,2);assert.deepEqual(reads.map(r=>r.path).sort(),Object.keys(files).sort());assert.equal(new Set(reads.map(r=>r.effect)).size,2);
+ {
+   assert.equal(receipt,undefined);assert.equal(out.run_status?.durable?.job_status,'RETRY_WAIT');assert.equal(out.run_status?.durable?.last_execution_error,'NATIVE_SCOUT_RECEIPT_OUTCOME_UNKNOWN');assert.equal(Boolean(out.run_status.read_only_research),false);
+   const proof=out.run_status.durable.last_execution_failure.native_scout_transport_failure;
+   const expected=(process.env.C_NATIVE_TIMEOUT_WIRE??"canonical")==="canonical";
+   assert.equal(Boolean(proof),expected,JSON.stringify(out.run_status.durable.last_execution_failure));
+   const m=authority.loadDurable(out.run_id).manifest,k=Object.keys(m.workflow_input_refs).find(k=>k.startsWith("native_scout_timeout_"));
+   assert.equal(Boolean(k),expected);assert.equal(Object.keys(m.workflow_input_refs).some(k=>k.startsWith("native_scout_refusal_")),retry);
+   if(expected){
+    assert.equal(proof.model_request,retry?4:3);assert.equal(proof.prior_refusals,retry?1:0);if(retry)assert.equal(proof.retry_wire_sha256,proof.wire_sha256);else assert.equal(proof.retry_wire_sha256,null);assert.equal(proof.completed_model_usages,2);assert.equal(proof.completed_tool_observations,2);assert.equal(proof.stream,streaming);assert.equal(proof.transport_failure_phase,"RESPONSE_HEADERS");assert.equal(proof.recovery.generation_outcome,"UNKNOWN");assert.equal(proof.recovery.backend_slot_status,"RECOVERY_PENDING");assert.equal(proof.recovery.transport_failure_kind,"UPSTREAM_TIMEOUT");
+    assert.deepEqual(authority.readDurableRecord(m.workflow_input_refs[k]).payload.native_scout_transport_failure,proof);
+    assert.equal(out.run_status.durable.last_execution_failure.outcome_unknown,true);
+   }
+   assert.equal((await api.start(req)).run_id,out.run_id);await api.recoverPending();await workflow.recoverStartup({awaitCompletion:true});const recovered=await api.lookup(req);
+   assert.equal(recovered.run_id,out.run_id);assert.ok(['RETRY_WAIT','BLOCKED'].includes(recovered.run_status.durable.job_status));assert.equal(recovered.run_status.durable.last_execution_error,'NATIVE_SCOUT_RECEIPT_NOT_OBSERVED');assert.deepEqual(recovered.run_status.durable.last_execution_failure.native_scout_transport_failure,proof);assert.equal(Boolean(recovered.run_status.read_only_research),false);assert.equal(dispatches,1);assert.equal(reads.length,2);
+   console.log('SCOUT_TIMEOUT_UNKNOWN_RECOVERY',JSON.stringify({proof,status:recovered.run_status.durable.job_status,error:recovered.run_status.durable.last_execution_error,dispatches,reads:reads.length}));
+ }
+ for(const [p,b] of Object.entries(files))assert.equal(fs.readFileSync(path.join(repo,p),'utf8'),b);
+});
+
+test("native Scout transport observation is finite and distinct from capacity and terminal authority",()=>{
+ const {validateNativeScoutTransportFailure}=require("../control/native-scout-transport-failure.js"),{scrub}=require("../runtime-evidence.js");
+ const proof={schema:"debugai.native-scout-transport-failure/v1",authority:"SERVER_REPORTED_TRANSPORT_OBSERVATION_ONLY",model_request:3,completed_model_usages:2,completed_tool_observations:2,stream:true,wire_sha256:"a".repeat(64),prior_refusals:0,retry_wire_sha256:null,status:503,upstream_reported_code:"UPSTREAM_UNAVAILABLE",recovery:{schema:"debugai.ai-core-generation-recovery/v1",generation_outcome:"UNKNOWN",backend_slot_status:"RECOVERY_PENDING",transport_failure_kind:"UPSTREAM_TIMEOUT",server_reported:true},transport_failure_phase:"RESPONSE_HEADERS"};
+ assert.deepEqual(validateNativeScoutTransportFailure(proof),proof);assert.deepEqual(scrub({native_scout_transport_failure:proof}).native_scout_transport_failure,proof);
+ for(const bad of [{...proof,private:"must not retain"},{...proof,wire_sha256:[proof.wire_sha256]},{...proof,status:422},{...proof,transport_failure_phase:"SSE_BODY"},{...proof,prior_refusals:1},{...proof,prior_refusals:1,model_request:1,completed_model_usages:-1,retry_wire_sha256:proof.wire_sha256},{...proof,recovery:{...proof.recovery,generation_outcome:"FAILED"}}]){assert.equal(validateNativeScoutTransportFailure(bad),null);assert.equal(scrub({native_scout_transport_failure:bad}).native_scout_transport_failure,"[REDACTED]");}
+});

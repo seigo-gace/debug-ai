@@ -50,3 +50,52 @@ not evidence that an old accepted intent can be rebound. Retain the exact
 old qualified owner/image for existing outcomes; do not force recovery on
 a new binding. Actual installed bytes, physical model and R2/E07 acceptance
 remain separate qualifications.
+
+### R2 qualification of the native Scout candidate (owner only)
+
+Use the already adopted R2 practical task and acceptance mapping, not a toy
+replacement or a re-run of the historic unknown request. The saved
+`review-saved-r2.cjs` measurement is bound to a historical Run and is not the
+acceptance entry for a fresh Run.
+
+- Before a separately authorized comparison, verify the exact Lord and AI
+  Core source/image identities, installed SDK and hash lock, actual MiMo
+  weight identity, admitted private model Gate and original repo/snapshot,
+  active owner/route binding, and absence of conflicting model work. Preserve
+  CPU/RAM placement and the other models' existing resource exclusions.
+- The candidate uses the existing optional Pydantic Compose target and the
+  owner-selected `DEBUG_AI_MIMO_ROLE_STREAMING=true` for native Scout. Verify
+  stream selection on the wire; a successful image build does not prove
+  runtime selection. Do not unconditionally change any live service.
+- Freeze the same source revision, verbatim task and expected contract,
+  model/quantization, quality criteria and admitted budget for comparisons.
+  Use only newly authorized comparison UUIDs; keep the old UNKNOWN Run
+  unchanged. Submit the exact original request through the existing
+  `/v1/develop/start` with the admitted `code_scout` role, then observe the
+  same UUID and Run through lookup/status/inspect. Do not change revision,
+  substitute another model, or issue another request to recover UNKNOWN.
+- Collect exact wire/owner receipts and source effects, actual input/output
+  Token, available reasoning Token and cache/KV evidence, first-token,
+  prefill/decode/total duration, actual backend activity and resource
+  readback. A missing metric stays unknown. Distinguish the connection
+  inactivity timeout, total SDK owner bound, and observed model behavior;
+  a response-header wait alone does not prove that prefill caused it.
+- Judge R2 against the adopted real-repository oracle: correct material
+  implementation files, symbols, dependency/call edges, actual contract
+  mismatch and impact with bound source quotations; actual searching for
+  unresolved paths and explicit remaining unknowns. Verify original source
+  digests and no unauthorized/repeated effects. Retain the independent
+  evaluation of the actual outcome; `READ_ONLY_RESULT_UNVERIFIED` or a
+  fixture PASS alone is not formal R2 acceptance.
+- A native Scout next-request capacity refusal is retryable inside the existing
+  SDK only when the trusted Core reports pre-generation NOT_EXECUTED and the
+  existing owner can produce a materially smaller view of previously retained
+  source history. The exact refusal is recorded before one bounded SDK
+  retry; the actual outbound wire may change only the approved retained-source
+  pointers, not the original task, model, reserve, tools or latest source.
+  Count each admitted MODEL_REQUEST including the refusal; successful usage
+  and generation are separate. A later refusal, no eligible smaller view,
+  exhausted request limit or unknown result is not success and does not
+  authorize further replay. Preserve source/intent and both capacity and
+  timeout evidence when applicable. Native HTTP timeout phase is an optional
+  trusted pre-SSE diagnostic; a missing native SSE-body phase remains unknown.
