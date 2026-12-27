@@ -225,3 +225,52 @@ test("flat Python exact per-file coverage refuses foreign imported TestCases and
  }
  fs.writeFileSync(second,local);const valid=await lane.collectCandidate(c());assert.equal(valid.status,"FINAL_VALID");assert.equal(valid.checks.find(x=>x.python_test_receipt).python_test_receipt.file_coverage.successfully_executed,2);assert.equal(fs.readFileSync(value,"utf8"),"def value():\n    return 2\n");assert.equal(fs.readFileSync(second,"utf8"),local);
 });
+
+test("explicit caller Python regression is separate from original oracle, and cannot qualify itself",async t=>{
+ const {makePatchPacket}=require("../control/runtime-packets.js"),{repositorySnapshotId}=require("../control/repository-snapshot.js"),{qualifiedCandidateFailures}=require("../control/sandbox-patch-candidate.js"),{runPreparedSandboxJob,prepareSandboxJob}=require("../control/sandbox-runtime.js");
+ const hash=s=>require("node:crypto").createHash("sha256").update(s).digest("hex");
+ for(const mode of ["corrected","original-fail","generated-fail","mutate-test","mutate-init","mutate-config","unadmitted","outside","dependency"]){
+  const f=fixture(t),old="tests/api/test_value.py",added=mode==="outside"?"tests/db/test_generated.py":"tests/api/test_generated.py",task="Correct value and add exact regression";
+  fs.mkdirSync(path.join(f.repo,"tests/api"));fs.renameSync(path.join(f.repo,"tests/test_value.py"),path.join(f.repo,old));
+  for(const p of ["tests/__init__.py","tests/api/__init__.py"])fs.writeFileSync(path.join(f.repo,p),"");
+  const config="[project]\nname='fixture'\nversion='1'\ndependencies=[]\n";fs.writeFileSync(path.join(f.repo,"pyproject.toml"),config);
+  if(mode==="dependency")fs.writeFileSync(path.join(f.repo,"requirements.txt"),"pytest==9\n");
+  if(mode==="outside"){fs.mkdirSync(path.join(f.repo,"tests/db"));fs.writeFileSync(path.join(f.repo,"tests/db/__init__.py"),"");}
+  const paths=["value.py",added],original=fs.readFileSync(path.join(f.repo,old),"utf8"),source=fs.readFileSync(path.join(f.repo,"value.py"),"utf8");
+  const packet=makePatchPacket({runId:"run_pynew",diagnosisRef:"diagnosis_fixture",repositoryRevision:repositorySnapshotId(f.repo,{allowMissingGitMarker:true}),paths,preconditionHashes:{"value.py":hash(source)},requirementInput:{verbatim_request:JSON.stringify({task,paths:mode==="unadmitted"?["value.py"]:paths})}});
+  const target={"mutate-test":old,"mutate-init":"tests/api/__init__.py","mutate-config":"pyproject.toml"}[mode];
+  const body="import unittest\nfrom pathlib import Path\nfrom value import value\nclass Generated(unittest.TestCase):\n def test_new(self):\n  self.assertEqual(value(),"+(mode==="original-fail"?3:mode==="generated-fail"?4:2)+")\n"+(target?"  with Path("+JSON.stringify(target)+").open('a') as f: f.write('\\n')\n":"");
+  const candidate=preparePatchCandidate({repo:f.repo,selectedPaths:paths,task,requestHash:hash(task),stage:"debug",result:{operations:[{type:"replace",path:"value.py",old:"return 1",new:"return "+(mode==="original-fail"?3:2)},{type:"create",path:added,content:body}]},requirementBinding:packet});
+  const calls=[],jobRoot=path.join(f.root,"jobs");
+  const lane=createSandboxVerificationLane({jobRoot,wait:async({jobId})=>{
+   const jobDir=path.join(jobRoot,"jobs",jobId),request=JSON.parse(fs.readFileSync(path.join(jobDir,"request.json")));
+   return runPreparedSandboxJob({jobDir,sandboxCommand:"TEST_ONLY_SYNTHETIC_OS_TRANSPORT",spawnSyncImpl:(_,argv,opts)=>{
+    if(argv[0]==="--probe")return{status:0,stdout:"LANDLOCK_ABI=4"};
+    const i=argv.indexOf("--");assert.equal(argv[i+1],"python3");assert.ok(!argv.includes("--allow-loopback-tcp"));assert.ok(!argv.includes("--node-modules"));
+    const r=cp.spawnSync(argv[i+1],argv.slice(i+2),{cwd:path.join(jobDir,"repo"),encoding:"utf8",env:opts.env,timeout:10000,shell:false});
+    if(request.action==="python.unittest")calls.push({selection:request.python_selection,args:argv.slice(i+1),status:r.status});
+    return r;
+   }});
+  }});
+  const retained=[];
+  const result=await lane.collectCandidate(candidate,mode==="corrected"?{jobOwner:async({descriptor,prepareJob})=>{const job=prepareJob();retained[descriptor.ordinal]=job.job_id;return {job,recovered:false};}}:{});
+  if(["unadmitted","outside","dependency"].includes(mode)){assert.equal(result.status,"NOT_CONFIGURED",mode);assert.equal(calls.length,0);continue;}
+  const oldRow=result.checks.find(c=>c.name==="sandbox:test"),newRow=result.checks.find(c=>c.test_origin==="GENERATED_CANDIDATE_TEST"&&!c.generated_syntax);
+  assert.equal(result.status,mode==="corrected"?"FINAL_VALID":"FINAL_INVALID",mode);
+  assert.equal(oldRow.status,mode==="original-fail"?"FAIL":"PASS",mode);assert.equal(newRow.status,["corrected","original-fail"].includes(mode)?"PASS":"FAIL",mode);
+  assert.deepEqual(oldRow.required_paths,[old]);assert.deepEqual(newRow.required_paths,[added]);assert.equal(newRow.independent_original_oracle,false);
+  assert.equal(calls.length,2);assert.equal(calls[0].selection.path,null);assert.equal(calls[1].selection.path,added);assert.equal(calls[0].args.at(-1),old);assert.equal(calls[1].args.at(-1),added);
+  assert.equal(newRow.candidate_manifest_digest,oldRow.candidate_manifest_digest);
+  if(target){assert.equal(newRow.process_exit_code,0);assert.equal(newRow.python_original_oracle_integrity,"MISMATCH");}
+  if(mode==="generated-fail")assert.deepEqual(qualifiedCandidateFailures(candidate,result),[]);
+  if(mode==="corrected"){
+   const recover=({descriptor,reopenJob})=>({job:reopenJob(retained[descriptor.ordinal]),recovered:true});
+   const again=await lane.collectCandidate(candidate,{jobOwner:recover});assert.deepEqual(again,result);assert.equal(calls.length,2);
+   await assert.rejects(()=>lane.collectCandidate(candidate,{jobOwner:({descriptor,reopenJob})=>({job:reopenJob(retained[descriptor.ordinal===retained.length-1?descriptor.ordinal-1:descriptor.ordinal]),recovered:true})}),/SANDBOX_CANDIDATE_JOB_BINDING_INVALID/);
+   const resultPath=path.join(jobRoot,"jobs",retained.at(-1),"result.json"),raw=JSON.parse(fs.readFileSync(resultPath));raw.python_selection.path=null;fs.writeFileSync(resultPath,JSON.stringify(raw));
+   await assert.rejects(()=>lane.collectCandidate(candidate,{jobOwner:recover}),/SANDBOX_CANDIDATE_RESULT_BINDING_INVALID/);assert.equal(calls.length,2);
+  }
+  assert.equal(fs.readFileSync(path.join(f.repo,old),"utf8"),original);assert.equal(fs.readFileSync(path.join(f.repo,"pyproject.toml"),"utf8"),config);assert.equal(fs.readFileSync(path.join(f.repo,"tests/api/__init__.py"),"utf8"),"");assert.equal(fs.readFileSync(path.join(f.repo,"value.py"),"utf8"),source);assert.equal(fs.existsSync(path.join(f.repo,added)),false);
+  assert.throws(()=>prepareSandboxJob({sourceRepo:f.repo,jobRoot,action:"python.unittest",pythonSelection:{generated_paths:[added],path:added}}),/CANDIDATE_TEST_SELECTION_INVALID/);
+ }
+});

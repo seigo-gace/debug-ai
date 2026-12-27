@@ -189,12 +189,32 @@ function isPythonOraclePath(relative){
  const base=path.posix.basename(relative);
  return DEPENDENCY_NAMES.test(base)||/^test_.*\.py$/i.test(base)||/^conftest\.py$/i.test(base)||/^sitecustomize\.py$/i.test(base)||/^usercustomize\.py$/i.test(base);
 }
-function resolvePythonTest(repo,args){
+// Internal candidate selector only. The public action still rejects all args.
+function pythonGeneratedScope(discovery,changes,{staged=false,baseline=null}={}){
+ if(!discovery.check||!Array.isArray(changes)||!changes.length)return null;
+ const tests=changes.filter(op=>isPythonOraclePath(op.path)||/(^|\/)(?:tests?|__tests__)(\/|$)/i.test(op.path));
+ if(!tests.length||tests.length>16||tests.some(op=>op.type!=="create"||!PACKAGE_TEST_PATH.test(op.path))||new Set(tests.map(op=>op.path)).size!==tests.length||
+   changes.some(op=>!tests.includes(op)&&(op.type!=="replace"||!/\.py$/.test(op.path))))return null;
+ const generated=tests.map(op=>op.path).sort(),original=discovery.required_paths.filter(p=>!generated.includes(p));
+ if(!original.length||original.length+generated.length>MAX_TEST_FILES||generated.some(p=>!original.some(o=>path.posix.dirname(p)===path.posix.dirname(o))||discovery.required_paths.includes(p)!==staged))return null;
+ if(staged){
+  if(!baseline||!Array.isArray(baseline.entries))return null;
+  const before=baseline.entries;
+  if(generated.some(p=>before.some(e=>e.path===p))||JSON.stringify(before.filter(e=>e.type==="file"&&PACKAGE_TEST_PATH.test(e.path)).map(e=>e.path).sort())!==JSON.stringify(original))return null;
+ }
+ return {original,generated};
+}
+function pythonCandidateSelection(repo,changes,selection,{staged=false,baseline=null}={}){
+ const discovery=discoverPythonChecks(repo),scope=pythonGeneratedScope(discovery,changes,{staged,baseline});
+ if(!scope||!selection||Object.keys(selection).sort().join("|")!=="generated_paths|path"||JSON.stringify(selection.generated_paths)!==JSON.stringify(scope.generated)||selection.path!==null&&!scope.generated.includes(selection.path))throw Error("SANDBOX_PYTHON_CANDIDATE_TEST_SELECTION_INVALID");
+ return {discovery,paths:selection.path===null?scope.original:[selection.path]};
+}
+function resolvePythonTest(repo,args,internal=null){
  if(Object.keys(args).length)throw Error("SANDBOX_PYTHON_ACTION_ARGS_INVALID");
- const discovery=discoverPythonChecks(repo);
+ const discovery=internal?.discovery??discoverPythonChecks(repo);
  if(!discovery.check)throw Error("SANDBOX_PYTHON_TEST_SCOPE_NOT_QUALIFIED");
  const c=discovery.configuration,script=discovery.package_scope?PACKAGE_TEST_SCRIPT:TEST_SCRIPT;
- return {command:"python3",args:["-I","-B","-S","-c",c?CONFIG_SCRIPT+script:script,...(c?[c.sha256]:[]),...discovery.required_paths],label:discovery.check.command,required_paths:discovery.required_paths,...(c?{configuration:c}:{})};
+ return {command:"python3",args:["-I","-B","-S","-c",c?CONFIG_SCRIPT+script:script,...(c?[c.sha256]:[]),...(internal?.paths??discovery.required_paths)],label:discovery.check.command,required_paths:internal?.paths??discovery.required_paths,...(c?{configuration:c}:{})};
 }
 function pythonTestReceipt(stdout,expectedPaths,configuration=null){
  const unavailable=reason=>({status:"NOT_VERIFIED",reason});
@@ -272,4 +292,4 @@ function legacyPythonUnittestNegative(result,scope){
  if(!zero&&!allSkipped)return null;
  return {status:"NOT_VERIFIED",reason:zero?"LEGACY_PYTHON_UNITTEST_ZERO_TESTS":"LEGACY_PYTHON_UNITTEST_ALL_SKIPPED",authority:"NEGATIVE_ONLY_NOT_TYPED_ORACLE",declared_command:scope.declared_command,tests,skipped:allSkipped?tests:0};
 }
-module.exports={discoverLegacyPythonUnittestCheck,legacyPythonUnittestNegative,TEST_ACTION,TEST_LABEL,CONFIG_LABEL,PACKAGE_SCOPE,pythonTestLabel,SYNTAX_SCRIPT,discoverPythonChecks,isPythonOraclePath,resolvePythonTest,pythonTestReceipt};
+module.exports={pythonGeneratedScope,pythonCandidateSelection,discoverLegacyPythonUnittestCheck,legacyPythonUnittestNegative,TEST_ACTION,TEST_LABEL,CONFIG_LABEL,PACKAGE_SCOPE,pythonTestLabel,SYNTAX_SCRIPT,discoverPythonChecks,isPythonOraclePath,resolvePythonTest,pythonTestReceipt};

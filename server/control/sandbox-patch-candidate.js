@@ -31,9 +31,13 @@ function isolatedOperations(patchCandidate){
  if(!operations.length)throw new Error("SANDBOX_PATCH_NO_EFFECT");
  return {operations};
 }
-function preparePatchCandidateSandboxJob({patchCandidate,jobRoot,action,args={},timeoutMs=120000,requiredPaths=[]}={}){
+function preparePatchCandidateSandboxJob({patchCandidate,jobRoot,action,args={},timeoutMs=120000,requiredPaths=[],pythonSelection=undefined}={}){
  const candidate=isolatedOperations(patchCandidate);
- const job=prepareSandboxJob({sourceRepo:patchCandidate.repo,jobRoot,action,args,timeoutMs,requiredPaths,candidate:{...candidate,patch_candidate_ref:{id:patchCandidate.id,candidate_hash:patchCandidate.candidate_hash}}});
+ if(pythonSelection!==undefined){
+  const checks=require("./sandbox-verification.js").admittedGeneratedTests(patchCandidate,candidate.operations),generated=checks?.find(c=>c.python_selection);
+  if(!generated||action!=="python.unittest"||JSON.stringify(pythonSelection.generated_paths)!==JSON.stringify(generated.python_selection.generated_paths)||pythonSelection.path!==null&&!checks.some(c=>c.python_selection?.path===pythonSelection.path))throw Error("SANDBOX_PYTHON_CANDIDATE_TEST_SELECTION_INVALID");
+ }
+ const job=prepareSandboxJob({sourceRepo:patchCandidate.repo,jobRoot,action,args,timeoutMs,requiredPaths,pythonSelection,candidate:{...candidate,patch_candidate_ref:{id:patchCandidate.id,candidate_hash:patchCandidate.candidate_hash}}});
  return {job,patch_candidate_ref:{id:patchCandidate.id,candidate_hash:patchCandidate.candidate_hash,integrity_verified:true},candidate_manifest_digest:job.request.candidate_snapshot?.manifest?.digest||null};
 }
 function sameIsolatedChange(a,b){
@@ -143,7 +147,7 @@ function qualifiedGenericNodeFailure(candidate,c,context){
 }
 function qualifiedPythonFailure(c){
  const r=c.python_test_receipt,p=c.required_paths,python=require("../../orchestrator/python-verification.js");
- if(c.configured!==true||c.python_oracle_postflight!=="MATCH"||c.python_original_oracle_integrity!=="MATCH"||c.process_exit_code!==c.exit_code||c.code!==c.exit_code||
+ if(c.test_origin!==undefined||c.independent_original_oracle===false||c.configured!==true||c.python_oracle_postflight!=="MATCH"||c.python_original_oracle_integrity!=="MATCH"||c.process_exit_code!==c.exit_code||c.code!==c.exit_code||
    c.snapshot_qualification!=="MATERIALIZED_ENTRIES_MATCH"||!/^[a-f0-9]{64}$/.test(c.snapshot_manifest_digest||"")||!/^[a-f0-9]{64}$/.test(c.candidate_manifest_digest||"")||
    c.sandbox?.network!=="LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"||c.sandbox?.workspace_mount!=="ABSENT"||c.sandbox?.secret_mounts!=="ABSENT"||c.sandbox?.docker_socket!=="ABSENT"||
    !Array.isArray(p)||!p.length||c.command!==python.pythonTestLabel(p,c.python_configuration)||(p.some(x=>typeof x==="string"&&x.split("/").length===3)?c.python_package_scope!==python.PACKAGE_SCOPE:c.python_package_scope!==undefined)||!r||r.status!=="FAIL"||r.reason!=="PYTHON_UNITTEST_NOT_SUCCESSFULLY_EXECUTED"||
@@ -220,7 +224,7 @@ function qualifiedCandidateFailures(candidate,verification){
   const c=failed[0],typed=qualifiedSQLiteMigrationFailure(candidate,c);if(typed)return [{...c,sqlite_migration_refix:typed}];
  }
  const genericContext=failed.some(c=>c.check_type==="UNIT")?fixedGenericRefixContext(candidate):null;
- return failed.length&&failed.every(c=>(["SYNTAX","LINT","TYPECHECK","UNIT","BUILD"].includes(c.check_type)&&!c.domain&&!c.node_domain_test_receipt&&!c.python_test_receipt&&!c.typescript_typecheck_receipt&&!c.shell_bats_receipt&&!c.shell_syntax_receipt&&!genericNodeTypedCheck(c,genericContext)&&!jsonTypedCheck(c)||qualifiedJsonSyntaxFailure(candidate,c)||qualifiedGenericNodeFailure(candidate,c,genericContext)||qualifiedDomainFailure(candidate,c)||qualifiedPythonFailure(c)||qualifiedTypeScriptFailure(c)||qualifiedShellBatsFailure(c)||qualifiedShellSyntaxFailure(c))&&c.executed===true&&c.timed_out===false&&Number.isInteger(c.exit_code)&&c.exit_code>0&&c.sandbox?.backend==="sidecar+landlock+seccomp"&&c.candidate_construction==="MATERIALIZED_VERIFIED"&&c.patch_candidate_id===candidate.id&&c.patch_candidate_hash===candidate.candidate_hash)?failed:[];
+ return failed.length&&failed.every(c=>c.test_origin!=="GENERATED_CANDIDATE_TEST"&&(["SYNTAX","LINT","TYPECHECK","UNIT","BUILD"].includes(c.check_type)&&!c.domain&&!c.node_domain_test_receipt&&!c.python_test_receipt&&!c.typescript_typecheck_receipt&&!c.shell_bats_receipt&&!c.shell_syntax_receipt&&!genericNodeTypedCheck(c,genericContext)&&!jsonTypedCheck(c)||qualifiedJsonSyntaxFailure(candidate,c)||qualifiedGenericNodeFailure(candidate,c,genericContext)||qualifiedDomainFailure(candidate,c)||qualifiedPythonFailure(c)||qualifiedTypeScriptFailure(c)||qualifiedShellBatsFailure(c)||qualifiedShellSyntaxFailure(c))&&c.executed===true&&c.timed_out===false&&Number.isInteger(c.exit_code)&&c.exit_code>0&&c.sandbox?.backend==="sidecar+landlock+seccomp"&&c.candidate_construction==="MATERIALIZED_VERIFIED"&&c.patch_candidate_id===candidate.id&&c.patch_candidate_hash===candidate.candidate_hash)?failed:[];
 }
 // Existing request string remains the immutable UUID input. A caller may
 // specify a review target without starting the planner or applying a patch.
