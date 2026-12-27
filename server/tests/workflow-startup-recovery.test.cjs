@@ -2101,3 +2101,39 @@ test("restarted independent chat candidate continuation is active on the same du
  console.log("observed same Run durable DONE while candidate owner active:",observed.durable.active_in_process);
  assert.equal(observed.durable.active_in_process,true);
 });
+
+for(const phase of ["BEFORE_REVIEW","AFTER_REVIEW","STABLE"])test("read-only research revision refusal records only exact snapshot and phase "+phase,async t=>{
+ const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js"),{DurableFileIO}=require("../../orchestrator/durable-file-io.js");
+ const {repositorySnapshotId}=require("../control/repository-snapshot.js"),{execFileSync}=require("node:child_process"),{randomUUID}=require("node:crypto");
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"research-revision-check-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+ initializeRepo(repo);fs.mkdirSync(runtimeRoot,{mode:0o700});
+ const git=(...args)=>execFileSync("git",["-C",repo,...args],{stdio:["ignore","pipe","pipe"]});
+ git("init","-q");git("add","a.js");git("-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","-qm","initial");
+ const expected=repositorySnapshotId(repo),lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});
+ t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+ const policy=new RepoPolicy({workspaceRoot:root}),authority=new RunAuthority({runtimeRoot,repoPolicy:policy,durableIo:new DurableFileIO({writerLock:lock})});
+ const calls=[],events=[],mutate=()=>fs.writeFileSync(path.join(repo,"a.js"),"module.exports=43;\n");
+ const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",planning_model:"deepseek4b",local_role_route_binding:"a".repeat(64),commandModelStatus:()=>({configured_models:["deepseek4b","qwen38","mimo9b","dasd4b"]}),call:async()=>assert.fail("legacy route"),callRoleModel:async(role,model)=>{
+   calls.push(role);assert.equal(model,"qwen38");
+   if(role==="researcher")return{content:JSON.stringify({research_status:"INSUFFICIENT_EVIDENCE",answer:"Source evidence insufficient",evidence_refs:[],rejected_source_refs:[],contradictions:[],bound_version:"test/v1"})};
+   assert.equal(role,"local_reviewer");if(phase==="AFTER_REVIEW")mutate();return{content:JSON.stringify({verdict:"INSUFFICIENT_EVIDENCE",decision:"INSUFFICIENT_EVIDENCE",claims:[]})};
+ }};
+ const workflow=createWorkflow({aiCore,authority,repoPolicy:policy,runtimeEvidence:{write:(runId,type,payload)=>events.push({runId,type,payload})},recoveryHooks:{afterResearcherWorkUnit:async({unit})=>{if(unit.work_unit_id==="researcher.E"&&phase==="BEFORE_REVIEW")mutate();}}});
+ const roles=["researcher","local_reviewer"],plan={disposition:"PLAN",expected_decision:"Read source",action_plan:["Research","Review"],model_selection:{roles,policy:"read only"},tool_selection:"source.read",correction:"none",verification:"evidence",completion_criteria:"source facts",evidence_refs:[],unknowns:[]};
+ const input={repo,rawRequest:"Read a.js and independently review; no changes.",executionProfile:"PERSONAL_DEVELOPMENT"};
+ const opts={chatOrigin:{chat_id:randomUUID(),turn_id:randomUUID()},commandMode:"QWEN_ONLY",researchRoles:roles,commandPlan:{case_id:"chat_dev_0123456789abcdef",planning_deadline_at:null,candidate:plan}};
+ const accepted=await workflow.startAnalysis(input,opts);
+ for(let i=0;i<400;i++){const st=workflow.status(accepted.run_id);if(["DONE","BLOCKED"].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
+ const st=workflow.status(accepted.run_id);
+ if(phase==="STABLE"){
+   assert.equal(st.durable.job_status,"DONE",JSON.stringify(st.durable));assert.ok(st.read_only_research);assert.deepEqual(calls,["researcher",...roles]);assert.equal(repositorySnapshotId(repo),expected);return;
+ }
+ assert.equal(st.durable.job_status,"BLOCKED",JSON.stringify(st.durable));assert.equal(st.read_only_research,undefined);
+ assert.deepEqual(calls,phase==="BEFORE_REVIEW"?["researcher","researcher"]:["researcher",...roles]);
+ const observed=repositorySnapshotId(repo);assert.notEqual(observed,expected);
+ const failure=st.durable.last_execution_failure;assert.equal(failure.code,"READ_ONLY_RESEARCH_REPO_MISMATCH");
+ assert.equal(failure.research_repository_revision_phase,phase);
+ assert.deepEqual(failure.repository_revision_gate,{schema:"debugai.repository-revision-gate/v1",status:"BLOCKED",reason:"REPOSITORY_REVISION_MISMATCH",expected_snapshot_id:expected,current_snapshot_id:observed});
+ assert.deepEqual(events.find(e=>e.type==="execution_failure").payload.repository_revision_gate,failure.repository_revision_gate);
+ const prior=[...calls];assert.equal((await workflow.startAnalysis(input,opts)).run_id,accepted.run_id);await workflow.recoverStartup({awaitCompletion:true});assert.deepEqual(calls,prior);
+});

@@ -508,6 +508,17 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   const retryTimers=new Map(),MAX_AUTONOMOUS_RETRIES=2,RETRY_DELAY_MS=30000;
   async function logRuntime(event){if(tgserver)await tgserver.log(event);}
   function snapshotRepo(repoPath){const approved=repoPolicy?repoPolicy.assertRepo(repoPath):repoPath;return repositorySnapshot(approved,{allowMissingGitMarker:Boolean(repoPolicy)});}
+  // Diagnose revision drift at the existing read-only result boundaries.
+  // Do not re-read the repository or change the refusal/retry contract.
+  function assertReadOnlyResearchRevision(repoPath,expected,phase){
+    const current=snapshotRepo(repoPath);
+    if(current===expected)return;
+    const {evaluateRepositoryRevisionGate}=require("./control/repository-revision-gate.js");
+    const error=new Error("READ_ONLY_RESEARCH_REPO_MISMATCH");
+    error.research_repository_revision_phase=phase;
+    error.repository_revision_gate=evaluateRepositoryRevisionGate({expected_snapshot_id:expected,current_snapshot_id:current});
+    throw error;
+  }
   async function logProgress(runId,step,phase){
     const event={step:String(step),phase:String(phase)};
     runtimeEvidence?.write(runId,"workflow_progress",event);
@@ -1272,6 +1283,11 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(failure.code==="DURABLE_REPOSITORY_REVISION_BLOCKED"){
       const block=require("./control/repository-revision-gate.js").validateRepositoryRevisionBlock(error?.repository_revision_gate,error?.message);
       if(block)failure.repository_revision_gate=block;
+    }else if(failure.code==="READ_ONLY_RESEARCH_REPO_MISMATCH"&&["BEFORE_REVIEW","AFTER_REVIEW"].includes(error?.research_repository_revision_phase)){
+      // Same finite, canonical hash-only validation as the existing resume
+      // refusal; the stored error code remains the historical mismatch.
+      const block=require("./control/repository-revision-gate.js").validateRepositoryRevisionBlock(error?.repository_revision_gate,"DURABLE_REPOSITORY_REVISION_BLOCKED:"+error?.repository_revision_gate?.reason);
+      if(block){failure.repository_revision_gate=block;failure.research_repository_revision_phase=error.research_repository_revision_phase;}
     }
     // An authenticated native failure receipt is distinct from completion,
     // a pre-dispatch refusal, or physical slot clearance. Persist the existing
@@ -3197,7 +3213,14 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       return stage.payload;
     }
     const toolRuntime=makeReadOnlyToolRuntime(targetRepo,runId),durable=Boolean(authority?.durableEnabled?.());
-    const binding=durable?localStageBinding({repo:targetRepo,repoSnapshotId:snapshotRepo(targetRepo),inputDigest:inputRecord.payload_digest,runtimeContextTokens:aiCore.runtime_context_tokens??null,runtimeRouteBinding:aiCore.runtime_route_binding??null,workflowPolicy:adaptiveLocalDiagnosis?"LOCAL_DIAGNOSIS_CANDIDATE_V1":null}):null;
+    const localBindingRevision=durable?snapshotRepo(targetRepo):null;
+    // The production snapshot provider and RunAuthority share the canonical
+    // repository identity; an injected provider may use its own identity
+    // domain, so preserve its original local binding instead of comparing
+    // unrelated domains. Both paths pin the identity before any source read.
+    const admittedReadOnlyRevision=durable&&readOnly&&repositorySnapshot===repositorySnapshotId?authority.loadDurable(runId).manifest.snapshot_refs?.repository_snapshot_id??localBindingRevision:localBindingRevision;
+    if(durable&&readOnly&&localBindingRevision!==admittedReadOnlyRevision)throw new Error("READ_ONLY_RESEARCH_REPO_MISMATCH");
+    const binding=durable?localStageBinding({repo:targetRepo,repoSnapshotId:localBindingRevision,inputDigest:inputRecord.payload_digest,runtimeContextTokens:aiCore.runtime_context_tokens??null,runtimeRouteBinding:aiCore.runtime_route_binding??null,workflowPolicy:adaptiveLocalDiagnosis?"LOCAL_DIAGNOSIS_CANDIDATE_V1":null}):null;
     let contextStage=durable?loadStageRef(runId,"research_context"):null,context,scouts=null;
     if(contextStage&&!reusableLocalStage(contextStage,binding)){
       const reviewRecovery=durable?authority.loadDurable(runId).manifest.policy_refs?.personal_missing_review_recovery:null;
@@ -3400,7 +3423,11 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       const combined=[[settled[0].value,settled[1].value],settled[2].value,settled[3].value];
       scouts=combined[0];await logProgress(runId,"SCOUTS",StepPhase.DONE);const knownKnowledge=combined[1],evidenceResult=combined[2];
       const scoutJson=scouts.flatMap((out,index)=>out?[roleOutput(out,index===0?"code_scout":"causal_scout")]:[]),scoutToolEvidence=scouts.flatMap(out=>out?toolEvidenceRecords(out):[]),official=evidenceResult.official,evidenceGap=evidenceResult.evidenceGap,evidenceStatus=evidenceResult.evidenceStatus,knowledgeRecords=registerEvidenceList("INTERNAL_KB",knownKnowledge),officialRecords=registerEvidenceList("OFFICIAL_EXTERNAL",official),researchBase=mergeEvidenceIds(localIds,evidenceIds(knowledgeRecords),evidenceIds(officialRecords),scoutToolEvidence.map(x=>x.evidence_id));
-      context={reuse_binding:binding,saved_at:Date.now(),initial_scope:initialScope,repo_snapshot_id:durable?snapshotRepo(targetRepo):null,deterministic_verification:deterministicVerification,deterministic_checks:deterministicChecks,dap_hint:dapHint,local_records:localRecords,local_ids:localIds,query,scout_json:scoutJson,scout_tool_evidence:scoutToolEvidence,scout_tool_audit:{code_scout:scouts[0]?toolAudit(scouts[0]):null,causal_scout:scouts[1]?toolAudit(scouts[1]):null},known_knowledge:knownKnowledge,knowledge_records:knowledgeRecords,official,evidence_gap:evidenceGap,evidence_status:evidenceStatus,...(evidenceResult.diagnosticKind?{official_search_diagnostic_kind:evidenceResult.diagnosticKind}:{}),official_records:officialRecords,research_base:researchBase,...(evidenceResult.collection?{official_collection:evidenceResult.collection}:{})};
+      const contextRevision=durable?snapshotRepo(targetRepo):null;
+      // A new read-only context cannot adopt a later source revision after
+      // Scout observations have already been admitted under the original.
+      if(durable&&readOnly&&(initialScope.repository_revision!==admittedReadOnlyRevision||contextRevision!==admittedReadOnlyRevision))throw new Error("READ_ONLY_RESEARCH_REPO_MISMATCH");
+      context={reuse_binding:binding,saved_at:Date.now(),initial_scope:initialScope,repo_snapshot_id:contextRevision,deterministic_verification:deterministicVerification,deterministic_checks:deterministicChecks,dap_hint:dapHint,local_records:localRecords,local_ids:localIds,query,scout_json:scoutJson,scout_tool_evidence:scoutToolEvidence,scout_tool_audit:{code_scout:scouts[0]?toolAudit(scouts[0]):null,causal_scout:scouts[1]?toolAudit(scouts[1]):null},known_knowledge:knownKnowledge,knowledge_records:knowledgeRecords,official,evidence_gap:evidenceGap,evidence_status:evidenceStatus,...(evidenceResult.diagnosticKind?{official_search_diagnostic_kind:evidenceResult.diagnosticKind}:{}),official_records:officialRecords,research_base:researchBase,...(evidenceResult.collection?{official_collection:evidenceResult.collection}:{})};
       if(durable)contextStage=await saveStage(runId,"research_context",context,WorkflowStepId.RESEARCHER);
       }
     }
@@ -3441,7 +3468,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     // from the same actual tool receipts on both first completion and recovery.
     officialRecords=[...new Map([...officialRecords,...collectedSourceRecords(researchToolEvidence)].map(r=>[r.evidence_id,r])).values()];
     if(readOnly){
-      if(snapshotRepo(targetRepo)!==context.repo_snapshot_id)throw new Error("READ_ONLY_RESEARCH_REPO_MISMATCH");
+      assertReadOnlyResearchRevision(targetRepo,context.repo_snapshot_id,"BEFORE_REVIEW");
       const base=mergeEvidenceIds(researchBase,researchContinuation?.final_role_result?.evidence_refs||[],researchToolEvidence.map(x=>x.evidence_id),evidenceIds(officialRecords));
       let review=null;
       if(researchRoles.includes("local_reviewer")){
@@ -3452,7 +3479,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         if(!reviewStage){
           await setCursor(runId,WorkflowStepId.EXTERNAL_REVIEW,StepPhase.RUNNING,{stepInputRef:contextStage.path});
           const out=await callReadOnlyRole("local_reviewer",{system:"Local Reviewer. Independently review the actual read-only investigation against the original request and registered evidence. Return the existing review contract: verdict PASS, FAIL or INSUFFICIENT_EVIDENCE, decision DONE, BLOCKED or INSUFFICIENT_EVIDENCE, and claims array. Distinguish observations from hypotheses and partial search from exhaustive absence. Cite actual evidence IDs. Do not claim tests or mutations. JSON only. Never apply."+ (collectedSourceRecords(researchToolEvidence).length?" Scout and researcher conclusions are prior model assessments, not independent observations; do not cite them as proof. Use exact admitted source records, preserve contradictions, and treat missing evidence as insufficient.":""),user:JSON.stringify({requirement_input:{raw_request:rawRequest},scouts:scoutJson,research:researchJson,evidence:evidencePromptView(records)})},toolRuntime,{baseEvidenceIds:base,registeredEvidence:toolRuntime?[...localRecords,...knowledgeRecords,...officialRecords,...canonicalToolEvidence([...scoutToolEvidence,...researchToolEvidence])]:[],runId});
-          if(snapshotRepo(targetRepo)!==context.repo_snapshot_id)throw new Error("READ_ONLY_RESEARCH_REPO_MISMATCH");
+          assertReadOnlyResearchRevision(targetRepo,context.repo_snapshot_id,"AFTER_REVIEW");
           reviewStage=await saveStage(runId,"read_only_research_review",{input_binding:reviewBinding,result:roleOutput(out,"local_reviewer"),tool_evidence:toolEvidenceRecords(out),tool_audit:toolAudit(out)},WorkflowStepId.FINAL_ANALYSIS);
         }
         review=reviewStage.payload;
@@ -5651,7 +5678,37 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     return report?{...stage,verification:{...v,review_report:report}}:stage;
   }
   function status(runId){if(!authority)throw new Error("RUN_AUTHORITY_REQUIRED");const run=authority.load(runId),durable=durableStatus(runId),auto=durable?autoAssessment(runId):null,research=durable?loadStageRef(runId,"read_only_research_result")?.payload:null,chatBinding=durable?chatExecutionBinding(runId):null,chatPatch=chatBinding?chatPatchStatus(runId):null;return{schema:"debugai.run-status/v1",run_id:run.run_id,state:run.state,project_id:run.project_id,project_dir:run.project_dir,created_at:run.created_at,updated_at:run.updated_at,durable,...(auto?{auto_assessment:{...auto,...(loadStageRef(runId,"auto_teacher_need")?.payload?{teacher_need:{...loadStageRef(runId,"auto_teacher_need").payload,...publicAutoProcessing(runId),recovery_result:loadStageRef(runId,"auto_teacher_recovery_result")?.payload??null}}:{})}}:{}),...(research?{read_only_research:research}:{}),...(chatBinding?.execution_stage==="DEVELOPMENT_GRAPH"?{development_graph:loadStageRef(runId,"development_graph_result")?.payload??null}:{}),...(chatBinding?.execution_stage==="DIAGNOSIS"&&chatBinding.execution_profile==="PERSONAL_DEVELOPMENT"&&chatBinding.selected_roles?.includes("diagnoser")&&!chatBinding.selected_roles.includes("patch_engineer")?{diagnosis_result:loadStageRef(runId,"chat_final_analysis")?.payload?.analysis??null}:{}),...(chatBinding?.execution_stage==="READ_ONLY_VERIFICATION"?{read_only_verification:readOnlyReviewStatus(runId)}:{}),...(chatBinding?{chat_execution:{...chatBinding,...(chatPatch?{patch_continuation:chatPatch}:{})}}:{})};}
-  function inspect(runId){const run=status(runId),durable=run.durable;if(!runtimeEvidence)return{schema:"debugai.run-inspection/v1",run,durable,artifacts:{}};const records=runtimeEvidence.list(runId,{types:["analysis","workflow_progress","ai_invocation","tool_invocation","execution_failure","stage_reuse","patch_packet","patch_candidate","candidate_verification","verification","server_command","refix_attempt","refix_analysis","refix_failure","refix_escalation","review_packet","completion_gate","codegen_benchmark"],limit:16}),artifacts={};for(const record of records)if(!artifacts[record.type])artifacts[record.type]=record;if([WorkflowStepId.CODE_SCOUT,WorkflowStepId.CAUSAL_SCOUT].includes(durable?.workflow_cursor?.step_id)){const cursor=durable.workflow_cursor,progress=runtimeEvidence.list(runId,{types:["workflow_progress"],limit:16}).find(record=>record.payload?.step===cursor.step_id&&record.payload?.phase===cursor.step_phase);if(progress)artifacts.workflow_progress=progress;}return{schema:"debugai.run-inspection/v1",run,durable,artifacts};}
+  // The rotating runtime evidence view is not the owner of a settled
+  // chat analysis. Read the existing immutable stage only when the current
+  // displayed Run and its exact final input/result cursor agree. This is
+  // historical result delivery, never a source check or patch permission.
+  function retainedAnalysisView(run){
+    const runId=run.run_id,durable=run.durable;
+    if(!authority?.durableEnabled?.()||durable?.job_status!=="DONE"||durable.active_in_process!==false)return null;
+    const {state,manifest}=authority.loadDurable(runId),cursor=manifest.workflow_cursor,refs=manifest.workflow_input_refs;
+    const finalRef=refs?.chat_final_analysis,inputRef=refs?.analysis_input;
+    if(state.generation!==durable.generation||state.execution_epoch!==durable.execution_epoch||state.job_status!=="DONE"||manifest.cancellation!==null||
+      !finalRef||!inputRef||cursor.step_id!==WorkflowStepId.FINAL_ANALYSIS||cursor.step_phase!==StepPhase.DONE||cursor.step_input_ref!==inputRef||cursor.step_result_ref!==finalRef)return null;
+    const input=loadDurableAnalysisInput({authority,recordPath:inputRef}),final=loadDurableWorkflowStage({authority,recordPath:finalRef,expectedKey:"chat_final_analysis"}),stagePath=require("./control/durable-workflow-stage.js").workflowStagePath;
+    const payload=final.payload.analysis,revision=final.payload.repository_revision;
+    if(input.record.run_id!==runId||!input.payload.chat_origin||inputRef!==stagePath(runId,input.record.workflow_data_id)||
+      final.record.run_id!==runId||finalRef!==stagePath(runId,final.record.workflow_data_id)||final.payload.input_digest!==input.record.payload_digest||
+      contentHash(final.payload)!==final.record.payload_digest||typeof revision!=="string"||!/^(?:git|tree)_[a-f0-9]{64}$/.test(revision)||revision!==manifest.snapshot_refs?.repository_snapshot_id||
+      payload?.run_id!==runId||!["HYPOTHESIS_APPROVED","AWAITING_EXTERNAL_HYPOTHESIS_REVIEW","HYPOTHESIS_NOT_REVIEWABLE"].includes(payload.state)||!Number.isSafeInteger(final.record.created_at))return null;
+    // The canonical stage is already scrubbed. Do not expose any legacy
+    // unsanitized or noncanonical analysis or fabricate a runtime record ID.
+    return {schema:"debugai.retained-analysis-view/v1",type:"analysis",run_id:runId,id:final.record.workflow_data_id,created_at:new Date(final.record.created_at).toISOString(),
+      provenance:{source:"DURABLE_WORKFLOW_STAGE",stage_payload_digest:final.record.payload_digest,repository_revision:revision,input_digest:input.record.payload_digest},payload};
+  }
+  function inspect(runId){
+    const run=status(runId),durable=run.durable,artifacts={};
+    const records=runtimeEvidence?.list(runId,{types:["analysis","workflow_progress","ai_invocation","tool_invocation","execution_failure","stage_reuse","patch_packet","patch_candidate","candidate_verification","verification","server_command","refix_attempt","refix_analysis","refix_failure","refix_escalation","review_packet","completion_gate","codegen_benchmark"],limit:16})??[];
+    for(const record of records)if(!artifacts[record.type])artifacts[record.type]=record;
+    if(runtimeEvidence&&[WorkflowStepId.CODE_SCOUT,WorkflowStepId.CAUSAL_SCOUT].includes(durable?.workflow_cursor?.step_id)){const cursor=durable.workflow_cursor,progress=runtimeEvidence.list(runId,{types:["workflow_progress"],limit:16}).find(record=>record.payload?.step===cursor.step_id&&record.payload?.phase===cursor.step_phase);if(progress)artifacts.workflow_progress=progress;}
+    const retained=retainedAnalysisView(run);
+    if(retained&&(!artifacts.analysis||artifacts.analysis.run_id!==runId||contentHash(artifacts.analysis.payload)!==contentHash(retained.payload)))artifacts.analysis=retained;
+    return {schema:"debugai.run-inspection/v1",run,durable,artifacts};
+  }
   function normalizeCodegenBenchmarkInput(input={}){
     if(!authority)throw new Error("RUN_AUTHORITY_REQUIRED");
     if(!patchService)throw new Error("PATCH_SERVICE_REQUIRED");
