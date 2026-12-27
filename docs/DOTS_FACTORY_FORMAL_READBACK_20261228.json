@@ -1,16 +1,19 @@
 {
   "schema": "lord.formal-delta-readback/v1",
   "product_pair": {
-    "Lord": "6e4d36159e1c087ed072aa486f3ba63e57f14a5e",
-    "Lord_product_tree": "8541c42d31b6cb95dd7035070af5040fc1101ae8",
-    "Lord_test_target": "1ecc19ccff8108f4771e3c39c4070f13243c9881",
-    "Lord_test_tree": "0af0a088ad1805d67bed8270c3b62bd7c2063bce",
-    "Core": "17586bdbe6339598e65d6522e0eed9c0ae2ccb34",
+    "Lord": "6f76821d19f965669ff0780aad0ff8253efee0f9",
+    "Lord_product_tree": "b887450da573a19e2b95958d94331cb74f53fc67",
+    "Lord_test_target": "6f76821d19f965669ff0780aad0ff8253efee0f9",
+    "Lord_test_tree": "b887450da573a19e2b95958d94331cb74f53fc67",
+    "Lord_full_regression_base": "aca8c4161cbc12a4abe11a67c1ca3b88393bb368",
+    "Lord_full_regression_tree": "0ea2429caa3663cdbb86278b946e1b9dc0476b1f",
+    "Core": "9ed970b61d4a1d755e5839760fc6422eb1cd164e",
+    "Core_product_tree": "5b366fcbf520b3b2b81465710f2c94d1dd11c4a2",
     "future_docs_only_update": "NO_PRODUCT_REBUILD_REQUIRED_IF_PRODUCT_PATH_HASHES_UNCHANGED"
   },
   "formal_deployed_source_attested": false,
-  "manifest_sha256": "f2560153cf797558e985be5b378f3c0914a8632d2c479f026e440fb4504e729d",
-  "apply_check_sha256": "f13afee2da5b0b7c48b01f60d17da1ba8da815b497546ff464c303e48b227a82",
+  "manifest_sha256": "a1d4cb6833b185eec1cb19938655f2088dfb38d0367751370fc5fbaffd6f063d",
+  "apply_check_sha256": "f38a771fef7d361f507b39a7162e770148eba8791730976bdc41c3e71a9796f2",
   "exact_final_trees_verified": true,
   "core_previous_pair_apply_check_sha256": "ed12da5bfa85741dcd6e714e2b89be189e6629a924219a02625a303886cc686b",
   "evidence": [
@@ -79,26 +82,143 @@
       "errors": 0,
       "scope": "same Core compaction affected exact pinned dependency batch",
       "actual_model": false
+    },
+    {
+      "log": "work-2350/Lord-AE-resume-merged-regression.log",
+      "sha256": "7cd8f3c99ba39eb53b3430f18217c1e28493f87f929f0b3eac1c813661fd15b9",
+      "listed": 2810,
+      "passed": 2786,
+      "failures": 0,
+      "skipped": 24,
+      "errors": 0,
+      "scope": "FULL Lord aca8 ONLY; f691 follow-on not full",
+      "actual_model": false
+    },
+    {
+      "log": "work-2350/Qwen-public-unicode-root.log",
+      "sha256": "dc1ac105f77939b7d692c7ad1db48e40763320dd4a0c650bd45506cf3ed8593b",
+      "listed": 18,
+      "passed": 18,
+      "failures": 0,
+      "skipped": 0,
+      "errors": 0,
+      "scope": "f691 targeted public Git Unicode and Qwen HTTP regression",
+      "actual_model": false
+    },
+    {
+      "log": "work-2350/R2-search-unicode-root-merged.log",
+      "sha256": "a6de7cd2b475f870cf766bc342d1863c8346277fd64f592e6865635b217f3ae3",
+      "listed": 1,
+      "passed": 1,
+      "failures": 0,
+      "skipped": 0,
+      "errors": 0,
+      "scope": "f691 merged native Scout SSE source search exact astral boundaries",
+      "actual_model": false
+    },
+    {
+      "log": "A-scout-search-unicode-0405/green-0.log",
+      "sha256": "5a1e7c920425dce13c324f419c2169c526c05a08ff1020c4fb0f18522933b527",
+      "listed": 1,
+      "passed": 1,
+      "failures": 0,
+      "skipped": 0,
+      "errors": 0,
+      "scope": "follow-on isolated pinned Scout nonstream, local scripted provider",
+      "actual_model": false
+    },
+    {
+      "log": "A-scout-search-unicode-0405/green-1.log",
+      "sha256": "5f90b1d6e7b6aac3230cd87e6298318c46405d5fde44e9ad36f60204c97612fc",
+      "listed": 1,
+      "passed": 1,
+      "failures": 0,
+      "skipped": 0,
+      "errors": 0,
+      "scope": "follow-on isolated pinned Scout SSE, local scripted provider",
+      "actual_model": false
+    },
+    {
+      "log": "A-scout-search-unicode-0405/related.log",
+      "sha256": "1eb161f1f71015c84956ff6088c75180625fdc6598fefa4d0e127e565941e1b2",
+      "listed": 23,
+      "passed": 23,
+      "failures": 0,
+      "skipped": 0,
+      "errors": 0,
+      "scope": "follow-on isolated related source search and authority boundaries",
+      "actual_model": false
+    },
+    {
+      "log": "work-2350/Core-new-native-merged.log",
+      "sha256": "02e7b68893b00797e991873beb8c97adf5d98dbe34089ec531462906bf8d1cd0",
+      "listed": 63,
+      "passed": 63,
+      "failures": 0,
+      "skipped": 0,
+      "errors": 0,
+      "scope": "Core0681 native request JSON targeted and regression",
+      "actual_model": false
+    },
+    {
+      "log": "work-2350/Core-finite-final-root.log",
+      "sha256": "927fd01b3deba77f281b1819f8943c43b9741901059614f63b888890032a06ad",
+      "listed": 30,
+      "passed": 30,
+      "failures": 0,
+      "skipped": 0,
+      "errors": 0,
+      "scope": "Core9ed970b exact strict finite JSON targeted/regression",
+      "actual_model": false
+    },
+    {
+      "log": "work-2350/R2-search-finite-Core.log",
+      "sha256": "09bf7c6a4f84f2e27620a43478b40f5a5099c0ed78b78e49c7c035aa2ecf5301",
+      "listed": 1,
+      "passed": 1,
+      "failures": 0,
+      "skipped": 0,
+      "errors": 0,
+      "scope": "actual pinned SDK isolated root Core9ed970b cross source search; scripted provider not physical",
+      "actual_model": false
+    },
+    {
+      "log": "work-2350/Qwen-bom-root-merged.log",
+      "sha256": "2c5bd7830357a93a98b35e85b1219f43f5ca82fdf0f3b7cacc45c42ba5a6f170",
+      "listed": 10,
+      "passed": 10,
+      "failures": 0,
+      "skipped": 0,
+      "errors": 0,
+      "scope": "6f76821 exact BOM targeted and actual Qwen HTTP regressions; not new full suite",
+      "actual_model": false
+    },
+    {
+      "log": "A-public-bom-0420/green.log",
+      "sha256": "e0da853a403c2d83238318cb01ef2a485679e9d2a29479d2dda680d7590eeab0",
+      "listed": 7,
+      "passed": 7,
+      "failures": 0,
+      "skipped": 0,
+      "errors": 0,
+      "scope": "independent BOM candidate targeted; no physical provider",
+      "actual_model": false
     }
   ],
-  "qwen_conditional_source": "previous old source now reported applied #8126257907, no formal regression yet",
-  "python_current": "f6bf UUUU4 readback verified #8126328225; exact formal source/failure receipt pending",
-  "python_extended_current": {
-    "image": "sha256:f6bf31fc935e1a9c7aa0ea10eca4f336612be2ff159f926a6c77521e28b76196",
-    "request": "req_0eefcf319b2ba1d2cc7d139a",
-    "request_commit": "a307c980ee2cd3e26a36bab1baa1f534d95b2e95",
-    "workflow": 52145751346,
-    "artifact": 17990532873,
-    "artifact_sha256": "663a4fd203210ea14d05e7897a487b806877c5a6313abf73fda95eeafa4036ee",
-    "receipt": "https://github.com/G-ACE-inc/server-core/issues/446#issuecomment-8126328225",
-    "exit": 0,
-    "stdout_bytes": 22,
-    "stdout_sha256": "b8b04cdcafa84be5649485ee52ded2748a281a1892dbad61416d3578921feb4c",
-    "finite_readback": "PY_FORMAL_EXT F=UUUU4",
-    "exact_git_file_versions_checked": 68,
-    "codebook_sha256": "f90c5cf430ecacdae3ffa0bc1ccb7025659317aaa721ee6440a646f668ee7037",
-    "formal_clean_head_codes": "MaaaM",
-    "guard": "CURRENT_DOCUMENTED_IMAGE_ONLY",
-    "interpretation": "Four formal files differ from every known Git version. Orchestrator matches current candidate. Actual formal implementation and failure receipt still required. No overwrite."
+  "qwen_conditional_source": "old verifier delta actual applied; 3 formal failures remain, exact dirty fixture and dependency source pending; no blind replacement",
+  "python_current": "a8fb report four dirty unknown source variants; exact failing receipt pending; no speculative fix",
+  "previous_readback_sha256": "a8390f599104e5d4b76d7e63f740ffe96a51c4a43261cad4a397f54a83e5abf1",
+  "formal_current_readback": "a8fb AUUUUA and E07 O=L as reported in Issue124#8126654600 #8126770972; physical acceptance not raised",
+  "formal_snapshot": {
+    "commit": "4121b4cd64a524e115f944f75531e7eeb529ba9d",
+    "tree": "7de031b11f4a720931d0f13b650a64f7ea231fbf",
+    "reported_bundle_sha256": "3a9795518ae392037e24591f601aa4fe38c0b0f5587287a4e11f285906cff0f1",
+    "reported_paths": 958,
+    "actual_original_received": false,
+    "private_delivery_requested": [
+      "Issue124#8127031452",
+      "Issue124#8127032124"
+    ],
+    "status": "LATEST_REPORTED_FIXED_SNAPSHOT_PRIVATE_SOURCE_PENDING_NO_SEMANTIC_INTEGRATION"
   }
 }

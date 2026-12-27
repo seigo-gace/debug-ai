@@ -6,8 +6,8 @@
     "Lord": {
       "base": "c5fbf843e518a2f272f9d314a1ca04e52b6539e6",
       "base_tree": "8c5d455b38676172713278291a8710fbf9cb7c75",
-      "head": "1ecc19ccff8108f4771e3c39c4070f13243c9881",
-      "head_tree": "0af0a088ad1805d67bed8270c3b62bd7c2063bce",
+      "head": "6f76821d19f965669ff0780aad0ff8253efee0f9",
+      "head_tree": "b887450da573a19e2b95958d94331cb74f53fc67",
       "commits": [
         {
           "commit": "204bf8aa9b3685ff8fd3a982fa37cb43287abf69",
@@ -900,10 +900,440 @@
               }
             }
           ]
+        },
+        {
+          "commit": "4276bf516a7fd2c884bc7bafb6f3899feed750fc",
+          "parent": "1ecc19ccff8108f4771e3c39c4070f13243c9881",
+          "subject": "docs(factory): bind latest verified integration and formal source readback",
+          "patch": "patches/Lord-16-4276bf5.patch",
+          "patch_sha256": "02b050eda00a92785bb73420f3b5958a6c4fbfb44b7a129e53e3a4c903d27c26",
+          "files": [
+            {
+              "path": "docs/DOTS_FACTORY_FORMAL_HANDOFF_20261228.md",
+              "before": {
+                "mode": "100644",
+                "blob": "d6245e39ba5427eecdaf4934f1c394bc7092f8ed",
+                "sha256": "dca1e3fafd231763309bf7cf2f9f692babd0736348d3d81a195e48fe42cc42f1",
+                "bytes": 23991
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "4b70bc2935b1a947ca1ae2d26e74f4dd1f040152",
+                "sha256": "a916f0fc10ed0917b0b76fee8d85516010097f73ce7153b0c95fc1abdbb108f0",
+                "bytes": 27380
+              }
+            },
+            {
+              "path": "docs/DOTS_FACTORY_FORMAL_MANIFEST_20261228.json",
+              "before": {
+                "mode": "100644",
+                "blob": "c7b325cb69fd85b10de53318207d9597546cd88e",
+                "sha256": "bf96c473e4bd17e6c7a6bbcce17a3d7f9402105ab5cad21a4cb3b0baa37050c8",
+                "bytes": 57834
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "b2b921ebc6d32e0bd393edb58884fa184ab31745",
+                "sha256": "f2560153cf797558e985be5b378f3c0914a8632d2c479f026e440fb4504e729d",
+                "bytes": 71445
+              }
+            },
+            {
+              "path": "docs/DOTS_FACTORY_FORMAL_READBACK_20261228.json",
+              "before": {
+                "mode": "100644",
+                "blob": "ed5c6f7b9c904b4b0bcbcf76470ec934456d6984",
+                "sha256": "cb9a97e4782d33a38228090fcbab08c82070c94beb57153fa2f22e9e2a5cd409",
+                "bytes": 2308
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "b90f733a9a64ebc2a1d57057d8f3bc34d6aaeff8",
+                "sha256": "b57a54ee520b483857a50045950599c3db8100aace1bb5763b3065f4a301e728",
+                "bytes": 4395
+              }
+            }
+          ]
+        },
+        {
+          "commit": "aca8c4161cbc12a4abe11a67c1ca3b88393bb368",
+          "parent": "4276bf516a7fd2c884bc7bafb6f3899feed750fc",
+          "subject": "fix(factory): preserve Unicode source pages, second repair recovery and external request receipts",
+          "patch": "patches/Lord-17-aca8c41.patch",
+          "patch_sha256": "681907246196d38ff574db67119b4830984c15675837a6eaba1ff419960160a6",
+          "files": [
+            {
+              "path": "bin/debugai.js",
+              "before": {
+                "mode": "100644",
+                "blob": "82e79297cf623285cd5e9a0b3e74e24994ba5867",
+                "sha256": "b97aaa396f1252b7b60bc059610c5dea8030bc2ac080b2af982b2997860879a8",
+                "bytes": 29315
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "6105de0d5c05abaaf7825393df0196d3d0723da8",
+                "sha256": "7a3740e3d732a38a7b85cd1211a89a38f65748acc5fa7fbd06a926b76f410a72",
+                "bytes": 31555
+              }
+            },
+            {
+              "path": "mcp/tests/mcp-control-status-identity.test.mjs",
+              "before": {
+                "mode": "100644",
+                "blob": "69792a4a61d7433c4dde427a4b4570f703ed7fed",
+                "sha256": "ba087afd7e40d7ef3b322f8e7793cccfb4aef520476a5f8a073d84a9fdf5631a",
+                "bytes": 4105
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "75ae7d42bf546cbb95e05a1ce1b4673a7bf972e3",
+                "sha256": "db7cc5b46e0a3fdaa046656840fa1e5006779ee04d323ad845aa352da5dd5b43",
+                "bytes": 8533
+              }
+            },
+            {
+              "path": "server/control/read-only-tool-runtime-base.js",
+              "before": {
+                "mode": "100644",
+                "blob": "441c43aeae8ccbd53811e4af57f379c89a7bac9d",
+                "sha256": "b93186caa9b0a2c0474690cb406a303c270196ac9389f3010dfbc621a7e18b4f",
+                "bytes": 77867
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "bc2d124493a27d3957bb759e088de5c580394228",
+                "sha256": "000d56ab78a2f297a258d4740ecfbade20c84863b43285c7e02f25f160877409",
+                "bytes": 78719
+              }
+            },
+            {
+              "path": "server/tests/fixtures/native-scout-capacity-refusal-gate.py",
+              "before": {
+                "mode": "100644",
+                "blob": "24534cc8ee7dca088892af7e1f1611dcb3f91646",
+                "sha256": "9b14bf3e6dd1aeea5f3b58acfaa85a91df68ca37847ba61cfa251afc5d5dca11",
+                "bytes": 8193
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "63552089ff158ae739fc00edc02cb1feb69df8cc",
+                "sha256": "155e282b1f74abfd15cb92f1c2ba5e07431495c22d9b6adb59640344301d5bb0",
+                "bytes": 8260
+              }
+            },
+            {
+              "path": "server/tests/fixtures/native-scout-fresh-batch-gate.py",
+              "before": {
+                "mode": "100644",
+                "blob": "e8b732f9549956ae3217e0f8214278680835333d",
+                "sha256": "c3c6cd71b6008af241f983c6bdedce8cb9e8d8a581cbedca45b10b0f39db7f64",
+                "bytes": 8294
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "030d9018e912d93eb8ad3a807324495d3580d293",
+                "sha256": "cb6063045fd58d821ce6677896f6fab50fcfbf434109dc81a505f973c61b05be",
+                "bytes": 8361
+              }
+            },
+            {
+              "path": "server/tests/fixtures/native-scout-unicode-page-gate.py",
+              "before": null,
+              "after": {
+                "mode": "100644",
+                "blob": "00ae6c6812f897bf9f913d8a9cd9402d2ac25e7f",
+                "sha256": "6046f4f6a655c7591f1ddee75d5fd10572bd2820f6ed7c52af18b9b3dec9acca",
+                "bytes": 5413
+              }
+            },
+            {
+              "path": "server/tests/native-scout-unicode-page.test.cjs",
+              "before": null,
+              "after": {
+                "mode": "100644",
+                "blob": "f9a4d09acaf6929ef0bae9e5a124739b4ba57521",
+                "sha256": "3353911f30fba61e2771461aab2c82a4bc4e6eba192985e4b7758bd5fe43e3c6",
+                "bytes": 4898
+              }
+            },
+            {
+              "path": "server/tests/qwen-github-multi-literal-http.test.cjs",
+              "before": {
+                "mode": "100644",
+                "blob": "5edc8577ec2256b1b3161866b2295c15e477b39c",
+                "sha256": "46edd8b1ef8030bace3d26e56d38e417fa3465719bc4add068807673f5e51bde",
+                "bytes": 13905
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "02d0cb6d46f3818b5dd796eb898a76ca4a0f6798",
+                "sha256": "66341997b1355377a99455fafec2d364cd8e7cb6f6bd43e92d441fde9fc8fb29",
+                "bytes": 14803
+              }
+            },
+            {
+              "path": "server/tests/r2-exact-source-locator.test.cjs",
+              "before": {
+                "mode": "100644",
+                "blob": "1f3858edad7135637b0f4e3fa825858f6141a3f6",
+                "sha256": "64b81dfa0e619b0f086adce51bd22ecdc3d41d31d1b9e60f657300060c712888",
+                "bytes": 6006
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "3bbd3271e92925f63a7ca96fe64cb76ba4f34665",
+                "sha256": "b83cee912abf0401dd93f67d55141ba75f97961c94cc32879462c2106e2c4066",
+                "bytes": 8068
+              }
+            },
+            {
+              "path": "server/tests/server-command-request.test.cjs",
+              "before": {
+                "mode": "100644",
+                "blob": "5756d3346f4dfb9797efaed958687b9d5f0d3258",
+                "sha256": "fc6af551330ddd2bbb74dbab68e0e140d01ed14611e2e83e1d5df8dc66eaf4e4",
+                "bytes": 18168
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "81a55e78025c900c5501fd680da5c9ab70fb9e30",
+                "sha256": "380391e85920c7d237cd9843103a30da1b9b34e0ace277d95d45afa112527152",
+                "bytes": 18720
+              }
+            },
+            {
+              "path": "server/tests/source-verify-runtime.test.cjs",
+              "before": {
+                "mode": "100644",
+                "blob": "9ea9e63cc5f27d431e70a159441e651390aada11",
+                "sha256": "fc5bde36656b31e317e0b6828f2752549f6f42a34f536c3e748e2736119a38d2",
+                "bytes": 29676
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "d449073d3683d06807d9f1ee432cf700900c9db0",
+                "sha256": "5736cbfd151bc4ebc05442b19769a7ff62894bf375330d459d9e209a9a808ccb",
+                "bytes": 29693
+              }
+            },
+            {
+              "path": "server/tests/workflow-startup-recovery.test.cjs",
+              "before": {
+                "mode": "100644",
+                "blob": "1fd054bd4b183afd9d39459918f26578e0d4fc93",
+                "sha256": "ef6d13c6ea289aaacda737c38bd7f4744d3b57d70788a61184f937e7a8997a9d",
+                "bytes": 297406
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "0acd017f09ccbeee556c4ca1ec2ffe5c7ed6e3c9",
+                "sha256": "a26b782c6874a91ac60017a50712dbad9391cf04b83c4ecf5014733176c35a78",
+                "bytes": 303300
+              }
+            },
+            {
+              "path": "server/workflow.js",
+              "before": {
+                "mode": "100644",
+                "blob": "6a3f0cb965470a918fd18b633f4bc15f9f14f8f2",
+                "sha256": "a33899b43e8494e2c9bd3695a9af80352458432518f6ba36a43e383107608f77",
+                "bytes": 705506
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "13a1abcb5afae82fe12e02eaf460c76d01bc9685",
+                "sha256": "3c33cfedd6cbb133c2675856760905fac9f8c2e03703c29641261ea36c05e554",
+                "bytes": 706149
+              }
+            }
+          ]
+        },
+        {
+          "commit": "f6915d2ea86ae6107ad885fefcd88bd5652e167e",
+          "parent": "aca8c4161cbc12a4abe11a67c1ca3b88393bb368",
+          "subject": "fix(factory): preserve astral characters in search snippets and public Git pages",
+          "patch": "patches/Lord-18-f6915d2.patch",
+          "patch_sha256": "c8c1826d7b2b126ec856bb4503bed43f109f0ee4639d045e80b0055a1fdf0c8e",
+          "files": [
+            {
+              "path": "server/adapters/public-github-source.js",
+              "before": {
+                "mode": "100644",
+                "blob": "03410fbd30462139371ed2dc00a40c2734bd0574",
+                "sha256": "aef3e541c7a8ae4ff489eba3105f1f892f865518da9914a6e8c7afa6a2e4b541",
+                "bytes": 7573
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "5dc48f4461b6ffc68a1a5d30bee6841377849141",
+                "sha256": "0c3e90bfa26421fbc3d0235b47c18393f0ab4c72918423a06393fd3eec03457a",
+                "bytes": 8084
+              }
+            },
+            {
+              "path": "server/control/read-only-tool-runtime-base.js",
+              "before": {
+                "mode": "100644",
+                "blob": "bc2d124493a27d3957bb759e088de5c580394228",
+                "sha256": "000d56ab78a2f297a258d4740ecfbade20c84863b43285c7e02f25f160877409",
+                "bytes": 78719
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "27ef42f82d118120198e59cca7d149964a53be03",
+                "sha256": "1ed49e479d3ca9031dde730202d7ced8856100b08edbe4990a1231e893fe503b",
+                "bytes": 78902
+              }
+            },
+            {
+              "path": "server/tests/fixtures/native-scout-search-unicode-gate.py",
+              "before": null,
+              "after": {
+                "mode": "100644",
+                "blob": "e14edd97888d4fcc288a7ecce3f1ad4f5f0532ed",
+                "sha256": "ef9be0be54f022d89210667ed28b8270867712e03ccaeecec6496bdb26e6d045",
+                "bytes": 5403
+              }
+            },
+            {
+              "path": "server/tests/native-scout-search-unicode.test.cjs",
+              "before": null,
+              "after": {
+                "mode": "100644",
+                "blob": "26879ea0652cf68c1771c1e131675c2d96abb16b",
+                "sha256": "4b33e713cc555f57488fdbc41cffd5e1429d2a27355ef2c71e3e9b09113689b1",
+                "bytes": 5699
+              }
+            },
+            {
+              "path": "server/tests/public-github-source.test.cjs",
+              "before": {
+                "mode": "100644",
+                "blob": "62150acfc4e8229d88c9b39ec4d107542daad584",
+                "sha256": "86e6c2b6a90bff606207152f68f6c6ecfd7f529b48a290121b5e219e6fbdb5ad",
+                "bytes": 11467
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "2e2630755f60c639483de5f77f53b041dc3f1643",
+                "sha256": "131d4e852cb40cdb46ed4917435b1a6d615ff1f8ad3d9675395ce24c93a46903",
+                "bytes": 15063
+              }
+            }
+          ]
+        },
+        {
+          "commit": "01ba55392dfe2f9ddb690d451b7ada1cca63b6a8",
+          "parent": "f6915d2ea86ae6107ad885fefcd88bd5652e167e",
+          "subject": "test(factory): pin finite-native Core gate in existing Scout fixtures",
+          "patch": "patches/Lord-19-01ba553.patch",
+          "patch_sha256": "7df51db1de2fbe192802f5a6d0ac91a27e0bfd50839577b739b7b7200a64152b",
+          "files": [
+            {
+              "path": "server/tests/fixtures/native-scout-capacity-refusal-gate.py",
+              "before": {
+                "mode": "100644",
+                "blob": "63552089ff158ae739fc00edc02cb1feb69df8cc",
+                "sha256": "155e282b1f74abfd15cb92f1c2ba5e07431495c22d9b6adb59640344301d5bb0",
+                "bytes": 8260
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "33840bfd81d21e325cac1cea526ee4e9be6d7330",
+                "sha256": "ba49a8c59158a63d11ee0f7398db79aeafe20aeae3584fff715cc139e8bc657d",
+                "bytes": 8327
+              }
+            },
+            {
+              "path": "server/tests/fixtures/native-scout-fresh-batch-gate.py",
+              "before": {
+                "mode": "100644",
+                "blob": "030d9018e912d93eb8ad3a807324495d3580d293",
+                "sha256": "cb6063045fd58d821ce6677896f6fab50fcfbf434109dc81a505f973c61b05be",
+                "bytes": 8361
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "80de9189f89d52e99f63eca7aa97c218d50b4e2d",
+                "sha256": "6cc756c313148d7065c4ac8f39b313cc851629c76c6c98136ec916716a50aac0",
+                "bytes": 8428
+              }
+            },
+            {
+              "path": "server/tests/fixtures/native-scout-search-unicode-gate.py",
+              "before": {
+                "mode": "100644",
+                "blob": "e14edd97888d4fcc288a7ecce3f1ad4f5f0532ed",
+                "sha256": "ef9be0be54f022d89210667ed28b8270867712e03ccaeecec6496bdb26e6d045",
+                "bytes": 5403
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "b038120a9e06df70574764c1c51cab311e8e77d8",
+                "sha256": "2c79d4071c294def4ca9549db0b260ad2c3b5a9520cad1b96081ac9cd85279ad",
+                "bytes": 5403
+              }
+            },
+            {
+              "path": "server/tests/fixtures/native-scout-unicode-page-gate.py",
+              "before": {
+                "mode": "100644",
+                "blob": "00ae6c6812f897bf9f913d8a9cd9402d2ac25e7f",
+                "sha256": "6046f4f6a655c7591f1ddee75d5fd10572bd2820f6ed7c52af18b9b3dec9acca",
+                "bytes": 5413
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "8b47f6ef9956a49ee6b2bac551b5df3ffde53f75",
+                "sha256": "c16bad50d22c12de8b4600f5b8e4db910e4482e3aecb5720eedbd3000bb1aa2f",
+                "bytes": 5480
+              }
+            }
+          ]
+        },
+        {
+          "commit": "6f76821d19f965669ff0780aad0ff8253efee0f9",
+          "parent": "01ba55392dfe2f9ddb690d451b7ada1cca63b6a8",
+          "subject": "fix(factory): retain original UTF8 BOM in verified public Git source",
+          "patch": "patches/Lord-20-6f76821.patch",
+          "patch_sha256": "3d31664c1223dfde1fd30291d1d06606787df8fa94a23276321051b72e411395",
+          "files": [
+            {
+              "path": "server/adapters/public-github-source.js",
+              "before": {
+                "mode": "100644",
+                "blob": "5dc48f4461b6ffc68a1a5d30bee6841377849141",
+                "sha256": "0c3e90bfa26421fbc3d0235b47c18393f0ab4c72918423a06393fd3eec03457a",
+                "bytes": 8084
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "6677d5826d2ff0b87443fa085e7fcc247e27f09e",
+                "sha256": "c013dd06831e0a4b1c7269b33499f15efdde6f6e69f90cd276b055f7b4eabad3",
+                "bytes": 8182
+              }
+            },
+            {
+              "path": "server/tests/public-github-source.test.cjs",
+              "before": {
+                "mode": "100644",
+                "blob": "2e2630755f60c639483de5f77f53b041dc3f1643",
+                "sha256": "131d4e852cb40cdb46ed4917435b1a6d615ff1f8ad3d9675395ce24c93a46903",
+                "bytes": 15063
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "5f1646cf2b4fd08b044e01afd5ecedb96187ffdd",
+                "sha256": "018f02e977838b59632d1aca09e10d21f22cde3712e08e232b77749a6337a86c",
+                "bytes": 18594
+              }
+            }
+          ]
         }
       ],
       "combined_patch": "patches/Lord-combined.patch",
-      "combined_patch_sha256": "c69310d9c00f70536c7136fec63fcce9994a0738a10c31c1fd37e54474b5cd27",
+      "combined_patch_sha256": "0bd68bac4803dae2943e3bedd7a932b7e68f571ebb134bfbe70b685c0f2465f9",
       "files": [
         {
           "path": "bin/debugai.js",
@@ -915,9 +1345,9 @@
           },
           "after": {
             "mode": "100644",
-            "blob": "82e79297cf623285cd5e9a0b3e74e24994ba5867",
-            "sha256": "b97aaa396f1252b7b60bc059610c5dea8030bc2ac080b2af982b2997860879a8",
-            "bytes": 29315
+            "blob": "6105de0d5c05abaaf7825393df0196d3d0723da8",
+            "sha256": "7a3740e3d732a38a7b85cd1211a89a38f65748acc5fa7fbd06a926b76f410a72",
+            "bytes": 31555
           }
         },
         {
@@ -940,9 +1370,9 @@
           "before": null,
           "after": {
             "mode": "100644",
-            "blob": "d6245e39ba5427eecdaf4934f1c394bc7092f8ed",
-            "sha256": "dca1e3fafd231763309bf7cf2f9f692babd0736348d3d81a195e48fe42cc42f1",
-            "bytes": 23991
+            "blob": "4b70bc2935b1a947ca1ae2d26e74f4dd1f040152",
+            "sha256": "a916f0fc10ed0917b0b76fee8d85516010097f73ce7153b0c95fc1abdbb108f0",
+            "bytes": 27380
           }
         },
         {
@@ -950,9 +1380,9 @@
           "before": null,
           "after": {
             "mode": "100644",
-            "blob": "c7b325cb69fd85b10de53318207d9597546cd88e",
-            "sha256": "bf96c473e4bd17e6c7a6bbcce17a3d7f9402105ab5cad21a4cb3b0baa37050c8",
-            "bytes": 57834
+            "blob": "b2b921ebc6d32e0bd393edb58884fa184ab31745",
+            "sha256": "f2560153cf797558e985be5b378f3c0914a8632d2c479f026e440fb4504e729d",
+            "bytes": 71445
           }
         },
         {
@@ -960,9 +1390,9 @@
           "before": null,
           "after": {
             "mode": "100644",
-            "blob": "ed5c6f7b9c904b4b0bcbcf76470ec934456d6984",
-            "sha256": "cb9a97e4782d33a38228090fcbab08c82070c94beb57153fa2f22e9e2a5cd409",
-            "bytes": 2308
+            "blob": "b90f733a9a64ebc2a1d57057d8f3bc34d6aaeff8",
+            "sha256": "b57a54ee520b483857a50045950599c3db8100aace1bb5763b3065f4a301e728",
+            "bytes": 4395
           }
         },
         {
@@ -988,6 +1418,21 @@
             "blob": "aba65bdd3fc7cd35575bcdbacbb3a043cbe09200",
             "sha256": "856d2b767057d68a027bb385b586a123d3bc66e7f96d5ec0dc02cbe096851c43",
             "bytes": 11202
+          }
+        },
+        {
+          "path": "mcp/tests/mcp-control-status-identity.test.mjs",
+          "before": {
+            "mode": "100644",
+            "blob": "69792a4a61d7433c4dde427a4b4570f703ed7fed",
+            "sha256": "ba087afd7e40d7ef3b322f8e7793cccfb4aef520476a5f8a073d84a9fdf5631a",
+            "bytes": 4105
+          },
+          "after": {
+            "mode": "100644",
+            "blob": "75ae7d42bf546cbb95e05a1ce1b4673a7bf972e3",
+            "sha256": "db7cc5b46e0a3fdaa046656840fa1e5006779ee04d323ad845aa352da5dd5b43",
+            "bytes": 8533
           }
         },
         {
@@ -1051,6 +1496,21 @@
           }
         },
         {
+          "path": "server/adapters/public-github-source.js",
+          "before": {
+            "mode": "100644",
+            "blob": "03410fbd30462139371ed2dc00a40c2734bd0574",
+            "sha256": "aef3e541c7a8ae4ff489eba3105f1f892f865518da9914a6e8c7afa6a2e4b541",
+            "bytes": 7573
+          },
+          "after": {
+            "mode": "100644",
+            "blob": "6677d5826d2ff0b87443fa085e7fcc247e27f09e",
+            "sha256": "c013dd06831e0a4b1c7269b33499f15efdde6f6e69f90cd276b055f7b4eabad3",
+            "bytes": 8182
+          }
+        },
+        {
           "path": "server/control/native-scout-owner-failure.js",
           "before": {
             "mode": "100644",
@@ -1105,9 +1565,9 @@
           },
           "after": {
             "mode": "100644",
-            "blob": "441c43aeae8ccbd53811e4af57f379c89a7bac9d",
-            "sha256": "b93186caa9b0a2c0474690cb406a303c270196ac9389f3010dfbc621a7e18b4f",
-            "bytes": 77867
+            "blob": "27ef42f82d118120198e59cca7d149964a53be03",
+            "sha256": "1ed49e479d3ca9031dde730202d7ced8856100b08edbe4990a1231e893fe503b",
+            "bytes": 78902
           }
         },
         {
@@ -1240,9 +1700,9 @@
           },
           "after": {
             "mode": "100644",
-            "blob": "24534cc8ee7dca088892af7e1f1611dcb3f91646",
-            "sha256": "9b14bf3e6dd1aeea5f3b58acfaa85a91df68ca37847ba61cfa251afc5d5dca11",
-            "bytes": 8193
+            "blob": "33840bfd81d21e325cac1cea526ee4e9be6d7330",
+            "sha256": "ba49a8c59158a63d11ee0f7398db79aeafe20aeae3584fff715cc139e8bc657d",
+            "bytes": 8327
           }
         },
         {
@@ -1255,9 +1715,29 @@
           },
           "after": {
             "mode": "100644",
-            "blob": "e8b732f9549956ae3217e0f8214278680835333d",
-            "sha256": "c3c6cd71b6008af241f983c6bdedce8cb9e8d8a581cbedca45b10b0f39db7f64",
-            "bytes": 8294
+            "blob": "80de9189f89d52e99f63eca7aa97c218d50b4e2d",
+            "sha256": "6cc756c313148d7065c4ac8f39b313cc851629c76c6c98136ec916716a50aac0",
+            "bytes": 8428
+          }
+        },
+        {
+          "path": "server/tests/fixtures/native-scout-search-unicode-gate.py",
+          "before": null,
+          "after": {
+            "mode": "100644",
+            "blob": "b038120a9e06df70574764c1c51cab311e8e77d8",
+            "sha256": "2c79d4071c294def4ca9549db0b260ad2c3b5a9520cad1b96081ac9cd85279ad",
+            "bytes": 5403
+          }
+        },
+        {
+          "path": "server/tests/fixtures/native-scout-unicode-page-gate.py",
+          "before": null,
+          "after": {
+            "mode": "100644",
+            "blob": "8b47f6ef9956a49ee6b2bac551b5df3ffde53f75",
+            "sha256": "c16bad50d22c12de8b4600f5b8e4db910e4482e3aecb5720eedbd3000bb1aa2f",
+            "bytes": 5480
           }
         },
         {
@@ -1331,6 +1811,26 @@
           }
         },
         {
+          "path": "server/tests/native-scout-search-unicode.test.cjs",
+          "before": null,
+          "after": {
+            "mode": "100644",
+            "blob": "26879ea0652cf68c1771c1e131675c2d96abb16b",
+            "sha256": "4b33e713cc555f57488fdbc41cffd5e1429d2a27355ef2c71e3e9b09113689b1",
+            "bytes": 5699
+          }
+        },
+        {
+          "path": "server/tests/native-scout-unicode-page.test.cjs",
+          "before": null,
+          "after": {
+            "mode": "100644",
+            "blob": "f9a4d09acaf6929ef0bae9e5a124739b4ba57521",
+            "sha256": "3353911f30fba61e2771461aab2c82a4bc4e6eba192985e4b7758bd5fe43e3c6",
+            "bytes": 4898
+          }
+        },
+        {
           "path": "server/tests/native-sdk-scout-correlation.py",
           "before": null,
           "after": {
@@ -1351,13 +1851,28 @@
           }
         },
         {
+          "path": "server/tests/public-github-source.test.cjs",
+          "before": {
+            "mode": "100644",
+            "blob": "62150acfc4e8229d88c9b39ec4d107542daad584",
+            "sha256": "86e6c2b6a90bff606207152f68f6c6ecfd7f529b48a290121b5e219e6fbdb5ad",
+            "bytes": 11467
+          },
+          "after": {
+            "mode": "100644",
+            "blob": "5f1646cf2b4fd08b044e01afd5ecedb96187ffdd",
+            "sha256": "018f02e977838b59632d1aca09e10d21f22cde3712e08e232b77749a6337a86c",
+            "bytes": 18594
+          }
+        },
+        {
           "path": "server/tests/qwen-github-multi-literal-http.test.cjs",
           "before": null,
           "after": {
             "mode": "100644",
-            "blob": "5edc8577ec2256b1b3161866b2295c15e477b39c",
-            "sha256": "46edd8b1ef8030bace3d26e56d38e417fa3465719bc4add068807673f5e51bde",
-            "bytes": 13905
+            "blob": "02d0cb6d46f3818b5dd796eb898a76ca4a0f6798",
+            "sha256": "66341997b1355377a99455fafec2d364cd8e7cb6f6bd43e92d441fde9fc8fb29",
+            "bytes": 14803
           }
         },
         {
@@ -1376,6 +1891,21 @@
           }
         },
         {
+          "path": "server/tests/r2-exact-source-locator.test.cjs",
+          "before": {
+            "mode": "100644",
+            "blob": "1f3858edad7135637b0f4e3fa825858f6141a3f6",
+            "sha256": "64b81dfa0e619b0f086adce51bd22ecdc3d41d31d1b9e60f657300060c712888",
+            "bytes": 6006
+          },
+          "after": {
+            "mode": "100644",
+            "blob": "3bbd3271e92925f63a7ca96fe64cb76ba4f34665",
+            "sha256": "b83cee912abf0401dd93f67d55141ba75f97961c94cc32879462c2106e2c4066",
+            "bytes": 8068
+          }
+        },
+        {
           "path": "server/tests/read-only-tool-loop.test.cjs",
           "before": {
             "mode": "100644",
@@ -1388,6 +1918,36 @@
             "blob": "da9a25e51d81caade56e7c1fbc45ef64e4755fbf",
             "sha256": "3e7ca0301a00546e4de3a31d0e4de0df933d583c5cab745769190b00dcbe9f93",
             "bytes": 123772
+          }
+        },
+        {
+          "path": "server/tests/server-command-request.test.cjs",
+          "before": {
+            "mode": "100644",
+            "blob": "5756d3346f4dfb9797efaed958687b9d5f0d3258",
+            "sha256": "fc6af551330ddd2bbb74dbab68e0e140d01ed14611e2e83e1d5df8dc66eaf4e4",
+            "bytes": 18168
+          },
+          "after": {
+            "mode": "100644",
+            "blob": "81a55e78025c900c5501fd680da5c9ab70fb9e30",
+            "sha256": "380391e85920c7d237cd9843103a30da1b9b34e0ace277d95d45afa112527152",
+            "bytes": 18720
+          }
+        },
+        {
+          "path": "server/tests/source-verify-runtime.test.cjs",
+          "before": {
+            "mode": "100644",
+            "blob": "9ea9e63cc5f27d431e70a159441e651390aada11",
+            "sha256": "fc5bde36656b31e317e0b6828f2752549f6f42a34f536c3e748e2736119a38d2",
+            "bytes": 29676
+          },
+          "after": {
+            "mode": "100644",
+            "blob": "d449073d3683d06807d9f1ee432cf700900c9db0",
+            "sha256": "5736cbfd151bc4ebc05442b19769a7ff62894bf375330d459d9e209a9a808ccb",
+            "bytes": 29693
           }
         },
         {
@@ -1416,6 +1976,21 @@
           }
         },
         {
+          "path": "server/tests/workflow-startup-recovery.test.cjs",
+          "before": {
+            "mode": "100644",
+            "blob": "1fd054bd4b183afd9d39459918f26578e0d4fc93",
+            "sha256": "ef6d13c6ea289aaacda737c38bd7f4744d3b57d70788a61184f937e7a8997a9d",
+            "bytes": 297406
+          },
+          "after": {
+            "mode": "100644",
+            "blob": "0acd017f09ccbeee556c4ca1ec2ffe5c7ed6e3c9",
+            "sha256": "a26b782c6874a91ac60017a50712dbad9391cf04b83c4ecf5014733176c35a78",
+            "bytes": 303300
+          }
+        },
+        {
           "path": "server/workflow.js",
           "before": {
             "mode": "100644",
@@ -1425,9 +2000,9 @@
           },
           "after": {
             "mode": "100644",
-            "blob": "6a3f0cb965470a918fd18b633f4bc15f9f14f8f2",
-            "sha256": "a33899b43e8494e2c9bd3695a9af80352458432518f6ba36a43e383107608f77",
-            "bytes": 705506
+            "blob": "13a1abcb5afae82fe12e02eaf460c76d01bc9685",
+            "sha256": "3c33cfedd6cbb133c2675856760905fac9f8c2e03703c29641261ea36c05e554",
+            "bytes": 706149
           }
         }
       ],
@@ -1489,8 +2064,8 @@
     "Core": {
       "base": "c48799352b91799a5ebd4a6fff37e624dff9db23",
       "base_tree": "f6ebaee6c9f2daebe3ebfe2c1563cbe2aeacba98",
-      "head": "17586bdbe6339598e65d6522e0eed9c0ae2ccb34",
-      "head_tree": "dcce2782ea4ceac5e095611a8cb456ecda2888a0",
+      "head": "9ed970b61d4a1d755e5839760fc6422eb1cd164e",
+      "head_tree": "5b366fcbf520b3b2b81465710f2c94d1dd11c4a2",
       "commits": [
         {
           "commit": "36336d6fc947c31d75f4991dc7fdac8bd945c2e0",
@@ -1565,10 +2140,83 @@
               }
             }
           ]
+        },
+        {
+          "commit": "0681ccc23f6955e51c07688613151c53a4fccc2c",
+          "parent": "17586bdbe6339598e65d6522e0eed9c0ae2ccb34",
+          "subject": "fix(core): reject ambiguous native request budget and continuation binding JSON",
+          "patch": "patches/Core-03-0681ccc.patch",
+          "patch_sha256": "3d52590be8acff48994d6b62cb84aa0bb605a1a48a124e91657a272bb259c319",
+          "files": [
+            {
+              "path": "runtime/model_gate.py",
+              "before": {
+                "mode": "100644",
+                "blob": "1465ec994e0bf831af407ebc2c5e7b89c8713235",
+                "sha256": "7ad10d87d36126532a464683680c5d116beebfd3788fa39a906a3c5f0e3d72de",
+                "bytes": 273495
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "ded47266759f7944e06231408be819d32d77d42a",
+                "sha256": "7c4db757e09072077ed351adfb8e7fb1fbfa9afbdac3f7b9b82b0945d92bd609",
+                "bytes": 274316
+              }
+            },
+            {
+              "path": "tests/test_native_request_json.py",
+              "before": null,
+              "after": {
+                "mode": "100644",
+                "blob": "906c31e65f4b1c65c8f2f6b399eea876386b1685",
+                "sha256": "dadc2c80e478b2d60179de4cf2d96d357526657eecf7e62a717ebd08e29e7f36",
+                "bytes": 5565
+              }
+            }
+          ]
+        },
+        {
+          "commit": "9ed970b61d4a1d755e5839760fc6422eb1cd164e",
+          "parent": "0681ccc23f6955e51c07688613151c53a4fccc2c",
+          "subject": "fix(core): reject non-finite exponent overflow in strict native JSON",
+          "patch": "patches/Core-04-9ed970b.patch",
+          "patch_sha256": "dd2910b3114e4506e6227372c6df5548903e1566bbabcaf6d8cf8315b3b6ce25",
+          "files": [
+            {
+              "path": "runtime/model_gate.py",
+              "before": {
+                "mode": "100644",
+                "blob": "ded47266759f7944e06231408be819d32d77d42a",
+                "sha256": "7c4db757e09072077ed351adfb8e7fb1fbfa9afbdac3f7b9b82b0945d92bd609",
+                "bytes": 274316
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "8bdef9836078c201171cd88a51b4345e7258f3ec",
+                "sha256": "2bce5d933855481ccd2a252afea991813ffbb0b98795e600e5850b1c998ebbc6",
+                "bytes": 274688
+              }
+            },
+            {
+              "path": "tests/test_native_request_json.py",
+              "before": {
+                "mode": "100644",
+                "blob": "906c31e65f4b1c65c8f2f6b399eea876386b1685",
+                "sha256": "dadc2c80e478b2d60179de4cf2d96d357526657eecf7e62a717ebd08e29e7f36",
+                "bytes": 5565
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "8b2bb034e669f2140d5d4922d2bba196ac7851cb",
+                "sha256": "58fd681281179931adc3b31aa40bfccd7371b1a440344c1d099deaf8578c0da7",
+                "bytes": 10662
+              }
+            }
+          ]
         }
       ],
       "combined_patch": "patches/Core-combined.patch",
-      "combined_patch_sha256": "45c9a13a8151ea004237f0d4d627cab126ba817151dbfd1e3091e83f10a3dead",
+      "combined_patch_sha256": "3a4ffdf8638744d3493d4c10f2be1c45e5ab780a2573abdcf14a69fe196f761a",
       "files": [
         {
           "path": "runtime/model_gate.py",
@@ -1580,9 +2228,19 @@
           },
           "after": {
             "mode": "100644",
-            "blob": "1465ec994e0bf831af407ebc2c5e7b89c8713235",
-            "sha256": "7ad10d87d36126532a464683680c5d116beebfd3788fa39a906a3c5f0e3d72de",
-            "bytes": 273495
+            "blob": "8bdef9836078c201171cd88a51b4345e7258f3ec",
+            "sha256": "2bce5d933855481ccd2a252afea991813ffbb0b98795e600e5850b1c998ebbc6",
+            "bytes": 274688
+          }
+        },
+        {
+          "path": "tests/test_native_request_json.py",
+          "before": null,
+          "after": {
+            "mode": "100644",
+            "blob": "8b2bb034e669f2140d5d4922d2bba196ac7851cb",
+            "sha256": "58fd681281179931adc3b31aa40bfccd7371b1a440344c1d099deaf8578c0da7",
+            "bytes": 10662
           }
         },
         {
@@ -1664,49 +2322,71 @@
     "qwen_formal_sha_correction": "Issue124#8126174074",
     "python_prior_b3_fingerprint": "UUUU4",
     "python_exact_current_failure": "PENDING_SOURCE_AND_FAILURE_RECEIPT",
-    "current_latest_report": "Issue124#8126257907",
+    "current_latest_report": "Issue124#8126556054",
     "current_latest_image_prefix": "f6bf31fc",
     "qwen_conditional_delta_reported_applied": true,
     "qwen_both_exports_reported": true,
-    "qwen_formal_regression_retest": "NOT_RUN",
+    "qwen_formal_regression_retest": "3 REMAINING FAILURES in bounded actual formal batch",
     "mcp_tools_reported": 14,
     "current_exact_all_source": "NOT_ATTESTED",
     "python_fc9_fingerprint_guard": "IMAGE_CHANGED_NO_CLASSIFICATION",
-    "python_current_f6bf_readback": "PENDING",
+    "python_current_f6bf_readback": "SUPERSEDED_BY_A8FB_REPORT",
     "python_earlier_variant_crosswalk_sha256": "f90c5cf430ecacdae3ffa0bc1ccb7025659317aaa721ee6440a646f668ee7037",
-    "python_extended_current": {
-      "image": "sha256:f6bf31fc935e1a9c7aa0ea10eca4f336612be2ff159f926a6c77521e28b76196",
-      "request": "req_0eefcf319b2ba1d2cc7d139a",
-      "request_commit": "a307c980ee2cd3e26a36bab1baa1f534d95b2e95",
-      "workflow": 52145751346,
-      "artifact": 17990532873,
-      "artifact_sha256": "663a4fd203210ea14d05e7897a487b806877c5a6313abf73fda95eeafa4036ee",
-      "receipt": "https://github.com/G-ACE-inc/server-core/issues/446#issuecomment-8126328225",
-      "exit": 0,
-      "stdout_bytes": 22,
-      "stdout_sha256": "b8b04cdcafa84be5649485ee52ded2748a281a1892dbad61416d3578921feb4c",
-      "finite_readback": "PY_FORMAL_EXT F=UUUU4",
-      "exact_git_file_versions_checked": 68,
-      "codebook_sha256": "f90c5cf430ecacdae3ffa0bc1ccb7025659317aaa721ee6440a646f668ee7037",
-      "formal_clean_head_codes": "MaaaM",
-      "guard": "CURRENT_DOCUMENTED_IMAGE_ONLY",
-      "interpretation": "Four formal files differ from every known Git version. Orchestrator matches current candidate. Actual formal implementation and failure receipt still required. No overwrite."
+    "current_latest_image": "sha256:a8fb5d888ff21f019082f3a0b7f5b7a6bda89dd5820f4caffb777349754631a3",
+    "current_formal_qwen": "13/14 source-verify PASS; 0/2 direct multi literal PASS; exact dirty fixture/source pending; verified source-verifier exact a41f0645",
+    "formal_readback_fingerprint": "AUUUUA",
+    "formal_readback_receipts": [
+      "Issue124#8126654600",
+      "Issue124#8126770972"
+    ],
+    "e07_formal_retained_receipt": "O=L; actual issue evidence, no replay; exact source/receipt required",
+    "formal_snapshot": {
+      "commit": "4121b4cd64a524e115f944f75531e7eeb529ba9d",
+      "tree": "7de031b11f4a720931d0f13b650a64f7ea231fbf",
+      "reported_bundle_sha256": "3a9795518ae392037e24591f601aa4fe38c0b0f5587287a4e11f285906cff0f1",
+      "reported_paths": 958,
+      "actual_original_received": false,
+      "private_delivery_requested": [
+        "Issue124#8127031452",
+        "Issue124#8127032124"
+      ],
+      "status": "LATEST_REPORTED_FIXED_SNAPSHOT_PRIVATE_SOURCE_PENDING_NO_SEMANTIC_INTEGRATION"
     },
-    "latest_qwen_repair": {
-      "report": "Issue124#8126257907",
-      "image": "sha256:f6bf31fc935e1a9c7aa0ea10eca4f336612be2ff159f926a6c77521e28b76196",
-      "exact_verifier_sha256": "a41f06459a4a7ca2fda1d75d91ca0307868ff39bf27597ca131b4f7966f9257e",
-      "formal_qwen_full_retest": false,
-      "core_deployed": "NOT_ATTESTED"
+    "previous_formal_snapshot": {
+      "commit": "ae4bca96dd1125a4b7edb7fccd66dcd8463186d8",
+      "tree": "08cae6430e625668dbf13632a0723470ee6b523c",
+      "reported_bundle_sha256": "5b01af906a5040c39857793eb8ea72595747ff296ed09d459fb074555e80a01a",
+      "reported_paths": 958,
+      "actual_original_received": false,
+      "public_exact_read": "HTTP_422",
+      "private_delivery_requested": [
+        "Issue124#8126935731",
+        "Issue124#8126969864"
+      ],
+      "status": "PRIVATE_SOURCE_PENDING_NO_SEMANTIC_INTEGRATION_OR_WHOLE_FILE_REPLACEMENT"
+    },
+    "previous_formal_snapshot_r2": {
+      "commit": "dac59418c8f9f9d4ab3b5fa549ea8d704c88ef0c",
+      "tree": "3bd3cc611ec0e10f6becb8d4404f83a1dc8b08e7",
+      "reported_bundle_sha256": "2f89543e48d6d06241a91b9e0f86b5b06f007f1f4100dd05cb04bf6d07238fd3",
+      "reported_paths": 958,
+      "actual_original_received": false,
+      "private_delivery_requested": [
+        "Issue124#8127031452"
+      ],
+      "status": "PRIVATE_SOURCE_PENDING_NO_SEMANTIC_INTEGRATION_OR_WHOLE_FILE_REPLACEMENT"
     }
   },
-  "previous_manifest_sha256": "bf96c473e4bd17e6c7a6bbcce17a3d7f9402105ab5cad21a4cb3b0baa37050c8",
+  "previous_manifest_sha256": "ae273dc14638307a832bfb3ed0abd44b37a3d7c9f1a3f493fe7d026a78864229",
   "paired_product_targets": {
-    "Lord": "6e4d36159e1c087ed072aa486f3ba63e57f14a5e",
-    "Lord_product_tree": "8541c42d31b6cb95dd7035070af5040fc1101ae8",
-    "Lord_test_target": "1ecc19ccff8108f4771e3c39c4070f13243c9881",
-    "Lord_test_tree": "0af0a088ad1805d67bed8270c3b62bd7c2063bce",
-    "Core": "17586bdbe6339598e65d6522e0eed9c0ae2ccb34",
+    "Lord": "6f76821d19f965669ff0780aad0ff8253efee0f9",
+    "Lord_product_tree": "b887450da573a19e2b95958d94331cb74f53fc67",
+    "Lord_test_target": "6f76821d19f965669ff0780aad0ff8253efee0f9",
+    "Lord_test_tree": "b887450da573a19e2b95958d94331cb74f53fc67",
+    "Lord_full_regression_base": "aca8c4161cbc12a4abe11a67c1ca3b88393bb368",
+    "Lord_full_regression_tree": "0ea2429caa3663cdbb86278b946e1b9dc0476b1f",
+    "Core": "9ed970b61d4a1d755e5839760fc6422eb1cd164e",
+    "Core_product_tree": "5b366fcbf520b3b2b81465710f2c94d1dd11c4a2",
     "future_docs_only_update": "NO_PRODUCT_REBUILD_REQUIRED_IF_PRODUCT_PATH_HASHES_UNCHANGED"
   },
   "conditional_existing_qwen_semantic_delta": {
