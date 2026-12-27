@@ -84,15 +84,22 @@ function generatedNodeTestCheck(repo,pkg,rel,{staged=false}={}){
   if(!checks.length||checks.some(c=>!c.configured||c.native_typescript_runtime))return null;
   const original=checks.find(c=>domainTestPath(c.domain,rel)&&c.required_paths.some(p=>path.posix.dirname(p)===path.posix.dirname(rel))&&!c.required_paths.includes(rel));
   if(!original||staged&&!regularUnlinked(fs.realpathSync(repo),rel))return null;
+  // A mixed stdlib Python suite remains its own existing original action.
+  // Bind its actual declared oracle files/config/initializers as unchanged
+  // during every generated JS job; no dependency or interpreter authority
+  // is inherited by this generated test.
+  const python=require("./python-verification.js").discoverPythonChecks(repo);
+  if(python.detected&&!python.check)return null;
+  const pythonOraclePaths=python.check?(python.snapshot_required_paths??python.required_paths):[];
   // New test is not an original oracle; separate result and no automatic
   // implementation-refix authority from a candidate-authored assertion alone.
-  return {action:GENERATED_NODE_TEST_ACTION,script:"generated-test:"+rel,domain:original.domain,check_type:"INTEGRATION",timeout_ms:120000,required_paths:[rel],args:{path:rel},command:"node --test --test-reporter=tap "+rel,test_origin:"GENERATED_CANDIDATE_TEST"};
+  return {action:GENERATED_NODE_TEST_ACTION,script:"generated-test:"+rel,domain:original.domain,check_type:"INTEGRATION",timeout_ms:120000,required_paths:[rel],args:{path:rel},command:"node --test --test-reporter=tap "+rel,test_origin:"GENERATED_CANDIDATE_TEST",...(pythonOraclePaths.length?{generated_python_oracle_paths:pythonOraclePaths}:{})};
 }
 function resolveGeneratedNodeTest(repo,args,pkg){
   if(!args||Object.keys(args).length!==1||typeof args.path!=="string")throw Error("SANDBOX_GENERATED_TEST_ARGS_INVALID");
   const check=generatedNodeTestCheck(repo,pkg,args.path,{staged:true});
   if(!check)throw Error("SANDBOX_GENERATED_TEST_NOT_QUALIFIED");
-  return {command:process.execPath,args:["--test","--test-reporter=tap",args.path],label:check.command};
+  return {command:process.execPath,args:["--test","--test-reporter=tap",args.path],label:check.command,...(check.generated_python_oracle_paths?{generated_python_oracle_paths:check.generated_python_oracle_paths}:{})};
 }
 // Existing package.test may use its existing loopback lane with a directly
 // executable original declaration.  Unsupported package scripts remain the

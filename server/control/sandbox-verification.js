@@ -74,10 +74,11 @@ function admittedGeneratedTests(candidate,operations){
     assertPatchRequirements(packet,{operations:candidate.operations,repositoryRevision:repositorySnapshotId(candidate.repo,{allowMissingGitMarker:true})});
     const caller=JSON.parse(packet.payload.requirement_contract.input.verbatim_request);
     if(!caller||!["paths|task","acceptance_catalog|paths|task"].includes(Object.keys(caller).sort().join("|"))||typeof caller.task!=="string"||!caller.task.trim()||!Array.isArray(caller.paths)||caller.paths.some(p=>typeof p!=="string")||operations.some(op=>!caller.paths.includes(op.path)||!packet.payload.paths.includes(op.path)))return null;
-    // Bounded direct Node JS domain lane only, no generic/hook/project
+    // Bounded direct Node JS domain lane and an already qualified original
+    // stdlib Python suite, each with its own fixed action. No generic/hook
     // lifecycle, unsupported tooling/dependencies or existing oracle edits.
     const pkg=readPackage(candidate.repo),checks=changes.map(({path:rel})=>generatedNodeTestCheck(candidate.repo,pkg,rel));
-    if(checks.some(c=>!c)||configuredChecks(candidate.repo).some(c=>!specFor(c.action)))return null;
+    if(checks.some(c=>!c)||configuredChecks(candidate.repo).some(c=>!specFor(c.action)&&c.action!=="python.unittest"))return null;
     return checks;
   }catch{return null;}
 }

@@ -4,15 +4,15 @@ const {createSandboxVerificationLane}=require("../control/sandbox-verification.j
 const src="src/service.cjs",original="tests/api/original.test.cjs",added="tests/api/generated.test.cjs";
 const hash=s=>crypto.createHash("sha256").update(s).digest("hex");
 const assertion=(expected,label)=>"const test=require('node:test'),assert=require('node:assert/strict');test("+JSON.stringify(label)+",()=>assert.equal(require('../../src/service.cjs').value(),"+expected+"));\n";
-function setup(t,{originalExpected=42,pkgExtra={}}={}){
+function setup(t,{originalExpected=42,pkgExtra={},extraFiles={}}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"generated-test-")),repo=path.join(root,"repo"),jobRoot=path.join(root,"jobs");t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
- const contents={"package.json":JSON.stringify({name:"generated-fixture",scripts:{"test:api":"node --test "+original},...pkgExtra}),[src]:"exports.value=()=>42;\n",[original]:assertion(originalExpected,"original oracle")};
+ const contents={"package.json":JSON.stringify({name:"generated-fixture",scripts:{"test:api":"node --test "+original},...pkgExtra}),[src]:"exports.value=()=>42;\n",[original]:assertion(originalExpected,"original oracle"),...extraFiles};
  for(const [p,v] of Object.entries(contents)){const file=path.join(repo,p);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,v)}
  const invocations=[],lane=createSandboxVerificationLane({jobRoot,wait:async({jobId})=>{
   const jobDir=path.join(jobRoot,"jobs",jobId),request=JSON.parse(fs.readFileSync(path.join(jobDir,"request.json")));
   return runPreparedSandboxJob({jobDir,sandboxCommand:"TEST_ONLY_SYNTHETIC_OS_TRANSPORT",spawnSyncImpl:(_,argv,opts)=>{
    if(argv[0]==="--probe")return{status:0,stdout:"LANDLOCK_ABI=4"};
-   const i=argv.indexOf("--");assert.ok(i>=0);assert.equal(argv[i+1],process.execPath);assert.ok(!argv.includes("--allow-loopback-tcp"));assert.ok(!argv.includes("--node-modules"));
+   const i=argv.indexOf("--");assert.ok(i>=0);assert.equal(argv[i+1],request.action.startsWith("python.")?"python3":process.execPath);assert.ok(!argv.includes("--allow-loopback-tcp"));assert.ok(!argv.includes("--node-modules"));
    const r=cp.spawnSync(argv[i+1],argv.slice(i+2),{cwd:path.join(jobDir,"repo"),encoding:"utf8",env:opts.env,timeout:10000,shell:false});invocations.push({action:request.action,argv:argv.slice(i+1),exit:r.status});return r;
   }});
  }});
@@ -95,4 +95,38 @@ test("each generated test must execute, and any unadmitted scope or failed secon
   const actual=ops.map(o=>o.path),bad=await g.lane.collectCandidate(g.candidate({operations:ops,callerPaths:mode==="unadmitted"?[added]:actual,packetPaths:actual}));
   assert.equal(bad.status,"NOT_CONFIGURED");assert.equal(g.invocations.length,0);
  }
+});
+
+const mixedPythonFiles={"value.py":"def value():\n return 42\n","tests/__init__.py":"","tests/api/__init__.py":"","tests/api/test_value.py":"import unittest\nfrom value import value\nclass Original(unittest.TestCase):\n def test_value(self): self.assertEqual(value(), 1)\n","pyproject.toml":"[project]\nname='fixture'\nversion='1.0.0'\ndependencies=[]\nrequires-python='>=3.11'\n"};
+test("explicit generated JS checks and existing original stdlib Python package oracle share one candidate",async t=>{
+ const f=setup(t,{originalExpected:1,extraFiles:mixedPythonFiles}),before=await f.lane.collect(f.repo);assert.equal(before.status,"FINAL_INVALID");
+ const operations=[{type:"replace",path:src,old:f.contents[src],new:"exports.value=()=>1;\n"},{type:"replace",path:"value.py",old:f.contents["value.py"],new:"def value():\n return 1\n"},{type:"create",path:added,content:assertion(1,"new check")}],selected=operations.map(x=>x.path);
+ const r=await f.lane.collectCandidate(f.candidate({operations,callerPaths:selected,packetPaths:selected}));console.log("MIXED_GENERATED_PYTHON",JSON.stringify({status:r.status,reason:r.reason,commands:f.invocations.map(x=>[x.action,x.exit])}));
+ assert.equal(r.status,"FINAL_VALID");
+ const n=r.checks.find(c=>c.name==="sandbox:test:api"),p=r.checks.find(c=>c.python_test_receipt),g=r.checks.find(c=>c.test_origin==="GENERATED_CANDIDATE_TEST");
+ assert.deepEqual([n.status,p.status,g.status],["PASS","PASS","PASS"]);assert.equal(g.independent_original_oracle,false);assert.equal(p.python_test_receipt.configuration.status,"ADMITTED");assert.equal(p.python_test_receipt.file_coverage.successfully_executed,1);assert.equal(g.domain_original_oracle_integrity,"MATCH");assert.equal(g.domain_oracle_postflight,"MATCH");assert.equal(g.candidate_manifest_digest,p.candidate_manifest_digest);
+ f.unchanged();
+});
+
+test("generated JS cannot silently mutate original Python test, initializer or static config after its own assertions pass",async t=>{
+ for(const target of ["tests/api/test_value.py","tests/api/__init__.py","pyproject.toml"]){
+  const f=setup(t,{extraFiles:mixedPythonFiles}),body="require('node:fs').appendFileSync("+JSON.stringify(target)+",'\\n');\n"+assertion(42,"generated positive assertion");
+  const operations=[{type:"replace",path:"value.py",old:f.contents["value.py"],new:"def value():\n return 1\n"},{type:"create",path:added,content:body}],selected=operations.map(o=>o.path);
+  const r=await f.lane.collectCandidate(f.candidate({operations,callerPaths:selected,packetPaths:selected}));
+  const originalPython=r.checks.find(c=>c.python_test_receipt),g=r.checks.find(c=>c.test_origin==="GENERATED_CANDIDATE_TEST");
+  assert.equal(originalPython.status,"PASS");assert.equal(g.process_exit_code,0);assert.equal(g.node_domain_test_receipt.pass,1);assert.equal(g.domain_original_oracle_integrity,"MISMATCH");assert.equal(g.domain_oracle_postflight,"MISMATCH");assert.equal(g.status,"FAIL");assert.equal(r.status,"FINAL_INVALID");f.unchanged();
+ }
+});
+
+test("mixed generated path refuses unqualified Python dependency and linked original tests; isolated static config rejection cannot green",async t=>{
+ for(const variant of ["dependency","linked","invalid-static-config"]){
+  const f=setup(t,{extraFiles:mixedPythonFiles});
+  if(variant==="dependency")fs.writeFileSync(path.join(f.repo,"requirements.txt"),"pytest\n");
+  if(variant==="linked"){const file=path.join(f.repo,"tests/api/test_value.py");fs.unlinkSync(file);fs.symlinkSync("../../value.py",file);}
+  if(variant==="invalid-static-config")fs.writeFileSync(path.join(f.repo,"pyproject.toml"),"[project]\nname='fixture'\ndependencies=['pytest']\n");
+  const r=await f.lane.collectCandidate(f.candidate());assert.equal(r.status,"NOT_CONFIGURED");
+  if(variant==="invalid-static-config"){const python=r.checks.find(x=>x.python_test_receipt);assert.equal(python.status,"NOT_RUN");assert.equal(python.python_test_receipt.status,"NOT_CONFIGURED");}
+  else assert.equal(f.invocations.length,0);
+ }
+ const f=setup(t,{extraFiles:mixedPythonFiles}),file=path.join(f.repo,"tests/api/test_value.py");fs.unlinkSync(file);fs.symlinkSync("../../../outside.py",file);assert.throws(()=>f.candidate(),error=>error.message==="DURABLE_REPO_SNAPSHOT_UNAVAILABLE"&&String(error.cause?.message).startsWith("REPOSITORY_SNAPSHOT_SYMLINK_TRAVERSAL:"));assert.equal(f.invocations.length,0);
 });
