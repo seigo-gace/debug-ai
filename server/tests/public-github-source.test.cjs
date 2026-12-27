@@ -102,3 +102,21 @@ test("UTF16 public Git pages do not split astral characters and retain immutable
  const checked=await runtime.execute({role:"local_reviewer",selectedSkillIds:["claim-evidence-review"],tool:"source.verify",arguments:{evidence_id:page2.evidence_id,expected_source_ref:page2.data.source_ref,expected_version:"v1.0.0",required_quote:wanted.trim(),claim:wanted},evidenceContext:resumed});
  assert.equal(checked.data.required_quote_status,"VERIFIED");assert.equal(checked.data.usable_for_supported_claim,true);
 });
+
+test("public Git verified full coverage includes the original UTF8 BOM and exact whole-line anchors",async t=>{
+ const http=require("node:http"),root=fs.mkdtempSync(path.join(os.tmpdir(),"qwen-bom-page-")),repo=path.join(root,"repo");fs.mkdirSync(repo);t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const first="\ufeff# Exact heading",original=first+"\nExact source fact.\n",raw=Buffer.from(original),sha=crypto.createHash("sha1").update(Buffer.concat([Buffer.from("blob "+raw.length+"\0"),raw])).digest("hex"),wholeHash=crypto.createHash("sha256").update(raw).digest("hex");
+ const server=http.createServer((req,res)=>{const u=new URL(req.url,"http://localhost"),output=u.pathname.endsWith("/upstream/project")?{private:false,visibility:"public",full_name:"upstream/project"}:u.pathname.includes("/commits/")?{sha:revision}:{type:"file",path:"README.md",encoding:"base64",content:raw.toString("base64"),size:raw.length,sha};res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify(output));});await new Promise(r=>server.listen(0,"127.0.0.1",r));t.after(()=>new Promise(r=>server.close(r)));
+ const fetchImpl=(url,opts)=>{const u=new URL(url);assert.equal(u.origin,"https://api.github.com");return fetch("http://127.0.0.1:"+server.address().port+u.pathname+u.search,opts);};
+ const runtime=createReadOnlyToolRuntime({repo,repoPolicy:new RepoPolicy({workspaceRoot:root,allowlist:"repo"}),authoritySearchMode:"COLLECT_ONLY",publicGitHubFetch:fetchImpl}),ctx=runtime.createEvidenceContext();
+ const read=(a,c=ctx)=>runtime.execute({role:"researcher",selectedSkillIds:["evidence-first-research"],tool:"authority.github.read",arguments:a,evidenceContext:c});
+ const full=await read(args);assert.equal(full.data.retrieval_status,"VERIFIED_BLOB");assert.equal(full.data.blob_sha,sha);assert.equal(full.data.content_sha256,wholeHash);assert.equal(full.data.next_offset_chars,null);
+ const checked=await runtime.execute({role:"local_reviewer",selectedSkillIds:["claim-evidence-review"],tool:"source.verify",arguments:{evidence_id:full.evidence_id,expected_source_ref:full.data.source_ref,expected_version:"v1.0.0",required_quote:first,claim:original},evidenceContext:ctx});
+ console.log("BOM_ORIGINAL_OBSERVATION",JSON.stringify({length:full.data.source_length_chars,expectedLength:original.length,byteMatch:Buffer.from(full.data.excerpt).equals(raw),quote:checked.data.required_quote_status}));
+ assert.equal(full.data.source_length_chars,original.length);assert.deepEqual(Buffer.from(full.data.excerpt),raw);assert.equal(checked.data.required_quote_status,"VERIFIED");assert.equal(checked.data.usable_for_supported_claim,true);
+ const page1=await read({...args,max_chars:1});assert.equal(page1.data.excerpt,"\ufeff");assert.equal(page1.data.next_offset_chars,1);
+ const page2=await read({...args,offset_chars:1,prior_evidence_id:page1.evidence_id});assert.equal(page2.data.source_length_chars,original.length);assert.equal(page2.data.content_sha256,wholeHash);assert.deepEqual(Buffer.from(page1.data.excerpt+page2.data.excerpt),raw);
+ const anchored=await read({...args,anchor:first});assert.equal(anchored.data.offset_chars,0);assert.equal(anchored.data.matched_anchor,first);assert.equal(anchored.data.excerpt,original);
+ await assert.rejects(()=>read({...args,anchor:first.slice(1)}),/PUBLIC_GITHUB_ANCHOR_NOT_FOUND/);
+ const second=await read({...args,anchor:"Exact source fact."});assert.equal(second.data.offset_chars,first.length+1);assert.equal(second.data.excerpt,"Exact source fact.\n");
+});

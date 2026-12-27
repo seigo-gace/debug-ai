@@ -70,7 +70,8 @@ async function readPublicGitHubSource(input,{fetchImpl=globalThis.fetch,versionB
   if(bytes.length!==file.size||bytes.toString("base64")!==encoded||bytes.includes(0))fail("CONTENT_INVALID");
   const gitBlob=digest("sha1",Buffer.concat([Buffer.from("blob "+bytes.length+"\0"),bytes]));
   if(gitBlob!==file.sha)fail("BLOB_HASH_MISMATCH");
-  let source;try{source=new TextDecoder("utf-8",{fatal:true}).decode(bytes);}catch{fail("CONTENT_INVALID");}
+  // Preserve a source BOM as an original code point, just like local source.read.
+  let source;try{source=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes);}catch{fail("CONTENT_INVALID");}
   const contentSha256=digest("sha256",bytes);
   if(prior&&(gitBlob!==prior.blob_sha||contentSha256!==prior.content_sha256||source.length!==prior.source_length_chars))fail("CONTINUATION_CONTENT_MISMATCH");
   let start=args.offset_chars;
