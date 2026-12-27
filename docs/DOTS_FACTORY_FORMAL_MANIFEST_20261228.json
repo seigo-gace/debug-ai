@@ -6,8 +6,8 @@
     "Lord": {
       "base": "c5fbf843e518a2f272f9d314a1ca04e52b6539e6",
       "base_tree": "8c5d455b38676172713278291a8710fbf9cb7c75",
-      "head": "3e0592cdbcaa65dd3ce962b006163faa27887532",
-      "head_tree": "ad362b25f07551fbb24727d2b7526411e351be77",
+      "head": "2142eea53d0d84a83697c678f7ce8c18dcbb2464",
+      "head_tree": "e975cc6657391991cbdd957371632cc9c580d7c7",
       "commits": [
         {
           "commit": "204bf8aa9b3685ff8fd3a982fa37cb43287abf69",
@@ -545,10 +545,175 @@
               }
             }
           ]
+        },
+        {
+          "commit": "06dc6465fce1b3743c5ad3c3e843aceb2daf9d0b",
+          "parent": "3e0592cdbcaa65dd3ce962b006163faa27887532",
+          "subject": "Docs only: fixed-source Factory integration manifest and owner deployment handoff",
+          "classification": "DOCS_ONLY",
+          "patch": "patches/Lord-09-06dc646.patch",
+          "patch_sha256": "54f72c08bf14b6a3374df3c94808b844d9652582311f551b7b1adb0363aae6a0",
+          "files": [
+            {
+              "path": "docs/DOTS_FACTORY_FORMAL_HANDOFF_20261228.md",
+              "before": null,
+              "after": {
+                "mode": "100644",
+                "blob": "ec2c19a1cbc7e4029cff15f1a2774130408310e4",
+                "sha256": "987ada32e61ce3108344309aa6d6782feaaaf89d610f77f1f142cc52eb95fec3",
+                "bytes": 15708
+              }
+            },
+            {
+              "path": "docs/DOTS_FACTORY_FORMAL_MANIFEST_20261228.json",
+              "before": null,
+              "after": {
+                "mode": "100644",
+                "blob": "f189f98f695315c357021c32f640b85effa7ae3e",
+                "sha256": "4abd40b172f057cd0763e19799a5d1673ae83173180f202d6d4ef66a64bee0fc",
+                "bytes": 44548
+              }
+            }
+          ]
+        },
+        {
+          "commit": "f9293d6adf3783c2fda7fa84e08254d478eb1bb2",
+          "parent": "06dc6465fce1b3743c5ad3c3e843aceb2daf9d0b",
+          "subject": "Tests only: isolate fixture allowlist and invoke pinned TypeScript compiler",
+          "classification": "TEST_ONLY",
+          "patch": "patches/Lord-10-f9293d6.patch",
+          "patch_sha256": "16025ab45ed28558c2fe4653a23d0b999a54f230418c1c3df777b79efd6adca1",
+          "files": [
+            {
+              "path": "server/tests/native-scout-owner-diagnostic.test.cjs",
+              "before": {
+                "mode": "100644",
+                "blob": "521f6ec4d0aeeaf038b79deda93342318a345768",
+                "sha256": "297b5f44aae392caf03d241d1ed6e7a1f8d3a509cf27f16a000f3f7df5a1654a",
+                "bytes": 9290
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "5f2edebce4f0a2dacf1539ceab9143dadf26e863",
+                "sha256": "dc6dee2fe7546f43012c233064f8493bf8fab6b086eb0baf16fd7add30930581",
+                "bytes": 9307
+              }
+            },
+            {
+              "path": "server/tests/typescript-source-substitution.test.cjs",
+              "before": {
+                "mode": "100644",
+                "blob": "e8cd9d969b4556522d1ecca3ad2197ad50d5370b",
+                "sha256": "094f558e1a0157f4157791dfec3805ebf95ac397a75c302752857593284f83fb",
+                "bytes": 8046
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "fdb2dbf6f193fc5de574b4eb5b44065a3d5bcf9e",
+                "sha256": "82905f472e32ac6ecb33e659bdbc199198b9ce84e25f544a012fb3a00fa147c2",
+                "bytes": 8860
+              }
+            }
+          ]
+        },
+        {
+          "commit": "2142eea53d0d84a83697c678f7ce8c18dcbb2464",
+          "parent": "f9293d6adf3783c2fda7fa84e08254d478eb1bb2",
+          "subject": "Bind native Scout transport correlation and align existing Compose runtime endpoints",
+          "classification": "PRODUCT",
+          "patch": "patches/Lord-11-2142eea.patch",
+          "patch_sha256": "0b70fe0315c4819a77b51ef5ec59365143ddccf3df48960cff5c7a38c0bf505e",
+          "files": [
+            {
+              "path": "compose.yaml",
+              "before": {
+                "mode": "100644",
+                "blob": "9e9b994199c304a710ad65b1435c5d33e7e54239",
+                "sha256": "69d26e7dc8f789ba7f34e19a9e0fc7ec0f243af7c6f24d9bd2ccc50bd9c642f4",
+                "bytes": 6694
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "9ddef5e8b0713a7d271c0129b32bcb5f54284f3c",
+                "sha256": "bf92be22b6cdacf2057be657ee6f98af4a311b88cf924be799c5ac0609e05f10",
+                "bytes": 6849
+              }
+            },
+            {
+              "path": "server/control/pydantic-coder-worker.py",
+              "before": {
+                "mode": "100644",
+                "blob": "590fc11d86b52a160d3ab9f5595c5334f2173923",
+                "sha256": "7910ef8f9c9198358165363d5eef70c0cee778f6541dccd173a30c5302bb639f",
+                "bytes": 45844
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "8e7ce3c1199e1635dcdc43fc24b7a51f2f028cdf",
+                "sha256": "da26cd28f31b6ee494c0386a2fe3e3009b428b756f0cd27ba00387ef50a674cd",
+                "bytes": 47400
+              }
+            },
+            {
+              "path": "server/tests/fixtures/native-scout-capacity-refusal-gate.py",
+              "before": {
+                "mode": "100644",
+                "blob": "773f09fbcc57246c0ebe0501592250b27b43db74",
+                "sha256": "07ac5962a12519497b5a59ffafe2c95f8baf28fca880011eccf9c9c4e3299cac",
+                "bytes": 7190
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "24534cc8ee7dca088892af7e1f1611dcb3f91646",
+                "sha256": "9b14bf3e6dd1aeea5f3b58acfaa85a91df68ca37847ba61cfa251afc5d5dca11",
+                "bytes": 8193
+              }
+            },
+            {
+              "path": "server/tests/independent-admin-port.test.cjs",
+              "before": {
+                "mode": "100644",
+                "blob": "705e322d2bab26592072a62b2d13b3001c1cff9a",
+                "sha256": "f50402734f01fe02a1c8bef696c2df03a90a85ee6e9a690e13fcf47705c36179",
+                "bytes": 713
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "68080ec1cbe095acadc0f94e7727b080d0fbaf53",
+                "sha256": "4bd9944433d1e5959428a7998a4270790f85f5a6afe167c32827d48ece30ba7d",
+                "bytes": 1768
+              }
+            },
+            {
+              "path": "server/tests/native-scout-capacity-refusal.test.cjs",
+              "before": {
+                "mode": "100644",
+                "blob": "4976302e184c376c7a614c872e09bc17f73e1f8e",
+                "sha256": "648c9eaf0355a3eb787b99189b0c40378d6e86d01f04b81953a8c36fc53c22cc",
+                "bytes": 10783
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "7571a4d49e4f1e88c9d3a28827276ca80be685e0",
+                "sha256": "5a65b766579cf65d140670523d1e0c50d789887a14ffa893382b46333ffe4ab2",
+                "bytes": 11167
+              }
+            },
+            {
+              "path": "server/tests/native-sdk-scout-correlation.py",
+              "before": null,
+              "after": {
+                "mode": "100644",
+                "blob": "89c65df01e5e48b8a3289d058e5e1fb986bdf955",
+                "sha256": "a280d101bb344b5b12af50327a99438d408863c4401daaeb500835f7b4c85206",
+                "bytes": 3529
+              }
+            }
+          ]
         }
       ],
       "combined_patch": "patches/Lord-combined.patch",
-      "combined_patch_sha256": "9571691a3ff964c7eb1aa19bd676b695cf78c4ed076172164bf6b5b1c755b218",
+      "combined_patch_sha256": "d2b4215238678b91b31abb5364803dc37a70509437b9834da5b9bb44ba027865",
       "files": [
         {
           "path": "bin/debugai.js",
@@ -563,6 +728,41 @@
             "blob": "3589e6a486d8723ef12c3b5b126b4295435fb656",
             "sha256": "7026b461f9e9270f2066f689e3854dbc3a26a8e08158ca1962f822236096dfce",
             "bytes": 28565
+          }
+        },
+        {
+          "path": "compose.yaml",
+          "before": {
+            "mode": "100644",
+            "blob": "9e9b994199c304a710ad65b1435c5d33e7e54239",
+            "sha256": "69d26e7dc8f789ba7f34e19a9e0fc7ec0f243af7c6f24d9bd2ccc50bd9c642f4",
+            "bytes": 6694
+          },
+          "after": {
+            "mode": "100644",
+            "blob": "9ddef5e8b0713a7d271c0129b32bcb5f54284f3c",
+            "sha256": "bf92be22b6cdacf2057be657ee6f98af4a311b88cf924be799c5ac0609e05f10",
+            "bytes": 6849
+          }
+        },
+        {
+          "path": "docs/DOTS_FACTORY_FORMAL_HANDOFF_20261228.md",
+          "before": null,
+          "after": {
+            "mode": "100644",
+            "blob": "ec2c19a1cbc7e4029cff15f1a2774130408310e4",
+            "sha256": "987ada32e61ce3108344309aa6d6782feaaaf89d610f77f1f142cc52eb95fec3",
+            "bytes": 15708
+          }
+        },
+        {
+          "path": "docs/DOTS_FACTORY_FORMAL_MANIFEST_20261228.json",
+          "before": null,
+          "after": {
+            "mode": "100644",
+            "blob": "f189f98f695315c357021c32f640b85effa7ae3e",
+            "sha256": "4abd40b172f057cd0763e19799a5d1673ae83173180f202d6d4ef66a64bee0fc",
+            "bytes": 44548
           }
         },
         {
@@ -665,9 +865,9 @@
           },
           "after": {
             "mode": "100644",
-            "blob": "590fc11d86b52a160d3ab9f5595c5334f2173923",
-            "sha256": "7910ef8f9c9198358165363d5eef70c0cee778f6541dccd173a30c5302bb639f",
-            "bytes": 45844
+            "blob": "8e7ce3c1199e1635dcdc43fc24b7a51f2f028cdf",
+            "sha256": "da26cd28f31b6ee494c0386a2fe3e3009b428b756f0cd27ba00387ef50a674cd",
+            "bytes": 47400
           }
         },
         {
@@ -806,6 +1006,21 @@
           }
         },
         {
+          "path": "server/tests/fixtures/native-scout-capacity-refusal-gate.py",
+          "before": {
+            "mode": "100644",
+            "blob": "773f09fbcc57246c0ebe0501592250b27b43db74",
+            "sha256": "07ac5962a12519497b5a59ffafe2c95f8baf28fca880011eccf9c9c4e3299cac",
+            "bytes": 7190
+          },
+          "after": {
+            "mode": "100644",
+            "blob": "24534cc8ee7dca088892af7e1f1611dcb3f91646",
+            "sha256": "9b14bf3e6dd1aeea5f3b58acfaa85a91df68ca37847ba61cfa251afc5d5dca11",
+            "bytes": 8193
+          }
+        },
+        {
           "path": "server/tests/fixtures/native-scout-fresh-batch-gate.py",
           "before": {
             "mode": "100644",
@@ -818,6 +1033,36 @@
             "blob": "e892356f1f7f698f06db19eb39379b4da68082c2",
             "sha256": "1df9e1753d343d3800608ddb7972bd07406dec67f4ad32fdcb94fe46a01bba18",
             "bytes": 8223
+          }
+        },
+        {
+          "path": "server/tests/independent-admin-port.test.cjs",
+          "before": {
+            "mode": "100644",
+            "blob": "705e322d2bab26592072a62b2d13b3001c1cff9a",
+            "sha256": "f50402734f01fe02a1c8bef696c2df03a90a85ee6e9a690e13fcf47705c36179",
+            "bytes": 713
+          },
+          "after": {
+            "mode": "100644",
+            "blob": "68080ec1cbe095acadc0f94e7727b080d0fbaf53",
+            "sha256": "4bd9944433d1e5959428a7998a4270790f85f5a6afe167c32827d48ece30ba7d",
+            "bytes": 1768
+          }
+        },
+        {
+          "path": "server/tests/native-scout-capacity-refusal.test.cjs",
+          "before": {
+            "mode": "100644",
+            "blob": "4976302e184c376c7a614c872e09bc17f73e1f8e",
+            "sha256": "648c9eaf0355a3eb787b99189b0c40378d6e86d01f04b81953a8c36fc53c22cc",
+            "bytes": 10783
+          },
+          "after": {
+            "mode": "100644",
+            "blob": "7571a4d49e4f1e88c9d3a28827276ca80be685e0",
+            "sha256": "5a65b766579cf65d140670523d1e0c50d789887a14ffa893382b46333ffe4ab2",
+            "bytes": 11167
           }
         },
         {
@@ -855,9 +1100,19 @@
           },
           "after": {
             "mode": "100644",
-            "blob": "521f6ec4d0aeeaf038b79deda93342318a345768",
-            "sha256": "297b5f44aae392caf03d241d1ed6e7a1f8d3a509cf27f16a000f3f7df5a1654a",
-            "bytes": 9290
+            "blob": "5f2edebce4f0a2dacf1539ceab9143dadf26e863",
+            "sha256": "dc6dee2fe7546f43012c233064f8493bf8fab6b086eb0baf16fd7add30930581",
+            "bytes": 9307
+          }
+        },
+        {
+          "path": "server/tests/native-sdk-scout-correlation.py",
+          "before": null,
+          "after": {
+            "mode": "100644",
+            "blob": "89c65df01e5e48b8a3289d058e5e1fb986bdf955",
+            "sha256": "a280d101bb344b5b12af50327a99438d408863c4401daaeb500835f7b4c85206",
+            "bytes": 3529
           }
         },
         {
@@ -905,9 +1160,9 @@
           "before": null,
           "after": {
             "mode": "100644",
-            "blob": "e8cd9d969b4556522d1ecca3ad2197ad50d5370b",
-            "sha256": "094f558e1a0157f4157791dfec3805ebf95ac397a75c302752857593284f83fb",
-            "bytes": 8046
+            "blob": "fdb2dbf6f193fc5de574b4eb5b44065a3d5bcf9e",
+            "sha256": "82905f472e32ac6ecb33e659bdbc199198b9ce84e25f544a012fb3a00fa147c2",
+            "bytes": 8860
           }
         },
         {
@@ -948,11 +1203,6 @@
           "unchanged_in_delta": true
         },
         {
-          "path": "compose.yaml",
-          "sha256": "69d26e7dc8f789ba7f34e19a9e0fc7ec0f243af7c6f24d9bd2ccc50bd9c642f4",
-          "unchanged_in_delta": true
-        },
-        {
           "path": "compose.pydantic.yml",
           "sha256": "0287b2f4d42e046c570980bde6bba10a37b472b492dea31191d18383141c3d96",
           "unchanged_in_delta": true
@@ -982,13 +1232,30 @@
           "sha256": "6af090ddf6624e4c91cb7d715fb4ef97d0a660208d391cb572a89d3640d4b297",
           "unchanged_in_delta": true
         }
+      ],
+      "changed_deployment_dependencies": [
+        {
+          "path": "compose.yaml",
+          "before": {
+            "mode": "100644",
+            "blob": "9e9b994199c304a710ad65b1435c5d33e7e54239",
+            "sha256": "69d26e7dc8f789ba7f34e19a9e0fc7ec0f243af7c6f24d9bd2ccc50bd9c642f4",
+            "bytes": 6694
+          },
+          "after": {
+            "mode": "100644",
+            "blob": "9ddef5e8b0713a7d271c0129b32bcb5f54284f3c",
+            "sha256": "bf92be22b6cdacf2057be657ee6f98af4a311b88cf924be799c5ac0609e05f10",
+            "bytes": 6849
+          }
+        }
       ]
     },
     "Core": {
       "base": "c48799352b91799a5ebd4a6fff37e624dff9db23",
       "base_tree": "f6ebaee6c9f2daebe3ebfe2c1563cbe2aeacba98",
-      "head": "36336d6fc947c31d75f4991dc7fdac8bd945c2e0",
-      "head_tree": "3ef334cab7122ac279813923ccb1c64d19cb906e",
+      "head": "17586bdbe6339598e65d6522e0eed9c0ae2ccb34",
+      "head_tree": "dcce2782ea4ceac5e095611a8cb456ecda2888a0",
       "commits": [
         {
           "commit": "36336d6fc947c31d75f4991dc7fdac8bd945c2e0",
@@ -1028,10 +1295,45 @@
               }
             }
           ]
+        },
+        {
+          "commit": "17586bdbe6339598e65d6522e0eed9c0ae2ccb34",
+          "parent": "36336d6fc947c31d75f4991dc7fdac8bd945c2e0",
+          "subject": "Correlate admitted native Scout transport phases in existing Gate logs",
+          "classification": "PRODUCT",
+          "patch": "patches/Core-02-17586bd.patch",
+          "patch_sha256": "610d8a5d45f33a05462bbb30b4fe6395d5b4861efb5c7e4bcb7d6d8243f3a2da",
+          "files": [
+            {
+              "path": "runtime/model_gate.py",
+              "before": {
+                "mode": "100644",
+                "blob": "4102289333452d82cc2bd186308007fd0dd0932c",
+                "sha256": "9612523487c38b00252792d05a81d631d925f4371ff313f5a11c02aa3c8b172a",
+                "bytes": 269150
+              },
+              "after": {
+                "mode": "100644",
+                "blob": "1465ec994e0bf831af407ebc2c5e7b89c8713235",
+                "sha256": "7ad10d87d36126532a464683680c5d116beebfd3788fa39a906a3c5f0e3d72de",
+                "bytes": 273495
+              }
+            },
+            {
+              "path": "tests/test_scout_correlation.py",
+              "before": null,
+              "after": {
+                "mode": "100644",
+                "blob": "3a8dd071eb019c17fb9aeb9e6907a4d4b09d2399",
+                "sha256": "32bb12122b8aed50b4e76731cf74221c5a1a400d1a7775863ba2f5790dca5475",
+                "bytes": 11029
+              }
+            }
+          ]
         }
       ],
       "combined_patch": "patches/Core-combined.patch",
-      "combined_patch_sha256": "e14aacf51675616853d974cf7065ad175ae59d73126bee15162f9925f2d90ea0",
+      "combined_patch_sha256": "45c9a13a8151ea004237f0d4d627cab126ba817151dbfd1e3091e83f10a3dead",
       "files": [
         {
           "path": "runtime/model_gate.py",
@@ -1043,9 +1345,9 @@
           },
           "after": {
             "mode": "100644",
-            "blob": "4102289333452d82cc2bd186308007fd0dd0932c",
-            "sha256": "9612523487c38b00252792d05a81d631d925f4371ff313f5a11c02aa3c8b172a",
-            "bytes": 269150
+            "blob": "1465ec994e0bf831af407ebc2c5e7b89c8713235",
+            "sha256": "7ad10d87d36126532a464683680c5d116beebfd3788fa39a906a3c5f0e3d72de",
+            "bytes": 273495
           }
         },
         {
@@ -1061,6 +1363,16 @@
             "blob": "a1dcc34dbd5bb6611f35691a11f531574f09c2bd",
             "sha256": "31080aeb6f1bcdd249037094f4fbcc844961695f4e8c8acc6d3c1cf65a92dbb3",
             "bytes": 52805
+          }
+        },
+        {
+          "path": "tests/test_scout_correlation.py",
+          "before": null,
+          "after": {
+            "mode": "100644",
+            "blob": "3a8dd071eb019c17fb9aeb9e6907a4d4b09d2399",
+            "sha256": "32bb12122b8aed50b4e76731cf74221c5a1a400d1a7775863ba2f5790dca5475",
+            "bytes": 11029
           }
         }
       ],
@@ -1090,7 +1402,8 @@
           "sha256": "2ecf4d2839b385a640502d4684200890c0243a58a8e9657d9475a7ca92ba9943",
           "unchanged_in_delta": true
         }
-      ]
+      ],
+      "changed_deployment_dependencies": []
     }
   },
   "formal_readback": {
@@ -1099,7 +1412,20 @@
     "lord": "OOOOOBOEE",
     "core": "O",
     "sdk_lock": "MATCH",
-    "exact_formal_source": "REQUESTED_NOT_RECEIVED"
+    "exact_formal_source": "REQUESTED_NOT_RECEIVED",
+    "codex_report_image": "sha256:35b855c5f03768a6a1275f9eefe5e846948081692985e3e654e5438b6d0e6693",
+    "reported_ee075b1_included": true,
+    "exact_current_source": "NOT_ATTESTED",
+    "compose_url_path_verified_by_codex": [
+      "8125482239",
+      "8125527464"
+    ],
+    "python_formal_generated_failure": "FINAL_INVALID_REPORT_PENDING_EXACT_RECEIPT"
   },
-  "previous_manifest_sha256": "e94d50cb285f0856c908eaa5de015304559b770a7fcb03d3780e06d029c4129a"
+  "previous_manifest_sha256": "4abd40b172f057cd0763e19799a5d1673ae83173180f202d6d4ef66a64bee0fc",
+  "paired_product_targets": {
+    "Lord": "2142eea53d0d84a83697c678f7ce8c18dcbb2464",
+    "Core": "17586bdbe6339598e65d6522e0eed9c0ae2ccb34",
+    "future_docs_only_update": "NO_PRODUCT_REBUILD_REQUIRED_IF_PRODUCT_PATH_HASHES_UNCHANGED"
+  }
 }

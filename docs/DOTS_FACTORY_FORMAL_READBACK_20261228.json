@@ -1,0 +1,69 @@
+{
+  "schema": "lord.formal-delta-readback/v1",
+  "product_pair": {
+    "Lord": "2142eea53d0d84a83697c678f7ce8c18dcbb2464",
+    "Core": "17586bdbe6339598e65d6522e0eed9c0ae2ccb34"
+  },
+  "formal_deployed_source_attested": false,
+  "manifest_sha256": "bf96c473e4bd17e6c7a6bbcce17a3d7f9402105ab5cad21a4cb3b0baa37050c8",
+  "apply_check_sha256": "ed12da5bfa85741dcd6e714e2b89be189e6629a924219a02625a303886cc686b",
+  "exact_final_trees_verified": true,
+  "evidence": [
+    {
+      "log": "core-correlation-root.log",
+      "sha256": "66efc795d6db1c9b3b9bf95a3ac53011b7db149ec95bbd1a848589ae3b66a881",
+      "pass": 33,
+      "fail": 0,
+      "scope": "Core transport/correlation",
+      "actual_model": false
+    },
+    {
+      "log": "native-scout-correlation-root-corrected-0.log",
+      "sha256": "65ce6f6887550fd02a6cd662474c6c385b34dfba5e56f3825eff61a456a0f60d",
+      "pass": 2,
+      "fail": 0,
+      "scope": "SDK nonstream 4 requests/3 scripted generations",
+      "actual_model": false
+    },
+    {
+      "log": "native-scout-correlation-root-corrected-1.log",
+      "sha256": "66ad92069555734cfd6a79ec664c28c4bb30ecaceb34beac16e0f2b75a46a09a",
+      "pass": 2,
+      "fail": 0,
+      "scope": "SDK SSE 4 requests/3 scripted generations",
+      "actual_model": false
+    },
+    {
+      "log": "native-scout-correlation-root-scope.log",
+      "sha256": "4cf166de7d5883afc0fc8dd143f7244de47b781ec09b8ec3a8b321177f4db3c2",
+      "pass": 4,
+      "fail": 0,
+      "scope": "SDK scope 4 arms",
+      "actual_model": false
+    },
+    {
+      "log": "native-scout-correlation-formal-env-root.log",
+      "sha256": "ad77b883fd7982d5bca2a48819012bffc45f8543fb008db0d34d356e405b511b",
+      "pass": null,
+      "fail": 0,
+      "scope": "formal allowlist local SSE fixture",
+      "actual_model": false
+    },
+    {
+      "log": "formal-fixture-env-green.log",
+      "sha256": "4a7604b7a6c54b905f3c622b5f9bf241907996491e8023f21be8e81ac7b242b4",
+      "pass": 16,
+      "fail": 0,
+      "scope": "fixture environment regression",
+      "actual_model": false
+    },
+    {
+      "log": "D-compose-runtime-root.log",
+      "sha256": "f4740f11cd6fd10be610c889cb4f45afb04fd8f570290cf2a39c4f0ddfe1b378",
+      "pass": 7,
+      "fail": 0,
+      "scope": "Compose source regression",
+      "actual_model": false
+    }
+  ]
+}
