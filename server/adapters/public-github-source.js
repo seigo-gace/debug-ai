@@ -6,6 +6,11 @@ const {scrub}=require("../runtime-evidence.js");
 const MAX_BYTES=512*1024, MAX_RESPONSE_BYTES=800*1024, MAX_CHARS=2400;
 const shaPattern=/^[a-f0-9]{40}$/;
 function fail(code){throw new Error("PUBLIC_GITHUB_"+code);}
+function splitsCodePoint(text,offset){
+  if(offset<=0||offset>=text.length)return false;
+  const before=text.charCodeAt(offset-1),after=text.charCodeAt(offset);
+  return before>=0xd800&&before<=0xdbff&&after>=0xdc00&&after<=0xdfff;
+}
 function digest(algorithm,value){return createHash(algorithm).update(value).digest("hex");}
 function safePart(value,max){
   return typeof value==="string"&&value.length>0&&value.length<=max&&/^[A-Za-z0-9_.-]+$/.test(value)&&value!=="."&&value!==".."&&!/\.{2}/.test(value);
@@ -80,8 +85,13 @@ async function readPublicGitHubSource(input,{fetchImpl=globalThis.fetch,versionB
     if(matches.length!==1)fail(matches.length?"ANCHOR_AMBIGUOUS":"ANCHOR_NOT_FOUND");
     start=matches[0];
   }
-  if(start>source.length)fail("RANGE_INVALID");
-  const end=Math.min(source.length,start+args.max_chars),excerpt=source.slice(start,end);
+  if(start>source.length||splitsCodePoint(source,start))fail("RANGE_INVALID");
+  // Offsets remain UTF16 code units; a page may shrink by one unit,
+  // never expand its caller's bound or emit an unpaired surrogate.
+  let end=Math.min(source.length,start+args.max_chars);
+  if(splitsCodePoint(source,end))end--;
+  if(end===start&&start<source.length)fail("PAGE_TOO_SMALL");
+  const excerpt=source.slice(start,end);
   // Do not promote redacted text to verifiable original evidence.
   if(scrub(excerpt)!==excerpt)fail("CONTENT_REDACTED");
   return{source_ref:publicSourceRef(args,revision),source_kind:"PUBLIC_REPOSITORY_SOURCE",retrieval_status:"VERIFIED_BLOB",version:args.ref,versions:[args.ref,revision],revision,blob_sha:gitBlob,content_sha256:contentSha256,path:args.path,excerpt,offset_chars:start,...(args.anchor!==null?{matched_anchor:args.anchor}:{}),next_offset_chars:end<source.length?end:null,source_length_chars:source.length,retrieved_at:new Date().toISOString(),...(prior?{prior_evidence_id:versionBinding.evidenceId,prior_result_sha256:versionBinding.resultSha256,version_binding:"PRIOR_REGISTERED_ORIGINAL"}:{})};

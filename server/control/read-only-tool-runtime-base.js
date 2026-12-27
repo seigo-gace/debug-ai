@@ -132,7 +132,13 @@ function planningSourceLocators(repo,request){
     file_limit_reached:coverage.file_limit_reached,directory_errors:coverage.directory_errors,
     additional_candidates:Math.max(0,ranked.length-24),candidates:ranked.slice(0,24).map(({score,...r})=>r)};
 }
-function excerpt(text,index,limit=900){const start=Math.max(0,index-250),end=Math.min(text.length,start+limit);return text.slice(start,end);}
+function excerpt(text,index,limit=900){
+  let start=Math.max(0,index-250);
+  // Keep an actual UTF-16 source locator unchanged while returning a
+  // whole-code-point preview. The existing page bound still applies.
+  if(splitsSourceCodePoint(text,start))start--;
+  return text.slice(start,sourcePageEnd(text,start,limit));
+}
 function searchSource(repo,query,{limit=12,maxFiles=500,coverage=null,allMatches=false,pathPrefix=undefined}={}){
   const q=String(query||"").trim().toLowerCase();if(q.length<2)throw new Error("SOURCE_SEARCH_QUERY_REQUIRED");const hits=[];
   const receipt={schema:"debugai.source-search-coverage/v1",state:"INCOMPLETE",scope:"SEARCHABLE_REGULAR_FILES_ONLY",repository_absence_proven:false,query:q,max_files:maxFiles,match_limit:limit,max_content_chars:128000,file_limit_reached:false,match_limit_reached:false,directory_errors:0,read_errors:0,truncated_files:0,inspected_paths:[],excluded_directories:[...SKIP_DIRS],excluded_root_directories:[...PARENT_OWNED_SOURCE_ROOTS],search_extensions:SEARCH_EXT.source,search_file_names:SEARCH_FILE_NAMES.source};

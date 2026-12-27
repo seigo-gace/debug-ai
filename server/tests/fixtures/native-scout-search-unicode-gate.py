@@ -1,0 +1,66 @@
+"""Actual fixed Core HTTP + pinned SDK fresh source-page batch, scripted provider."""
+import hashlib,json,os,subprocess,sys,threading,time
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+CORE=Path(os.environ['AC_SCOUT_CORE_SOURCE']).resolve(strict=True)
+sys.path.insert(0,str(CORE))
+from runtime.model_gate import Coordinator,make_handler
+import runtime.model_gate as exact_gate
+assert Path(exact_gate.__file__).resolve()==CORE/'runtime/model_gate.py'
+assert hashlib.sha256(Path(exact_gate.__file__).read_bytes()).hexdigest() in ('7c4db757e09072077ed351adfb8e7fb1fbfa9afbdac3f7b9b82b0945d92bd609','7c4db757e09072077ed351adfb8e7fb1fbfa9afbdac3f7b9b82b0945d92bd609')
+MODEL='/models/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf'
+class Driver:
+ def running(self,spec):return True
+ def healthy(self,spec):return True
+ def start(self,spec):raise RuntimeError('no physical start')
+ def stop(self,spec):raise RuntimeError('no physical stop')
+counts={'count':0,'gen':0};stream=os.getenv('AC_SCOUT_STREAM')=='1'; observed={}
+class Backend(BaseHTTPRequestHandler):
+ def log_message(self,*_):pass
+ def reply(self,value):
+  raw=json.dumps(value).encode();self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
+ def do_GET(self):self.reply({'default_generation_settings':{'n_ctx':8192},'total_slots':1})
+ def do_POST(self):
+  d=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+  if self.path=='/v1/chat/completions/input_tokens':
+   counts['count']+=1;self.reply({'input_tokens':500});return
+  assert self.path=='/v1/chat/completions';counts['gen']+=1;n=counts['gen'];assert n<=3
+  assert d.get('stream',False)==stream and d['max_tokens']==1024
+  rows={m['tool_call_id']:json.loads(m['content']) for m in d['messages'] if m['role']=='tool'}
+  observed.update(rows)
+  def tool(id,name,args):return {'id':id,'type':'function','function':{'name':name,'arguments':json.dumps(args)}}
+  if n==1:
+   calls=[tool('search','source_search',{'query':'needle','all_matches':True})]
+   msg={'role':'assistant','content':None,'tool_calls':calls};finish='tool_calls'
+  elif n==2:
+   hits=rows['search']['data'];assert len(hits)==2
+   print('SEARCH_UNICODE_PROVIDER',json.dumps([{'path':r['path'],'match':r['match_offset_chars'],'wellformed':all(not(0xd800<=ord(c)<=0xdfff) for c in r['excerpt'])} for r in hits]),flush=True)
+   assert all('needle' in r['excerpt'] and all(not(0xd800<=ord(c)<=0xdfff) for c in r['excerpt']) for r in hits)
+   calls=[tool(r['path'].split('.')[0],'source_read',{'path':r['path'],'expected_sha256':r['sha256']}) for r in hits]
+   msg={'role':'assistant','content':None,'tool_calls':calls};finish='tool_calls'
+  else:
+   claims=[{'type':'FACT','statement':f'{name}.js contains the quoted export','evidence_refs':[rows[name]['evidence_id']],'comparison':{'source_ref':rows[name]['evidence_id'],'source_quote':f'exports.{name} = {31 if name=="start" else 32};'}} for name in ('start','end')]
+   msg={'role':'assistant','content':json.dumps({'relevant_files':['start.js','end.js'],'call_path':[],'contract_mismatch':None,'excluded_files':[],'unknowns':['runtime call edges not verified'],'claims':claims})};finish='stop'
+  base={'id':f'fixture-{n}','created':int(time.time()),'model':MODEL};usage={'prompt_tokens':500,'completion_tokens':20,'total_tokens':500+20}
+  if stream:
+   delta=dict(msg)
+   if 'tool_calls' in delta:delta['tool_calls']=[{'index':i,**item} for i,item in enumerate(delta['tool_calls'])]
+   ch={**base,'object':'chat.completion.chunk'}
+   payloads=[{**ch,'choices':[{'index':0,'delta':delta,'finish_reason':None}]},{**ch,'choices':[{'index':0,'delta':{},'finish_reason':finish}]},{**ch,'choices':[],'usage':usage}]
+   raw=(''.join('data: '+json.dumps(x)+'\n\n' for x in payloads)+'data: [DONE]\n\n').encode()
+   self.send_response(200);self.send_header('Content-Type','text/event-stream');self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
+  else:self.reply({**base,'object':'chat.completion','choices':[{'index':0,'message':msg,'finish_reason':finish}],'usage':usage})
+backend=ThreadingHTTPServer(('127.0.0.1',0),Backend)
+spec={'service':'mimo9b','model_id':MODEL,'backend_port':backend.server_address[1],'gate_port':0,'warm':False,'memory_limit_bytes':9000000000,'cpu_limit':3.0,'native_direct_api':True}
+coordinator=Coordinator({'mimo9b':spec},Driver(),max_loaded=1,max_active=1)
+gate=ThreadingHTTPServer(('127.0.0.1',0),make_handler(coordinator,'mimo9b','fixture-only'))
+for x in (backend,gate):threading.Thread(target=x.serve_forever,daemon=True).start()
+try:
+ env={**os.environ,'FACTORY_GATE_URL':f'http://127.0.0.1:{gate.server_address[1]}/v1','FACTORY_GATE_KEY':'fixture-only','NO_PROXY':'127.0.0.1,localhost','no_proxy':'127.0.0.1,localhost'}
+ env={k:v for k,v in env.items() if not(k.lower().endswith('_proxy') and k.lower()!='no_proxy')}
+ result=subprocess.run(sys.argv[1:],env=env)
+ print('UNICODE_WIRE',json.dumps({'counts':counts,'active':coordinator.active,'orphaned':sorted(coordinator.orphaned),'stream':stream,'observed':list(observed),'returncode':result.returncode}))
+ assert counts=={'count':3,'gen':3} and coordinator.active['mimo9b']==0 and not coordinator.orphaned
+ sys.exit(result.returncode)
+finally:
+ for x in (gate,backend):x.shutdown();x.server_close()

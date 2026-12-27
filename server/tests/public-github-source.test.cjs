@@ -83,3 +83,22 @@ test("actual HTTP source paging stays on the same registered immutable edition a
  const fresh=await read(args,resumed);assert.equal(fresh.data.revision,newRev);assert.notEqual(fresh.data.source_ref,page1.data.source_ref);
  const n=calls.length;await assert.rejects(()=>read({...args,offset_chars:first.length},resumed),/PUBLIC_GITHUB_CONTINUATION_AMBIGUOUS/);assert.equal(calls.length,n);
 });
+
+test("UTF16 public Git pages do not split astral characters and retain immutable original evidence",async t=>{
+ const http=require("node:http"),root=fs.mkdtempSync(path.join(os.tmpdir(),"qwen-unicode-page-")),repo=path.join(root,"repo");fs.mkdirSync(repo);t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const first="x".repeat(2399),wanted="😀 exact second-page fact.\n",original=first+wanted,raw=Buffer.from(original),sha=crypto.createHash("sha1").update(Buffer.concat([Buffer.from("blob "+raw.length+"\0"),raw])).digest("hex"),wholeHash=crypto.createHash("sha256").update(raw).digest("hex");let moved=false;
+ const server=http.createServer((req,res)=>{const u=new URL(req.url,"http://localhost");const output=u.pathname.endsWith("/upstream/project")?{private:false,visibility:"public",full_name:"upstream/project"}:u.pathname.includes("/commits/")?{sha:u.pathname.endsWith("/v1.0.0")&&moved?"b".repeat(40):revision}:{type:"file",path:"README.md",encoding:"base64",content:raw.toString("base64"),size:raw.length,sha};res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify(output));});await new Promise(r=>server.listen(0,"127.0.0.1",r));t.after(()=>new Promise(r=>server.close(r)));
+ const fetchImpl=(url,opts)=>{const u=new URL(url);assert.equal(u.origin,"https://api.github.com");return fetch("http://127.0.0.1:"+server.address().port+u.pathname+u.search,opts);};
+ const runtime=createReadOnlyToolRuntime({repo,repoPolicy:new RepoPolicy({workspaceRoot:root,allowlist:"repo"}),authoritySearchMode:"COLLECT_ONLY",publicGitHubFetch:fetchImpl}),ctx=runtime.createEvidenceContext();
+ const read=(a,c=ctx)=>runtime.execute({role:"researcher",selectedSkillIds:["evidence-first-research"],tool:"authority.github.read",arguments:a,evidenceContext:c});
+ const page1=await read({...args,max_chars:2400});assert.equal(page1.data.excerpt.isWellFormed(),true);assert.equal(page1.data.excerpt,first);assert.equal(page1.data.next_offset_chars,2399);
+ assert.equal(page1.data.content_sha256,wholeHash);assert.equal(page1.data.blob_sha,sha);moved=true;
+ const resumed=runtime.createEvidenceContext({observations:[{results:[{result:page1}]}]});
+ await assert.rejects(()=>read({...args,offset_chars:2400,prior_evidence_id:page1.evidence_id},resumed),/PUBLIC_GITHUB_RANGE_INVALID/);
+ await assert.rejects(()=>read({...args,offset_chars:2399,max_chars:1,prior_evidence_id:page1.evidence_id},resumed),/PUBLIC_GITHUB_PAGE_TOO_SMALL/);
+ const pair=await read({...args,offset_chars:2399,max_chars:2,prior_evidence_id:page1.evidence_id},resumed);assert.equal(pair.data.excerpt,"😀");assert.equal(pair.data.next_offset_chars,2401);
+ const page2=await read({...args,offset_chars:2399,prior_evidence_id:page1.evidence_id},resumed);assert.equal(page2.data.excerpt,wanted);assert.equal(page2.data.next_offset_chars,null);assert.equal(page2.data.revision,revision);assert.equal(page2.data.content_sha256,wholeHash);assert.equal(page2.data.blob_sha,sha);assert.equal(page2.data.prior_evidence_id,page1.evidence_id);assert.equal(page2.data.version_binding,"PRIOR_REGISTERED_ORIGINAL");
+ assert.deepEqual(Buffer.from(page1.data.excerpt+page2.data.excerpt),raw);
+ const checked=await runtime.execute({role:"local_reviewer",selectedSkillIds:["claim-evidence-review"],tool:"source.verify",arguments:{evidence_id:page2.evidence_id,expected_source_ref:page2.data.source_ref,expected_version:"v1.0.0",required_quote:wanted.trim(),claim:wanted},evidenceContext:resumed});
+ assert.equal(checked.data.required_quote_status,"VERIFIED");assert.equal(checked.data.usable_for_supported_claim,true);
+});
