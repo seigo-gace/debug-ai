@@ -32,26 +32,39 @@ function regularUnlinked(root,rel){
     if(stat.isSymbolicLink()||(i===parts.length-1?!stat.isFile():!stat.isDirectory()))return false;
   }return true;}catch{return false;}
 }
+// Shared exact declaration boundary: both dependency qualification and the
+// execution lane must recognize the same fixed, original domain test files.
+function declaredNodeDomainFiles(root,pkg,spec){
+  const declared=pkg.scripts[spec.script];
+  if(typeof declared!=="string"||declared.length>2048)return {reason:"DOMAIN_TEST_COMMAND_NOT_QUALIFIED"};
+  const match=/^node --test (.+)$/.exec(declared),files=match?match[1].split(" "):[];
+  if(!files.length||files.length>MAX_FILES||new Set(files).size!==files.length||files.some(file=>!domainTestPath(spec.domain,file)))return {reason:"DOMAIN_TEST_COMMAND_NOT_QUALIFIED"};
+  if(files.some(file=>!regularUnlinked(root,file)))return {reason:"DOMAIN_TEST_PATH_NOT_QUALIFIED"};
+  const nativeTs=files.some(isNativeTypeScript);
+  if(nativeTs&&!nativeTsConfigurationAllowed(root,pkg,files))return {reason:"NATIVE_TYPESCRIPT_CONFIGURATION_NOT_QUALIFIED"};
+  return {files,nativeTs};
+}
+function qualifiedZodDomainScripts(root,pkg){
+  const scripts=pkg?.scripts;if(!scripts||typeof scripts!=="object"||Array.isArray(scripts)||!Object.hasOwn(scripts,"test:api"))return false;
+  return Object.keys(scripts).every(name=>{const spec=DOMAIN_SPECS.find(d=>d.script===name);return spec&&!declaredNodeDomainFiles(root,pkg,spec).reason;});
+}
 function discoverNodeDomainChecks(repo,pkg){
   if(!pkg)return [];
   const scripts=pkg.scripts&&typeof pkg.scripts==="object"&&!Array.isArray(pkg.scripts)?pkg.scripts:{};
   const hasDependencies=["dependencies","devDependencies","optionalDependencies","peerDependencies"].some(key=>Object.keys(pkg[key]||{}).length>0);
   const root=fs.realpathSync(repo),out=[];
+  const zod=hasDependencies?require("./zod-api-verification.js").discoverZodScope(root,pkg):null;
   for(const spec of DOMAIN_SPECS){
     if(!Object.hasOwn(scripts,spec.script))continue;
-    const declared=scripts[spec.script];
     const pending=(reason)=>out.push({...spec,configured:false,execution:"NOT_EXECUTED",reason,required_paths:[]});
-    const zod=hasDependencies&&spec.domain==="api"?require("./zod-api-verification.js").discoverZodScope(root,pkg):null;
     if(hasDependencies&&!zod){pending("DEPENDENCY_QUALIFICATION_REQUIRED");continue;}
-    if(typeof declared!=="string"||declared.length>2048){pending("DOMAIN_TEST_COMMAND_NOT_QUALIFIED");continue;}
-    const match=/^node --test (.+)$/.exec(declared);
-    const files=match?match[1].split(" "):[];
-    if(!files.length||files.length>MAX_FILES||new Set(files).size!==files.length||files.some(file=>!domainTestPath(spec.domain,file))){pending("DOMAIN_TEST_COMMAND_NOT_QUALIFIED");continue;}
-    if(files.some(file=>!regularUnlinked(root,file))){pending("DOMAIN_TEST_PATH_NOT_QUALIFIED");continue;}
-    const nativeTs=files.some(isNativeTypeScript);
-    if(nativeTs&&!nativeTsConfigurationAllowed(root,pkg,files)){pending("NATIVE_TYPESCRIPT_CONFIGURATION_NOT_QUALIFIED");continue;}
+    const {reason,files,nativeTs}=declaredNodeDomainFiles(root,pkg,spec);
+    if(reason){pending(reason);continue;}
     const sqlite=spec.domain==="db"?require("./sqlite-migration-smoke.js").discoverSQLiteMigrations(root):null;
-    out.push({...spec,...(nativeTs?{native_typescript_runtime:"NODE24_STRIP_ONLY"}:{}),...(sqlite?.detected?{sqlite_migration_scope:sqlite,snapshot_required_paths:[...files,...sqlite.paths]}:{}),...(sqlite?.configured?{timeout_ms:spec.timeout_ms+require("./sqlite-migration-smoke.js").TIMEOUT_MS}:{}),...(zod?{zod_scope:zod,snapshot_required_paths:[...files,...zod.required_config_paths],timeout_ms:spec.timeout_ms+require("./zod-api-verification.js").TIMEOUT_MS}:{}),configured:true,execution:"NOT_EXECUTED",reason:null,required_paths:files,
+    const extraTime=(sqlite?.configured?require("./sqlite-migration-smoke.js").TIMEOUT_MS:0)+(zod?require("./zod-api-verification.js").TIMEOUT_MS:0);
+    out.push({...spec,...(nativeTs?{native_typescript_runtime:"NODE24_STRIP_ONLY"}:{}),...(sqlite?.detected?{sqlite_migration_scope:sqlite}:{}),...(zod?{zod_scope:zod}:{}),
+      ...(sqlite?.detected||zod?{snapshot_required_paths:[...new Set([...files,...(sqlite?.detected?sqlite.paths:[]),...(zod?.required_config_paths??[])])]}:{}),
+      ...(extraTime?{timeout_ms:spec.timeout_ms+extraTime}:{}),configured:true,execution:"NOT_EXECUTED",reason:null,required_paths:files,
       command:(zod?require("./zod-api-verification.js").LABEL:"node --test --test-reporter=tap ")+files.join(" ")});
   }
   return out;
@@ -60,7 +73,7 @@ function resolveDomainAction(repo,action,args,pkg){
   if(!specFor(action)||!args||typeof args!=="object"||Array.isArray(args)||Object.keys(args).length)throw Error("SANDBOX_DOMAIN_ACTION_ARGS_INVALID");
   const check=discoverNodeDomainChecks(repo,pkg).find(row=>row.action===action);
   if(!check?.configured)throw Error(`SANDBOX_DOMAIN_TEST_NOT_QUALIFIED:${check?.reason||"NOT_CONFIGURED"}`);
-  return {command:process.execPath,args:["--test","--test-reporter=tap",...check.required_paths],label:check.command,...(check.zod_scope?{zod_scope:check.zod_scope,oracle_required_paths:check.snapshot_required_paths}:{}),...(check.sqlite_migration_scope?{sqlite_migration_scope:check.sqlite_migration_scope}:{})};
+  return {command:process.execPath,args:["--test","--test-reporter=tap",...check.required_paths],label:check.command,...(check.zod_scope?{zod_scope:check.zod_scope,oracle_required_paths:[...check.required_paths,...check.zod_scope.required_config_paths]}:{}),...(check.sqlite_migration_scope?{sqlite_migration_scope:check.sqlite_migration_scope}:{})};
 }
 // Internal candidate-only addition; never a package lifecycle or arbitrary argv.
 const GENERATED_NODE_TEST_ACTION="node.test.generated";
@@ -155,4 +168,4 @@ function domainTestReceipt(stdout,files){
   const completed=counts.tests>=files.length&&counts.pass===counts.tests&&counts.tests>0&&!fileOnly.length;
   return {status:completed?"COMPLETED":"FAIL",...counts,reason:completed?null:fileOnly.length?"DOMAIN_TEST_FILE_ONLY_EXIT":"DOMAIN_TEST_NOT_FULLY_EXECUTED"};
 }
-module.exports={discoverLegacyNodeTapCheck,legacyNodeTapNegative,discoverFixedGenericNodeTest,fixedGenericNodeScope,GENERATED_NODE_TEST_ACTION,GENERATED_NODE_TEST_MAX_FILES:MAX_FILES,generatedNodeTestCheck,resolveGeneratedNodeTest,DOMAIN_SPECS,specFor,domainTestPath,isNativeTypeScript,discoverNodeDomainChecks,resolveDomainAction,domainTestReceipt};
+module.exports={qualifiedZodDomainScripts,discoverLegacyNodeTapCheck,legacyNodeTapNegative,discoverFixedGenericNodeTest,fixedGenericNodeScope,GENERATED_NODE_TEST_ACTION,GENERATED_NODE_TEST_MAX_FILES:MAX_FILES,generatedNodeTestCheck,resolveGeneratedNodeTest,DOMAIN_SPECS,specFor,domainTestPath,isNativeTypeScript,discoverNodeDomainChecks,resolveDomainAction,domainTestReceipt};

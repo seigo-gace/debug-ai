@@ -56,7 +56,7 @@ function qualifiedDomainFailure(candidate,c){
    c.sandbox?.network!=="LANDLOCK_TCP_DENY+SECCOMP_SOCKET_DENY"||c.sandbox?.workspace_mount!=="ABSENT"||c.sandbox?.secret_mounts!=="ABSENT"||c.sandbox?.docker_socket!=="ABSENT"||
    !Array.isArray(paths)||!paths.length||paths.length>16||new Set(paths).size!==paths.length||paths.some(p=>!domain.domainTestPath(spec.domain,p))||
    c.command!==(c.zod_scope?require("../../orchestrator/zod-api-verification.js").LABEL:"node --test --test-reporter=tap ")+paths.join(" "))return false;
- if(c.zod_scope||c.zod_owner_import_receipt){if(c.domain!=="api"||!c.zod_scope||c.zod_behavior_test_attempted!==true||c.zod_owner_postflight!=="MATCH"||!require("../../orchestrator/zod-api-verification.js").validImport(c.zod_owner_import_receipt,c.zod_scope))return false;}
+ if(c.zod_scope||c.zod_owner_import_receipt){if(!c.zod_scope||c.zod_behavior_test_attempted!==true||c.zod_owner_postflight!=="MATCH"||!require("../../orchestrator/zod-api-verification.js").validImport(c.zod_owner_import_receipt,c.zod_scope))return false;}
  if(paths.some(domain.isNativeTypeScript)&&(c.native_typescript_runtime!=="NODE24_STRIP_ONLY"||c.native_typescript_typechecking!=="NOT_PERFORMED"||c.native_typescript_runtime_attempted!==true))return false;
  if(!r||r.status!=="FAIL"||r.reason!=="DOMAIN_TEST_NOT_FULLY_EXECUTED"||["tests","pass","fail","cancelled","skipped","todo"].some(k=>!Number.isSafeInteger(r[k])||r[k]<0))return false;
  if(!(r.fail>0&&r.tests>=paths.length&&r.tests===r.pass+r.fail&&r.cancelled===0&&r.skipped===0&&r.todo===0))return false;
@@ -75,7 +75,7 @@ function qualifiedDomainFailure(candidate,c){
   // its dependency-qualified mode; no new tests or authority are admitted.
   const typedTS=checks.some(x=>x.action===require("../../orchestrator/typescript-native-verification.js").ACTION);
   const nodeDependencies=!typedTS&&["dependencies","devDependencies","optionalDependencies","peerDependencies"].some(k=>Object.keys(pkg[k]||{}).length);
-  const packageChecks=nodeDependencies?checks.filter(x=>x.action==="python.unittest"||x.action===require("../../orchestrator/shell-bats-verification.js").ACTION||x.action==="package.test.api"&&x.zod_scope):checks;
+  const packageChecks=nodeDependencies?checks.filter(x=>x.action==="python.unittest"||x.action===require("../../orchestrator/shell-bats-verification.js").ACTION||domain.specFor(x.action)&&x.zod_scope):checks;
   const requiredPaths=[...new Set(["package.json",...packageChecks.flatMap(x=>x.snapshot_required_paths??x.required_paths??[])])];
   const baseline=snapshotInventory(candidate.repo,{requiredPaths}),operations=isolatedOperations(candidate).operations;
   if(baseline.digest!==c.snapshot_manifest_digest||!Array.isArray(c.candidate_changed_paths)||contentHash([...c.candidate_changed_paths].sort())!==contentHash(operations.map(op=>op.path).sort()))return false;

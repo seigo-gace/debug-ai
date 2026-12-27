@@ -72,3 +72,45 @@ test("original pinned Zod API remains qualified; explicit generated test does no
  const before=calls.length,result=await l.collectCandidate(proposed);assert.equal(result.status,"NOT_CONFIGURED");assert.equal(result.reason,"CANDIDATE_ORACLE_CHANGE_NOT_QUALIFIED");assert.equal(calls.length,before);assert.equal(fs.existsSync(path.join(f.repo,rel)),false);
  for(const [file,text] of Object.entries(f.original))assert.equal(fs.readFileSync(path.join(f.repo,file),"utf8"),text);
 });
+
+test("one exact Zod owner closure qualifies each declared API/DB/Bot/UI domain without skipping any original oracle",async t=>{
+ const f=fixture(t),scripts={...manifest.scripts};
+ for(const domain of ["db","bot","ui"]){
+  const rel="tests/"+domain+"/contract.test.mjs";
+  scripts["test:"+domain]="node --test "+rel;
+  const text="import test from 'node:test'; import assert from 'node:assert/strict'; import {z} from 'zod'; import {schema} from '../../src/schema.mjs'; test('"+domain+" original contract',()=>{assert.equal(z.string().safeParse(1).success,false);assert.equal(schema.safeParse({id:'ok'}).success,true);});\n";
+  fs.mkdirSync(path.join(f.repo,"tests",domain),{recursive:true});fs.writeFileSync(path.join(f.repo,rel),text);f.original[rel]=text;
+ }
+ f.original["package.json"]=JSON.stringify({...manifest,scripts});fs.writeFileSync(path.join(f.repo,"package.json"),f.original["package.json"]);
+ const calls=[],l=lane(f,calls),before=await l.collect(f.repo);console.log("ZOD_MULTI_BASE",JSON.stringify({status:before.status,checks:before.checks.map(r=>[r.domain,r.status]),pending:before.pending_checks,calls:calls.length}));
+ assert.equal(before.status,"FINAL_INVALID");assert.deepEqual(before.checks.map(r=>[r.domain,r.status]),[["api","FAIL"],["db","FAIL"],["bot","FAIL"],["ui","FAIL"]]);
+ const bad=candidate(f,"z.boolean()"),failed=await l.collectCandidate(bad);assert.equal(failed.status,"FINAL_INVALID");assert.deepEqual(qualifiedCandidateFailures(bad,failed).map(r=>r.domain),["api","db","bot","ui"]);
+ const fixed=await l.collectCandidate(candidate(f,"z.string()"));assert.equal(fixed.status,"FINAL_VALID");assert.deepEqual(fixed.checks.filter(r=>r.domain).map(r=>[r.domain,r.status]),[["api","PASS"],["db","PASS"],["bot","PASS"],["ui","PASS"]]);
+ for(const r of fixed.checks.filter(r=>r.domain)){assert.equal(r.zod_owner_import_receipt.status,"COMPLETED");assert.equal(r.zod_owner_import_receipt.binding.closure_sha256,pin.closure_sha256);assert.equal(r.domain_original_oracle_integrity,"MATCH");assert.equal(r.domain_oracle_postflight,"MATCH");assert.equal(r.zod_owner_postflight,"MATCH");assert.equal(r.semantic_verification,"UNKNOWN");}
+ for(const [rel,text] of Object.entries(f.original))assert.equal(fs.readFileSync(path.join(f.repo,rel),"utf8"),text);
+});
+
+test("multi-domain Zod rejects unqualified additional commands before any owner import, and one failing original domain cannot yield green",async t=>{
+ const f=fixture(t),db="tests/db/contract.test.cjs",ui="tests/ui/contract.test.cjs";
+ for(const [rel,text] of [[db,cjs],[ui,"require('node:test')('independent failing UI assertion',()=>require('node:assert/strict').equal(require('zod').string().safeParse(1).success,true));"]]){
+  fs.mkdirSync(path.dirname(path.join(f.repo,rel)),{recursive:true});fs.writeFileSync(path.join(f.repo,rel),text);
+ }
+ const valid={...manifest.scripts,"test:db":"node --test "+db,"test:ui":"node --test "+ui};
+ const calls=[],l=lane(f,calls);
+ for(const scripts of [{...valid,"pretest:api":"echo hidden"},{...valid,"test:db":"node --import tsx --test "+db},{...valid,"test:db":"node --test tests/db/missing.test.cjs"},{...valid,"test:db":"node --test "+db+" && echo hidden"},{...valid,"test:foreign":"node --test "+db}]){
+  fs.writeFileSync(path.join(f.repo,"package.json"),JSON.stringify({...manifest,scripts}));
+  assert.equal((await l.collect(f.repo)).status,"NOT_CONFIGURED");assert.equal((await l.collectCandidate(candidate(f,"z.string()"))).status,"NOT_CONFIGURED");assert.equal(calls.length,0);
+ }
+ fs.writeFileSync(path.join(f.repo,"package.json"),JSON.stringify({...manifest,scripts:valid}));
+ const c=candidate(f,"z.string()"),r=await l.collectCandidate(c);assert.equal(r.status,"FINAL_INVALID");assert.deepEqual(r.checks.filter(x=>x.domain).map(x=>[x.domain,x.status]),[["api","PASS"],["db","PASS"],["ui","FAIL"]]);assert.deepEqual(qualifiedCandidateFailures(c,r).map(x=>x.domain),["ui"]);
+});
+
+test("Zod API and DB SQLite smoke share exact candidate snapshot but SQL migration is not immutable test oracle",async t=>{
+ const f=fixture(t),db="tests/db/contract.test.cjs",first="migrations/sqlite/001_init.sql",second="migrations/sqlite/002_title.sql",old="ALTER TABLE missing ADD COLUMN title TEXT;",fixed="ALTER TABLE item ADD COLUMN title TEXT;";
+ const files={"package.json":JSON.stringify({...manifest,scripts:{...manifest.scripts,"test:db":"node --test "+db}}),"src/schema.mjs":source.replace("z.number()","z.string()"),[db]:cjs,[first]:"CREATE TABLE item(id INTEGER);",[second]:old,"package-lock.json":JSON.stringify(lockfile())};
+ for(const [rel,text] of Object.entries(files)){fs.mkdirSync(path.dirname(path.join(f.repo,rel)),{recursive:true});fs.writeFileSync(path.join(f.repo,rel),text);}
+ const l=lane(f),before=await l.collect(f.repo),baseDb=before.checks.find(c=>c.domain==="db");assert.equal(before.status,"FINAL_INVALID");assert.equal(baseDb.zod_owner_import_receipt.status,"COMPLETED");assert.equal(baseDb.domain_behavior_status,"PASS");assert.equal(baseDb.sqlite_migration_receipt.status,"FAIL");
+ const c=preparePatchCandidate({repo:f.repo,selectedPaths:[second],task:"correct exact SQLite migration",requestHash:"9".repeat(64),stage:"debug",result:{operations:[{type:"replace",path:second,old,new:fixed}]}});
+ const after=await l.collectCandidate(c),row=after.checks.find(x=>x.domain==="db");assert.equal(after.status,"FINAL_VALID");assert.equal(row.zod_owner_import_receipt.status,"COMPLETED");assert.equal(row.sqlite_migration_receipt.status,"COMPLETED");assert.equal(row.sqlite_migration_postflight,"MATCH");assert.equal(row.domain_original_oracle_integrity,"MATCH");assert.equal(row.domain_oracle_postflight,"MATCH");assert.equal(row.zod_owner_postflight,"MATCH");
+ for(const [rel,text] of Object.entries(files))assert.equal(fs.readFileSync(path.join(f.repo,rel),"utf8"),text);
+});

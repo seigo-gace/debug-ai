@@ -218,7 +218,7 @@ function createSandboxVerificationLane({jobRoot=process.env.DEBUG_AI_SANDBOX_JOB
     const sqlOps=operations.filter(op=>/\.sql$/i.test(op.path));
     if(sqlOps.length){const db=allChecks.find(c=>c.action==="package.test.db"),scope=db?.sqlite_migration_scope;
       if(!scope?.configured||sqlOps.some(op=>op.type!=="replace"||!scope.paths.includes(op.path)))return unavailable("CANDIDATE_SQLITE_MIGRATION_SCOPE_NOT_QUALIFIED");}
-    const packageChecks=nodeDependencies?allChecks.filter(c=>c.action==="python.unittest"||c.action===SHELL_BATS_ACTION||c.action==="package.test.api"&&c.zod_scope):allChecks;
+    const packageChecks=nodeDependencies?allChecks.filter(c=>c.action==="python.unittest"||c.action===SHELL_BATS_ACTION||specFor(c.action)&&c.zod_scope):allChecks;
     const pending=[...pendingPython(python,pkg,pythonChanged),...pendingTypeScript(patchCandidate.repo,pkg),...pendingShell(shell),...pendingSQLite(patchCandidate.repo,packageChecks),...domainPending.map(c=>({name:`sandbox:${c.script}`,check_type:c.check_type,status:"NOT_RUN",reason:c.reason}))];
     if(nodeDependencies&&!zodProject)pending.push({name:"sandbox:node",check_type:"UNIT",status:"NOT_RUN",reason:"CANDIDATE_DEPENDENCIES_NOT_QUALIFIED"});
     else if(pkg&&(python.detected||pythonChanged)&&!allChecks.some(c=>c.action.startsWith("package.")||c.action===TS_ACTION)&&!domainPending.length)pending.push({name:"sandbox:node",check_type:"UNIT",status:"NOT_RUN",reason:"NODE_CHECKS_NOT_CONFIGURED"});

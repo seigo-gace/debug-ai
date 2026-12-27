@@ -12,7 +12,7 @@ function bytes(root,rel,max){
 const exactDeps=d=>object(d)&&Object.keys(d).length===1&&d.zod===PIN.version;
 function discoverZodScope(repo,pkg){
  const root=fs.realpathSync(repo);try{
-  if(!object(pkg)||!exactDeps(pkg.dependencies)||Object.keys(pkg).some(k=>!["name","version","description","private","license","type","scripts","dependencies","devDependencies","optionalDependencies","peerDependencies"].includes(k))||pkg.type!==undefined&&!["module","commonjs"].includes(pkg.type)||["devDependencies","optionalDependencies","peerDependencies"].some(k=>pkg[k]!==undefined&&(!object(pkg[k])||Object.keys(pkg[k]).length))||!object(pkg.scripts)||Object.keys(pkg.scripts).length!==1||typeof pkg.scripts["test:api"]!=="string")return null;
+  if(!object(pkg)||!exactDeps(pkg.dependencies)||Object.keys(pkg).some(k=>!["name","version","description","private","license","type","scripts","dependencies","devDependencies","optionalDependencies","peerDependencies"].includes(k))||pkg.type!==undefined&&!["module","commonjs"].includes(pkg.type)||["devDependencies","optionalDependencies","peerDependencies"].some(k=>pkg[k]!==undefined&&(!object(pkg[k])||Object.keys(pkg[k]).length))||!object(pkg.scripts)||!require("./node-domain-verification.js").qualifiedZodDomainScripts(root,pkg))return null;
   const metadata=bytes(root,"package.json",65536).raw;if(!equal(JSON.parse(metadata),pkg))return null;
   // No lifecycle/package-manager/loader configuration. Accept only an exact
   // two-entry npm v3 project lock, if present; never run npm to resolve it.
