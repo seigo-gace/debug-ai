@@ -69,6 +69,58 @@ def _metric_event(chunk):
                         if isinstance(t,dict) else None)
     return out
 
+class ScoutTerminalStream(httpx2.AsyncByteStream):
+    """Observe only the existing Gate terminal marker, not model events.
+
+    OpenAI SDK hides [DONE] and accepts ordinary EOF. Hold the raw chunk
+    completing one standalone marker until transport EOF; a premature EOF
+    or any later bytes cannot qualify a Scout tool/result. Original chunks
+    are yielded unchanged, with no content/JSON parsing or unbounded buffer.
+    """
+    _markers=(b"data: [DONE]",b"data:[DONE]")
+    def __init__(self,inner):
+        self.inner=inner;self.verified=False
+        self._line=b"";self._overlong=False;self._event_lines=0;self._marker=False
+    def _feed(self,chunk):
+        # Only retain a bounded possible marker/CR, never a source/output line.
+        pieces=chunk.split(b"\n")
+        for index,piece in enumerate(pieces):
+            if not self._overlong:
+                if len(self._line)+len(piece)>13:self._line=b"";self._overlong=True
+                else:self._line+=piece
+            if index==len(pieces)-1:break
+            line=self._line[:-1] if self._line.endswith(b"\r") else self._line
+            if not self._overlong and not line:
+                if self._marker:
+                    if self._event_lines!=1 or index!=len(pieces)-2 or pieces[-1]:
+                        raise RuntimeError("PYDANTIC_SCOUT_STREAM_TERMINAL_INVALID")
+                    return True
+                self._event_lines=0
+            else:
+                self._event_lines+=1
+                if not self._overlong and line in self._markers:self._marker=True
+            self._line=b"";self._overlong=False
+        return False
+    async def __aiter__(self):
+        iterator=self.inner.__aiter__()
+        async for chunk in iterator:
+            if self._feed(chunk):
+                # The Gate emits this marker only after completion/release.
+                # Drain the same transport before handing it to the SDK.
+                async for trailing in iterator:
+                    if trailing:raise RuntimeError("PYDANTIC_SCOUT_STREAM_TERMINAL_INVALID")
+                self.verified=True
+                yield chunk
+                return
+            yield chunk
+        raise RuntimeError("PYDANTIC_SCOUT_STREAM_TERMINAL_MISSING")
+    async def aclose(self):
+        await self.inner.aclose()
+
+async def drain_scout_events(_ctx,events):
+    # The native Agent owns model/tools/output. Do not serialize any event.
+    async for _ in events:pass
+
 class ObservedGateStream(OpenAIStreamedResponse):
     # Pinned SDK public chunk hook: pass original chunks through untouched.
     # An interim usage value or an interrupted stream is not terminal evidence.
@@ -112,7 +164,10 @@ class TextGateModel(OpenAIChatModel):
         ) else None
         return super()._process_response(response,*args,**kwargs)
     def reset_native_observation(self):
-        self.native_stream=None;self.native_nonstream=None
+        self.native_stream=None;self.native_nonstream=None;self.scout_terminal=None
+    def assert_scout_terminal(self):
+        if self.scout_terminal is None or not self.scout_terminal.verified or self.native_stream is None or self.native_stream.native_metrics is None:
+            raise RuntimeError("PYDANTIC_SCOUT_STREAM_TERMINAL_UNVERIFIED")
     def take_native_observation(self):
         if self.native_stream is not None:return getattr(self.native_stream,"native_metrics",None)
         return self.native_nonstream
@@ -180,7 +235,7 @@ class ScoutSourceHistory(AbstractCapability):
         return replace(request_context,messages=messages)
 
 class Accounting(AbstractCapability):
-    def __init__(self,skills=None,observe_tools=False,model_observer=None):self.ordinal=0;self.calls=0;self.tools=0;self.skills=skills;self.observe_tools=observe_tools;self.tool_events={};self.model_observer=model_observer
+    def __init__(self,skills=None,observe_tools=False,model_observer=None,scout_streaming=False):self.scout_streaming=scout_streaming;self.ordinal=0;self.calls=0;self.tools=0;self.skills=skills;self.observe_tools=observe_tools;self.tool_events={};self.model_observer=model_observer
     def account(self,kind,identity=None,tool_name=None,**payload):
         self.ordinal+=1
         suffix=hashlib.sha256(json.dumps(identity,sort_keys=True,default=str).encode()).hexdigest()[:24] if identity is not None else "none"
@@ -193,6 +248,7 @@ class Accounting(AbstractCapability):
             rpc("skill_observation",ids=sorted(set(ctx.active_capability_ids)&self.skills))
         self.account("MODEL_REQUEST");self.calls+=1;return request_context
     async def after_model_request(self,ctx,*,request_context,response):
+        if self.scout_streaming:self.model_observer.assert_scout_terminal()
         if self.model_observer is not None:
             rpc("provider_observation",events=self.model_observer.take_native_observation())
         self.account("MODEL_USAGE",total_tokens=response.usage.total_tokens);return response
@@ -258,13 +314,16 @@ def run_scout(model,config,accounting):
     choices={"test.inventory":test_inventory,"source.read":source_read,"source.search":source_search,"dependency.map":dependency_map,"symbol.lookup":symbol_lookup,"source.structure":source_structure,"server.command.read":server_command_read}
     if not tools or not tools<=choices.keys():raise RuntimeError("SCOUT_TOOL_NOT_ADMITTED")
     for name in sorted(tools):agent.tool_plain(choices[name])
-    result=agent.run_sync(config["task"],usage_limits=UsageLimits(request_limit=config["request_limit"]))
+    result=agent.run_sync(config["task"],usage_limits=UsageLimits(request_limit=config["request_limit"]),**({"event_stream_handler":drain_scout_events} if config.get("scout_streaming") else {}))
     rpc("complete",model_calls=accounting.calls,tool_calls=accounting.tools,events=accounting.ordinal,result=result.output)
 
 def main():
     for package,version in (("pydantic-ai-harness","1.0.0"),("pydantic-ai-slim","2.84.0")):
         if importlib.metadata.version(package)!=version:raise RuntimeError("SDK_VERSION_MISMATCH")
     config=json.loads(sys.stdin.readline())
+    scout_streaming=config.get("scout_streaming",False)
+    if type(scout_streaming) is not bool or scout_streaming and (config.get("mode")!="scout" or not config.get("inference_support")):
+        raise RuntimeError("PYDANTIC_SCOUT_STREAM_NOT_ADMITTED")
     async def support_response(response):
         if config["inference_support"] and response.status_code==200 and response.request.url.path.endswith("/chat/completions"):
             names=["x-ai-core-local-token-budget","x-ai-core-inference-support","x-ai-core-inference-audit"]
@@ -273,10 +332,15 @@ def main():
             request_body=json.loads(response.request.content)
             if not isinstance(request_body,dict) or request_body.get("model")!=config["model"] or type(request_body.get("stream",False)) is not bool:
                 raise RuntimeError("PYDANTIC_SUPPORT_REQUEST_STREAM_INVALID")
+            if scout_streaming:
+                if request_body.get("stream") is not True or response.headers.get("content-type","").split(";")[0].strip().lower()!="text/event-stream" or response.headers.get("content-encoding","identity").lower()!="identity" or not isinstance(response.stream,httpx2.AsyncByteStream):
+                    raise RuntimeError("PYDANTIC_SCOUT_STREAM_TERMINAL_INVALID")
+                model.scout_terminal=ScoutTerminalStream(response.stream)
+                response.stream=model.scout_terminal
             rpc("support",stream=request_body.get("stream",False),headers={name:response.headers.get(name,"") for name in names})
     client=AsyncOpenAI(base_url=config["gate_url"],api_key=config["api_key"],default_headers={"X-AI-Core-Client":"mimo-harness"},max_retries=0,http_client=httpx2.AsyncClient(trust_env=False,event_hooks={"response":[support_response]}))
     model=TextGateModel(config["model"],provider=OpenAIProvider(openai_client=client),profile=OpenAIModelProfile(openai_chat_supports_max_completion_tokens=False),settings={"max_tokens":config["max_tokens"],**({"extra_body":{"ai_core_inference":config["inference_support"],"cache_prompt":True}} if config["inference_support"] else {})})
-    accounting=Accounting({item["id"] for item in config["procedures"]} if config.get("mode")=="scout" else set(config["skills"]),observe_tools=config.get("mode")!="scout",model_observer=model if config["inference_support"] else None)
+    accounting=Accounting({item["id"] for item in config["procedures"]} if config.get("mode")=="scout" else set(config["skills"]),observe_tools=config.get("mode")!="scout",model_observer=model if config["inference_support"] else None,scout_streaming=scout_streaming)
     if config.get("mode")=="scout":return run_scout(model,config,accounting)
     scope=OwnerWorkspace(config["binding_digest"])
     repo_context=RepoContext(filenames=("AGENTS.md",),walk_up=None,nested_inject="pointer",tools=(),asset_roots=())

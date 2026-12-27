@@ -125,7 +125,7 @@ if(nativeCoderFlag==="true"){
   const supportConfig=supportAPI.normalizeSupportConfig(coreInferenceSupport,{personalDevelopment,gates:chatGateConfig,dasdNativeAdvisory:dasdNativeAdvisoryFlag==="true"});
   const inferenceSupport=supportAPI.supportFor(supportConfig,"mimo9b","patch_engineer",{thinkingOverride:true});
   if(!gate||!inferenceSupport)throw Error("PYDANTIC_OWNER_CORE_SUPPORT_REQUIRED");
-  nativeMiMoCandidatePort=require("./control/pydantic-candidate-port.js").createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey:process.env.AI_CORE_API_KEY,inferenceSupport});
+  nativeMiMoCandidatePort=require("./control/pydantic-candidate-port.js").createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey:process.env.AI_CORE_API_KEY,inferenceSupport,scoutStreaming:mimoRoleStreamingFlag==="true"});
 }
 const workflow=createWorkflow({autoTeachingProcessor,aiCore,externalReview,evidenceSearch,runtimeEvidence,tgserver,patchService,authority,repoPolicy,sandboxVerification,dapEvidence,adaptiveLocalDiagnosis,nativeMiMoCandidatePort,serverCommand,recoveryHooks});
 const host=process.env.DEBUG_AI_HOST||"127.0.0.1",port=Number(process.env.DEBUG_AI_PORT||8787);

@@ -271,13 +271,14 @@ function projectScoutSourceHistory(results,observations,support,usage,requests,p
    return Buffer.byteLength(JSON.stringify(pointer),"utf8")<Buffer.byteLength(JSON.stringify(r),"utf8")?pointer:null;
  });
 }
-function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,python="/opt/lord-pydantic/bin/python",timeoutMs=900000,requestLimit=64,inferenceSupport=null,workerEnv={}}={}){
+function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,python="/opt/lord-pydantic/bin/python",timeoutMs=900000,requestLimit=64,inferenceSupport=null,scoutStreaming=false,workerEnv={}}={}){
  if(!repoPolicy||!runtimeEvidence||typeof apiKey!=="string"||!apiKey||!gate||gate.model_id!==PERSONAL_MODEL_IDS.mimo9b||!Number.isSafeInteger(gate.max_output_tokens)||gate.max_output_tokens<1||!path.isAbsolute(python)||!Number.isSafeInteger(timeoutMs)||timeoutMs<1000||timeoutMs>3600000||!Number.isSafeInteger(requestLimit)||requestLimit<1||requestLimit>128)fail("PYDANTIC_OWNER_CONFIGURATION_INVALID");
  const url=new URL(gate.origin);if(url.protocol!=="http:"||url.hostname!=="127.0.0.1"||url.username||url.password||url.pathname!=="/"||url.search||url.hash||!url.port)fail("PYDANTIC_GATE_ORIGIN_INVALID");
  if(Object.keys(workerEnv).some(k=>k!=="PYTHONPATH")||Object.values(workerEnv).some(v=>typeof v!=="string"))fail("PYDANTIC_WORKER_ENV_INVALID");
  let pythonDigest;try{const real=fs.realpathSync(python);if(!fs.statSync(real).isFile())throw Error();pythonDigest=sha(fs.readFileSync(real));}catch{fail("PYDANTIC_WORKER_UNAVAILABLE");}
  const support=inferenceSupport?require("../adapters/core-inference-support.js").validateSupportRequest(inferenceSupport,"mimo9b",gate.max_output_tokens):null;
- const route_binding=contentHash({asset:PYDANTIC_ASSET,worker_sha256:sha(fs.readFileSync(WORKER)),python_executable_sha256:pythonDigest,dependency_lock_sha256:sha(fs.readFileSync(path.join(__dirname,"requirements-pydantic-coder.txt"))),worker_env_digest:contentHash(workerEnv),origin:url.origin,model:gate.model_id,max_tokens:gate.max_output_tokens,request_limit:requestLimit,support});
+ if(typeof scoutStreaming!=="boolean"||scoutStreaming&&!support)fail("PYDANTIC_SCOUT_STREAM_NOT_ADMITTED");
+ const route_binding=contentHash({asset:PYDANTIC_ASSET,...(scoutStreaming?{scout_streaming:true}:{}),worker_sha256:sha(fs.readFileSync(WORKER)),python_executable_sha256:pythonDigest,dependency_lock_sha256:sha(fs.readFileSync(path.join(__dirname,"requirements-pydantic-coder.txt"))),worker_env_digest:contentHash(workerEnv),origin:url.origin,model:gate.model_id,max_tokens:gate.max_output_tokens,request_limit:requestLimit,support});
  function reconcile({binding,loadEnvelope}){
    if(binding.owner_route_binding!==route_binding)fail("PYDANTIC_OWNER_BINDING_MISMATCH");
    if(typeof loadEnvelope!=="function")fail("PYDANTIC_OWNER_DURABLE_STORE_REQUIRED");
@@ -305,7 +306,7 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
        }else if(msg.kind==="tool_outcome"){
          const row=toolObservations.get(msg.event_id);if(!broker||!row||!["RETURNED","RAISED"].includes(msg.status)||!(row.status==="NO_RETURN_OBSERVED"||row.status==="RAISED"&&msg.status==="RETURNED")||msg.status==="RETURNED"&&!/^[a-f0-9]{64}$/.test(msg.result_sha256??"")||msg.status==="RAISED"&&msg.result_sha256!==undefined)fail("PYDANTIC_TOOL_OBSERVATION_INVALID");row.status=row.status==="RAISED"?"RETURNED_AFTER_ERROR":msg.status;row.result_sha256=msg.result_sha256??null;
        }else if(msg.kind==="support"){
-         if(!workerSupport||supportReceipts.length>=requests||typeof msg.stream!=="boolean"||!msg.headers||Object.values(msg.headers).some(x=>typeof x!=="string"||x.length>4096))fail("PYDANTIC_SUPPORT_RECEIPT_INVALID");
+         if(!workerSupport||supportReceipts.length>=requests||typeof msg.stream!=="boolean"||config.mode==="scout"&&msg.stream!==scoutStreaming||!msg.headers||Object.values(msg.headers).some(x=>typeof x!=="string"||x.length>4096))fail("PYDANTIC_SUPPORT_RECEIPT_INVALID");
          const response={headers:{get:key=>msg.headers[key.toLowerCase()]??null}},body={model:gate.model_id,max_tokens:gate.max_output_tokens,ai_core_inference:workerSupport,cache_prompt:true,stream:msg.stream};
          const contract=require("../adapters/core-inference-support.js"),local=require("../adapters/chat-model-gate.js").readLocalTokenBudget(response,body.max_tokens);
          supportReceipts.push({support:contract.readSupportReceipt(response,"mimo9b",body,local),audit:contract.readAuditReceipt(response,body,"mimo9b")});
@@ -420,7 +421,7 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
        if(projected!==wireUser&&repositorySnapshotId(repo,{allowMissingGitMarker:true})!==binding.repository_revision)fail("PYDANTIC_SCOUT_REPOSITORY_BINDING_MISMATCH");
        wireUser=projected;
      }
-     const {final,requests,supportReceipts,observations,skillObservations,historyProjections}=await invokeSdk({root,config:{mode:"scout",binding_digest:binding.binding_digest,task:wireUser,system,procedures,tools,recommended_skills:selectedSkillIds},broker:null,accountDispatch,executeScoutTool,workerSupport});
+     const {final,requests,supportReceipts,observations,skillObservations,historyProjections}=await invokeSdk({root,config:{mode:"scout",...(scoutStreaming?{scout_streaming:true}:{}),binding_digest:binding.binding_digest,task:wireUser,system,procedures,tools,recommended_skills:selectedSkillIds},broker:null,accountDispatch,executeScoutTool,workerSupport});
      if(typeof final.result!=="string"||!final.result.trim()||final.result.length>LIMIT)fail("PYDANTIC_SCOUT_RESULT_INVALID");
      const receipt={schema:"debugai.pydantic-scout-receipt/v1",binding_digest:binding.binding_digest,model:binding.model,authority:"MODEL_ASSESSMENT_ONLY",result:final.result,model_calls:requests,tool_calls:final.tool_calls,skill_observation:{schema:"debugai.pydantic-skill-observation/v1",catalog:procedures.map(s=>s.id),recommended:selectedSkillIds,active_on_model_request:skillObservations,authority:"PROCEDURE_ACTIVATION_ONLY"},...(historyProjections.length?{history_projection_observations:historyProjections}:{}),observations:observations.map(o=>({round:o.round,results:o.results.map(({request,effect_id,request_fingerprint,result})=>({request,effect_id,request_fingerprint,result_digest:contentHash(result)}))})),...(workerSupport?{support_observations:supportReceipts.map(r=>({support:r.support,audit:r.audit,...(r.provider_observation?{provider_observation:r.provider_observation}:{})}))}:{})};
      validateScoutSkillObservation(receipt.skill_observation,{task:user,selectedSkillIds,modelCalls:requests});
