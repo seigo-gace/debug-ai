@@ -281,14 +281,23 @@ function pythonImportMap(repo,args,{targetPath=null,timeoutMs=3000,probeBudget=n
     if(!absolute)for(let i=1;i<row.level;i++){if(base==="."){record.status="BLOCKED_OUTSIDE_REPO";return record;}base=path.posix.dirname(base);}
     // Only literal module locations are proposed. Absolute imports require
     // an explicit repo directory; never apply sys.path or import a module.
-    // Names in from-import may be attributes, and remain unverified.
-    const modules=absolute?(row.kind==="Import"?row.names:row.module?[row.module]:[]):(row.module?[row.module]:["",...row.names.filter(n=>n!=="*")]);
+    // `from pkg import name` may name an attribute OR a child module. Keep
+    // the existing base module candidate and probe that literal child only
+    // under the same bounded resolver. A candidate file is not import proof.
+    const namedSubmodules=row.kind==="ImportFrom"?row.names.filter(n=>n!=="*"):[];
+    const modules=[...new Set(row.kind==="Import"?row.names:row.module?[row.module,...namedSubmodules.map(n=>row.module+"."+n)]:absolute?[]:["",...namedSubmodules])];
     const candidateOptions=mod=>{const stem=path.posix.join(base,mod.replace(/\./g,"/"));return mod?[stem+".py",stem+"/__init__.py"]:[path.posix.join(stem,"__init__.py")];};
     let unverified=false,limited=modules.length>128;
-    if(targetPath&&!modules.slice(0,128).some(mod=>candidateOptions(mod).includes(targetPath))){record.status="NOT_TARGET_LITERAL_CANDIDATE";return record;}
+    if(targetPath&&!modules.slice(0,128).some(mod=>candidateOptions(mod).includes(targetPath))){
+      if(limited){candidate_limit_reached=true;record.candidate_limit_reached=true;record.status="CANDIDATE_PROBE_LIMIT_REACHED";}
+      else record.status="NOT_TARGET_LITERAL_CANDIDATE";
+      return record;
+    }
+    const seenCandidates=new Set();
     for(const mod of modules.slice(0,128)){
       const options=candidateOptions(mod);
       for(const p of options){
+        if(seenCandidates.has(p))continue;seenCandidates.add(p);
         if(Date.now()>=deadline||remainingProbes<=0||probeBudget&&probeBudget.remaining<=0){limited=true;break;}remainingProbes--;if(probeBudget)probeBudget.remaining--;
         if(blockedReadPath(p)||p.split("/").some(x=>SKIP_DIRS.has(x))||dependencyPathHasSymlink(repo,p)){unverified=true;continue;}
         try{const target=readText(repo,p,{maxChars:1});record.candidates.push({path:target.path,sha256:target.sha256});}catch(e){if(!String(e.message).startsWith("READ_FILE_NOT_FOUND:"))unverified=true;}
@@ -301,7 +310,7 @@ function pythonImportMap(repo,args,{targetPath=null,timeoutMs=3000,probeBudget=n
     return record;
   });
   if(dependencyPathHasSymlink(repo,rel)||readText(repo,rel,{maxChars:1}).sha256!==source.sha256)throw Error("PYTHON_IMPORT_SOURCE_CHANGED");
-  return {schema:"debugai.python-import-locator/v1",path:source.path,sha256:source.sha256,parser:"CPython-3.11-ast.parse",imports,coverage:{state:"INCOMPLETE",scope:"EXACT_SOURCE_STATIC_IMPORT_STATEMENTS",...(sourceRoot===null?{}:{absolute_candidate_source_root:sourceRoot}),source_import_statements:parsed.count,returned_import_statements:imports.length,statement_limit_reached:parsed.count>imports.length,max_source_bytes:100000,max_statements:128,max_candidate_probes:128,candidate_probes:128-remainingProbes,candidate_limit_reached,runtime_import_verified:false,source_semantics_verified:false,repository_absence_proven:false,note:"AST statements and literal candidate files only; package roots, attributes, dynamic imports, transitive relations and execution remain unverified."}};
+  return {schema:"debugai.python-import-locator/v1",path:source.path,sha256:source.sha256,parser:"CPython-3.11-ast.parse",imports,coverage:{state:"INCOMPLETE",scope:"EXACT_SOURCE_STATIC_IMPORT_STATEMENTS",...(sourceRoot===null?{}:{absolute_candidate_source_root:sourceRoot}),source_import_statements:parsed.count,returned_import_statements:imports.length,statement_limit_reached:parsed.count>imports.length,max_source_bytes:100000,max_statements:128,max_candidate_probes:128,candidate_probes:128-remainingProbes,candidate_limit_reached,runtime_import_verified:false,source_semantics_verified:false,repository_absence_proven:false,note:"AST statements and literal candidate files only; from-import names may be attributes or submodules. Package roots, actual import resolution, dynamic imports, transitive relations and execution remain unverified."}};
 }
 // Incoming Python lookup uses the same CP311 AST and candidate resolver,
  // but only probes actual literal relative or explicitly rooted absolute statements that might name this target.
