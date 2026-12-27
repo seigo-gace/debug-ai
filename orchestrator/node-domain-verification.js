@@ -155,4 +155,4 @@ function domainTestReceipt(stdout,files){
   const completed=counts.tests>=files.length&&counts.pass===counts.tests&&counts.tests>0&&!fileOnly.length;
   return {status:completed?"COMPLETED":"FAIL",...counts,reason:completed?null:fileOnly.length?"DOMAIN_TEST_FILE_ONLY_EXIT":"DOMAIN_TEST_NOT_FULLY_EXECUTED"};
 }
-module.exports={discoverLegacyNodeTapCheck,legacyNodeTapNegative,discoverFixedGenericNodeTest,fixedGenericNodeScope,GENERATED_NODE_TEST_ACTION,generatedNodeTestCheck,resolveGeneratedNodeTest,DOMAIN_SPECS,specFor,domainTestPath,isNativeTypeScript,discoverNodeDomainChecks,resolveDomainAction,domainTestReceipt};
+module.exports={discoverLegacyNodeTapCheck,legacyNodeTapNegative,discoverFixedGenericNodeTest,fixedGenericNodeScope,GENERATED_NODE_TEST_ACTION,GENERATED_NODE_TEST_MAX_FILES:MAX_FILES,generatedNodeTestCheck,resolveGeneratedNodeTest,DOMAIN_SPECS,specFor,domainTestPath,isNativeTypeScript,discoverNodeDomainChecks,resolveDomainAction,domainTestReceipt};

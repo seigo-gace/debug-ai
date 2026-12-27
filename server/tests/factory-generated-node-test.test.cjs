@@ -68,3 +68,31 @@ test("real original red-to-green source correction retains and separately execut
  for(const row of [...originals,...additional]){assert.equal(row.status,"PASS");assert.equal(row.domain_original_oracle_integrity,"MATCH");assert.equal(row.node_domain_test_receipt.pass,1);assert.equal(row.candidate_manifest_digest,originals[0].candidate_manifest_digest)}
  f.unchanged();
 });
+
+test("two explicit generated tests complete one multi-file candidate with exact original and per-file oracles",async t=>{
+ const added2="tests/api/second.test.cjs",f=setup(t,{originalExpected:1}),before=await f.lane.collect(f.repo);assert.equal(before.status,"FINAL_INVALID");
+ const operations=[{type:"replace",path:src,old:f.contents[src],new:"exports.value=()=>1;\n"},{type:"create",path:added,content:assertion(1,"first regression")},{type:"create",path:added2,content:assertion(1,"second regression")}],paths=operations.map(op=>op.path);
+ const result=await f.lane.collectCandidate(f.candidate({operations,callerPaths:paths,packetPaths:paths}));
+ console.log("MULTI_GENERATED_CANDIDATE",JSON.stringify({status:result.status,reason:result.reason,actions:f.invocations.map(x=>[x.action,x.argv.at(-1),x.exit])}));
+ assert.equal(result.status,"FINAL_VALID");
+ const originalRow=result.checks.find(c=>c.name==="sandbox:test:api"),generated=result.checks.filter(c=>c.test_origin==="GENERATED_CANDIDATE_TEST");
+ assert.equal(originalRow.status,"PASS");assert.equal(generated.length,2);
+ assert.deepEqual(generated.map(r=>r.required_paths[0]),[added,added2]);
+ for(const r of generated){assert.equal(r.status,"PASS");assert.equal(r.independent_original_oracle,false);assert.equal(r.domain_original_oracle_integrity,"MATCH");assert.equal(r.domain_oracle_postflight,"MATCH");assert.equal(r.node_domain_test_receipt.pass,1);assert.equal(r.candidate_manifest_digest,originalRow.candidate_manifest_digest);}
+ f.unchanged();assert.ok(!fs.existsSync(path.join(f.repo,added2)));
+});
+
+test("each generated test must execute, and any unadmitted scope or failed second assertion remains unqualified",async t=>{
+ const f=setup(t),added2="tests/api/second.test.cjs",paths=[added,added2];
+ const operations=[{type:"create",path:added,content:assertion(42,"first passes")},{type:"create",path:added2,content:assertion(99,"second fails")}];
+ const result=await f.lane.collectCandidate(f.candidate({operations,callerPaths:paths,packetPaths:paths}));
+ assert.equal(result.status,"FINAL_INVALID");assert.deepEqual(result.checks.filter(r=>r.test_origin==="GENERATED_CANDIDATE_TEST").map(r=>r.status),["PASS","FAIL"]);
+ assert.equal(result.checks.find(r=>r.name==="sandbox:test:api").status,"PASS");f.unchanged();
+ for(const mode of ["unadmitted","old-edit","foreign-domain"]){
+  const g=setup(t);
+  const ops=mode==="old-edit"?[...operations,{type:"replace",path:original,old:g.contents[original],new:assertion(1,"weakened oracle")}]:mode==="foreign-domain"?[operations[0],{...operations[1],path:"tests/db/foreign.test.cjs"}]:operations;
+  if(mode==="foreign-domain")fs.mkdirSync(path.join(g.repo,"tests/db"));
+  const actual=ops.map(o=>o.path),bad=await g.lane.collectCandidate(g.candidate({operations:ops,callerPaths:mode==="unadmitted"?[added]:actual,packetPaths:actual}));
+  assert.equal(bad.status,"NOT_CONFIGURED");assert.equal(g.invocations.length,0);
+ }
+});

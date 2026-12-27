@@ -6,7 +6,7 @@ const {contentHash}=require("../../orchestrator/durable-contracts.js");
 
 const {isolatedOperations,preparePatchCandidateSandboxJob}=require("./sandbox-patch-candidate.js");
 const {discoverPythonChecks,isPythonOraclePath,pythonTestReceipt,discoverLegacyPythonUnittestCheck,legacyPythonUnittestNegative}=require("../../orchestrator/python-verification.js");
-const {discoverLegacyNodeTapCheck,legacyNodeTapNegative,discoverFixedGenericNodeTest,fixedGenericNodeScope,GENERATED_NODE_TEST_ACTION,generatedNodeTestCheck,discoverNodeDomainChecks,specFor,domainTestReceipt}=require("../../orchestrator/node-domain-verification.js");
+const {discoverLegacyNodeTapCheck,legacyNodeTapNegative,discoverFixedGenericNodeTest,fixedGenericNodeScope,GENERATED_NODE_TEST_ACTION,GENERATED_NODE_TEST_MAX_FILES,generatedNodeTestCheck,discoverNodeDomainChecks,specFor,domainTestReceipt}=require("../../orchestrator/node-domain-verification.js");
 
 const {ACTION:TS_ACTION,discoverTypeScriptCheck,validateCompilerReceipt}=require("../../orchestrator/typescript-native-verification.js");
 const {ACTION:SHELL_BATS_ACTION,discoverShellBatsChecks,shellBatsReceipt,SYNTAX_ACTION:SHELL_SYNTAX_ACTION,shellSyntaxLabel,shellSyntaxReceipt}=require("../../orchestrator/shell-bats-verification.js");
@@ -64,21 +64,21 @@ function originalDirectNodeOraclePath(pkg){
 }
 // Existing immutable caller-selected patch packet is the authority. Model
 // selected paths or an arbitrary unbound PatchCandidate do not admit tests.
-function admittedGeneratedTest(candidate,operations){
+function admittedGeneratedTests(candidate,operations){
   const changes=operations.filter(op=>changesVerificationOracle(op.path));
-  if(changes.length!==1||changes[0].type!=="create")return null;
-  const rel=changes[0].path,packet=candidate.requirement_binding;
+  if(!changes.length||changes.length>GENERATED_NODE_TEST_MAX_FILES||changes.some(op=>op.type!=="create")||new Set(changes.map(op=>op.path)).size!==changes.length)return null;
+  const packet=candidate.requirement_binding;
   try{
-    if(packet?.schema!=="debugai.patch-packet/v2"||Object.hasOwn(packet.payload?.precondition_hashes||{},rel)||!candidate.preconditions.some(p=>p.path===rel&&p.exists===false)||candidate.operations.filter(op=>op.path===rel).length!==1||candidate.operations.find(op=>op.path===rel)?.type!=="create")return null;
+    if(packet?.schema!=="debugai.patch-packet/v2"||changes.some(({path:rel})=>Object.hasOwn(packet.payload?.precondition_hashes||{},rel)||!candidate.preconditions.some(p=>p.path===rel&&p.exists===false)||candidate.operations.filter(op=>op.path===rel).length!==1||candidate.operations.find(op=>op.path===rel)?.type!=="create"))return null;
     const {assertPatchRequirements}=require("./runtime-packets.js"),{repositorySnapshotId}=require("./repository-snapshot.js");
     assertPatchRequirements(packet,{operations:candidate.operations,repositoryRevision:repositorySnapshotId(candidate.repo,{allowMissingGitMarker:true})});
     const caller=JSON.parse(packet.payload.requirement_contract.input.verbatim_request);
     if(!caller||!["paths|task","acceptance_catalog|paths|task"].includes(Object.keys(caller).sort().join("|"))||typeof caller.task!=="string"||!caller.task.trim()||!Array.isArray(caller.paths)||caller.paths.some(p=>typeof p!=="string")||operations.some(op=>!caller.paths.includes(op.path)||!packet.payload.paths.includes(op.path)))return null;
     // Bounded direct Node JS domain lane only, no generic/hook/project
     // lifecycle, unsupported tooling/dependencies or existing oracle edits.
-    const check=generatedNodeTestCheck(candidate.repo,readPackage(candidate.repo),rel);
-    if(!check||configuredChecks(candidate.repo).some(c=>!specFor(c.action)))return null;
-    return check;
+    const pkg=readPackage(candidate.repo),checks=changes.map(({path:rel})=>generatedNodeTestCheck(candidate.repo,pkg,rel));
+    if(checks.some(c=>!c)||configuredChecks(candidate.repo).some(c=>!specFor(c.action)))return null;
+    return checks;
   }catch{return null;}
 }
 function pendingSQLite(repo,checks){const sqlite=require("../../orchestrator/sqlite-migration-smoke.js").discoverSQLiteMigrations(repo);return sqlite.detected&&!checks.some(c=>c.action==="package.test.db")?[{name:"sandbox:sqlite:migrations",check_type:"INTEGRATION",status:"NOT_RUN",reason:"SQLITE_ORIGINAL_DB_ORACLE_NOT_CONFIGURED"}]:[];}
@@ -200,8 +200,8 @@ function createSandboxVerificationLane({jobRoot=process.env.DEBUG_AI_SANDBOX_JOB
     const unavailable=reason=>({status:"NOT_CONFIGURED",reason,checks:[],patch_candidate_id:patchCandidate.id,patch_candidate_hash:patchCandidate.candidate_hash});
     // This bounded slice preserves the baseline oracle. Changed tests/configuration
     // need a separately qualified test-strength/dependency admission path.
-    const generatedTest=operations.some(x=>changesVerificationOracle(x.path))?admittedGeneratedTest(patchCandidate,operations):null;
-    if(operations.some(x=>changesVerificationOracle(x.path))&&!generatedTest)return unavailable("CANDIDATE_ORACLE_CHANGE_NOT_QUALIFIED");
+    const generatedTests=operations.some(x=>changesVerificationOracle(x.path))?admittedGeneratedTests(patchCandidate,operations):null;
+    if(operations.some(x=>changesVerificationOracle(x.path))&&!generatedTests)return unavailable("CANDIDATE_ORACLE_CHANGE_NOT_QUALIFIED");
     const pkg=readPackage(patchCandidate.repo),originalDirectOracle=originalDirectNodeOraclePath(pkg);
     if(originalDirectOracle&&operations.some(op=>op.path===originalDirectOracle))return unavailable("CANDIDATE_ORACLE_CHANGE_NOT_QUALIFIED");
     const syntaxChecks=candidateSyntaxChecks(operations),shellSyntaxRequested=syntaxChecks.some(c=>c.action===SHELL_SYNTAX_ACTION),jsonSyntaxRequested=syntaxChecks.some(c=>c.action===JSON_SYNTAX_ACTION);
@@ -225,7 +225,7 @@ function createSandboxVerificationLane({jobRoot=process.env.DEBUG_AI_SANDBOX_JOB
     if(!packageChecks.length&&!shellSyntaxRequested&&!jsonSyntaxRequested)return {...unavailable("CANDIDATE_CHECKS_NOT_CONFIGURED"),...(pending.length?{pending_checks:pending}:{})};
     if(jsonSyntaxRequested&&!packageChecks.some(c=>["UNIT","INTEGRATION"].includes(c.check_type)))pending.push({name:"sandbox:json:behavior",check_type:"UNIT",status:"NOT_RUN",reason:"JSON_BEHAVIORAL_ORACLE_NOT_CONFIGURED"});
     if(shellSyntaxRequested&&!packageChecks.length)pending.push({name:"sandbox:shell:test",check_type:"UNIT",status:"NOT_RUN",reason:"SHELL_BEHAVIORAL_ORACLE_NOT_CONFIGURED"});
-    const checks=[...syntaxChecks,...packageChecks,...(generatedTest?[generatedTest]:[])];
+    const checks=[...syntaxChecks,...packageChecks,...(generatedTests??[])];
     const requiredPaths=[...new Set([...(pkg?["package.json"]:[]),...packageChecks.flatMap(c=>c.snapshot_required_paths??c.required_paths??[])])];
     const out=[];let baselineDigest=null,candidateDigest=null;
     const inventoryDigest=jobOwner?contentHash({checks,requiredPaths,job_root:normalizeJobRoot(jobRoot),candidate_id:patchCandidate.id,candidate_hash:patchCandidate.candidate_hash}):null;
