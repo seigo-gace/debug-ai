@@ -650,12 +650,12 @@ function scoutUnresolvedEntryRequests(user,observations,seen,remaining,tools){
     if(r.tool==="dependency.map"&&r.data?.coverage?.schema==="debugai.dependency-map-coverage/v1"&&Array.isArray(r.data.local_candidates)&&r.data.direction!=="incoming")maps.set(r.data.path,r.data);
   }
   const {extractSpecifiers}=require("../../orchestrator/context-core.js");
-  const queue=[...seeds],visited=new Set(),pending=[];
+  const queue=[...seeds],visited=new Set(),pending=[],substitutionPins=new Map();
   for(let i=0;i<queue.length;i++){
     const path=queue[i];if(visited.has(path))continue;visited.add(path);
     const read=reads.get(path);
     if(!read){
-      pending.push({tool:"source.read",arguments:{path,max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS},reason:"Read verified explicit entry or local dependency candidate"});
+      pending.push({tool:"source.read",arguments:{path,max_chars:TOOL_OBSERVATION_MAX_EXCERPT_CHARS,...(substitutionPins.has(path)?{expected_sha256:substitutionPins.get(path)}:{})},reason:"Read verified explicit entry or local dependency candidate"});
       // For an explicitly requested dependency trace, the named seed's
       // independent read and import map can share the existing tool round.
       // The next iteration still requires their hashes to agree before
@@ -671,7 +671,20 @@ function scoutUnresolvedEntryRequests(user,observations,seen,remaining,tools){
       continue;
     }
     if(map.sha256!==read.sha256||map.coverage.source_truncated)continue;
-    for(const c of map.local_candidates||[])if(c.status==="SINGLE_LOCAL_CANDIDATE"&&typeof c.path==="string"&&(!reads.has(c.path)||reads.get(c.path).sha256===c.sha256))queue.push(c.path);
+    const alternates=Array.isArray(map.typescript_source_candidates)?map.typescript_source_candidates:[];
+    // A competing or unverified TypeScript source alternative means the
+    // exact JS file is not the only candidate; let the Scout inspect it.
+    for(const c of map.local_candidates||[])if(c.status==="SINGLE_LOCAL_CANDIDATE"&&!alternates.some(a=>a.specifier===c.specifier)&&typeof c.path==="string"&&(!reads.has(c.path)||reads.get(c.path).sha256===c.sha256))queue.push(c.path);
+    if(explicitTrace&&!unresolvedFallback)for(const c of alternates){
+      // Only the exact observed, single source alternative to a missing
+      // literal file is eligible for this existing bounded pre-acquisition.
+      if(c.authority!=="TYPESCRIPT_SOURCE_SUBSTITUTION_CANDIDATE_NOT_RUNTIME_RESOLUTION"||c.source_semantics_verified!==false||
+         c.status!=="SINGLE_LOCAL_CANDIDATE"||c.literal_status!=="UNRESOLVED_WITHIN_BOUNDED_SCOPE"||Object.hasOwn(c,"literal_candidate")||
+         alternates.filter(a=>a.specifier===c.specifier).length!==1||!map.local_candidates.some(a=>a.specifier===c.specifier&&a.status===c.literal_status)||
+         typeof c.path!=="string"||!/^[a-f0-9]{64}$/.test(c.sha256||"")||reads.has(c.path)&&reads.get(c.path).sha256!==c.sha256||
+         substitutionPins.has(c.path)&&substitutionPins.get(c.path)!==c.sha256)continue;
+      substitutionPins.set(c.path,c.sha256);queue.push(c.path);
+    }
   }
   if(unresolvedFallback&&tools.includes("source.search"))for(const item of scope.unavailable||[]){
     if(item?.reason==="READ_FILE_NOT_FOUND"&&named.has(item.path))pending.push({tool:"source.search",arguments:{query:item.path},reason:"Locate references to explicitly missing source"});

@@ -103,3 +103,17 @@ test("unread configured callers are explicitly identified without expanding the 
   assert.equal(coverage.coverage,"PARTIAL");
  });
 });
+
+test("initial selected TypeScript test does not promote competing literal JS or implicit TS substitution to an unambiguous first hop",()=>{
+ fixture(root=>{
+  fs.writeFileSync(path.join(root,"package.json"),JSON.stringify({type:"module",scripts:{test:"node --test case.test.ts"}}));
+  const files={"case.test.ts":'import "./ambiguous.js";\nimport "./side.js";\nimport "./exact.js";\n',"ambiguous.js":"export const js=1;\n","ambiguous.ts":"export const ts=2;\n","side.ts":"export const side=3;\n","exact.js":"export const exact=4;\n"};
+  for(const [p,s] of Object.entries(files))fs.writeFileSync(path.join(root,p),s);
+  const initial=initialInvestigationEvidence(root,{request:"Investigate failing case.test.ts",checks:[{status:"FAIL",executed:true,timed_out:false}],candidatePaths:["case.test.ts"]});
+  assert.ok(initial.records.some(r=>r.kind==="initial_source"&&r.value.path==="case.test.ts"));
+  const actual=addBoundedTestDependencyEvidence(root,initial),rows=actual.records.filter(r=>r.kind==="initial_dependency_candidate");
+  assert.deepEqual(rows.map(r=>r.value.path),["exact.js"]);
+  assert.equal(rows[0].from_test,"case.test.ts");assert.equal(rows[0].edge_status,"LEXICAL_SINGLE_CANDIDATE");
+  assert.deepEqual(actual.scope.dependency_candidate_paths,["exact.js"]);
+ });
+});

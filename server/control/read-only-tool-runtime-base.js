@@ -220,6 +220,27 @@ function resolveLocalDependencyCandidate(repo,sourcePath,specifier){
     if(matches.length===1)return{specifier,status:"SINGLE_LOCAL_CANDIDATE",...matches[0]};
     return{specifier,status:"UNRESOLVED_WITHIN_BOUNDED_SCOPE"};
 }
+// Only the explicit extension substitutions proven by the existing pinned
+// TS7 NodeNext fixture. Keep literal path observations separate: no tsconfig,
+// alias, declaration, compiler preference or runtime resolution is inferred.
+const TS_SOURCE_SUBSTITUTION_AUTHORITY="TYPESCRIPT_SOURCE_SUBSTITUTION_CANDIDATE_NOT_RUNTIME_RESOLUTION";
+function tsSourceSubstitutionSpecifier(sourcePath,specifier){
+  if(!/\.(?:ts|tsx|mts|cts)$/.test(sourcePath)||!specifier.startsWith("."))return null;
+  const match=/\.(js|mjs|cjs)$/.exec(specifier);
+  return match?specifier.slice(0,-match[0].length)+({js:".ts",mjs:".mts",cjs:".cts"}[match[1]]):null;
+}
+function typescriptSourceCandidate(repo,sourcePath,specifier,literal){
+  const alternate=tsSourceSubstitutionSpecifier(sourcePath,specifier);
+  if(!alternate||!["UNRESOLVED_WITHIN_BOUNDED_SCOPE","SINGLE_LOCAL_CANDIDATE"].includes(literal.status))return null;
+  // The alternate uses the existing exact-suffix resolver: one extra
+  // candidate at most for these explicit imports, same path/symlink fence.
+  const found=resolveLocalDependencyCandidate(repo,sourcePath,alternate);
+  if(!["SINGLE_LOCAL_CANDIDATE","BLOCKED_OR_UNVERIFIED"].includes(found.status))return null;
+  return {specifier,status:found.status,literal_status:literal.status,
+    ...(literal.status==="SINGLE_LOCAL_CANDIDATE"?{literal_candidate:{path:literal.path,sha256:literal.sha256}}:{}),
+    ...(found.status==="SINGLE_LOCAL_CANDIDATE"?{path:found.path,sha256:found.sha256}:{}),
+    authority:TS_SOURCE_SUBSTITUTION_AUTHORITY,source_semantics_verified:false,coverage:"EXACT_SUFFIX_ALTERNATIVE_ONLY_OTHER_FORMS_NOT_SEARCHED"};
+}
 // Python's existing CP311 standard-library parser is used as a locator only.
 const PYTHON_AST_LOCATOR=String.raw`import ast,io,json,sys,tokenize
 if sys.version_info[:2] != (3,11):
@@ -367,8 +388,9 @@ function localDependencyMap(repo,sourcePath){
   const source=readText(repo,sourcePath,{maxChars:100000});
   const specifiers=extractSpecifiers(source.content).slice(0,128);
   const local_candidates=specifiers.map(specifier=>resolveLocalDependencyCandidate(repo,source.path,specifier));
+  const typescript_source_candidates=local_candidates.map(literal=>typescriptSourceCandidate(repo,source.path,literal.specifier,literal)).filter(Boolean);
   return{
-    path:source.path,sha256:source.sha256,specifiers,local_candidates,
+    path:source.path,sha256:source.sha256,specifiers,local_candidates,...(typescript_source_candidates.length?{typescript_source_candidates}:{}),
     coverage:{
       schema:"debugai.dependency-map-coverage/v1",state:"INCOMPLETE",
       scope:"LITERAL_RELATIVE_IMPORT_JS_TS_HEURISTIC",source_truncated:source.truncated,
@@ -398,9 +420,20 @@ function incomingDependencyMap(repo,targetPath,{maxFiles=500,limit=12,pathPrefix
     if(specifiers.length>=coverage.max_specifiers_per_file)coverage.observed_unique_specifier_ceiling_files++;
     for(const specifier of specifiers){
       if(incoming_candidates.length>=limit){coverage.candidate_limit_reached=true;break;}
-      if(!specifier.startsWith(".")||!dependencyCandidatePaths(source.path,specifier)?.includes(target.path))continue;
+      if(!specifier.startsWith("."))continue;
+      const literalTarget=dependencyCandidatePaths(source.path,specifier)?.includes(target.path),alternate=tsSourceSubstitutionSpecifier(source.path,specifier);
+      const substitutionTarget=alternate&&dependencyCandidatePaths(source.path,alternate)?.includes(target.path);
+      if(!literalTarget&&!substitutionTarget)continue;
       const resolved=resolveLocalDependencyCandidate(repo,source.path,specifier);
       if(resolved.status==="BLOCKED_OR_UNVERIFIED"){coverage.unverified_target_specifiers++;continue;}
+      if(!literalTarget&&substitutionTarget){
+        const candidate=typescriptSourceCandidate(repo,source.path,specifier,resolved);
+        if(candidate?.status!=="SINGLE_LOCAL_CANDIDATE"||candidate.path!==target.path){coverage.unverified_target_specifiers++;continue;}
+        if(candidate.sha256!==target.sha256)throw Error("DEPENDENCY_MAP_TARGET_CHANGED");
+        incoming_candidates.push({source_path:source.path,source_sha256:source.sha256,specifier,status:candidate.status,target_path:target.path,target_sha256:target.sha256,
+          literal_status:candidate.literal_status,...(candidate.literal_candidate?{literal_candidate:candidate.literal_candidate}:{}),authority:candidate.authority,source_semantics_verified:false,substitution_coverage:candidate.coverage});
+        continue;
+      }
       const candidates=resolved.status==="SINGLE_LOCAL_CANDIDATE"?[{path:resolved.path,sha256:resolved.sha256}]:resolved.status==="AMBIGUOUS_LOCAL_CANDIDATES"?resolved.candidates:[];
       const match=candidates.find(c=>c.path===target.path);
       if(!match){coverage.unverified_target_specifiers++;continue;}

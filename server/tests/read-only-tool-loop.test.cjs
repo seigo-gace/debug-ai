@@ -1221,3 +1221,20 @@ test("Scout claim cannot combine source receipts from conflicting file versions"
  const issues=scoutSourceIssues(v,[{results:[{result:a},{result:b}]}]);
  assert.ok(issues.some(i=>i.reason==="CLAIM_SOURCE_REVISION_CONFLICT"&&i.path==="a.js"));
 });
+
+test("R2 explicit dependency trace pre-acquires only an unambiguous TS source alternative with its original hash",async()=>{
+ const f=fixture();try{
+  const files={"entry.ts":'import "./side.js";\nimport "./ambiguous.js";\n',"side.ts":"export const side = 42;\n","ambiguous.ts":"export const ts = 1;\n","ambiguous.js":"export const js = 2;\n"};
+  for(const [p,s] of Object.entries(files))fs.writeFileSync(path.join(f.repo,p),s);
+  const runtime=createReadOnlyToolRuntime({repo:f.repo,repoPolicy:new RepoPolicy({workspaceRoot:f.workspace})}),calls=[],tools=[],original=runtime.execute;
+  const wrapped={...runtime,execute:async args=>{tools.push(args);return original(args);}};
+  const answer={relevant_files:["entry.ts","side.ts"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:["ambiguous.js and ambiguous.ts require separate resolution; runtime not observed"]};
+  const aiCore={active_role_profile:"PERSONAL_DEVELOPMENT",call:async(_role,opts)=>{
+   calls.push(opts);assert.match(opts.user,/TYPESCRIPT_SOURCE_SUBSTITUTION_CANDIDATE_NOT_RUNTIME_RESOLUTION/);assert.match(opts.user,/export const side = 42/);
+   assert.ok(!tools.some(t=>t.tool==="source.read"&&["ambiguous.ts","ambiguous.js"].includes(t.arguments.path)));return {content:JSON.stringify(answer)};
+  }};
+  const out=await runRoleWithReadOnlyTools({aiCore,role:"code_scout",user:JSON.stringify({task:"Trace dependency from entry.ts",initial_scope:{source_paths:["entry.ts"],unavailable:[]}}),toolRuntime:wrapped,requireSourceRead:true,allowWindowContinuation:true,durableHooks:{onRoundCommitted:()=>{}}});
+  assert.equal(calls.length,1);assert.deepEqual(tools.map(t=>[t.tool,t.arguments.path]),[["source.read","entry.ts"],["dependency.map","entry.ts"],["source.read","side.ts"]]);
+  assert.equal(tools[2].arguments.expected_sha256,require("node:crypto").createHash("sha256").update(files["side.ts"]).digest("hex"));assert.deepEqual(out.validated_output,answer);assert.equal(out.tool_loop.total_calls,3);
+ }finally{f.cleanup();}
+});

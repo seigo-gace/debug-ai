@@ -314,7 +314,8 @@ function addBoundedTestDependencyEvidence(repo,initial,{maxCandidates=2}={}){
     for(const item of dependency.local_candidates||[]){
       if(candidates.length>=maxCandidates)break;
       const rel=item?.path;
-      if(item?.status!=="SINGLE_LOCAL_CANDIDATE"||typeof rel!=="string"||known.has(rel))continue;
+      if(item?.status!=="SINGLE_LOCAL_CANDIDATE"||typeof rel!=="string"||known.has(rel)||
+         (dependency.typescript_source_candidates||[]).some(c=>c.specifier===item.specifier))continue;
       known.add(rel);
       try{const source=readText(repo,rel,{maxChars:2400});
         if(source.sha256!==item.sha256)throw new Error("INITIAL_DEPENDENCY_SOURCE_CHANGED");
