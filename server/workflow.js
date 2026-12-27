@@ -3137,7 +3137,23 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           }
           if(recovering&&!recoveredAdvice){
             if(!scope||!progress)return null;
-            if(progress.payload.ordinal===2){
+            let readyRetestSettled=false;
+            // The durable READY state precedes any retest admission and has
+            // already been validated against the exact native envelope,
+            // prior failure/review and candidate. The active recovery owner
+            // may admit that first retest; the receipt-only pass cannot.
+            if(recovering==="pending-role"&&progress.payload.state==="REPAIR_CANDIDATE_READY"&&progress.payload.ordinal===1){
+              const ordinal=1;
+              generated=await retest(progress.generated,false,ordinal);
+              if(generated.candidateVerification.status!=="FINAL_VALID"){
+                if(generated.candidateVerification.status!=="FINAL_INVALID"||!secondaryEligible(generated))return null;
+                const secondaryReady={schema:"debugai.review-secondary-ready/v1",retest_ref:progress.path,verification_digest:contentHash(generated.candidateVerification)};
+                progress=await saveVerifyProgress(previousCandidate,packet,generated,"REPAIR_READY",1,false,progress,scope,secondaryReady);
+                // Continue through the existing bounded second admission below.
+              }else{consultedTools=generated.upstreamTools;readyRetestSettled=true;}
+            }
+            if(readyRetestSettled){/* exact retest observed; publish the existing repair receipt below */}
+            else if(progress.payload.ordinal===2){
               // The second repair was already admitted; only its exact
               // prepared retest receipt can resume. Never dispatch it again
               // or authorize a third repair, even if the retained check fails.
