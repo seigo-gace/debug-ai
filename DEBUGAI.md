@@ -80,6 +80,7 @@ Run-scoped continuation must reuse the exact returned `run_id`; do not create a 
 - CLI/HTTP failures use the formal CLI error schema;
 - both legacy and structured verification require an owner receipt for the exact mapped canonical repository and requested baseline/candidate; a foreign receipt is an unknown outcome, not a PASS;
 - analyze/start require a valid returned Run identifier and match any explicit requested Run before updating the local session; an uncertain receipt does not authorize another admission;
+- a CLI session is scoped to its original server; when a legacy analyze/start has no explicit repository but follows a Run, it reads that exact Run's authoritative repository before sending the request. A foreign or missing status cannot silently retarget the follow-up; explicit resume never carries forward another Run's cached repository;
 - never place Secrets, tokens, cookies, Authorization headers, or `.env` values in CLI arguments.
 
 ## MCP adapter

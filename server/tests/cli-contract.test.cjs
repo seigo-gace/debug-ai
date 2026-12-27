@@ -154,3 +154,30 @@ test("explicit legacy analysis Run cannot replace local session with a foreign r
  mode="valid";const same=await runCli(["analyze","original request","--repo","/workspace/repo","--run-id","run_original"],env);assert.equal(same.code,0);assert.equal(same.json.run_id,"run_original");assert.equal(JSON.parse(fs.readFileSync(state,"utf8")).run_id,"run_original");
  assert.equal(calls.length,3);assert.equal(calls[0].body.runId,"run_original");assert.equal(calls[1].body.runId,undefined);
 });
+
+test("explicit resume followed by implicit analysis targets the same server-owned repository, not the previous session repo",async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-cli-target-")),state=path.join(root,"state.json");t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const calls=[];let foreignStatus=false;
+ const server=http.createServer(async(req,res)=>{
+  let raw="";for await(const chunk of req)raw+=chunk;const body=raw?JSON.parse(raw):null;calls.push({method:req.method,url:req.url,body});
+  let value;
+  if(req.url==="/v1/runs/resume")value={schema:"debugai.run-accepted/v1",run_id:body.runId,state:"RUNNING",resumed:true};
+  else if(req.url==="/v1/status/run_b")value={schema:"debugai.run-status/v1",run_id:foreignStatus?"run_a":"run_b",project_dir:"/workspace/repo-b",state:"RESOLVING"};
+  else if(req.url==="/v1/runs/start"||req.url==="/v1/analyze")value={schema:"debugai.run-accepted/v1",run_id:body.runId||"run_new",state:"RUNNING"};
+  else {res.writeHead(404,{"content-type":"application/json"});return res.end('{"error":"unexpected"}');}
+  res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify(value));
+ });
+ await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const base="http://127.0.0.1:"+server.address().port,env={DEBUGAI_URL:base,DEBUGAI_STATE_FILE:state,DEBUGAI_SERVER_WORKSPACE_ROOT:"/workspace",TEST_CWD:root};
+ const setSession=()=>fs.writeFileSync(state,JSON.stringify({schema:"debugai-cli/v1",server:base,run_id:"run_a",repo:"/workspace/repo-a"}));
+ setSession();assert.equal((await runCli(["resume","--run-id","run_b"],env)).code,0);
+ assert.equal((await runCli(["start","follow-up requirement"],env)).code,0);
+ assert.equal(calls.find(x=>x.url==="/v1/runs/start").body.repo,"/workspace/repo-b");
+ setSession();assert.equal((await runCli(["analyze","same explicit Run","--run-id","run_b"],env)).code,0);
+ assert.equal(calls.find(x=>x.url==="/v1/analyze").body.repo,"/workspace/repo-b");
+ setSession();foreignStatus=true;const before=calls.filter(x=>x.method==="POST").length;
+ const blocked=await runCli(["analyze","same explicit Run","--run-id","run_b"],env);
+ assert.equal(blocked.code,1);assert.equal(blocked.json.error,"ANALYSIS_TARGET_RUN_STATUS_MISMATCH");assert.equal(calls.filter(x=>x.method==="POST").length,before);
+ fs.writeFileSync(state,JSON.stringify({schema:"debugai-cli/v1",server:"http://127.0.0.1:1",run_id:"run_a",repo:"/workspace/repo-a"}));
+ const changed=await runCli(["resume"],env);assert.equal(changed.code,1);assert.equal(changed.json.error,"RESUME_RUN_ID_REQUIRED");assert.equal(calls.filter(x=>x.method==="POST").length,before);
+});

@@ -211,7 +211,10 @@ function assertControlStatusReceipt(command,body,result){
 }
 
 async function execute(argv,{env=process.env,cwd=process.cwd()}={}){
-  const parsed=parseArgs(argv),command=parsed.positional.shift();if(!command||command==="help"||parsed.flags.help)return{help:usage(),exitCode:command?0:2};const base=serverUrl(parsed.flags,env),sessionFile=stateFile(env),session=(["server-command","gitops","develop"].includes(command)||(["verify","patch","analyze","start"].includes(command)&&Object.hasOwn(parsed.flags,"input-json")))?null:loadState(sessionFile);let result;
+  const parsed=parseArgs(argv),command=parsed.positional.shift();if(!command||command==="help"||parsed.flags.help)return{help:usage(),exitCode:command?0:2};const base=serverUrl(parsed.flags,env),sessionFile=stateFile(env),storedSession=(["server-command","gitops","develop"].includes(command)||(["verify","patch","analyze","start"].includes(command)&&Object.hasOwn(parsed.flags,"input-json")))?null:loadState(sessionFile);
+  // An implicit session is scoped to its original server. Never send its
+  // Run ID or repository to a differently configured runtime.
+  const session=storedSession?.server===base?storedSession:null;let result;
   const request=(route,options={})=>requestJson(base,route,{...options,env});
   if(command==="develop"){
     const operation=parsed.positional[0];if(!["start","lookup"].includes(operation))throw Error("DEVELOP_OPERATION_INVALID");
@@ -237,7 +240,19 @@ async function execute(argv,{env=process.env,cwd=process.cwd()}={}){
     }else{
       instruction=parsed.positional.join(" ").trim();if(!instruction)throw new Error("ANALYZE_REQUEST_REQUIRED");
       requestedRunId=String(parsed.flags["run-id"]||"");
-      repo=serverRepo(parsed.flags.repo||session?.repo||cwd,env);
+      if(parsed.flags.repo)repo=serverRepo(parsed.flags.repo,env);
+      else if(requestedRunId||session?.run_id){
+        // The existing authoritative status carries the exact repository.
+        // A resumed Run may belong to a different repo than the previous
+        // CLI session; an implicit follow-up must not retarget the request.
+        const targetRun=requestedRunId||session.run_id;
+        const owner=await request(`/v1/status/${encodeURIComponent(targetRun)}`);
+        if(owner?.schema!=="debugai.run-status/v1"||owner.run_id!==targetRun||
+          typeof owner.project_dir!=="string"||!path.isAbsolute(owner.project_dir)||
+          owner.project_dir.includes("\0")||path.resolve(owner.project_dir)!==owner.project_dir||
+          serverRepo(owner.project_dir,env)!==owner.project_dir)throw Error("ANALYSIS_TARGET_RUN_STATUS_MISMATCH");
+        repo=owner.project_dir;
+      }else repo=serverRepo(cwd,env);
     }
     const body={repo,projectId:path.basename(repo),failure:{message:instruction},localEvidence:[]};if(requestedRunId)body.runId=requestedRunId;
     result=await request(command==="start"?"/v1/runs/start":"/v1/analyze",{method:"POST",body});
@@ -263,7 +278,7 @@ async function execute(argv,{env=process.env,cwd=process.cwd()}={}){
       if(body.recovery||typeof parsed.flags["run-id"]!=="string"||!parsed.flags["run-id"].trim()||typeof parsed.flags["field-directive-json"]!=="string")throw Error("FIELD_DIRECTIVE_INVALID");
       try{body.field_directive=JSON.parse(parsed.flags["field-directive-json"]);}catch{throw Error("FIELD_DIRECTIVE_INVALID");}
     }
-    result=await request("/v1/runs/resume",{method:"POST",body});if(result?.run_id!==runId)throw Error("RESUME_RUN_RECEIPT_MISMATCH_OUTCOME_UNKNOWN");const repo=session?.repo||null;saveState(sessionFile,{server:base,run_id:runId,repo,updated_at:new Date().toISOString()});
+    result=await request("/v1/runs/resume",{method:"POST",body});if(result?.run_id!==runId)throw Error("RESUME_RUN_RECEIPT_MISMATCH_OUTCOME_UNKNOWN");const repo=session?.run_id===runId?session.repo||null:null;saveState(sessionFile,{server:base,run_id:runId,repo,updated_at:new Date().toISOString()});
   }else if(command==="patch"){
     let task,runId,selectedPaths;
     if(Object.hasOwn(parsed.flags,"input-json")){
