@@ -1,5 +1,7 @@
 # Explicit alternate image only, merged with compose.yaml by authorized host.
 # AI Core mode/profile/support must already be configured; main refuses otherwise.
+# Scout native streaming follows the existing DEBUG_AI_MIMO_ROLE_STREAMING flag.
+# Owner-selected worker/stream changes alter the route binding; never rebind an old intent.
 services:
   debug-ai:
     build:

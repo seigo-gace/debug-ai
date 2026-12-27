@@ -235,7 +235,7 @@ class ScoutSourceHistory(AbstractCapability):
         return replace(request_context,messages=messages)
 
 class Accounting(AbstractCapability):
-    def __init__(self,skills=None,observe_tools=False,model_observer=None,scout_streaming=False):self.scout_streaming=scout_streaming;self.ordinal=0;self.calls=0;self.tools=0;self.skills=skills;self.observe_tools=observe_tools;self.tool_events={};self.model_observer=model_observer
+    def __init__(self,skills=None,observe_tools=False,model_observer=None,scout_streaming=False,terminal_model=None):self.scout_streaming=scout_streaming;self.terminal_model=terminal_model;self.ordinal=0;self.calls=0;self.tools=0;self.skills=skills;self.observe_tools=observe_tools;self.tool_events={};self.model_observer=model_observer
     def account(self,kind,identity=None,tool_name=None,**payload):
         self.ordinal+=1
         suffix=hashlib.sha256(json.dumps(identity,sort_keys=True,default=str).encode()).hexdigest()[:24] if identity is not None else "none"
@@ -243,12 +243,17 @@ class Accounting(AbstractCapability):
         rpc("account",event_id=event_id,event=dict(kind=kind,**payload))
         return event_id
     async def prepare_model_request(self,ctx,request_context):
-        if self.model_observer is not None:self.model_observer.reset_native_observation()
+        if self.terminal_model is not None:self.terminal_model.reset_native_observation()
+        elif self.model_observer is not None:self.model_observer.reset_native_observation()
         if self.skills is not None:
             rpc("skill_observation",ids=sorted(set(ctx.active_capability_ids)&self.skills))
         self.account("MODEL_REQUEST");self.calls+=1;return request_context
     async def after_model_request(self,ctx,*,request_context,response):
-        if self.scout_streaming:self.model_observer.assert_scout_terminal()
+        # Coder's public SDK capability may stream even without Scout
+        # streaming enabled. The actual model/transport, not configuration
+        # alone, must prove the same Core release marker before usage/tools.
+        if self.terminal_model is not None and (self.scout_streaming or self.observe_tools and self.terminal_model.native_stream is not None):
+            self.terminal_model.assert_scout_terminal()
         if self.model_observer is not None:
             rpc("provider_observation",events=self.model_observer.take_native_observation())
         self.account("MODEL_USAGE",total_tokens=response.usage.total_tokens);return response
@@ -325,22 +330,26 @@ def main():
     if type(scout_streaming) is not bool or scout_streaming and (config.get("mode")!="scout" or not config.get("inference_support")):
         raise RuntimeError("PYDANTIC_SCOUT_STREAM_NOT_ADMITTED")
     async def support_response(response):
-        if config["inference_support"] and response.status_code==200 and response.request.url.path.endswith("/chat/completions"):
+        if (config["inference_support"] or config.get("mode")!="scout") and response.status_code==200 and response.request.url.path.endswith("/chat/completions"):
             names=["x-ai-core-local-token-budget","x-ai-core-inference-support","x-ai-core-inference-audit"]
             # Bind the receipt to the actual SDK outbound HTTP request, not to
             # an assumption about run_sync or the status claimed by Core.
             request_body=json.loads(response.request.content)
             if not isinstance(request_body,dict) or request_body.get("model")!=config["model"] or type(request_body.get("stream",False)) is not bool:
                 raise RuntimeError("PYDANTIC_SUPPORT_REQUEST_STREAM_INVALID")
-            if scout_streaming:
-                if request_body.get("stream") is not True or response.headers.get("content-type","").split(";")[0].strip().lower()!="text/event-stream" or response.headers.get("content-encoding","identity").lower()!="identity" or not isinstance(response.stream,httpx2.AsyncByteStream):
+            actual_stream=request_body.get("stream",False)
+            if scout_streaming and not actual_stream:
+                raise RuntimeError("PYDANTIC_SCOUT_STREAM_TERMINAL_INVALID")
+            if actual_stream and (scout_streaming or config.get("mode")!="scout"):
+                if response.headers.get("content-type","").split(";")[0].strip().lower()!="text/event-stream" or response.headers.get("content-encoding","identity").lower()!="identity" or not isinstance(response.stream,httpx2.AsyncByteStream):
                     raise RuntimeError("PYDANTIC_SCOUT_STREAM_TERMINAL_INVALID")
                 model.scout_terminal=ScoutTerminalStream(response.stream)
                 response.stream=model.scout_terminal
-            rpc("support",stream=request_body.get("stream",False),headers={name:response.headers.get(name,"") for name in names})
+            if config["inference_support"]:
+                rpc("support",stream=actual_stream,headers={name:response.headers.get(name,"") for name in names})
     client=AsyncOpenAI(base_url=config["gate_url"],api_key=config["api_key"],default_headers={"X-AI-Core-Client":"mimo-harness"},max_retries=0,http_client=httpx2.AsyncClient(trust_env=False,event_hooks={"response":[support_response]}))
     model=TextGateModel(config["model"],provider=OpenAIProvider(openai_client=client),profile=OpenAIModelProfile(openai_chat_supports_max_completion_tokens=False),settings={"max_tokens":config["max_tokens"],**({"extra_body":{"ai_core_inference":config["inference_support"],"cache_prompt":True}} if config["inference_support"] else {})})
-    accounting=Accounting({item["id"] for item in config["procedures"]} if config.get("mode")=="scout" else set(config["skills"]),observe_tools=config.get("mode")!="scout",model_observer=model if config["inference_support"] else None,scout_streaming=scout_streaming)
+    accounting=Accounting({item["id"] for item in config["procedures"]} if config.get("mode")=="scout" else set(config["skills"]),observe_tools=config.get("mode")!="scout",model_observer=model if config["inference_support"] else None,scout_streaming=scout_streaming,terminal_model=model)
     if config.get("mode")=="scout":return run_scout(model,config,accounting)
     scope=OwnerWorkspace(config["binding_digest"])
     repo_context=RepoContext(filenames=("AGENTS.md",),walk_up=None,nested_inject="pointer",tools=(),asset_roots=())

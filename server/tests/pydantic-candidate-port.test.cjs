@@ -37,6 +37,14 @@ if(process.env.PRODUCTION_PY_CANDIDATE_FIXTURE==="1")test("real native SDK owner
   await assert.rejects(()=>port.dispatch({binding,repo,task:raw,accountDispatch,loadEnvelope,settleEnvelope}));
   assert.equal(port.reconcile({binding,loadEnvelope}),null);assert.equal(git(["status","--porcelain"]).toString(),"");return;
  }
+ if(process.env.CODER_DROP_DONE==="1"){
+  await assert.rejects(()=>port.dispatch({binding,repo,task:raw,accountDispatch,loadEnvelope,settleEnvelope}),/PYDANTIC_OWNER_OUTCOME_UNKNOWN/);
+  assert.equal(loadEnvelope(),null);assert.equal(port.reconcile({binding,loadEnvelope}),null);
+  assert.equal([...seen.values()].filter(e=>e.kind==="MODEL_REQUEST").length,5);
+  assert.equal([...seen.values()].filter(e=>e.kind==="MODEL_USAGE").length,4);
+  assert.equal(git(["status","--porcelain"]).toString(),"");assert.equal(fs.existsSync(path.join(repo,"b.js")),false);
+  console.log("CODER_TERMINAL_UNKNOWN",JSON.stringify({model_requests:5,model_usage:4,settled:false,reconcile:null,source_unchanged:true}));return;
+ }
  const envelope=await port.dispatch({binding,repo,task:raw,accountDispatch,loadEnvelope,settleEnvelope});
  assert.deepEqual(port.reconcile({binding,loadEnvelope}),envelope);assert.ok([...seen.values()].some(e=>e.kind==="TOOL_REQUEST"));
  const {candidate,receipt}=prepareNativeMiMoCandidate({binding,packet,repo,nativeTask:raw,envelope,patchService,task:raw});
