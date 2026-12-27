@@ -43,8 +43,17 @@ def _metric_event(chunk):
         raw=usage.model_dump(exclude_unset=True) if hasattr(usage,"model_dump") else {}
         u={k:_metric_number(raw[k]) for k in ("prompt_tokens","completion_tokens","total_tokens") if k in raw}
         details=raw.get("completion_tokens_details")
+        # The pinned SDK model_dump also retains the flat provider alias as
+        # an extra. Preserve only the common numeric observation; a
+        # disagreement/invalid explicit alias must reach the Node terminal
+        # collector as null, not a seemingly valid nested-only counter.
+        aliases=[_metric_number(raw["thinking_tokens"])] if "thinking_tokens" in raw else []
         if isinstance(details,dict) and "reasoning_tokens" in details:
-            u["thinking_tokens"]=_metric_number(details["reasoning_tokens"])
+            aliases.append(_metric_number(details["reasoning_tokens"]))
+        if aliases:
+            completion=u.get("completion_tokens")
+            u["thinking_tokens"]=(aliases[0] if completion is not None and
+                all(n is not None and n == aliases[0] and n <= completion for n in aliases) else None)
         if "prompt_tokens_details" in raw:
             details=raw["prompt_tokens_details"]
             u["prompt_tokens_details"]=({"cached_tokens":_metric_number(details["cached_tokens"])}

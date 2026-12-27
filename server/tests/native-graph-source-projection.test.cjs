@@ -14,7 +14,7 @@ if(process.env.A_GRAPH_FIXTURE==='1')test('native assigned graph Scout sends bou
  const input={repo,rawRequest:request,executionProfile:'PERSONAL_DEVELOPMENT'},opts={chatOrigin:{chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()},commandMode:'QWEN_ONLY',researchRoles:['code_scout','local_reviewer'],commandPlan:{case_id:'chat_dev_0123456789abcdef',planning_deadline_at:null,candidate:plan,graph_execution:'READ_ONLY_V1'}};
  const accepted=await workflow.startAnalysis(input,opts);let st;for(let i=0;i<1500;i++){st=workflow.status(accepted.run_id);if(['DONE','BLOCKED','FAILED'].includes(st.durable.job_status)&&!st.durable.active_in_process)break;await new Promise(r=>setTimeout(r,10));}
  console.log('A_GRAPH_RESULT',JSON.stringify({status:st.durable.job_status,dispatches,reads,binding:binding?.binding_digest}));
- assert.equal(dispatches,1);assert.ok(receipt);assert.equal(reads.length,2);assert.equal(new Set(reads.map(r=>r.effect)).size,2);
+ assert.equal(dispatches,1);assert.ok(receipt);if(process.env.A_GRAPH_REASONING_ALIASES==='1'){const reasoning=receipt.support_observations.map(r=>r.provider_observation?.reasoning_tokens);assert.deepEqual(reasoning,[7,8,null]);console.log('A_GRAPH_LORD_REASONING',JSON.stringify(reasoning));}assert.equal(reads.length,2);assert.equal(new Set(reads.map(r=>r.effect)).size,2);
  assert.equal(st.durable.job_status,'DONE',JSON.stringify(st.durable));const research=st.read_only_research;
  for(const [p,b] of Object.entries(files)){assert.equal(fs.readFileSync(path.join(repo,p),'utf8'),b);assert.equal(research.result_evidence.find(r=>r.tool==='source.read'&&r.data.path===p).data.content,b);}
  assert.equal((await workflow.startAnalysis(input,opts)).run_id,accepted.run_id);assert.equal(dispatches,1);

@@ -1400,6 +1400,8 @@ for(const {redFirst,dispute,reviewFirst=false,candidateConflict=false,candidateA
  const directTask="Create b.js exporting 43, test without applying. Use exactly one export assignment.";
  if(applyGraph)fs.writeFileSync(path.join(repo,"package.json"),JSON.stringify({name:"fixture",scripts:{test:"node -e \"require('node:assert/strict').equal(require('./b.js'),43)\""}}));
  if(explicitDiagnosis){fs.writeFileSync(path.join(repo,"a.js"),"module.exports="+(explicitDiagnosis==="PASS"?"43":"42")+";\n");fs.writeFileSync(path.join(repo,"package.json"),JSON.stringify({name:"fixture",scripts:{test:"node -e \"require('node:assert/strict').equal(require('./a.js'),43)\""}}));}
+ const repairQuoteCase=process.env.C_REPAIR_QUOTE==="1",exactScoutQuote=repairQuoteCase?"const originalExportContract = 42;":"module.exports=42;";
+ if(repairQuoteCase&&processRestart!=="recover")fs.writeFileSync(path.join(repo,"a.js"),"module.exports=42;\n//"+"x".repeat(13400)+"\n"+exactScoutQuote+"\n");
  if(nativeCandidate&&processRestart!=="recover"){const git=(...args)=>require("node:child_process").execFileSync("git",["-C",repo,...args],{stdio:"pipe"});git("init","-q");git("add",".");git("-c","user.email=fixture@example.invalid","-c","user.name=Fixture","commit","-qm","fixture");}
  const rawRequest=explicitDiagnosis?"Diagnose the reproduced wrong export in a.js, independently review the diagnosis, design and plan the correction with independent reviews, then create and test a candidate without applying. a.js must export 43.":simple?JSON.stringify({task:directTask,paths:["b.js"],acceptance_catalog:[{acceptance_id:"export",requirement:"Create b.js exporting 43",verification:"Executed export assertion"},{acceptance_id:"isolated",requirement:"test without applying",verification:"Isolated Sandbox and unchanged repository"},{acceptance_id:"single",requirement:"Use exactly one export assignment.",verification:"Compare actual candidate source"}]}):"Read a.js, research CommonJS export contract, produce design and development plan for b.js exporting 43, independently review each, create and test candidate "+(applyGraph?"and apply after explicit parent approval":"without applying")+". Use exactly one export assignment.";
  const calls=[],candidateChecks=[],fixtureErrors=[],planningAttempts=new Map();let reads=0,searches=0,plannerCalls=0,baselineChecks=0;const repairWorkCalls=new Map();
@@ -1450,15 +1452,15 @@ for(const {redFirst,dispute,reviewFirst=false,candidateConflict=false,candidateA
    // original user JSON. Do not parse that combined prompt as bare JSON.
    if(role==="code_scout"){
     assert.equal(model,"mimo9b");reads++;
-    if(reads===1){calls.push("source");return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js"},reason:"Inspect original export"}]})};}
+    if(reads===1){calls.push("source");return {content:JSON.stringify({tool_requests:[{tool:"source.read",arguments:{path:"a.js",...(repairQuoteCase?{offset_chars:12000,max_chars:2400}:{})},reason:"Inspect original export"}]})};}
     assert.match(opts.user,explicitDiagnosis==="PASS"?/module.exports=43/:/module.exports=42/);
     if(researchRed==="source"&&reads===2)return {content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:["Need explicit export comparison"]})};
     if(researchRed==="source"){assert.match(opts.user,/research_revision_data_only/);calls.push("source_revision");}
-    if(process.env.C_FACTORY_QUOTE==="1"){
+    if(process.env.C_FACTORY_QUOTE==="1"||repairQuoteCase){
       const m=require("../control/tool-loop.js").TOOL_OBSERVATION_MARKER,offset=opts.user.indexOf(m);assert.ok(offset>=0);
-      const observed=JSON.parse(opts.user.slice(offset+m.length).split("\n\nRUNTIME_")[0]).evidence_window.items.find(r=>r.range?.path==="a.js");
+      const observed=JSON.parse(opts.user.slice(offset+m.length).split("\n\nRUNTIME_")[0]).evidence_window.items.find(r=>r.range?.path==="a.js"&&(!repairQuoteCase||r.range.offset_chars===12000));
       assert.ok(observed);scoutQuoteRef=observed.parent_evidence_id;
-      return {content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[],claims:[{type:"FACT",statement:"a.js exports the original value",evidence_refs:[scoutQuoteRef],comparison:{source_ref:scoutQuoteRef,source_quote:"module.exports=42;"}}]})};
+      return {content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[],claims:[{type:"FACT",statement:"a.js exports the original value",evidence_refs:[scoutQuoteRef],comparison:{source_ref:scoutQuoteRef,source_quote:exactScoutQuote}}]})};
     }
     return {content:JSON.stringify({relevant_files:["a.js"],call_path:[],contract_mismatch:null,excluded_files:[],unknowns:[]})};
    }
@@ -1512,7 +1514,7 @@ for(const {redFirst,dispute,reviewFirst=false,candidateConflict=false,candidateA
     return {content:JSON.stringify({verdict:reject?"FAIL":"PASS",decision:reject?"BLOCKED":"DONE",claims:PLANNING_DELIVERABLE_FIELDS[a.capability].map(k=>({type:"INFERENCE",statement:"SECTION "+k+": "+(reject?"Missing requirement for explicit error handling.":"fixture comparison of the complete export and isolated testing contract."),evidence_refs:[a.deliverable_ref,a.request_ref]})).concat(acceptanceRetry?[{type:"INFERENCE",statement:"ACCEPTANCE export: artifact specifies required export and explicit verification",evidence_refs:[a.deliverable_ref,a.request_ref]}]:[])})};
    }
    if(!opts.system.includes("REVIEW_NEGATIVE_RECHECK:"))calls.push("candidate_review");
-   if(!simple)assert.ok(p.tool_evidence?.some(e=>e.evidence_id?.startsWith("TRE_")),"actual inherited source Tool evidence is visible to compound reviewer");
+   if(!simple)assert.ok(p.tool_evidence?.some(e=>e.evidence_id?.startsWith("TRE_")||repairQuoteCase&&e.parent_evidence_id===scoutQuoteRef),"actual inherited source Tool evidence or exact bounded projection is visible to compound reviewer");
    const scope=p.verification_evidence.filter(e=>["file_change_scope","isolated_candidate_change","deterministic_sandbox_check"].includes(e.payload?.kind));
    assert.equal(p.requirement_input.raw_request,rawRequest);
    assert.equal(scope.filter(e=>e.payload.kind==="deterministic_sandbox_check").length,repairConfirmed||sandboxLoss?2:1);
@@ -1571,9 +1573,9 @@ for(const {redFirst,dispute,reviewFirst=false,candidateConflict=false,candidateA
  const productionPort=pydanticCandidate&&process.env.PRODUCTION_PY_PARENT_FIXTURE==="1"?require("../control/pydantic-candidate-port.js").createPydanticCandidatePort({repoPolicy:policy,runtimeEvidence:new RuntimeEvidenceStore(runtimeRoot),gate:{origin:new URL(process.env.FACTORY_GATE_URL).origin,model_id:require("../roles.js").PERSONAL_MODEL_IDS.mimo9b,max_output_tokens:512},apiKey:process.env.FACTORY_GATE_KEY,python:process.env.FIXTURE_PYTHON,workerEnv:{PYTHONPATH:process.env.PYTHONPATH},requestLimit:10,inferenceSupport:{schema:"gace.ai-core.inference-support/v1",purpose:"patch_engineer",budget_mode:"auto",answer_reserve_tokens:128}}):null;
  const nativeMiMoCandidatePort=nativeCandidate?{route_binding:productionPort?.route_binding??"c".repeat(64),...(pydanticCandidate?{public_asset:candidateAsset}:{}),dispatch:async({binding,repo:target,task,packet,accountDispatch,loadEnvelope,settleEnvelope})=>{
    nativeDispatches++;const repair=Boolean(pydanticCandidate&&binding.attempt>1);if(!repair)nativeBinding=binding;assert.equal(target,repo);
-   if(process.env.C_FACTORY_QUOTE==="1"&&!repair){
+   if(process.env.C_FACTORY_QUOTE==="1"&&!repair||repairQuoteCase){
      assert.ok(scoutQuoteRef);assert.ok(packet.payload.evidence_refs.includes(scoutQuoteRef));const p=JSON.parse(task.slice(task.indexOf("\n{")+1));
-     console.log("TRANSITIVE_QUOTE_AT_NATIVE_BOUNDARY",JSON.stringify({ref:scoutQuoteRef,available:packet.payload.evidence_refs.includes(scoutQuoteRef),present:p.scout_source_quotes_data_only??null,rawQuoteClaim:task.includes(JSON.stringify("source_quote")),rawRef:task.includes(scoutQuoteRef)}));assert.ok(p.scout_source_quotes_data_only?.some(q=>q.evidence_id===scoutQuoteRef&&q.path==="a.js"&&q.source_quote==="module.exports=42;"),"Exact transitive Scout quote missing in native candidate prompt");
+     console.log("TRANSITIVE_QUOTE_AT_NATIVE_BOUNDARY",JSON.stringify({ref:scoutQuoteRef,available:packet.payload.evidence_refs.includes(scoutQuoteRef),present:p.scout_source_quotes_data_only??null,rawQuoteClaim:task.includes(JSON.stringify("source_quote")),rawRef:task.includes(scoutQuoteRef),rawQuote:task.includes(exactScoutQuote),repair}));assert.ok(p.scout_source_quotes_data_only?.some(q=>q.evidence_id===scoutQuoteRef&&q.path==="a.js"&&q.source_quote===exactScoutQuote),"Exact transitive Scout quote missing in native candidate prompt");
    }calls.push(repair?"repair":"candidate");
    if(productionPort){const artifact=await productionPort.dispatch({binding,repo:target,task,packet,accountDispatch,loadEnvelope,settleEnvelope});if(repair&&lostRepairReply||!repair&&lostNativeReply){new RuntimeEvidenceStore(runtimeRoot,{retentionMs:0}).rotate(Date.now()+1000);throw Error("fixture production owner lost reply");}return artifact;}
    const dir=path.join(root,repair?"native-fixture-repair-"+binding.attempt:"native-fixture"),exec=require("node:child_process").execFileSync,sha=x=>require("node:crypto").createHash("sha256").update(x).digest("hex");
@@ -1722,7 +1724,7 @@ for(const {redFirst,dispute,reviewFirst=false,candidateConflict=false,candidateA
  if(explicitDiagnosis==="PASS"){assert.equal(st.durable.job_status,"BLOCKED",JSON.stringify({st,calls,fixtureErrors}));assert.equal(baselineChecks,1);assert.equal(candidateChecks.length,0);assert.ok(!calls.includes("initial_diagnosis"));return;}
  if(researchRed==="external-stalled"){assert.equal(st.durable.job_status,"BLOCKED");assert.equal(result.state,"DEVELOPMENT_GRAPH_INCOMPLETE");assert.equal(result.pending_reconciliation,false);assert.deepEqual(calls.slice(0,2).sort(),["external","source"]);assert.deepEqual(calls.slice(2),["external","external_revision","external_revision"]);assert.equal(searches,1);assert.equal(candidateChecks.length,0);assert.equal(result.graph_results.find(r=>r.task_id==="candidate").status,"DEPENDENCY_PENDING");assert.equal(result.research_correction_history.length,1);return;}
  if(unknownRepairReply){
-  assert.equal(st.durable.job_status,"BLOCKED",JSON.stringify({st,calls}));assert.equal(st.development_graph.pending_reconciliation,true);assert.equal(nativeDispatches,2);assert.equal(nativeReconciles,1);assert.equal(candidateChecks.length,1);assert.equal(fs.existsSync(path.join(repo,"b.js")),false);assert.equal(fs.readFileSync(path.join(root,"native-fixture-repair","b.js"),"utf8"),"module.exports=43;\n");assert.equal((await w.startAnalysis(input,opts)).run_id,accepted.run_id);assert.equal(nativeDispatches,2);return;
+  assert.equal(st.durable.job_status,"BLOCKED",JSON.stringify({st,calls}));assert.equal(st.development_graph.pending_reconciliation,true);assert.equal(nativeDispatches,2);assert.equal(nativeReconciles,1);assert.equal(candidateChecks.length,1);assert.equal(fs.existsSync(path.join(repo,"b.js")),false);assert.equal(fs.readFileSync(path.join(root,"native-fixture-repair-2","b.js"),"utf8"),"module.exports=43;\n");assert.equal((await w.startAnalysis(input,opts)).run_id,accepted.run_id);assert.equal(nativeDispatches,2);return;
  }
  if(unknownNativeReply){
   assert.equal(st.durable.job_status,"BLOCKED",JSON.stringify({st,calls}));
@@ -1785,6 +1787,7 @@ for(const {redFirst,dispute,reviewFirst=false,candidateConflict=false,candidateA
  assert.equal(st.durable.job_status,"DONE",JSON.stringify({durable:st.durable,graph:result?.graph_results?.map(r=>({task_id:r.task_id,status:r.status,code:r.code,diagnosis_performed:r.diagnosis_performed,diagnosis_review_complete:r.diagnosis_review_complete,result:r.result})),calls,fixtureErrors}));
  assert.equal(result.state,"CANDIDATE_TESTS_AND_REVIEW_OBSERVED",JSON.stringify({graph:result.graph_results,calls,fixtureErrors}));
  assert.equal(result.mission_complete,false);assert.equal(result.patch_applied,false);
+ if(repairQuoteCase){assert.equal(fs.readFileSync(path.join(repo,"a.js"),"utf8"),"module.exports=42;\n//"+"x".repeat(13400)+"\n"+exactScoutQuote+"\n");assert.equal(calls.filter(x=>x==="source").length,1);}
  assert.equal(result.graph_results.length,simple?3:graph.length);
  if(["external-replan","external-field-recovery"].includes(researchRed)){assert.equal(st.chat_execution.plan_revision,1);assert.ok(st.chat_execution.admitted_work_graph.some(t=>t.task_id==="external_more"));assert.ok(!st.chat_execution.admitted_work_graph.some(t=>t.task_id==="external"));assert.ok(authority.loadDurable(accepted.run_id).manifest.workflow_input_refs.graph_plan_revision);assert.equal(result.graph_results.find(t=>t.task_id==="external_more").result.research_status,"SUPPORTED");assert.equal(calls.filter(x=>x==="source").length,1);}
  assert.ok(result.graph_results.every(r=>r.status==="RESULT"));
@@ -2034,6 +2037,12 @@ for(const {unchanged=false,researchRecovery=null,conflict=false,direct=false,nat
   assert.equal((await w.startAnalysis({repo,rawRequest,executionProfile:"PERSONAL_DEVELOPMENT"},opts)).run_id,accepted.run_id);assert.equal(generations,1);return;
  }
  assert.equal(st.durable.job_status,unchanged?"BLOCKED":"DONE",JSON.stringify(st.durable));assert.equal(r?.planning_completion?.complete,!unchanged,JSON.stringify(r));
+ if(unchanged||nativePositive){
+  const measured={calls:[...calls],nativePosts,generations,arbitrations};
+  const artifact=await require("./fixtures/retained-graph-mcp.cjs").assertRetainedGraphMcp({workflow:w,authority,runId:accepted.run_id,root,runtimeRoot,expectedComplete:!unchanged,expectedCapability:"design"});
+  if(nativePositive){assert.equal(artifact.payload.planning_deliverable.deliverable_ref,r.planning_deliverable.deliverable_ref);assert.deepEqual(artifact.payload.planning_correction_history,r.planning_correction_history);}
+  assert.deepEqual({calls,nativePosts,generations,arbitrations},measured);
+ }
  if(nativeUnresolved){
   assert.deepEqual(nativeErrors,[]);assert.equal(nativePosts,1);
   const refs=authority.loadDurable(accepted.run_id).manifest.workflow_input_refs;

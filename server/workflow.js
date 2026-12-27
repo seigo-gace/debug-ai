@@ -484,13 +484,13 @@ function graphScoutQuoteEvidence(graph,ancestors){
   }
   return [...out.values()];
 }
-function graphNativeCandidateTask({system,input,graph,ancestors,priorNativeIntent}){
+function graphNativeCandidateTask({system,input,graph,ancestors,priorNativeIntent,selectQuote=()=>true}){
   const legacyTask=system+"\n"+stableStringify(input),digest=task=>crypto.createHash("sha256").update(task,"utf8").digest("hex");
   // The old wire is available only for an exact prior immutable digest.
   // dispatchBoundNativeCandidate still independently checks the entire binding.
   const priorDigest=priorNativeIntent?.payload?.binding?.native_task_sha256;
   if(priorNativeIntent&&priorDigest===digest(legacyTask))return legacyTask;
-  const quotes=graphScoutQuoteEvidence(graph,ancestors);
+  const quotes=graphScoutQuoteEvidence(graph,typeof ancestors==="function"?ancestors():ancestors).filter(selectQuote);
   const task=quotes.length?system+"\n"+stableStringify({...input,scout_source_quotes_data_only:quotes}):legacyTask;
   if(priorNativeIntent&&priorDigest!==digest(task))throw Error("NATIVE_MIMO_INTENT_BINDING_MISMATCH");
   return task;
@@ -1953,7 +1953,34 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
       if(repairBase&&(repairBase.candidate_id!==candidate.id||repairBase.candidate_hash!==candidate.candidate_hash))throw Error("NATIVE_MIMO_REPAIR_BASE_MISMATCH");
       const previousCandidate=repairBase&&!priorNativeIntent?patchService.load(candidate.id):null;
       if(previousCandidate&&previousCandidate.candidate_hash!==candidate.candidate_hash)throw Error("NATIVE_MIMO_REPAIR_BASE_MISMATCH");
-      const nativeTask=repairSystem+(repairBase?"\nThe authorized scratch workspace already contains the exact previous isolated candidate. The original Git baseline is unchanged. Repair only the concrete fault, preserving valid prior edits; the resulting full diff is still measured against the original.":"")+"\n"+stableStringify(repairInput);
+      const repairTaskSystem=repairSystem+(repairBase?"\nThe authorized scratch workspace already contains the exact previous isolated candidate. The original Git baseline is unchanged. Repair only the concrete fault, preserving valid prior edits; the resulting full diff is still measured against the original.":"");
+      // The ordinary upstream projection can omit a previously verified quote
+      // near the end of a source page. The native Coder cannot rehydrate a
+      // Lord evidence ID itself. Reuse only the original graph's settled
+      // Scout observations, not a new source scan or a repair-model claim.
+      const nativeTask=graphNativeCandidateTask({system:repairTaskSystem,input:repairInput,graph,priorNativeIntent,
+        selectQuote:q=>{
+          if(!patchPacket.payload.evidence_refs.includes(q.evidence_id))throw Error("NATIVE_REPAIR_ORIGINAL_GRAPH_BINDING_MISMATCH");
+          return !(repairInput.upstream_tool_evidence||[]).some(r=>r.evidence_id===q.evidence_id&&r.tool==="source.read"&&r.data?.path===q.path&&r.data.sha256===q.source_sha256&&typeof r.data.content==="string"&&r.data.content.includes(q.source_quote));
+        },
+        ancestors:()=>{
+        const originalTask=graph.find(t=>t.task_id===initial.work_id&&t.kind==="candidate"&&t.role==="patch_engineer");
+        const originalRow=originalTask&&load(originalTask);
+        if(originalRow?.status!=="RESULT"||originalRow.binding!==initial.graph_binding||
+          originalRow.observation?.result?.native_mimo_receipt?.binding_digest!==initial.binding_digest||
+          initial.packet_digest!==patchPacket.packet_digest||originalRow.observation?.patch_packet?.packet_digest!==initial.packet_digest)
+          throw Error("NATIVE_REPAIR_ORIGINAL_GRAPH_BINDING_MISMATCH");
+        const ancestors=new Map();
+        function collect(id){
+          if(ancestors.has(id))return;
+          const node=graph.find(t=>t.task_id===id),saved=node&&load(node);
+          if(saved?.status!=="RESULT")throw Error("NATIVE_REPAIR_ORIGINAL_GRAPH_BINDING_MISMATCH");
+          ancestors.set(id,saved.observation);
+          for(const parent of node.depends_on)collect(parent);
+        }
+        for(const id of originalTask.depends_on)collect(id);
+        return ancestors;
+      }});
       const prepared=await dispatchBoundNativeCandidate({workId:"repair:"+candidate.id,attempt:attempt+1,candidateBinding,packet:patchPacket,nativeTask,nativeIntentKey,priorNativeIntent,admissionRef,stage,reconcileOnDisconnect:true,repairBase,previousCandidate});
       if(sameIsolatedChange(prepared.candidate,candidate))throw Error("PATCH_CANDIDATE_NO_DELTA");
       return {...prepared,candidate:persist?patchService.persistCandidate(prepared.candidate):prepared.candidate};

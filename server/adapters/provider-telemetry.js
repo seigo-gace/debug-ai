@@ -5,6 +5,9 @@ const object=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
 const finite=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0?v:null;
 const count=v=>Number.isSafeInteger(v)&&v>=0?v:null;
 const COUNT_FIELDS=["prompt_tokens","completion_tokens","total_tokens"];
+function hasReasoningCount(raw){
+  return object(raw)&&(Object.hasOwn(raw,"thinking_tokens")||object(raw.completion_tokens_details)&&Object.hasOwn(raw.completion_tokens_details,"reasoning_tokens"));
+}
 function normalizeProviderUsage(raw){
   if(!object(raw))return null;
   const out={};
@@ -14,8 +17,11 @@ function normalizeProviderUsage(raw){
   if(Object.hasOwn(raw,"total_tokens")&&(out.total_tokens===null||!Number.isSafeInteger(out.prompt_tokens)||!Number.isSafeInteger(out.completion_tokens)||!Number.isSafeInteger(out.prompt_tokens+out.completion_tokens)||out.total_tokens!==out.prompt_tokens+out.completion_tokens)){
     for(const k of COUNT_FIELDS)out[k]=null;
   }
-  if(Object.hasOwn(raw,"thinking_tokens")){
-    const n=count(raw.thinking_tokens);
+  // Native completion details and the historical flat provider field are
+  // two observations of the same counter. Only explicit, consistent counts
+  // bounded by the normalized completion can be measured; never infer.
+  if(hasReasoningCount(raw)){
+    const n=alias([[raw,"thinking_tokens"],[raw.completion_tokens_details,"reasoning_tokens"]],count);
     out.thinking_tokens=n!==null&&Number.isSafeInteger(out.completion_tokens)&&n<=out.completion_tokens?n:null;
   }
   if(typeof raw.claimed_applied==="boolean")out.claimed_applied=raw.claimed_applied;
@@ -69,7 +75,11 @@ function createTerminalProviderMetrics(){
            (!Number.isSafeInteger(raw.prompt_tokens+raw.completion_tokens)||raw.total_tokens!==raw.prompt_tokens+raw.completion_tokens)){
           for(const key of COUNT_FIELDS)ambiguous.add(key);
         }
-        for(const key of [...COUNT_FIELDS,"thinking_tokens"])if(Object.hasOwn(raw,key))observe(key,usage?.[key],count(raw[key])===null);
+        for(const key of COUNT_FIELDS)if(Object.hasOwn(raw,key))observe(key,usage?.[key],count(raw[key])===null);
+        // Observe the canonical alias across terminal chunks as one field.
+        // Explicit malformed, out-of-bound or conflicting aliases must not
+        // be rehabilitated by a later valid-looking report.
+        if(hasReasoningCount(raw))observe("thinking_tokens",usage?.thinking_tokens,usage?.thinking_tokens===null);
         if(Object.hasOwn(raw,"claimed_applied"))observe("claimed_applied",usage?.claimed_applied,typeof raw.claimed_applied!=="boolean");
         if(Object.hasOwn(raw,"prompt_tokens_details")&&raw.prompt_tokens_details!==null){
           const details=raw.prompt_tokens_details;

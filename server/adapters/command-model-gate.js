@@ -653,14 +653,6 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
       const completion_kind=choice?.finish_reason==="length"?"OUTPUT_LIMIT":(choice?.message?.tool_calls?.length||streamInfo?.unexpected_tool_call)?"UNEXPECTED_TOOL_CALL":typeof content!=="string"||!content.trim()?(streamInfo?.reasoning_present||typeof choice?.message?.reasoning_content==="string"&&choice.message.reasoning_content.trim()?"REASONING_ONLY":"EMPTY_FINAL"):"OTHER_FINISH";
       // A complete length-terminated Personal Planner response carries
       // finite admission and usage observations, never a usable partial plan.
-      // Native llama.cpp usage reports reasoning in completion details,
-      // while the historical Lord adapter recognizes thinking_tokens.
-      // This receipt observes either explicit field only if all supplied
-      // aliases agree and the separately normalized completion permits it.
-      const details=usage?.completion_tokens_details;
-      const reasoningAliases=[...(usage&&Object.hasOwn(usage,"thinking_tokens")?[usage.thinking_tokens]:[]),
-        ...(details&&Object.hasOwn(details,"reasoning_tokens")?[details.reasoning_tokens]:[])];
-      const reportedThinking=reasoningAliases.length&&Number.isSafeInteger(telemetry.completion_tokens)&&reasoningAliases.every(n=>Number.isSafeInteger(n)&&n>=0&&n<=telemetry.completion_tokens&&n===reasoningAliases[0])?reasoningAliases[0]:null;
       const plannerOutputLimit=model==="deepseek4b"&&completion_kind==="OUTPUT_LIMIT"&&
         [PERSONAL_PLAN_ENVELOPE,PERSONAL_DEVELOPMENT_SELECTION_ENVELOPE,PERSONAL_PLANNING_SELECTION_ENVELOPE].includes(options.outputEnvelope)?
         {output_family:options.outputEnvelope,finish_reason:"length",requested_max_tokens:maxTokens,wire_max_tokens:body.max_tokens,
@@ -668,7 +660,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
           reasoning_budget_tokens:inferenceSupportReceipt?.reasoning_budget_tokens??body.reasoning_budget_tokens??null,
           answer_reserve_tokens:inferenceSupportReceipt?.answer_reserve_tokens??null,
           reasoning_budget_status:inferenceSupportReceipt?.reasoning_budget_status??"UNCONFIRMED",
-          thinking_tokens:reportedThinking,total_tokens:telemetry.total_tokens??null}:null;
+          thinking_tokens:telemetry.thinking_tokens??null,total_tokens:telemetry.total_tokens??null}:null;
       reject("COMMAND_GATE_INCOMPLETE_RESPONSE",{telemetry,completion_kind,work_item_step_max_tokens:options.outputEnvelope===WORK_ITEM_ENVELOPE?dispatchMaxTokens:null,...(localBudget?{local_context_budget:localBudget}:{}),...(plannerOutputLimit?{planner_output_limit:plannerOutputLimit}:{})});
     }
     if(options.outputEnvelope===WORK_ITEM_ENVELOPE){

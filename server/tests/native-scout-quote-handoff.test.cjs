@@ -13,6 +13,12 @@ test("native candidate binds only exact own visible source quote and preserves h
  const stored=task=>({payload:{binding:{native_task_sha256:digest(task)}}});
  assert.equal(graphNativeCandidateTask({...args,priorNativeIntent:stored(task)}),task);
  assert.equal(graphNativeCandidateTask({...args,priorNativeIntent:stored(legacy)}),legacy);
+ // A legacy bound task does not need the new source projection. A new
+ // exact task verifies its original receipt ancestors, never silently accepts
+ // a foreign digest; an already visible quote adds no duplicate input.
+ assert.equal(graphNativeCandidateTask({...args,ancestors:()=>{throw Error("UNAVAILABLE_ANCESTORS");},priorNativeIntent:stored(legacy)}),legacy);
+ assert.throws(()=>graphNativeCandidateTask({...args,ancestors:()=>{throw Error("UNAVAILABLE_ANCESTORS");},priorNativeIntent:stored(task)}),/UNAVAILABLE_ANCESTORS/);
+ assert.equal(graphNativeCandidateTask({...args,selectQuote:()=>false}),legacy);
  assert.throws(()=>graphNativeCandidateTask({...args,priorNativeIntent:stored("foreign")}),/NATIVE_MIMO_INTENT_BINDING_MISMATCH/);
  for(const patch of [{comparison:{...q.comparison,source_quote:"invented"}},{comparison:{...q.comparison,source_quote:"hiddenEnd"}},{comparison:{...q.comparison,source_ref:"TRE_"+"a".repeat(24)}},{evidence_refs:[]}])assert.throws(()=>graphScoutQuoteEvidence(graph,new Map([["s",{...observation,result:{claims:[{...q,...patch}]}}]])),/GRAPH_SCOUT_QUOTE_EVIDENCE_MISMATCH/);
  assert.throws(()=>graphScoutQuoteEvidence(graph,new Map([["s",{...observation,tool_evidence:[]}]])),/GRAPH_SCOUT_QUOTE_EVIDENCE_MISMATCH/);

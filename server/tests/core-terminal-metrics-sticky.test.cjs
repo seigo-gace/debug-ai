@@ -59,3 +59,14 @@ test("independent conflicting aliases and invalid explicit fields remain unknown
   if(mode==="role")assert.equal(m.claimed_applied,null);
  });
 });
+
+test("actual admitted native Role and Chat SSE preserve standardized thinking counts",async t=>{
+ const totals={prompt_tokens:800,completion_tokens:20,total_tokens:820};
+ const a={usage:{...totals,completion_tokens_details:{reasoning_tokens:8}}};
+ const b={usage:{...totals,thinking_tokens:8}};
+ const bad={usage:{...totals,thinking_tokens:8,completion_tokens_details:{reasoning_tokens:9}}};
+ for(const mode of ["role","chat"])for(const [rows,wanted] of [[[a,b],8],[[a,bad,a],null]])await t.test(mode+" "+wanted,async t=>{
+   const f=await fixture(t,{wire:chunk(answer,"stop",rows[0])+rows.slice(1).map(terminal).join("")+done});const result=await f.invoke(mode);
+   assert.equal(result.content,answer);assert.equal(result.telemetry.thinking_tokens,wanted);assert.equal(result.telemetry.total_tokens,820);assert.equal(f.posts(),1);
+ });
+});

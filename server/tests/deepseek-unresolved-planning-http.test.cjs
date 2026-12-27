@@ -89,6 +89,11 @@ for(const capability of ["design","planning"]){
   assert.ok(retained);assert.deepEqual(retained.output.unknowns,[unknown]);assert.equal(retained.output.disposition,"NEEDS_EVIDENCE");assert.equal(retained.planning_unknown_retention.composed_digest,retained.output_digest);
   const resolution=durableCalls.find(c=>c.revision_resolutions?.length);assert.ok(resolution);assert.equal(resolution.revision_resolutions[0].unknown,unknown);assert.equal(resolution.revision_resolutions[0].quote,literal);assert.equal(resolution.revision_resolution_digest,contentHash(resolution.revision_resolutions));
   assert.equal((await w.startAnalysis(input,opts)).run_id,accepted.run_id);assert.equal(f.posts.length,3);assert.equal(fs.readFileSync(path.join(repo,"a.js"),"utf8"),sourceCode);
+  if(withAcceptance){
+   const artifact=await require("./fixtures/retained-graph-mcp.cjs").assertRetainedGraphMcp({workflow:w,authority,runId:accepted.run_id,root,runtimeRoot:rt,expectedComplete:true,expectedCapability:capability});
+   assert.equal(artifact.payload.planning_deliverable.deliverable_ref,final.planning_deliverable.deliverable_ref);
+   assert.equal(f.posts.length,3);assert.equal(reads,2);assert.equal(artifacts.length,2);
+  }
  });
 }
 
