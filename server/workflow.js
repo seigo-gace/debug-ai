@@ -5077,6 +5077,36 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   // General development already produced an isolated candidate. The
   // controlling parent's existing explicit approval entry can use it
   // directly; do not manufacture a diagnosis or regenerate a candidate.
+  // The final graph proves historical candidate delivery. The current
+  // candidate reference is a separate, bounded owner read, not an approval
+  // or a new repository revision check. Missing/corrupt artifacts never
+  // cause regeneration or change the historical acceptance receipt.
+  function candidateReferenceStatus(runId,delivery,expectedGeneration){
+    if(!authority?.durableEnabled?.()||!patchService?.load||delivery?.status!=="VERIFIED_CANDIDATE_AVAILABLE"||
+      typeof delivery.candidate_id!=="string"||!/^patch_[a-f0-9]{24}$/.test(delivery.candidate_id)||typeof delivery.candidate_hash!=="string"||!/^[a-f0-9]{64}$/.test(delivery.candidate_hash))return "UNAVAILABLE";
+    try{
+      const {state,manifest}=authority.loadDurable(runId),refs=manifest.workflow_input_refs,cursor=manifest.workflow_cursor;
+      if(state.generation!==expectedGeneration||state.job_status!=="DONE"||manifest.cancellation!==null||activeRuns.has(runId)||chatPatchTails.has(runId)||chatApprovalTails.has(runId)||
+        !refs?.analysis_input||!refs.development_graph_result||cursor.step_id!==WorkflowStepId.FINAL_ANALYSIS||cursor.step_phase!==StepPhase.DONE||cursor.step_result_ref!==refs.development_graph_result)return "UNAVAILABLE";
+      const input=loadDurableAnalysisInput({authority,recordPath:refs.analysis_input}),graph=loadStageRef(runId,"development_graph_result").payload;
+      if(input.record.run_id!==runId||!input.payload.chat_origin||graph.run_id!==runId||graph.input_digest!==input.record.payload_digest||graph.repository_revision!==manifest.snapshot_refs?.repository_snapshot_id||
+        graph.candidate?.candidate_id!==delivery.candidate_id||graph.candidate?.candidate_hash!==delivery.candidate_hash||
+        !graph.result_evidence?.some(r=>r.evidence_id===delivery.candidate_evidence?.evidence_id&&contentHash(r)===contentHash(delivery.candidate_evidence)))return "UNAVAILABLE";
+      const plan=effectiveGraphPlan(runId,input.record),task=plan?.candidate?.model_selection?.work_graph?.find(t=>t.kind==="candidate"),row=graph.graph_results?.find(r=>r.task_id===task?.task_id);
+      if(!task||!row)return "UNAVAILABLE";
+      const original=loadStageRef(runId,graphTaskKey(task.task_id))?.payload,packet=original?.observation?.patch_packet;
+      if(original?.status!=="RESULT"||original.observation.result?.candidate_id!==row.result?.candidate_id||original.observation.result?.candidate_hash!==row.result?.candidate_hash||
+        packet?.payload?.run_id!==runId||packet.payload.repository_revision!==graph.repository_revision||packet.payload.requirement_contract?.input?.verbatim_request!==input.payload.raw_request)return "UNAVAILABLE";
+      assertPatchRequirements(packet);
+      let candidate;
+      try{candidate=patchService.load(delivery.candidate_id,{referenceObservation:true});}catch(error){return error?.message==="PATCH_CANDIDATE_NOT_FOUND"?"EXPIRED_OR_MISSING":"UNAVAILABLE";}
+      assertCandidateIntegrity(candidate);
+      if(candidate.id!==delivery.candidate_id||candidate.candidate_hash!==delivery.candidate_hash||candidate.repo!==state.project_dir||
+        candidate.requirement_binding?.packet_digest!==packet.packet_digest||contentHash(candidate.requirement_binding)!==contentHash(packet)||
+        contentHash(candidate.operations)!==contentHash(delivery.candidate_evidence.payload.value.operations)||contentHash(candidate.files)!==contentHash(delivery.files))return "UNAVAILABLE";
+      return "RETAINED";
+    }catch{return "UNAVAILABLE";}
+  }
   async function graphApprovalAdmission({runId,candidateId,candidateHash,decision,repo}){
     if(!authority?.durableEnabled?.())return null;
     const {state,manifest}=authority.loadDurable(runId),inputRef=manifest.workflow_input_refs?.analysis_input;
@@ -5829,6 +5859,6 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
   }
   async function promote(asset){assertPromotable(asset);if(!tgserver)throw new Error("TGSERVER_ADAPTER_REQUIRED");return tgserver.promote(asset);}
   async function searchKnowledge(query,opts={}){if(!tgserver)throw new Error("TGSERVER_ADAPTER_REQUIRED");return tgserver.search(query,opts);}
-  return{commandModuleStatus:commandModule.status,evaluateCommandModule:evaluateNewCommandPlan,collectPlanningEvidence,executeGraphReasoningPhase,continueRoleTask,continueDiagnoserTask,runAnalysis,startAnalysis,findChatAnalysis,resumeAnalysis,recoverStartup,processPendingAutoTeaching,pendingAutoTeachingCount,patchCandidate,continueChatPatch,chatPatchPreview,approveChatPatch,startCodegenBenchmark,codegenBenchmarkStatus,startInvestigationBenchmark,investigationBenchmarkStatus,startModelAbBenchmark,modelAbBenchmarkStatus,approveAndVerify,verifyReadOnly,status,inspect,promote,searchKnowledge};
+  return{commandModuleStatus:commandModule.status,evaluateCommandModule:evaluateNewCommandPlan,collectPlanningEvidence,executeGraphReasoningPhase,continueRoleTask,continueDiagnoserTask,runAnalysis,startAnalysis,findChatAnalysis,resumeAnalysis,recoverStartup,processPendingAutoTeaching,pendingAutoTeachingCount,patchCandidate,candidateReferenceStatus,continueChatPatch,chatPatchPreview,approveChatPatch,startCodegenBenchmark,codegenBenchmarkStatus,startInvestigationBenchmark,investigationBenchmarkStatus,startModelAbBenchmark,modelAbBenchmarkStatus,approveAndVerify,verifyReadOnly,status,inspect,promote,searchKnowledge};
 }
 module.exports={acquireGraphExternalEvidence,citedResultEvidence,graphCandidateReviewEvidence,chatCandidateReceiptStatus,candidateContractReviewStatus,claimValidationFailure,matchingScoutRefreshPin,observedAssertionFields,hypothesisFeedback,activeHypothesisMaterial,difficultHypothesisConflict,consultationDependencyEvidence,boundedHypothesisFeedback,createWorkflow,parseJson,roleOutput,toolEvidenceRecords,toolAudit,pickDiagnosisStatement,publicLocalEvidence,publicHypothesisReviewEvidence,makePublicHypothesisReviewPayload,addBoundedTestDependencyEvidence,dapFailureChecks,activeDapHint,dapHintProtocol,reviewStreamEvidence,reviewableVerificationCheck,failedCandidateEvidence,evidencePromptView,canonicalToolEvidence,canRecoverLegacyAuthorityStatus,downstreamToolEvidenceView,causalEvidencePromptView,codeScoutEvidencePromptView,localEvidenceProjectionShadow,repositorySnapshotId};

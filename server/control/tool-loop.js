@@ -332,11 +332,16 @@ function scoutSourceIssues(value,observations,expectedContract=null,user=null,re
     if(!files.includes(mismatch.file)||typeof mismatch.observed!=="string"||!mismatch.observed.length||!reads.some(r=>r.data.path===mismatch.file&&r.data.content.includes(mismatch.observed)))issues.push({reason:"EXACT_OBSERVED_QUOTE_REQUIRED",path:mismatch.file});
   }
   const quoteRequired=/\b(?:actual|exact|verbatim)\s+source\s+quotes?\b/i.test(taskText);
-  const quotePaths=quoteRequired?[...new Set(calls.flatMap(node=>{
+  // An explicit named-scope quote request is also a source contract when
+  // no file:symbol call trace was requested. Read coverage alone must not
+  // silently satisfy the requested quotation; excluded/unresolved paths
+  // remain governed by the existing scope/unknown rules.
+  const namedQuotePaths=quoteRequired?requested.filter(file=>files.includes(file)&&reads.some(r=>r.data.path===file)):[];
+  const quotePaths=quoteRequired?[...new Set([...namedQuotePaths,...calls.flatMap(node=>{
     if(typeof node!=="string"||!node.includes(":"))return [];
     const index=node.indexOf(":"),file=node.slice(0,index),symbol=node.slice(index+1);
     return files.includes(file)&&symbol.trim()&&reads.some(r=>r.data.path===file&&scoutSymbolPresent(r.data,symbol))?[file]:[];
-  }))]:[];
+  })])]:[];
   issues.push(...scoutClaimSourceIssues(value,observations,registered,quotePaths));
   return [...new Map(issues.map(issue=>[stableJson(issue),issue])).values()];
 }

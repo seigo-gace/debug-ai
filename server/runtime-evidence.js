@@ -123,7 +123,7 @@ function sameVersion(left, right) {
   return left.dev === right.dev && left.ino === right.ino && left.size === right.size && left.mtimeMs === right.mtimeMs && left.ctimeMs === right.ctimeMs;
 }
 
-function readBoundedFile(file, maxBytes) {
+function readBoundedFile(file, maxBytes, {strictUtf8=false}={}) {
   const initial = fs.lstatSync(file);
   if (!initial.isFile() || initial.isSymbolicLink() || initial.nlink !== 1 || initial.size > maxBytes) return null;
   const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0);
@@ -141,7 +141,8 @@ function readBoundedFile(file, maxBytes) {
     const after = fs.fstatSync(fd);
     const named = fs.lstatSync(file);
     if (offset !== before.size || !sameVersion(before, after) || !sameVersion(after, named)) return null;
-    return { text: buffer.subarray(0, offset).toString("utf8"), stat: after };
+    const bytes=buffer.subarray(0,offset);
+    return { text: strictUtf8?new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes):bytes.toString("utf8"), stat: after };
   } finally {
     fs.closeSync(fd);
   }
@@ -323,4 +324,4 @@ class RuntimeEvidenceStore {
   }
 }
 
-module.exports = { RuntimeEvidenceStore, scrub, safeRunId };
+module.exports = { RuntimeEvidenceStore, scrub, safeRunId, readBoundedFile };

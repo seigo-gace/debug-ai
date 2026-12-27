@@ -123,10 +123,24 @@ class PatchService {
     return candidate;
   }
 
-  load(id) {
+  load(id, {referenceObservation=false}={}) {
+    // Availability readback, unlike execution, must not confuse an unreadable
+    // or over-budget candidate with confirmed absence. Reuse the bounded
+    // existing regular-file reader and canonical candidate validator.
+    if(referenceObservation&&(typeof id!=="string"||!/^patch_[a-f0-9]{24}$/.test(id)))throw Error("PATCH_CANDIDATE_REFERENCE_UNAVAILABLE");
     const p = path.join(this.candidates, `${id}.json`);
-    if (!fs.existsSync(p)) throw new Error("PATCH_CANDIDATE_NOT_FOUND");
-    const candidate = JSON.parse(fs.readFileSync(p, "utf8"));
+    let candidate;
+    if(referenceObservation){
+      const root=fs.lstatSync(this.candidates);
+      if(!root.isDirectory()||root.isSymbolicLink())throw Error("PATCH_CANDIDATE_REFERENCE_UNAVAILABLE");
+      try{fs.lstatSync(p);}catch(error){if(error?.code==="ENOENT")throw Error("PATCH_CANDIDATE_NOT_FOUND");throw error;}
+      const loaded=require("./runtime-evidence.js").readBoundedFile(p,require("../orchestrator/durable-primitives.js").DEFAULT_JSON_LIMITS.maxBytes,{strictUtf8:true});
+      if(!loaded)throw Error("PATCH_CANDIDATE_REFERENCE_UNAVAILABLE");
+      candidate=JSON.parse(loaded.text);
+    }else{
+      if (!fs.existsSync(p)) throw new Error("PATCH_CANDIDATE_NOT_FOUND");
+      candidate=JSON.parse(fs.readFileSync(p,"utf8"));
+    }
     assertBoundCandidatePlans(candidate);
     if(candidate.requirement_binding!==undefined){assertCandidateIntegrity(candidate);assertPatchRequirements(candidate.requirement_binding,{operations:candidate.operations});}
     return candidate;
