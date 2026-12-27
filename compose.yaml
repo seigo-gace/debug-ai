@@ -107,6 +107,8 @@ services:
       DEBUG_AI_TEACHING_PAID_CALL_RESERVE_USD: ${DEBUG_AI_TEACHING_PAID_CALL_RESERVE_USD:-0.01}
       DEBUG_AI_HOST: 127.0.0.1
       DEBUG_AI_PORT: ${DEBUG_AI_PORT:-8787}
+      DEBUGAI_URL: http://127.0.0.1:${DEBUG_AI_PORT:-8787}
+      PATH: /app/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       DEBUG_AI_GROQ_URL: ${DEBUG_AI_GROQ_URL:-}

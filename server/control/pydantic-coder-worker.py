@@ -34,6 +34,14 @@ def rpc(kind,**payload):
         raise RuntimeError(code)
     return response.get("value")
 
+# Diagnostic correlation, not identity/authority or a generation receipt.
+# The durable owner already binds the Scout and accounts each MODEL_REQUEST.
+def scout_correlation(binding_digest,model_request):
+    if (type(binding_digest) is not str or len(binding_digest)!=64 or any(c not in "0123456789abcdef" for c in binding_digest)
+            or type(model_request) is not int or not 1<=model_request<=128):
+        return None
+    return hashlib.sha256(f"debugai.native-scout-correlation/v1\n{binding_digest}\n{model_request}".encode("utf-8")).hexdigest()
+
 def _strict_json(raw):
     def unique_pairs(pairs):
         values={}
@@ -423,6 +431,20 @@ def main():
             observation["ambiguous"]=True
             return
         observation["request"]=request;observation["wire"]=raw
+        support=config["inference_support"]
+        if (isinstance(support,dict) and support.get("schema")=="gace.ai-core.inference-support/v1" and support.get("purpose")=="code_scout"
+                and config["model"]=="/models/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf"):
+            correlation=scout_correlation(config.get("binding_digest"),accounting.calls)
+            if correlation is not None:
+                # The request hook runs after the existing admitted accounting
+                # and any exact capacity retry-wire check. No prompt/body,
+                # support receipt or budget is modified. Distinct accounting
+                # ordinals correlate distinct attempts, including a refused one.
+                header="X-AI-Core-Scout-Correlation"
+                if request.headers.get_list(header):
+                    observation["ambiguous"]=True
+                    raise RuntimeError("SCOUT_CORRELATION_HEADER_AMBIGUOUS")
+                request.headers[header]=correlation
     async def support_response(response):
         if config.get("mode")=="scout" and config["inference_support"]:
             observation=model.scout_failure_observation

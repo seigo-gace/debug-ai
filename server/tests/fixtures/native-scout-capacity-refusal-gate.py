@@ -9,14 +9,14 @@ import runtime.model_gate as exact_gate
 assert Path(exact_gate.__file__).resolve()==(CORE/'runtime/model_gate.py').resolve()
 gate_source_sha=hashlib.sha256(Path(exact_gate.__file__).read_bytes()).hexdigest()
 # Explicit known source candidates only; retain old proof reproducibility.
-assert gate_source_sha in ('a4f8cdf1d93dc666797946289db5981f1670b121914c45fa83c7734adef328aa','f38f8e52d24133b5766a8e3be0d66e549c0ae25e0e5b1b4cd0d8dffb6ec622c8','cb41fcbe8a2a2f5c7fb70e41b09d0dd32e67f63781d1edacf4ad5064da5431d1')
+assert gate_source_sha in ('a4f8cdf1d93dc666797946289db5981f1670b121914c45fa83c7734adef328aa','f38f8e52d24133b5766a8e3be0d66e549c0ae25e0e5b1b4cd0d8dffb6ec622c8','cb41fcbe8a2a2f5c7fb70e41b09d0dd32e67f63781d1edacf4ad5064da5431d1','9612523487c38b00252792d05a81d631d925f4371ff313f5a11c02aa3c8b172a','7ad10d87d36126532a464683680c5d116beebfd3788fa39a906a3c5f0e3d72de')
 MODEL='/models/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf'
 class Driver:
  def running(self,spec):return True
  def healthy(self,spec):return True
  def start(self,spec):raise RuntimeError('unexpected physical launch')
  def stop(self,spec):raise RuntimeError('unexpected stop')
-counts={'count':0,'gen':0};stream_modes=[];actual_counts=[];request_digests=[];source_rows={};retry=os.getenv('C_NATIVE_422_RETRY')=='1';second=os.getenv('C_NATIVE_422_SECOND')=='1';bad=os.getenv('C_NATIVE_422_BAD','');projected=os.getenv('C_NATIVE_422_PROJECTED')=='1'
+counts={'count':0,'gen':0};stream_modes=[];correlations=[];correlation_test=os.getenv('C_NATIVE_CORRELATION')=='1';actual_counts=[];request_digests=[];source_rows={};retry=os.getenv('C_NATIVE_422_RETRY')=='1';second=os.getenv('C_NATIVE_422_SECOND')=='1';bad=os.getenv('C_NATIVE_422_BAD','');projected=os.getenv('C_NATIVE_422_PROJECTED')=='1'
 class Backend(BaseHTTPRequestHandler):
  def log_message(self,*_):pass
  def reply(self,payload):
@@ -53,6 +53,10 @@ spec={'service':'mimo9b','model_id':MODEL,'backend_port':backend.server_address[
 coordinator=Coordinator({'mimo9b':spec},Driver(),max_loaded=1,max_active=1)
 GateHandler=make_handler(coordinator,'mimo9b','fixture-only')
 class FixtureGate(GateHandler):
+ def do_POST(self):
+  if correlation_test and self.path=='/v1/chat/completions':
+   correlations.append(self.headers.get_all('X-AI-Core-Scout-Correlation') or [])
+  return super().do_POST()
  def _send(self,status,payload,*,headers=()):
   if status!=422 or not bad:return super()._send(status,payload,headers=headers)
   raw=json.dumps(payload,ensure_ascii=False).encode()
@@ -69,7 +73,11 @@ class FixtureGate(GateHandler):
 gate=ThreadingHTTPServer(('127.0.0.1',0),FixtureGate)
 for x in (backend,gate):threading.Thread(target=x.serve_forever,daemon=True).start()
 try:
- env={**os.environ,'FACTORY_GATE_URL':f'http://127.0.0.1:{gate.server_address[1]}/v1','FACTORY_GATE_KEY':'fixture-only','NO_PROXY':'127.0.0.1,localhost','no_proxy':'127.0.0.1,localhost'};env={k:v for k,v in env.items() if not(k.lower().endswith('_proxy') and k.lower()!='no_proxy')};p=subprocess.run(sys.argv[1:],env=env)
+ env={**os.environ,'FACTORY_GATE_URL':f'http://127.0.0.1:{gate.server_address[1]}/v1','FACTORY_GATE_KEY':'fixture-only','NO_PROXY':'127.0.0.1,localhost','no_proxy':'127.0.0.1,localhost'};env={k:v for k,v in env.items() if not(k.lower().endswith('_proxy') and k.lower()!='no_proxy')};p=subprocess.run(sys.argv[1:],env=env,**({'capture_output':True,'text':True} if correlation_test else {}))
+ if correlation_test:
+  print(p.stdout,end='');print(p.stderr,end='',file=sys.stderr);rows=[json.loads(line.split('SCOUT_CORRELATION_EXPECTED ',1)[1]) for line in p.stdout.splitlines() if 'SCOUT_CORRELATION_EXPECTED ' in line];assert len(rows)==1
+  assert len(correlations)==4 and correlations==[[v] for v in rows[0]] and len(set(rows[0]))==4,(correlations,rows)
+  print('SCOUT_CORRELATION_EXACT',json.dumps({'attempts':len(correlations),'unique':len(set(rows[0])),'exact_binding_ordinal':True,'one_header_per_attempt':True,'retries':1}))
  print('B40_NATIVE_SUMMARY',json.dumps({'counts':counts,'active':coordinator.active,'orphaned':sorted(coordinator.orphaned),'returncode':p.returncode}));assert counts==({'count':1,'gen':0} if os.getenv('C_NATIVE_422_INITIAL')=='1' else {'count':4,'gen':2} if second else {'count':4,'gen':3} if retry and not bad and not projected and not os.getenv('C_NATIVE_422_LIMIT') else {'count':3,'gen':2}) and coordinator.active['mimo9b']==0 and not coordinator.orphaned;print('CAPACITY_REFUSAL_COUNTS',json.dumps({'counts':actual_counts,'request_digests':request_digests,'model_dispatches':counts['gen']}));print('SCOUT_STREAM_MODES',json.dumps(stream_modes));sys.exit(p.returncode)
 finally:
  for x in (gate,backend):x.shutdown();x.server_close()
