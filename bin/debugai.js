@@ -321,7 +321,16 @@ async function execute(argv,{env=process.env,cwd=process.cwd()}={}){
       runId=String(parsed.flags["run-id"]||session?.run_id||"");if(!runId)throw Error("PATCH_RUN_ID_REQUIRED");
       selectedPaths=splitList(parsed.flags.paths);
     }
-    const [inspection,status]=await Promise.all([request(`/v1/inspect/${encodeURIComponent(runId)}`),request(`/v1/status/${encodeURIComponent(runId)}`)]);if(status?.run_id!==runId)throw Error("PATCH_STATUS_RUN_RECEIPT_MISMATCH");if(inspection?.run?.run_id!==runId)throw Error("PATCH_INSPECT_RUN_RECEIPT_MISMATCH");const record=inspection?.artifacts?.analysis,analysis=record?.payload;if(!analysis)throw new Error("PATCH_ANALYSIS_ARTIFACT_REQUIRED");if(Object.hasOwn(record,"run_id")&&record.run_id!==runId||Object.hasOwn(analysis,"run_id")&&analysis.run_id!==runId)throw Error("PATCH_ANALYSIS_RUN_RECEIPT_MISMATCH");result=await request("/v1/patch-candidate",{method:"POST",body:{runId,analysis,repo:status.project_dir,selectedPaths,context:task,task}});if(result?.run_id!==runId)throw Error("PATCH_RUN_RECEIPT_MISMATCH_OUTCOME_UNKNOWN");saveState(sessionFile,{server:base,run_id:runId,repo:status.project_dir,updated_at:new Date().toISOString()});
+    const [inspection,status]=await Promise.all([request(`/v1/inspect/${encodeURIComponent(runId)}`),request(`/v1/status/${encodeURIComponent(runId)}`)]);if(status?.run_id!==runId)throw Error("PATCH_STATUS_RUN_RECEIPT_MISMATCH");if(inspection?.run?.run_id!==runId)throw Error("PATCH_INSPECT_RUN_RECEIPT_MISMATCH");
+    // The current inspect.run is a full authorized status projection. A
+    // same-Run response for a different repository cannot supply a patch
+    // target. Historical nested receipts without a schema may omit project_dir;
+    // the modern full status schema requires it, and any conflicting or
+    // malformed explicit value is never silently ignored.
+    const patchRepo=status.project_dir;
+    if(typeof patchRepo!=="string"||!patchRepo.trim()||patchRepo.includes("\0")||!(path.posix.isAbsolute(patchRepo)||/^[A-Za-z]:[\\/]/.test(patchRepo))||
+      (inspection.run.schema==="debugai.run-status/v1"||Object.hasOwn(inspection.run,"project_dir"))&&inspection.run.project_dir!==patchRepo)throw Error("PATCH_REPOSITORY_RECEIPT_MISMATCH");
+    const record=inspection?.artifacts?.analysis,analysis=record?.payload;if(!analysis)throw new Error("PATCH_ANALYSIS_ARTIFACT_REQUIRED");if(Object.hasOwn(record,"run_id")&&record.run_id!==runId||Object.hasOwn(analysis,"run_id")&&analysis.run_id!==runId)throw Error("PATCH_ANALYSIS_RUN_RECEIPT_MISMATCH");result=await request("/v1/patch-candidate",{method:"POST",body:{runId,analysis,repo:status.project_dir,selectedPaths,context:task,task}});if(result?.run_id!==runId)throw Error("PATCH_RUN_RECEIPT_MISMATCH_OUTCOME_UNKNOWN");saveState(sessionFile,{server:base,run_id:runId,repo:status.project_dir,updated_at:new Date().toISOString()});
   }else if(command==="verify"){
     if(Object.hasOwn(parsed.flags,"input-json")){
       if(parsed.positional.length||Object.keys(parsed.flags).some(k=>!["input-json","url","no-summary"].includes(k)))throw Error("VERIFY_STRUCTURED_FLAG_CONFLICT");

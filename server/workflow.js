@@ -4766,12 +4766,22 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
     if(ref&&loadDurableAnalysisInput({authority,recordPath:ref}).payload.research_roles)throw new Error("READ_ONLY_RESEARCH_MUTATION_FORBIDDEN");
   }
   function boundChatPatchAnalysis(runId,analysis,repo){
-    if(!authority?.durableEnabled?.())return analysis;
+    // Existing Run ownership precedes all candidate generation, including
+    // legacy non-chat analysis. RepoPolicy admission alone may admit two
+    // repositories; it cannot retarget the exact already-owned Run.
+    const requireOwnedRepository=state=>{
+      const targetRepo=repoPolicy?repoPolicy.assertRepo(repo):path.resolve(String(repo||""));
+      if(targetRepo!==state.project_dir)throw Object.assign(Error("PATCH_RUN_REPOSITORY_BINDING_MISMATCH"),{code:"PATCH_RUN_REPOSITORY_BINDING_MISMATCH"});
+    };
+    if(!authority?.durableEnabled?.()){
+      if(authority?.load)requireOwnedRepository(authority.load(runId));
+      return analysis;
+    }
     const {state,manifest}=authority.loadDurable(runId);
     const inputRef=manifest.workflow_input_refs?.analysis_input;
-    if(!inputRef)return analysis;
+    if(!inputRef){requireOwnedRepository(state);return analysis;}
     const {record,payload}=loadDurableAnalysisInput({authority,recordPath:inputRef});
-    if(!payload.chat_origin)return analysis;
+    if(!payload.chat_origin){requireOwnedRepository(state);return analysis;}
     if(record.run_id!==runId||!payload.command_plan?.candidate?.model_selection?.roles?.includes("patch_engineer"))throw new Error("CHAT_PATCH_ROLE_NOT_ADMITTED");
     assertExecutionRouteBinding(payload,aiCore.local_role_route_binding);
     const final=loadStageRef(runId,"chat_final_analysis"),cursor=manifest.workflow_cursor;
