@@ -12,6 +12,22 @@ const TEST_LABEL="python3 -I -B -S (stdlib unittest discover each admitted tests
 // arguments. Run each named file's suite in the same isolated interpreter,
 // verifying nonempty and complete execution separately; an unrelated passing
 // module cannot cover a zero-test file or a suppressing load_tests hook.
+// Flat discovery keeps its existing module loading behavior, but a passing
+// imported TestCase (or selective load_tests hook) is not evidence that the
+// explicitly selected original file actually exercised its own suite.
+const FLAT_DISCOVERY=`suite=unittest.TestLoader().discover('tests',pattern=os.path.basename(rel))
+    name=os.path.basename(rel)[:-3]
+    module=sys.modules.get(name)
+    expected=os.path.join(os.getcwd(),rel)
+    def own_cases(s):
+        for item in s:
+            if isinstance(item,unittest.TestSuite):
+                if not own_cases(item): return False
+            elif not isinstance(item,unittest.TestCase) or item.__class__.__module__!=name:
+                return False
+        return True
+    if getattr(module,'__file__',None)!=expected or getattr(getattr(module,'__spec__',None),'origin',None)!=expected or hasattr(module,'load_tests') or not own_cases(suite):
+        suite=unittest.TestSuite()`;
 const TEST_SCRIPT=`import os,sys,unittest,hashlib,json
 sys.path.insert(0,os.getcwd())
 files=sys.argv[1:]
@@ -19,7 +35,7 @@ totals=[0]*7
 successful=0
 rows=[]
 for rel in files:
-    suite=unittest.TestLoader().discover('tests',pattern=os.path.basename(rel))
+    ${FLAT_DISCOVERY}
     count=suite.countTestCases()
     result=unittest.TextTestRunner(verbosity=2).run(suite)
     values=[count,result.testsRun,len(result.skipped),len(result.expectedFailures),len(result.failures),len(result.errors),len(result.unexpectedSuccesses)]
@@ -49,7 +65,7 @@ for package in sorted(set(['tests/__init__.py']+[os.path.dirname(p)+'/__init__.p
         sys.exit(2)
 sys.path.insert(0,os.getcwd())`
 ).replace(
- "suite=unittest.TestLoader().discover('tests',pattern=os.path.basename(rel))",
+ FLAT_DISCOVERY,
  `name=rel[:-3].replace('/','.')
     module=importlib.import_module(name)
     expected=os.path.join(os.getcwd(),rel)

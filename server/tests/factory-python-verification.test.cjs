@@ -206,3 +206,22 @@ test("unqualified pyproject never imports test source or claims failed oracle; s
  const receipt=require("../../orchestrator/python-verification.js").pythonTestReceipt(r.stdout,action.required_paths,action.configuration);assert.equal(receipt.status,"COMPLETED");
  assert.equal(require("../../orchestrator/python-verification.js").pythonTestReceipt(r.stdout,action.required_paths,{...action.configuration,sha256:"0".repeat(64)}).status,"NOT_VERIFIED");
 });
+
+test("flat Python exact per-file coverage refuses foreign imported TestCases and suppressing load_tests even when all executed assertions pass",async t=>{
+ const f=fixture(t),value=path.join(f.repo,"value.py"),second=path.join(f.repo,"tests/test_api.py");
+ fs.writeFileSync(value,"def value():\n    return 2\n");
+ const jobRoot=path.join(f.root,"jobs"),lane=createSandboxVerificationLane({jobRoot,wait:async({jobId})=>{
+  const jobDir=path.join(jobRoot,"jobs",jobId);return require("../control/sandbox-runtime.js").runPreparedSandboxJob({jobDir,sandboxCommand:"TEST_ONLY_SYNTHETIC_OS_TRANSPORT",spawnSyncImpl:(_,argv,opts)=>{
+   if(argv[0]==="--probe")return{status:0,stdout:"LANDLOCK_ABI=4"};const i=argv.indexOf("--");assert.equal(argv[i+1],"python3");assert.equal(opts.shell,false);assert.ok(!argv.includes("--node-modules"));
+   const r=cp.spawnSync(argv[i+1],argv.slice(i+2),{cwd:path.join(jobDir,"repo"),env:opts.env,encoding:"utf8",timeout:10000,shell:false});assert.ok(Number.isInteger(r.status));return r;
+  }});
+ }});
+ const c=()=>preparePatchCandidate({repo:f.repo,selectedPaths:["value.py"],task:"preserve original flat oracle",requestHash:"5".repeat(64),stage:"debug",result:{operations:[{type:"replace",path:"value.py",old:"return 2",new:"return 2 + 0"}]}});
+ const local="import unittest\nfrom value import value\nclass TestApi(unittest.TestCase):\n def test_local(self): self.assertEqual(value(),2)\n";
+ for(const [mode,body] of [["foreign","from test_value import TestValue\n"],["mixed",local+"from test_value import TestValue\n"],["hook",local+"class Hidden(unittest.TestCase):\n def test_hidden(self): self.fail('required test not run')\ndef load_tests(loader, tests, pattern): return loader.loadTestsFromTestCase(TestApi)\n"]]){
+  fs.writeFileSync(second,body);const candidate=c(),out=await lane.collectCandidate(candidate),row=out.checks.find(x=>x.python_test_receipt);
+  console.log("PYTHON_FLAT_ORIGIN",JSON.stringify({mode,status:out.status,files:row.python_test_receipt.file_coverage?.files}));
+  assert.equal(out.status,"FINAL_INVALID");assert.equal(row.python_original_oracle_integrity,"MATCH");assert.deepEqual(row.python_test_receipt.file_coverage.files.map(x=>[x.path,x.executed]),[["tests/test_api.py",0],["tests/test_value.py",1]]);assert.deepEqual(require("../control/sandbox-patch-candidate.js").qualifiedCandidateFailures(candidate,out),[]);
+ }
+ fs.writeFileSync(second,local);const valid=await lane.collectCandidate(c());assert.equal(valid.status,"FINAL_VALID");assert.equal(valid.checks.find(x=>x.python_test_receipt).python_test_receipt.file_coverage.successfully_executed,2);assert.equal(fs.readFileSync(value,"utf8"),"def value():\n    return 2\n");assert.equal(fs.readFileSync(second,"utf8"),local);
+});
