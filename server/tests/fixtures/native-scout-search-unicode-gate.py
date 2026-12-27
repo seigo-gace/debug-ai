@@ -7,7 +7,7 @@ sys.path.insert(0,str(CORE))
 from runtime.model_gate import Coordinator,make_handler
 import runtime.model_gate as exact_gate
 assert Path(exact_gate.__file__).resolve()==CORE/'runtime/model_gate.py'
-assert hashlib.sha256(Path(exact_gate.__file__).read_bytes()).hexdigest() in ('7c4db757e09072077ed351adfb8e7fb1fbfa9afbdac3f7b9b82b0945d92bd609','7c4db757e09072077ed351adfb8e7fb1fbfa9afbdac3f7b9b82b0945d92bd609')
+assert hashlib.sha256(Path(exact_gate.__file__).read_bytes()).hexdigest() in ('7c4db757e09072077ed351adfb8e7fb1fbfa9afbdac3f7b9b82b0945d92bd609','2bce5d933855481ccd2a252afea991813ffbb0b98795e600e5850b1c998ebbc6')
 MODEL='/models/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf'
 class Driver:
  def running(self,spec):return True

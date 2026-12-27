@@ -9,7 +9,7 @@ import runtime.model_gate as exact_gate
 assert Path(exact_gate.__file__).resolve()==(CORE/'runtime/model_gate.py').resolve()
 gate_source_sha=hashlib.sha256(Path(exact_gate.__file__).read_bytes()).hexdigest()
 # Explicit known source candidates only; retain old proof reproducibility.
-assert gate_source_sha in ('a4f8cdf1d93dc666797946289db5981f1670b121914c45fa83c7734adef328aa','f38f8e52d24133b5766a8e3be0d66e549c0ae25e0e5b1b4cd0d8dffb6ec622c8','cb41fcbe8a2a2f5c7fb70e41b09d0dd32e67f63781d1edacf4ad5064da5431d1','9612523487c38b00252792d05a81d631d925f4371ff313f5a11c02aa3c8b172a','7ad10d87d36126532a464683680c5d116beebfd3788fa39a906a3c5f0e3d72de','7c4db757e09072077ed351adfb8e7fb1fbfa9afbdac3f7b9b82b0945d92bd609')
+assert gate_source_sha in ('a4f8cdf1d93dc666797946289db5981f1670b121914c45fa83c7734adef328aa','f38f8e52d24133b5766a8e3be0d66e549c0ae25e0e5b1b4cd0d8dffb6ec622c8','cb41fcbe8a2a2f5c7fb70e41b09d0dd32e67f63781d1edacf4ad5064da5431d1','9612523487c38b00252792d05a81d631d925f4371ff313f5a11c02aa3c8b172a','7ad10d87d36126532a464683680c5d116beebfd3788fa39a906a3c5f0e3d72de','7c4db757e09072077ed351adfb8e7fb1fbfa9afbdac3f7b9b82b0945d92bd609','2bce5d933855481ccd2a252afea991813ffbb0b98795e600e5850b1c998ebbc6')
 MODEL='/models/MiMo-V2.6-Distill-Qwen-9B-Q4_K_M.gguf'
 class Driver:
  def running(self,spec):return True
