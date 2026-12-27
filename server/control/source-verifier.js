@@ -277,6 +277,37 @@ function researchPublicEditionMismatch(research,toolResults){
   const version=[...versions][0];
   return typeof version==="string"&&version.length>0&&strictVersionStatus({version},research.bound_version)!==STATUS.VERIFIED;
 }
+// Direct Git originals have the same exact-literal negative consistency
+// boundary as collected originals. Limit this to one cited verified blob;
+// unrelated or unverified evidence and multi-source interpretation stay
+// outside the guard. Recompute the exact checked arguments from the current
+// answer, immutable source and admitted actor/context, not a claimed verdict.
+function researchPublicQuoteUnverified(research,toolResults){
+  if(research?.research_status!=="SUPPORTED"||typeof research.answer!=="string"||!research.answer.trim()||research.answer.length>MAX_TEXT||
+     !Array.isArray(research.evidence_refs)||!Array.isArray(toolResults))return false;
+  const ids=new Set(research.evidence_refs),sources=toolResults.filter(r=>r?.tool==="authority.github.read"&&ids.has(r.evidence_id));
+  if(sources.length!==1)return false;
+  const source=sources[0],payload=source.data,sourceType="TOOL_RESULT:authority.github.read";
+  if(source.status!=="OK"||payload?.retrieval_status!=="VERIFIED_BLOB"||typeof payload.version!=="string"||
+     strictVersionStatus(payload,research.bound_version)!==STATUS.VERIFIED)return false;
+  const trusted=toolResults.filter(v=>v?.data?.request_binding?.actor_role==="researcher"&&verifiedPublicSourceReceipt(source,v));
+  if(!trusted.length||quoteStatus(payload,research.answer,sourceType)===STATUS.VERIFIED)return false;
+  const {assertToolResultIntegrity}=require("./read-only-tool-runtime.js");
+  const negative=toolResults.filter(v=>{
+    const d=v?.data,b=d?.request_binding,context=b?.task_context_sha256;
+    if(v?.status!=="OK"||v.tool!=="source.verify"||d?.evidence_id!==source.evidence_id||
+       b?.actor_role!=="researcher"||typeof context!=="string"||!/^[a-f0-9]{64}$/.test(context)||
+       !trusted.some(t=>t.data.request_binding.task_context_sha256===context)||
+       ![STATUS.UNKNOWN,STATUS.FAIL].includes(d.required_quote_status))return false;
+    assertToolResultIntegrity(v);
+    const exact=verifySourceBoundary({evidenceId:source.evidence_id,sourceType,sourceRef:payload.source_ref,payload,
+      integrityDigest:source.integrity.result_sha256,verificationActor:"researcher",verificationTaskContextDigest:context,
+      args:{expected_source_ref:payload.source_ref,expected_version:payload.version,required_quote:research.answer}});
+    return contentHash(d)===contentHash(exact);
+  });
+  if(!negative.length)return false;
+  return [...ids].every(id=>id===source.evidence_id||trusted.some(v=>v.evidence_id===id)||negative.some(v=>v.evidence_id===id));
+}
 // An exact literal cannot be claimed as the answer when every cited,
 // admitted collection original was checked for that same literal and none
 // of the observed excerpts verifies it. This is not document-wide absence
@@ -324,4 +355,4 @@ function researchCollectionQuoteUnverified(research,records,toolResults){
   return true;
 }
 
-module.exports={researchCollectionQuoteUnverified,researchCollectionEditionMismatch,researchPublicEditionMismatch,verifiedPublicSourceReceipt,verifiedPublicResearchBoundary,STATUS,DECISION,MAX_TEXT,MAX_VALUES,normalize,directTextCandidates,authoritativeClaimCandidates,contradictionCandidates,versionCandidates,sourceIdentityStatus,versionStatus,quoteStatus,claimSupportStatus,verificationDecision,verifySourceBoundary};
+module.exports={researchPublicQuoteUnverified,researchCollectionQuoteUnverified,researchCollectionEditionMismatch,researchPublicEditionMismatch,verifiedPublicSourceReceipt,verifiedPublicResearchBoundary,STATUS,DECISION,MAX_TEXT,MAX_VALUES,normalize,directTextCandidates,authoritativeClaimCandidates,contradictionCandidates,versionCandidates,sourceIdentityStatus,versionStatus,quoteStatus,claimSupportStatus,verificationDecision,verifySourceBoundary};

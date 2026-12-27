@@ -3,7 +3,7 @@ const {resolveSkills,taskEligibleSkills,SCOUT_ACQUIRE_ENVELOPE}=require("./invoc
 const {getRoleContract}=require("./role-contracts.js");
 const {assertToolResultIntegrity,evidenceProjection,collectionEvidenceRecords,collectionEvidenceIds,namedSourcePaths}=require("./read-only-tool-runtime.js");
 const {assertEvidenceRecord}=require("./evidence-registry.js");
-const {researchCollectionEditionMismatch,researchCollectionQuoteUnverified,researchPublicEditionMismatch}=require("./source-verifier.js");
+const {researchCollectionEditionMismatch,researchCollectionQuoteUnverified,researchPublicEditionMismatch,researchPublicQuoteUnverified}=require("./source-verifier.js");
 const {parseAndValidateRoleOutput,assessReviewerEvidenceCoverage,REVIEW_NEGATIVE_COMPARISON_POLICY}=require("./role-output-validator.js");
 const {getRoleRuntimeBudget}=require("./role-runtime-budgets.js");
 const {createProgressController}=require("./progress-controller.js");
@@ -1054,7 +1054,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",skillTask
           const admittedSources=[...registeredEvidence,...observedResults.flatMap(collectionEvidenceRecords)].filter(r=>available.includes(r.evidence_id));
           if(researchCollectionEditionMismatch(validated,admittedSources,observedResults)||researchPublicEditionMismatch(validated,observedResults))
             throw Error("ROLE_SEMANTIC_INVALID:researcher:RESEARCH_BOUND_EDITION_MISMATCH");
-          if(researchCollectionQuoteUnverified(validated,admittedSources,observedResults))
+          if(researchCollectionQuoteUnverified(validated,admittedSources,observedResults)||researchPublicQuoteUnverified(validated,observedResults))
             throw Error("ROLE_SEMANTIC_INVALID:researcher:RESEARCH_BOUND_QUOTE_UNVERIFIED");
         }
       }
