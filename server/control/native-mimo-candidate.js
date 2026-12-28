@@ -155,6 +155,10 @@ function nativePatchOperations({repo,packet,patch}){
       const rel=safePath(parts[2]);if(!allowed.has(rel))fail("NATIVE_MIMO_PATH_NOT_ADMITTED");return rel;
     });
     if(new Set(paths).size!==paths.length)fail("NATIVE_MIMO_PATCH_UNSUPPORTED");
+    // Git tracks only executable mode classes. Reject explicit mode-change
+    // metadata using the same Git parser before materializing any operation.
+    const summary=runGitApply(root,patch,["--summary"]).toString("utf8");
+    if(/^\s*mode change\s/m.test(summary))fail("NATIVE_MIMO_PATCH_UNSUPPORTED");
     const original=new Map();let total=0;
     for(const rel of paths){
       const before=safeFile(repo,rel);original.set(rel,before);
@@ -171,7 +175,18 @@ function nativePatchOperations({repo,packet,patch}){
       if(after!==null){
         total+=after.bytes.length;if(total>MAX_TOTAL_SOURCE)fail("NATIVE_MIMO_SOURCE_LIMIT");
         // Existing canonical candidate operations have no mode-change authority.
-        if(before!==null&&before.mode!==after.mode||before===null&&(after.mode&0o111)!==0)fail("NATIVE_MIMO_PATCH_UNSUPPORTED");
+        // git apply may recreate a regular file under the process umask (e.g.
+        // original 0600 becomes scratch 0644) without a mode-change patch.
+        // Preserve exact original permissions in the private scratch copy;
+        // never accept an executable-class change or an executable new file.
+        if(before!==null){
+          if(Boolean(before.mode&0o111)!==Boolean(after.mode&0o111))fail("NATIVE_MIMO_PATCH_UNSUPPORTED");
+          if(before.mode!==after.mode){
+            fs.chmodSync(path.join(root,rel),before.mode);
+            const restored=safeFile(root,rel);
+            if(!restored||restored.mode!==before.mode||!restored.bytes.equals(after.bytes))fail("NATIVE_MIMO_PATCH_UNSUPPORTED");
+          }
+        }else if((after.mode&0o111)!==0)fail("NATIVE_MIMO_PATCH_UNSUPPORTED");
       }
       if(before===null&&after===null||before!==null&&after!==null&&before.bytes.equals(after.bytes))fail("NATIVE_MIMO_CANDIDATE_NO_DELTA");
       expected.set(rel,after===null?null:digest(after.bytes));
