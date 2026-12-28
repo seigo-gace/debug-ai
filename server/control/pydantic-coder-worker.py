@@ -274,24 +274,24 @@ class ScoutSourceHistory(AbstractCapability):
         rows=[]
         for message in request_context.messages:
             if isinstance(message,ModelRequest):
-                rows.extend(p.content for p in message.parts if isinstance(p,ToolReturnPart) and p.tool_name=="source_read" and isinstance(p.content,dict) and p.content.get("status")=="OK")
-        if len(rows)<2:return request_context
+                rows.extend(p.content for p in message.parts if isinstance(p,ToolReturnPart) and p.tool_name in ("source_read","source_search") and isinstance(p.content,dict) and p.content.get("status")=="OK")
+        if not rows or (len(rows)<2 and rows[0].get("tool")!="source.search"):return request_context
         retry=getattr(self.model,"capacity_retry",None)
         if retry is not None and retry.get("started") and not retry.get("sent") and request_context.attempt==2:
             projection=retry["projection"]
             retry["projected"]=True
         else:
             projection=rpc("scout_history_projection",results=rows)
-        if not isinstance(projection,list) or len(projection)!=len(rows) or projection[-1] is not None:raise RuntimeError("SCOUT_HISTORY_PROJECTION_INVALID")
+        if not isinstance(projection,list) or len(projection)!=len(rows) or (projection[-1] is not None and rows[-1].get("tool")!="source.search"):raise RuntimeError("SCOUT_HISTORY_PROJECTION_INVALID")
         messages=[];i=0
         for message in request_context.messages:
             if not isinstance(message,ModelRequest):messages.append(message);continue
             parts=[];changed=False
             for p in message.parts:
-                if isinstance(p,ToolReturnPart) and p.tool_name=="source_read" and isinstance(p.content,dict) and p.content.get("status")=="OK":
+                if isinstance(p,ToolReturnPart) and p.tool_name in ("source_read","source_search") and isinstance(p.content,dict) and p.content.get("status")=="OK":
                     view=projection[i];i+=1
                     if view is not None:
-                        if view.get("schema")!="debugai.scout-source-history-pointer/v1" or view.get("evidence_id")!=p.content.get("evidence_id") or view.get("digest")!=p.content.get("integrity",{}).get("result_sha256"):raise RuntimeError("SCOUT_HISTORY_PROJECTION_INVALID")
+                        if not isinstance(view,dict) or view.get("schema")!="debugai.scout-source-history-pointer/v1" or view.get("tool")!=p.content.get("tool") or view.get("evidence_id")!=p.content.get("evidence_id") or view.get("digest")!=p.content.get("integrity",{}).get("result_sha256"):raise RuntimeError("SCOUT_HISTORY_PROJECTION_INVALID")
                         p=replace(p,content=view);changed=True
                 parts.append(p)
             messages.append(replace(message,parts=parts) if changed else message)

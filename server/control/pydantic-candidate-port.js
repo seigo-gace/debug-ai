@@ -241,7 +241,7 @@ function scoutSourceHistoryPressure(support){
 }
 function matchScoutSourceHistory(results,observations,usage,requests){
  if(!Array.isArray(results)||results.length>128||usage!==requests)fail("PYDANTIC_SCOUT_HISTORY_BINDING_MISMATCH");
- const entries=observations.flatMap(o=>o.results.map(item=>({round:o.round,model_request:o.model_request,tool:item.request?.tool,item,result:item.result}))).filter(e=>e.tool==="source.read"&&e.result?.status==="OK");
+ const entries=observations.flatMap(o=>o.results.map(item=>({round:o.round,model_request:o.model_request,tool:item.request?.tool,item,result:item.result}))).filter(e=>["source.read","source.search"].includes(e.tool)&&e.result?.status==="OK");
  if(results.length!==entries.length)fail("PYDANTIC_SCOUT_HISTORY_BINDING_MISMATCH");
  // Native SDK returns tool messages in its call order; concurrent broker
  // arrivals may differ. Match exact result bytes/canonical digest as a
@@ -271,6 +271,30 @@ function matchScoutSourceHistory(results,observations,usage,requests){
 function projectScoutSourceHistory(results,observations,support,usage,requests,pressureObserved=false){
  return projectMatchedScoutSourceHistory(matchScoutSourceHistory(results,observations,usage,requests),support,requests,pressureObserved);
 }
+// Search results are locators, not source proof. Keep the complete hit
+// identities and every coverage field except the retained path enumeration.
+// The digest binds the exact immutable original, including omitted excerpts.
+function scoutSearchReference(row){
+ if(row?.tool!=="source.search"||!Array.isArray(row.data)||row.data.length>20)return null;
+ const coverage=row.integrity?.search_coverage;
+ if(coverage?.schema!=="debugai.source-search-coverage/v1"||coverage.repository_absence_proven!==false||
+    !Array.isArray(coverage.inspected_paths)||coverage.inspected_paths.length!==coverage.inspected_files||coverage.matches!==row.data.length)return null;
+ if(row.data.some(h=>!h||typeof h.path!=="string"||!h.path||h.path.startsWith("/")||h.path.split("/").includes("..")||
+   !/^[a-f0-9]{64}$/.test(h.sha256??"")||!Number.isSafeInteger(h.match_offset_chars)||h.match_offset_chars<0||typeof h.truncated!=="boolean"||typeof h.excerpt!=="string"))return null;
+ require("./read-only-tool-runtime.js").assertToolResultIntegrity(row);
+ const {inspected_paths,...summary}=coverage;
+ return {search_locators:row.data.map(({path,sha256,match_offset_chars,truncated})=>({path,sha256,match_offset_chars,truncated})),
+   search_coverage:{...summary,inspected_paths_count:inspected_paths.length,inspected_paths_digest:contentHash(inspected_paths)}};
+}
+function scoutSearchPointer(entry){
+ const r=entry.result,a=entry.item.request.arguments,reference=scoutSearchReference(r);
+ if(!reference||!a||typeof a.query!=="string"||a.query.trim().toLowerCase()!==r.integrity.search_coverage.query)return null;
+ const pointer={schema:"debugai.scout-source-history-pointer/v1",round:entry.round,tool:"source.search",evidence_id:r.evidence_id,digest:r.integrity.result_sha256,
+   authority:"RETAINED_REFERENCE_NOT_SOURCE_PROOF",...reference,
+   source_rehydrate:{tool:"source_search",arguments:a,expected_result_sha256:r.integrity.result_sha256},
+   instruction:"Search hit locators and coverage summary only; not source text or proof of absence. Complete original search evidence is retained. Use admitted source_read with the hit path, hash and offset to inspect original text before quoting. Reissue exact search arguments only if full search results are needed."};
+ return Buffer.byteLength(JSON.stringify(pointer),"utf8")<Buffer.byteLength(JSON.stringify(r),"utf8")?pointer:null;
+}
 function projectMatchedScoutSourceHistory(entries,support,requests,pressureObserved=false){
  const policy=require("./context-compression.js");
  if(!support||!Number.isSafeInteger(support.input_tokens)||!Number.isSafeInteger(support.context_tokens)||!Number.isSafeInteger(support.requested_max_tokens))return entries.map(()=>null);
@@ -285,7 +309,9 @@ function projectMatchedScoutSourceHistory(entries,support,requests,pressureObser
    // no page belongs to that refused attempt, so the existing bounded
    // capacity-retry policy is unchanged. Without measured pressure, only
    // an exact later reuse may be projected (lossless aliasing).
-   if(entry.projection_ambiguous||i===entries.length-1||pressure&&Number.isSafeInteger(entry.model_request)&&entry.model_request===requests)return null;
+   if(entry.projection_ambiguous)return null;
+   if(entry.tool==="source.search")return pressureObserved?scoutSearchPointer(entry):null;
+   if(i===entries.length-1||pressure&&Number.isSafeInteger(entry.model_request)&&entry.model_request===requests)return null;
    const r=entry.result,a=entry.item.request.arguments,d=r.data;
    const exactLaterCopy=!pressure&&typeof entry.item.effect_id==="string"&&entry.item.effect_id.length>0&&
      typeof entry.item.request_fingerprint==="string"&&entry.item.request_fingerprint.length>0&&entries.slice(i+1).some(other=>
@@ -310,8 +336,10 @@ function projectMatchedScoutSourceHistory(entries,support,requests,pressureObser
 // reference view and add only genuinely smaller source-page pointers.
 // Never retract an exact-alias promise that another full copy remains.
 function stricterScoutCapacityProjection(rows,prior,proposed,priorPressureBound=false){
- if(!Array.isArray(rows)||!Array.isArray(prior)||!Array.isArray(proposed)||rows.length>128||rows.length!==prior.length||rows.length!==proposed.length||prior.at(-1)!==null||proposed.at(-1)!==null)return null;
- const pointerMatches=(p,row)=>p===null||p&&typeof p==="object"&&!Array.isArray(p)&&p.schema==="debugai.scout-source-history-pointer/v1"&&p.authority==="RETAINED_REFERENCE_NOT_SOURCE_PROOF"&&p.evidence_id===row?.evidence_id&&p.digest===row?.integrity?.result_sha256&&!Object.hasOwn(p,"retained_full_copy_in_request");
+ if(!Array.isArray(rows)||!Array.isArray(prior)||!Array.isArray(proposed)||rows.length>128||rows.length!==prior.length||rows.length!==proposed.length)return null;
+ if(rows.at(-1)?.tool!=="source.search"&&(prior.at(-1)!==null||proposed.at(-1)!==null))return null;
+ const pointerMatches=(p,row)=>p===null||p&&typeof p==="object"&&!Array.isArray(p)&&p.schema==="debugai.scout-source-history-pointer/v1"&&p.authority==="RETAINED_REFERENCE_NOT_SOURCE_PROOF"&&p.evidence_id===row?.evidence_id&&p.digest===row?.integrity?.result_sha256&&!Object.hasOwn(p,"retained_full_copy_in_request")&&
+   (row.tool==="source.search"?p.tool==="source.search"&&(()=>{const expected=scoutSearchReference(row);return expected&&Array.isArray(p.search_locators)&&p.search_coverage&&typeof p.search_coverage==="object"&&contentHash(p.search_locators)===contentHash(expected.search_locators)&&contentHash(p.search_coverage)===contentHash(expected.search_coverage)&&p.source_rehydrate?.tool==="source_search"&&p.source_rehydrate.expected_result_sha256===row.integrity.result_sha256&&typeof p.source_rehydrate.arguments?.query==="string"&&p.source_rehydrate.arguments.query.trim().toLowerCase()===row.integrity.search_coverage.query;})():p.tool!=="source.search");
  if(prior.some((p,i)=>!pointerMatches(p,rows[i]))||proposed.some((p,i)=>!pointerMatches(p,rows[i]))||prior.some(Boolean)&&!priorPressureBound)return null;
  let additional=0;
  const projection=rows.map((row,i)=>{
