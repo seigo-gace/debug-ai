@@ -20,7 +20,7 @@ calls=0
 def model(messages,info):
     global calls
     calls+=1
-    schema=next(t.parameters_json_schema for t in info.function_tools if t.name=="source_read")
+    tool=next(t for t in info.function_tools if t.name=="source_read"); assert "match_offset_chars" in tool.description and "sha256" in tool.description; schema=tool.parameters_json_schema
     if calls==1:return ModelResponse(parts=[ToolCallPart("source_read",{"path":"source.js","max_chars":6000,"offset_chars":0})])
     if calls==2:
         assert not observed, "oversized page reached owner: "+str(observed)

@@ -292,7 +292,7 @@ function scoutSearchPointer(entry){
  const pointer={schema:"debugai.scout-source-history-pointer/v1",round:entry.round,tool:"source.search",evidence_id:r.evidence_id,digest:r.integrity.result_sha256,
    authority:"RETAINED_REFERENCE_NOT_SOURCE_PROOF",...reference,
    source_rehydrate:{tool:"source_search",arguments:a,expected_result_sha256:r.integrity.result_sha256},
-   instruction:"Search hit locators and coverage summary only; not source text or proof of absence. Complete original search evidence is retained. Use admitted source_read with the hit path, hash and offset to inspect original text before quoting. The full enumeration is retained for independent evidence review. Narrow source_search by exact directory or query for further candidates."};
+   instruction:"Locator only; not source text or proof of absence. Full result retained. Read hit path/hash/match_offset_chars before quoting. Narrow search for missing candidates."};
  return Buffer.byteLength(JSON.stringify(pointer),"utf8")<Buffer.byteLength(JSON.stringify(r),"utf8")?pointer:null;
 }
 function projectMatchedScoutSourceHistory(entries,support,requests,pressureObserved=false){

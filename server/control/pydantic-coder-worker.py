@@ -365,7 +365,7 @@ def run_scout(model,config,accounting):
 
     tools=set(config["tools"])
     def source_read(path:str, max_chars:Annotated[int,Field(ge=1,le=2400)]=2400, offset_chars:int=0,expected_sha256:str=None)->dict:
-        """Read an exact source page of 1–2400 characters (the existing source proof window). This is not a file-size limit. Read only required source spans; for more text, use next_offset_chars and the returned sha256 as expected_sha256. Never claim unreturned text or an unverified complete file."""
+        """Read an exact 1–2400 UTF-16 unit page, not a whole-file limit. For a search hit, read near match_offset_chars with its sha256 rather than offset 0. Continue with next_offset_chars and expected_sha256; claim only returned text."""
         args=dict(path=path,max_chars=max_chars,offset_chars=offset_chars)
         if expected_sha256 is not None:args["expected_sha256"]=expected_sha256
         return rpc("role_tool",tool="source.read",arguments=args)
