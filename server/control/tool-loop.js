@@ -806,7 +806,7 @@ function publicSourceVerificationRequests(observations,seen,remaining,tools){
   }
   return [...new Map(requests.map(r=>[toolFingerprint(r.tool,r.arguments),r])).values()].slice(0,Math.min(3,remaining));
 }
-function initialReviewerReadRequests(records,observations,seen,remaining,tools){
+function initialReviewerReadRequests(records,observations,seen,remaining,tools,acquisitionOnly=false){
   if(!tools.includes("source.read")||remaining<1||records.some(r=>r.payload?.kind==="isolated_candidate_change"))return [];
   const scope=records.find(r=>r.payload?.kind==="file_change_scope")?.payload?.value;
   const inventory=records.find(r=>r.payload?.kind==="test_inventory")?.payload?.value;
@@ -835,6 +835,11 @@ function initialReviewerReadRequests(records,observations,seen,remaining,tools){
   }
   const firstRequests=first.filter(r=>!seen.has(toolFingerprint(r.tool,r.arguments))).slice(0,Math.min(3,remaining));
   if(firstRequests.length)return firstRequests;
+  // A provenance-validated capacity refusal has already switched the owner to
+  // acquisition-only continuation. Each next read is still admitted, bounded,
+  // contiguous and same-version. Do not require the remainder to fit the old
+  // inference window: the existing scoped reviewer consumes retained receipts.
+  if(acquisitionOnly)return nextPages.filter(({tool,arguments:args})=>!seen.has(toolFingerprint(tool,args))).slice(0,Math.min(3,remaining)).map(({remaining_chars,...request})=>request);
   // This is a prefetch optimization, not a source or role limit. Do not evict
   // earlier tool evidence merely to prefetch a larger file before reasoning.
   const window=observationPromptView(observations).evidence_window;
@@ -1013,7 +1018,7 @@ async function runRoleWithReadOnlyTools({aiCore,role,system="",user="",skillTask
     const symbolRequests=!boundedPaths.length&&windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&!claimRepairFeedback?scoutExplicitSymbolRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     const versionedRequests=personalResearch&&!finalRound&&!claimRepairFeedback?versionedPublicDocumentRequests(user,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
     const versionedVerification=personalResearch&&!finalRound&&!claimRepairFeedback?publicSourceVerificationRequests(observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
-    const initialRequests=versionedRequests.length?versionedRequests:versionedVerification.length?versionedVerification:proofRequests.length?proofRequests:boundedRequests.length?boundedRequests:assignedRequests.length?assignedRequests:callerRequests.length?callerRequests:fallbackRequests.length?fallbackRequests:symbolRequests.length?symbolRequests:windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&round===0&&observations.length===0?initialScoutReadRequests(user,calls-totalCalls,selected.tools):windowed&&resumableReviewer&&strictEvidenceRefs&&!finalRound&&!claimRepairFeedback?initialReviewerReadRequests(registeredEvidence,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools):[];
+    const initialRequests=versionedRequests.length?versionedRequests:versionedVerification.length?versionedVerification:proofRequests.length?proofRequests:boundedRequests.length?boundedRequests:assignedRequests.length?assignedRequests:callerRequests.length?callerRequests:fallbackRequests.length?fallbackRequests:symbolRequests.length?symbolRequests:windowed&&requireSourceRead&&!quoteOnly&&!finalRound&&round===0&&observations.length===0?initialScoutReadRequests(user,calls-totalCalls,selected.tools):windowed&&resumableReviewer&&strictEvidenceRefs&&!finalRound&&!claimRepairFeedback?initialReviewerReadRequests(registeredEvidence,observations,seenToolCalls,calls-(totalCalls-callStart),selected.tools,acquireOnlyAfterContext):[];
     let parsed;
     if(pendingToolRequests.length&&!finalRound){
       parsed={tool_requests:pendingToolRequests};
