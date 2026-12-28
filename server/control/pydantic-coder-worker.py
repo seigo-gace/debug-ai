@@ -1,6 +1,8 @@
 """Trusted SDK worker. Repository I/O is owner RPC only; no command backend."""
 import base64, hashlib, importlib.metadata, json, math, os, sys, threading
 from dataclasses import replace
+from typing import Annotated
+from pydantic import Field
 from pydantic_ai import Agent, RetryModelRequest
 from pydantic_ai.exceptions import ModelAPIError
 from pydantic_ai.tools import ToolAnnotations
@@ -362,8 +364,8 @@ def run_scout(model,config,accounting):
     procedures=[Capability(id=item["id"],description=item["purpose"],instructions=item["procedure"],defer_loading=True) for item in config["procedures"]]
 
     tools=set(config["tools"])
-    def source_read(path:str, max_chars:int=2400, offset_chars:int=0,expected_sha256:str=None)->dict:
-        """Read a bounded actual source page. Optional expected_sha256 rejects a changed source instead of reading the wrong revision."""
+    def source_read(path:str, max_chars:Annotated[int,Field(ge=1,le=2400)]=2400, offset_chars:int=0,expected_sha256:str=None)->dict:
+        """Read an exact source page of 1–2400 characters (the existing source proof window). This is not a file-size limit. Read only required source spans; for more text, use next_offset_chars and the returned sha256 as expected_sha256. Never claim unreturned text or an unverified complete file."""
         args=dict(path=path,max_chars=max_chars,offset_chars=offset_chars)
         if expected_sha256 is not None:args["expected_sha256"]=expected_sha256
         return rpc("role_tool",tool="source.read",arguments=args)
