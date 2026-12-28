@@ -13,7 +13,7 @@ function verify(rows){
  const frozen=JSON.stringify(rows);
  const observations=rows.map((result,i)=>({round:i+1,model_request:1,results:[{request:{tool:"source.search",arguments:{query:result.integrity.search_coverage.query.toUpperCase(),max_files:500,limit:12}},result,effect_id:"effect-"+i,request_fingerprint:"fingerprint-"+i}]}));
  const prior=projectScoutSourceHistory(rows,observations,{...budget,input_tokens:2200},1,1,false);
- assert.deepEqual(prior,rows.map(()=>null));
+ assert.ok(prior.every(Boolean),"broad search locators are supplied before capacity refusal");
  const views=projectScoutSourceHistory(rows,observations,budget,2,2,true);
  assert.equal(views.length,rows.length);
  for(let i=0;i<rows.length;i++){
@@ -23,14 +23,21 @@ function verify(rows){
   assert.equal(p.digest,r.integrity.result_sha256);assert.equal(p.evidence_id,r.evidence_id);
   assert.equal(p.authority,"RETAINED_REFERENCE_NOT_SOURCE_PROOF");assert.equal(p.source_rehydrate.expected_result_sha256,r.integrity.result_sha256);
  }
- assert.deepEqual(stricterScoutCapacityProjection(rows,prior,views,false),views);
+ assert.deepEqual(stricterScoutCapacityProjection(rows,rows.map(()=>null),views,false),views);
+ assert.equal(stricterScoutCapacityProjection(rows,prior,views,false),null,"identical prior pointer cannot grant another dispatch");
  const forged=structuredClone(views);forged[0].search_locators=[];
- if(rows[0].data.length)assert.equal(stricterScoutCapacityProjection(rows,prior,forged,false),null);
- const missing=structuredClone(views);delete missing[0].search_locators;assert.equal(stricterScoutCapacityProjection(rows,prior,missing,false),null);
+ if(rows[0].data.length)assert.equal(stricterScoutCapacityProjection(rows,rows.map(()=>null),forged,false),null);
+ const missing=structuredClone(views);delete missing[0].search_locators;assert.equal(stricterScoutCapacityProjection(rows,rows.map(()=>null),missing,false),null);
  assert.equal(stricterScoutCapacityProjection(rows,views,views,true),null);
  assert.equal(JSON.stringify(rows),frozen);
  console.log("SEARCH_REFERENCE_BYTES",Buffer.byteLength(frozen),Buffer.byteLength(JSON.stringify(views)));
  assert.ok(Buffer.byteLength(JSON.stringify(views))<Buffer.byteLength(frozen));
 }
 test("source-search overflow preserves every locator, coverage and immutable evidence, including latest empty search",()=>verify([synthetic("alpha",8),synthetic("beta",0)]));
-test("single source-search return can also be projected only after proved capacity refusal",()=>verify([synthetic("alpha",8)]));
+test("single broad search return projects before any refusal and preserves exact raw evidence",()=>verify([synthetic("alpha",8)]));
+test("narrow freshly acquired search stays raw absent measured pressure",()=>{
+ const big=synthetic("alpha",8),coverage={...big.integrity.search_coverage,inspected_paths:big.integrity.search_coverage.inspected_paths.slice(0,20),inspected_files:20,max_files:50};
+ const r=makeToolResult("source.search",big.data,{searchCoverage:coverage});
+ const observations=[{round:1,model_request:1,results:[{request:{tool:"source.search",arguments:{query:"alpha",max_files:50,path_prefix:"server/control"}},result:r,effect_id:"bounded",request_fingerprint:"bounded"}]}];
+ assert.deepEqual(projectScoutSourceHistory([r],observations,{...budget,input_tokens:1000},1,1,false),[null]);
+});

@@ -292,7 +292,7 @@ function scoutSearchPointer(entry){
  const pointer={schema:"debugai.scout-source-history-pointer/v1",round:entry.round,tool:"source.search",evidence_id:r.evidence_id,digest:r.integrity.result_sha256,
    authority:"RETAINED_REFERENCE_NOT_SOURCE_PROOF",...reference,
    source_rehydrate:{tool:"source_search",arguments:a,expected_result_sha256:r.integrity.result_sha256},
-   instruction:"Search hit locators and coverage summary only; not source text or proof of absence. Complete original search evidence is retained. Use admitted source_read with the hit path, hash and offset to inspect original text before quoting. Reissue exact search arguments only if full search results are needed."};
+   instruction:"Search hit locators and coverage summary only; not source text or proof of absence. Complete original search evidence is retained. Use admitted source_read with the hit path, hash and offset to inspect original text before quoting. The full enumeration is retained for independent evidence review. Narrow source_search by exact directory or query for further candidates."};
  return Buffer.byteLength(JSON.stringify(pointer),"utf8")<Buffer.byteLength(JSON.stringify(r),"utf8")?pointer:null;
 }
 function projectMatchedScoutSourceHistory(entries,support,requests,pressureObserved=false){
@@ -310,7 +310,14 @@ function projectMatchedScoutSourceHistory(entries,support,requests,pressureObser
    // capacity-retry policy is unchanged. Without measured pressure, only
    // an exact later reuse may be projected (lossless aliasing).
    if(entry.projection_ambiguous)return null;
-   if(entry.tool==="source.search")return pressureObserved?scoutSearchPointer(entry):null;
+   if(entry.tool==="source.search"){
+     // A broad search is locator/evidence acquisition, not source text.
+     // The owner keeps the full raw observation, and a focused search or
+     // exact source.read can obtain the relevant original. Avoid sending
+     // hundreds of inspected paths just to trigger a pre-generation 422.
+     const coverage=entry.result.integrity?.search_coverage;
+     return pressure||coverage?.inspected_files>50?scoutSearchPointer(entry):null;
+   }
    if(i===entries.length-1||pressure&&Number.isSafeInteger(entry.model_request)&&entry.model_request===requests)return null;
    const r=entry.result,a=entry.item.request.arguments,d=r.data;
    const exactLaterCopy=!pressure&&typeof entry.item.effect_id==="string"&&entry.item.effect_id.length>0&&
@@ -340,7 +347,7 @@ function stricterScoutCapacityProjection(rows,prior,proposed,priorPressureBound=
  if(rows.at(-1)?.tool!=="source.search"&&(prior.at(-1)!==null||proposed.at(-1)!==null))return null;
  const pointerMatches=(p,row)=>p===null||p&&typeof p==="object"&&!Array.isArray(p)&&p.schema==="debugai.scout-source-history-pointer/v1"&&p.authority==="RETAINED_REFERENCE_NOT_SOURCE_PROOF"&&p.evidence_id===row?.evidence_id&&p.digest===row?.integrity?.result_sha256&&!Object.hasOwn(p,"retained_full_copy_in_request")&&
    (row.tool==="source.search"?p.tool==="source.search"&&(()=>{const expected=scoutSearchReference(row);return expected&&Array.isArray(p.search_locators)&&p.search_coverage&&typeof p.search_coverage==="object"&&contentHash(p.search_locators)===contentHash(expected.search_locators)&&contentHash(p.search_coverage)===contentHash(expected.search_coverage)&&p.source_rehydrate?.tool==="source_search"&&p.source_rehydrate.expected_result_sha256===row.integrity.result_sha256&&typeof p.source_rehydrate.arguments?.query==="string"&&p.source_rehydrate.arguments.query.trim().toLowerCase()===row.integrity.search_coverage.query;})():p.tool!=="source.search");
- if(prior.some((p,i)=>!pointerMatches(p,rows[i]))||proposed.some((p,i)=>!pointerMatches(p,rows[i]))||prior.some(Boolean)&&!priorPressureBound)return null;
+ if(prior.some((p,i)=>!pointerMatches(p,rows[i]))||proposed.some((p,i)=>!pointerMatches(p,rows[i]))||prior.some((p,i)=>p!==null&&rows[i]?.tool!=="source.search")&&!priorPressureBound)return null;
  let additional=0;
  const projection=rows.map((row,i)=>{
    if(prior[i]!==null)return prior[i];
