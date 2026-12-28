@@ -1,6 +1,7 @@
 "use strict";
 const path=require("node:path");
 const {createAiCoreAdapter}=require("./adapters/ai-core.js");
+const {ownerCommandGateConfig}=require("./adapters/core-inference-support.js");
 const {createEvidenceSearchAdapter}=require("./adapters/evidence-search.js");
 const {createTgserverAdapter}=require("./adapters/tgserver.js");
 const {createExternalReviewAdapter}=require("./adapters/external-review.js");
@@ -29,7 +30,7 @@ const {DurableFileIO}=require("../orchestrator/durable-file-io.js");
 // check its directly consumed callable exports before acquiring any runtime
 // lock, reading configuration, opening listeners or creating clients.
 if(process.argv.length===3&&process.argv[2]==="--check-imports"){
-  for(const [name,value] of Object.entries({createAiCoreAdapter,createEvidenceSearchAdapter,createTgserverAdapter,createExternalReviewAdapter,PatchService,RuntimeEvidenceStore,RunAuthority,RepoPolicy,createWorkflow,createServer,createChatHandler,createAccessVerifier,sourceGate,createSandboxVerificationLane,horizontalRoleHooksForMode,createDapEvidenceLane,GitOpsRequestService,ServerCommandRequestService,archiveTerminalRuns,gcArchivedTerminalRuns,summarizeRetentionErrorClasses,formatRetentionErrorHistogram,sweepPatchRetention,DurableWriterLock,DurableFileIO})){
+  for(const [name,value] of Object.entries({createAiCoreAdapter,ownerCommandGateConfig,createEvidenceSearchAdapter,createTgserverAdapter,createExternalReviewAdapter,PatchService,RuntimeEvidenceStore,RunAuthority,RepoPolicy,createWorkflow,createServer,createChatHandler,createAccessVerifier,sourceGate,createSandboxVerificationLane,horizontalRoleHooksForMode,createDapEvidenceLane,GitOpsRequestService,ServerCommandRequestService,archiveTerminalRuns,gcArchivedTerminalRuns,summarizeRetentionErrorClasses,formatRetentionErrorHistogram,sweepPatchRetention,DurableWriterLock,DurableFileIO})){
     if(typeof value!=="function")throw Error("STARTUP_IMPORT_INVALID:"+name);
   }
   if(typeof DurableWriterLock.acquire!=="function")throw Error("STARTUP_IMPORT_INVALID:DurableWriterLock.acquire");
@@ -67,7 +68,7 @@ const dasdNativeAdvisoryFlag=process.env.DEBUG_AI_DASD_NATIVE_ADVISORY||"false";
 if(!["true","false"].includes(dasdNativeAdvisoryFlag))throw new Error("COMMAND_DASD_NATIVE_ADVISORY_INVALID");
 const coreInferenceSupport=JSON.parse(process.env.DEBUG_AI_CORE_INFERENCE_SUPPORT||"{}");
 const dasdAdvisoryTimeoutMs=process.env.DEBUG_AI_DASD_ADVISORY_TIMEOUT_MS?requiredEnvInt("DEBUG_AI_DASD_ADVISORY_TIMEOUT_MS",{min:1000,max:3600000}):600000;
-const chatGateConfig=process.env.DEBUG_AI_CHAT_ENABLED==="true"?JSON.parse(process.env.DEBUG_AI_COMMAND_MODEL_GATES||"{}"):null;
+const chatGateConfig=ownerCommandGateConfig(process.env.DEBUG_AI_COMMAND_MODEL_GATES,{personalDevelopment,chatEnabled:process.env.DEBUG_AI_CHAT_ENABLED==="true"});
 // Independent Qwen/Coder runtime only needs its two active models. Legacy
 // standalone DebugAI keeps its historical route until its own migration.
 const coreGateUrls=personalDevelopment?null:coreGateDispatchMode==="model_gates"?(chatGateConfig?.qwen35?{coder:process.env.DEBUG_AI_CORE_GATE_CODER_URL}:{
@@ -82,13 +83,15 @@ const adaptiveLocalDiagnosis=adaptiveFlag==="true";
 
 const externalTeachingFlag=process.env.DEBUG_AI_COMMAND_EXTERNAL_QUALIFICATION||"false";
 if(!["true","false"].includes(externalTeachingFlag))throw new Error("COMMAND_EXTERNAL_FLAG_INVALID");
+// Preserve the prior chat-only teaching authority when using the headless local API.
+const externalTeachingEnabled=externalTeachingFlag==="true"&&process.env.DEBUG_AI_CHAT_ENABLED==="true";
 const studentGate=chatGateConfig?.qwen35_teaching?"qwen35_teaching":"qwen35";
-const teachingBudgets=externalTeachingFlag==="true"&&chatGateConfig?.[studentGate]&&chatGateConfig?.deepseek?{qwen35:Math.min(1024,chatGateConfig.qwen35?.max_output_tokens||chatGateConfig.qwen35_teaching.max_output_tokens),qwen35_teaching:Math.min(1024,chatGateConfig.qwen35_teaching?.max_output_tokens||1024),deepseek:Math.min(1024,chatGateConfig.deepseek.max_output_tokens)}:null;
+const teachingBudgets=externalTeachingEnabled&&chatGateConfig?.[studentGate]&&chatGateConfig?.deepseek?{qwen35:Math.min(1024,chatGateConfig.qwen35?.max_output_tokens||chatGateConfig.qwen35_teaching.max_output_tokens),qwen35_teaching:Math.min(1024,chatGateConfig.qwen35_teaching?.max_output_tokens||1024),deepseek:Math.min(1024,chatGateConfig.deepseek.max_output_tokens)}:null;
 const aiCore=createAiCoreAdapter({
   adaptiveLocalDiagnosis,scoutPairDispatch:scoutPairFlag==="true",
   runtimeContextTokens:aiCoreContextTokens,requireRuntimeContextQualification:true,
   dispatchMode:coreGateDispatchMode,modelGateBaseUrls:coreGateUrls,
-  commandModelGates:chatGateConfig,commandExternalQualification:externalTeachingFlag==="true",personalDevelopment,mimoRoleStreaming:mimoRoleStreamingFlag==="true",dasdNativeAdvisory:dasdNativeAdvisoryFlag==="true",dasdAdvisoryTimeoutMs,coreInferenceSupport,
+  commandModelGates:chatGateConfig,commandExternalQualification:externalTeachingEnabled,personalDevelopment,mimoRoleStreaming:mimoRoleStreamingFlag==="true",dasdNativeAdvisory:dasdNativeAdvisoryFlag==="true",dasdAdvisoryTimeoutMs,coreInferenceSupport,
   inputTokenShadow:inputTokenShadowFlag==="true",
   inputTokenShadowRoute:process.env.DEBUG_AI_CORE_INPUT_TOKEN_SHADOW_ROUTE||"router"
 });

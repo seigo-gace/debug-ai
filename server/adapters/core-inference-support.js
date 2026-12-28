@@ -12,6 +12,11 @@ const object=v=>Boolean(v&&typeof v==="object"&&!Array.isArray(v));
 const positive=n=>Number.isSafeInteger(n)&&n>0;
 const nonnegative=n=>Number.isSafeInteger(n)&&n>=0;
 const purpose=v=>typeof v==="string"&&/^[a-z][a-z0-9_-]{0,31}$/.test(v);
+// A Personal Development owner can use its private CLI/MCP/API without
+// starting the optional chat listener. Configure only explicit existing gates.
+function ownerCommandGateConfig(raw,{personalDevelopment=false,chatEnabled=false}={}){
+  return personalDevelopment===true||chatEnabled===true?JSON.parse(raw||"{}"):null;
+}
 function normalizeSupportConfig(config,{personalDevelopment=false,dasdNativeAdvisory=false,gates={}}={}){
   if(!object(config))fail("AI_CORE_INFERENCE_SUPPORT_CONFIG_INVALID");
   const out={};
@@ -200,4 +205,4 @@ function validateUsageAlignment(v){
     v.status!==(v.provider_prompt_tokens===null?"UNKNOWN":v.provider_prompt_tokens===v.preflight_input_tokens?"MATCH":"MISMATCH"))return null;
   return Object.freeze({schema:v.schema,preflight_input_tokens:v.preflight_input_tokens,provider_prompt_tokens:v.provider_prompt_tokens,status:v.status,physical_application_verified:false});
 }
-module.exports={SCHEMA,HEADER,normalizeSupportConfig,supportFor,validateSupportRequest,validateSupportReceipt,readSupportReceipt,validateContextRefusal,readContextRefusal,validateAuditReceipt,readAuditReceipt,coveEnvelope,validateCoveReceipt,readCoveReceipt,reflectionEnvelope,validateReflectionReceipt,readReflectionReceipt,usageAlignment,validateUsageAlignment};
+module.exports={SCHEMA,HEADER,ownerCommandGateConfig,normalizeSupportConfig,supportFor,validateSupportRequest,validateSupportReceipt,readSupportReceipt,validateContextRefusal,readContextRefusal,validateAuditReceipt,readAuditReceipt,coveEnvelope,validateCoveReceipt,readCoveReceipt,reflectionEnvelope,validateReflectionReceipt,readReflectionReceipt,usageAlignment,validateUsageAlignment};
