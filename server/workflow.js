@@ -762,17 +762,17 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
         return {authorized:true,already_accounted:false};
       };
       const refusalIndex="native_scout_refusal_"+directBinding.slice(0,32);
-      const {validateNativeScoutCapacityRefusal}=require("./control/native-scout-capacity.js");
+      const {validateNativeScoutCapacityRefusal,isNativeScoutCapacityRefusalSuccessor}=require("./control/native-scout-capacity.js");
       const loadCapacityRefusals=()=>{
         const refs=authority.loadDurable(runId).manifest.workflow_input_refs,keys=Object.keys(refs).filter(k=>k===refusalIndex||k===refusalIndex+"_2").sort(),rows=[];
         for(const key of keys){const saved=loadStageRef(runId,key)?.payload,proof=validateNativeScoutCapacityRefusal(saved?.native_scout_capacity_refusal);
-          if(saved?.binding_digest!==scoutBinding.binding_digest||!proof||(proof.prior_refusals??0)!==rows.length||rows.length&&proof.model_request!==rows[0].model_request+1)throw Error("NATIVE_SCOUT_CAPACITY_REFUSAL_BINDING_MISMATCH");rows.push(proof);}
+          if(saved?.binding_digest!==scoutBinding.binding_digest||!proof||(proof.prior_refusals??0)!==rows.length||rows.length&&!isNativeScoutCapacityRefusalSuccessor(rows[0],proof))throw Error("NATIVE_SCOUT_CAPACITY_REFUSAL_BINDING_MISMATCH");rows.push(proof);}
         return rows;
       };
       const settleCapacityRefusal=async value=>{
         assertScoutRevision();const proof=validateNativeScoutCapacityRefusal(value),already=loadCapacityRefusals();
         const budget=Object.keys(authority.loadDurable(runId).manifest.workflow_input_refs).filter(k=>k.startsWith(budgetPrefix)).map(k=>loadStageRef(runId,k)?.payload);
-        if(!proof||already.length>1||(proof.prior_refusals??0)!==already.length||already.length&&proof.model_request!==already[0].model_request+1||budget.some(r=>r?.binding_digest!==scoutBinding.binding_digest)||
+        if(!proof||already.length>1||(proof.prior_refusals??0)!==already.length||already.length&&!isNativeScoutCapacityRefusalSuccessor(already[0],proof)||budget.some(r=>r?.binding_digest!==scoutBinding.binding_digest)||
           proof.model_request!==budget.filter(r=>r.kind==="MODEL_REQUEST").length||proof.completed_model_usages!==budget.filter(r=>r.kind==="MODEL_USAGE").length||
           proof.completed_tool_observations>budget.filter(r=>r.kind==="TOOL_REQUEST"&&r.origin==="SDK").length)throw Error("NATIVE_SCOUT_CAPACITY_REFUSAL_BINDING_MISMATCH");
         const payload={binding_digest:scoutBinding.binding_digest,native_scout_capacity_refusal:proof},index=already.length?refusalIndex+"_2":refusalIndex;

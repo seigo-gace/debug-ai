@@ -15,4 +15,15 @@ function validateNativeScoutCapacityRefusal(value){
  if(!budget||!refusal||refusal.gate_model!=="mimo9b"||refusal.model!==PERSONAL_MODEL_IDS.mimo9b||refusal.purpose!=="code_scout")return null;
  return {...value,token_budget:budget,context_refusal:refusal};
 }
-module.exports={validateNativeScoutCapacityRefusal};
+// The one SDK retry remains bounded to the first refusal. A later request
+// after intervening successful generation(s) may itself be rejected before
+// generation. Preserve its authenticated proof instead of losing the exact
+// terminal diagnostic merely because the refusal request ordinals differ by
+// more than one. Both records have already passed the complete validator.
+function isNativeScoutCapacityRefusalSuccessor(previous,next){
+ return Boolean(previous&&next&&(previous.prior_refusals??0)===0&&next.prior_refusals===1&&
+   next.model_request>previous.model_request&&
+   next.completed_model_usages===previous.completed_model_usages+next.model_request-previous.model_request-1&&
+   next.completed_tool_observations>=previous.completed_tool_observations);
+}
+module.exports={validateNativeScoutCapacityRefusal,isNativeScoutCapacityRefusalSuccessor};

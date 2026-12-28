@@ -34,7 +34,7 @@ test("native source Scout pressure retains all source pages and rehydrates the o
 test("source history view is conditional, exact, excludes latest/non-source, preserves cursor and original full data",()=>{
  const {makeToolResult}=require("../control/read-only-tool-runtime-base"),{projectScoutSourceHistory}=require("../control/pydantic-candidate-port");
  const page=(path,offset)=>{const arguments_={path,max_chars:1600,offset_chars:offset,expected_sha256:"a".repeat(64)};return {request:{tool:"source.read",arguments:arguments_},result:makeToolResult("source.read",{path,sha256:"a".repeat(64),size:5000,content:"Q".repeat(1600),offset_chars:offset,next_offset_chars:offset+1600,source_length_chars:5000,truncated:true})};};
- const a=page("a.js",1600),b=page("b.js",0),other={request:{tool:"source.search",arguments:{query:"Q"}},result:makeToolResult("source.search",{matches:[]})};
+ const a=page("a.js",1600),b=page("b.js",0),other={request:{tool:"test.inventory",arguments:{}},result:makeToolResult("test.inventory",{files:[]})};
  const observations=[{round:1,results:[a]},{round:2,results:[other]},{round:3,results:[b]}],rows=[a.result,b.result],full=JSON.stringify(observations);
  const support={input_tokens:6200,context_tokens:8192,requested_max_tokens:1024};
  assert.deepEqual(projectScoutSourceHistory(rows,observations,null,3,3),[null,null]);
