@@ -37,6 +37,20 @@ function deriveDebugTarget(repo,checks=[],task=""){
   const text=[task,...(Array.isArray(checks)?checks.flatMap(c=>[c?.stderr,c?.stdout,c?.reason]):[])].filter(Boolean).join("\n");
   const patterns=[/([A-Za-z]:[\\/][^\r\n:]+?\.(?:js|mjs|cjs|jsx|ts|mts|cts|tsx|py)):(\d+)(?::\d+)?/gi,/((?:\.{0,2}[\\/])?[A-Za-z0-9_@.\\/\-]+?\.(?:js|mjs|cjs|jsx|ts|mts|cts|tsx|py)):(\d+)(?::\d+)?/gi];
   for(const pattern of patterns){let match;while((match=pattern.exec(text))){const file=safeRepoFile(repo,match[1]),line=Number(match[2]),config=configurationName(file);if(file&&config&&Number.isInteger(line)&&line>0)return {file,line,configurationName:config,source:"failure-location"};}}
+  // CPython traceback frames use File "...", line N, not file.py:N.
+  // Only failed-check diagnostics may supply a new target; retain the
+  // existing location parser's priority and the snapshot owner's boundary.
+  const traceback=(Array.isArray(checks)?checks:[]).filter(c=>String(c?.status||"").toUpperCase()==="FAIL").flatMap(c=>[c?.stderr,c?.stdout,c?.reason]).filter(Boolean).join("\n");
+  const frames=[...traceback.matchAll(/^[ \t]*File "([^"\r\n]+\.py)", line ([1-9]\d*)(?:, in [^\r\n]+)?[ \t]*\r?$/gm)];
+  for(const frame of frames.reverse()){
+    const file=safeRepoFile(repo,frame[1]),line=Number(frame[2]);
+    if(!file||!Number.isSafeInteger(line)||line<1)continue;
+    try{
+      const base=fs.realpathSync(repo),resolved=fs.realpathSync(file),rel=path.relative(base,resolved);
+      if(!rel||rel===".."||rel.startsWith(".."+path.sep)||path.isAbsolute(rel)||configurationName(resolved)!=="python")continue;
+      return {file,line,configurationName:"python",source:"failure-location"};
+    }catch{/* absent or inaccessible frame is not a DAP target */}
+  }
   return null;
 }
 function hintOnlyEvidence({status="NOT_CONFIGURED",reason="DAP_NOT_CONFIGURED",target=null,records=[]}={}){
