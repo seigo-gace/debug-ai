@@ -10,6 +10,7 @@ const {makeRunStateV2,validateRunStateV2,validateExecutionManifest,contentHash}=
 const {makeInitialManifest,evolveManifest,digestManifest,applyPersonalBudgetEvent}=require("../orchestrator/execution-manifest.js");
 const {normalizeChatOrigin,workflowInputPath,loadDurableAnalysisInput}=require("./control/durable-workflow-input.js");
 const {PERSONAL_DIRECT_ROLES}=require("./roles.js");
+const {validateKnowledgeOwnerBinding}=require("./control/knowledge-owner-port.js");
 // Bind only newly admitted personal input. Historical runs keep their
 // original manifests; never retroactively claim a policy was applied.
 function personalControlPolicy(manifest,inputRecord){
@@ -17,6 +18,14 @@ function personalControlPolicy(manifest,inputRecord){
   return {schema:"debugai.personal-control-policy/v1",input_ref:manifest.workflow_input_refs.analysis_input,input_digest:inputRecord.payload_digest,repository_revision:manifest.snapshot_refs?.repository_snapshot_id??null,route_binding:inputRecord.payload.execution_route_binding??null,master_policy_version:compiler.PERSONAL_MASTER_PROMPT_VERSION,master_policy_hash:compiler.PERSONAL_MASTER_PROMPT_HASH,role_contract_digest:contentHash(roles.ROLE_CONTRACTS),skill_contract_digest:contentHash(skills.SKILLS),tool_risk_digest:contentHash(risk.TOOL_RULES),budget_policy_digest:contentHash(manifest.budget_policy)};
 }
 function assertPersonalPolicyPreserved(previous,next){
+  // Owner binding is fixed only at initial admission. A later manifest
+  // transition or recovery must not retarget an old Run's KB evidence.
+  const priorKnowledge=previous.policy_refs?.knowledge_owner_binding_v1??null;
+  const nextKnowledge=next.policy_refs?.knowledge_owner_binding_v1??null;
+  if(contentHash(priorKnowledge)!==contentHash(nextKnowledge))throw chatOriginError("KB_OWNER_BINDING_IMMUTABLE");
+  if(priorKnowledge!==null)validateKnowledgeOwnerBinding(priorKnowledge);
+  // Reservation is changed only by the existing serial budget-event application.
+  if(contentHash(previous.policy_refs?.kb_transfer_budget_v1??null)!==contentHash(next.policy_refs?.kb_transfer_budget_v1??null))throw chatOriginError("KB_TRANSFER_BUDGET_BINDING_MISMATCH");
   const pinned=previous.policy_refs?.personal_control_policy;
   if(!pinned)return;
   if(contentHash(next.policy_refs?.personal_control_policy??null)!==contentHash(pinned)||
@@ -130,11 +139,12 @@ class RunAuthority{
   listGcPlans({maxEntries=10000}={}){const io=this._requireDurable().io;return io.listFiles("gc-plan",{allowMissing:true,maxEntries}).map(file=>io.readRecord(file.relative,{expectedSchema:GC_PLAN_SCHEMA})).sort((a,b)=>a.run_id.localeCompare(b.run_id));}
   removeGcPlan(runId){return this._requireDurable().io.removeFile(gcPlanPath(runId));}
   removeLegacyRunIndex(runId){const id=String(runId||"");if(!/^[A-Za-z0-9_-]{1,200}$/.test(id))throw new Error("RUN_ID_INVALID");const file=path.join(this.store.dirs.run,`${id}.json`);let stat;try{stat=fs.lstatSync(file);}catch(error){if(error?.code==="ENOENT")return false;throw error;}if(!stat.isFile()||stat.isSymbolicLink())throw new Error("LEGACY_RUN_INDEX_UNSAFE");fs.unlinkSync(file);return true;}
-  async initializeDurable(runOrId,{repositorySnapshotId=null,requireRepositoryBinding=false,initialAnalysisInput=null}={}){
+  async initializeDurable(runOrId,{repositorySnapshotId=null,requireRepositoryBinding=false,initialAnalysisInput=null,knowledgeOwnerBinding=null}={}){
     const protocol=this._requireDurable();const run=typeof runOrId==="string"?this.load(runOrId):runOrId;if(!run||typeof run!=="object"||typeof run.run_id!=="string")throw new Error("RUN_REQUIRED");
     const approvedProjectDir=this.repoPolicy?this.repoPolicy.assertRepo(run.project_dir):run.project_dir;const explicitSnapshot=normalizeRepositorySnapshotId(repositorySnapshotId),currentSnapshot=explicitSnapshot||tryRepositorySnapshotId(approvedProjectDir,{allowMissingGitMarker:Boolean(this.repoPolicy)});if(requireRepositoryBinding&&!currentSnapshot)throw new Error("DURABLE_REPOSITORY_SNAPSHOT_CURRENT_REQUIRED");
     const existing=protocol.loadRunState(run.run_id,{allowMissing:true});
     if(existing!==null){
+      if(knowledgeOwnerBinding!==null)throw chatOriginError("KB_OWNER_INITIAL_STATE_EXISTS");
       if(initialAnalysisInput)throw chatOriginError("CHAT_ORIGIN_INITIAL_STATE_EXISTS");
       validateRunStateV2(existing);const manifest=protocol.loadManifest(existing.execution_ref.manifest_id);validateExecutionManifest(manifest);
       const expectedSnapshot=normalizeRepositorySnapshotId(manifest.snapshot_refs?.repository_snapshot_id||null);
@@ -143,7 +153,7 @@ class RunAuthority{
       return{created:false,state:existing,manifest};
     }
     const initial=makeRunStateV2({request_hash:run.request_hash,project_dir:run.project_dir,project_id:run.project_id,generation:0,execution_epoch:0});initial.run_id=run.run_id;validateRunStateV2(initial);
-    let manifest=makeInitialManifest({run_id:run.run_id,request_digest:run.request_hash,snapshot_refs:currentSnapshot?{repository_snapshot_id:currentSnapshot}:{},policy_refs:{legacy_state_machine:"orchestrator/state-machine.js"}});
+    let manifest=makeInitialManifest({run_id:run.run_id,request_digest:run.request_hash,snapshot_refs:currentSnapshot?{repository_snapshot_id:currentSnapshot}:{},policy_refs:{legacy_state_machine:"orchestrator/state-machine.js",...(knowledgeOwnerBinding===null?{}:{knowledge_owner_binding_v1:validateKnowledgeOwnerBinding(knowledgeOwnerBinding)})}});
     let immutableRecords=[],runStatePatch={};
     if(initialAnalysisInput){
       const {record,path:ref,payload}=initialAnalysisInput;
@@ -232,6 +242,11 @@ class RunAuthority{
     if(!this.durableEnabled())return null;
     const live=this.loadDurable(runId,{allowMissing:true});if(!live?.manifest?.policy_refs?.personal_control_policy)return null;
     this.assertPersonalControlPolicy(runId);
+    if(event?.kind==="KB_TRANSFER_RESERVE"){
+      const pin=live.manifest.policy_refs?.knowledge_owner_binding_v1;
+      if(!pin)throw chatOriginError("KB_OWNER_BINDING_REQUIRED");
+      validateKnowledgeOwnerBinding(pin);
+    }
     return this.commitDurable({runId,budgetEvent:event});
   }
   async commitDurable({runId,manifestPatch={},runStatePatch={},immutableRecords=[],commitId=null,expectedInputRef=null,expectedInputRefs=[],expectedGeneration=null,budgetEvent=null}={}){

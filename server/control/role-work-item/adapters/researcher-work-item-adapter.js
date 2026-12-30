@@ -3,7 +3,7 @@ const {continueRoleWorkItem}=require("../adapter.js");
 const {ContinuationError}=require("../continuation.js");
 const {isOutputLimit,isReviewContextLimit}=require("../../tool-loop.js");
 const {parseAndValidateRoleOutput}=require("../../role-output-validator.js");
-const {stableStringify,makeEvidenceRecord,assertEvidenceRecord}=require("../../evidence-registry.js");
+const {stableStringify,makeEvidenceRecord,assertEvidenceRecord,assertNoKbLocatorContentSupport}=require("../../evidence-registry.js");
 const {assertToolResultIntegrity}=require("../../read-only-tool-runtime.js");
 const {verifiedPublicSourceReceipt,quoteStatus,MAX_TEXT}=require("../../source-verifier.js");
 const {createHash}=require("node:crypto");
@@ -130,7 +130,7 @@ function recoveryScope(prompt,ids){
     const source=collectionPrimarySource(record);
     if(source&&!primarySources.some(x=>x.evidence_id===source.evidence_id))primarySources.push(source);
   }
-  return units.length?{requirement,system:task.original_system,units,primarySources,binding:hash({requirement,system:task.original_system,units})}:null;
+  return units.length?{requirement,system:task.original_system,units,primarySources,kbLocatorRecords:[...registered.values(),...observed.values(),...units.map(x=>x.value).filter(v=>v&&ids.includes(v.evidence_id))],binding:hash({requirement,system:task.original_system,units})}:null;
 }
 const pick=(o,keys)=>Object.fromEntries(keys.filter(k=>Object.hasOwn(o,k)).map(k=>[k,o[k]]));
 const COVERAGE_DISPOSITIONS=new Set(["supported","page_local_absence","contradiction","rejected","unresolved","directive"]);
@@ -434,6 +434,7 @@ function makeResearcherContinuationInvoke(callModel,ids,{scopedSavedConsistency=
     const accounted=result=>new Set([...result.evidence_refs,...result.rejected_source_refs]);
     const unaccounted=(result,unresolved=[])=>scope.primarySources.filter(source=>!accounted(result).has(source.evidence_id)&&!unresolved.includes(source.evidence_id));
     const complete=result=>{
+      assertNoKbLocatorContentSupport(result,scope.kbLocatorRecords);
       // Render only links whose cited evidence IDs were admitted and
       // retrieved. Do not invent a source, a quotation, or a verdict.
       const links=scope.primarySources.filter(s=>result.evidence_refs.includes(s.evidence_id)&&

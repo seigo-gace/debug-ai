@@ -183,11 +183,36 @@ function applyPersonalBudgetEvent(manifest,event,now=Date.now()){
     if(!Number.isSafeInteger(n)||n<0)fail("RUN_BUDGET_USAGE_INVALID");
     return incrementCounter(manifest,"tokens_consumed",n);
   }
+  const kbReserve=kind==="KB_TRANSFER_RESERVE";
   const field=kind==="MODEL_REQUEST"?"model_dispatches":kind==="TOOL_REQUEST"?"tool_dispatches":null;
-  if(!field)fail("RUN_BUDGET_EVENT_INVALID");
+  if(!field&&!kbReserve)fail("RUN_BUDGET_EVENT_INVALID");
   if(manifest.cancellation!==null||job.status===JobStatus.CANCELLED)fail("RUN_BUDGET_CANCELLED");
   if(job.started_at!==null&&now-job.started_at>=budget.max_wall_time_ms_per_run)fail("RUN_BUDGET_WALL_EXHAUSTED");
   if(job.tokens_consumed>=budget.max_tokens_per_run)fail("RUN_BUDGET_TOKENS_EXHAUSTED");
+  if(kbReserve){
+    if(job.status!==JobStatus.RUNNING)fail("KB_TRANSFER_BUDGET_RUN_NOT_ACTIVE");
+    if(!manifest.policy_refs?.knowledge_owner_binding_v1)fail("KB_OWNER_BINDING_REQUIRED");
+    // The route owner supplies these limits; never accept model-selected limits.
+    // Reserve worst-case bytes before retrieval. Failed/uncertain transfers
+    // keep the reservation so restart or concurrent work cannot bypass it.
+    const exact=(o,keys)=>o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).sort().join(",")===[...keys].sort().join(",");
+    const response=event.max_response_bytes,run=event.max_run_bytes;
+    if(!exact(event,["kind","max_response_bytes","max_run_bytes"])||
+       !Number.isSafeInteger(response)||response<1||response>256*1024||
+       !Number.isSafeInteger(run)||run<response||run>1024*1024)
+      fail("KB_TRANSFER_BUDGET_EVENT_INVALID");
+    const prior=manifest.policy_refs.kb_transfer_budget_v1;
+    if(prior!==undefined&&(!exact(prior,["schema","max_response_bytes","max_run_bytes","reserved_bytes","reservations"])||
+      prior.schema!=="debugai.kb-transfer-budget/v1"||prior.max_response_bytes!==response||prior.max_run_bytes!==run||
+      !Number.isSafeInteger(prior.reservations)||prior.reservations<1||
+      !Number.isSafeInteger(prior.reserved_bytes)||prior.reserved_bytes!==prior.reservations*response||
+      prior.reserved_bytes>run))fail("KB_TRANSFER_BUDGET_BINDING_MISMATCH");
+    const reserved=prior?.reserved_bytes??0;
+    if(reserved>run-response)fail("KB_TRANSFER_BUDGET_EXHAUSTED");
+    return evolveManifest(manifest,{job:{started_at:job.started_at??now},policy_refs:{kb_transfer_budget_v1:{
+      schema:"debugai.kb-transfer-budget/v1",max_response_bytes:response,max_run_bytes:run,reserved_bytes:reserved+response,reservations:(prior?.reservations??0)+1
+    }}});
+  }
   if(job[field]>=budget[kind==="MODEL_REQUEST"?"max_model_dispatches_per_run":"max_tool_dispatches_per_run"])fail("RUN_BUDGET_DISPATCH_EXHAUSTED");
   return evolveManifest(manifest,{job:{[field]:job[field]+1,started_at:job.started_at??now}});
 }
