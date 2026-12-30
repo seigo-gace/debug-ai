@@ -2071,3 +2071,28 @@ recording it as product completion.
   rebind, Gate mutation, or fallback route was used; real MiMo practical
   acceptance remains `BLOCKED/UNKNOWN` until the existing Gate owner restores
   a valid shared-parent budget receipt.
+
+## 2026-12-30 native repair Effect/Receipt closure
+
+- Independent post-fix review identified that repair overlay operations were
+  still synchronous and lacked a Tool identity. The product path now awaits
+  the existing RunAuthority candidate hook: durable `begin` precedes scratch
+  mutation, `complete` records success/failure, and `verify` cross-checks the
+  immutable effect/result ledger. Workflow passes this hook and verifies the
+  prepared receipt before candidate acceptance.
+- Native validation now requires non-empty, unique effect rows and canonical
+  `candidateScratchEffectResultPath(effect_id)` references. The production
+  workflow uses the durable hook object; legacy function-recorder compatibility
+  remains only for existing isolated fixtures.
+- A real RunAuthority integration fixture covers repair overlay plus the model
+  edit, exact `repair-overlay-*` and SDK Tool identities, args hashes, ledger
+  readback, candidate generation, and unchanged source. The reflected formal
+  image is `sha256:257ffe9cbb550c18cc30448c13ef56eca60a762e5122382184dee125a0def75f`
+  in existing `lord-dev-debug-ai-1`, healthy, restart 0. The bounded combined
+  suite passed `32/32`; this remains bounded evidence, not formal acceptance.
+- Targeted product/test delivery is fixed at commit `3d862edd` on the limited
+  branch `codex/native-repair-effect-20261230`, pushed to GitHub. Formal
+  acceptance remains `0/4`, `0/7`, `0/16`, `1/22`, `0/7`; real MiMo practical
+  candidate records and A--G/R2/R7/E07 acceptance remain UNKNOWN/NOT_MET.
+- Existing protected Runs remain blocked/inactive; no replay, rebind, or GC
+  repair was performed. Running independent-agent handles remain preserved.
