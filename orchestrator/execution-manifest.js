@@ -171,6 +171,27 @@ function incrementCounter(manifest, key, amount = 1) {
   return evolveManifest(manifest, { job: { [key]: current + amount } });
 }
 
+// Existing manifest counters account for admitted requests, not a claim
+// that an upstream backend actually inferred. Token usage is observed only.
+function applyPersonalBudgetEvent(manifest,event,now=Date.now()){
+  if(!manifest.policy_refs?.personal_control_policy)return manifest;
+  const fail=code=>{throw Object.assign(Error(code),{code});};
+  const kind=event?.kind,job=manifest.job,budget=manifest.budget_policy;
+  if(kind==="MODEL_USAGE"){
+    const n=event.total_tokens;
+    if(n===null||n===undefined)return evolveManifest(manifest,{policy_refs:{personal_token_accounting_incomplete:true}});
+    if(!Number.isSafeInteger(n)||n<0)fail("RUN_BUDGET_USAGE_INVALID");
+    return incrementCounter(manifest,"tokens_consumed",n);
+  }
+  const field=kind==="MODEL_REQUEST"?"model_dispatches":kind==="TOOL_REQUEST"?"tool_dispatches":null;
+  if(!field)fail("RUN_BUDGET_EVENT_INVALID");
+  if(manifest.cancellation!==null||job.status===JobStatus.CANCELLED)fail("RUN_BUDGET_CANCELLED");
+  if(job.started_at!==null&&now-job.started_at>=budget.max_wall_time_ms_per_run)fail("RUN_BUDGET_WALL_EXHAUSTED");
+  if(job.tokens_consumed>=budget.max_tokens_per_run)fail("RUN_BUDGET_TOKENS_EXHAUSTED");
+  if(job[field]>=budget[kind==="MODEL_REQUEST"?"max_model_dispatches_per_run":"max_tool_dispatches_per_run"])fail("RUN_BUDGET_DISPATCH_EXHAUSTED");
+  return evolveManifest(manifest,{job:{[field]:job[field]+1,started_at:job.started_at??now}});
+}
+
 function digestManifest(manifest) {
   return contentHash({
     schema: manifest.schema,
@@ -205,5 +226,6 @@ module.exports = {
   setCancellation,
   clearCancellation,
   incrementCounter,
+  applyPersonalBudgetEvent,
   digestManifest,
 };

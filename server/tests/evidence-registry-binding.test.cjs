@@ -64,3 +64,12 @@ test("workflow normalizes local, TGserver, and official evidence before analysis
   assert.match(researcher.knownKnowledge[0].evidence_id,/^EVI_/);
   assert.match(researcher.official[0].evidence_id,/^EVI_/);
 });
+
+test("Lord returns exact cited source records and authority results, not unrelated records",()=>{
+ const {citedResultEvidence}=require("../workflow.js");
+ const [wrapper,adapter,unrelated]=registerEvidenceList("LOCAL_RUNTIME",[{kind:"initial_source",value:{path:"wrapper.js",content:"call()"}},{kind:"initial_source",value:{path:"adapter.js",content:"function call(){}"}},{kind:"initial_source",value:{path:"other.js",content:"other"}}]);
+ const authority=makeEvidenceRecord("OFFICIAL_EXTERNAL",{source_ref:"official",url:"https://example.test/spec",excerpt:"exact version"});
+ const result=citedResultEvidence([{claims:[{type:"FACT",evidence_refs:[adapter.evidence_id],counter_evidence_refs:[wrapper.evidence_id]}]},{evidence_refs:[authority.evidence_id]}],[wrapper,adapter,unrelated,authority],[]);
+ assert.deepEqual(result,[wrapper,adapter,authority]);assert.ok(result.every(assertEvidenceRecord));
+ assert.throws(()=>citedResultEvidence([{evidence_refs:[adapter.evidence_id]}],[{...adapter,payload:{kind:"initial_source",value:{path:"adapter.js",content:"tampered"}}}],[]),/EVIDENCE_RECORD_HASH_MISMATCH/);
+});

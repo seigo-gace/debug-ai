@@ -5,12 +5,12 @@ const STATUS=Object.freeze({UNKNOWN:"UNKNOWN",PASS:"PASS",FAIL:"FAIL",VERIFIED:"
 const DEFAULT_MAX_EXCERPT_CHARS=2400;
 function text(value){return value===null||value===undefined?null:String(value);}
 function status(value){const v=String(value||"UNKNOWN").toUpperCase();return Object.prototype.hasOwnProperty.call(STATUS,v)?v:"UNKNOWN";}
-function boundedExcerpt(value,maxChars){const raw=String(value||"");const bounded=Math.max(0,Math.min(12000,Number(maxChars)||DEFAULT_MAX_EXCERPT_CHARS));return{excerpt:raw.slice(0,bounded),truncated:raw.length>bounded,original_chars:raw.length};}
-function makeEvidenceProjection({parentEvidenceId,parentDigest,repositoryRevision=null,evidenceKind="UNKNOWN",source=null,version=null,range=null,content="",maxExcerptChars=DEFAULT_MAX_EXCERPT_CHARS,provenanceStatus="UNKNOWN",applicabilityStatus="UNKNOWN",executionStatus="UNKNOWN",observedOutcome="UNKNOWN",claimSupportStatus="UNKNOWN",projectionCompleteness="PARTIAL",omittedCount=0,omissionReason=null}={}){
+function boundedExcerpt(value,maxChars,offsetChars=0){const raw=String(value||"");const bounded=Math.max(0,Math.min(12000,Number(maxChars)||DEFAULT_MAX_EXCERPT_CHARS));if(!Number.isSafeInteger(offsetChars)||offsetChars<0||offsetChars>raw.length)throw Error("EVIDENCE_READ_OFFSET_INVALID");const end=Math.min(raw.length,offsetChars+bounded);return{excerpt:raw.slice(offsetChars,end),truncated:offsetChars>0||end<raw.length,original_chars:raw.length};}
+function makeEvidenceProjection({parentEvidenceId,parentDigest,repositoryRevision=null,evidenceKind="UNKNOWN",source=null,version=null,range=null,content="",maxExcerptChars=DEFAULT_MAX_EXCERPT_CHARS,offsetChars=0,provenanceStatus="UNKNOWN",applicabilityStatus="UNKNOWN",executionStatus="UNKNOWN",observedOutcome="UNKNOWN",claimSupportStatus="UNKNOWN",projectionCompleteness="PARTIAL",omittedCount=0,omissionReason=null}={}){
   const parentId=String(parentEvidenceId||"").trim(),digest=String(parentDigest||"").trim();
   if(!parentId)throw new Error("EVIDENCE_PROJECTION_PARENT_ID_REQUIRED");
   if(!/^[a-f0-9]{64}$/i.test(digest))throw new Error("EVIDENCE_PROJECTION_PARENT_DIGEST_INVALID");
-  const excerpt=boundedExcerpt(content,maxExcerptChars),omitted=Math.max(0,Math.floor(Number(omittedCount)||0));
+  const excerpt=boundedExcerpt(content,maxExcerptChars,offsetChars),omitted=Math.max(0,Math.floor(Number(omittedCount)||0));
   const payload={
     parent_evidence_id:parentId,
     parent_digest:digest,

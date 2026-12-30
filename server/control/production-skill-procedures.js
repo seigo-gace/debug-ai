@@ -31,7 +31,7 @@ const PRODUCTION_OVERRIDES=Object.freeze({
     "When equally authoritative applicable sources conflict, preserve both and return uncertainty instead of selecting a winner without additional evidence."
   ]),
   "hypothesis-falsification":Object.freeze([
-    "Create separate hypotheses for materially distinct causal candidates and give each a concrete observation that would falsify it.",
+    "Create separate hypotheses for materially distinct causal candidates and give each a concrete observation that would falsify it. For numerical or unit-conversion defects, substitute the actual reproduction inputs, compute the expected and predicted output with units, and reject a hypothesis whose calculation contradicts the recorded expected result.",
     "Do not confirm a cause when only correlation, missing telemetry, or an untraced causal edge is available."
   ]),
   "cross-refutation":Object.freeze([
@@ -47,7 +47,7 @@ const PRODUCTION_OVERRIDES=Object.freeze({
     "If all retained hypotheses remain rejected, return no active hypothesis rather than inventing a replacement."
   ]),
   "minimal-diff-planner":Object.freeze([
-    "Select only the smallest source scope directly supported by diagnosis and source evidence, using stable file:symbol:change identifiers derived from supplied paths and symbols.",
+    "Select only the smallest source scope directly supported by diagnosis and source evidence, using stable file:symbol:change identifiers derived from supplied paths and symbols. Trace callers and callees for changes to return values, mutation, ownership or ordered state transitions. Check each explicit requirement across normal and failure paths, including cleanup and retry when required. Preserve unaffected interfaces and existing call boundaries.",
     "If diagnosis is not confirmed, do not guess a change even when candidate files are supplied."
   ]),
   "regression-risk-map":Object.freeze([

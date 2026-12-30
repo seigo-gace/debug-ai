@@ -35,6 +35,9 @@ test("actual createWorkflow Diagnoser entrypoint keeps same work item and role",
   assert.equal(second.status,"BLOCKED");
   assert.equal(calls.length,2);
   assert.deepEqual(calls.map(x=>x.role),["diagnoser","diagnoser"]);
+  assert.deepEqual(calls.map(x=>x.prompt.skillTask),[args.task,args.task]);
+  assert.match(calls[0].prompt.system,/Every active hypothesis must contain/);
+  assert.match(calls[1].prompt.system,/INSUFFICIENT_EVIDENCE/);
   assert.deepEqual(JSON.parse(calls[1].prompt.user).previous_progress,{evidence_refs:["EVI_1"],remaining_work:"verify competing hypothesis",stage:1});
   await workflow.continueDiagnoserTask(args);
   assert.equal(calls.length,2);
@@ -68,4 +71,17 @@ test("dedicated Diagnoser route rejects changed task or evidence after checkpoin
   assert.equal((await wf.continueDiagnoserTask(args)).status,"CONTINUE");
   await assert.rejects(wf.continueDiagnoserTask({...args,task:"Other diagnosis"}),{code:"INPUT_BINDING_MISMATCH"});
   await assert.rejects(wf.continueDiagnoserTask({...args,baseEvidenceIds:["EVI_new"]}),{code:"INPUT_BINDING_MISMATCH"});
+});
+
+test("real horizontal path sends explicit envelope and separate bounded queue allowance to adapter",async()=>{const {WORK_ITEM_ENVELOPE,compileInvocation}=require("../control/invocation-compiler.js");const {getRoleRuntimeBudget}=require("../control/role-runtime-budgets.js");let captured;const wf=createWorkflow({aiCore:{call:async(role,p)=>{captured=p;return{content:JSON.stringify({status:"BLOCKED",reason:"no evidence"})};}},authority:durableAuthority()});await wf.continueDiagnoserTask({runId:"envelope",workItemId:"d",inputBinding:"s",task:"verify behavior"});assert.equal(captured.outputEnvelope,WORK_ITEM_ENVELOPE);const b=getRoleRuntimeBudget("diagnoser");assert.equal(captured.excludeQueueFromDeadline,true);assert.equal(captured.queueTimeoutMs+captured.timeoutMsOverride,b.tool_loop_wall_ms);const c=compileInvocation("diagnoser",{task:captured.user,extraSystem:captured.system,outputEnvelope:captured.outputEnvelope});assert.match(c.system,/^TOP_LEVEL_PROTOCOL=/);assert.match(c.system,/OUTPUT_SCHEMA=.*Applies only to COMPLETE.result/);assert.match(c.system,/COMPLETE_RESULT_ONLY: OUTPUT_FIELDS=/);assert.match(c.system,/FINAL_FORMAT_CHECK=/);const legacy=compileInvocation("diagnoser",{task:captured.user});assert.doesNotMatch(legacy.system,/TOP_LEVEL_PROTOCOL|COMPLETE_RESULT_ONLY/);});
+test("all six roles use one consistent envelope protocol without changing canonical contracts",()=>{const {WORK_ITEM_ENVELOPE,compileInvocation}=require("../control/invocation-compiler.js");const {MODULES}=require("../role-modules/index.js");for(const role of Object.keys(MODULES)){const standard=compileInvocation(role,{task:"source evidence"}),horizontal=compileInvocation(role,{task:"source evidence",outputEnvelope:WORK_ITEM_ENVELOPE});assert.equal(standard.output_schema,horizontal.output_schema);assert.deepEqual(standard.selected_skill_ids,horizontal.selected_skill_ids);assert.match(horizontal.system,/^TOP_LEVEL_PROTOCOL=/);assert.match(horizontal.system,/COMPLETE_RESULT_ONLY: OUTPUT_FIELDS=/);assert.match(horizontal.system,/top-level object MUST have status/);assert.doesNotMatch(standard.system,/TOP_LEVEL_PROTOCOL/);}assert.throws(()=>compileInvocation("code_scout",{outputEnvelope:"INVALID"}),/INVOCATION_OUTPUT_ENVELOPE_INVALID/);});
+
+test("generic role continuation keeps Skill selection bound to the assigned task",async()=>{
+ const calls=[],task="Investigate wrong output";
+ const wf=createWorkflow({aiCore:{call:async(role,prompt)=>{calls.push({role,prompt});return{content:JSON.stringify(calls.length===1?{status:"CONTINUE",progress:{evidence_refs:["EVI_1"],remaining_work:"review competing evidence"}}:{status:"BLOCKED",reason:"additional evidence unavailable"})};}},authority:durableAuthority()});
+ const args={runId:"generic",workItemId:"diagnosis.generic",role:"diagnoser",inputBinding:"sha1",task,baseEvidenceIds:["EVI_1"]};
+ assert.equal((await wf.continueRoleTask(args)).status,"CONTINUE");
+ assert.equal((await wf.continueRoleTask(args)).status,"BLOCKED");
+ assert.deepEqual(calls.map(x=>x.prompt.skillTask),[task,task]);
+ assert.equal(calls.length,2);
 });

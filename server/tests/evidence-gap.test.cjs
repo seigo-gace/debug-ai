@@ -72,3 +72,26 @@ test('analysis still hard-fails on Evidence Search auth/schema/runtime errors',a
     /Evidence Search HTTP 401/
   );
 });
+
+ test('structured authority acquisition preserves paid and quality gates and reports non-final quality without admitting rejected candidates',async()=>{
+ const {createEvidenceSearchAdapter}=require('../adapters/evidence-search.js');
+ const conditions=[{class:'CORE',field:'text',operator:'CONTAINS',expected_value:'--test-name-pattern'}];
+ const preplanned_queries=[{query_id:'q1',claim_id:'c1',role:'OFFICIAL',text:'official test runner option'},{query_id:'q2',claim_id:'c1',role:'COUNTER',text:'test runner option limitations'}];
+ let request;
+ const adapter=createEvidenceSearchAdapter({baseUrl:'https://example.invalid',internalCredential:'x'.repeat(32),fetchImpl:async(url,opts)=>{request=JSON.parse(opts.body);return {ok:true,text:async()=>JSON.stringify({schema_version:'astera.evidence-search.result.v1',status:'REJECTED',ai_used:false,payment_executed:false,evidence:[{title:'rejected',url:'https://example.invalid'}],quality:{final:{status:'REJECTED_INITIAL_QUALITY',score_bp:6475,blocking_reasons:['NO_EVIDENCE_CANDIDATE'],gates:{initial_minimum_bp:8000,final_minimum_bp:9500},criterion_scores:{accuracy:750,unknown:'untrusted'}}},result_hash:'a'.repeat(64)})}}});
+ await assert.rejects(()=>adapter.search({query:'test runner',topics:['original requirement'],conditions,preplanned_queries}),error=>{assert.equal(error.code,'EVIDENCE_SEARCH_NOT_FINAL');assert.equal(error.meta.quality_diagnostic.score_bp,6475);assert.deepEqual(error.meta.quality_diagnostic.blocking_reasons,['NO_EVIDENCE_CANDIDATE']);assert.equal(error.meta.quality_diagnostic.initial_minimum_bp,8000);assert.deepEqual(error.meta.quality_diagnostic.criterion_scores,{accuracy:750});return true});
+ assert.deepEqual(request.conditions,conditions);assert.deepEqual(request.preplanned_queries,preplanned_queries);assert.deepEqual(request.paid_search,{enabled:false});assert.equal(request.context,'original requirement');
+ });
+
+test("Evidence Search locally rejects a missing counter query without dispatch or silent plan change",async()=>{
+ const {createEvidenceSearchAdapter,acquisitionErrorDiagnostic}=require("../adapters/evidence-search.js");
+ let dispatched=0;const adapter=createEvidenceSearchAdapter({baseUrl:"https://example.invalid",internalCredential:"x".repeat(32),fetchImpl:async()=>{dispatched++;throw Error("unexpected dispatch");}});
+ await assert.rejects(()=>adapter.search({query:"official version",preplanned_queries:[{claim_id:"c1",role:"OFFICIAL",text:"official version"}]}),e=>{assert.deepEqual(acquisitionErrorDiagnostic(e),{upstream_code:"COUNTER_ROLE_REQUIRED_BY_DESIGN"});return true;});
+ await assert.rejects(()=>adapter.search({query:"official version",conditions:[{class:"OPTIONAL",field:"text",operator:"CONTAINS",expected_value:"version"}]}),/CORE condition required/);
+ assert.equal(dispatched,0);
+});
+test("Evidence Search HTTP failure retains status, safe upstream code and request identity without raw body",async()=>{
+ const {createEvidenceSearchAdapter,acquisitionErrorDiagnostic}=require("../adapters/evidence-search.js");
+ let request;const adapter=createEvidenceSearchAdapter({baseUrl:"https://example.invalid",internalCredential:"x".repeat(32),fetchImpl:async(_,opts)=>{request=JSON.parse(opts.body);return {ok:false,status:400,text:async()=>JSON.stringify({code:"COUNTER_ROLE_REQUIRED_BY_DESIGN",message:"PRIVATE_RAW_RESPONSE"})};}});
+ await assert.rejects(()=>adapter.search({query:"official version"}),e=>{const diagnostic=acquisitionErrorDiagnostic(e);assert.deepEqual(diagnostic,{http_status:400,upstream_code:"COUNTER_ROLE_REQUIRED_BY_DESIGN",request_id:request.request_id});assert.doesNotMatch(JSON.stringify(diagnostic),/PRIVATE_RAW_RESPONSE/);return true;});
+});

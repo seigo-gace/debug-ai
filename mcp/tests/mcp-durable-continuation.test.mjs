@@ -75,3 +75,20 @@ test('MCP continuation execution errors stay fail-closed and do not synthesize a
   assert.match(payload.error, /RUN_NOT_RECOVERABLE:BLOCKED/);
   assert.doesNotMatch(payload.error, /run-[0-9a-f]{8}/i);
 });
+
+test('MCP forwards guarded blocked recovery without selecting a replacement Run',async()=>{
+ const recovery={expected_generation:20,expected_step:'CODE_SCOUT',failure_code:'PERSONAL_GRAPH_REVIEW_CONTEXT_RECOVERY'},input={run_id:'run-original',recovery};
+ const args=['resume','--run-id','run-original','--recovery-json',JSON.stringify(recovery)];
+ assert.deepEqual(buildCliArgs('debugai_resume',input),args);
+ let calls=0;const result=await invokeDebugAITool('debugai_resume',input,{execute:async actual=>{calls++;assert.deepEqual(actual,args);const e=Error('GRAPH_REVIEW_RECOVERY_STATE_MISMATCH');e.status=409;throw e;}});
+ assert.equal(calls,1);assert.equal(result.isError,true);assert.equal(JSON.parse(result.content[0].text).status,409);
+});
+
+test('MCP forwards a field directive without changing the original run or recovery authorization',async()=>{
+ const field_directive={directive_id:'choice_1',expected_generation:20,task_id:'read_b',instruction:'Inspect the actual export.'};
+ const result=await invokeDebugAITool('debugai_resume',{run_id:'run-original',field_directive},{execute:async args=>{
+   assert.deepEqual(args,['resume','--run-id','run-original','--field-directive-json',JSON.stringify(field_directive)]);
+   return {exitCode:0,result:{run_id:'run-original',state:'ACCEPTED_PENDING'}};
+ }});
+ assert.notEqual(result.isError,true);
+});

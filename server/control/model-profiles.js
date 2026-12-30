@@ -49,6 +49,22 @@ function contextPolicy(nativeContextTokens,{extendedContextTokens=null,declaredG
     notes
   });
 }
+function boundedReasoningPolicy({mode,reasoning_budget_tokens,answer_budget_tokens,hard_ceiling_reasoning_tokens,hard_ceiling_answer_tokens,observed_source}){
+  if(mode!=="ALWAYS_ON")throw new Error("MODEL_BOUNDED_REASONING_MODE_INVALID");
+  for(const [key,value] of Object.entries({reasoning_budget_tokens,answer_budget_tokens,hard_ceiling_reasoning_tokens,hard_ceiling_answer_tokens})){
+    if(!Number.isInteger(value)||value<1)throw new Error(`MODEL_BOUNDED_REASONING_${key.toUpperCase()}_INVALID`);
+  }
+  if(reasoning_budget_tokens>hard_ceiling_reasoning_tokens||answer_budget_tokens>hard_ceiling_answer_tokens)throw new Error("MODEL_BOUNDED_REASONING_BUDGET_EXCEEDS_CEILING");
+  return Object.freeze({
+    mode,
+    reasoning_budget_tokens,
+    answer_budget_tokens,
+    hard_ceiling_reasoning_tokens,
+    hard_ceiling_answer_tokens,
+    observed_source:observed_source??null,
+    qualification:"PENDING_ROLE_BENCHMARK"
+  });
+}
 
 const MODEL_PROFILES=Object.freeze({
   coder:Object.freeze({
@@ -101,11 +117,60 @@ const MODEL_PROFILES=Object.freeze({
   }),
 });
 
+const PERSONAL_MODEL_PROFILES=Object.freeze({
+  dasd4b:Object.freeze({
+    id:"dasd4b",version:PROFILE_VERSION,
+    backend_model:"dasd4b//models/DASD-4B-Thinking.Q4_K_M.gguf",
+    observed_generation_tps:9,
+    observed_source:"Contabo DASD-4B thinking gate probe 2026-12-10",
+    context:contextPolicy(8192,{declaredGenerationMaxTokens:1968,authority:"https://huggingface.co",notes:"Personal gate n_ctx=8192. Measured two-phase protocol: reasoning budget 1200 tokens, answer budget 768 tokens within the same single execution slot."}),
+    bounded_reasoning:boundedReasoningPolicy({
+      mode:"ALWAYS_ON",
+      reasoning_budget_tokens:1200,
+      answer_budget_tokens:768,
+      hard_ceiling_reasoning_tokens:1200,
+      hard_ceiling_answer_tokens:768,
+      observed_source:"artifacts/lord-runs/dasd-probe/budget-rows.jsonl"
+    }),
+    runtime_identity:runtimeIdentity({quantization:"Q4_K_M"}),
+    observability:observability(),
+    current_role_modes:Object.freeze({}),
+    sampling:Object.freeze({current_temperature:0,requested_temperature:0,effective_temperature:null,effective_temperature_confirmed:false,enforcement:"CURRENT_COMPATIBILITY",qualification:"PENDING_ROLE_BENCHMARK"}),
+    structured_output:Object.freeze({current_mode:"json_object",effective_mode:null,effective_mode_confirmed:false,semantic_validation:"APPLICATION_REQUIRED"}),
+  }),
+});
+
 const ROLE_PROFILE=Object.freeze({code_scout:"coder",causal_scout:"qwen3",researcher:"granite",diagnoser:"qwen3",patch_engineer:"coder",local_reviewer:"ministral"});
 
 function getModelProfileForRole(role){
   const id=ROLE_PROFILE[role];if(!id)throw new Error(`MODEL_PROFILE_ROLE_UNKNOWN:${role}`);
   return MODEL_PROFILES[id];
+}
+function getPersonalModelProfile(model){
+  const profile=PERSONAL_MODEL_PROFILES[model];
+  if(!profile)throw new Error(`MODEL_PROFILE_PERSONAL_UNKNOWN:${model}`);
+  return profile;
+}
+function usesBoundedReasoning(model){
+  return Object.hasOwn(PERSONAL_MODEL_PROFILES,model)&&PERSONAL_MODEL_PROFILES[model].bounded_reasoning?.mode==="ALWAYS_ON";
+}
+function resolveBoundedReasoningBudgets(model,{reasoning_budget_tokens=null,answer_budget_tokens=null,path=null}={}){
+  const profile=getPersonalModelProfile(model);
+  const policy=profile.bounded_reasoning;
+  if(!policy)throw new Error("MODEL_BOUNDED_REASONING_UNAVAILABLE");
+  const resolve=(requested,configured,ceiling,field)=>{
+    const value=requested??configured;
+    if(!Number.isInteger(value)||value<1||value>ceiling)throw new Error(`MODEL_BOUNDED_REASONING_${field}_INVALID`);
+    return value;
+  };
+  const budgets=Object.freeze({
+    reasoning_budget_tokens:resolve(reasoning_budget_tokens,policy.reasoning_budget_tokens,policy.hard_ceiling_reasoning_tokens,"REASONING_BUDGET"),
+    answer_budget_tokens:resolve(answer_budget_tokens,policy.answer_budget_tokens,policy.hard_ceiling_answer_tokens,"ANSWER_BUDGET"),
+    path:typeof path==="string"&&path.trim()?path:null
+  });
+  const native=profile.context.native_context_tokens;
+  if(budgets.reasoning_budget_tokens+budgets.answer_budget_tokens+RUNTIME_MIN_INPUT_RESERVE_TOKENS>native)throw new Error("MODEL_BOUNDED_REASONING_CONTEXT_INVALID");
+  return budgets;
 }
 function getModelOutputHardCeilingForRole(role){return getModelProfileForRole(role).context.output_request_ceiling_tokens;}
 function assertModelProfiles(){
@@ -122,7 +187,13 @@ function assertModelProfiles(){
     if(profile.sampling.effective_temperature_confirmed!==false)throw new Error(`MODEL_PROFILE_EFFECTIVE_SAMPLING_PREMATURE:${role}`);
     if(mode.effective_thinking_confirmed!==false)throw new Error(`MODEL_PROFILE_EFFECTIVE_THINKING_PREMATURE:${role}`);
   }
+  for(const profile of Object.values(PERSONAL_MODEL_PROFILES)){
+    if(profile.id!=="dasd4b")continue;
+    if(profile.backend_model!=="dasd4b//models/DASD-4B-Thinking.Q4_K_M.gguf")throw new Error("MODEL_PROFILE_PERSONAL_BACKEND_MISMATCH:dasd4b");
+    resolveBoundedReasoningBudgets("dasd4b");
+    if(profile.context.native_context_tokens!==8192)throw new Error("MODEL_PROFILE_PERSONAL_CONTEXT_MISMATCH:dasd4b");
+  }
   return true;
 }
 
-module.exports={PROFILE_VERSION,RUNTIME_MIN_INPUT_RESERVE_TOKENS,OUTPUT_HEADROOM_TOKENS,MODEL_PROFILES,ROLE_PROFILE,contextPolicy,getModelProfileForRole,getModelOutputHardCeilingForRole,assertModelProfiles};
+module.exports={PROFILE_VERSION,RUNTIME_MIN_INPUT_RESERVE_TOKENS,OUTPUT_HEADROOM_TOKENS,MODEL_PROFILES,PERSONAL_MODEL_PROFILES,ROLE_PROFILE,contextPolicy,boundedReasoningPolicy,getModelProfileForRole,getPersonalModelProfile,usesBoundedReasoning,resolveBoundedReasoningBudgets,getModelOutputHardCeilingForRole,assertModelProfiles};

@@ -36,4 +36,32 @@ function preparePatchCandidateSandboxJob({patchCandidate,jobRoot,action,args={},
  const job=prepareSandboxJob({sourceRepo:patchCandidate.repo,jobRoot,action,args,timeoutMs,requiredPaths,candidate:{...candidate,patch_candidate_ref:{id:patchCandidate.id,candidate_hash:patchCandidate.candidate_hash}}});
  return {job,patch_candidate_ref:{id:patchCandidate.id,candidate_hash:patchCandidate.candidate_hash,integrity_verified:true},candidate_manifest_digest:job.request.candidate_snapshot?.manifest?.digest||null};
 }
-module.exports={isolatedOperations,preparePatchCandidateSandboxJob};
+function sameIsolatedChange(a,b){
+ if(a.repo!==b.repo)return false;
+ const normalized=c=>isolatedOperations(c).operations.slice().sort((x,y)=>x.path<y.path?-1:x.path>y.path?1:0);
+ return JSON.stringify(normalized(a))===JSON.stringify(normalized(b));
+}
+// Only real failed commands from the exact materialized candidate may
+// drive a graph repair. Transport errors, missing checks and timeouts
+// are not evidence of an implementation defect.
+function qualifiedCandidateFailures(candidate,verification){
+ if(!candidate?.id||!candidate?.candidate_hash||verification?.status!=="FINAL_INVALID"||verification.patch_candidate_id!==candidate.id||verification.patch_candidate_hash!==candidate.candidate_hash)return [];
+ const failed=(verification.checks||[]).filter(c=>c.status==="FAIL");
+ return failed.length&&failed.every(c=>["SYNTAX","LINT","TYPECHECK","UNIT","BUILD"].includes(c.check_type)&&c.executed===true&&c.timed_out===false&&Number.isInteger(c.exit_code)&&c.exit_code>0&&c.sandbox?.backend==="sidecar+landlock+seccomp"&&c.candidate_construction==="MATERIALIZED_VERIFIED"&&c.patch_candidate_id===candidate.id&&c.patch_candidate_hash===candidate.candidate_hash)?failed:[];
+}
+// Existing request string remains the immutable UUID input. A caller may
+// specify a review target without starting the planner or applying a patch.
+function parseDirectReviewRequest(raw){
+ let input;try{input=JSON.parse(raw);}catch{return {task:raw,selectedPaths:[]};}
+ if(!input||typeof input!=="object"||Array.isArray(input)||!Object.keys(input).some(k=>["task","paths","candidate_id","candidate_hash","review_mode"].includes(k)))return {task:raw,selectedPaths:[]};
+ const invalid=()=>{throw Object.assign(Error("PERSONAL_REVIEW_TARGET_INVALID"),{code:"PERSONAL_REVIEW_TARGET_INVALID"});};
+ if(Object.keys(input).some(k=>!["task","paths","candidate_id","candidate_hash","review_mode"].includes(k))||typeof input.task!=="string"||!input.task.trim())invalid();
+ if(input.review_mode!==undefined&&!["TEST_REQUIRED","SOURCE_ONLY"].includes(input.review_mode))invalid();
+ const paths=input.paths===undefined?[]:input.paths;
+ if(!Array.isArray(paths)||paths.some(p=>typeof p!=="string"||!p||p.includes("\\")||path.posix.isAbsolute(p)||/^[A-Za-z]:/.test(p)||p.split("/").some(x=>!x||x==="."||x==="..")))invalid();
+ const candidate=input.candidate_id!==undefined||input.candidate_hash!==undefined;
+ if(candidate&&(typeof input.candidate_id!=="string"||!/^patch_[a-f0-9]{24}$/.test(input.candidate_id)||typeof input.candidate_hash!=="string"||!/^[a-f0-9]{64}$/.test(input.candidate_hash)))invalid();
+ return {task:input.task,selectedPaths:[...new Set(paths)],...(input.review_mode!==undefined?{reviewMode:input.review_mode}:{}),...(candidate?{candidateRef:{id:input.candidate_id,candidate_hash:input.candidate_hash}}:{})};
+}
+
+module.exports={isolatedOperations,preparePatchCandidateSandboxJob,sameIsolatedChange,qualifiedCandidateFailures,parseDirectReviewRequest};

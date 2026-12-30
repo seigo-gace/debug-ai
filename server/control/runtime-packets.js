@@ -41,6 +41,7 @@ function makeRequirementContract(input,payload){
 function assertPatchPacket(packet){
   if(!packet||!["debugai.patch-packet/v1","debugai.patch-packet/v2"].includes(packet.schema)||!packet.payload)throw new Error("PATCH_PACKET_SCHEMA_INVALID");
   if(contentHash({schema:packet.schema,payload:packet.payload})!==packet.packet_digest)throw new Error("PATCH_PACKET_DIGEST_MISMATCH");
+  if(packet.payload.basis_kind==="DEVELOPMENT_PLAN"&&(!packet.payload.development_ref||Object.hasOwn(packet.payload,"diagnosis_ref")))throw new Error("PATCH_PACKET_BASIS_CONFLICT");
   const contract=packet.payload.requirement_contract;
   if(packet.schema==="debugai.patch-packet/v1"){if(contract!==undefined)throw new Error("PATCH_PACKET_VERSION_MISMATCH");return true;}
   if(!contract)throw new Error("REQUIREMENT_CONTRACT_REQUIRED");
@@ -58,10 +59,10 @@ function assertPatchRequirements(packet,{operations=[],repositoryRevision=null,s
   return true;
 }
 
-function makePatchPacket({runId,diagnosisRef,repositoryRevision,paths=[],sourceExcerpts=[],preconditionHashes={},reproductionSummary={},testInventory=[],invariants=[],prohibitedPaths=[],evidenceRefs=[],requirementInput=undefined,previousPatchPacket=null}={}){
+function makePatchPacket({runId,diagnosisRef,developmentRef=null,repositoryRevision,paths=[],sourceExcerpts=[],preconditionHashes={},reproductionSummary={},testInventory=[],invariants=[],prohibitedPaths=[],evidenceRefs=[],requirementInput=undefined,previousPatchPacket=null}={}){
   const payload={
     run_id:nonEmpty(runId,"PATCH_PACKET_RUN_ID"),
-    diagnosis_ref:nonEmpty(diagnosisRef,"PATCH_PACKET_DIAGNOSIS_REF"),
+    ...(developmentRef===null?{diagnosis_ref:nonEmpty(diagnosisRef,"PATCH_PACKET_DIAGNOSIS_REF")}:{development_ref:nonEmpty(developmentRef,"PATCH_PACKET_DEVELOPMENT_REF"),basis_kind:"DEVELOPMENT_PLAN"}),
     repository_revision:nonEmpty(repositoryRevision,"PATCH_PACKET_REPOSITORY_REVISION"),
     paths:Object.freeze(uniqueStrings(paths)),
     source_excerpts:Object.freeze(Array.isArray(sourceExcerpts)?sourceExcerpts.map(item=>Object.freeze({...object(item)})):[]),
@@ -72,6 +73,7 @@ function makePatchPacket({runId,diagnosisRef,repositoryRevision,paths=[],sourceE
     prohibited_paths:Object.freeze(uniqueStrings(prohibitedPaths)),
     evidence_refs:Object.freeze(uniqueStrings(evidenceRefs))
   };
+  if(developmentRef!==null&&diagnosisRef!==undefined&&diagnosisRef!==null)throw new Error("PATCH_PACKET_BASIS_CONFLICT");
   if(payload.paths.length===0)throw new Error("PATCH_PACKET_PATHS_REQUIRED");
   for(const selectedPath of payload.paths){
     const rel=path.posix.normalize(selectedPath.replace(/\\/g,"/"));
@@ -89,6 +91,36 @@ function makePatchPacket({runId,diagnosisRef,repositoryRevision,paths=[],sourceE
     payload.invariants=scrub(payload.invariants);
   }
   return freezePacket(payload.requirement_contract?"debugai.patch-packet/v2":"debugai.patch-packet/v1",payload);
+}
+
+// Model-facing view only: exact task and context already occur in the
+// immutable requirement contract. Do not repeat them or alter packet bytes.
+function patchCandidatePrompt(packet,diagnosis){
+  assertPatchPacket(packet);
+  if(packet.schema!=="debugai.patch-packet/v2")throw new Error("REQUIREMENT_CONTRACT_REQUIRED");
+  return {patch_packet:packet,diagnosis};
+}
+
+// Lossless, prompt-only projection for the graph's repeated caller task.
+// The immutable packet/digest remain authoritative for validation and storage.
+function graphPatchPromptView(packet){
+  assertPatchPacket(packet);
+  const contract=packet.payload.requirement_contract,input=contract?.input;
+  if(packet.payload.basis_kind!=="DEVELOPMENT_PLAN"||typeof input?.verbatim_task!=="string"||!input.verbatim_task.length)return packet;
+  const task=input.verbatim_task,alias={same_text_as:"verbatim_task"};
+  let request=input.verbatim_request,context=input.verbatim_context,changed=false;
+  try{
+    const decoded=JSON.parse(request);
+    if(decoded&&typeof decoded==="object"&&!Array.isArray(decoded)&&decoded.task===task&&JSON.stringify(decoded)===request){
+      request={encoding:"JSON.stringify",fields:{...decoded,task:alias}};changed=true;
+    }
+  }catch{}
+  if(context&&typeof context==="object"&&!Array.isArray(context)&&context.graph_task&&typeof context.graph_task==="object"&&context.graph_task.deliverable===task){
+    context={...context,graph_task:{...context.graph_task,deliverable:alias}};changed=true;
+  }
+  if(!changed)return packet;
+  const projected={...packet,prompt_projection:{canonical_packet_digest:packet.packet_digest,rule:"Resolve same_text_as verbatim_task to the exact input.verbatim_task string. For encoding JSON.stringify, reconstruct the original request from fields after alias resolution. This view is not a new packet or evidence."},payload:{...packet.payload,requirement_contract:{...contract,input:{...input,verbatim_request:request,verbatim_context:context}}}};
+  return Buffer.byteLength(JSON.stringify(projected),"utf8")<Buffer.byteLength(JSON.stringify(packet),"utf8")?projected:packet;
 }
 
 function makeReviewPacket({candidateRef,applyReceiptRef,repositoryRevision,changedPaths=[],diff="",prePostHashes={},executedTests=[],testResults=[],invariants=[],evidenceRefs=[]}={}){
@@ -125,4 +157,4 @@ function publicReviewPacketSummary(packet,{localVerdict="UNKNOWN"}={}){
   });
 }
 
-module.exports={REVIEW_EXCLUDED_FIELDS,makePatchPacket,makeReviewPacket,publicReviewPacketSummary,assertPatchPacket,assertPatchRequirements};
+module.exports={REVIEW_EXCLUDED_FIELDS,makePatchPacket,makeReviewPacket,publicReviewPacketSummary,assertPatchPacket,assertPatchRequirements,patchCandidatePrompt,graphPatchPromptView};

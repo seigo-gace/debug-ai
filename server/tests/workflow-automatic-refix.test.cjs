@@ -175,3 +175,88 @@ test("duplicate failed candidate and identical registered failure evidence escal
     assert.ok(runtimeEvidence.writes.some(x=>x.type==="refix_escalation"&&x.payload.reason==="NO_NEW_FAILURE_EVIDENCE"));
   }finally{fs.rmSync(repo,{recursive:true,force:true});}
 });
+
+for(const qualified of [true,false])test("durable independent chat "+(qualified?"replaces only the exact failed candidate and closes the same run after new approval":"does not offer an unqualified replacement for approval"),async t=>{
+  const crypto=require("node:crypto");
+  const {RunAuthority}=require("../run-authority.js");
+  const {DurableWriterLock}=require("../../orchestrator/durable-writer-lock.js");
+  const {DurableFileIO}=require("../../orchestrator/durable-file-io.js");
+  const {makeDurableWorkflowStage}=require("../control/durable-workflow-stage.js");
+  const {makeDurableAnalysisInput}=require("../control/durable-workflow-input.js");
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"dq-refix-durable-")),repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime");
+  fs.mkdirSync(repo);fs.mkdirSync(path.join(repo,"src"));fs.writeFileSync(path.join(repo,"src","a.js"),"bad\n");fs.mkdirSync(runtimeRoot,{mode:0o700});
+  const lock=DurableWriterLock.acquire({root:path.join(runtimeRoot,"durable")});
+  t.after(()=>{lock.close();fs.rmSync(root,{recursive:true,force:true});});
+  const authority=new RunAuthority({runtimeRoot,durableIo:new DurableFileIO({writerLock:lock})});
+  const run=authority.start({rawRequest:"repair",repo,projectId:"fixture"}),runId=run.run_id;
+  const origin={chat_id:crypto.randomUUID(),turn_id:crypto.randomUUID()};
+  await authority.initializeDurable(run,{initialAnalysisInput:makeDurableAnalysisInput({runId,rawRequest:"repair",chatOrigin:origin})});
+  for(const state of ["PARSED","CONTEXT_READY","VERIFYING","FAILED","RESOLVING","PATCH_READY","WAITING_APPROVAL"])authority.transition(run,state);
+  const first={id:"patch_initial",candidate_hash:"a".repeat(64),repo,files:["src/a.js"],diff_hash:"diff_initial",summary:"initial repair",requirement_binding:{payload:{run_id:runId}}};
+  // An existing patch packet is not required by this legacy-compatible test
+  // fixture; the real replacement is created with the new bound packet.
+  const firstApplied={...first};delete firstApplied.requirement_binding;
+  const runtimeEvidence=evidenceFixture(),calls=[];
+  let replacement,applies=0,creates=0,sandboxChecks=0;
+  const candidates=new Map([[first.id,first]]);
+  const patchService={
+    load(id){assert.ok(candidates.has(id));return candidates.get(id);},
+    apply({candidateId,candidateHash}){
+      applies++;
+      const candidate=candidateId===first.id?firstApplied:replacement;
+      assert.equal(candidateId,candidate.id);assert.equal(candidateHash,candidate.candidate_hash);
+      const pass=candidateId!==first.id;
+      return {candidate,applied:{receipt:{schema:"patch-application/v2",transaction_id:"tx_"+candidateId,candidate_id:candidateId,candidate_hash:candidateHash,files:[{path:"src/a.js",sha256:"after"}]}},
+        checks:[{name:"fixture-test",status:pass?"PASS":"FAIL",configured:true,executed:true,code:pass?0:1,stderr:pass?"":"still bad"}],invariants:{pass},gates:[{name:"deterministic-retest",status:pass?"PASS":"FAIL"}],pass};
+    },
+    create({selectedPaths,result,stage,patchPacket}){
+      creates++;assert.deepEqual(selectedPaths,["src/a.js"]);assert.equal(stage,"debug-refix");
+      replacement={id:"patch_refix_1",schema:"patch-candidate/v1",candidate_hash:"b".repeat(64),repo,files:selectedPaths,diff:"--- a/src/a.js\n+++ b/src/a.js\n+good",preconditions:[{path:"src/a.js",sha256:"before"}],diff_hash:"diff_refix",summary:result.summary,requirement_binding:patchPacket};
+      candidates.set(replacement.id,replacement);return replacement;
+    }
+  };
+  const aiCore={call:async role=>{
+    calls.push(role);
+    if(role==="diagnoser")return{content:JSON.stringify({hypothesis:"initial patch missed the failing branch",claims:[]})};
+    if(role==="patch_engineer")return{content:JSON.stringify({operations:[{type:"replace",path:"src/a.js",old:"bad",new:"good"}],summary:"refined repair",claims:[]})};
+    if(role==="local_reviewer")return{content:JSON.stringify({verdict:"PASS",decision:"DONE",claims:[]})};
+    throw new Error("UNEXPECTED_ROLE:"+role);
+  }};
+  const intentPayload={repository_revision:"git_fixture"};
+  const intentDigest=makeDurableWorkflowStage({runId,key:"chat_patch_intent",payload:intentPayload}).record.payload_digest;
+  for(const [key,payload] of [["chat_patch_intent",intentPayload],["chat_patch_result",{intent_digest:intentDigest,status:"WAITING_APPROVAL",candidate_id:first.id,candidate_hash:first.candidate_hash,verification_status:"FINAL_VALID"}]]){
+    const made=makeDurableWorkflowStage({runId,key,payload});
+    await authority.commitDurable({runId,manifestPatch:{workflow_input_refs:{[key]:made.path}},immutableRecords:[{path:made.path,record:made.record}]});
+  }
+  const originalRef=authority.loadDurable(runId).manifest.workflow_input_refs.chat_patch_result;
+  const options={authority,patchService,runtimeEvidence,aiCore,repositorySnapshot:()=>"git_fixture",
+    externalReview:{hypothesis:async()=>({provider:"fixture",json:{verdict:"PASS"}}),final:async()=>({provider:"fixture",json:{verdict:"PASS"}})},
+    sandboxVerification:{collectCandidate:async c=>{sandboxChecks++;return{status:qualified?"FINAL_VALID":"FINAL_INVALID",checks:[{name:"isolated-test",status:qualified?"PASS":"FAIL",executed:true}],patch_candidate_id:c.id,patch_candidate_hash:c.candidate_hash};}}};
+  const workflow=createWorkflow(options);
+  const firstApproval=await workflow.approveChatPatch({runId,chatOrigin:origin,candidateId:first.id,candidateHash:first.candidate_hash});
+  if(!qualified){
+    assert.equal(firstApproval.state,"ESCALATION_REQUIRED");
+    assert.equal(firstApproval.mission_complete,false);
+    assert.equal(authority.load(runId).state,"ESCALATION_REQUIRED");
+    assert.equal(workflow.chatPatchPreview({runId,chatOrigin:origin}),null);
+    const current=authority.loadDurable(runId).manifest.workflow_input_refs.chat_patch_result;
+    assert.equal(authority.readDurableRecord(current,{expectedSchema:"workflow-data/v1"}).payload.status,"CANDIDATE_NOT_QUALIFIED");
+    await assert.rejects(()=>workflow.approveChatPatch({runId,chatOrigin:origin,candidateId:replacement.id,candidateHash:replacement.candidate_hash}),/CHAT_PATCH_APPROVAL_BINDING_MISMATCH/);
+    assert.equal(applies,1);assert.equal(creates,1);assert.equal(sandboxChecks,1);
+    return;
+  }
+  assert.equal(firstApproval.state,"WAITING_APPROVAL",JSON.stringify(runtimeEvidence.writes.filter(x=>x.type==="refix_failure")));
+  assert.equal(firstApproval.next_candidate_id,replacement.id);
+  assert.notEqual(authority.loadDurable(runId).manifest.workflow_input_refs.chat_patch_result,originalRef);
+  assert.equal(authority.load(runId).state,"WAITING_APPROVAL");
+  assert.equal(applies,1);assert.equal(creates,1);assert.equal(sandboxChecks,1);
+  const restarted=createWorkflow(options);
+  assert.equal(restarted.chatPatchPreview({runId,chatOrigin:origin}).candidate_hash,replacement.candidate_hash);
+  assert.deepEqual(await restarted.approveChatPatch({runId,chatOrigin:origin,candidateId:first.id,candidateHash:first.candidate_hash}),firstApproval);
+  await assert.rejects(()=>restarted.approveChatPatch({runId,chatOrigin:origin,candidateId:replacement.id,candidateHash:"c".repeat(64)}),/CHAT_PATCH_APPROVAL_BINDING_MISMATCH/);
+  assert.equal(applies,1);
+  const second=await restarted.approveChatPatch({runId,chatOrigin:origin,candidateId:replacement.id,candidateHash:replacement.candidate_hash});
+  assert.equal(second.mission_complete,true);assert.equal(authority.load(runId).state,"COMPLETE");
+  assert.equal(applies,2);assert.equal(creates,1);assert.equal(sandboxChecks,1);
+  assert.deepEqual(calls,["diagnoser","patch_engineer","local_reviewer"]);
+});

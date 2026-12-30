@@ -186,3 +186,19 @@ test("local Causal Scout gets smaller authenticated projections and can recover 
  assert.equal(causalCalls,2);assert.equal(causalUser.task,codeUser.task);assert.deepEqual(causalUser.failure,codeUser.failure);assert.deepEqual(causalUser.initial_scope,codeUser.initial_scope);
  assert.ok(JSON.stringify(causalUser).length<JSON.stringify(codeUser).length);
 });
+
+test("same-tick invocation observations return terminal deadline classification before earlier heartbeats even at limit one",t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),"scout-same-tick-"));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const store=new RuntimeEvidenceStore(root),crypto=require("node:crypto");
+ const ids=["ffffffff-ffff-4fff-8fff-ffffffffffff","88888888-8888-4888-8888-888888888888","00000000-0000-4000-8000-000000000000"];
+ t.mock.method(Date,"now",()=>100000);t.mock.method(crypto,"randomUUID",()=>ids.shift());
+ const identity="call_"+"a".repeat(24),base={schema:"debugai.ai-invocation/v1",invocation_id:identity,role:"code_scout"};
+ store.write("failure_fixture","ai_invocation",{...base,event_sequence:1,phase:"UPSTREAM_WAIT",timeout_class:null});
+ store.write("failure_fixture","ai_invocation",{...base,invocation_id:"call_"+"b".repeat(24),event_sequence:1,phase:"QUEUE",timeout_class:null});
+ store.write("failure_fixture","ai_invocation",{...base,event_sequence:2,phase:"FAILED",timeout_class:"DEADLINE_ABORT",dispatch_attempt:1});
+ const latest=store.list("failure_fixture",{types:["ai_invocation"],limit:1})[0].payload;
+ assert.equal(latest.invocation_id,identity);assert.equal(latest.phase,"FAILED");assert.equal(latest.timeout_class,"DEADLINE_ABORT");assert.equal(latest.dispatch_attempt,1);
+ assert.deepEqual(store.list("failure_fixture",{types:["ai_invocation"],limit:3}).filter(x=>x.payload.invocation_id===identity).map(x=>x.payload.event_sequence),[2,1]);
+ const filtered=store.list("failure_fixture",{types:["ai_invocation"],limit:1,match:x=>x.payload.invocation_id===identity});
+ assert.equal(filtered[0].payload.phase,"FAILED");
+});

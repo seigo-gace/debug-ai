@@ -241,3 +241,39 @@ As of this design delta creation:
 - same-model/same-temperature real DebugAI A/B for these future codegen skills is NOT_EXECUTED;
 - Catalog/KB retrieval-to-DebugAI target adaptation remains a future integration boundary;
 - this file authorizes no implementation, merge, deploy, production change, Catalog mutation, or KB mutation.
+## 27. 2026-12-17 — Graph-review recovery cursor is advanced atomically
+
+### Observed defect
+
+The first E08 durable continuation after an application restart preserved the Run UUID and execution epoch, but its recovery transaction changed only `step_phase` to `PENDING`. The cursor therefore remained `FINAL_ANALYSIS`, while the already-admitted graph-review recovery branch requires a subsequent `CODE_SCOUT` cursor. The transaction could advance the generation and then leave the Run blocked without dispatching the existing recovery path. This was observed in the fixed-source E08 Run; no candidate or mutation was produced.
+
+### Adopted correction
+
+The existing `PERSONAL_GRAPH_REVIEW_CONTEXT_RECOVERY` transition now writes `step_id=CODE_SCOUT`, `step_phase=PENDING`, clears the role execution reference, and clears the stale result reference in the same RunAuthority epoch update. The existing second recovery branch remains the owner of the subsequent evidence checks and dispatch; no new loop, scheduler, authority, permission, or model call is added. This is a cursor-contract correction, not an acceptance bypass.
+
+### Verification and limits
+
+The rebuilt temporary DebugAI image passed `node --check` and the focused Durable recovery/API suite **41/41**. The broad startup-recovery suite remains non-qualifying in that temporary container because 77/81 fixtures are rejected by its Repo allowlist (`REPO_NOT_ALLOWLISTED`); that environment mismatch is recorded separately and is not converted into a product PASS. The previously blocked E08 Run is not replayed or mutated; a new fixed-source isolated continuation is required to prove end-to-end recovery after this correction. Existing model containers, candidate patches, approval, Sandbox, Reviewer, and RunAuthority boundaries remain unchanged.
+### Rejected alternatives
+
+Do not reset the durable Run, create a new UUID, replay candidate generation, loosen the recovery evidence contract, or infer success from UUID persistence alone. Rollback is limited to the cursor-field correction and its focused verification.
+
+## 28. 2026-12-17 — Pending graph reconciliation is retained before durable archive
+
+The corrected E08 continuation still failed its first end-to-end revalidation because the retention sweep archived the blocked development_graph_result before the explicit recovery call. The archive receipt then correctly caused the recovery contract to reject the Run, but this was an ordering defect in retention, not evidence that the graph recovery proof was invalid.
+
+### Adopted correction
+
+The existing personalContinuationArchiveHold now recognizes a BLOCKED Run whose durable development_graph_result has pending_reconciliation=true and patch_applied=false, and returns the existing retention skip outcome GRAPH_RECONCILIATION_PENDING. No new store, scheduler, recovery loop, permission, or archive format was added; the immutable graph result remains under RunAuthority until the existing recovery contract completes or rejects it.
+
+### Verification and limits
+
+The isolated DebugAI image was rebuilt with the Source change. Archive and durable-run focused tests pass 7/7, and the touched module passes node --check; git diff --check passes. The previously attempted E08 revalidation remains unaccepted and is not mutated. A new fixed-source isolated continuation is still required to prove that the hold permits the existing recovery branch to run; no model container was changed or restarted.
+
+### Rejected alternatives
+
+Do not delete the archive receipt, unarchive the old Run, weaken GRAPH_REVIEW_RECOVERY_EVIDENCE_DENIED, or create a second recovery owner. Rollback is limited to this existing retention hold and its focused regression.
+
+### Revalidation result
+
+The new fixed-source isolated Run preserved request/run identity across the DebugAI app restart and advanced execution_epoch from 0 to 1 without an archive receipt. Its recovery call reached the existing evidence guard and returned GRAPH_REVIEW_RECOVERY_EVIDENCE_DENIED because the candidate was still DISPATCHED with no observed candidate receipt when the restart occurred; verification and review were dependency-pending. The retention correction is therefore verified, but E08 end-to-end acceptance remains NOT PASS and no candidate or mutation is claimed.

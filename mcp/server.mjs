@@ -4,6 +4,7 @@ import * as z from 'zod/v4';
 
 const require = createRequire(import.meta.url);
 const { execute: defaultExecute } = require('../bin/debugai.js');
+const { PERSONAL_DIRECT_ROLES } = require('../server/roles.js');
 
 export const MCP_SERVER_INFO = Object.freeze({
   name: 'debugai',
@@ -24,6 +25,10 @@ export function buildCliArgs(toolName, input = {}) {
       return ['gitops', 'request', '--input-json', JSON.stringify(input)];
     case 'debugai_gitops_status':
       return ['gitops', 'status', '--input-json', JSON.stringify(input)];
+    case 'debugai_develop': {
+      const {operation='start',...body}=input;
+      return ['develop',operation,'--input-json',JSON.stringify(body)];
+    }
     case 'debugai_health':
       return ['health'];
     case 'debugai_analyze': {
@@ -33,8 +38,12 @@ export function buildCliArgs(toolName, input = {}) {
     }
     case 'debugai_start':
       return ['start', input.request, '--repo', input.repo];
-    case 'debugai_resume':
-      return ['resume', '--run-id', input.run_id];
+    case 'debugai_resume': {
+      const args=['resume','--run-id',input.run_id];
+      if(input.recovery!==undefined)args.push('--recovery-json',JSON.stringify(input.recovery));
+      if(input.field_directive!==undefined)args.push('--field-directive-json',JSON.stringify(input.field_directive));
+      return args;
+    }
     case 'debugai_wait': {
       const args = ['wait', input.run_id];
       if (input.interval_ms !== undefined) args.push('--interval-ms', String(input.interval_ms));
@@ -130,12 +139,12 @@ export function createDebugAIMcpServer({ execute = defaultExecute, env = process
   }, invoke('debugai_start'));
 
   server.registerTool('debugai_resume', {
-    description: 'Resume an existing durable DebugAI analysis run by exact run_id.',
-    inputSchema: z.object({ run_id: runIdSchema }),
+    description: 'Resume an existing durable DebugAI analysis run by exact run_id. For an explicitly recoverable blocked run, supply the exact observed generation, step and server recovery code. Optional field_directive adds one clarification to an unstarted research/design/planning or fixed-path candidate generation task in a personal run at the observed generation; cannot be combined with recovery. Independent review and permission to execute, apply or publish cannot be overridden. The existing server validates admission; no new run, automatic retry, approval or apply is authorized.',
+    inputSchema: z.strictObject({ run_id: runIdSchema, recovery: z.strictObject({ expected_generation:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), expected_step:z.string().min(1), failure_code:z.string().min(1) }).optional(), field_directive:z.strictObject({directive_id:z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),expected_generation:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),task_id:z.string().min(1),instruction:z.string().min(1).max(65536)}).optional() }),
   }, invoke('debugai_resume'));
 
   server.registerTool('debugai_wait', {
-    description: 'Wait/poll until a DebugAI run reaches a terminal or blocked state.',
+    description: 'Wait/poll the exact run until a terminal or blocked state. A client wait timeout ends only the read; use debugai_status or debugai_inspect with the same run_id to continue. It does not cancel or start a run.',
     inputSchema: z.object({
       run_id: runIdSchema,
       interval_ms: z.number().int().min(10).max(60000).optional(),
@@ -196,6 +205,10 @@ export function createDebugAIMcpServer({ execute = defaultExecute, env = process
     inputSchema: z.strictObject({ repo: z.string().min(1), id: z.string().min(1) }),
   }, invoke('debugai_gitops_status'));
 
+  server.registerTool('debugai_develop', {
+    description: 'Delegate development to the Lord local command planner or explicitly select an existing specialist with role. Direct entry does not imply formal role qualification. Use a fresh UUID per task; start returns promptly, then lookup with identical request/repo/role/UUID until an accepted run or explicit plan-only/failure state. Once accepted, use debugai_status/wait/inspect and existing guarded candidate/verify tools on the exact run_id. PLAN_ONLY or PLANNING is not completion. A settled READ_ONLY_* outcome describes the actual stage result; followup_required means the original mission is not accepted. Do not poll a finished read-only stage as active or automatically start a replacement run. Never resubmit as a new task on timeout.',
+    inputSchema: z.strictObject({operation:z.enum(['start','lookup']).optional(),request_id:z.string().uuid(),request:z.string().min(1),repo:repoSchema,role:z.enum(PERSONAL_DIRECT_ROLES).optional()}),
+  }, invoke('debugai_develop'));
   return server;
 }
 
@@ -213,4 +226,5 @@ export const EXPOSED_TOOLS = Object.freeze([
   'debugai_server_status',
   'debugai_gitops_request',
   'debugai_gitops_status',
+  'debugai_develop',
 ]);
