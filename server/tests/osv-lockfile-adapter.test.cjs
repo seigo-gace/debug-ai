@@ -11,14 +11,14 @@ function fixture(response,{exists=true,real=target}={}){
   return {adapter:module.exports.createOsvAdapter({command,dbPath,spawnSync}),calls};
 }
 const row={source:{type:"lockfile",path:target},packages:[{package:{ecosystem:"npm",name:"fixture",version:"1.0.0"},vulnerabilities:[{id:"OSV-TEST"}]}]};
-const wire=(status,results)=>({status,signal:null,stdout:JSON.stringify({results}),stderr:"secret_fixture_stderr"});
+const wire=(status,results)=>({status,signal:null,stdout:Buffer.from(JSON.stringify({results})),stderr:Buffer.from("secret_fixture_stderr")});
 test("OSV scanner fixed CLI and env, clean exact lockfile",()=>{
   const f=fixture(wire(0,[]));const r=f.adapter.scanLockfile(target,{timeoutMs:1234});
-  assert.equal(r.exit_code,0);assert.equal(r.vulnerable,false);assert.match(r.raw_result_sha256,/^[a-f0-9]{64}$/);assert.equal(f.calls.length,1);
+  assert.equal(r.exit_code,0);assert.equal(r.vulnerable,false);assert.equal(r.raw_result_sha256,require("node:crypto").createHash("sha256").update(wire(0,[]).stdout).digest("hex"));assert.equal(f.calls.length,1);
   const [bin,args,opts]=f.calls[0];
   assert.equal(bin,command);assert.deepEqual(Array.from(args),["scan","source","--offline","--format","json","-L",target]);
   assert.equal(opts.cwd,path.dirname(target));assert.equal(opts.env.OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY,dbPath);assert.equal(opts.env.HOME,path.dirname(target));
-  assert.equal(opts.env.HTTP_PROXY,undefined);assert.equal(opts.shell,false);assert.equal(opts.timeout,1234);assert.equal(opts.maxBuffer,16*1024*1024);
+  assert.equal(opts.env.HTTP_PROXY,undefined);assert.equal(opts.shell,false);assert.equal(opts.encoding,"buffer");assert.equal(opts.timeout,1234);assert.equal(opts.maxBuffer,16*1024*1024);
 });
 test("OSV findings explicit nonzero status, never clean or whole repository",()=>{
   const f=fixture(wire(1,[row]));const r=f.adapter.scanLockfile(target);assert.equal(r.exit_code,1);assert.equal(r.vulnerable,true);assert.equal(r.result.results[0].packages[0].vulnerabilities[0].id,"OSV-TEST");
@@ -37,8 +37,10 @@ test("OSV unknown errors fail closed without raw output",()=>{
     [{error:{code:"ENOBUFS",message:"secret"}},/OSV_EXEC_FAILED/],
     [{status:null,signal:"SIGKILL"},/OSV_EXEC_FAILED/],
     [{status:127,stderr:"secret"},/OSV_SCAN_FAILED/],
-    [{status:0,stdout:"not json",stderr:"secret"},/OSV_INVALID_JSON/],
-    [{status:0,stdout:"{}"},/OSV_INVALID_RESULT/],
+    [{status:0,stdout:Buffer.from("not json"),stderr:"secret"},/OSV_INVALID_JSON/],
+    [{status:0,stdout:Buffer.from("{}")},/OSV_INVALID_RESULT/],
+    [{status:0,stdout:Buffer.concat([Buffer.from("{\"results\":[],\"extra\":\""),Buffer.from([0xff]),Buffer.from("\"}")])},/OSV_INVALID_JSON/],
+    [{status:0,stdout:"{\"results\":[]}"},/OSV_INVALID_JSON/],
     [wire(1,[]),/OSV_RESULT_EXIT_MISMATCH/],
     [wire(0,[row]),/OSV_RESULT_EXIT_MISMATCH/],
     [wire(0,[{...row,packages:[{package:{ecosystem:"npm",name:"x",version:"1"},vulnerabilities:null}]}]),/OSV_INVALID_RESULT/],
