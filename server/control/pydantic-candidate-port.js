@@ -23,7 +23,32 @@ function relPath(p){
  if(!rel||rel.includes("\\")||/[\x00-\x1f\x7f:]/.test(rel)||rel.split("/").some(x=>!x||x==="."||x==="..")||blockedReadPath(rel))fail("ACCESS_DENIED");
  return rel;
 }
-function gitEnv(root){return {PATH:process.env.PATH||"/usr/bin:/bin",HOME:root,GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1",LC_ALL:"C"};}
+function gitEnv(root){
+ const env={PATH:process.env.PATH||"/usr/bin:/bin",HOME:root,GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_NOSYSTEM:"1",LC_ALL:"C"};
+ // Docker mounts the repository tree separately from the Host checkout. A
+ // linked worktree's .git file can therefore retain a Host-only absolute
+ // gitdir even though the corresponding worktree admin directory is mounted
+ // under the repository's container-visible .git/worktrees directory. Resolve
+ // only that exact existing admin directory; never create or rewrite Git state.
+ const marker=path.join(root,".git");
+ try{
+  if(fs.statSync(marker).isFile()){
+   const text=fs.readFileSync(marker,"utf8").trim(),match=/^gitdir:\s*(.+)$/i.exec(text);
+   const configured=match?path.resolve(match[1].trim()):null;
+   if(configured&&!fs.existsSync(configured)){
+    let cursor=path.dirname(path.resolve(root));
+    while(cursor!==path.dirname(cursor)){
+     const common=path.join(cursor,".git"),candidate=path.join(common,"worktrees",path.basename(path.resolve(root)));
+     if(fs.existsSync(path.join(common,"HEAD"))&&fs.existsSync(candidate)&&fs.statSync(candidate).isDirectory()){
+      env.GIT_DIR=candidate;env.GIT_WORK_TREE=path.resolve(root);break;
+     }
+     cursor=path.dirname(cursor);
+    }
+   }
+  }
+ }catch{}
+ return env;
+}
 function git(root,args){return cp.execFileSync("git",["-C",root,"-c","core.hooksPath=/dev/null","-c","core.autocrlf=false",...args],{env:gitEnv(root),timeout:10000,maxBuffer:PATCH_LIMIT+1024,stdio:["ignore","pipe","pipe"]});}
 function checkedUtf8(b){if(!Buffer.isBuffer(b)||b.length>LIMIT||b.includes(0))fail("ACCESS_DENIED");try{new TextDecoder("utf-8",{fatal:true}).decode(b);}catch{fail("ACCESS_DENIED");}return b;}
 // The packet and binding are verified by dispatch before using this helper.
