@@ -2105,7 +2105,7 @@ recording it as product completion.
 
 ## 2026-12-30 Codex safe close and Dots handoff
 
-- Clean pushed branch: `codex/native-repair-practical-20261230`, exact tip `48b28e30`.
+- Clean pushed branch: `codex/native-repair-practical-20261230`, exact tip `2b745d9b`.
   Its product-fix ancestor is `b45bed503ed671e9dc4cd4e1f2ec79190bc8e891`. It contains the
   cumulative practical native integration and final `server/workflow.js` correction preserving
   explicit native Owner failure codes after diagnostic persistence.
