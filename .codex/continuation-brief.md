@@ -2049,3 +2049,14 @@ recording it as product completion.
   Receipt, same-Run downstream use, R2/R7/E07 acceptance, and the original
   A--G/22-test acceptance remain UNKNOWN/NOT_MET; this reflection is not a
   Lord completion claim.
+- An earlier independent reviewer response raised a P1 concern that a
+  `RETURNED` Tool row could omit the preceding request observation. Rechecking
+  the current code and formal `/app` disproved that as a current wire-path
+  defect: `pydantic-candidate-port.js` creates `NO_RETURN_OBSERVED` only when
+  the `TOOL_REQUEST` accounting event is admitted, requires the row's
+  `argument_sha256` before accepting `tool_outcome`, and the dedicated
+  `candidate rejects a returned tool without request observation` case passed
+  in the formal 14/14 suite. The standalone row-shape helper accepts a
+  pre-shaped hash-bearing row by design; it is not the worker admission path.
+  The old reviewer result is retained as historical review input, not promoted
+  to a current product defect.
