@@ -158,3 +158,75 @@ test("existing personal manifest budget counts admitted dispatches and only meas
  m=applyPersonalBudgetEvent(m,{kind:"TOOL_REQUEST"},104);assert.equal(m.job.tool_dispatches,1);
  assert.throws(()=>applyPersonalBudgetEvent(m,{kind:"TOOL_REQUEST"},200),/RUN_BUDGET_WALL_EXHAUSTED/);
 });
+
+test("terminal archive cannot attach an old TG receipt after a lawful epoch continuation",async()=>{
+  const {archiveTerminalRun,archiveReceiptPath}=require("../control/durable-run-archive.js");
+  const runtimeRoot=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-archive-epoch-cas-"));
+  try{
+    const io=new FakeDurableIo(),authority=new RunAuthority({runtimeRoot,durableIo:io});
+    const run=authority.start({rawRequest:"read-only research",repo:runtimeRoot,projectId:"P"});
+    const runId=run.run_id;await authority.initializeDurable(run);
+    await authority.commitDurable({runId,manifestPatch:{job:{status:"DONE"}},runStatePatch:{job_status:"DONE"}});
+    const old=authority.loadDurable(runId);
+    let reached,release;const waiting=new Promise(r=>{reached=r;}),ack=new Promise(r=>{release=r;});
+    const tgserver={log:async e=>{if(e.kind==="durable_archive_complete"){reached(e);await ack;}return{status:"accepted"};}};
+    const archive=archiveTerminalRun({authority,tgserver,runId,now:100});
+    const remote=await waiting;assert.equal(remote.source_generation,old.state.generation);
+    await authority.bumpDurableEpoch({runId,expectedGeneration:old.state.generation,manifestPatch:{job:{status:"RUNNING"},policy_refs:{fixture_coverage_recovery:true}},runStatePatch:{job_status:"RUNNING"}});
+    const resumed=authority.loadDurable(runId);assert.equal(resumed.state.execution_epoch,old.state.execution_epoch+1);
+    const rejected=assert.rejects(archive,/DURABLE_GENERATION_CONFLICT/);release();await rejected;
+    assert.deepEqual(authority.loadDurable(runId),resumed);assert.equal(io.readRecord(archiveReceiptPath(runId),{allowMissing:true}),null);
+  }finally{fs.rmSync(runtimeRoot,{recursive:true,force:true});}
+});
+
+test("terminal archive rejects same-epoch generation change during external receipt wait",async()=>{
+  const {archiveTerminalRun,archiveReceiptPath}=require("../control/durable-run-archive.js");
+  const runtimeRoot=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-archive-generation-cas-"));
+  try{
+    const io=new FakeDurableIo(),authority=new RunAuthority({runtimeRoot,durableIo:io});
+    const run=authority.start({rawRequest:"archive task",repo:runtimeRoot,projectId:"P"});
+    const runId=run.run_id;await authority.initializeDurable(run);
+    await authority.commitDurable({runId,manifestPatch:{job:{status:"DONE"}},runStatePatch:{job_status:"DONE"}});
+    const old=authority.loadDurable(runId);let reached,release;
+    const waiting=new Promise(r=>{reached=r;}),ack=new Promise(r=>{release=r;});
+    const archive=archiveTerminalRun({authority,tgserver:{log:async e=>{if(e.kind==="durable_archive_complete"){reached();await ack;}return{status:"accepted"};}},runId,now:100});
+    await waiting;await authority.commitDurable({runId,expectedGeneration:old.state.generation,manifestPatch:{policy_refs:{fixture_new_evidence:true}}});
+    const newer=authority.loadDurable(runId);assert.equal(newer.state.execution_epoch,old.state.execution_epoch);
+    const rejected=assert.rejects(archive,/DURABLE_GENERATION_CONFLICT/);release();await rejected;
+    assert.deepEqual(authority.loadDurable(runId),newer);assert.equal(io.readRecord(archiveReceiptPath(runId),{allowMissing:true}),null);
+  }finally{fs.rmSync(runtimeRoot,{recursive:true,force:true});}
+});
+
+test("concurrent terminal archive sweeps settle exactly one local receipt and preserve its generation",async()=>{
+  const {archiveTerminalRun,archiveReceiptPath}=require("../control/durable-run-archive.js");
+  const runtimeRoot=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-archive-double-cas-"));
+  try{
+    const io=new FakeDurableIo(),authority=new RunAuthority({runtimeRoot,durableIo:io});
+    const run=authority.start({rawRequest:"archive task",repo:runtimeRoot,projectId:"P"});
+    const runId=run.run_id;await authority.initializeDurable(run);
+    await authority.commitDurable({runId,manifestPatch:{job:{status:"DONE"}},runStatePatch:{job_status:"DONE"}});
+    const old=authority.loadDurable(runId);
+    const gate=()=>{let entered,release;const waiting=new Promise(r=>{entered=r;}),ack=new Promise(r=>{release=r;});return{waiting,release,tgserver:{log:async e=>{if(e.kind==="durable_archive_complete"){entered();await ack;}return{status:"accepted"};}}};};
+    const a=gate(),b=gate(),pa=archiveTerminalRun({authority,tgserver:a.tgserver,runId,now:100}),pb=archiveTerminalRun({authority,tgserver:b.tgserver,runId,now:200});
+    await Promise.all([a.waiting,b.waiting]);a.release();const first=await pa;
+    const rejected=assert.rejects(pb,/DURABLE_GENERATION_CONFLICT/);b.release();await rejected;
+    assert.equal(first.receipt.source_generation,old.state.generation);assert.equal(first.committed.state.generation,old.state.generation+1);
+    assert.deepEqual(io.readRecord(archiveReceiptPath(runId)),first.receipt);
+    assert.equal(authority.loadDurable(runId).state.generation,old.state.generation+1);
+  }finally{fs.rmSync(runtimeRoot,{recursive:true,force:true});}
+});
+
+test("unknown terminal archive admission never materializes local receipt",async()=>{
+  const {archiveTerminalRun,archiveReceiptPath}=require("../control/durable-run-archive.js");
+  const runtimeRoot=fs.mkdtempSync(path.join(os.tmpdir(),"debugai-archive-unknown-"));
+  try{
+    const io=new FakeDurableIo(),authority=new RunAuthority({runtimeRoot,durableIo:io});
+    const run=authority.start({rawRequest:"archive task",repo:runtimeRoot,projectId:"P"});
+    const runId=run.run_id;await authority.initializeDurable(run);
+    await authority.commitDurable({runId,manifestPatch:{job:{status:"DONE"}},runStatePatch:{job_status:"DONE"}});
+    const old=authority.loadDurable(runId);
+    let remoteCompletes=0;await assert.rejects(archiveTerminalRun({authority,tgserver:{log:async e=>{if(e.kind==="durable_archive_complete"){remoteCompletes++;throw Error("TG_OUTCOME_UNKNOWN");}return{status:"accepted"};}},runId,now:100}),/TG_OUTCOME_UNKNOWN/);
+    assert.equal(remoteCompletes,1);assert.deepEqual(authority.loadDurable(runId),old);
+    assert.equal(io.readRecord(archiveReceiptPath(runId),{allowMissing:true}),null);
+  }finally{fs.rmSync(runtimeRoot,{recursive:true,force:true});}
+});
