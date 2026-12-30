@@ -2369,6 +2369,17 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
                 }
               }catch(diagnosticError){if(/^RUN_BUDGET_|^PERSONAL_CONTROL_POLICY_|^EPOCH_FENCED/.test(diagnosticError?.code||""))throw diagnosticError;}
             }
+            // Preserve a classified Owner failure after its durable diagnostic
+            // write. Converting it to the generic receipt-unknown error loses
+            // the distinction between an observed worker/Tool failure and a
+            // transport outcome that is genuinely unknown, leaving the graph
+            // with TASK_EXECUTION_FAILED and no actionable evidence.
+            if(error?.native_candidate_owner_failure)throw error;
+            // Deterministic pre-dispatch contract failures are terminal facts,
+            // not permission to replay the model effect. Keep their safe code
+            // visible to WorkGraph; only unclassified/lost outcomes use the
+            // fail-closed unknown wrapper below.
+            if(error?.outcome_unknown!==true&&typeof error?.code==="string"&&/^[A-Z][A-Z0-9_]{0,79}$/.test(error.code))throw error;
             // Repair admission has already been persisted. A lost reply in
             // this process may be settled only by the same read-only receipt
             // lookup. Never invoke dispatch a second time.
