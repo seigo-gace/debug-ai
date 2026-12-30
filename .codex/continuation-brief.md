@@ -1922,3 +1922,6 @@ recording it as product completion.
   evidence integrity rather than deleting or fabricating records. No safe
   migration or replay was authorized; these remain a retention-integrity
   follow-up, not a reason to weaken GC ownership checks.
+- Current pushed evidence HEAD is `9f5f8e7a` (`Document durable retention
+  residual diagnosis`), descending from the integration checkpoint and the
+  final parity/audit readback commits recorded above.
