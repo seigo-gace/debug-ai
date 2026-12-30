@@ -1925,3 +1925,53 @@ recording it as product completion.
 - Current pushed evidence HEAD is `9f5f8e7a` (`Document durable retention
   residual diagnosis`), descending from the integration checkpoint and the
   final parity/audit readback commits recorded above.
+
+## 2026-12-30 P1 native candidate lifecycle closure
+
+- The P1 product correction is fixed in commit `1797c706` (`fix: close native
+  candidate tool and skill receipt lifecycle`). The selected commit contains
+  only the native Pydantic worker/port, existing WorkGraph integration, native
+  candidate owner validators, and their focused tests; unrelated dirty Dots /
+  Codex changes remain outside the commit.
+- A `RETURNED` or `RAISED` Tool outcome now requires a prior bounded
+  `tool_request_observation` with the same event identity and a valid
+  `argument_sha256`. `NO_RETURN_OBSERVED` remains valid without an argument
+  hash so the fixed Pydantic AI SDK's unknown-capability behavior is represented
+  as unconfirmed rather than fabricated. Requested capability IDs and error
+  classes remain bounded and tool-specific. Successful JIT/Eager Skill
+  selection, edit effect, Owner, Effect, Receipt, and same-Run owner failure
+  paths reuse the existing contracts.
+- Formal Runtime was rebuilt and reflected through the existing
+  `lord-dev/compose.yaml + compose.pydantic.yml` path, never the mistaken
+  `debug-ai` project. Container is `lord-dev-debug-ai-1`, image
+  `sha256:b59cdf672d3ba00f9222441ef5eb029aa7c892ddd6be57283d293574d985bf58`,
+  `running/healthy`, restart `0`, command `node server/main.js`. The five
+  targeted `/app` source hashes match worktree hashes exactly: worker
+  `be7f2107...`, candidate port `a97c88e1...`, owner validator `f8b8c7c6...`,
+  native candidate `5163ec64...`, and workflow `df406979...`.
+  `pydantic-ai=2.84.0`, `pydantic=2.14.4`, `pydantic-graph=2.84.0`, and
+  `pip check` are PASS; startup imports return `STARTUP_IMPORTS_LOADED`.
+- The mistaken `debug-ai-debug-ai-1` container had already been explicitly
+  removed before this reflection. Formal mounts remain the original
+  `lord-dev_debug_ai_runtime` and `lord-dev_debug_ai_sandbox_jobs`; no new
+  project, volume, Run, replay, rebind, or GC mutation was made.
+- Verification in the formal container: fixed SDK JIT/Eager/unknown-capability
+  tests `3/3 PASS`; native P1 Owner/Effect/Receipt/Skill/observation tests
+  `7/7 PASS`; Context/dynamic-budget regression `37/37 PASS`; selected GC
+  regression `20/20 PASS` (the preserved prior GC evidence remains `25/25`).
+  The selected WorkGraph fixture suite contains 18 `REPO_NOT_ALLOWLISTED`
+  failures and one related HTTP 400, an existing fixture allowlist boundary;
+  it was not weakened or relabeled as product PASS.
+- Runtime readback through `/v1/status` confirms `42` Run files, `16 DONE / 26
+  BLOCKED`, no active protected job, and the protected R2/E07/R7 records remain
+  generation `12`, epoch `0`, `BLOCKED`, inactive. Existing retention residual
+  remains unchanged: `durable_gc_errors=10` (`ARCHIVED_RECORD_MISSING:4`,
+  `UNARCHIVED_RECORD_PRESENT:6`). This is still a P1 follow-up and was not
+  destructively repaired.
+- Runtime Auditor post-reflection re-audit: PASS for audited container,
+  dependency, source parity, health/restart, and Run immutability; UNKNOWN for
+  full image provenance beyond audited file/config parity; P1 remains the ten
+  durable GC errors. Reviewer and Spec Auditor post-P1 responses remain
+  pending at this checkpoint. Formal Lord acceptance is unchanged at
+  `0/4`, `0/7`, `0/16`, `1/22`, and `0/7`; real MiMo end-to-end
+  Tool/Skill/KB/edit/Owner/Receipt and R2/R7/E07 acceptance are not promoted.
