@@ -2060,3 +2060,14 @@ recording it as product completion.
   pre-shaped hash-bearing row by design; it is not the worker admission path.
   The old reviewer result is retained as historical review input, not promoted
   to a current product defect.
+- Read-only model availability was also checked after reflection. The
+  `ai-mimo9b`, `ai-qwen38`, and `ai-deepseek4b` containers are running and
+  healthy, but their Unix-socket backends are owned by the existing
+  `ai-core-model-gate`. That Gate repeatedly logs
+  `MODEL_GATE=FAIL|SHARED_PARENT_BUDGET_INVALID`; the formal Lord container
+  cannot connect to its configured `127.0.0.1:18080` / `18181--18184` routes.
+  This is an AI Core ownership/runtime prerequisite failure, not evidence that
+  MiMo is semantically incapable. No new real-model Run, protected Run replay,
+  rebind, Gate mutation, or fallback route was used; real MiMo practical
+  acceptance remains `BLOCKED/UNKNOWN` until the existing Gate owner restores
+  a valid shared-parent budget receipt.
