@@ -2102,3 +2102,27 @@ recording it as product completion.
   connections. Classify real MiMo admission as `BLOCKED/UNKNOWN` at the
   AI-Core ownership boundary; no Gate code/config, new Run, replay, or rebind
   was changed.
+
+## 2026-12-30 Codex safe close and Dots handoff
+
+- Clean pushed branch: `codex/native-repair-practical-20261230`, HEAD
+  `b45bed503ed671e9dc4cd4e1f2ec79190bc8e891`. It contains the cumulative practical native
+  integration and final `server/workflow.js` correction preserving explicit native Owner
+  failure codes after diagnostic persistence.
+- Final reflection used only existing `lord-dev/debug-ai`; container
+  `lord-dev-debug-ai-1` is `running/healthy`, restart `0`, image
+  `sha256:323e42773b0cd3ab16cd7e6baf8a4eaa81b1ab7dc7534b73fca842b0d3485607`, and `/health`
+  returned HTTP 200. Host and `/app` match for pydantic `ce86dbe...`, native `061554...`,
+  workflow `32923ce...`, and durable effects `f16b96...`; dependency/import checks passed.
+- Final image regression passed `17/17` for durable effects, Owner/Effect/Receipt, Skill,
+  native Owner negative observations, and WorkGraph repair/recovery/tamper. Bounded evidence
+  only; formal acceptance remains NOT_MET/UNKNOWN.
+- No further practical Run was submitted. Preserve planning request
+  `178c6536-bed2-426c-b4fe-965111f3a8da` and blocked direct Run
+  `run_mya2upxt_efb4f2959a`; the latter predates the final classification fix and must not be
+  replayed. Dots should fetch this branch, inspect the explicit Owner failure code, and submit
+  one fresh authorized candidate-only Run only after repository bindings are stable.
+- Formal acceptance remains `0/4`, `0/7`, `0/16`, `1/22`, `0/7`; R2/R7/E07, real-MiMo
+  Tool/Skill/KB/edit/Owner/Receipt, same-Run downstream use, and full A--G remain
+  `UNKNOWN`/`NOT_MET`. Audit source:
+  `https://github.com/seigo-gace/debug-ai/issues/124#issuecomment-8219885452`.
