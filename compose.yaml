@@ -56,9 +56,16 @@ services:
       DEBUG_AI_CORE_URL: ${DEBUG_AI_CORE_URL:?required}
       AI_CORE_API_KEY: ${AI_CORE_API_KEY:?required}
       DEBUG_AI_CORE_CONTEXT_TOKENS: ${DEBUG_AI_CORE_CONTEXT_TOKENS:?required}
+      # AI Core-owned inference is opt-in and must remain empty until the
+      # deployed Gate emits the matching support receipt. Empty preserves the
+      # existing Lord-owned route and does not change legacy runtime behavior.
       # Stage B explicit opt-in; legacy 18080 remains the default.
       DEBUG_AI_CORE_GATE_DISPATCH_MODE: ${DEBUG_AI_CORE_GATE_DISPATCH_MODE:-legacy}
       DEBUG_AI_PERSONAL_DEVELOPMENT: ${DEBUG_AI_PERSONAL_DEVELOPMENT:-false}
+      DEBUG_AI_MIMO_ROLE_STREAMING: ${DEBUG_AI_MIMO_ROLE_STREAMING:-false}
+      DEBUG_AI_CORE_INFERENCE_SUPPORT: ${DEBUG_AI_CORE_INFERENCE_SUPPORT:-}
+      DEBUG_AI_DASD_NATIVE_ADVISORY: ${DEBUG_AI_DASD_NATIVE_ADVISORY:-false}
+      DEBUG_AI_DASD_ADVISORY_TIMEOUT_MS: ${DEBUG_AI_DASD_ADVISORY_TIMEOUT_MS:-600000}
       # Explicit six-role durable continuation (off until real model acceptance).
       DEBUG_AI_ROLE_EXECUTION_MODE: ${DEBUG_AI_ROLE_EXECUTION_MODE:-legacy}
       DEBUG_AI_ADAPTIVE_LOCAL_DIAGNOSIS: ${DEBUG_AI_ADAPTIVE_LOCAL_DIAGNOSIS:-false}
@@ -103,6 +110,10 @@ services:
       DEBUG_AI_TEACHING_PAID_CALL_RESERVE_USD: ${DEBUG_AI_TEACHING_PAID_CALL_RESERVE_USD:-0.01}
       DEBUG_AI_HOST: 127.0.0.1
       DEBUG_AI_PORT: ${DEBUG_AI_PORT:-8787}
+      # CLI/MCP run in this same formal component; bind their client default
+      # to the actual service port instead of silently falling back to 8787.
+      DEBUGAI_URL: http://127.0.0.1:${DEBUG_AI_PORT:-8787}
+      PATH: /app/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       DEBUG_AI_GROQ_URL: ${DEBUG_AI_GROQ_URL:-}

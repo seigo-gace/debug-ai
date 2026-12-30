@@ -1,0 +1,14 @@
+# Explicit alternate image only, merged with compose.yaml by authorized host.
+# AI Core mode/profile/support must already be configured; main refuses otherwise.
+services:
+  debug-ai:
+    build:
+      target: debug-ai-pydantic
+      args:
+        DEBUG_AI_PYDANTIC_OFFLINE_WHEELS: "${DEBUG_AI_PYDANTIC_OFFLINE_WHEELS:-false}"
+    environment:
+      DEBUG_AI_NATIVE_PYDANTIC_CODER: "true"
+      DEBUG_AI_MIMO_ROLE_STREAMING: "true"
+      DEBUG_AI_PERSONAL_DEVELOPMENT: "true"
+      DEBUG_AI_CORE_GATE_DISPATCH_MODE: "model_gates"
+      DEBUG_AI_CHAT_ENABLED: "true"

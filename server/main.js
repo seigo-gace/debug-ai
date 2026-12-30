@@ -1,8 +1,10 @@
 "use strict";
 const path=require("node:path");
 const {createAiCoreAdapter}=require("./adapters/ai-core.js");
+const {ownerCommandGateConfig}=require("./adapters/core-inference-support.js");
 const {createEvidenceSearchAdapter}=require("./adapters/evidence-search.js");
 const {createTgserverAdapter}=require("./adapters/tgserver.js");
+const {selectKnowledgeOwner}=require("./control/knowledge-owner-port.js");
 const {createExternalReviewAdapter}=require("./adapters/external-review.js");
 const {PatchService}=require("./patch-service.js");
 const {RuntimeEvidenceStore}=require("./runtime-evidence.js");
@@ -24,6 +26,18 @@ const {summarizeRetentionErrorClasses,formatRetentionErrorHistogram}=require("./
 const {sweepPatchRetention}=require("./control/patch-retention-gc.js");
 const {DurableWriterLock}=require("../orchestrator/durable-writer-lock.js");
 const {DurableFileIO}=require("../orchestrator/durable-file-io.js");
+
+// Build/CI smoke: load exactly the normal top-level dependency graph, and
+// check its directly consumed callable exports before acquiring any runtime
+// lock, reading configuration, opening listeners or creating clients.
+if(process.argv.length===3&&process.argv[2]==="--check-imports"){
+  for(const [name,value] of Object.entries({createAiCoreAdapter,ownerCommandGateConfig,createEvidenceSearchAdapter,createTgserverAdapter,selectKnowledgeOwner,createExternalReviewAdapter,PatchService,RuntimeEvidenceStore,RunAuthority,RepoPolicy,createWorkflow,createServer,createChatHandler,createAccessVerifier,sourceGate,createSandboxVerificationLane,horizontalRoleHooksForMode,createDapEvidenceLane,GitOpsRequestService,ServerCommandRequestService,archiveTerminalRuns,gcArchivedTerminalRuns,summarizeRetentionErrorClasses,formatRetentionErrorHistogram,sweepPatchRetention,DurableWriterLock,DurableFileIO})){
+    if(typeof value!=="function")throw Error("STARTUP_IMPORT_INVALID:"+name);
+  }
+  if(typeof DurableWriterLock.acquire!=="function")throw Error("STARTUP_IMPORT_INVALID:DurableWriterLock.acquire");
+  console.log("STARTUP_IMPORTS_LOADED");
+  return;
+}
 
 function envInt(name,fallback,{min=1,max=Number.MAX_SAFE_INTEGER}={}){const raw=process.env[name];if(raw===undefined||raw==="")return fallback;const value=Number(raw);if(!Number.isSafeInteger(value)||value<min||value>max)throw new Error(`${name}_INVALID`);return value;}
 function requiredEnvInt(name,{min=1,max=Number.MAX_SAFE_INTEGER}={}){const raw=process.env[name];if(raw===undefined||raw==="")throw new Error(`${name}_REQUIRED`);const value=Number(raw);if(!Number.isSafeInteger(value)||value<min||value>max)throw new Error(`${name}_INVALID`);return value;}
@@ -49,7 +63,12 @@ if(recoveryHooks&&coreGateDispatchMode!=="model_gates")throw new Error("DEBUG_AI
 const personalFlag=process.env.DEBUG_AI_PERSONAL_DEVELOPMENT||"false";
 if(!["true","false"].includes(personalFlag))throw new Error("PERSONAL_PROFILE_INVALID");
 const personalDevelopment=personalFlag==="true";
-const chatGateConfig=process.env.DEBUG_AI_CHAT_ENABLED==="true"?JSON.parse(process.env.DEBUG_AI_COMMAND_MODEL_GATES||"{}"):null;
+const mimoRoleStreamingFlag=process.env.DEBUG_AI_MIMO_ROLE_STREAMING||"false";
+if(!["true","false"].includes(mimoRoleStreamingFlag))throw new Error("COMMAND_MIMO_ROLE_STREAM_INVALID");
+const dasdNativeAdvisoryFlag=process.env.DEBUG_AI_DASD_NATIVE_ADVISORY||"false";
+if(!["true","false"].includes(dasdNativeAdvisoryFlag))throw new Error("COMMAND_DASD_NATIVE_ADVISORY_INVALID");
+const dasdAdvisoryTimeoutMs=process.env.DEBUG_AI_DASD_ADVISORY_TIMEOUT_MS?requiredEnvInt("DEBUG_AI_DASD_ADVISORY_TIMEOUT_MS",{min:1000,max:3600000}):600000;
+const chatGateConfig=ownerCommandGateConfig(process.env.DEBUG_AI_COMMAND_MODEL_GATES,{personalDevelopment,chatEnabled:process.env.DEBUG_AI_CHAT_ENABLED==="true"});
 // Independent Qwen/Coder runtime only needs its two active models. Legacy
 // standalone DebugAI keeps its historical route until its own migration.
 const coreGateUrls=personalDevelopment?null:coreGateDispatchMode==="model_gates"?(chatGateConfig?.qwen35?{coder:process.env.DEBUG_AI_CORE_GATE_CODER_URL}:{
@@ -61,16 +80,22 @@ const coreGateUrls=personalDevelopment?null:coreGateDispatchMode==="model_gates"
 const adaptiveFlag=process.env.DEBUG_AI_ADAPTIVE_LOCAL_DIAGNOSIS||"false",scoutPairFlag=process.env.DEBUG_AI_SCOUT_PAIR_COMPARISON||"false";
 if(![adaptiveFlag,scoutPairFlag].every(v=>["true","false"].includes(v)))throw new Error("DEBUG_AI_PERFORMANCE_MODE_INVALID");
 const adaptiveLocalDiagnosis=adaptiveFlag==="true";
+let coreInferenceSupport={};
+try{coreInferenceSupport=JSON.parse(process.env.DEBUG_AI_CORE_INFERENCE_SUPPORT||"{}");}
+catch{throw new Error("AI_CORE_INFERENCE_SUPPORT_CONFIG_INVALID");}
 
 const externalTeachingFlag=process.env.DEBUG_AI_COMMAND_EXTERNAL_QUALIFICATION||"false";
 if(!["true","false"].includes(externalTeachingFlag))throw new Error("COMMAND_EXTERNAL_FLAG_INVALID");
+// Preserve the prior chat-only teaching authority even when Personal
+// Development now consumes local gates through a headless API.
+const externalTeachingEnabled=externalTeachingFlag==="true"&&process.env.DEBUG_AI_CHAT_ENABLED==="true";
 const studentGate=chatGateConfig?.qwen35_teaching?"qwen35_teaching":"qwen35";
-const teachingBudgets=externalTeachingFlag==="true"&&chatGateConfig?.[studentGate]&&chatGateConfig?.deepseek?{qwen35:Math.min(1024,chatGateConfig.qwen35?.max_output_tokens||chatGateConfig.qwen35_teaching.max_output_tokens),qwen35_teaching:Math.min(1024,chatGateConfig.qwen35_teaching?.max_output_tokens||1024),deepseek:Math.min(1024,chatGateConfig.deepseek.max_output_tokens)}:null;
+const teachingBudgets=externalTeachingEnabled&&chatGateConfig?.[studentGate]&&chatGateConfig?.deepseek?{qwen35:Math.min(1024,chatGateConfig.qwen35?.max_output_tokens||chatGateConfig.qwen35_teaching.max_output_tokens),qwen35_teaching:Math.min(1024,chatGateConfig.qwen35_teaching?.max_output_tokens||1024),deepseek:Math.min(1024,chatGateConfig.deepseek.max_output_tokens)}:null;
 const aiCore=createAiCoreAdapter({
   adaptiveLocalDiagnosis,scoutPairDispatch:scoutPairFlag==="true",
   runtimeContextTokens:aiCoreContextTokens,requireRuntimeContextQualification:true,
   dispatchMode:coreGateDispatchMode,modelGateBaseUrls:coreGateUrls,
-  commandModelGates:chatGateConfig,commandExternalQualification:externalTeachingFlag==="true",personalDevelopment,
+  commandModelGates:chatGateConfig,commandExternalQualification:externalTeachingEnabled,personalDevelopment,mimoRoleStreaming:mimoRoleStreamingFlag==="true",dasdNativeAdvisory:dasdNativeAdvisoryFlag==="true",dasdAdvisoryTimeoutMs,coreInferenceSupport,
   inputTokenShadow:inputTokenShadowFlag==="true",
   inputTokenShadowRoute:process.env.DEBUG_AI_CORE_INPUT_TOKEN_SHADOW_ROUTE||"router"
 });
@@ -82,6 +107,10 @@ if(!process.env.DEBUG_AI_TGSERVER_URL)throw new Error("TGSERVER_URL_REQUIRED");
 if(!process.env.DEBUG_AI_TGSERVER_LOG_PROJECT_ID)throw new Error("TGSERVER_LOG_PROJECT_ID_REQUIRED");
 if(!process.env.DEBUG_AI_TGSERVER_KB_PROJECT_ID)throw new Error("TGSERVER_KB_PROJECT_ID_REQUIRED");
 const tgserver=createTgserverAdapter();
+// The G-ACE KB owner is a separate authorized boundary, not the TGserver log
+// adapter. Personal Development fails closed until an existing owner is
+// injected; normal legacy workflows retain their historical TGserver route.
+const knowledgeOwner=selectKnowledgeOwner({personalDevelopment,tgserver});
 const runtimeEvidenceRetentionMs=envInt("DEBUG_AI_RUNTIME_EVIDENCE_RETENTION_MS",12*3600e3,{min:5*60e3,max:7*24*3600e3});
 const runtimeEvidenceMaxBytes=envInt("DEBUG_AI_RUNTIME_EVIDENCE_MAX_BYTES",32*1024**2,{min:4*1024**2,max:1024**3});
 const runtimeEvidenceRotateMs=envInt("DEBUG_AI_RUNTIME_EVIDENCE_ROTATE_MS",15*60e3,{min:60e3,max:24*3600e3});
@@ -97,7 +126,19 @@ const patchService=new PatchService({runtimeRoot,repoPolicy});
 const gitOps=new GitOpsRequestService({repoPolicy});
 const serverCommand=new ServerCommandRequestService({repoPolicy,defaultRepo:path.join(repoPolicy.workspaceRoot,"debug-ai")});
 const autoTeachingProcessor=process.env.DEBUG_AI_CHAT_ENABLED==="true"?require("./command-module/teaching-coordinator.js").createAutoTeachingProcessor({aiCore,runtimeRoot,teachingBudgets,tgserver,localOnly:personalDevelopment}):null;
-const workflow=createWorkflow({autoTeachingProcessor,aiCore,externalReview,evidenceSearch,runtimeEvidence,tgserver,patchService,authority,repoPolicy,sandboxVerification,dapEvidence,adaptiveLocalDiagnosis,serverCommand,recoveryHooks});
+const nativeCoderFlag=process.env.DEBUG_AI_NATIVE_PYDANTIC_CODER||"false";
+if(!["true","false"].includes(nativeCoderFlag))throw Error("PYDANTIC_OWNER_FLAG_INVALID");
+let nativeMiMoCandidatePort=null;
+if(nativeCoderFlag==="true"){
+  if(!personalDevelopment||coreGateDispatchMode!=="model_gates")throw Error("PYDANTIC_OWNER_PROFILE_NOT_ADMITTED");
+  const gate=require("./adapters/command-model-gate.js").normalizeCommandModelGates(chatGateConfig,{})?.mimo9b;
+  const supportAPI=require("./adapters/core-inference-support.js");
+  const supportConfig=supportAPI.normalizeSupportConfig(coreInferenceSupport,{personalDevelopment,gates:chatGateConfig,dasdNativeAdvisory:dasdNativeAdvisoryFlag==="true"});
+  const inferenceSupport=supportAPI.supportFor(supportConfig,"mimo9b","patch_engineer",{thinkingOverride:true});
+  if(!gate||!inferenceSupport)throw Error("PYDANTIC_OWNER_CORE_SUPPORT_REQUIRED");
+  nativeMiMoCandidatePort=require("./control/pydantic-candidate-port.js").createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey:process.env.AI_CORE_API_KEY,inferenceSupport,scoutStreaming:mimoRoleStreamingFlag==="true"});
+}
+const workflow=createWorkflow({autoTeachingProcessor,aiCore,externalReview,evidenceSearch,runtimeEvidence,tgserver,knowledgeOwner,patchService,authority,repoPolicy,sandboxVerification,dapEvidence,adaptiveLocalDiagnosis,nativeMiMoCandidatePort,serverCommand,recoveryHooks});
 const host=process.env.DEBUG_AI_HOST||"127.0.0.1",port=Number(process.env.DEBUG_AI_PORT||8787);
 const chatEnabled=process.env.DEBUG_AI_CHAT_ENABLED==="true",chatAccess=chatEnabled&&process.env.DEBUG_AI_CHAT_AUTH_MODE==="cloudflare_access";
 const chatOrigin=process.env.DEBUG_AI_CHAT_ORIGIN;

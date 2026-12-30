@@ -5,7 +5,8 @@
 // request, new queue, model lifecycle or external key is owned here.
 const {performance}=require("node:perf_hooks");
 const {createHash}=require("node:crypto");
-const {readInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,readGateErrorDiagnostics}=require("./chat-model-gate.js");
+const {parseStrictStructuredJson}=require("../control/strict-structured-json.js");
+const {readInferenceWeightIdentity,bindExpectedWeight,readLocalTokenBudget,readGateErrorDiagnostics,readStream}=require("./chat-model-gate.js");
 const {WORK_ITEM_ENVELOPE,SCOUT_ACQUIRE_ENVELOPE,workItemResponseFormat}=require("../control/invocation-compiler.js");
 const {workItemStepMaxTokens}=require("../control/role-runtime-budgets.js");
 // Character/item limits for work-item JSON. Evidence: r4-97a1ca7 successful
@@ -146,6 +147,17 @@ function validateScoutResultShape(result,{maxClaims}={}){
   }
   assertWithinMaxItems(result.claims,maxClaims,"scout.claims");
 }
+// An observed completed model response is not an admitted Work Item when
+// its nested JSON content is ambiguous. Keep the old malformed/oversize
+// behavior, but do not turn duplicate members or nonfinite values into a
+// canonical result or an automatic size-repair request.
+function parseWorkItemContent(content,telemetry,localBudget=null){
+  try{return parseStrictStructuredJson(content);}catch(error){
+    if(["STRUCTURED_JSON_DUPLICATE_KEY","STRUCTURED_JSON_NONFINITE"].includes(error?.code))
+      reject("COMMAND_GATE_WORK_ITEM_RESPONSE_AMBIGUOUS",{telemetry,dispatch_started:true,retryable:false,...(localBudget?{local_context_budget:localBudget}:{})});
+    throw error;
+  }
+}
 function validateWorkItemEnvelopeBounds(value,options={}){
   if(!value||typeof value!=="object"||Array.isArray(value))reject("COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE",{field:"envelope"});
   const status=value.status;
@@ -183,15 +195,16 @@ function personalToolRequestSchema(){const str={type:"string"};return {type:"obj
 // Existing Researcher tools have known argument contracts. During acquisition
 // generate only those requests, rather than an unconstrained nested object.
 // Role/skill admission and provider validation remain the authority.
-function researcherAcquisitionResponseFormat(){
+function researcherAcquisitionResponseFormat({knowledgeExact=false}={}){
   const str={type:"string"},integer={type:"integer"},strings={type:"array",items:str};
   const object=(properties,required)=>({type:"object",properties,required,additionalProperties:false});
   const conditions={type:"array",minItems:1,maxItems:16,items:object({condition_id:str,class:{type:"string",enum:["CORE","REQUIRED_CONTEXT","OPTIONAL"]},field:str,operator:{type:"string",enum:["EQ","CONTAINS","IN","GTE","LTE","BETWEEN","EXISTS"]},expected_value:{},required:{type:"boolean"}},["class","field","operator"])};
   const queries={type:"array",minItems:1,maxItems:128,items:{type:"object",properties:{query_id:str,claim_id:str,role:{type:"string",enum:["OFFICIAL","PRIMARY","INDEPENDENT","VERSION","COUNTER","NUMERIC_LOWER","NUMERIC_UPPER","NUMERIC_ALTERNATE"]},text:str,normalized_query_text:str,domain_id:{anyOf:[str,{type:"null"}]},query_template_version:str},required:["claim_id","role"],anyOf:[{required:["text"]},{required:["normalized_query_text"]}],additionalProperties:true}};
   const variants=[
     ["authority.search",object({query:str,topics:strings,limit:integer,conditions,preplanned_queries:queries},["query"])],
-    ["authority.github.read",object({repository:str,ref:str,path:str,offset_chars:integer,max_chars:integer,anchor:str},["repository","ref","path"])],
+    ["authority.github.read",object({repository:str,ref:str,path:str,offset_chars:integer,max_chars:integer,anchor:str,prior_evidence_id:str},["repository","ref","path"])],
     ["knowledge.search",object({query:str},["query"])],
+    ...(knowledgeExact?[["knowledge.search",object({action:{type:"string",enum:["exact"]},prior_evidence_id:str,knowledge_id:str,offset_chars:{type:"integer",minimum:0},max_chars:{type:"integer",minimum:1,maximum:2400}},["action","prior_evidence_id","knowledge_id","offset_chars"])]]:[]),
     ["source.read",object({path:str,max_chars:integer,offset_chars:integer},["path"])],
     ["evidence.read",object({evidence_id:str,max_chars:integer,offset_chars:integer},["evidence_id"])]
   ].map(([tool,args])=>object({tool:{type:"string",enum:[tool]},arguments:args,reason:str},["tool","arguments","reason"]));
@@ -292,8 +305,10 @@ function reviewerWorkItemResponseFormat(evidenceIds,positiveAllowed=true,negativ
 function personalFinalCodeScoutResponseFormat({workItemBounds=false}={}){
  const pathStrings=workItemBounds?boundedStringList(WORK_ITEM_RESPONSE_BOUNDS.scout_path_entries,WORK_ITEM_RESPONSE_BOUNDS.scout_path_item):{type:"array",items:{type:"string"}};
  const pathField=workItemBounds?boundedString(WORK_ITEM_RESPONSE_BOUNDS.scout_path_item):{type:"string"};
+ const unknowns=workItemBounds?pathStrings:{type:"array",items:{type:"string",minLength:1,maxLength:WORK_ITEM_RESPONSE_BOUNDS.scout_path_item}};
  const claims=workItemBounds?{type:"array",maxItems:WORK_ITEM_RESPONSE_BOUNDS.scout_claims_per_step,items:{type:"object",additionalProperties:true}}:{type:"array",items:{type:"object",additionalProperties:true}};
- return {type:"json_object",schema:{type:"object",properties:{relevant_files:pathStrings,call_path:pathStrings,excluded_files:pathStrings,unknowns:pathStrings,contract_mismatch:{anyOf:[{type:"null"},{type:"object",properties:{file:pathField,expected:pathField,observed:pathField},required:["file","expected","observed"],additionalProperties:false}]},claims},required:["relevant_files","call_path","excluded_files","unknowns","contract_mismatch"],additionalProperties:false}};
+ const properties={relevant_files:pathStrings,call_path:pathStrings,excluded_files:pathStrings,unknowns,contract_mismatch:{anyOf:[{type:"null"},{type:"object",properties:{file:pathField,expected:pathField,observed:pathField},required:["file","expected","observed"],additionalProperties:false}]},claims};
+ return {type:"json_object",schema:{type:"object",properties,required:["relevant_files","call_path","excluded_files","unknowns","contract_mismatch"],additionalProperties:false}};
 }
 function scoutWorkItemResponseFormat(pageFinal=false,repairScope=undefined){
  const result=personalFinalCodeScoutResponseFormat({workItemBounds:true}).schema;
@@ -327,7 +342,7 @@ const localModel=model=>model==="qwen35"||isPersonalModel(model);
 const QWEN_MODEL="/models/Qwen3.5-4B-Q4_K_M.gguf";
 const QWEN_TEACHING_MODEL="Qwen/Qwen3.5-4B-teaching-interactive";
 class CommandGateError extends Error{
-  constructor(code,meta={}){super(code);this.code=code;this.meta=meta;}
+  constructor(code,meta={}){super(code);this.code=code;this.meta=meta;if(meta?.upstream_generation_recovery||meta?.outcome_unknown===true)this.outcome_unknown=true;}
 }
 function reject(code,meta){throw new CommandGateError(code,meta);}
 function normalizeCommandModelGates(value,existingOrigins){
@@ -381,12 +396,24 @@ function scopedPlanningDeliverableFormat(capability,options){
     reject("PERSONAL_PLANNING_REVISION_SCOPE_INVALID");
   return planningDeliverableResponseFormat(capability,scope,{unknowns:prior.unknowns,claims:bindings.map(x=>x?.claim_digest),evidence:packet.task.evidence.map(e=>e?.evidence_id)});
 }
-function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dataClass,thinkingOverride,reasoningBudgetTokens,outputEnvelope,reviewPositiveAllowed,reviewNegativeAllowed,reviewEvidenceIds,reviewCitationTarget,scoutWorkItem,scoutPageFinal,scoutRepairScope,reviewSourceScope,reviewSynthesis,researchAcquisition,researchSourceTarget,researchQuoteLineIndices,researchRequirementItemIds,workItemRole,workItemStepKind,workItemEvidenceTools,promptCache,planningRevisionSections}={},externalQualification){
+// Native advisory content is an inner JSON string; keep the existing
+// shape/error boundary, sharing its duplicate-free text parser with the
+// planner so both contracts reject ambiguous structured result content.
+function parseNativeAdvisoryObject(text){
+  const parsed=parseStrictStructuredJson(text);
+  if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw Error();
+  return parsed;
+}
+function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dataClass,thinkingOverride,reasoningBudgetTokens,outputEnvelope,reviewPositiveAllowed,reviewNegativeAllowed,reviewEvidenceIds,reviewCitationTarget,scoutWorkItem,scoutPageFinal,scoutRepairScope,reviewSourceScope,reviewSynthesis,researchAcquisition,researchKnowledgeExact,researchSourceTarget,researchQuoteLineIndices,researchRequirementItemIds,workItemRole,workItemStepKind,workItemEvidenceTools,promptCache,planningRevisionSections,mimoRoleStreaming,dasdNativeAdvisory,aiCoreInference}={},externalQualification){
   if(!spec)reject("COMMAND_MODEL_NOT_CONFIGURED");
+  if(aiCoreInference!==undefined){if(dataClass!=="LOCAL_ONLY"||externalQualification!==false||model==="dasd4b"&&dasdNativeAdvisory!==true)reject("AI_CORE_INFERENCE_SUPPORT_REQUEST_INVALID");require("./core-inference-support.js").validateSupportRequest(aiCoreInference,model,maxTokens);}
+  if(mimoRoleStreaming!==undefined&&(mimoRoleStreaming!==true||model!=="mimo9b"||dataClass!=="LOCAL_ONLY"||externalQualification!==false))reject("COMMAND_MIMO_ROLE_STREAM_INVALID");
   if(promptCache!==undefined&&(!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||typeof promptCache!=="boolean"))reject("COMMAND_PROMPT_CACHE_INVALID");
   let advisoryCase=false;
   if(outputEnvelope===PERSONAL_ADVISORY_ENVELOPE){try{advisoryCase=/^consult_[a-f0-9]{24}_(?:arbitrate|work_arbitrate)$/.test(JSON.parse(user)?.task?.case_id??"");}catch{}}
+  if(dasdNativeAdvisory!==undefined&&(dasdNativeAdvisory!==true||model!=="dasd4b"||dataClass!=="LOCAL_ONLY"||externalQualification!==false||outputEnvelope!==PERSONAL_ADVISORY_ENVELOPE||!advisoryCase||thinkingOverride!==undefined||reasoningBudgetTokens!==undefined||maxTokens<=768))reject("COMMAND_DASD_NATIVE_ADVISORY_INVALID");
   if(outputEnvelope!=null&&!(([PERSONAL_PLANNER,"dasd4b"].includes(model)&&dataClass==="LOCAL_ONLY"&&advisoryCase&&outputEnvelope===PERSONAL_ADVISORY_ENVELOPE)||(localModel(model)&&outputEnvelope===WORK_ITEM_ENVELOPE)||(model===PERSONAL_PLANNER&&dataClass==="LOCAL_ONLY"&&[PERSONAL_PLAN_ENVELOPE,PERSONAL_DEVELOPMENT_SELECTION_ENVELOPE,PERSONAL_PLANNING_SELECTION_ENVELOPE,PERSONAL_DESIGN_DELIVERABLE_ENVELOPE,PERSONAL_PLAN_DELIVERABLE_ENVELOPE].includes(outputEnvelope))||(isPersonalModel(model)&&dataClass==="LOCAL_ONLY"&&[SCOUT_ACQUIRE_ENVELOPE,PERSONAL_CODE_SCOUT,PERSONAL_FINAL_CODE_SCOUT,PERSONAL_REVIEWER,PERSONAL_FINAL_REVIEWER,PERSONAL_PATCH_ENGINEER,PERSONAL_FINAL_PATCH_ENGINEER].includes(outputEnvelope))))reject("COMMAND_GATE_OUTPUT_ENVELOPE_INVALID");
+  if(model==="dasd4b"&&(!advisoryCase||outputEnvelope!==PERSONAL_ADVISORY_ENVELOPE||dataClass!=="LOCAL_ONLY"||externalQualification!==false))reject("COMMAND_DASD_NATIVE_ADVISORY_INVALID");
   if(planningRevisionSections!==undefined){
     if(model!==PERSONAL_PLANNER||dataClass!=="LOCAL_ONLY"||![PERSONAL_DESIGN_DELIVERABLE_ENVELOPE,PERSONAL_PLAN_DELIVERABLE_ENVELOPE].includes(outputEnvelope))reject("PERSONAL_PLANNING_REVISION_SCOPE_INVALID");
     scopedPlanningDeliverableFormat(outputEnvelope===PERSONAL_DESIGN_DELIVERABLE_ENVELOPE?"design":"planning",{planningRevisionSections,user});
@@ -398,6 +425,7 @@ function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dat
   if(workItemEvidenceTools!==undefined&&(!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||outputEnvelope!==WORK_ITEM_ENVELOPE||!["causal_scout","diagnoser","patch_engineer","local_reviewer"].includes(workItemRole)||scoutWorkItem!==undefined||(workItemRole==="local_reviewer"?reviewEvidenceIds===undefined||reviewSourceScope===true:reviewEvidenceIds!==undefined)||researchSourceTarget!==undefined||researchRequirementItemIds!==undefined||workItemStepKind!==undefined||!Array.isArray(workItemEvidenceTools)||!workItemEvidenceTools.length||new Set(workItemEvidenceTools).size!==workItemEvidenceTools.length||workItemEvidenceTools.some(t=>typeof t!=="string"||!require("../control/role-contracts.js").getRoleContract(workItemRole).allowed_tools.includes(t))))reject("COMMAND_GATE_WORK_ITEM_EVIDENCE_TOOLS_INVALID");
   if(workItemStepKind!==undefined&&(workItemStepKind!=="synthesis"||outputEnvelope!==WORK_ITEM_ENVELOPE))reject("COMMAND_GATE_WORK_ITEM_STEP_KIND_INVALID");
   if(researchAcquisition!==undefined&&(researchAcquisition!==true||!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||outputEnvelope!==SCOUT_ACQUIRE_ENVELOPE))reject("COMMAND_GATE_RESEARCH_ACQUISITION_INVALID");
+  if(researchKnowledgeExact!==undefined&&(researchKnowledgeExact!==true||researchAcquisition!==true))reject("COMMAND_GATE_RESEARCH_KB_EXACT_INVALID");
   if(scoutWorkItem!==undefined&&(scoutWorkItem!==true||!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||outputEnvelope!==WORK_ITEM_ENVELOPE||reviewEvidenceIds!==undefined))reject("COMMAND_GATE_SCOUT_WORK_ITEM_INVALID");
   if(scoutPageFinal!==undefined&&(scoutPageFinal!==true||scoutWorkItem!==true))reject("COMMAND_GATE_SCOUT_PAGE_PROTOCOL_INVALID");
   if(scoutRepairScope!==undefined&&(scoutPageFinal!==true||scoutWorkItem!==true||!["call_path","quote"].includes(scoutRepairScope)))reject("COMMAND_GATE_SCOUT_REPAIR_SCOPE_INVALID");
@@ -409,8 +437,18 @@ function validateRequest(model,spec,{system,user,maxTokens,deadlineAt,signal,dat
   if(reviewCitationTarget!==undefined&&(!isPersonalModel(model)||dataClass!=="LOCAL_ONLY"||outputEnvelope!==PERSONAL_FINAL_REVIEWER||!reviewCitationTarget||typeof reviewCitationTarget!=="object"||Array.isArray(reviewCitationTarget)||Object.keys(reviewCitationTarget).sort().join(",")!=="evidence_id,verdict"||!Array.isArray(reviewEvidenceIds)||!reviewEvidenceIds.includes(reviewCitationTarget.evidence_id)||new Set(reviewEvidenceIds).size<2||!["PASS","APPROVED","ACCEPTED","FAIL","REJECTED"].includes(reviewCitationTarget.verdict)))reject("COMMAND_GATE_REVIEW_CITATION_TARGET_INVALID");
   if(model==="deepseek"&&(!externalQualification||dataClass!=="SYNTHETIC_QUALIFICATION"))reject("COMMAND_EXTERNAL_DATA_NOT_ADMITTED");
   if(thinkingOverride!==undefined&&(typeof thinkingOverride!=="boolean"||model==="deepseek"))reject("COMMAND_THINKING_OPTION_INVALID");
-  if(reasoningBudgetTokens!==undefined&&(!localModel(model)||dataClass!=="LOCAL_ONLY"||!Number.isSafeInteger(reasoningBudgetTokens)||reasoningBudgetTokens<1||reasoningBudgetTokens>spec.runtime_context_tokens))reject("COMMAND_REASONING_BUDGET_INVALID");
-  if(reasoningBudgetTokens!==undefined&&thinkingOverride!==true)reject("COMMAND_REASONING_BUDGET_REQUIRES_THINKING");
+  if(reasoningBudgetTokens!==undefined){
+    if(!localModel(model)||dataClass!=="LOCAL_ONLY"||!Number.isSafeInteger(reasoningBudgetTokens)||reasoningBudgetTokens>spec.runtime_context_tokens)reject("COMMAND_REASONING_BUDGET_INVALID");
+    if(isPersonalModel(model)){
+      // The native personal Gate requires a Core-owned explicit reserve.
+      // Zero is a valid intent, but no caller can override the automatic
+      // owner plan or request more reasoning than remains after reserve.
+      if(!aiCoreInference||aiCoreInference.budget_mode!=="explicit"||reasoningBudgetTokens<0||
+         !Number.isSafeInteger(maxTokens)||reasoningBudgetTokens>=maxTokens||
+         reasoningBudgetTokens>maxTokens-aiCoreInference.answer_reserve_tokens)reject("COMMAND_REASONING_BUDGET_INVALID");
+    }else if(reasoningBudgetTokens<1)reject("COMMAND_REASONING_BUDGET_INVALID");
+    if(reasoningBudgetTokens>0&&thinkingOverride!==true)reject("COMMAND_REASONING_BUDGET_REQUIRES_THINKING");
+  }
   if(!["LOCAL_ONLY","SYNTHETIC_QUALIFICATION"].includes(dataClass))reject("COMMAND_DATA_CLASS_INVALID");
   if(typeof system!=="string"||!system.trim()||typeof user!=="string"||!user.trim())reject("COMMAND_GATE_INPUT_INVALID");
   if(!Number.isSafeInteger(maxTokens)||maxTokens<1||maxTokens>spec.max_output_tokens)reject("COMMAND_GATE_BUDGET_INVALID");
@@ -449,8 +487,16 @@ function number(value){return typeof value==="number"&&Number.isFinite(value)&&v
 async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transport,timeoutMs,externalQualification,queueWaitMs=0,gateAdmissionBudgetMs=0}){
   validateRequest(model,spec,options,externalQualification);
   const {system,user,maxTokens,signal}=options,started=performance.now();
+  const nativeDasd=options.dasdNativeAdvisory===true;
+  // Upstream trained with the helpful-assistant system prefix. Keep all existing
+  // local authority and advisory constraints in the same system message.
+  const wireSystem=nativeDasd&&options.aiCoreInference===undefined?"You are a helpful assistant.\n"+system:system;
   let dispatchMaxTokens=maxTokens;
-  if(options.outputEnvelope===WORK_ITEM_ENVELOPE&&maxTokens===spec.max_output_tokens){
+  // The admitted Core owns native request context/Thinking capacity. Its
+  // exact requested ceiling must survive the wire; the old static step
+  // clamp is only a legacy compatibility policy. Structural work-item
+  // output bounds, explicit lower ceilings, wall and admission remain.
+  if(options.aiCoreInference===undefined&&options.outputEnvelope===WORK_ITEM_ENVELOPE&&maxTokens===spec.max_output_tokens){
     const stepRole=resolveWorkItemStepRole(options);
     const stepKind=resolveWorkItemStepKind(options);
     try{dispatchMaxTokens=Math.min(maxTokens,workItemStepMaxTokens(stepRole,stepKind));}
@@ -465,19 +511,22 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
   const deadlineSignal=AbortSignal.timeout(Math.max(1,Math.floor(remaining+extraAdmission)));
   const abort=signal?AbortSignal.any([signal,deadlineSignal]):deadlineSignal;
   const headers={authorization:"Bearer "+apiKey,"content-type":"application/json",accept:"application/json"};
-  let dispatched=false;
+  let dispatched=false,postOutcomePending=false;
   try{
     const identityResponse=await fetchImpl(spec.origin+"/v1/models",{method:"GET",headers,dispatcher:transport,signal:abort,redirect:"error"});
     if(!identityResponse?.ok||identityResponse.status!==200){await identityResponse?.body?.cancel?.();reject("COMMAND_GATE_IDENTITY_HTTP",{status:identityResponse?.status??null});}
     const identity=await boundedJson(identityResponse,16384);
     if(identity?.object!=="list"||!Array.isArray(identity.data)||identity.data.length!==1||identity.data[0]?.object!=="model"||identity.data[0]?.id!==spec.model_id)reject("COMMAND_GATE_IDENTITY_MISMATCH");
     if(abort.aborted||Date.now()>=deadlineAt)reject(signal?.aborted?"COMMAND_CANCELLED":"COMMAND_DEADLINE_EXPIRED");
-    const body={model:spec.model_id,messages:[{role:"system",content:system},{role:"user",content:user}],max_tokens:dispatchMaxTokens,temperature:0,stream:false,response_format:options.outputEnvelope===WORK_ITEM_ENVELOPE?selectWorkItemResponseFormat(options):options.outputEnvelope===PERSONAL_ADVISORY_ENVELOPE?personalAdvisoryResponseFormat():options.outputEnvelope===PERSONAL_PLAN_ENVELOPE?personalPlanResponseFormat():options.outputEnvelope===PERSONAL_DEVELOPMENT_SELECTION_ENVELOPE?developmentSelectionResponseFormat(JSON.parse(user).task.instruction):options.outputEnvelope===PERSONAL_PLANNING_SELECTION_ENVELOPE?planningSelectionResponseFormat():options.outputEnvelope===PERSONAL_DESIGN_DELIVERABLE_ENVELOPE?scopedPlanningDeliverableFormat("design",options):options.outputEnvelope===PERSONAL_PLAN_DELIVERABLE_ENVELOPE?scopedPlanningDeliverableFormat("planning",options):options.outputEnvelope===SCOUT_ACQUIRE_ENVELOPE?(options.researchAcquisition===true?researcherAcquisitionResponseFormat():{type:"json_object",schema:personalToolRequestSchema()}):options.outputEnvelope===PERSONAL_FINAL_CODE_SCOUT?personalFinalCodeScoutResponseFormat():options.outputEnvelope===PERSONAL_CODE_SCOUT?personalCodeScoutResponseFormat():options.outputEnvelope===PERSONAL_REVIEWER?personalReviewerResponseFormat(false,options.reviewPositiveAllowed!==false,options.reviewEvidenceIds??null,options.reviewNegativeAllowed!==false):options.outputEnvelope===PERSONAL_FINAL_REVIEWER?personalReviewerResponseFormat(true,options.reviewPositiveAllowed!==false,options.reviewEvidenceIds??null,options.reviewNegativeAllowed!==false,options.reviewCitationTarget??null):options.outputEnvelope===PERSONAL_PATCH_ENGINEER?personalPatchEngineerResponseFormat():options.outputEnvelope===PERSONAL_FINAL_PATCH_ENGINEER?personalPatchEngineerResponseFormat(true):{type:"json_object"},...(options.reasoningBudgetTokens===undefined?{}:{reasoning_budget_tokens:options.reasoningBudgetTokens})};
+    const body={model:spec.model_id,messages:[{role:"system",content:wireSystem},{role:"user",content:user}],max_tokens:dispatchMaxTokens,...(options.aiCoreInference===undefined?{temperature:0}:{}),stream:false,response_format:options.outputEnvelope===WORK_ITEM_ENVELOPE?selectWorkItemResponseFormat(options):options.outputEnvelope===PERSONAL_ADVISORY_ENVELOPE?personalAdvisoryResponseFormat():options.outputEnvelope===PERSONAL_PLAN_ENVELOPE?personalPlanResponseFormat():options.outputEnvelope===PERSONAL_DEVELOPMENT_SELECTION_ENVELOPE?developmentSelectionResponseFormat(JSON.parse(user).task.instruction):options.outputEnvelope===PERSONAL_PLANNING_SELECTION_ENVELOPE?planningSelectionResponseFormat():options.outputEnvelope===PERSONAL_DESIGN_DELIVERABLE_ENVELOPE?scopedPlanningDeliverableFormat("design",options):options.outputEnvelope===PERSONAL_PLAN_DELIVERABLE_ENVELOPE?scopedPlanningDeliverableFormat("planning",options):options.outputEnvelope===SCOUT_ACQUIRE_ENVELOPE?(options.researchAcquisition===true?researcherAcquisitionResponseFormat({knowledgeExact:options.researchKnowledgeExact===true}):{type:"json_object",schema:personalToolRequestSchema()}):options.outputEnvelope===PERSONAL_FINAL_CODE_SCOUT?personalFinalCodeScoutResponseFormat():options.outputEnvelope===PERSONAL_CODE_SCOUT?personalCodeScoutResponseFormat():options.outputEnvelope===PERSONAL_REVIEWER?personalReviewerResponseFormat(false,options.reviewPositiveAllowed!==false,options.reviewEvidenceIds??null,options.reviewNegativeAllowed!==false):options.outputEnvelope===PERSONAL_FINAL_REVIEWER?personalReviewerResponseFormat(true,options.reviewPositiveAllowed!==false,options.reviewEvidenceIds??null,options.reviewNegativeAllowed!==false,options.reviewCitationTarget??null):options.outputEnvelope===PERSONAL_PATCH_ENGINEER?personalPatchEngineerResponseFormat():options.outputEnvelope===PERSONAL_FINAL_PATCH_ENGINEER?personalPatchEngineerResponseFormat(true):{type:"json_object"},...(options.reasoningBudgetTokens===undefined?{}:{reasoning_budget_tokens:options.reasoningBudgetTokens})};
     // Qwen candidate template is known from the current GGUF qualification
     // design. Do not assume the external provider accepts llama.cpp settings.
-    if(localModel(model)||model==="qwen35_teaching")body.chat_template_kwargs={enable_thinking:options.thinkingOverride===true};
+    if((localModel(model)||model==="qwen35_teaching")&&(options.aiCoreInference===undefined||options.thinkingOverride!==undefined))body.chat_template_kwargs={enable_thinking:options.thinkingOverride===true};
     if(options.promptCache!==undefined)body.cache_prompt=options.promptCache;
-    const requestHeaders={...headers,"X-AI-Core-Client":"debug-ai"};
+    if(options.mimoRoleStreaming===true||nativeDasd){body.stream=true;body.stream_options={include_usage:true};}
+    if(nativeDasd){if(options.aiCoreInference===undefined){body.temperature=1;body.top_p=1;body.chat_template_kwargs={enable_thinking:true};}if(options.aiCoreInference?.budget_mode!=="native_ceiling")body.reasoning_budget_tokens=dispatchMaxTokens-768;}
+    if(options.aiCoreInference!==undefined)body.ai_core_inference=require("./core-inference-support.js").validateSupportRequest(options.aiCoreInference,model,dispatchMaxTokens);
+    const requestHeaders={...headers,"X-AI-Core-Client":"debug-ai",...(options.mimoRoleStreaming===true||nativeDasd?{accept:"text/event-stream"}:{}),...(nativeDasd&&options.aiCoreInference?.budget_mode!=="native_ceiling"?{"X-AI-Core-Answer-Reserve-Tokens":"768"}:{})};
     // Local inference joins the existing bounded admission queue before dispatch.
     // Keep the original absolute deadline; never replay an ambiguous POST.
     const admissionDeadline=()=>Math.min(hardDeadline,deadlineAt+extraAdmission);
@@ -488,7 +537,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
       return waitMs;
     };
     if(localModel(model))updateAdmissionWindow();
-    if(model==="dasd4b"){
+    if(model==="dasd4b"&&!nativeDasd){
       const {executeBoundedReasoningForCommand}=require("./bounded-reasoning.js");
       for(;;){
         const waitMs=localModel(model)?updateAdmissionWindow():0;
@@ -506,7 +555,7 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
             reject("COMMAND_GATE_INCOMPLETE_RESPONSE",{telemetry,completion_kind:"REASONING_ONLY"});
           }
           if(options.outputEnvelope===WORK_ITEM_ENVELOPE){
-            try{validateWorkItemEnvelopeBounds(JSON.parse(bounded.content),options);}catch(error){
+            try{validateWorkItemEnvelopeBounds(parseWorkItemContent(bounded.content,telemetry,bounded.local_context_budget),options);}catch(error){
               if(error instanceof CommandGateError)throw error;
               reject("COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE",{telemetry});
             }
@@ -516,8 +565,8 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
           if(error?.code==="CHAT_GATE_HTTP"||error?.code==="CHAT_STREAM_HTTP"){
             const status=error.meta?.status??429;
             const code=error.meta?.upstream_reported_code;
-            const eligible=localModel(model)&&status===429&&code==="ADMISSION_DEADLINE_EXPIRED"&&waitMs>0&&!abort.aborted&&admissionDeadline()-Date.now()>1000;
-            if(!eligible)reject("COMMAND_GATE_INFERENCE_HTTP",{status,code});
+            const eligible=localModel(model)&&status===429&&error.meta?.phase===1&&error.meta.confirmed_admission===true&&code==="ADMISSION_DEADLINE_EXPIRED"&&waitMs>0&&!abort.aborted&&admissionDeadline()-Date.now()>1000;
+            if(!eligible){const recovery=require("./chat-model-gate.js").validateReportedGenerationRecovery(error?.meta?.upstream_generation_recovery,code);const ambiguousAdmission=isPersonalModel(model)&&status===429&&code==="ADMISSION_DEADLINE_EXPIRED"&&error.meta?.confirmed_admission!==true;reject("COMMAND_GATE_INFERENCE_HTTP",{status,code,...(recovery?{dispatch_mode:"model_gates",upstream_reported_code:code,upstream_generation_recovery:recovery,...(require("./chat-model-gate.js").validateReportedTransportFailurePhase(error.meta.upstream_transport_failure_phase,recovery,code)?{upstream_transport_failure_phase:error.meta.upstream_transport_failure_phase}:{}),dispatch_started:true,retryable:false}:ambiguousAdmission?{dispatch_mode:"model_gates",upstream_reported_code:code,dispatch_started:true,retryable:false,outcome_unknown:true}:{})});}
             const transfer=()=>{const spent=Math.min(extraAdmission,Math.max(0,Date.now()-attemptStarted-transferred));transferred+=spent;extraAdmission-=spent;deadlineAt+=spent;confirmedGateWaitMs+=spent;};
             let transferred=0;transfer();
             try{await require("node:timers/promises").setTimeout(Math.min(250,Math.max(1,admissionDeadline()-Date.now()-1000)),undefined,{signal:abort});}
@@ -542,7 +591,8 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
     if(model==="qwen35"){try{expectedBinding=bindExpectedWeight(requestHeaders,options.expectedWeightBinding);}catch(error){reject(error.code||"INFERENCE_WEIGHT_BINDING_INVALID");}}
     else if(options.expectedWeightBinding!=null)reject("INFERENCE_WEIGHT_BINDING_INVALID");
     dispatched=true;
-    let envelope,weightIdentity=null,localBudget=null,recovered=false;
+    let envelope,weightIdentity=null,localBudget=null,recovered=false,streamInfo=null;
+    let inferenceSupportReceipt=null,inferenceAuditReceipt=null;
     const serialized=JSON.stringify(body);
     try{
       let response;
@@ -557,16 +607,19 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
         attemptTimeoutSignal=AbortSignal.timeout(Math.max(1,attemptDeadline-attemptStarted));
         const attemptSignal=AbortSignal.any([abort,attemptTimeoutSignal]);
         await options.dispatchBudget?.({kind:"MODEL_REQUEST"});
+        postOutcomePending=true;
         response=await fetchImpl(spec.origin+"/v1/chat/completions",{method:"POST",headers:{...requestHeaders},body:serialized,dispatcher:transport,signal:attemptSignal,redirect:"error"});
         if(response?.ok&&response.status===200){deadlineAt=attemptDeadline;break;}
         if(model==="deepseek"){await response?.body?.cancel?.();reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null});}
         const diagnostic=await readGateErrorDiagnostics(response),code=diagnostic.code;
-        const measured=localModel(model)&&response?.status===422&&diagnostic.token_budget?.requested_max_tokens===maxTokens?diagnostic.token_budget:null;
+        const measured=localModel(model)&&response?.status===422&&diagnostic.token_budget?.requested_max_tokens===dispatchMaxTokens?diagnostic.token_budget:null;
+        const contextRefusal=localModel(model)&&measured?require("./core-inference-support.js").readContextRefusal(response,model,body,measured,code):null;
         const eligible=localModel(model)&&response?.status===429&&diagnostic.confirmed_admission===true&&waitMs>0&&!abort.aborted&&admissionDeadline()-Date.now()>1000;
-        if(!eligible)reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null,upstream_reported_code:code,...(localModel(model)?{dispatch_mode:"model_gates",upstream_token_budget:measured}:{})});
+        if(!eligible){const ambiguousCompletion=isPersonalModel(model)&&response?.status===502&&(!body.stream&&code==="UPSTREAM_COMPLETION_CONTRACT_INVALID"||body.stream&&code==="UPSTREAM_STREAM_CONTRACT_INVALID");const ambiguousAdmission=isPersonalModel(model)&&response?.status===429&&code==="ADMISSION_DEADLINE_EXPIRED"&&!diagnostic.confirmed_admission;reject("COMMAND_GATE_INFERENCE_HTTP",{status:response?.status??null,upstream_reported_code:code,...(localModel(model)?{dispatch_mode:"model_gates",upstream_token_budget:measured,...(contextRefusal?{upstream_context_refusal:contextRefusal}:{}),...(diagnostic.recovery?{upstream_generation_recovery:diagnostic.recovery,...(diagnostic.transport_failure_phase?{upstream_transport_failure_phase:diagnostic.transport_failure_phase}:{}),dispatch_started:true,retryable:false}:ambiguousCompletion||ambiguousAdmission?{dispatch_started:true,retryable:false,outcome_unknown:true}:{})}:{})});}
         // Only an exact pre-dispatch refusal may debit the existing queue
         // allowance. A successful, cancelled or ambiguous POST is never replayed.
         // The original aggregate wall boundary remains fixed.
+        postOutcomePending=false;
         const transfer=()=>{const spent=Math.min(extraAdmission,Math.max(0,Date.now()-attemptStarted-transferred));transferred+=spent;extraAdmission-=spent;deadlineAt+=spent;confirmedGateWaitMs+=spent;};
         let transferred=0;transfer();
         try{await require("node:timers/promises").setTimeout(Math.min(250,Math.max(1,admissionDeadline()-Date.now()-1000)),undefined,{signal:abort});}
@@ -574,8 +627,17 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
         transfer();
         if(abort.aborted||admissionDeadline()-Date.now()<=1000)reject("COMMAND_DEADLINE_EXPIRED");
       }
-      if(localModel(model)){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);localBudget=readLocalTokenBudget(response,dispatchMaxTokens);}catch(error){await response.body?.cancel?.();reject(error.code||"INFERENCE_WEIGHT_IDENTITY_INVALID");}}
-      envelope=await boundedJson(response,2*1024*1024);
+      if(localModel(model)){try{weightIdentity=readInferenceWeightIdentity(response,model,spec.model_id,expectedBinding);localBudget=readLocalTokenBudget(response,dispatchMaxTokens);if(options.aiCoreInference!==undefined){inferenceSupportReceipt=require("./core-inference-support.js").readSupportReceipt(response,model,body,localBudget);inferenceAuditReceipt=require("./core-inference-support.js").readAuditReceipt(response,body,model);}}catch(error){await response.body?.cancel?.();reject(error.code||"INFERENCE_WEIGHT_IDENTITY_INVALID",body.stream&&isPersonalModel(model)&&options.aiCoreInference!==undefined?{dispatch_mode:"model_gates",dispatch_started:true,retryable:false,outcome_unknown:true}:{});}}
+      if(options.mimoRoleStreaming===true||nativeDasd){
+        try{streamInfo=await readStream(response,spec.model_id,()=>{},{includeMetrics:true,commandEnvelope:true,trustTerminalFailure:Boolean(inferenceSupportReceipt&&isPersonalModel(model))});}
+        catch(error){
+          if(signal?.aborted||abort.aborted||attemptTimeoutSignal?.aborted)throw error;
+          const recovery=localModel(model)?require("./chat-model-gate.js").validateReportedGenerationRecovery(error?.meta?.upstream_generation_recovery,error?.meta?.upstream_reported_code):null;
+          const terminal=inferenceSupportReceipt&&isPersonalModel(model)?require("./chat-model-gate.js").validateReportedTerminalFailure(error?.meta?.upstream_terminal_failure,error?.meta?.upstream_reported_code):null;
+          reject("COMMAND_GATE_STREAM_INVALID",{stream_error_code:typeof error?.code==="string"&&/^CHAT_STREAM_[A-Z_]+$/.test(error.code)?error.code:null,...(recovery?{dispatch_mode:"model_gates",upstream_reported_code:error.meta.upstream_reported_code,upstream_generation_recovery:recovery,...(require("./chat-model-gate.js").validateReportedTransportFailurePhase(error.meta.upstream_transport_failure_phase,recovery,error.meta.upstream_reported_code)?{upstream_transport_failure_phase:error.meta.upstream_transport_failure_phase}:{})}:terminal?{dispatch_mode:"model_gates",upstream_reported_code:error.meta.upstream_reported_code,upstream_terminal_failure:terminal}:{}),dispatch_started:true,retryable:false,...(localModel(model)&&!terminal?{outcome_unknown:true}:{})});
+        }
+        envelope={model:spec.model_id,choices:[{finish_reason:streamInfo.finish_reason,message:{content:streamInfo.content}}],usage:streamInfo.usage,timings:streamInfo.timings};
+      }else envelope=await boundedJson(response,2*1024*1024);
     }catch(original){
       // Recover a lost settled response through the same private Gate. This
       // endpoint is read-only and requires the identical body/effect. Never
@@ -593,19 +655,45 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
       }catch{throw original;}
     }
     if(signal?.aborted||(!recovered&&abort.aborted)||Date.now()>=deadlineAt)reject(signal?.aborted?"COMMAND_CANCELLED":"COMMAND_DEADLINE_EXPIRED");
+    // Never settle usage or return choices from a contradictory personal JSON
+    // envelope. An ordinary HTTP200 is not a verified terminal failure receipt.
+    if(!body.stream&&isPersonalModel(model)&&envelope&&Object.hasOwn(envelope,"error")&&envelope.error!==null)reject("COMMAND_GATE_RESPONSE_INVALID",{dispatch_mode:"model_gates",dispatch_started:true,retryable:false,outcome_unknown:true});
     if(envelope.model!==spec.model_id)reject("COMMAND_GATE_RESPONSE_MODEL_MISMATCH");
     if(!Array.isArray(envelope.choices)||envelope.choices.length!==1)reject("COMMAND_GATE_RESPONSE_INVALID");
     const teacherReceipt=model==="deepseek"&&options.effectId?validateTeacherReceipt(envelope.teacher_receipt,options.effectId,{generation:envelope.id,requireSettled:true}):null;
     const choice=envelope.choices[0],content=choice?.message?.content,usage=envelope.usage;
     const elapsed=Math.max(0,Math.floor(performance.now()-started));
-    const telemetry={queue_wait_ms:queueWaitMs+confirmedGateWaitMs,upstream_request_wall_ms:Math.max(0,elapsed-confirmedGateWaitMs),role_wall_ms:queueWaitMs+elapsed,prompt_tokens:number(usage?.prompt_tokens),completion_tokens:number(usage?.completion_tokens),total_tokens:number(usage?.total_tokens),...(localModel(model)?{request_body_sha256:createHash("sha256").update(serialized).digest("hex"),system_prompt_sha256:createHash("sha256").update(system).digest("hex"),user_prompt_sha256:createHash("sha256").update(user).digest("hex"),prefix_hash:createHash("sha256").update(system).digest("hex"),prompt_cache_requested:options.promptCache??null,prompt_eval_ms:number(envelope.timings?.prompt_ms)??number(envelope.timings?.prompt_eval_ms),decode_ms:number(envelope.timings?.predicted_ms)??number(envelope.timings?.decode_ms),cache_hit_tokens:number(envelope.timings?.cache_hit_tokens)??number(envelope.timings?.cached_tokens)??number(envelope.timings?.cache_n)??number(usage?.prompt_tokens_details?.cached_tokens),cache_miss_tokens:number(envelope.timings?.cache_miss_tokens)??number(envelope.timings?.prompt_n),thinking_tokens:number(usage?.thinking_tokens),claimed_applied:typeof usage?.claimed_applied==="boolean"?usage.claimed_applied:null}:{}),cost:teacherReceipt?teacherReceipt.charge_units/1e12:number(usage?.cost)};
+    const normalizedUsage=isPersonalModel(model)?require("./provider-telemetry.js").normalizeProviderUsage(usage):usage;
+    const telemetry={queue_wait_ms:queueWaitMs+confirmedGateWaitMs,upstream_request_wall_ms:Math.max(0,elapsed-confirmedGateWaitMs),role_wall_ms:queueWaitMs+elapsed,prompt_tokens:number(normalizedUsage?.prompt_tokens),completion_tokens:number(normalizedUsage?.completion_tokens),total_tokens:number(normalizedUsage?.total_tokens),...(localModel(model)?{request_body_sha256:createHash("sha256").update(serialized).digest("hex"),system_prompt_sha256:createHash("sha256").update(wireSystem).digest("hex"),user_prompt_sha256:createHash("sha256").update(user).digest("hex"),prefix_hash:createHash("sha256").update(wireSystem).digest("hex"),prompt_cache_requested:options.promptCache??null,...require("./provider-telemetry.js").providerTimingTelemetry(envelope),thinking_tokens:number(normalizedUsage?.thinking_tokens),claimed_applied:typeof usage?.claimed_applied==="boolean"?usage.claimed_applied:null}:{}),cost:teacherReceipt?teacherReceipt.charge_units/1e12:number(usage?.cost)};
+    if(inferenceSupportReceipt){telemetry.ai_core_inference_support=inferenceSupportReceipt;telemetry.ai_core_usage_alignment=require("./core-inference-support.js").usageAlignment(inferenceSupportReceipt,usage);}
+    if(inferenceAuditReceipt)telemetry.ai_core_inference_audit=inferenceAuditReceipt;
     await options.dispatchBudget?.({kind:"MODEL_USAGE",total_tokens:Number.isSafeInteger(telemetry.total_tokens)?telemetry.total_tokens:null});
-    if(choice?.finish_reason!=="stop"||typeof content!=="string"||!content.trim()||choice?.message?.tool_calls?.length){
-      const completion_kind=choice?.finish_reason==="length"?"OUTPUT_LIMIT":choice?.message?.tool_calls?.length?"UNEXPECTED_TOOL_CALL":typeof content!=="string"||!content.trim()?(typeof choice?.message?.reasoning_content==="string"&&choice.message.reasoning_content.trim()?"REASONING_ONLY":"EMPTY_FINAL"):"OTHER_FINISH";
-      reject("COMMAND_GATE_INCOMPLETE_RESPONSE",{telemetry,completion_kind,work_item_step_max_tokens:options.outputEnvelope===WORK_ITEM_ENVELOPE?dispatchMaxTokens:null,...(localBudget?{local_context_budget:localBudget}:{})});
+    if(nativeDasd){
+      // Request, reported count and native application are separate claims.
+      // Require Core's actual context receipt; a native request sent through
+      // an older Gate is not an admitted native advisory result.
+      telemetry.dasd_native_advisory={requested_generation_tokens:dispatchMaxTokens,requested_reasoning_budget_tokens:inferenceSupportReceipt?.reasoning_budget_tokens??body.reasoning_budget_tokens,answer_reserve_tokens:inferenceSupportReceipt?.answer_reserve_tokens??768,effective_generation_tokens:localBudget?.effective_max_tokens??null,context_tokens:localBudget?.context_tokens??null,thinking_tokens:telemetry.thinking_tokens??null,provider_claimed_applied:telemetry.claimed_applied??null,application_status:"UNCONFIRMED"};
+      if(!localBudget||localBudget.effective_max_tokens<dispatchMaxTokens)reject("COMMAND_DASD_NATIVE_CONTEXT_UNCONFIRMED",{telemetry,dispatch_started:true,retryable:false});
+      if(typeof content==="string"&&/<\/?think(?:\s|>)/i.test(content))reject("COMMAND_DASD_NATIVE_REASONING_NOT_SEPARATED",{telemetry,dispatch_started:true,retryable:false});
+      // Do not expose plain-text, malformed or raw-thought output to the
+      // planner or durable command record. Semantic validation is still owned
+      // by the existing PERSONAL_COMMAND_ADVISORY_V1 validator.
+      if(choice?.finish_reason==="stop"&&typeof content==="string"&&content.trim()){
+        try{parseNativeAdvisoryObject(content);}
+        catch{reject("COMMAND_DASD_NATIVE_ADVISORY_RESPONSE_INVALID",{telemetry,dispatch_started:true,retryable:false});}
+      }
+    }
+    if(choice?.finish_reason!=="stop"||typeof content!=="string"||!content.trim()||choice?.message?.tool_calls?.length||streamInfo?.unexpected_tool_call){
+      const completion_kind=choice?.finish_reason==="length"?"OUTPUT_LIMIT":(choice?.message?.tool_calls?.length||streamInfo?.unexpected_tool_call)?"UNEXPECTED_TOOL_CALL":typeof content!=="string"||!content.trim()?(streamInfo?.reasoning_present||typeof choice?.message?.reasoning_content==="string"&&choice.message.reasoning_content.trim()?"REASONING_ONLY":"EMPTY_FINAL"):"OTHER_FINISH";
+      const details=usage?.completion_tokens_details;
+      const reasoningAliases=[...(usage&&Object.hasOwn(usage,"thinking_tokens")?[usage.thinking_tokens]:[]),...(details&&Object.hasOwn(details,"reasoning_tokens")?[details.reasoning_tokens]:[])];
+      const reportedThinking=reasoningAliases.length&&Number.isSafeInteger(telemetry.completion_tokens)&&reasoningAliases.every(n=>Number.isSafeInteger(n)&&n>=0&&n<=telemetry.completion_tokens&&n===reasoningAliases[0])?reasoningAliases[0]:null;
+      const plannerOutputLimit=model==="deepseek4b"&&completion_kind==="OUTPUT_LIMIT"&&[PERSONAL_PLAN_ENVELOPE,PERSONAL_DEVELOPMENT_SELECTION_ENVELOPE,PERSONAL_PLANNING_SELECTION_ENVELOPE].includes(options.outputEnvelope)?
+        {output_family:options.outputEnvelope,finish_reason:"length",requested_max_tokens:maxTokens,wire_max_tokens:body.max_tokens,effective_max_tokens:localBudget?.effective_max_tokens??null,context_tokens:localBudget?.context_tokens??null,reasoning_budget_tokens:inferenceSupportReceipt?.reasoning_budget_tokens??body.reasoning_budget_tokens??null,answer_reserve_tokens:inferenceSupportReceipt?.answer_reserve_tokens??null,reasoning_budget_status:inferenceSupportReceipt?.reasoning_budget_status??"UNCONFIRMED",thinking_tokens:reportedThinking,total_tokens:telemetry.total_tokens??null}:null;
+      reject("COMMAND_GATE_INCOMPLETE_RESPONSE",{telemetry,completion_kind,work_item_step_max_tokens:options.outputEnvelope===WORK_ITEM_ENVELOPE?dispatchMaxTokens:null,...(localBudget?{local_context_budget:localBudget}:{}),...(plannerOutputLimit?{planner_output_limit:plannerOutputLimit}:{})});
     }
     if(options.outputEnvelope===WORK_ITEM_ENVELOPE){
-      try{validateWorkItemEnvelopeBounds(JSON.parse(content),options);}catch(error){
+      try{validateWorkItemEnvelopeBounds(parseWorkItemContent(content,telemetry,localBudget),options);}catch(error){
         if(error instanceof CommandGateError)throw error;
         reject("COMMAND_GATE_WORK_ITEM_RESPONSE_OVERSIZE",{telemetry,...(localBudget?{local_context_budget:localBudget}:{})});
       }
@@ -614,8 +702,8 @@ async function executeCommandModel({model,spec,options,fetchImpl,apiKey,transpor
   }catch(error){
     // No automatic retry after a paid/ambiguous request, and no upstream
     // response body, credentials or raw reasoning exposed to the caller.
-    if(error instanceof CommandGateError||/^(?:RUN_BUDGET_|PERSONAL_CONTROL_POLICY_|EPOCH_FENCED)/.test(error?.code||""))throw error;
-    reject(signal?.aborted?"COMMAND_CANCELLED":(deadlineSignal.aborted||attemptTimeoutSignal?.aborted)?"COMMAND_DEADLINE_EXPIRED":"COMMAND_GATE_TRANSPORT_FAILED",{dispatch_started:dispatched});
+    if(error instanceof CommandGateError||error?.outcome_unknown===true||/^(?:RUN_BUDGET_|PERSONAL_CONTROL_POLICY_|EPOCH_FENCED)/.test(error?.code||""))throw error;
+    reject(signal?.aborted?"COMMAND_CANCELLED":(deadlineSignal.aborted||attemptTimeoutSignal?.aborted)?"COMMAND_DEADLINE_EXPIRED":"COMMAND_GATE_TRANSPORT_FAILED",{dispatch_started:dispatched,...(localModel(model)&&postOutcomePending?{outcome_unknown:true,retryable:false,dispatch_mode:"model_gates"}:{})});
   }
 }
 module.exports={WORK_ITEM_RESPONSE_BOUNDS,scopedComparisonRowLimit,researcherRecoveryWorkItemResponseFormat,researcherSourceWorkItemResponseFormat,researcherAcquisitionResponseFormat,personalPatchEngineerResponseFormat,PERSONAL_PATCH_ENGINEER,PERSONAL_FINAL_PATCH_ENGINEER,scoutWorkItemResponseFormat,reviewerWorkItemResponseFormat,PERSONAL_REVIEWER,PERSONAL_FINAL_REVIEWER,personalReviewerResponseFormat,PERSONAL_CODE_SCOUT,personalCodeScoutResponseFormat,PERSONAL_FINAL_CODE_SCOUT,personalFinalCodeScoutResponseFormat,QWEN_MODEL,normalizeCommandModelGates,validateRequest,executeCommandModel,validateWorkItemEnvelopeBounds,resolveWorkItemStepRole,validateTeacherReceipt,readTeacherReceipt,readTeacherCoverage};
