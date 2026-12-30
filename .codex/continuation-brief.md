@@ -1854,3 +1854,31 @@ recording it as product completion.
   `0/16`, `1/22`, and `0/7`. Independent Reviewer, Spec Auditor, and Runtime
   Auditor re-audits were requested after the final reflection; their findings
   must be read back before any handoff claim.
+
+## 2026-12-30 final parity readback
+
+- After the checkpoint commit, only trailing blank-line normalization changed
+  the two new Pydantic files. To keep the formal image exactly aligned, the
+  candidate was rebuilt and reflected again. Final formal image:
+  `sha256:086d9c7d7fcbc05d2f89947dc0e6aaf6157d7f8cb5dd0c755341d7eb8789a191`;
+  `lord-dev-debug-ai-1` is `running`, `healthy`, `restart=0`.
+- Final `/app` hashes are worker
+  `e7df86a372560826698a44816625a899f73dcfab81ec03034033c261352f33a2`,
+  candidate port
+  `e4d07ba4bb7f7241019680de19c46e32755f7cfe6fd7877555b5fa62c4eb9708`,
+  admission validator `b0306317f5df6bb1c2adf028c22f092d104dc43a673e886416d07f86fdaa3214`,
+  KB port `ef120a18212bb9b05848da224b51a91cfacf687eb37874578cae6b2cec80b747`,
+  G-ACE adapter `bf2012de148b25ebe3e7cec2b986aa328d380e0f1e78590571c72511ed379e0f`,
+  workflow `b9c466f4c2b4a12e4d447dfad38d152053f78c89044f303fb686b823273882f2`,
+  and main `e54f24abb37ad779d5b7f94f3ba1fe43d53e9083ddce639dbbc086636582d00a`.
+  The formal Pydantic venv remains `pydantic_ai=2.84.0` and startup imports
+  remain `STARTUP_IMPORTS_LOADED`.
+- The post-reflection formal focused suite passed 10/10 again. Durable state
+  remains `26 BLOCKED / 16 DONE`; each protected `run_my73j0bp_63d56431ed`,
+  `run_my73kxjc_c56e4c06ee`, and `run_my73ke7j_96a1545b3f` remains
+  `generation=12`, `job_status=BLOCKED`, `execution_epoch=0`.
+- Checkpoint commit: `75fba497` (`Integrate KB owner composition and strict
+  admission recovery`). This commit intentionally contains only the 29-file
+  integration/evidence set; unrelated Dots/Codex dirty changes remain
+  preserved outside it. A later evidence-only continuation update may produce
+  an additional commit; neither commit is a Lord completion claim.
