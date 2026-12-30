@@ -15,6 +15,7 @@ const digest=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
 const err=code=>Object.assign(Error(code),{code});
 function privatePath(binding){if(!digest(binding))throw err("CANDIDATE_PARTIAL_BINDING_INVALID");return ROOT+"/"+binding+".json";}
 function receiptPath(binding){return META+"/"+privatePath(binding).split("/").pop();}
+function policyRef(binding){privatePath(binding);return "native_partial_"+binding.slice(0,40);}
 function ioFor(authority){const io=authority._requireDurable().io;if(!io||typeof io.listFiles!=="function")throw err("CANDIDATE_PARTIAL_DURABLE_IO_REQUIRED");return io;}
 function privateFiles(authority){
  const files=ioFor(authority).listFiles(ROOT,{allowMissing:true,maxEntries:FILE_LIMIT+1,includeTemporary:true});
@@ -44,7 +45,7 @@ function validatePrivate(record,path){
 }
 function metadataFor(record){
  const {owner,entries,artifact_digest,created_at,retain_until,failure_class}=record;
- return {schema:RECEIPT,authority:PURPOSE,run_id:owner.run_id,owner,artifact_ref:privatePath(owner.binding_digest),artifact_digest,created_at,retain_until,failure_class,entries:entries.map(({chunks,...e})=>e)};
+ return {schema:RECEIPT,authority:PURPOSE,run_id:owner.run_id,owner,artifact_ref:privatePath(owner.binding_digest),policy_ref:policyRef(owner.binding_digest),artifact_digest,created_at,retain_until,failure_class,entries:entries.map(({chunks,...e})=>e)};
 }
 function assertEffectScope({authority,owner,row,entry}){
  const {effectRecordPath,candidateScratchEffectResultPath}=require("./durable-tool-effects.js");
@@ -80,7 +81,7 @@ async function retainPrivatePartial({authority,scope,binding,packet,entries,fail
  const now=Date.now(),body={schema:SCHEMA,authority:PURPOSE,owner,created_at:now,retain_until:now+CANDIDATE_RETENTION_MS,failure_class:!outcomeUnknown&&/^RUN_BUDGET_[A-Z0-9_]+$/.test(failureCode||"")?"KNOWN_BUDGET_TERMINAL":"UNKNOWN_OR_OTHER_TERMINAL",entries:encoded};
  const record=validatePrivate({...body,artifact_digest:contentHash(body)},privatePath(binding_digest)),meta=metadataFor(record);
  const io=ioFor(authority),files=privateFiles(authority),size=Buffer.byteLength(encodeEnvelope(record),"utf8");
- if(files.length>=FILE_LIMIT||files.reduce((n,f)=>n+f.byte_length,0)+size>STORE_LIMIT||files.some(f=>f.relative===meta.artifact_ref)||authority.readDurableRecord(receiptPath(binding_digest),{allowMissing:true})!==null)throw err("CANDIDATE_PARTIAL_STORE_LIMIT_OR_EXISTS");
+ if(files.length>=FILE_LIMIT||files.reduce((n,f)=>n+f.byte_length,0)+size>STORE_LIMIT||files.some(f=>f.relative===meta.artifact_ref)||previous.manifest.policy_refs?.[meta.policy_ref]!==undefined||authority.readDurableRecord(receiptPath(binding_digest),{allowMissing:true})!==null)throw err("CANDIDATE_PARTIAL_STORE_LIMIT_OR_EXISTS");
  // Local private data is written and authenticated before publishing its
  // metadata. A failed CAS leaves only a bounded orphan, never a receipt.
  io.writeImmutableRecord(meta.artifact_ref,record);
@@ -88,9 +89,9 @@ async function retainPrivatePartial({authority,scope,binding,packet,entries,fail
  if(contentHash(validatePrivate(saved,meta.artifact_ref))!==contentHash(record))throw err("CANDIDATE_PARTIAL_READBACK_MISMATCH");
  const current=authority.loadDurable(scope.runId);
  if(current.state.execution_epoch!==scope.executionEpoch||current.state.generation!==previous.state.generation||current.state.job_status==="CANCELLED")throw err("CANDIDATE_PARTIAL_EPOCH_FENCED");
- await authority.commitDurable({runId:scope.runId,expectedGeneration:previous.state.generation,immutableRecords:[{path:receiptPath(binding_digest),record:meta}]});
+ await authority.commitDurable({runId:scope.runId,expectedGeneration:previous.state.generation,manifestPatch:{policy_refs:{[meta.policy_ref]:receiptPath(binding_digest)}},immutableRecords:[{path:receiptPath(binding_digest),record:meta}]});
  const observed=authority.readDurableRecord(receiptPath(binding_digest),{expectedSchema:RECEIPT});
- if(contentHash(observed)!==contentHash(meta))throw err("CANDIDATE_PARTIAL_RECEIPT_NOT_OBSERVED");
+ if(contentHash(observed)!==contentHash(meta)||authority.loadDurable(scope.runId).manifest.policy_refs?.[meta.policy_ref]!==receiptPath(binding_digest))throw err("CANDIDATE_PARTIAL_RECEIPT_NOT_OBSERVED");
  return {artifact_digest:record.artifact_digest,binding_digest,authority:PURPOSE,entries:encoded.length};
 }
 // Collection runs only inside the existing archive-authorized durable GC path.
@@ -107,16 +108,17 @@ function privatePartialsForGc({authority,item,current,gate,records,now}){
       !["DONE","BLOCKED","FAILED"].includes(current.state.job_status)||current.manifest.job?.status!==current.state.job_status||
       require("./durable-run-archive.js").personalContinuationArchiveHold(authority,current)||
       Object.values(current.manifest.workflow_input_refs||{}).includes(file.relative)||
-      Object.values(current.manifest.snapshot_refs||{}).includes(file.relative))return {eligible:false,reason:"CANDIDATE_PARTIAL_PROTECTED"};
+      Object.values(current.manifest.snapshot_refs||{}).includes(file.relative)||
+      Object.values(current.manifest.policy_refs||{}).includes(file.relative))return {eligible:false,reason:"CANDIDATE_PARTIAL_PROTECTED"};
    for(const ref of Object.values(current.manifest.role_execution_refs||{})){
-     if(!ref?.latest_checkpoint_ref)continue;
+     if(!ref?.latest_checkpoint_ref)return {eligible:false,reason:"CANDIDATE_PARTIAL_PROTECTED"};
      const checkpoint=authority.readDurableRecord(ref.latest_checkpoint_ref,{expectedSchema:"role-checkpoint/v1",allowMissing:true});
      if(!checkpoint||checkpoint.run_id!==item.run_id||!["ROLE_DONE","STOPPED"].includes(checkpoint.role_status))return {eligible:false,reason:"CANDIDATE_PARTIAL_PROTECTED"};
    }
    // A committed receipt must be included in the exact acknowledged archive;
    // an orphan has no receipt and no matching RunAuthority reference.
-   if(meta){if(!gate.archivedPaths.has(meta.path)||contentHash(meta.record)!==contentHash(metadataFor(record)))throw err("CANDIDATE_PARTIAL_GC_RECEIPT_MISMATCH");}
-   else if(records.some(x=>x.path===receiptPath(record.owner.binding_digest)||x.record?.artifact_ref===file.relative))return {eligible:false,reason:"CANDIDATE_PARTIAL_ORPHAN_REFERENCED"};
+   if(meta){if(!gate.archivedPaths.has(meta.path)||contentHash(meta.record)!==contentHash(metadataFor(record)))throw err("CANDIDATE_PARTIAL_GC_RECEIPT_MISMATCH");const ref=current.manifest.policy_refs?.[meta.record.policy_ref];if(ref!==undefined&&ref!==meta.path)throw err("CANDIDATE_PARTIAL_GC_RECEIPT_MISMATCH");}
+   else if(current.manifest.policy_refs?.[policyRef(record.owner.binding_digest)]!==undefined||Object.values(current.manifest.policy_refs||{}).includes(receiptPath(record.owner.binding_digest))||records.some(x=>x.path===receiptPath(record.owner.binding_digest)||x.record?.artifact_ref===file.relative))return {eligible:false,reason:"CANDIDATE_PARTIAL_ORPHAN_REFERENCED"};
    out.push({path:file.relative,digest:contentHash(record)});
  }
  for(const meta of metadata)if(!out.some(x=>x.path===meta.record.artifact_ref))throw err("CANDIDATE_PARTIAL_GC_ARTIFACT_MISSING");
@@ -137,4 +139,4 @@ function removePlannedPrivatePartials(authority,plan){
    if(io.removeFile(x.path)!==true)throw err("CANDIDATE_PARTIAL_GC_REMOVE_FAILED");
  }
 }
-module.exports={retainPrivatePartial,privatePartialsForGc,validatePrivateGcRows,removePlannedPrivatePartials,privatePath,receiptPath,validatePrivate,metadataFor,SCHEMA,RECEIPT};
+module.exports={retainPrivatePartial,privatePartialsForGc,validatePrivateGcRows,removePlannedPrivatePartials,privatePath,receiptPath,policyRef,validatePrivate,metadataFor,SCHEMA,RECEIPT};

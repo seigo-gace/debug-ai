@@ -26,10 +26,10 @@ function runGit(repo,args){
 }
 
 class FakeDurableIo{
-  constructor(){this.records=new Map();this.failPath=null;}
+  constructor(){this.records=new Map();this.failPath=null;this.failReplace=null;}
   readRecord(key,{expectedSchema=null,allowMissing=false}={}){if(!this.records.has(key)){if(allowMissing)return null;throw new Error(`MISSING:${key}`);}const value=structuredClone(this.records.get(key));if(expectedSchema&&value.schema!==expectedSchema)throw new Error(`SCHEMA:${key}:${value.schema}`);return value;}
   writeImmutableRecord(key,record){if(this.failPath?.(key))throw Object.assign(Error("INJECTED_STORAGE_FAILURE"),{code:"INJECTED_STORAGE_FAILURE"});if(this.records.has(key)){const prior=JSON.stringify(this.records.get(key)),next=JSON.stringify(record);if(prior!==next)throw new Error(`IMMUTABLE_CONFLICT:${key}`);return;}this.records.set(key,structuredClone(record));}
-  replaceRecord(key,record){this.records.set(key,structuredClone(record));}
+  replaceRecord(key,record){if(this.failReplace?.(key))throw Object.assign(Error("INJECTED_STATE_CAS_FAILURE"),{code:"INJECTED_STATE_CAS_FAILURE"});this.records.set(key,structuredClone(record));}
   listFiles(prefix){return [...this.records].filter(([key])=>key.startsWith(prefix+"/")).map(([key,record])=>({relative:key,byte_length:Buffer.byteLength(JSON.stringify(record))}));}
   removeFile(key){return this.records.delete(key);}
 }
@@ -220,6 +220,7 @@ async function partialFixture(t,{mode="budget",fail=null}={}){
   let settled=0,resultWrites=0;
   if(fail==="raw")io.failPath=p=>p.startsWith("private/candidate-scratch-partial/");
   if(fail==="metadata")io.failPath=p=>p.startsWith("durable/candidate-scratch-partial/");
+  if(fail==="state_cas")io.failReplace=p=>p.startsWith("durable/run-state-v2/")&&[...io.records.keys()].some(x=>x.startsWith("durable/candidate-scratch-partial/"));
   if(fail==="full")for(let i=0;i<32;i++)io.records.set("private/candidate-scratch-partial/"+i.toString(16).padStart(64,"0")+".json",{schema:"fixture",i});
   if(mode==="later_unknown")io.failPath=p=>p.startsWith("durable/candidate-scratch-effect/")&&++resultWrites>1;
   let error=null;
@@ -233,14 +234,15 @@ async function partialFixture(t,{mode="budget",fail=null}={}){
     },loadEnvelope:()=>null,settleEnvelope:async()=>{settled++;}});
   }catch(e){error=e;}
   const partial=require("../control/native-candidate-partial.js"),raw=io.readRecord(partial.privatePath(binding.binding_digest),{allowMissing:true}),meta=io.readRecord(partial.receiptPath(binding.binding_digest),{allowMissing:true});
-  return{raw,meta,error,settled,io,authority,run,binding,packet,effects,telemetry,source:fs.readFileSync(path.join(repo,"target.txt"),"utf8")};
+  const committed=authority.loadDurable(run.run_id).manifest.policy_refs?.[partial.policyRef(binding.binding_digest)]===partial.receiptPath(binding.binding_digest);
+  return{raw,meta,committed,error,settled,io,authority,run,binding,packet,effects,telemetry,source:fs.readFileSync(path.join(repo,"target.txt"),"utf8")};
 }
 test("budget failure retains only owner-acknowledged private scratch bytes, never a candidate or archive body",async t=>{
   const f=await partialFixture(t);
   assert.equal(f.error?.code,"RUN_BUDGET_TOKENS_EXHAUSTED");assert.equal(f.settled,0);assert.equal(f.source,"before\n");
   assert.equal(f.raw.failure_class,"KNOWN_BUDGET_TERMINAL");assert.equal(f.raw.entries.length,1);
   const e=f.raw.entries[0];assert.equal(Buffer.from(e.chunks.join(""),"base64").toString(),"after\n");
-  assert.equal(f.meta.artifact_digest,f.raw.artifact_digest);assert.equal(f.meta.entries[0].chunks,undefined);
+  assert.equal(f.committed,true);assert.equal(f.meta.artifact_digest,f.raw.artifact_digest);assert.equal(f.meta.entries[0].chunks,undefined);
   const archiveRows=f.authority.listDurableRunRecords(f.run.run_id);
   assert.equal(archiveRows.some(x=>x.path.startsWith("private/")),false);
   assert.equal(archiveRows.filter(x=>x.record.schema===f.meta.schema).length,1);
@@ -277,4 +279,9 @@ test("private hook refuses foreign attempt and mismatched packet before reading 
 });
 test("global private artifact cap fails closed, never evicts existing records",async t=>{
  const f=await partialFixture(t,{fail:"full"});assert.equal(f.error?.code,"RUN_BUDGET_TOKENS_EXHAUSTED");assert.equal(f.raw,null);assert.equal(f.meta,null);assert.equal(f.io.listFiles("private/candidate-scratch-partial").length,32);assert.equal(f.source,"before\n");
+});
+
+test("pre-CAS metadata bytes are not a committed private receipt",async t=>{
+ const f=await partialFixture(t,{fail:"state_cas"});assert.equal(f.error?.code,"RUN_BUDGET_TOKENS_EXHAUSTED");assert.ok(f.raw);assert.ok(f.meta);assert.equal(f.committed,false);assert.equal(f.settled,0);assert.equal(f.source,"before\n");
+ assert.ok(f.telemetry.some(x=>x[1]==="native_candidate_partial_diagnostic"&&x[2]["status"]==="NOT_PRESERVED"));
 });
