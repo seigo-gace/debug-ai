@@ -1981,3 +1981,31 @@ recording it as product completion.
   was `eaaf49ec`. A later brief-only amendment is being fixed and pushed
   separately. The worktree still has `275` unrelated dirty/untracked entries
   preserved outside these commits.
+
+## 2026-12-30 Skill Receipt boundary follow-up
+
+- The post-P1 Reviewer identified a concrete P2 boundary: a Pydantic native
+  candidate could omit `skill_observation` because the native receipt parser
+  treated it as optional. This was corrected in product commit `23aa8438`
+  (`fix: require native candidate skill receipts`): when the admitted public
+  Pydantic asset is used, missing Skill Receipt now fails closed with
+  `NATIVE_HARNESS_SKILL_RECEIPT_INVALID`; the legacy non-Pydantic native asset
+  remains unchanged. A dedicated RAISED-without-argument-SHA negative test and
+  a missing-Skill-Receipt candidate test were added.
+- The corrected source was rebuilt and reflected through the same formal
+  `lord-dev` Pydantic overlay. Final image is
+  `sha256:9730e189f047ba589fae08ce33481119eba547846cdc91ab8bae804b90614835`,
+  `lord-dev-debug-ai-1` is healthy with restart `0`, and `/app` hashes match
+  worktree for the five audited target files (native candidate now
+  `91d3a5b8...`; the other four remain `a97c88e1...`, `f8b8c7c6...`,
+  `be7f2107...`, `df406979...`).
+- Post-reflection verification: native focused suite `8/8 PASS`; fixed SDK
+  JIT/Eager/unknown-capability `3/3 PASS`; `pydantic-ai=2.84.0`; `pip check`
+  and startup import PASS. Protected Run readback remains `42` files,
+  `16 DONE / 26 BLOCKED`, with no new active job; existing GC residual remains
+  `10` and untouched.
+- Reviewer post-P1 result: P1 fixed, no new P0/P1, formal image parity PASS;
+  remaining real-worker-to-same-Run evidence is P2/UNKNOWN. Spec Auditor still
+  classifies formal same-Run receipt, real model execution, independent
+  acceptance, and downstream use as UNKNOWN/NOT_MET. Formal counters remain
+  `0/4`, `0/7`, `0/16`, `1/22`, `0/7`; this is not a Lord completion claim.
