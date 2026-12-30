@@ -173,6 +173,7 @@ function candidateScratchEffectResultPath(effectId){return `durable/candidate-sc
 function createDurableCandidateScratchEffectHooks({authority,runId,roleExecutionId,attemptId,workUnitId,inputBindingDigest,repoSnapshotId}={}){
   if(!authority?.durableEnabled?.())throw new Error("DURABLE_RUN_AUTHORITY_REQUIRED");
   const environment=contentHash({runtime:CANDIDATE_SCRATCH_EFFECT_CONTRACT,contract:TOOL_CONTRACT_VERSION});
+  const executionEpoch=authority.loadDurable(runId).state.execution_epoch;
   function validateInput({operation,toolCallId,args}={}){
     if(!CANDIDATE_SCRATCH_OPERATIONS.has(operation)||typeof toolCallId!=="string"||!toolCallId||!args||typeof args!=="object"||Array.isArray(args))throw Error("CANDIDATE_SCRATCH_EFFECT_INVALID");
   }
@@ -212,7 +213,10 @@ function createDurableCandidateScratchEffectHooks({authority,runId,roleExecution
     }
     return true;
   }
-  return Object.freeze({record,begin,complete,verify});
+  async function retainPartial({binding,entries,failureCode,outcomeUnknown}={}){
+    return require("./native-candidate-partial.js").retainPrivatePartial({authority,scope:{runId,roleExecutionId,attemptId,workUnitId,inputBindingDigest,repoSnapshotId,executionEpoch},binding,entries,failureCode,outcomeUnknown,verify});
+  }
+  return Object.freeze({record,begin,complete,verify,retainPartial});
 }
 
 module.exports={TOOL_CONTRACT_VERSION,ENVIRONMENT_DIGEST,NON_REUSABLE_TOOLS,CANDIDATE_SCRATCH_OPERATIONS,isReusableTool,effectRecordPath,effectDispatchPath,toolResultPath,expectedEffectId,createDurableToolEffectHooks,candidateScratchEffectResultPath,createDurableCandidateScratchEffectHooks,claimKbOwnerDispatch,assertClaimedKbOwnerDispatch};

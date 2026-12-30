@@ -26,10 +26,12 @@ function runGit(repo,args){
 }
 
 class FakeDurableIo{
-  constructor(){this.records=new Map();}
+  constructor(){this.records=new Map();this.failPath=null;}
   readRecord(key,{expectedSchema=null,allowMissing=false}={}){if(!this.records.has(key)){if(allowMissing)return null;throw new Error(`MISSING:${key}`);}const value=structuredClone(this.records.get(key));if(expectedSchema&&value.schema!==expectedSchema)throw new Error(`SCHEMA:${key}:${value.schema}`);return value;}
-  writeImmutableRecord(key,record){if(this.records.has(key)){const prior=JSON.stringify(this.records.get(key)),next=JSON.stringify(record);if(prior!==next)throw new Error(`IMMUTABLE_CONFLICT:${key}`);return;}this.records.set(key,structuredClone(record));}
+  writeImmutableRecord(key,record){if(this.failPath?.(key))throw Object.assign(Error("INJECTED_STORAGE_FAILURE"),{code:"INJECTED_STORAGE_FAILURE"});if(this.records.has(key)){const prior=JSON.stringify(this.records.get(key)),next=JSON.stringify(record);if(prior!==next)throw new Error(`IMMUTABLE_CONFLICT:${key}`);return;}this.records.set(key,structuredClone(record));}
   replaceRecord(key,record){this.records.set(key,structuredClone(record));}
+  listFiles(prefix){return [...this.records].filter(([key])=>key.startsWith(prefix+"/")).map(([key,record])=>({relative:key,byte_length:Buffer.byteLength(JSON.stringify(record))}));}
+  removeFile(key){return this.records.delete(key);}
 }
 
 function workerScript(){
@@ -192,4 +194,75 @@ test("repair overlay uses the durable candidate effect hook before the model edi
   assert.equal(prepared.candidate.operations[0].type,"replace");
   assert.deepEqual(prepared.candidate.operations[0],{type:"replace",path:"target.txt",old:"before\n",new:"after\n"});
   assert.equal(fs.readFileSync(path.join(repo,"target.txt"),"utf8"),"before\n","repair owner must not mutate source repo");
+});
+
+// Real existing broker subprocess + RunAuthority effect adapter, synthetic
+// SDK wire only: no model or real repository mutation.
+async function partialFixture(t,{mode="budget",fail=null}={}){
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"native-owner-partial-"));
+  const repo=path.join(root,"repo"),runtimeRoot=path.join(root,"runtime"),worker=path.join(root,"worker.py"),launcher=path.join(root,"python-shim");
+  fs.mkdirSync(repo,{recursive:true});fs.writeFileSync(path.join(repo,"package.json"),"{}\n");fs.writeFileSync(path.join(repo,"target.txt"),"before\n");
+  let script=workerScript();
+  if(mode==="unknown")script=script.replace('send({"kind":"complete","model_calls":1,"tool_calls":1,"events":3})',"raise RuntimeError('fixture unknown terminal')");
+  if(mode==="foreign")script=script.replace('"/repo/target.txt"','"/repo/package.json"');
+  if(mode==="later_unknown")script=script.replace('send({"kind":"tool_outcome",','send({"kind":"fs","op":"write","path":"/repo/target.txt","data":base64.b64encode(b"later\\n").decode("ascii")})\nsend({"kind":"tool_outcome",');
+  fs.writeFileSync(worker,script,{mode:0o700});fs.writeFileSync(launcher,"#!/bin/sh\nexec "+PYTHON+" "+worker+"\n",{mode:0o700});
+  runGit(repo,["init","-q"]);runGit(repo,["add","."]);runGit(repo,["-c","user.name=fixture","-c","user.email=fixture@example.invalid","commit","-qm","fixture"]);
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const io=new FakeDurableIo(),policy=new RepoPolicy({workspaceRoot:root,allowlist:"repo"}),revision=repositorySnapshotId(repo),
+    authority=new RunAuthority({runtimeRoot,durableIo:io}),run=authority.start({rawRequest:"edit target",repo,projectId:"P"});
+  await authority.initializeDurable(run);
+  const beforeHash=crypto.createHash("sha256").update("before\n").digest("hex"),task="CANDIDATE_PHASE=DEVELOPMENT_PLAN\nChange target.txt only.";
+  const packet=makePatchPacket({runId:run.run_id,developmentRef:"development_partial_fixture",repositoryRevision:revision,paths:["target.txt"],sourceExcerpts:[{path:"target.txt",exists:true,text:"before\n",sha256:beforeHash}],preconditionHashes:{"target.txt":beforeHash},requirementInput:{verbatim_request:"Change target.txt only.",verbatim_task:task,verbatim_context:{}}});
+  const telemetry=[],port=createPydanticCandidatePort({repoPolicy:policy,runtimeEvidence:{write:(...args)=>telemetry.push(args)},gate:{origin:"http://127.0.0.1:18189",model_id:PERSONAL_MODEL_IDS.mimo9b,max_output_tokens:512},apiKey:"fixture-only",python:launcher,workerEnv:{PYTHONPATH:""},requestLimit:2});
+  const binding=makeNativeMiMoCandidateBinding({runId:run.run_id,workId:"candidate",graphBinding:"c".repeat(64),packet,repo,nativeTask:task,ownerRouteBinding:port.route_binding,publicAsset:PYDANTIC_ASSET});
+  const effects=createDurableCandidateScratchEffectHooks({authority,runId:run.run_id,roleExecutionId:"candidate-intent",attemptId:"native-candidate-"+binding.binding_digest.slice(0,40),workUnitId:"candidate",inputBindingDigest:binding.binding_digest,repoSnapshotId:revision});
+  let settled=0,resultWrites=0;
+  if(fail==="raw")io.failPath=p=>p.startsWith("private/candidate-scratch-partial/");
+  if(fail==="metadata")io.failPath=p=>p.startsWith("durable/candidate-scratch-partial/");
+  if(mode==="later_unknown")io.failPath=p=>p.startsWith("durable/candidate-scratch-effect/")&&++resultWrites>1;
+  let error=null;
+  try{
+    await port.dispatch({binding,repo,task,packet,effectRecorder:effects,accountDispatch:async(eventId,event)=>{
+      if(event.kind==="MODEL_USAGE"&&["budget","revision"].includes(mode)){
+        if(mode==="revision")fs.writeFileSync(path.join(repo,"target.txt"),"external\n");
+        throw Object.assign(Error("RUN_BUDGET_TOKENS_EXHAUSTED"),{code:"RUN_BUDGET_TOKENS_EXHAUSTED"});
+      }
+      return{authorized:true};
+    },loadEnvelope:()=>null,settleEnvelope:async()=>{settled++;}});
+  }catch(e){error=e;}
+  const partial=require("../control/native-candidate-partial.js"),raw=io.readRecord(partial.privatePath(binding.binding_digest),{allowMissing:true}),meta=io.readRecord(partial.receiptPath(binding.binding_digest),{allowMissing:true});
+  return{raw,meta,error,settled,io,authority,run,binding,telemetry,source:fs.readFileSync(path.join(repo,"target.txt"),"utf8")};
+}
+test("budget failure retains only owner-acknowledged private scratch bytes, never a candidate or archive body",async t=>{
+  const f=await partialFixture(t);
+  assert.equal(f.error?.code,"RUN_BUDGET_TOKENS_EXHAUSTED");assert.equal(f.settled,0);assert.equal(f.source,"before\n");
+  assert.equal(f.raw.failure_class,"KNOWN_BUDGET_TERMINAL");assert.equal(f.raw.entries.length,1);
+  const e=f.raw.entries[0];assert.equal(Buffer.from(e.chunks.join(""),"base64").toString(),"after\n");
+  assert.equal(f.meta.artifact_digest,f.raw.artifact_digest);assert.equal(f.meta.entries[0].chunks,undefined);
+  const archiveRows=f.authority.listDurableRunRecords(f.run.run_id);
+  assert.equal(archiveRows.some(x=>x.path.startsWith("private/")),false);
+  assert.equal(archiveRows.filter(x=>x.record.schema===f.meta.schema).length,1);
+  assert.equal(JSON.stringify(archiveRows).includes(e.chunks[0]),false);
+  assert.equal(JSON.stringify(f.telemetry).includes(e.chunks[0]),false);
+});
+test("unknown terminal holds only confirmed edit diagnostic, not a complete result",async t=>{
+  const f=await partialFixture(t,{mode:"unknown"});
+  assert.equal(f.error?.code,"PYDANTIC_OWNER_OUTCOME_UNKNOWN");assert.equal(f.settled,0);assert.equal(f.source,"before\n");
+  assert.equal(f.raw.failure_class,"UNKNOWN_OR_OTHER_TERMINAL");assert.equal(f.meta.authority,"DIAGNOSTIC_ONLY_NOT_ACCEPTED_NO_REPLAY");
+});
+test("foreign path never becomes a retained effect",async t=>{
+  const f=await partialFixture(t,{mode:"foreign"});assert.ok(f.error);assert.equal(f.raw,null);assert.equal(f.meta,null);assert.equal(f.settled,0);assert.equal(f.source,"before\n");
+});
+test("later unknown edit invalidates earlier confirmed bytes as current partial",async t=>{
+  const f=await partialFixture(t,{mode:"later_unknown"});assert.ok(f.error);assert.equal(f.raw,null);assert.equal(f.meta,null);assert.equal(f.settled,0);assert.equal(f.source,"before\n");
+});
+test("source revision drift prevents private partial publication",async t=>{
+  const f=await partialFixture(t,{mode:"revision"});assert.equal(f.error?.code,"RUN_BUDGET_TOKENS_EXHAUSTED");assert.equal(f.raw,null);assert.equal(f.meta,null);assert.equal(f.source,"external\n");
+});
+test("private storage failure preserves the original error and no false receipt",async t=>{
+  const f=await partialFixture(t,{fail:"raw"});assert.equal(f.error?.code,"RUN_BUDGET_TOKENS_EXHAUSTED");assert.equal(f.raw,null);assert.equal(f.meta,null);assert.equal(f.settled,0);assert.equal(f.source,"before\n");
+});
+test("metadata CAS/write failure retains bounded orphan but no completed receipt",async t=>{
+  const f=await partialFixture(t,{fail:"metadata"});assert.equal(f.error?.code,"RUN_BUDGET_TOKENS_EXHAUSTED");assert.ok(f.raw);assert.equal(f.meta,null);assert.equal(f.settled,0);assert.equal(f.source,"before\n");
 });

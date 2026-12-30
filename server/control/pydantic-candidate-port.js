@@ -182,7 +182,7 @@ async function createBroker({source,root,binding,task,phase=null,deleteHashes={}
  const eagerSkillInstructions=Object.fromEntries(eagerSkills.map(id=>[id,compileCandidateSkillProcedure(id,phase)]));
  const extras=new Map();
  for(const id of skills){const skill=getSkill(id);if(!skill.allowed_roles.includes("patch_engineer"))fail("PYDANTIC_SKILL_NOT_ADMITTED");extras.set(".lord-skills/"+id+"/SKILL.md",Buffer.from("---\nname: "+id+"\ndescription: "+JSON.stringify(skill.purpose)+"\n---\n"+compileCandidateSkillProcedure(id,phase)+"\n"));}
- const discardHashes=Object.create(null),removed=new Set(),overlay=new Map(),dirs=new Set(["",...copied.manifest.entries.filter(e=>e.type==="directory"&&entries.has(e.path)).map(e=>e.path)]),scratchEffects=[];let effectSequence=0;
+ const discardHashes=Object.create(null),removed=new Set(),overlay=new Map(),dirs=new Set(["",...copied.manifest.entries.filter(e=>e.type==="directory"&&entries.has(e.path)).map(e=>e.path)]),scratchEffects=[],confirmedPartial=new Map();let effectSequence=0;
  function validateScratchEffectRow(row,{operation,toolCallId,args}={}){
    if(!row||typeof row.effect_id!=="string"||!/^[a-f0-9]{64}$/.test(row.effect_id)||row.tool_call_id!==toolCallId||row.args_hash!==contentHash(args)||typeof row.receipt_ref!=="string"||!/^[a-f0-9]{64}$/.test(row.receipt_digest)||!CANDIDATE_SCRATCH_OPERATIONS.has(row.operation)||row.operation!==operation)fail("PYDANTIC_CANDIDATE_EFFECT_RECEIPT_INVALID");
    scratchEffects.push({...row});return row;
@@ -232,9 +232,10 @@ async function createBroker({source,root,binding,task,phase=null,deleteHashes={}
       const bytes=checkedUtf8(Buffer.from(msg.data,"base64"));if(bytes.toString("base64")!==msg.data)fail("ACCESS_DENIED");
       const args={path:rel,tool_call_id:toolCallId,sequence:++effectSequence,data_sha256:sha(bytes),bytes:bytes.length},summary={path:rel,bytes:bytes.length,after_sha256:sha(bytes)},handle=await beginScratchEffect({operation:"candidate.scratch.write",toolCallId,args,summary});
       let completed=false;
+      confirmedPartial.delete(rel); // a later uncertain write cannot represent the prior bytes as current
       try{
         const file=path.join(candidate,rel);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,bytes,{mode:0o600|(entries.get(rel)?.executable_mode??0)});overlay.set(rel,bytes);removed.delete(rel);addParents(rel);
-        await completeScratchEffect(handle,{operation:"candidate.scratch.write",toolCallId,args,summary});completed=true;return null;
+        const row=await completeScratchEffect(handle,{operation:"candidate.scratch.write",toolCallId,args,summary});completed=true;if(row?.status==="SUCCEEDED")confirmedPartial.set(rel,{row,after_bytes:bytes});return null;
       }catch(error){
         if(handle&&!completed)await completeScratchEffect(handle,{operation:"candidate.scratch.write",toolCallId,args,summary,errorCode:error?.code||"CANDIDATE_SCRATCH_WRITE_FAILED"});
         throw error;
@@ -248,6 +249,7 @@ async function createBroker({source,root,binding,task,phase=null,deleteHashes={}
       if(!selected.has(rel)||!Object.hasOwn(discardHashes,rel)||msg.expected_sha256!==expected||entries.has(rel)||dirs.has(rel)||removed.has(rel)||!overlay.has(rel)||sha(read(rel))!==expected)fail("ACCESS_DENIED");
       const args={path:rel,tool_call_id:toolCallId,sequence:++effectSequence,expected_sha256:expected},summary={path:rel,expected_sha256:expected},handle=await beginScratchEffect({operation:"candidate.scratch.discard_prior_create",toolCallId,args,summary});
       let completed=false;
+      confirmedPartial.delete(rel);
       try{fs.unlinkSync(path.join(candidate,rel));overlay.delete(rel);removed.add(rel);await completeScratchEffect(handle,{operation:"candidate.scratch.discard_prior_create",toolCallId,args,summary});completed=true;return null;}
       catch(error){if(handle&&!completed)await completeScratchEffect(handle,{operation:"candidate.scratch.discard_prior_create",toolCallId,args,summary,errorCode:error?.code||"CANDIDATE_SCRATCH_DISCARD_FAILED"});throw error;}
     }
@@ -258,7 +260,8 @@ async function createBroker({source,root,binding,task,phase=null,deleteHashes={}
       if(!selected.has(rel)||!Object.hasOwn(deleteHashes,rel)||msg.expected_sha256!==expected||entries.get(rel)?.sha256!==expected||removed.has(rel)||sha(read(rel))!==expected)fail("ACCESS_DENIED");
       const args={path:rel,tool_call_id:toolCallId,sequence:++effectSequence,expected_sha256:expected},summary={path:rel,expected_sha256:expected},handle=await beginScratchEffect({operation:"candidate.scratch.remove",toolCallId,args,summary});
       let completed=false;
-      try{fs.unlinkSync(path.join(candidate,rel));overlay.delete(rel);removed.add(rel);await completeScratchEffect(handle,{operation:"candidate.scratch.remove",toolCallId,args,summary});completed=true;return null;}
+      confirmedPartial.delete(rel);
+      try{fs.unlinkSync(path.join(candidate,rel));overlay.delete(rel);removed.add(rel);const row=await completeScratchEffect(handle,{operation:"candidate.scratch.remove",toolCallId,args,summary});completed=true;if(row?.status==="SUCCEEDED")confirmedPartial.set(rel,{row,after_bytes:null});return null;}
       catch(error){if(handle&&!completed)await completeScratchEffect(handle,{operation:"candidate.scratch.remove",toolCallId,args,summary,errorCode:error?.code||"CANDIDATE_SCRATCH_REMOVE_FAILED"});throw error;}
     }
     default:fail("ACCESS_DENIED");
@@ -280,7 +283,20 @@ async function createBroker({source,root,binding,task,phase=null,deleteHashes={}
    }
  }
  function patch(){verifySnapshotCopy(snapshot,copied.manifest);git(candidate,["add","-f","--","."]);const b=git(candidate,["diff","--cached","--no-ext-diff","--no-textconv","--no-renames","--binary","HEAD"]);if(!b.length||b.length>PATCH_LIMIT)fail("PYDANTIC_CANDIDATE_DIFF_INVALID");return b;}
- return {operate,patch,skills,recommendedSkills,eagerSkills,eagerSkillInstructions,discardHashes,scratchEffects:()=>scratchEffects.map(row=>({...row})),snapshot_digest:copied.manifest.digest};
+ function partialEntries(){
+   verifySnapshotCopy(snapshot,copied.manifest);
+   const out=[];
+   for(const [rel,{row,after_bytes}] of confirmedPartial){
+     const before_sha256=entries.get(rel)?.sha256??null,afterHash=after_bytes===null?null:sha(after_bytes);
+     if(before_sha256===afterHash)continue;
+     // Read actual scratch, not just the in-memory successful RPC value.
+     if(after_bytes===null){if(fs.existsSync(path.join(candidate,rel)))fail("PYDANTIC_PARTIAL_SCRATCH_MISMATCH");}
+     else if(sha(checkedUtf8(fs.readFileSync(resolveSafeFile(candidate,rel).full)))!==afterHash)fail("PYDANTIC_PARTIAL_SCRATCH_MISMATCH");
+     out.push({path:rel,before_sha256,after_bytes,row});
+   }
+   return out;
+ }
+ return {operate,patch,partialEntries,skills,recommendedSkills,eagerSkills,eagerSkillInstructions,discardHashes,scratchEffects:()=>scratchEffects.map(row=>({...row})),snapshot_digest:copied.manifest.digest};
 }
 // Exact opaque candidate and receipt bytes, no transcript or reasoning capture.
 function makeOwnerEnvelopePayload(envelope,binding){
@@ -652,6 +668,7 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
    if(reconcile({binding,loadEnvelope}))fail("PYDANTIC_OWNER_ALREADY_SETTLED");
    const source=repoPolicy.assertRepo(repo);if(repositorySnapshotId(source)!==binding.repository_revision||git(source,["rev-parse","HEAD"]).toString().trim()!==binding.source_revision)fail("PYDANTIC_SOURCE_REVISION_MISMATCH");
    const root=fs.mkdtempSync(path.join(os.tmpdir(),"lord-coder-"));
+   let broker=null,settlementStarted=false;
    try{
      const deleteHashes=Object.create(null);
      if(packet!==undefined){
@@ -685,19 +702,35 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
        if(repairOperations.some(op=>!binding.selected_paths.includes(op.path)||(op.type==="create"?Object.hasOwn(packet.payload.precondition_hashes,op.path):op.expected_sha256!==packet.payload.precondition_hashes[op.path])||(op.type==="delete"&&deleteHashes[op.path]!==op.expected_sha256)))fail("PYDANTIC_REPAIR_BASE_MISMATCH");
        repairBase={...prior,authority:"PREVIOUS_CANDIDATE_LOCAL_OVERLAY"};
      }else if(previousCandidate!==null)fail("PYDANTIC_REPAIR_BASE_MISMATCH");
-     const broker=await createBroker({source,root,binding,task,phase:nativeCandidateSkillPhase({binding,packet,task}),deleteHashes,repairOperations,effectRecorder});
+     broker=await createBroker({source,root,binding,task,phase:nativeCandidateSkillPhase({binding,packet,task}),deleteHashes,repairOperations,effectRecorder});
      const assessment=require("./native-repair-assessment.js"),assessmentScope=assessment.scopeFor(binding,task);
      const {final,events,requests,supportReceipts,skillObservations,toolObservations,scratchEffectObservations}=await invokeSdk({root,config:{binding_digest:binding.binding_digest,task:projectNativeCandidateTask(task,packet,binding),selected_paths:[...binding.selected_paths],delete_hashes:deleteHashes,discard_prior_create_hashes:broker.discardHashes,skills:broker.skills,recommended_skills:broker.recommendedSkills,eager_skill_instructions:broker.eagerSkillInstructions,...(assessmentScope?{repair_assessment:assessmentScope}:{})},broker,accountDispatch});
      const repairAssessment=assessment.fromVisibleOutput(binding,task,final.result);
      if(repositorySnapshotId(source)!==binding.repository_revision)fail("PYDANTIC_SOURCE_REVISION_MISMATCH");
      const patch_bytes=broker.patch(),receipt_bytes=Buffer.from(JSON.stringify({schema:"ai-core.pydantic-coder-candidate-receipt/v1",public_asset:PYDANTIC_ASSET,task,model:binding.model,source_revision:binding.source_revision,status:"Idle",steps:events,model_calls:requests,execution_identity:{model:binding.model,source_revision:binding.source_revision},candidate:{revision:binding.source_revision,bytes:patch_bytes.length,patch_sha256:sha(patch_bytes)},snapshot_digest:broker.snapshot_digest,...(repairBase?{repair_base:repairBase}:{}),tool_observation:{schema:"debugai.pydantic-tool-observation/v1",authority:"SDK_EXECUTION_OBSERVATION_ONLY",rows:toolObservations},...(scratchEffectObservations.length?{candidate_effect_observation:{schema:"debugai.native-candidate-effect-observation/v1",authority:"RUN_AUTHORITY_EFFECT_LEDGER",rows:scratchEffectObservations}}:{}),skill_observation:{schema:"debugai.pydantic-skill-observation/v1",catalog:broker.skills,recommended:broker.recommendedSkills,active_on_model_request:skillObservations,authority:"PROCEDURE_ACTIVATION_ONLY"},...(support?{support_receipts:supportReceipts}:{}),...(repairAssessment?{repair_assessment:repairAssessment}:{}),authority:"CANDIDATE_ONLY_NOT_ACCEPTANCE"}));
      const envelope={binding_digest:binding.binding_digest,receipt_sha256:sha(receipt_bytes),patch_sha256:sha(patch_bytes),receipt_bytes,patch_bytes};
+     settlementStarted=true;
      await settleEnvelope(envelope);
      const saved=reconcile({binding,loadEnvelope});
      if(!saved||contentHash(makeOwnerEnvelopePayload(saved,binding))!==contentHash(makeOwnerEnvelopePayload(envelope,binding)))fail("PYDANTIC_OWNER_RECEIPT_NOT_OBSERVED");
      // This rotating store is telemetry only; its failure cannot lose a settled effect.
      try{runtimeEvidence.write(binding.run_id,RECEIPT_TYPE,{binding_digest:binding.binding_digest,receipt_sha256:saved.receipt_sha256,patch_sha256:saved.patch_sha256});}catch{}
      return saved;
+   }catch(error){
+     // Never create a partial receipt after settlement may have occurred.
+     // A genuinely failed invocation may preserve only owner-acknowledged
+     // latest selected scratch bytes. This cannot complete, retry or apply.
+     if(!settlementStarted&&broker&&packet&&typeof effectRecorder?.retainPartial==="function"){
+       let diagnostic=null;
+       try{
+         if(repositorySnapshotId(source)!==binding.repository_revision||git(source,["rev-parse","HEAD"]).toString().trim()!==binding.source_revision)fail("PYDANTIC_SOURCE_REVISION_MISMATCH");
+         const entries=broker.partialEntries();
+         if(entries.some(e=>!binding.selected_paths.includes(e.path)||(packet.payload.precondition_hashes[e.path]??null)!==e.before_sha256))fail("PYDANTIC_PARTIAL_SOURCE_MISMATCH");
+         if(entries.length)diagnostic={status:"PRESERVED",...await effectRecorder.retainPartial({binding,entries,failureCode:error?.code,outcomeUnknown:error?.outcome_unknown===true})};
+       }catch{diagnostic={status:"NOT_PRESERVED",binding_digest:binding.binding_digest};}
+       if(diagnostic)try{runtimeEvidence.write(binding.run_id,"native_candidate_partial_diagnostic",diagnostic);}catch{}
+     }
+     throw error;
    }finally{fs.rmSync(root,{recursive:true,force:true});}
  }
  function reconcileScout({binding,loadEnvelope}){
