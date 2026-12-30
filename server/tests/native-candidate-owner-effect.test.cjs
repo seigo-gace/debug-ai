@@ -220,6 +220,7 @@ async function partialFixture(t,{mode="budget",fail=null}={}){
   let settled=0,resultWrites=0;
   if(fail==="raw")io.failPath=p=>p.startsWith("private/candidate-scratch-partial/");
   if(fail==="metadata")io.failPath=p=>p.startsWith("durable/candidate-scratch-partial/");
+  if(fail==="full")for(let i=0;i<32;i++)io.records.set("private/candidate-scratch-partial/"+i.toString(16).padStart(64,"0")+".json",{schema:"fixture",i});
   if(mode==="later_unknown")io.failPath=p=>p.startsWith("durable/candidate-scratch-effect/")&&++resultWrites>1;
   let error=null;
   try{
@@ -232,7 +233,7 @@ async function partialFixture(t,{mode="budget",fail=null}={}){
     },loadEnvelope:()=>null,settleEnvelope:async()=>{settled++;}});
   }catch(e){error=e;}
   const partial=require("../control/native-candidate-partial.js"),raw=io.readRecord(partial.privatePath(binding.binding_digest),{allowMissing:true}),meta=io.readRecord(partial.receiptPath(binding.binding_digest),{allowMissing:true});
-  return{raw,meta,error,settled,io,authority,run,binding,telemetry,source:fs.readFileSync(path.join(repo,"target.txt"),"utf8")};
+  return{raw,meta,error,settled,io,authority,run,binding,packet,effects,telemetry,source:fs.readFileSync(path.join(repo,"target.txt"),"utf8")};
 }
 test("budget failure retains only owner-acknowledged private scratch bytes, never a candidate or archive body",async t=>{
   const f=await partialFixture(t);
@@ -265,4 +266,15 @@ test("private storage failure preserves the original error and no false receipt"
 });
 test("metadata CAS/write failure retains bounded orphan but no completed receipt",async t=>{
   const f=await partialFixture(t,{fail:"metadata"});assert.equal(f.error?.code,"RUN_BUDGET_TOKENS_EXHAUSTED");assert.ok(f.raw);assert.equal(f.meta,null);assert.equal(f.settled,0);assert.equal(f.source,"before\n");
+});
+
+test("private hook refuses foreign attempt and mismatched packet before reading bytes",async t=>{
+ const f=await partialFixture(t),{binding_digest,...body}=f.binding,foreign={...body,attempt:2};foreign.binding_digest=contentHash(foreign);
+ await assert.rejects(()=>f.effects.retainPartial({binding:foreign,packet:f.packet,entries:[],failureCode:"RUN_BUDGET_TOKENS_EXHAUSTED"}),/CANDIDATE_PARTIAL_SCOPE_INVALID/);
+ const badPacket={...f.packet,packet_digest:"f".repeat(64)};
+ await assert.rejects(()=>f.effects.retainPartial({binding:f.binding,packet:badPacket,entries:[],failureCode:"RUN_BUDGET_TOKENS_EXHAUSTED"}));
+ assert.equal(f.io.listFiles("private/candidate-scratch-partial").length,1);
+});
+test("global private artifact cap fails closed, never evicts existing records",async t=>{
+ const f=await partialFixture(t,{fail:"full"});assert.equal(f.error?.code,"RUN_BUDGET_TOKENS_EXHAUSTED");assert.equal(f.raw,null);assert.equal(f.meta,null);assert.equal(f.io.listFiles("private/candidate-scratch-partial").length,32);assert.equal(f.source,"before\n");
 });

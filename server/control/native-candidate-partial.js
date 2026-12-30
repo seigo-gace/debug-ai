@@ -56,9 +56,12 @@ function assertEffectScope({authority,owner,row,entry}){
    if(row.operation!=="candidate.scratch.remove"||result.summary.expected_sha256!==entry.before_sha256)throw err("CANDIDATE_PARTIAL_EFFECT_SCOPE_MISMATCH");
  }else if(row.operation!=="candidate.scratch.write"||result.summary.after_sha256!==entry.after_sha256||result.summary.bytes!==entry.bytes)throw err("CANDIDATE_PARTIAL_EFFECT_SCOPE_MISMATCH");
 }
-async function retainPrivatePartial({authority,scope,binding,entries,failureCode,outcomeUnknown,verify}){
+async function retainPrivatePartial({authority,scope,binding,packet,entries,failureCode,outcomeUnknown,verify}){
  const {binding_digest,...bindingBody}=binding||{};
  if(!digest(binding_digest)||contentHash(bindingBody)!==binding_digest||binding.run_id!==scope.runId||binding.work_id!==scope.workUnitId||binding.repository_revision!==scope.repoSnapshotId||binding_digest!==scope.inputBindingDigest)throw err("CANDIDATE_PARTIAL_SCOPE_INVALID");
+ const {assertPatchPacket,assertPatchRequirements}=require("./runtime-packets.js");
+ assertPatchPacket(packet);
+ if(packet.schema!=="debugai.patch-packet/v2"||packet.packet_digest!==binding.packet_digest||packet.payload.run_id!==scope.runId||packet.payload.repository_revision!==scope.repoSnapshotId||contentHash(packet.payload.paths)!==contentHash(binding.selected_paths))throw err("CANDIDATE_PARTIAL_PACKET_MISMATCH");
  const previous=authority.loadDurable(scope.runId);
  if(previous.state.execution_epoch!==scope.executionEpoch||previous.state.job_status==="CANCELLED")throw err("CANDIDATE_PARTIAL_EPOCH_FENCED");
  if(!Array.isArray(entries)||entries.length<1||entries.length>128)throw err("CANDIDATE_PARTIAL_ENTRY_INVALID");
@@ -67,6 +70,9 @@ async function retainPrivatePartial({authority,scope,binding,entries,failureCode
  let rawBytes=0;for(const e of entries){if(!e||e.after_bytes!==null&&!Buffer.isBuffer(e.after_bytes))throw err("CANDIDATE_PARTIAL_BYTES_INVALID");rawBytes+=e.after_bytes?.length||0;if(rawBytes>RAW_LIMIT)throw err("CANDIDATE_PARTIAL_BYTES_LIMIT");}
  const encoded=entries.map(e=>{
    const b=e.after_bytes;if(b!==null&&!Buffer.isBuffer(b))throw err("CANDIDATE_PARTIAL_BYTES_INVALID");
+   if(!binding.selected_paths.includes(e.path)||(packet.payload.precondition_hashes[e.path]??null)!==e.before_sha256)throw err("CANDIDATE_PARTIAL_SOURCE_MISMATCH");
+   assertPatchRequirements(packet,{operations:[{type:b===null?"delete":e.before_sha256===null?"create":"replace",path:e.path}],repositoryRevision:scope.repoSnapshotId});
+   if(b===null&&!require("../../orchestrator/patch-core.js").hasExplicitDeletionIntent(packet.payload.requirement_contract?.input?.verbatim_request||"",e.path))throw err("CANDIDATE_PARTIAL_DELETE_NOT_ADMITTED");
    const entry={path:e.path,before_sha256:e.before_sha256,after_sha256:b===null?null:hash(b),bytes:b===null?0:b.length,chunks:b===null?null:chunksOf(b),effect_id:e.row.effect_id,effect_receipt_ref:e.row.receipt_ref,effect_receipt_digest:e.row.receipt_digest};
    assertEffectScope({authority,owner,row:e.row,entry});
    return entry;

@@ -213,8 +213,8 @@ function createDurableCandidateScratchEffectHooks({authority,runId,roleExecution
     }
     return true;
   }
-  async function retainPartial({binding,entries,failureCode,outcomeUnknown}={}){
-    return require("./native-candidate-partial.js").retainPrivatePartial({authority,scope:{runId,roleExecutionId,attemptId,workUnitId,inputBindingDigest,repoSnapshotId,executionEpoch},binding,entries,failureCode,outcomeUnknown,verify});
+  async function retainPartial({binding,packet,entries,failureCode,outcomeUnknown}={}){
+    return require("./native-candidate-partial.js").retainPrivatePartial({authority,scope:{runId,roleExecutionId,attemptId,workUnitId,inputBindingDigest,repoSnapshotId,executionEpoch},binding,packet,entries,failureCode,outcomeUnknown,verify});
   }
   return Object.freeze({record,begin,complete,verify,retainPartial});
 }

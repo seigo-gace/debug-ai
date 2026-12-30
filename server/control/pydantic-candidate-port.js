@@ -726,7 +726,7 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
          if(repositorySnapshotId(source)!==binding.repository_revision||git(source,["rev-parse","HEAD"]).toString().trim()!==binding.source_revision)fail("PYDANTIC_SOURCE_REVISION_MISMATCH");
          const entries=broker.partialEntries();
          if(entries.some(e=>!binding.selected_paths.includes(e.path)||(packet.payload.precondition_hashes[e.path]??null)!==e.before_sha256))fail("PYDANTIC_PARTIAL_SOURCE_MISMATCH");
-         if(entries.length)diagnostic={status:"PRESERVED",...await effectRecorder.retainPartial({binding,entries,failureCode:error?.code,outcomeUnknown:error?.outcome_unknown===true})};
+         if(entries.length)diagnostic={status:"PRESERVED",...await effectRecorder.retainPartial({binding,packet,entries,failureCode:error?.code,outcomeUnknown:error?.outcome_unknown===true})};
        }catch{diagnostic={status:"NOT_PRESERVED",binding_digest:binding.binding_digest};}
        if(diagnostic)try{runtimeEvidence.write(binding.run_id,"native_candidate_partial_diagnostic",diagnostic);}catch{}
      }
