@@ -2096,3 +2096,9 @@ recording it as product completion.
   candidate records and A--G/R2/R7/E07 acceptance remain UNKNOWN/NOT_MET.
 - Existing protected Runs remain blocked/inactive; no replay, rebind, or GC
   repair was performed. Running independent-agent handles remain preserved.
+- After reflection, Lord `/health` returned 200, but the existing
+  `ai-core-model-gate` container's Docker health was only a probe result: its
+  own `127.0.0.1:18080` and all four configured model health endpoints refused
+  connections. Classify real MiMo admission as `BLOCKED/UNKNOWN` at the
+  AI-Core ownership boundary; no Gate code/config, new Run, replay, or rebind
+  was changed.
