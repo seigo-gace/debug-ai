@@ -2009,3 +2009,7 @@ recording it as product completion.
   classifies formal same-Run receipt, real model execution, independent
   acceptance, and downstream use as UNKNOWN/NOT_MET. Formal counters remain
   `0/4`, `0/7`, `0/16`, `1/22`, `0/7`; this is not a Lord completion claim.
+- A post-P2 Reviewer recheck was requested after the `23aa8438` reflection;
+  its result is pending and is not represented as PASS. The completed
+  post-P1 Reviewer result plus local post-P2 Runtime/source/test evidence are
+  retained separately.
