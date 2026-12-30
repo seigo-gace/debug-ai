@@ -136,7 +136,7 @@ FROM app-base AS debug-ai
 # Existing offline OSV static.analysis asset. The DB is the existing read-only
 # Compose mount; do not download or refresh it at image build or scan time.
 # Official OSV-Scanner v2.4.0 linux/amd64 release (Apache-2.0).
-ADD --checksum=sha256:15314940c10d26af9c6649f150b8fc916a0fcab9517b1d1029b0e479e8ed8a0 https://github.com/google/osv-scanner/releases/download/v2.4.0/osv-scanner_linux_amd64 /opt/debugai-tools/osv-scanner
+ADD --checksum=sha256:15314940c10d26af9c6649f150b8a47c1262e8fc7e17b1d1029b0e479e8ed8a0 https://github.com/google/osv-scanner/releases/download/v2.4.0/osv-scanner_linux_amd64 /opt/debugai-tools/osv-scanner
 ADD --checksum=sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30 https://raw.githubusercontent.com/google/osv-scanner/b56b5191101d5f27d4787d5583d8d01e9518a7af/LICENSE /opt/debugai-tools/osv-scanner.LICENSE
 RUN test "$(dpkg --print-architecture)" = amd64 \
     && chown root:root /opt/debugai-tools/osv-scanner /opt/debugai-tools/osv-scanner.LICENSE \

@@ -14,7 +14,7 @@ const row={source:{type:"lockfile",path:target},packages:[{package:{ecosystem:"n
 const wire=(status,results)=>({status,signal:null,stdout:JSON.stringify({results}),stderr:"secret_fixture_stderr"});
 test("OSV scanner fixed CLI and env, clean exact lockfile",()=>{
   const f=fixture(wire(0,[]));const r=f.adapter.scanLockfile(target,{timeoutMs:1234});
-  assert.equal(r.exit_code,0);assert.equal(r.vulnerable,false);assert.equal(f.calls.length,1);
+  assert.equal(r.exit_code,0);assert.equal(r.vulnerable,false);assert.match(r.raw_result_sha256,/^[a-f0-9]{64}$/);assert.equal(f.calls.length,1);
   const [bin,args,opts]=f.calls[0];
   assert.equal(bin,command);assert.deepEqual(Array.from(args),["scan","source","--offline","--format","json","-L",target]);
   assert.equal(opts.cwd,path.dirname(target));assert.equal(opts.env.OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY,dbPath);assert.equal(opts.env.HOME,path.dirname(target));
@@ -22,6 +22,13 @@ test("OSV scanner fixed CLI and env, clean exact lockfile",()=>{
 });
 test("OSV findings explicit nonzero status, never clean or whole repository",()=>{
   const f=fixture(wire(1,[row]));const r=f.adapter.scanLockfile(target);assert.equal(r.exit_code,1);assert.equal(r.vulnerable,true);assert.equal(r.result.results[0].packages[0].vulnerabilities[0].id,"OSV-TEST");
+});
+test("OSV concrete npm version with omitted vulnerabilities is empty, mixed findings preserved",()=>{
+  const pkg={package:{ecosystem:"npm",name:"clean",version:"1.0.0"}};
+  const clean=fixture(wire(0,[{...row,packages:[pkg]}])).adapter.scanLockfile(target);
+  assert.equal(clean.result.results[0].packages[0].vulnerabilities.length,0);
+  const mixed=fixture(wire(1,[{...row,packages:[pkg,...row.packages]}])).adapter.scanLockfile(target);
+  assert.equal(mixed.exit_code,1);assert.equal(mixed.result.results[0].packages[0].vulnerabilities.length,0);
 });
 test("OSV unknown errors fail closed without raw output",()=>{
   for(const [response,want] of [
@@ -34,6 +41,8 @@ test("OSV unknown errors fail closed without raw output",()=>{
     [{status:0,stdout:"{}"},/OSV_INVALID_RESULT/],
     [wire(1,[]),/OSV_RESULT_EXIT_MISMATCH/],
     [wire(0,[row]),/OSV_RESULT_EXIT_MISMATCH/],
+    [wire(0,[{...row,packages:[{package:{ecosystem:"npm",name:"x",version:"1"},vulnerabilities:null}]}]),/OSV_INVALID_RESULT/],
+    [wire(0,[{...row,packages:[{package:{ecosystem:"npm",name:"x",version:"",commit:"abcdef"}}]}]),/OSV_INVALID_RESULT/],
     [wire(1,[{...row,source:{type:"lockfile",path:"/other/package-lock.json"}}]),/OSV_INVALID_RESULT/],
     [wire(1,[{...row,packages:[{package:{ecosystem:"PyPI",name:"x",version:"1"},vulnerabilities:[{id:"X"}]}]}]),/OSV_INVALID_RESULT/],
   ]){

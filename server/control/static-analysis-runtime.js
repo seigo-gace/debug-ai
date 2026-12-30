@@ -114,7 +114,7 @@ function runOsvStaticAnalysis(root,selected,timeoutMs){
     }
   }
   if((total>0)!==scan.vulnerable)throw Error("OSV_RESULT_EXIT_MISMATCH");
-  const report={scope:"EXACT_NPM_LOCKFILE_AND_BOUND_OFFLINE_DATABASE_ONLY",lockfile:before,scanner_sha256:manifest.scanner.sha256,database_sha256:manifest.database.sha256,database_generation:manifest.database.generation,result_sha256:sha256(JSON.stringify(scan.result)),finding_count:total,findings,findings_truncated:total>findings.length,whole_repository_clean_claim:false};
+  const report={scope:"EXACT_NPM_LOCKFILE_AND_BOUND_OFFLINE_DATABASE_ONLY",lockfile:before,scanner_sha256:manifest.scanner.sha256,database_sha256:manifest.database.sha256,database_generation:manifest.database.generation,result_sha256:sha256(JSON.stringify(scan.result)),raw_result_sha256:scan.raw_result_sha256,finding_count:total,findings,findings_truncated:total>findings.length,whole_repository_clean_claim:false};
   return{schema:"debugai.static-analysis/v1",analyzer:"osv",language:"npm",paths:selected,source_refs:[before],source_post_refs:[after],command:[command,"scan","source","--offline","--format","json","-L","<immutable lockfile copy>"],version:{source:"BOUND_ASSET_MANIFEST",scanner_version:manifest.scanner.version,scanner_sha256:manifest.scanner.sha256},status:scan.vulnerable?"FINDINGS":"PASS",exit_code:scan.exit_code,signal:null,timed_out:false,stdout:JSON.stringify(report),stderr:"",error:null,read_only:true,mutation_detected:false,limits:{max_paths:1,max_findings:50,timeout_ms:timeoutMs}};
 }
 

@@ -2,6 +2,7 @@
 const cp=require("node:child_process");
 const path=require("node:path");
 const fs=require("node:fs");
+const crypto=require("node:crypto");
 const MAX_SCAN_OUTPUT=16*1024*1024;
 function scanNpmLockfile({command,dbPath,spawnSync},target,{timeoutMs=120000}={}){
   if(typeof command!=="string"||!path.isAbsolute(command)||typeof dbPath!=="string"||!path.isAbsolute(dbPath))throw Error("OSV_ASSETS_NOT_CONFIGURED");
@@ -25,12 +26,16 @@ function scanNpmLockfile({command,dbPath,spawnSync},target,{timeoutMs=120000}={}
   for(const row of result.results){
     if(!row||row.source?.type!=="lockfile"||typeof row.source.path!=="string"||path.resolve(cwd,row.source.path)!==target||!Array.isArray(row.packages))throw Error("OSV_INVALID_RESULT");
     for(const pkg of row.packages){
-      if(!pkg||pkg.package?.ecosystem!=="npm"||typeof pkg.package.name!=="string"||typeof pkg.package.version!=="string"||!Array.isArray(pkg.vulnerabilities))throw Error("OSV_INVALID_RESULT");
+      if(!pkg||pkg.package?.ecosystem!=="npm"||typeof pkg.package.name!=="string"||typeof pkg.package.version!=="string"||!pkg.package.version||pkg.package.commit||Object.hasOwn(pkg,"vulnerabilities")&&!Array.isArray(pkg.vulnerabilities))throw Error("OSV_INVALID_RESULT");
+      // Upstream v2.4.0 PackageVulns uses json:\"vulnerabilities,omitempty\".
+      // An omitted list for a concrete npm version is an empty list; explicit
+      // null, unversioned dependencies and unexplained Git identities fail.
+      if(!Object.hasOwn(pkg,"vulnerabilities"))pkg.vulnerabilities=[];
       for(const v of pkg.vulnerabilities){if(!v||typeof v.id!=="string"||!v.id)throw Error("OSV_INVALID_RESULT");findings++;}
     }
   }
   if((findings>0)!==(r.status===1))throw Error("OSV_RESULT_EXIT_MISMATCH");
-  return {exit_code:r.status,vulnerable:r.status===1,result};
+  return {exit_code:r.status,vulnerable:r.status===1,result,raw_result_sha256:crypto.createHash("sha256").update(r.stdout).digest("hex")};
 }
 function createOsvAdapter({command=process.env.DEBUG_AI_OSV_SCANNER||"osv-scanner",dbPath=process.env.DEBUG_AI_OSV_DB,spawnSync=cp.spawnSync}={}){
   return {

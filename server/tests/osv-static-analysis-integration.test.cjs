@@ -26,7 +26,7 @@ console.log(JSON.stringify({results:[]}));`;
     const scan=v=>{fs.writeFileSync(lock,JSON.stringify({fixture:v}));return runStaticAnalysis({repo,analyzer:"osv",paths:["package-lock.json"],language:"npm",timeoutMs:3000});};
     const clean=scan("clean"),found=scan("findings");
     assert.equal(clean.status,"PASS");assert.equal(found.status,"FINDINGS");assert.equal(found.exit_code,1);assert.equal(clean.read_only,true);assert.equal(clean.mutation_detected,false);
-    const report=JSON.parse(found.stdout);assert.equal(report.finding_count,1);assert.equal(report.whole_repository_clean_claim,false);assert.equal(report.findings[0].id,"OSV-TEST-FINDING");
+    const report=JSON.parse(found.stdout);assert.equal(report.finding_count,1);assert.match(report.raw_result_sha256,/^[a-f0-9]{64}$/);assert.equal(report.whole_repository_clean_claim,false);assert.equal(report.findings[0].id,"OSV-TEST-FINDING");
     assert.equal(found.source_refs[0].sha256,found.source_post_refs[0].sha256);
     assert.throws(()=>scan("invalid"),/OSV_INVALID_JSON/);
     assert.throws(()=>scan("unavailable"),e=>/OSV_SCAN_FAILED/.test(e.message)&&!e.message.includes("SECRET"));
