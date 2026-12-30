@@ -2105,10 +2105,10 @@ recording it as product completion.
 
 ## 2026-12-30 Codex safe close and Dots handoff
 
-- Clean pushed branch: `codex/native-repair-practical-20261230`, HEAD
-  `b45bed503ed671e9dc4cd4e1f2ec79190bc8e891`. It contains the cumulative practical native
-  integration and final `server/workflow.js` correction preserving explicit native Owner
-  failure codes after diagnostic persistence.
+- Clean pushed branch: `codex/native-repair-practical-20261230`, exact tip `48b28e30`.
+  Its product-fix ancestor is `b45bed503ed671e9dc4cd4e1f2ec79190bc8e891`. It contains the
+  cumulative practical native integration and final `server/workflow.js` correction preserving
+  explicit native Owner failure codes after diagnostic persistence.
 - Final reflection used only existing `lord-dev/debug-ai`; container
   `lord-dev-debug-ai-1` is `running/healthy`, restart `0`, image
   `sha256:323e42773b0cd3ab16cd7e6baf8a4eaa81b1ab7dc7534b73fca842b0d3485607`, and `/health`
