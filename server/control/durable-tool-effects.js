@@ -8,6 +8,9 @@ const TOOL_CONTRACT_VERSION="debugai.read-only-tool-runtime/v1";
 const ENVIRONMENT_DIGEST=contentHash({runtime:"debugai.read-only-tool-runtime",contract:TOOL_CONTRACT_VERSION});
 const environmentFor=(tool,args)=>tool==="source.structure"?contentHash({runtime:ENVIRONMENT_DIGEST,asset:args?.mode==="docs"?require("./project-structure-equipment.js").DOCS_BINDING:require("./project-structure-equipment.js").ASSET_BINDING}):ENVIRONMENT_DIGEST;
 const NON_REUSABLE_TOOLS=new Set(["authority.search"]);
+const CANDIDATE_SCRATCH_EFFECT_CONTRACT="debugai.native-candidate-scratch-effect/v1";
+const CANDIDATE_SCRATCH_RESULT_SCHEMA="debugai.native-candidate-scratch-result/v1";
+const CANDIDATE_SCRATCH_OPERATIONS=new Set(["candidate.scratch.write","candidate.scratch.remove","candidate.scratch.discard_prior_create"]);
 
 function safeId(value,label){const v=String(value||"");if(!/^[A-Za-z0-9._-]{1,200}$/.test(v))throw new Error(`${label}_INVALID`);return v;}
 function effectRecordPath(effectId){return `durable/effect-ledger/${safeId(effectId,"EFFECT_ID")}.json`;}
@@ -161,4 +164,55 @@ function createDurableToolEffectHooks({authority,runId,roleExecutionId,attemptId
   };
 }
 
-module.exports={TOOL_CONTRACT_VERSION,ENVIRONMENT_DIGEST,NON_REUSABLE_TOOLS,isReusableTool,effectRecordPath,effectDispatchPath,toolResultPath,expectedEffectId,createDurableToolEffectHooks,claimKbOwnerDispatch,assertClaimedKbOwnerDispatch};
+// Native Pydantic candidates edit only an isolated scratch checkout, but the
+// edit still has to be a real RunAuthority effect. Keep this adapter beside
+// the existing effect ledger: it records the exact tool call, argument hash,
+// result receipt and effect identity without granting source mutation or
+// replay authority.
+function candidateScratchEffectResultPath(effectId){return `durable/candidate-scratch-effect/${safeId(effectId,"EFFECT_ID")}.json`;}
+function createDurableCandidateScratchEffectHooks({authority,runId,roleExecutionId,attemptId,workUnitId,inputBindingDigest,repoSnapshotId}={}){
+  if(!authority?.durableEnabled?.())throw new Error("DURABLE_RUN_AUTHORITY_REQUIRED");
+  const environment=contentHash({runtime:CANDIDATE_SCRATCH_EFFECT_CONTRACT,contract:TOOL_CONTRACT_VERSION});
+  function validateInput({operation,toolCallId,args}={}){
+    if(!CANDIDATE_SCRATCH_OPERATIONS.has(operation)||typeof toolCallId!=="string"||!toolCallId||!args||typeof args!=="object"||Array.isArray(args))throw Error("CANDIDATE_SCRATCH_EFFECT_INVALID");
+  }
+  async function begin({operation,toolCallId,args}={}){
+    validateInput({operation,toolCallId,args});
+    const intent=makeIntentRecord({run_id:runId,role_execution_id:roleExecutionId,work_unit_id:workUnitId,operation_name:operation,tool_contract_version:CANDIDATE_SCRATCH_EFFECT_CONTRACT,arguments:args,input_binding_digest:inputBindingDigest,repo_snapshot_id:repoSnapshotId,verification_environment_digest:environment,producing_attempt_id:attemptId});
+    const dispatchPath=effectDispatchPath(intent.effect_id),resultPath=candidateScratchEffectResultPath(intent.effect_id);
+    const existingDispatch=authority.readDurableRecord(dispatchPath,{expectedSchema:"effect-record/v1",allowMissing:true});
+    if(existingDispatch)throw Object.assign(Error("CANDIDATE_SCRATCH_EFFECT_ALREADY_DISPATCHED"),{outcome_unknown:true});
+    const authorized=makeDispatchAuthorizedRecord({intentRecord:intent,producing_attempt_id:attemptId});
+    await authority.commitDurable({runId,immutableRecords:[{path:dispatchPath,record:authorized}]});
+    return Object.freeze({intent,authorized,resultPath,operation,toolCallId,args});
+  }
+  async function complete(handle,{summary,ok=true,errorCode=null}={}){
+    if(!handle?.intent||!handle?.authorized||!handle?.resultPath)throw Error("CANDIDATE_SCRATCH_EFFECT_HANDLE_INVALID");
+    const {intent,authorized,resultPath,operation,toolCallId,args}=handle;
+    const result={schema:CANDIDATE_SCRATCH_RESULT_SCHEMA,authority:"RUN_AUTHORITY_EFFECT_LEDGER",effect_id:intent.effect_id,operation,tool_call_id:toolCallId,args_hash:contentHash(args),status:ok?"SUCCEEDED":"FAILED",summary,...(errorCode?{error_code:String(errorCode).slice(0,120)}:{})};
+    const digest=contentHash(result),effect=ok?makeSucceededRecord({authorizedRecord:authorized,producing_attempt_id:attemptId,result_ref:resultPath,result_digest:digest}):makeFailedRecord({authorizedRecord:authorized,producing_attempt_id:attemptId,failure_class:String(errorCode||"CANDIDATE_SCRATCH_EFFECT_FAILED").slice(0,120),result_ref:resultPath,result_digest:digest});
+    await authority.commitDurable({runId,immutableRecords:[{path:resultPath,record:result},{path:effectRecordPath(intent.effect_id),record:effect}]});
+    const saved=authority.readDurableRecord(effectRecordPath(intent.effect_id),{expectedSchema:"effect-record/v1",allowMissing:true});
+    if(!saved||saved.effect_id!==intent.effect_id||saved.result_ref!==resultPath||saved.result_digest!==digest)throw Object.assign(Error("CANDIDATE_SCRATCH_EFFECT_RECEIPT_NOT_OBSERVED"),{outcome_unknown:true});
+    return {schema:CANDIDATE_SCRATCH_EFFECT_CONTRACT,authority:"RUN_AUTHORITY_EFFECT_LEDGER",effect_id:intent.effect_id,operation,tool_call_id:toolCallId,args_hash:contentHash(args),status:ok?"SUCCEEDED":"FAILED",receipt_ref:resultPath,receipt_digest:digest};
+  }
+  async function record(input={}){return complete(await begin(input),input);}
+  function verify(observation){
+    const rows=observation?.rows;
+    if(!observation||observation.schema!=="debugai.native-candidate-effect-observation/v1"||observation.authority!=="RUN_AUTHORITY_EFFECT_LEDGER"||!Array.isArray(rows)||rows.length<1||rows.length>128)throw Error("CANDIDATE_SCRATCH_EFFECT_OBSERVATION_INVALID");
+    const seen=new Set();
+    for(const row of rows){
+      if(!row||typeof row!=="object"||seen.has(row.effect_id)||!/^[a-f0-9]{64}$/.test(row.effect_id)||!CANDIDATE_SCRATCH_OPERATIONS.has(row.operation)||typeof row.tool_call_id!=="string"||!row.tool_call_id||!/^[a-f0-9]{64}$/.test(row.args_hash)||!/^[a-f0-9]{64}$/.test(row.receipt_digest)||row.receipt_ref!==candidateScratchEffectResultPath(row.effect_id)||!["SUCCEEDED","FAILED"].includes(row.status))throw Error("CANDIDATE_SCRATCH_EFFECT_OBSERVATION_INVALID");
+      seen.add(row.effect_id);
+      const effect=authority.readDurableRecord(effectRecordPath(row.effect_id),{expectedSchema:"effect-record/v1",allowMissing:true});
+      if(!effect)throw Error("CANDIDATE_SCRATCH_EFFECT_LEDGER_MISSING");
+      verifyEffectIdentity(effect);
+      const result=authority.readDurableRecord(row.receipt_ref,{expectedSchema:CANDIDATE_SCRATCH_RESULT_SCHEMA,allowMissing:true});
+      if(!result||contentHash(result)!==row.receipt_digest||result.effect_id!==row.effect_id||result.operation!==row.operation||result.tool_call_id!==row.tool_call_id||result.args_hash!==row.args_hash||result.status!==row.status||effect.operation_name!==row.operation||effect.canonical_arguments_digest!==row.args_hash||effect.status!==row.status||effect.result_ref!==row.receipt_ref||effect.result_digest!==row.receipt_digest)throw Error("CANDIDATE_SCRATCH_EFFECT_LEDGER_MISMATCH");
+    }
+    return true;
+  }
+  return Object.freeze({record,begin,complete,verify});
+}
+
+module.exports={TOOL_CONTRACT_VERSION,ENVIRONMENT_DIGEST,NON_REUSABLE_TOOLS,CANDIDATE_SCRATCH_OPERATIONS,isReusableTool,effectRecordPath,effectDispatchPath,toolResultPath,expectedEffectId,createDurableToolEffectHooks,candidateScratchEffectResultPath,createDurableCandidateScratchEffectHooks,claimKbOwnerDispatch,assertClaimedKbOwnerDispatch};

@@ -7,6 +7,7 @@ const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
 const {createHash}=require("node:crypto");
 const {execFileSync}=require("node:child_process");
 const {contentHash}=require("../../orchestrator/durable-contracts.js");
+const {candidateScratchEffectResultPath}=require("./durable-tool-effects.js");
 const {assertPatchPacket,assertPatchRequirements}=require("./runtime-packets.js");
 const {repositorySnapshotId}=require("./repository-snapshot.js");
 const {blockedReadPath}=require("./read-only-tool-runtime.js");
@@ -103,6 +104,13 @@ function verifiedNativeReceipt(envelope,binding,nativeTask){
     if(!o||o.schema!=="debugai.pydantic-tool-observation/v1"||o.authority!=="SDK_EXECUTION_OBSERVATION_ONLY"||!rows||!Number.isSafeInteger(receipt.steps)||receipt.steps!==receipt.model_calls*2+rows.length||rows.some(row=>row.status!=="RETURNED"||Number(/^sdk-(\d+)-/.exec(row.event_id)[1])>receipt.steps))fail("NATIVE_HARNESS_TOOL_RECEIPT_INVALID");
     toolObservation={schema:o.schema,authority:o.authority,rows,semantic_verified:false};
   }
+  let candidateEffectObservation=null;
+  if(binding.public_asset&&receipt.candidate_effect_observation!==undefined){
+    const o=receipt.candidate_effect_observation,operations=new Set(["candidate.scratch.write","candidate.scratch.remove","candidate.scratch.discard_prior_create"]),rows=o?.rows;
+    const seen=new Set();
+    if(!o||o.schema!=="debugai.native-candidate-effect-observation/v1"||o.authority!=="RUN_AUTHORITY_EFFECT_LEDGER"||!Array.isArray(rows)||rows.length<1||rows.length>128||rows.some(row=>!row||typeof row!=="object"||seen.has(row.effect_id)||!seen.add(row.effect_id)||!isHash(row.effect_id)||!operations.has(row.operation)||typeof row.tool_call_id!=="string"||!row.tool_call_id||!isHash(row.args_hash)||!isHash(row.receipt_digest)||row.receipt_ref!==candidateScratchEffectResultPath(row.effect_id)||!["SUCCEEDED","FAILED"].includes(row.status)))fail("NATIVE_HARNESS_EFFECT_RECEIPT_INVALID");
+    candidateEffectObservation={schema:o.schema,authority:o.authority,rows:rows.map(row=>({...row}))};
+  }
   let repairAssessment=null;
   if(binding.public_asset&&receipt.repair_assessment!==undefined){
     repairAssessment=require("./native-repair-assessment.js").validateAssessment(binding,nativeTask,receipt.repair_assessment);
@@ -111,7 +119,7 @@ function verifiedNativeReceipt(envelope,binding,nativeTask){
   const reportedWeight=receipt.execution_identity.model_weight_digest;
   return Object.freeze({schema:"debugai.native-mimo-candidate-observation/v1",authority:"CANDIDATE_ONLY_NOT_ACCEPTANCE",binding_digest:binding.binding_digest,
     receipt_sha256:envelope.receipt_sha256,patch_sha256:envelope.patch_sha256,source_revision:binding.source_revision,repository_revision:binding.repository_revision,model:binding.model,public_asset_revision:binding.public_asset?.revision??MIMO_REVISION,...(binding.public_asset?{public_asset:binding.public_asset}:{}),
-    ...(repairBase?{repair_base:repairBase}:{}),...(repairAssessment?{repair_assessment:repairAssessment}:{}),...(supportSummary?{inference_support_observations:supportSummary}:{}),...(skillObservation?{skill_observation:skillObservation}:{}),...(toolObservation?{tool_observation:toolObservation}:{}),reported_model_weight_digest:isHash(reportedWeight)?reportedWeight:null,weight_identity_verified:false,steps:Number.isSafeInteger(receipt.steps)&&receipt.steps>=0?receipt.steps:null,model_calls:Number.isSafeInteger(receipt.model_calls)&&receipt.model_calls>=0?receipt.model_calls:null});
+    ...(repairBase?{repair_base:repairBase}:{}),...(repairAssessment?{repair_assessment:repairAssessment}:{}),...(supportSummary?{inference_support_observations:supportSummary}:{}),...(skillObservation?{skill_observation:skillObservation}:{}),...(toolObservation?{tool_observation:toolObservation}:{}),...(candidateEffectObservation?{candidate_effect_observation:candidateEffectObservation}:{}),reported_model_weight_digest:isHash(reportedWeight)?reportedWeight:null,weight_identity_verified:false,steps:Number.isSafeInteger(receipt.steps)&&receipt.steps>=0?receipt.steps:null,model_calls:Number.isSafeInteger(receipt.model_calls)&&receipt.model_calls>=0?receipt.model_calls:null});
 }
 function safeFile(repo,rel){
   let current=repo;

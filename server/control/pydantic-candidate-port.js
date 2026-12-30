@@ -9,6 +9,7 @@ const {repositorySnapshotId}=require("./repository-snapshot.js");
 const {compileInvocation,taskEligibleSkills,compileCandidateSkillProcedure,trustedInvocationPhase}=require("./invocation-compiler.js");
 const {getSkill}=require("./skill-registry.js");
 const {contentHash,stableStringify}=require("../../orchestrator/durable-contracts.js");
+const {CANDIDATE_SCRATCH_OPERATIONS}=require("./durable-tool-effects.js");
 const {PYDANTIC_ASSET}=require("./native-mimo-candidate.js");
 const {PERSONAL_MODEL_IDS}=require("../roles.js");
 const sha=b=>crypto.createHash("sha256").update(b).digest("hex");
@@ -129,7 +130,7 @@ function projectNativeGraphScoutEvidence(user,{records,repo,revision}={}){
  const out=JSON.stringify({...value,evidence,scout_source_projection_policy:"PARTIAL source projections identify original repository-relative source and version SHA-256; source.read obtains omitted bytes. Projection is not full source or call proof. Preserve original source evidence and exact quotes."});
  return Buffer.byteLength(out,"utf8")<Buffer.byteLength(user,"utf8")?out:user;
 }
-function createBroker({source,root,binding,task,phase=null,deleteHashes={},repairOperations=[]}){
+async function createBroker({source,root,binding,task,phase=null,deleteHashes={},repairOperations=[],effectRecorder=null}){
  const snapshot=path.join(root,"source"),candidate=path.join(root,"candidate");
  const copied=copySnapshot(source,snapshot);verifySnapshotCopy(snapshot,copied.manifest);
  const entries=new Map(copied.manifest.entries.filter(e=>!blockedReadPath(e.path)&&!e.path.startsWith(".lord-skills")).map(e=>[e.path,e]));
@@ -156,7 +157,25 @@ function createBroker({source,root,binding,task,phase=null,deleteHashes={},repai
  const eagerSkillInstructions=Object.fromEntries(eagerSkills.map(id=>[id,compileCandidateSkillProcedure(id,phase)]));
  const extras=new Map();
  for(const id of skills){const skill=getSkill(id);if(!skill.allowed_roles.includes("patch_engineer"))fail("PYDANTIC_SKILL_NOT_ADMITTED");extras.set(".lord-skills/"+id+"/SKILL.md",Buffer.from("---\nname: "+id+"\ndescription: "+JSON.stringify(skill.purpose)+"\n---\n"+compileCandidateSkillProcedure(id,phase)+"\n"));}
- const discardHashes=Object.create(null),removed=new Set(),overlay=new Map(),dirs=new Set(["",...copied.manifest.entries.filter(e=>e.type==="directory"&&entries.has(e.path)).map(e=>e.path)]);
+ const discardHashes=Object.create(null),removed=new Set(),overlay=new Map(),dirs=new Set(["",...copied.manifest.entries.filter(e=>e.type==="directory"&&entries.has(e.path)).map(e=>e.path)]),scratchEffects=[];let effectSequence=0;
+ function validateScratchEffectRow(row,{operation,toolCallId,args}={}){
+   if(!row||typeof row.effect_id!=="string"||!/^[a-f0-9]{64}$/.test(row.effect_id)||row.tool_call_id!==toolCallId||row.args_hash!==contentHash(args)||typeof row.receipt_ref!=="string"||!/^[a-f0-9]{64}$/.test(row.receipt_digest)||!CANDIDATE_SCRATCH_OPERATIONS.has(row.operation)||row.operation!==operation)fail("PYDANTIC_CANDIDATE_EFFECT_RECEIPT_INVALID");
+   scratchEffects.push({...row});return row;
+ }
+ async function beginScratchEffect(input={}){
+   if(effectRecorder&&typeof effectRecorder.begin==="function")return effectRecorder.begin(input);
+   return null;
+ }
+ async function completeScratchEffect(handle,input={}){
+   const {operation,toolCallId,args,summary,errorCode=null}=input;
+   if(handle&&effectRecorder&&typeof effectRecorder.complete==="function")return validateScratchEffectRow(await effectRecorder.complete(handle,{summary,ok:errorCode===null,errorCode}),input);
+   if(!handle&&typeof effectRecorder==="function")return validateScratchEffectRow(await effectRecorder(input),input);
+   return null;
+ }
+ async function recordScratchEffect(input={}){
+   const handle=await beginScratchEffect(input),row=await completeScratchEffect(handle,input);
+   return row;
+ }
  function addParents(rel){let p=path.posix.dirname(rel);while(p!=="."){dirs.add(p);p=path.posix.dirname(p);}}
  for(const rel of extras.keys())addParents(rel);
  const meta=rel=>{
@@ -175,7 +194,7 @@ function createBroker({source,root,binding,task,phase=null,deleteHashes={},repai
    if(entries.get(rel)?.type!=="file")fail("NOT_FOUND");
    const original=checkedUtf8(fs.readFileSync(resolveSafeFile(snapshot,rel).full));if(sha(original)!==entries.get(rel).sha256)fail("PYDANTIC_SNAPSHOT_CHANGED");return original;
  }
- function operate(msg){
+ async function operate(msg,{toolCallId=null}={}){
    const rel=relPath(msg.path);switch(msg.op){
     case "realpath":return rel?"/repo/"+rel:"/repo";
     case "exists":return !!meta(rel);
@@ -186,7 +205,15 @@ function createBroker({source,root,binding,task,phase=null,deleteHashes={},repai
     case "write":{
       if(!selected.has(rel)||typeof msg.data!=="string"||msg.data.length>LIMIT*2||dirs.has(rel))fail("ACCESS_DENIED");
       const bytes=checkedUtf8(Buffer.from(msg.data,"base64"));if(bytes.toString("base64")!==msg.data)fail("ACCESS_DENIED");
-      const file=path.join(candidate,rel);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,bytes,{mode:0o600|(entries.get(rel)?.executable_mode??0)});overlay.set(rel,bytes);removed.delete(rel);addParents(rel);return null;
+      const args={path:rel,tool_call_id:toolCallId,sequence:++effectSequence,data_sha256:sha(bytes),bytes:bytes.length},summary={path:rel,bytes:bytes.length,after_sha256:sha(bytes)},handle=await beginScratchEffect({operation:"candidate.scratch.write",toolCallId,args,summary});
+      let completed=false;
+      try{
+        const file=path.join(candidate,rel);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,bytes,{mode:0o600|(entries.get(rel)?.executable_mode??0)});overlay.set(rel,bytes);removed.delete(rel);addParents(rel);
+        await completeScratchEffect(handle,{operation:"candidate.scratch.write",toolCallId,args,summary});completed=true;return null;
+      }catch(error){
+        if(handle&&!completed)await completeScratchEffect(handle,{operation:"candidate.scratch.write",toolCallId,args,summary,errorCode:error?.code||"CANDIDATE_SCRATCH_WRITE_FAILED"});
+        throw error;
+      }
     }
     case "discard_prior_create":{
       // Revoke only a still-exact previously created scratch overlay file.
@@ -194,14 +221,20 @@ function createBroker({source,root,binding,task,phase=null,deleteHashes={},repai
       // or authorize removing a different/newly edited candidate file.
       const expected=discardHashes[rel];
       if(!selected.has(rel)||!Object.hasOwn(discardHashes,rel)||msg.expected_sha256!==expected||entries.has(rel)||dirs.has(rel)||removed.has(rel)||!overlay.has(rel)||sha(read(rel))!==expected)fail("ACCESS_DENIED");
-      fs.unlinkSync(path.join(candidate,rel));overlay.delete(rel);removed.add(rel);return null;
+      const args={path:rel,tool_call_id:toolCallId,sequence:++effectSequence,expected_sha256:expected},summary={path:rel,expected_sha256:expected},handle=await beginScratchEffect({operation:"candidate.scratch.discard_prior_create",toolCallId,args,summary});
+      let completed=false;
+      try{fs.unlinkSync(path.join(candidate,rel));overlay.delete(rel);removed.add(rel);await completeScratchEffect(handle,{operation:"candidate.scratch.discard_prior_create",toolCallId,args,summary});completed=true;return null;}
+      catch(error){if(handle&&!completed)await completeScratchEffect(handle,{operation:"candidate.scratch.discard_prior_create",toolCallId,args,summary,errorCode:error?.code||"CANDIDATE_SCRATCH_DISCARD_FAILED"});throw error;}
     }
     case "remove":{
       // Explicitly admitted original text file only. The model must cite the
       // exact packet-bound original SHA; never delete a directory or source.
       const expected=deleteHashes[rel];
       if(!selected.has(rel)||!Object.hasOwn(deleteHashes,rel)||msg.expected_sha256!==expected||entries.get(rel)?.sha256!==expected||removed.has(rel)||sha(read(rel))!==expected)fail("ACCESS_DENIED");
-      fs.unlinkSync(path.join(candidate,rel));overlay.delete(rel);removed.add(rel);return null;
+      const args={path:rel,tool_call_id:toolCallId,sequence:++effectSequence,expected_sha256:expected},summary={path:rel,expected_sha256:expected},handle=await beginScratchEffect({operation:"candidate.scratch.remove",toolCallId,args,summary});
+      let completed=false;
+      try{fs.unlinkSync(path.join(candidate,rel));overlay.delete(rel);removed.add(rel);await completeScratchEffect(handle,{operation:"candidate.scratch.remove",toolCallId,args,summary});completed=true;return null;}
+      catch(error){if(handle&&!completed)await completeScratchEffect(handle,{operation:"candidate.scratch.remove",toolCallId,args,summary,errorCode:error?.code||"CANDIDATE_SCRATCH_REMOVE_FAILED"});throw error;}
     }
     default:fail("ACCESS_DENIED");
    }
@@ -214,14 +247,15 @@ function createBroker({source,root,binding,task,phase=null,deleteHashes={},repai
    const rel=op.path;if(!selected.has(rel))fail("PYDANTIC_REPAIR_BASE_MISMATCH");
    if(op.type==="create"){if(meta(rel)!==null)fail("PYDANTIC_REPAIR_BASE_MISMATCH");}
    else if(!["replace","delete"].includes(op.type)||sha(read(rel))!==op.expected_sha256)fail("PYDANTIC_REPAIR_BASE_MISMATCH");
-   if(op.type==="delete")operate({op:"remove",path:"/repo/"+rel,expected_sha256:op.expected_sha256});
+   const repairToolCallId=`repair-overlay-${repairOperations.indexOf(op)+1}-${binding.binding_digest.slice(0,24)}`;
+   if(op.type==="delete")await operate({op:"remove",path:"/repo/"+rel,expected_sha256:op.expected_sha256},{toolCallId:repairToolCallId});
    else{
-     operate({op:"write",path:"/repo/"+rel,data:Buffer.from(op.content_utf8,"utf8").toString("base64")});
+     await operate({op:"write",path:"/repo/"+rel,data:Buffer.from(op.content_utf8,"utf8").toString("base64")},{toolCallId:repairToolCallId});
      if(op.type==="create")discardHashes[rel]=sha(read(rel));
    }
  }
  function patch(){verifySnapshotCopy(snapshot,copied.manifest);git(candidate,["add","-f","--","."]);const b=git(candidate,["diff","--cached","--no-ext-diff","--no-textconv","--no-renames","--binary","HEAD"]);if(!b.length||b.length>PATCH_LIMIT)fail("PYDANTIC_CANDIDATE_DIFF_INVALID");return b;}
- return {operate,patch,skills,recommendedSkills,eagerSkills,eagerSkillInstructions,discardHashes,snapshot_digest:copied.manifest.digest};
+ return {operate,patch,skills,recommendedSkills,eagerSkills,eagerSkillInstructions,discardHashes,scratchEffects:()=>scratchEffects.map(row=>({...row})),snapshot_digest:copied.manifest.digest};
 }
 // Exact opaque candidate and receipt bytes, no transcript or reasoning capture.
 function makeOwnerEnvelopePayload(envelope,binding){
@@ -402,7 +436,7 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
    const skillCatalog=broker?.skills??(config.mode==="scout"?config.procedures.map(s=>s.id):null);
    let child,timer,termination=null,spawned=false,spawnFailed=false,childError=false,stdinWriteFailed=false,ownerTimeout=false,workerFailure=null;
    const {validateToolObservationRows,TOOL_ERROR_CLASSES}=require("./native-scout-owner-failure.js");
-   let final=null,events=0,requests=0,usage=0,tools=0,transportFailureObserved=false,historyWireOrder=null,terminalEmpty=null;const supportReceipts=[],observations=[],skillObservations=[],historyProjections=[],capacityRefusals=[],capacityRetryWires=[],admissionRefusals=[],admissionRetryWires=[],toolObservations=new Map(),toolRequestModelRequests=new Map();
+   let final=null,events=0,requests=0,usage=0,tools=0,currentToolCallId=null,transportFailureObserved=false,historyWireOrder=null,terminalEmpty=null;const supportReceipts=[],observations=[],skillObservations=[],historyProjections=[],capacityRefusals=[],capacityRetryWires=[],admissionRefusals=[],admissionRetryWires=[],toolObservations=new Map(),toolRequestModelRequests=new Map();
    const refusedRequests=()=>capacityRefusals.length+admissionRefusals.length;
    function ownerUnknown(){
      const error=Object.assign(Error("PYDANTIC_OWNER_OUTCOME_UNKNOWN"),{code:"PYDANTIC_OWNER_OUTCOME_UNKNOWN"});
@@ -444,7 +478,7 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
        if(msg.kind==="account"){
          if(config.mode==="scout"&&msg.event?.kind==="MODEL_REQUEST"&&requests>=requestLimit)fail("PYDANTIC_SCOUT_REQUEST_LIMIT");
          const result=await accountDispatch(msg.event_id,msg.event);if(!result?.authorized)fail("PYDANTIC_OWNER_EVENT_NOT_ADMITTED");
-         events++;if(msg.event.kind==="MODEL_REQUEST")requests++;else if(msg.event.kind==="MODEL_USAGE")usage++;else if(msg.event.kind==="TOOL_REQUEST"){tools++;if(broker){const m=/^sdk-(\d+)-tool-([A-Za-z0-9_]{1,40})-[a-f0-9]{24}$/.exec(msg.event_id);if(!m||Number(m[1])!==events||toolObservations.has(msg.event_id))fail("PYDANTIC_TOOL_OBSERVATION_INVALID");toolObservations.set(msg.event_id,{event_id:msg.event_id,tool:m[2],status:"NO_RETURN_OBSERVED",result_sha256:null});toolRequestModelRequests.set(msg.event_id,requests);}}else fail("PYDANTIC_OWNER_PROTOCOL_INVALID");
+         events++;if(msg.event.kind==="MODEL_REQUEST")requests++;else if(msg.event.kind==="MODEL_USAGE")usage++;else if(msg.event.kind==="TOOL_REQUEST"){tools++;currentToolCallId=msg.event_id;if(broker){const m=/^sdk-(\d+)-tool-([A-Za-z0-9_]{1,40})-[a-f0-9]{24}$/.exec(msg.event_id);if(!m||Number(m[1])!==events||toolObservations.has(msg.event_id))fail("PYDANTIC_TOOL_OBSERVATION_INVALID");toolObservations.set(msg.event_id,{event_id:msg.event_id,tool:m[2],status:"NO_RETURN_OBSERVED",result_sha256:null});toolRequestModelRequests.set(msg.event_id,requests);}}else fail("PYDANTIC_OWNER_PROTOCOL_INVALID");
        }else if(msg.kind==="tool_request_observation"){
          const row=toolObservations.get(msg.event_id),requestedId=msg.requested_capability_id;
          if(!broker||!row||Object.keys(msg).sort().join("|")!==(requestedId===undefined?"argument_sha256|event_id|kind":"argument_sha256|event_id|kind|requested_capability_id")||!/^[a-f0-9]{64}$/.test(msg.argument_sha256??"")||requestedId!==undefined&&(row.tool!=="load_capability"||typeof requestedId!=="string"||!/^[A-Za-z0-9_-]{1,128}$/.test(requestedId))||row.argument_sha256!==undefined&&row.argument_sha256!==msg.argument_sha256||row.requested_capability_id!==undefined&&row.requested_capability_id!==requestedId)fail("PYDANTIC_TOOL_OBSERVATION_INVALID");
@@ -457,7 +491,7 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
          if(argumentHash!==undefined)row.argument_sha256=argumentHash;
          if(requestedId!==undefined)row.requested_capability_id=requestedId;
          if(msg.status==="RAISED")row.error_class=msg.error_class;
-         row.status=row.status==="RAISED"?"RETURNED_AFTER_ERROR":msg.status;row.result_sha256=msg.result_sha256??null;
+         row.status=row.status==="RAISED"?"RETURNED_AFTER_ERROR":msg.status;row.result_sha256=msg.result_sha256??null;currentToolCallId=null;
        }else if(msg.kind==="support"){
          if(!workerSupport||supportReceipts.length>=requests-refusedRequests()||typeof msg.stream!=="boolean"||config.mode==="scout"&&msg.stream!==scoutStreaming||!msg.headers||Object.values(msg.headers).some(x=>typeof x!=="string"||x.length>4096))fail("PYDANTIC_SUPPORT_RECEIPT_INVALID");
          const response={headers:{get:key=>msg.headers[key.toLowerCase()]??null}},body={model:gate.model_id,max_tokens:gate.max_output_tokens,ai_core_inference:workerSupport,cache_prompt:true,stream:msg.stream};
@@ -561,7 +595,7 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
          if(!record||record.request?.tool!==msg.tool||contentHash(record.request.arguments)!==contentHash(msg.arguments)||!record.effect_id)fail("PYDANTIC_SCOUT_TOOL_RECEIPT_INVALID");
          observations.push({round:observations.length+1,model_request:requests,results:[record]});value=record.result;
        }else if(msg.kind==="fs"){
-         if(!broker)fail("PYDANTIC_SCOUT_FILESYSTEM_FORBIDDEN");try{value=broker.operate(msg);}catch(error){if(["ACCESS_DENIED","NOT_FOUND"].includes(error.code)){child.stdin.write(JSON.stringify({ok:false,code:error.code})+"\n");continue;}throw error;}
+         if(!broker)fail("PYDANTIC_SCOUT_FILESYSTEM_FORBIDDEN");try{value=await broker.operate(msg,{toolCallId:currentToolCallId});}catch(error){if(["ACCESS_DENIED","NOT_FOUND"].includes(error.code)){child.stdin.write(JSON.stringify({ok:false,code:error.code})+"\n");continue;}throw error;}
        }else if(msg.kind==="complete"){
          if(msg.model_calls!==requests||msg.tool_calls!==tools||msg.events!==events||usage!==requests-refusedRequests()||requests<1||skillCatalog&&skillObservations.length!==requests||workerSupport&&supportReceipts.length!==requests-refusedRequests()||capacityRefusals.length!==capacityRetryWires.length||admissionRefusals.length!==admissionRetryWires.length)fail("PYDANTIC_OWNER_ACCOUNTING_MISMATCH");
          final=msg;
@@ -584,10 +618,10 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
          if(!row.requested_capability_id||!next?.includes(row.requested_capability_id))fail("PYDANTIC_CAPABILITY_ACTIVATION_NOT_OBSERVED");
        }
      }
-     return {final,events,requests,supportReceipts,observations,skillObservations,historyProjections,capacityRefusals,capacityRetryWires,admissionRefusals,admissionRetryWires,toolObservations:rows};
+     return {final,events,requests,supportReceipts,observations,skillObservations,historyProjections,capacityRefusals,capacityRetryWires,admissionRefusals,admissionRetryWires,toolObservations:rows,scratchEffectObservations:broker?.scratchEffects?.()??[]};
    }finally{clearTimeout(timer);if(child&&child.exitCode===null&&child.signalCode===null)child.kill("SIGKILL");}
  }
- async function dispatch({binding,repo,task,packet,accountDispatch,loadEnvelope,settleEnvelope,previousCandidate=null}){
+ async function dispatch({binding,repo,task,packet,accountDispatch,loadEnvelope,settleEnvelope,effectRecorder=null,previousCandidate=null}){
    if(binding.owner_route_binding!==route_binding||contentHash(binding.public_asset)!==contentHash(PYDANTIC_ASSET)||binding.model!==gate.model_id||sha(task)!==binding.native_task_sha256||typeof accountDispatch!=="function")fail("PYDANTIC_OWNER_BINDING_MISMATCH");
    if(typeof settleEnvelope!=="function")fail("PYDANTIC_OWNER_DURABLE_STORE_REQUIRED");
    if(reconcile({binding,loadEnvelope}))fail("PYDANTIC_OWNER_ALREADY_SETTLED");
@@ -626,12 +660,12 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
        if(repairOperations.some(op=>!binding.selected_paths.includes(op.path)||(op.type==="create"?Object.hasOwn(packet.payload.precondition_hashes,op.path):op.expected_sha256!==packet.payload.precondition_hashes[op.path])||(op.type==="delete"&&deleteHashes[op.path]!==op.expected_sha256)))fail("PYDANTIC_REPAIR_BASE_MISMATCH");
        repairBase={...prior,authority:"PREVIOUS_CANDIDATE_LOCAL_OVERLAY"};
      }else if(previousCandidate!==null)fail("PYDANTIC_REPAIR_BASE_MISMATCH");
-     const broker=createBroker({source,root,binding,task,phase:nativeCandidateSkillPhase({binding,packet,task}),deleteHashes,repairOperations});
+     const broker=await createBroker({source,root,binding,task,phase:nativeCandidateSkillPhase({binding,packet,task}),deleteHashes,repairOperations,effectRecorder});
      const assessment=require("./native-repair-assessment.js"),assessmentScope=assessment.scopeFor(binding,task);
-     const {final,events,requests,supportReceipts,skillObservations,toolObservations}=await invokeSdk({root,config:{binding_digest:binding.binding_digest,task:projectNativeCandidateTask(task,packet,binding),selected_paths:[...binding.selected_paths],delete_hashes:deleteHashes,discard_prior_create_hashes:broker.discardHashes,skills:broker.skills,recommended_skills:broker.recommendedSkills,eager_skill_instructions:broker.eagerSkillInstructions,...(assessmentScope?{repair_assessment:assessmentScope}:{})},broker,accountDispatch});
+     const {final,events,requests,supportReceipts,skillObservations,toolObservations,scratchEffectObservations}=await invokeSdk({root,config:{binding_digest:binding.binding_digest,task:projectNativeCandidateTask(task,packet,binding),selected_paths:[...binding.selected_paths],delete_hashes:deleteHashes,discard_prior_create_hashes:broker.discardHashes,skills:broker.skills,recommended_skills:broker.recommendedSkills,eager_skill_instructions:broker.eagerSkillInstructions,...(assessmentScope?{repair_assessment:assessmentScope}:{})},broker,accountDispatch});
      const repairAssessment=assessment.fromVisibleOutput(binding,task,final.result);
      if(repositorySnapshotId(source)!==binding.repository_revision)fail("PYDANTIC_SOURCE_REVISION_MISMATCH");
-     const patch_bytes=broker.patch(),receipt_bytes=Buffer.from(JSON.stringify({schema:"ai-core.pydantic-coder-candidate-receipt/v1",public_asset:PYDANTIC_ASSET,task,model:binding.model,source_revision:binding.source_revision,status:"Idle",steps:events,model_calls:requests,execution_identity:{model:binding.model,source_revision:binding.source_revision},candidate:{revision:binding.source_revision,bytes:patch_bytes.length,patch_sha256:sha(patch_bytes)},snapshot_digest:broker.snapshot_digest,...(repairBase?{repair_base:repairBase}:{}),tool_observation:{schema:"debugai.pydantic-tool-observation/v1",authority:"SDK_EXECUTION_OBSERVATION_ONLY",rows:toolObservations},skill_observation:{schema:"debugai.pydantic-skill-observation/v1",catalog:broker.skills,recommended:broker.recommendedSkills,active_on_model_request:skillObservations,authority:"PROCEDURE_ACTIVATION_ONLY"},...(support?{support_receipts:supportReceipts}:{}),...(repairAssessment?{repair_assessment:repairAssessment}:{}),authority:"CANDIDATE_ONLY_NOT_ACCEPTANCE"}));
+     const patch_bytes=broker.patch(),receipt_bytes=Buffer.from(JSON.stringify({schema:"ai-core.pydantic-coder-candidate-receipt/v1",public_asset:PYDANTIC_ASSET,task,model:binding.model,source_revision:binding.source_revision,status:"Idle",steps:events,model_calls:requests,execution_identity:{model:binding.model,source_revision:binding.source_revision},candidate:{revision:binding.source_revision,bytes:patch_bytes.length,patch_sha256:sha(patch_bytes)},snapshot_digest:broker.snapshot_digest,...(repairBase?{repair_base:repairBase}:{}),tool_observation:{schema:"debugai.pydantic-tool-observation/v1",authority:"SDK_EXECUTION_OBSERVATION_ONLY",rows:toolObservations},...(scratchEffectObservations.length?{candidate_effect_observation:{schema:"debugai.native-candidate-effect-observation/v1",authority:"RUN_AUTHORITY_EFFECT_LEDGER",rows:scratchEffectObservations}}:{}),skill_observation:{schema:"debugai.pydantic-skill-observation/v1",catalog:broker.skills,recommended:broker.recommendedSkills,active_on_model_request:skillObservations,authority:"PROCEDURE_ACTIVATION_ONLY"},...(support?{support_receipts:supportReceipts}:{}),...(repairAssessment?{repair_assessment:repairAssessment}:{}),authority:"CANDIDATE_ONLY_NOT_ACCEPTANCE"}));
      const envelope={binding_digest:binding.binding_digest,receipt_sha256:sha(receipt_bytes),patch_sha256:sha(patch_bytes),receipt_bytes,patch_bytes};
      await settleEnvelope(envelope);
      const saved=reconcile({binding,loadEnvelope});
@@ -670,6 +704,6 @@ function createPydanticCandidatePort({repoPolicy,runtimeEvidence,gate,apiKey,pyt
      const saved=await settleEnvelope(receipt);if(!saved||contentHash(saved)!==contentHash(receipt))fail("PYDANTIC_SCOUT_RECEIPT_NOT_OBSERVED");return saved;
    }finally{fs.rmSync(root,{recursive:true,force:true});}
  }
- return Object.freeze({route_binding,public_asset:PYDANTIC_ASSET,repair_overlay_schema:"debugai.pydantic-repair-base/v1",tool_observation_schema:"debugai.pydantic-tool-observation/v1",dispatch,reconcile,dispatchScout,reconcileScout});
+ return Object.freeze({route_binding,public_asset:PYDANTIC_ASSET,repair_overlay_schema:"debugai.pydantic-repair-base/v1",tool_observation_schema:"debugai.pydantic-tool-observation/v1",effect_observation_schema:"debugai.native-candidate-effect-observation/v1",dispatch,reconcile,dispatchScout,reconcileScout});
 }
 module.exports={projectNativeGraphScoutEvidence,projectScoutSourceHistory,stricterScoutCapacityProjection,nativeCandidateSkillPhase,projectNativeCandidateTask,projectNativeScoutTask,createPydanticCandidatePort,makeOwnerEnvelopePayload,readOwnerEnvelopePayload,scoutSkillCatalog,validateScoutSkillObservation};
