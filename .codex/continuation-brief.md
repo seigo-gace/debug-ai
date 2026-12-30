@@ -1882,3 +1882,33 @@ recording it as product completion.
   integration/evidence set; unrelated Dots/Codex dirty changes remain
   preserved outside it. A later evidence-only continuation update may produce
   an additional commit; neither commit is a Lord completion claim.
+
+## 2026-12-30 independent final re-audit readback
+
+- Reviewer final recheck: P0 none. The real G-ACE Owner remains un-injected at
+  the composition root, so Personal Development correctly fails closed but
+  real KB Owner/Receipt use and real-MiMo KB acceptance remain unproven. The
+  `main -> workflow` startup test still checks import loading rather than
+  executing the composition root and an actual KB search; this is a P2 test
+  coverage gap, not a bypass of the product gate.
+- Spec Auditor final recheck: final image reflection and the 10/10 focused
+  evidence are PASS only within their focused scope. Formal counters remain
+  `0/4`, `0/7`, `0/16`, `1/22`, `0/7`; no A--G or original-22 acceptance was
+  promoted by this change.
+- Runtime Auditor final recheck: source/image/dependency parity for the
+  targeted integration is PASS, including Pydantic AI `2.84.0`, Pydantic
+  `2.14.4`, harness `1.0.0`, httpx2 `2.18.2`, graph `2.84.0`, and core
+  `2.50.5`. The observed historical 429 evidence is
+  `RESPONSE_HEADERS_OBSERVED`, one model request, zero completed usages and no
+  receipt; the strict retry correction is tested, but the external 429 actor
+  and root cause remain UNKNOWN. Runtime durable state remains unchanged.
+- Runtime Auditor also confirmed the existing retention residual:
+  `durable_gc_errors=10`, comprising
+  `DURABLE_GC_ARCHIVED_RECORD_MISSING:4` and
+  `DURABLE_GC_UNARCHIVED_RECORD_PRESENT:6`. The service is healthy, but this
+  is a remaining P1 retention-integrity task and was not silently repaired or
+  reclassified as PASS.
+- GitHub branch `fix/debugai-scout-diagnosis-handoff-20261016` now contains
+  checkpoint `75fba497` and evidence readback `38a5bdff`; the latter was pushed
+  by fast-forward after the remote ancestor check. No other dirty Dots/Codex
+  changes were included in either push.
