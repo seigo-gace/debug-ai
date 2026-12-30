@@ -2013,3 +2013,39 @@ recording it as product completion.
   its result is pending and is not represented as PASS. The completed
   post-P1 Reviewer result plus local post-P2 Runtime/source/test evidence are
   retained separately.
+
+## 2026-12-30 WorkGraph P2 fixture contract and formal reflection
+
+- The existing WorkGraph formal-delta fixture was found to construct a public
+  Pydantic candidate receipt without the P2-required `skill_observation`.
+  The fixture now uses the existing `invocation-compiler` and
+  `taskEligibleSkills` contracts to register the catalog, recommended skills,
+  and per-SDK-call activation observations. No product validator or acceptance
+  predicate was weakened.
+- The restart assertions were restored to the existing Node test-runner
+  contract: the child deliberately calls `process.exit(73)` for the durable
+  handoff, while `node --test` exposes the nested process as status `1` and
+  the authenticated marker is carried by `restart.json`. The three secondary
+  ready2 cases now pass without changing their failure/tamper semantics.
+- Current worktree Docker verification passed: the related WorkGraph,
+  candidate-composition, startup-recovery, strict-gate, and tool-runtime
+  subset reached PASS before the formal reflection; the focused Owner/
+  Effect/Receipt, P2 negative-observation, Context refusal, and dynamic-budget
+  subset passed `33/33`. The formal `/app` focused suite after reflection
+  passed `14/14`, including all three ready2 restart cases and the native
+  owner failure negatives.
+- A stale formal image was detected before reflection: product source hashes
+  already matched, but `/app` held the pre-contract fixture. The same existing
+  `lord-dev` Compose project was rebuilt without cache and reflected through
+  `compose.yaml + compose.pydantic.yml`; no new project, service, volume, Run
+  replay, Run rebind, or GC mutation was created. Current formal image is
+  `sha256:a1b22b79822c22ed96851d04ad99c8d08370169d5f43a8b9de4d117cca8936ae`,
+  container is `lord-dev-debug-ai-1`, `running/healthy`, restart `0`, command
+  `node server/main.js`, and `/health` returned HTTP 200. `/app` fixture,
+  native candidate, Pydantic candidate port, and workflow hashes match the
+  worktree (`031399cf...`, `91d3a5b8...`, `a97c88e1...`, `df406979...`).
+- The existing formal GC residual remains protected and was not repaired or
+  reclassified by this work. Formal real-MiMo Tool/Skill/KB/edit/Owner/
+  Receipt, same-Run downstream use, R2/R7/E07 acceptance, and the original
+  A--G/22-test acceptance remain UNKNOWN/NOT_MET; this reflection is not a
+  Lord completion claim.
