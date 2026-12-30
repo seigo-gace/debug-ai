@@ -1912,3 +1912,13 @@ recording it as product completion.
   checkpoint `75fba497` and evidence readback `38a5bdff`; the latter was pushed
   by fast-forward after the remote ancestor check. No other dirty Dots/Codex
   changes were included in either push.
+- A read-only diagnostic copied `/app/runtime` into a temporary directory
+  inside the same container and ran the existing GC verifier there; the formal
+  volume was not mutated. The four `ARCHIVED_RECORD_MISSING` cases point to
+  historical `durable/work-item/.../00000*.json` paths already absent from
+  the local volume, while the six `UNARCHIVED_RECORD_PRESENT` cases point to
+  raw `durable/tool-result/*.json` records not listed by their historical
+  archive receipt. Existing fail-closed behavior is therefore preserving
+  evidence integrity rather than deleting or fabricating records. No safe
+  migration or replay was authorized; these remain a retention-integrity
+  follow-up, not a reason to weaken GC ownership checks.
