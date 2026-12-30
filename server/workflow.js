@@ -2367,7 +2367,7 @@ function createWorkflow({aiCore,externalReview=null,evidenceSearch=null,runtimeE
           if(nativeMiMoCandidatePort.tool_observation_schema==="debugai.pydantic-tool-observation/v1"&&!prepared.receipt.tool_observation)throw Object.assign(Error("NATIVE_MIMO_TOOL_BUDGET_RECEIPT_MISSING"),{code:"NATIVE_MIMO_TOOL_BUDGET_RECEIPT_MISSING"});
           if(prepared.receipt.tool_observation){
             const rows=prepared.receipt.tool_observation.rows,toolBudget=admitted.filter(r=>r.kind==="TOOL_REQUEST");
-            if(prepared.receipt.model_calls!==admitted.filter(r=>r.kind==="MODEL_REQUEST").length||prepared.receipt.model_calls!==admitted.filter(r=>r.kind==="MODEL_USAGE").length||rows.length!==toolBudget.length||rows.some(row=>!toolBudget.some(r=>r.event_id_digest===contentHash(row.event_id)&&r.event_digest===contentHash({kind:"TOOL_REQUEST"}))))throw Object.assign(Error("NATIVE_MIMO_TOOL_BUDGET_RECEIPT_MISMATCH"),{code:"NATIVE_MIMO_TOOL_BUDGET_RECEIPT_MISMATCH"});
+            if(prepared.receipt.model_calls!==admitted.filter(r=>r.kind==="MODEL_REQUEST").length||prepared.receipt.model_calls!==admitted.filter(r=>r.kind==="MODEL_USAGE").length||rows.length!==toolBudget.length||rows.some(row=>row.status!=="RETURNED"||!toolBudget.some(r=>r.event_id_digest===contentHash(row.event_id)&&r.event_digest===contentHash({kind:"TOOL_REQUEST"}))))throw Object.assign(Error("NATIVE_MIMO_TOOL_BUDGET_RECEIPT_MISMATCH"),{code:"NATIVE_MIMO_TOOL_BUDGET_RECEIPT_MISMATCH"});
           }
           if(nativeMiMoCandidatePort.tool_observation_schema==="debugai.pydantic-tool-observation/v1"){
             const saved=loadEnvelope();
