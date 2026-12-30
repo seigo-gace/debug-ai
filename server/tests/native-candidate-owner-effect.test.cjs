@@ -119,6 +119,11 @@ test("native owner effect persists edit, envelope, candidate identity and tool r
   assert.equal(evidence.at(-1).payload.binding_digest,binding.binding_digest);
   assert.equal(fs.existsSync(path.join(repo,"target.txt")),false,"owner effect must not mutate the source repo");
 
+  const missingSkillReceipt=JSON.parse(envelope.receipt_bytes.toString("utf8"));
+  delete missingSkillReceipt.skill_observation;
+  const missingSkillBytes=Buffer.from(JSON.stringify(missingSkillReceipt));
+  assert.throws(()=>prepareNativeMiMoCandidate({binding,packet,repo,nativeTask:task,envelope:{...envelope,receipt_bytes:missingSkillBytes,receipt_sha256:crypto.createHash("sha256").update(missingSkillBytes).digest("hex")},patchService:new PatchService({runtimeRoot,repoPolicy:policy}),task:"fixture task"}),error=>error.code==="NATIVE_HARNESS_SKILL_RECEIPT_INVALID");
+
   const prepared=prepareNativeMiMoCandidate({binding,packet,repo,nativeTask:task,envelope,patchService,task:"fixture task"});
   const candidate=prepared.candidate;
   assert.match(candidate.id,/^patch_[a-f0-9]{24}$/);

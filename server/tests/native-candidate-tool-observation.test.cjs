@@ -21,3 +21,7 @@ test("diagnostics reject a capability ID attached to another tool",()=>{
   assert.equal(validateToolObservationRows([{event_id:"sdk-2-tool-edit_file-bbbbbbbbbbbbbbbbbbbbbbbb",tool:"edit_file",status:"RETURNED",result_sha256:"c".repeat(64)}]),null);
   assert.equal(validateToolObservationRows([{event_id:"sdk-2-tool-edit_file-bbbbbbbbbbbbbbbbbbbbbbbb",tool:"edit_file",status:"NO_RETURN_OBSERVED",result_sha256:null}]).length,1);
 });
+
+test("RAISED requires the preceding request argument hash",()=>{
+  assert.equal(validateToolObservationRows([{event_id:"sdk-2-tool-load_capability-bbbbbbbbbbbbbbbbbbbbbbbb",tool:"load_capability",status:"RAISED",result_sha256:null,error_class:"CAPABILITY_NOT_FOUND"}]),null);
+});

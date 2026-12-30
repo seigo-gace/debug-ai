@@ -89,6 +89,7 @@ function verifiedNativeReceipt(envelope,binding,nativeTask){
     supportSummary={requests:validated.length,auto_requests:validated.filter(r=>r.support.budget_mode==="auto").length,audit_statuses:validated.map(r=>r.audit.audit_status),settings_application_status:"UNCONFIRMED",semantic_verified:false,receipts_sha256:contentHash(validated),...(hasProvider?{provider_observations:validated.map(r=>r.provider_observation)}:{})};
   }
   let skillObservation=null;
+  if(binding.public_asset&&receipt.skill_observation===undefined)fail("NATIVE_HARNESS_SKILL_RECEIPT_INVALID");
   if(binding.public_asset&&receipt.skill_observation!==undefined){
     const o=receipt.skill_observation,{compileInvocation,taskEligibleSkills}=require("./invocation-compiler.js");
     const catalog=taskEligibleSkills("patch_engineer",nativeTask).map(s=>s.id),recommended=compileInvocation("patch_engineer",{task:nativeTask}).selected_skill_ids;
